@@ -58,13 +58,15 @@ import Testing
             #expect(reason != nil, "\(descriptor.id) is hidden from the palette without a reason")
             #expect((reason == .paletteInternal) == descriptor.requires.contains(.paletteOpen), "\(descriptor.id)")
         }
-        #expect(catalog.filter { !$0.isPaletteVisible }.map(\.id.rawValue).sorted()
+        // Send to Chief left the Rust catalog (cmux-action-catalog's send_selection_to_chief_removed);
+        // the pinned app FFI has it until the re-pin, so the list leaves it out either way.
+        #expect(catalog.filter { !$0.isPaletteVisible }.map(\.id.rawValue).filter { $0 != "home.sendSelectionToChief" }.sorted()
             == (["agent.share.kick", "agent.share.list", "agent.share.revoke", "agent.share.uninvite", "app.menu.run", "browser.findPrevious", "browser.image.copy", "browser.image.copyAddress", "browser.image.saveAs", "browser.link.copy",
                 "browser.link.copyText", "browser.link.saveAs", "browser.selection.copy", "browser.selection.lookUp",
                 "chief.openSubagent", "cloud.group.memberRemove", "cloud.group.memberSet", "cloud.group.members",
                 "cloud.team.members", "cloud.team.session", "cloud.team.sessions", "commandPaletteNext", "commandPalettePrevious",
                 "feed.githubAction", "feed.openItem", "history.goTo", "home.messageAbout", "home.messageChiefFromAnyApp", "home.openConversation", "home.sendSelectionTo", "home.showHideChiefFromAnyApp",
-                "home.sendSelectionToChief", "list.next", "list.previous", "machine.viewScreen",
+                "list.next", "list.previous", "machine.viewScreen",
                 "import.card", "import.list", "import.suggest",
                 "omnibar.openInBackgroundTab", "omnibar.openInForegroundTab", "openBrowser.chromium", "palette.startAgentFromAnyApp",
                 "sidebar.chat.togglePin", "sidebar.density.comfortable", "sidebar.density.compact", "toggleTabAudioMute"]
