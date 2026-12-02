@@ -4,8 +4,10 @@
 // (the host's animations-off setting forces every delay to 0): it fires once, or is cleared when the
 // page draws and this leaves. The status is announced all along; only the spinner waits.
 import { useEffect, useState } from "react";
-import { PANE_MARK_DELAY_MS as LATE_MS } from "./paneLoadingTiming";
 import { Spinner } from "./conversation/icons";
+
+/// The host's beat before its loading spinner shows (AgentPaneLoadingView.markDelay).
+import { PANE_MARK_DELAY_MS as LATE_MS } from "./paneLoadingTiming";
 
 export function PaneLoadingMark({ label }: { label: string }) {
   const [late, setLate] = useState(false);
