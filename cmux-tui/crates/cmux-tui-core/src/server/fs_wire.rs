@@ -30,7 +30,6 @@ use super::{
 use crate::fs_ops::stream::{self, StreamRequest};
 use crate::fs_ops::{FsError, FsService, frame_command};
 use crate::mux::Mux;
-use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// A stream that sends nothing for this long is cancelled.
 const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(60);

@@ -4,7 +4,6 @@
 //! a saved screen group reopens with it.
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn run(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {
     let writer = MessageWriter::new(QueuedSink {

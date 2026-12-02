@@ -15,7 +15,6 @@ use super::agent_session_attach::agent_session_link::AcpmuxLink;
 use super::{ClientTransport, MessageWriter, Mux, Response, send_response};
 use crate::chief_registry::{ChiefStore, DEFAULT_CHIEF};
 use crate::conversation_store::LOCAL_USER;
-use crate::server::remote_relay::MuxRemoteRelayExt;
 
 pub(super) const CAPABILITY: &str = "chief-work-v1";
 const TIMEOUT: Duration = Duration::from_secs(15);

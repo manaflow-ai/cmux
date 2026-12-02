@@ -39,19 +39,6 @@ pub const SIZE: f64 = 24.0;
 const TIP: Point = Point { x: 2.5, y: 2.5 };
 /// 120 Hz frame step matching `CmuxAgentCursor` `GlideMotion.dt`.
 const FRAME: Duration = Duration::from_millis(8);
-/// How often a resting cursor re-checks its target window's visibility and
-/// z-order so covering, minimizing, hiding, or switching Spaces hides it and
-/// raising the target window puts the cursor back directly above it.
-const REPLACE: Duration = Duration::from_millis(100);
-/// Session-key prefix of Show Cursor's spotlight (`worker.rs`): the only
-/// cursor drawn above every window, since it exists to be found.
-const SPOTLIGHT_PREFIX: &str = "spotlight:";
-/// Window-pinned collection behavior: stationary | ignoresCycle (no
-/// canJoinAllSpaces or fullScreenAuxiliary so SkyLight keeps the cursor in the
-/// target window's exact Space and z-order layer).
-const WINDOW_BEHAVIOR: usize = 16 | 64;
-/// Spotlight collection behavior: canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary.
-const SPOTLIGHT_BEHAVIOR: usize = 1 | 16 | 64 | 256;
 /// Pixels per point the kite is drawn at (sharp on Retina, scaled on 1x).
 const SCALE: f64 = 2.0;
 
@@ -323,24 +310,6 @@ pub(super) enum Placement {
     AlwaysOnTop,
 }
 
-/// The window an action at `tip` lands on: the frontmost visible window under
-/// it in `on_screen` (front to back), excluding this process's own panel.
-pub(super) fn window_at(tip: Point, on_screen: &[CgWindow], own_pid: i32) -> Option<u32> {
-    on_screen
-        .iter()
-        .find(|w| {
-            w.pid != own_pid
-                && w.alpha > 0.0
-                && w.frame.width >= 2.0
-                && w.frame.height >= 2.0
-                && tip.x >= w.frame.x
-                && tip.x <= w.frame.x + w.frame.width
-                && tip.y >= w.frame.y
-                && tip.y <= w.frame.y + w.frame.height
-        })
-        .map(|w| w.id)
-}
-
 /// Decides whether and at what z-order to show the cursor at `tip`, given `on_screen`
 /// windows ordered front-to-back (`cgwindows::on_screen()`).
 pub(super) fn placement_for(
@@ -387,15 +356,7 @@ fn glide_loop(rx: Receiver<Msg>) {
         let wait = match (glide_to.is_some(), track.shown()) {
             (true, _) => FRAME,
             // A drawn cursor's backstop (classic cmux's feed freshness): see LINGER.
-            // A cursor on a window re-checks visibility and z-order meanwhile: see REPLACE.
-            (false, true) => {
-                let linger = LINGER.saturating_sub(last_event.elapsed());
-                if tip.is_some() && active_window.is_some() {
-                    linger.min(REPLACE)
-                } else {
-                    linger
-                }
-            }
+            (false, true) => LINGER.saturating_sub(last_event.elapsed()),
             (false, false) => Duration::from_secs(3600),
         };
         let received = rx.recv_timeout(wait);
@@ -413,16 +374,7 @@ fn glide_loop(rx: Receiver<Msg>) {
                 let target_window = session_windows.get(&session).copied();
                 match track.apply(&event) {
                     Draw::Glide(at) => {
-                        // No window named (e.g. a click by screen coordinates): pin to the
-                        // window under the point so it stays on that window's layer instead
-                        // of floating over unrelated apps. Only Show Cursor's spotlight floats.
-                        active_window = target_window.or_else(|| {
-                            if session.starts_with(SPOTLIGHT_PREFIX) {
-                                None
-                            } else {
-                                window_at(at, &cgwindows::on_screen(), std::process::id() as i32)
-                            }
-                        });
+                        active_window = target_window;
                         match tip {
                             // First show: appear at the point, no glide from nowhere.
                             None => {
@@ -461,12 +413,6 @@ fn glide_loop(rx: Receiver<Msg>) {
                     tip = None;
                     active_window = None;
                     on_main(Op::Hide);
-                } else if glide_to.is_none()
-                    && track.shown()
-                    && let (Some(at), Some(window_id)) = (tip, active_window)
-                {
-                    // At rest: follow the window's visibility and z-order (REPLACE).
-                    on_main(Op::Show { tip: at, window_id: Some(window_id) });
                 }
             }
             Err(RecvTimeoutError::Disconnected) => {
@@ -548,29 +494,15 @@ fn apply(op: Op) {
                 unsafe {
                     match placement {
                         Placement::AboveWindow { window_id, level } => {
-                            let cur_behavior: usize = msg_send![p, collectionBehavior];
-                            if cur_behavior != WINDOW_BEHAVIOR {
-                                let _: () = msg_send![p, setCollectionBehavior: WINDOW_BEHAVIOR];
-                            }
-                            let cur_level: isize = msg_send![p, level];
-                            if cur_level != level as isize {
-                                let _: () = msg_send![p, setLevel: level as isize];
-                            }
+                            let _: () = msg_send![p, setLevel: level as isize];
                             let _: () = msg_send![p, setFrameOrigin: NsPoint { x, y }];
-                            // NSWindowOrderingModeAbove = 1: right above the target window on the
-                            // same layer, behind any foreground app covering it.
+                            // NSWindowOrderingModeAbove = 1: right above the target window,
+                            // behind any foreground window (like cmux) covering it.
                             let _: () = msg_send![p, orderWindow: 1isize, relativeTo: window_id as isize];
                         }
                         Placement::AlwaysOnTop => {
-                            // Show Cursor spotlight only: above menus and full-screen apps.
-                            let cur_behavior: usize = msg_send![p, collectionBehavior];
-                            if cur_behavior != SPOTLIGHT_BEHAVIOR {
-                                let _: () = msg_send![p, setCollectionBehavior: SPOTLIGHT_BEHAVIOR];
-                            }
-                            let cur_level: isize = msg_send![p, level];
-                            if cur_level != 1000isize {
-                                let _: () = msg_send![p, setLevel: 1000isize];
-                            }
+                            // NSScreenSaverWindowLevel: above menus and full-screen apps.
+                            let _: () = msg_send![p, setLevel: 1000isize];
                             let _: () = msg_send![p, setFrameOrigin: NsPoint { x, y }];
                             let _: () = msg_send![p, orderFrontRegardless];
                         }
@@ -610,8 +542,10 @@ fn make_panel() -> Option<Retained<AnyObject>> {
         let _: () = msg_send![&*panel, setHidesOnDeactivate: Bool::NO];
         let _: () = msg_send![&*panel, setReleasedWhenClosed: Bool::NO];
         let _: () = msg_send![&*panel, setCanHide: Bool::NO];
-        let _: () = msg_send![&*panel, setLevel: 0isize];
-        let _: () = msg_send![&*panel, setCollectionBehavior: WINDOW_BEHAVIOR];
+        // NSScreenSaverWindowLevel: above menus and full-screen apps.
+        let _: () = msg_send![&*panel, setLevel: 1000isize];
+        // canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary.
+        let _: () = msg_send![&*panel, setCollectionBehavior: (1usize | 16 | 64 | 256)];
         let view: Option<Retained<AnyObject>> = msg_send![&*panel, contentView];
         if let Some(view) = view.as_deref() {
             let _: () = msg_send![view, setWantsLayer: Bool::YES];
@@ -747,37 +681,4 @@ pub(super) fn kite_point_for_tests(p: (f64, f64)) -> (f64, f64) {
 #[cfg(test)]
 pub(super) fn tip_origin_for_tests(tip: Point, primary_height: f64) -> (f64, f64) {
     panel_origin(tip, primary_height)
-}
-
-#[cfg(test)]
-mod z_order_tests {
-    use super::{Placement, placement_for, window_at};
-    use crate::desktop::{Point, Rect};
-    use crate::platform::macos::cgwindows::CgWindow;
-
-    #[test]
-    fn cursor_hides_under_two_stacked_foreground_apps_and_resolves_window_at() {
-        let win = |id, pid, layer, frame| CgWindow {
-            id,
-            pid,
-            layer,
-            frame,
-            title: String::new(),
-            on_screen: true,
-            alpha: 1.0,
-        };
-        let own = win(30, 999, 0, Rect { x: 0.0, y: 0.0, width: 24.0, height: 24.0 });
-        let app2 = win(11, 101, 0, Rect { x: 750.0, y: 50.0, width: 200.0, height: 500.0 });
-        let cmux = win(10, 100, 0, Rect { x: 0.0, y: 0.0, width: 800.0, height: 600.0 });
-        let target = win(20, 200, 0, Rect { x: 100.0, y: 100.0, width: 900.0, height: 400.0 });
-        let stacked = vec![own, app2, cmux, target];
-
-        assert_eq!(placement_for(Point { x: 850.0, y: 200.0 }, Some(20), &stacked, 999), Placement::Hidden);
-        assert_eq!(
-            placement_for(Point { x: 970.0, y: 200.0 }, Some(20), &stacked, 999),
-            Placement::AboveWindow { window_id: 20, level: 0 }
-        );
-        assert_eq!(window_at(Point { x: 850.0, y: 200.0 }, &stacked, 999), Some(11));
-        assert_eq!(window_at(Point { x: 970.0, y: 200.0 }, &stacked, 999), Some(20));
-    }
 }

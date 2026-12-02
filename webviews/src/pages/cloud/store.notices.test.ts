@@ -70,20 +70,6 @@ test("a plan refusal is lifted by a new plan or by usage back under the machine 
   expect(planLifts({ kind: "plan_required" }, plan, { ...plan, plan_id: "pro" })).toBe(true);
 });
 
-test("a pool refusal lifts once the plan's hours allow a start again", () => {
-  const plan = new MockCloudProvider().plan;
-  const pool = (may_run: boolean) =>
-    ({
-      ...plan,
-      pool: { included_minutes: 1, used_minutes: 1, percent: 100, overage_usd: 0, spend_limit_usd: 0, may_run },
-    }) as CloudPlan;
-  for (const kind of ["pool_used", "pool_week_used"] as const) {
-    expect(planLifts({ kind }, pool(false), pool(false))).toBe(false);
-    expect(planLifts({ kind }, pool(false), pool(true))).toBe(true);
-    expect(planLifts({ kind }, plan, plan)).toBe(false);
-  }
-});
-
 test("Later on the migration banner is kept for the account across page opens, not for another account", async () => {
   const provider = new MockCloudProvider();
   const first = new CloudStore(provider);

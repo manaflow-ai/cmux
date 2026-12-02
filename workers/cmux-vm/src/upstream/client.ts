@@ -46,11 +46,6 @@ export class UpstreamError extends Data.TaggedError("UpstreamError")<{
   readonly status: number | null;
   /** A bounded, internal classification of a provider response. Never contains provider text. */
   readonly kind?: "capacity_overloaded";
-  /**
-   * A create the provider create queue refused (limits/create-admission.ts): its estimated wait for a slot and how many
-   * creates are ahead of it, for the 503 to carry ("starting, N ahead"). Counts only.
-   */
-  readonly queue?: { readonly retryAfterMs: number; readonly ahead?: number };
 }> {}
 
 /** The fields of the provider's VM record this service reads. Everything else is ignored. */

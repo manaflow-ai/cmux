@@ -117,58 +117,6 @@ await requireBrowserLane("preview-card-placement.test.ts", async () => {
             await page.close();
           }
         });
-
-        // Under a streaming reply each frame's style and layout are dirty: a read of the rail's
-        // origin or the card's height, in a frame's callbacks or the task after its paint, forced the
-        // whole transcript's (49 recalcs, 32 ms of a 1000-turn run under load). The origin is kept
-        // until something that moves it resizes or scrolls, and the height is the card's resize
-        // notification's: the card follows the pointer to other rows, with other content, reading none.
-        test(`${side} edge: a card that moves to other rows reads no layout, and still sits right`, async () => {
-          const page = await open();
-          try {
-            await card(page, { side, prompt: PROMPT, reply: REPLY, center: 300, x: 52 });
-            await placed(page, side);
-            await page.evaluate(() => {
-              const counts = { origin: 0, style: 0, height: 0 };
-              (window as unknown as { __reads: typeof counts }).__reads = counts;
-              const rect = Element.prototype.getBoundingClientRect;
-              Element.prototype.getBoundingClientRect = function (this: Element) {
-                if (this.classList.contains("acpmux-minimap__anchor")) counts.origin += 1;
-                return rect.call(this);
-              };
-              const computed = window.getComputedStyle;
-              window.getComputedStyle = function (element: Element, pseudo?: string | null) {
-                if (element.classList.contains("acpmux-minimap")) counts.style += 1;
-                return computed.call(window, element, pseudo);
-              } as typeof window.getComputedStyle;
-              const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")!;
-              Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
-                configurable: true,
-                get(this: HTMLElement) {
-                  if (this.classList.contains("acpmux-minimap__card")) counts.height += 1;
-                  return height.get!.call(this);
-                },
-              });
-            });
-            // Another row with other content (placed before its frame paints), then the same content
-            // at another row (placed after it paints).
-            await card(page, { side, reply: REPLY, center: 200, x: 52 });
-            await card(page, { side, reply: REPLY, center: 420, x: 52 });
-            await card(page, { side, prompt: PROMPT, reply: "One short line.", center: 260, x: 52 });
-            const reads = await page.evaluate(() => (window as unknown as { __reads: unknown }).__reads);
-            expect(reads).toEqual({ origin: 0, style: 0, height: 0 });
-            await placed(page, side);
-            // A resize that moves the rail's origin drops the kept one: the card is placed from the new one.
-            await page.evaluate(async () => {
-              const layer = document.querySelector<HTMLElement>(".acpmux-minimap")!.parentElement!.parentElement!;
-              layer.style.width = "820px";
-              await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-            });
-            await placed(page, side);
-          } finally {
-            await page.close();
-          }
-        });
       }
     });
 });

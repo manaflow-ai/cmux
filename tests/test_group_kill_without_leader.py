@@ -37,15 +37,6 @@ SCRIPTS = ROOT / "scripts"
 
 # ---------------------------------------------------------------- the scan
 
-# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
-import importlib.util as _process_gone_importlib  # noqa: E402
-from os import path as _process_gone_path  # noqa: E402
-_process_gone_spec = _process_gone_importlib.spec_from_file_location(
-    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
-process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
-_process_gone_spec.loader.exec_module(process_gone)
-
-
 def _is_killpg(node: ast.AST) -> bool:
     if not isinstance(node, ast.Call):
         return False
@@ -303,7 +294,12 @@ def _load_rust_live():
 
 def _gone(pid: int) -> bool:
     """No such process, or a zombie its new parent has not reaped yet."""
-    return not process_gone.running(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return state == "" or state.startswith("Z")
 
 
 def _wait_for(predicate, timeout: float) -> bool:

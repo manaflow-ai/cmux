@@ -1,5 +1,5 @@
 import AppKit
-@testable import CmuxNextAgentPane
+import CmuxNextAgentPane
 import CmuxNextWakeups
 import Foundation
 import Testing

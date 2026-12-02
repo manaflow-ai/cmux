@@ -174,9 +174,6 @@ PLATFORM_MSGS = frozenset({
     # A machine list page whose meter and view work passed SLOW_LIST_MS (cmux-platform#2870 CloudCore.ts logSlowList):
     # how many machines and the meter/views split, so a slow list reads as in-object work or as waiting before it.
     "cloud.machine.list.slow",
-    # A Cloud read of 250 ms or more, timed by the Worker across its RPC (cmux-platform#3038 ReadTiming.ts): the wait
-    # before the object (input gate), its awaited work, and the reply, since the object's own clock reads 0.
-    "cloud.read.slow",
     # A guest still unbound two minutes into its create, read and maybe restarted (cmux-platform CloudCore
     # nudgeLateBinds): kept with its bind_probe projection and `kicked`.
     "cloud.machine.bind_late",
@@ -349,7 +346,6 @@ PLATFORM_MSGS = frozenset({
     "machine.vault_grant",
     "machine.wg_key_rotate",
     "machines.admission.leak_settled",
-    "machines.cloud.adopt",
     "machines.create.write_back_refused",
     "machines.gate.wait",
     "machines.lease.ended",
@@ -528,8 +524,6 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  "budget_ms": INT, "from": TOKEN, "to": TOKEN, "ended": TOKEN,
                  # cloud.machine.list.slow (cmux-platform#2870): the page's machine count and its meter and view time.
                  "machines": INT, "meter_ms": INT, "views_ms": INT,
-                 # cloud.read.slow (cmux-platform#3038): the wait before CloudDO, its work, and the reply.
-                 "wait_ms": INT, "in_ms": INT, "back_ms": INT,
                  # inference.gateway_token_stale (cmux-platform#2648): seconds past the token's expiry.
                  "stale_s": INT,
                  # "cloud mesh acl" (cmux-platform vmapi/Network.ts): a 429 backoff's member count, the VM API's budget
