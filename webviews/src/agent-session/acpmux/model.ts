@@ -1005,6 +1005,7 @@ export type AcpmuxActivity = {
   thought?: true;
   tool?: {
     id: string;
+    name?: string;
     title: string;
     kind?: string;
     status: string;

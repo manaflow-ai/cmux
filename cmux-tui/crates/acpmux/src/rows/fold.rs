@@ -504,7 +504,11 @@ impl RowTable {
             !(starts && ended(self.rows.get(at).and_then(|row| row.head.status.as_deref())))
         });
         let title = owned(update, "title");
-        let tool = update.pointer("/_meta/claude/tool").and_then(Value::as_str).map(str::to_owned);
+        let tool = update
+            .pointer("/_meta/claude/tool")
+            .or_else(|| update.get("name"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let tool_kind = owned(update, "kind");
         let content = update.get("content").filter(|c| !c.is_null()).map(|c| text_of(Some(c)));
         let streamed = update.pointer("/_meta/terminal_output/data").and_then(Value::as_str);

@@ -633,3 +633,23 @@ proptest! {
         prop_assert_eq!(transcript_prompts(&log), row_prompts(&log));
     }
 }
+
+#[test]
+fn antigravity_tool_update_preserves_name_in_row_head() {
+    let log = [update(
+        1,
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_agy_1",
+            "name": "edit_file",
+            "title": "File a.txt",
+            "kind": "edit",
+            "status": "in_progress",
+        }),
+    )];
+    let table = RowTable::fold(&log);
+    let rows = table.rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].head.tool.as_deref(), Some("edit_file"));
+    assert_eq!(rows[0].head.title.as_deref(), Some("File a.txt"));
+}

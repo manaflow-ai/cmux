@@ -58,7 +58,7 @@ function readLocations(locations: any): AcpmuxLocation[] | undefined {
 
 /// The input's file and the canonical path acpmux recorded for it on the update (`_meta.acpmux`).
 function inputPath(update: any): { path: string; canonical: string } | undefined {
-  const path = update.rawInput?.file_path;
+  const path = update.rawInput?.file_path ?? update.rawInput?.Path;
   const { canonical } = canonicalOf(update);
   return typeof path === "string" && canonical ? { path, canonical } : undefined;
 }
@@ -74,7 +74,7 @@ const CREATED_RESULT = /^\s*File created successfully at\b/;
 /// file around it, so Undo, turnChanges/model.ts `fileUndo`, never writes a file back from these)
 /// and `fromInput` (a later input replaces them).
 export function inputDiffs(rawInput: any, result?: string, canonical?: string): AcpmuxFileDiff[] | undefined {
-  const path = rawInput?.file_path;
+  const path = rawInput?.file_path ?? rawInput?.Path;
   if (typeof path !== "string" || !path) return undefined;
   const mark = {
     fragment: true as const,
@@ -87,13 +87,22 @@ export function inputDiffs(rawInput: any, result?: string, canonical?: string): 
       : undefined;
   const edits: any[] = Array.isArray(rawInput.edits) ? rawInput.edits : [rawInput];
   const diffs = edits
-    .filter((edit) => typeof edit?.old_string === "string" && typeof edit.new_string === "string")
-    .map((edit): AcpmuxFileDiff => ({
-      path,
-      oldText: edit.old_string,
-      newText: edit.new_string,
-      ...mark,
-    }));
+    .map((edit): AcpmuxFileDiff | undefined => {
+      const oldText =
+        typeof edit?.old_string === "string"
+          ? edit.old_string
+          : typeof edit?.Target === "string"
+            ? edit.Target
+            : undefined;
+      const newText =
+        typeof edit?.new_string === "string"
+          ? edit.new_string
+          : typeof edit?.Replacement === "string"
+            ? edit.Replacement
+            : undefined;
+      return oldText !== undefined && newText !== undefined ? { path, oldText, newText, ...mark } : undefined;
+    })
+    .filter((diff): diff is AcpmuxFileDiff => diff !== undefined);
   return diffs.length ? diffs : undefined;
 }
 
@@ -181,6 +190,7 @@ export function mergeToolItem(
     text: String(title ?? previous?.text ?? callId),
     tool: {
       id: callId,
+      ...((stringValue(update.name) ?? before?.name) ? { name: stringValue(update.name) ?? before?.name } : {}),
       title: String(update.title ?? update.name ?? before?.title ?? callId),
       kind,
       status,
@@ -215,7 +225,7 @@ export function mergeToolItem(
 
 /// The caller's description is a direct argument or, for Codex MCP calls, inside its named envelope.
 export function callDescription(rawInput: any): string | undefined {
-  const description = stringValue(rawInput?.description);
+  const description = stringValue(rawInput?.description) ?? stringValue(rawInput?.toolSummary);
   if (description || typeof rawInput?.server !== "string" || typeof rawInput.tool !== "string") return description;
   return stringValue(rawInput.arguments?.description);
 }
@@ -224,7 +234,7 @@ export function callDescription(rawInput: any): string | undefined {
 /// argv that runs a script through a shell (`zsh -lc "cd x && bun test"`) shows the script;
 /// otherwise a part with spaces or quotes is single-quoted, so the line reads as typed.
 export function shellCommand(rawInput: any): string | undefined {
-  const command = rawInput?.command;
+  const command = rawInput?.command ?? rawInput?.CommandLine;
   if (typeof command === "string") return command;
   if (!Array.isArray(command) || !command.every((part) => typeof part === "string") || !command.length)
     return undefined;

@@ -20,7 +20,16 @@ import type { AcpmuxActivity } from "./model";
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
 /// Field names that hold the edited file, in the order the harnesses use them.
-const PATH_KEYS = ["file_path", "filePath", "notebook_path", "notebookPath", "absolute_path", "path", "target_file"];
+const PATH_KEYS = [
+  "file_path",
+  "filePath",
+  "notebook_path",
+  "notebookPath",
+  "absolute_path",
+  "path",
+  "Path",
+  "target_file",
+];
 /// Field names that hold an apply_patch body.
 const PATCH_KEYS = ["patch", "patchText", "input"];
 const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm;
@@ -170,7 +179,7 @@ function canonicalLabel(
 }
 
 /// A shell tool's own name standing in for a label: "Bash", "Shell", "Terminal", `exec_command`.
-const BARE_SHELL_NAMES = /^(bash|shell|terminal|exec|exec_command|run_shell_command|local_shell|command)$/i;
+const BARE_SHELL_NAMES = /^(bash|shell|terminal|exec|exec_command|run_shell_command|run_command|local_shell|command)$/i;
 
 /// A call whose only name is its shell tool's (before its input arrives, or a harness that sends
 /// none): it reads as a command, not as "Bash".
