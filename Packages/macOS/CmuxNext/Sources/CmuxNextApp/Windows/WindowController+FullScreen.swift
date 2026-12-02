@@ -22,7 +22,7 @@ extension WindowController {
     }
 
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
-        Motion.fullScreenTransitionFailed(window)
+        Motion.fullScreenTransitionFailed(window, stillInFullScreen: false)
         fullScreenTransitionDidEnd()
         pageFullScreenEnterDidEnd()
     }
@@ -40,7 +40,7 @@ extension WindowController {
     }
 
     func windowDidFailToExitFullScreen(_ window: NSWindow) {
-        Motion.fullScreenTransitionFailed(window)
+        Motion.fullScreenTransitionFailed(window, stillInFullScreen: true)
         fullScreenTransitionDidEnd()
     }
 
