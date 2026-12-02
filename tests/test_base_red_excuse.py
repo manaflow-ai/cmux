@@ -19839,6 +19839,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "stable-next-update-e2e.yml",
             # The chat-size ladder (#63929): the 1 MB and 1 GB chats' ratio, base vs head in one job (advisory).
             "chat-size-ladder.yml",
+            # The turn overhead benchmark dispatches the product binary to a staging VM.
+            "agent-turn-cloud.yml",
             # iOS product UI on a fleet simulator: the gesture-conflict suite (#52373) and the composer and terminal
             # keyboard screenshot loop (#62182).
             "cmux-next-ios-gestures.yml", "ios-sim-screenshot-loop.yml",
