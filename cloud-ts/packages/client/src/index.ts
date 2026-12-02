@@ -12,7 +12,14 @@ import type {
 // The client SDK shared by the web app, the CLI/MCP and the cmux integration. Runtime-neutral
 // (fetch + WebSocket). Area-specific calls go through `call` / `ext` with their own types.
 
-export type ClientOpts = { baseUrl: string; token?: string; fetch?: typeof fetch };
+export type ClientOpts = {
+  baseUrl: string;
+  /** An API token (cmux_pat_...), an identity provider's JWT, or the control plane's own token. */
+  token?: string;
+  /** The team to act in (id or the provider's id), for a credential that is not bound to one. */
+  team?: string;
+  fetch?: typeof fetch;
+};
 
 export class CloudClient {
   constructor(readonly o: ClientOpts) {}
@@ -20,6 +27,7 @@ export class CloudClient {
   private headers(): Record<string, string> {
     const h: Record<string, string> = { "content-type": "application/json" };
     if (this.o.token) h.authorization = `Bearer ${this.o.token}`;
+    if (this.o.team) h["x-cmux-team"] = this.o.team;
     return h;
   }
 
@@ -41,6 +49,7 @@ export class CloudClient {
   async raw(method: string, path: string, body?: Uint8Array | string): Promise<Response> {
     const h: Record<string, string> = {};
     if (this.o.token) h.authorization = `Bearer ${this.o.token}`;
+    if (this.o.team) h["x-cmux-team"] = this.o.team;
     const r = await (this.o.fetch ?? fetch)(`${this.o.baseUrl}${path}`, { method, headers: h, body: body as BodyInit | undefined });
     if (r.ok) return r;
     const j = (await r.json().catch(() => null)) as { error?: string } | null;
@@ -112,6 +121,7 @@ export class LiveSocket {
   private open() {
     const u = new URL("/v1/live", this.o.baseUrl.replace(/^http/, "ws"));
     if (this.o.token) u.searchParams.set("token", this.o.token);
+    if (this.o.team) u.searchParams.set("team", this.o.team);
     const ws = new WebSocket(u);
     this.ws = ws;
     ws.onopen = () => {

@@ -42,6 +42,7 @@ export type ChatEvent =
   | { t: "thinking"; text: string }
   | { t: "tool"; id: string; title: string; status: "pending" | "running" | "done" | "failed"; detail?: string }
   | { t: "permission"; id: string; title: string; options: { id: string; label: string }[] }
+  // While "starting", `detail` names the stage the start is in (a StartStage); on "error", the reason.
   | { t: "status"; status: "starting" | "ready" | "working" | "idle" | "error"; detail?: string }
   | { t: "turn_end"; stop: string }
   | { t: "error"; message: string };
@@ -128,6 +129,9 @@ export type MachineInfo = {
   environmentId?: string | null;
 };
 
+/** Where a thread's start is: getting a machine, cloning its repo, or starting the harness. */
+export type StartStage = "machine" | "clone" | "harness";
+
 export type ThreadInfo = {
   id: string;
   title: string;
@@ -146,6 +150,8 @@ export type ThreadInfo = {
   mode?: PermissionMode | null;
   repo?: RepoRef | null;
   cwd?: string | null;
+  /** The creating client's own name for this thread (see CreateThreadRequest.clientRef). */
+  clientRef?: string | null;
 };
 
 // ---- HTTP ----
@@ -163,6 +169,11 @@ export type CreateThreadRequest = {
   repo?: RepoRef; // clone and start there (environments/repos workstream)
   environmentId?: string; // boot from this environment's snapshot
   projectId?: string;
+  /**
+   * The client's own id for the chat this thread is (at most 200 characters). Kept on the
+   * thread; `GET /v1/threads?clientRef=...` finds it again, e.g. from another computer.
+   */
+  clientRef?: string;
 };
 export type CreateThreadResponse = { thread: ThreadInfo };
 

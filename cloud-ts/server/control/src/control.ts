@@ -9,6 +9,7 @@ import type {
   MachineSize,
   Principal,
   StartMarks,
+  StartStage,
   StoredEvent,
   ThreadInfo,
   ToMachine,
@@ -505,6 +506,7 @@ export class Control {
       mode: req.mode ?? null,
       repo: req.repo ?? null,
       cwd: req.cwd ?? null,
+      ...(typeof req.clientRef === "string" && req.clientRef ? { clientRef: req.clientRef.slice(0, 200) } : {}),
     };
     this.threads.set(id, t);
     this.bySession.set(t.sessionId, id);
@@ -526,6 +528,9 @@ export class Control {
     const size = req.size ?? "sm";
     let m: Machine | null = null;
     let path: StartMarks["path"];
+    // The stage a start is in, for a client that shows progress (StartStage).
+    const stage = (detail: StartStage) => this.append(t.id, { t: "status", status: "starting", detail });
+    stage("machine");
     for (const f of this.features) {
       const r = await f.placeThread?.(req, principal, this.ctx);
       if (r) {
@@ -556,6 +561,7 @@ export class Control {
     let cwd = req.cwd;
     let env: Record<string, string> | undefined;
     const context: string[] = [];
+    if (t.repo) stage("clone");
     for (const f of this.features) {
       const r = await f.beforeSessionStart?.({ thread: t, machine: this.machineInfo(m), req }, this.ctx);
       if (r?.cwd) cwd = r.cwd;
@@ -563,6 +569,7 @@ export class Control {
       if (r?.context) context.push(r.context);
     }
     if (cwd && cwd !== t.cwd) this.setThread(t, { cwd });
+    stage("harness");
     link.send({
       op: "session.start",
       sessionId: t.sessionId,

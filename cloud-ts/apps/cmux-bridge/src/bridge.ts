@@ -28,7 +28,14 @@ import { type SessionRecord, SessionStore } from "./state.ts";
 
 export type BridgeOptions = {
   baseUrl: string;
+  /**
+   * What the bridge signs in with, sent as `Authorization: Bearer` and as `?token=` on the
+   * socket: a Cloud v2 API token (cmux_pat_...), the cmux account's JWT when the control plane
+   * trusts its identity provider, or a local control plane's own token.
+   */
   token?: string;
+  /** The team to act in, for a credential that is not bound to one (an account JWT). */
+  team?: string;
   /** Harness a new chat runs on the machine unless the chat picks another. */
   agent: AgentKind;
   size: MachineSize;
@@ -84,6 +91,8 @@ type Session = SessionRecord & {
   loading?: { resolve: () => void; reject: (e: Error) => void; replay: boolean };
   subscribed: boolean;
   thread?: ThreadInfo;
+  /** While the thread starts: the stage its start is in. */
+  stage?: string;
 };
 
 export class Bridge {
@@ -98,7 +107,7 @@ export class Bridge {
     private readonly peer: RpcPeer,
     private readonly o: BridgeOptions,
   ) {
-    this.client = new CloudClient({ baseUrl: o.baseUrl, token: o.token });
+    this.client = new CloudClient({ baseUrl: o.baseUrl, token: o.token, team: o.team });
     this.store = new SessionStore(o.statePath);
     peer.onRequest = (method, params) => this.onRequest(method, params);
     peer.onNotify = (method, params) => this.onNotify(method, params);
@@ -264,6 +273,7 @@ export class Bridge {
         threadId: s.threadId ?? null,
         machineId: s.thread?.machineId ?? null,
         marks: s.thread?.marks ?? null,
+        stage: s.stage ?? null,
       },
     };
   }
@@ -334,6 +344,8 @@ export class Bridge {
           mode: s.mode,
           size: s.size,
           ...(s.repo ? { repo: s.repo } : {}),
+          // The chat's own id: another computer, or this one without its state file, finds the thread by it.
+          clientRef: s.id,
         };
         const thread = await this.client.createThread(req);
         s.threadId = thread.id;
@@ -389,7 +401,27 @@ export class Bridge {
     const id = String(p.sessionId ?? "");
     let s = this.sessions.get(id);
     if (!s) {
-      const rec = this.store.get(id);
+      let rec = this.store.get(id);
+      if (!rec?.threadId) {
+        // Not in this computer's map (or made, but not written down): the control plane knows
+        // the thread by the chat's id.
+        const found = await this.client
+          .call<{ threads: ThreadInfo[] }>("GET", `/v1/threads?clientRef=${encodeURIComponent(id)}`)
+          .then((r) => r.threads[0])
+          .catch(() => undefined);
+        if (found) {
+          rec = {
+            ...(rec ?? { size: this.o.size, createdAt: found.createdAt }),
+            threadId: found.id,
+            agent: found.agent,
+            model: found.model ?? undefined,
+            effort: found.effort ?? undefined,
+            mode: found.mode ?? rec?.mode ?? "default",
+            repo: found.repo ?? undefined,
+          };
+          this.store.put(id, rec);
+        }
+      }
       if (!rec) throw new RpcError(-32002, `no session ${id}`);
       s = this.adopt(id, rec);
     }
@@ -506,6 +538,9 @@ export class Bridge {
         if (how === "live") this.endTurn(s, ev.stop);
         return;
       case "status":
+        // The stage of a start (machine, clone, harness), for the start card.
+        if (ev.status === "starting" && ev.detail) s.stage = ev.detail;
+        else if (ev.status !== "starting") s.stage = undefined;
         return;
     }
   }

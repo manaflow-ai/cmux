@@ -3,7 +3,9 @@ import { mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { gitRepoOf, promptText, repoOf, splitModel } from "../apps/cmux-bridge/src/bridge.ts";
+import { passwordSession } from "../packages/client/src/auth.ts";
 import { start } from "../server/control/src/main.ts";
+import { makeRepo } from "./repo-fixture.ts";
 
 // The cmux bridge as cmux runs it: a harness process speaking ACP on stdio, here against a real
 // control plane on the local driver. The test plays cmux's agent daemon (the ACP client).
@@ -18,7 +20,18 @@ beforeAll(async () => {
     kept[k] = process.env[k];
     process.env[k] = v;
   }
-  app = await start({ port: 0, dataDir: `${dir}/control`, pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false, apiToken: "tok-test" });
+  // The repos feature really clones what a thread names: owner/name resolve to a local repository here.
+  makeRepo(`${dir}/src`, "acme", "paint");
+  app = await start({
+    port: 0,
+    dataDir: `${dir}/control`,
+    pool: { sm: 1 },
+    warmAgents: "",
+    idlePauseMs: 0,
+    development: false,
+    apiToken: "tok-test",
+    env: { ...process.env, CLOUD_TS_REPO_URL_TEMPLATE: `file://${dir}/src/{owner}/{name}` },
+  });
 });
 afterAll(() => {
   app.stop();
@@ -267,8 +280,47 @@ test("a chat started in a checkout names its GitHub repository and pushed branch
   const { sessionId } = await b.peer.request<{ sessionId: string }>("session/new", { cwd: repo, mcpServers: [] });
   const r = await prompt(b, sessionId, "Reply with exactly: ok");
   const t = app.control.getThread((r._meta["cmux.cloud"] as { threadId: string }).threadId)!;
-  expect(t.repo).toEqual({ owner: "acme", name: "paint" });
-  // The folder is this computer's: the machine is never told to work in it.
-  expect(t.cwd).toBeNull();
+  expect(t.repo).toMatchObject({ owner: "acme", name: "paint", ref: "main" });
+  // The folder is this computer's: the machine works in its own clone, never in that path.
+  expect(t.cwd).not.toBe(repo);
+  expect(t.cwd!.endsWith("/repos/acme/paint")).toBe(true);
+  // The thread carries the chat's id, so the chat finds it again without its local map.
+  expect(t.clientRef).toBe(sessionId);
+  const found = (await (await fetch(`${app.url}/v1/threads?clientRef=${sessionId}`, { headers: { authorization: "Bearer tok-test" } })).json()) as { threads: { id: string }[] };
+  expect(found.threads.map((x) => x.id)).toEqual([t.id]);
+  // The start said which stage it was in.
+  const stages = app.store.events(t.id).flatMap((e) => (e.ev.t === "status" && e.ev.status === "starting" ? [e.ev.detail] : []));
+  expect(stages).toEqual(["machine", "clone", "harness"]);
+
+  // A bridge with no state file (another computer) loads the chat by its id and goes on in the same thread.
+  const other = bridge({ CMUX_CLOUD_V2_STATE: `${dir}/state-other` });
+  await other.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+  const loaded = await other.peer.request<{ _meta: Record<string, { threadId: string }> }>("session/load", { sessionId, cwd: repo, mcpServers: [] });
+  expect(loaded._meta["cmux.cloud"]!.threadId).toBe(t.id);
+  expect((await prompt(other, sessionId, "Reply with exactly: again")).stopReason).toBe("end_turn");
+  expect(app.store.events(t.id).filter((e) => e.ev.t === "user")).toHaveLength(2);
+  other.stop();
   b.stop();
+});
+
+test("the bridge signs in with an account's API token: the thread is that person's, in their team", async () => {
+  const me = await passwordSession({ baseUrl: app.url, email: `bridge-${process.pid}@example.com`, password: "correct horse battery staple", signup: true });
+  const { token } = await me.client().call<{ token: string }>("POST", "/v1/tokens", { name: "bridge" });
+  await me.end();
+  expect(token).toStartWith("cmux_pat_");
+  const b = bridge({ CMUX_CLOUD_V2_TOKEN: token });
+  await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+  const { sessionId } = await b.peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
+  const r = await prompt(b, sessionId, "Reply with exactly: mine");
+  expect(b.text()).toBe("mine");
+  const t = app.control.getThread((r._meta["cmux.cloud"] as { threadId: string }).threadId)!;
+  expect(t).toMatchObject({ teamId: me.team.id, createdBy: me.user.id, clientRef: sessionId });
+  b.stop();
+
+  // A token for one team cannot act in another by naming it.
+  const wrong = bridge({ CMUX_CLOUD_V2_TOKEN: token, CMUX_CLOUD_V2_TEAM: "team_someone_else" });
+  await wrong.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+  const w = await wrong.peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
+  await expect(prompt(wrong, w.sessionId, "hello")).rejects.toThrow(/sign-in/);
+  wrong.stop();
 });

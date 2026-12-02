@@ -206,13 +206,17 @@ test("rename: PATCH sets the name, and refuses an empty or taken one", async () 
 test("TTL: a machine is deleted once its ttlAt passes, and a cleared TTL spares it", async () => {
   const gone = await newMachine(app, "ttl-gone");
   const stays = await newMachine(app, "ttl-stays");
-  await call(app, "PATCH", `/v1/machines/${stays.id}`, { ttlMs: 60 });
+  // No assertion here depends on how fast this process runs: the TTL that is cleared is far
+  // away, and the one that fires is checked against the clock only after the fact.
+  const far = await call<MachineLifecycleResponse>(app, "PATCH", `/v1/machines/${stays.id}`, { ttlMs: 3_600_000 });
+  expect(far.body.machine.ttlAt).toBeGreaterThan(Date.now() + 3_000_000);
   const cleared = await call<MachineLifecycleResponse>(app, "PATCH", `/v1/machines/${stays.id}`, { ttlAt: null });
   expect(cleared.body.machine.ttlAt).toBeNull();
+  const asked = Date.now();
   const set = await call<MachineLifecycleResponse>(app, "PATCH", `/v1/machines/${gone.id}`, { ttlMs: 60 });
-  expect(set.body.machine.ttlAt).toBeGreaterThan(Date.now());
-  expect(state(app, gone.id)).toBe("ready");
+  expect(set.body.machine.ttlAt).toBeGreaterThanOrEqual(asked + 60);
   await until(() => !app.control.getMachine(gone.id));
+  expect(Date.now()).toBeGreaterThanOrEqual(set.body.machine.ttlAt!); // not before its time
   expect(app.store.machines().find((m) => m.id === gone.id)!.state).toBe("deleted");
   await Bun.sleep(100);
   expect(state(app, stays.id)).toBe("ready");
@@ -222,10 +226,11 @@ test("TTL: a machine is deleted once its ttlAt passes, and a cleared TTL spares 
 test("keep: a kept machine is not idle-paused, until its keep expires", async () => {
   const kept = await newMachine(idle, "kept");
   const plain = await newMachine(idle, "plain");
-  const r = await call<MachineLifecycleResponse>(idle, "PATCH", `/v1/machines/${kept.id}`, { keepForMs: 600 });
-  expect(r.status).toBe(200);
-  expect(r.body.machine.keep).toBe(true);
-  expect(r.body.keepUntil).toBeGreaterThan(Date.now());
+  // A keep that outlasts any slow run of this test: what follows cannot race its expiry.
+  const long = await call<MachineLifecycleResponse>(idle, "PATCH", `/v1/machines/${kept.id}`, { keepForMs: 3_600_000 });
+  expect(long.status).toBe(200);
+  expect(long.body.machine.keep).toBe(true);
+  expect(long.body.keepUntil).toBeGreaterThan(Date.now() + 3_000_000);
   expect((await call(idle, "PATCH", `/v1/machines/${plain.id}`, { keep: false, keepForMs: 50 })).status).toBe(400);
 
   await until(() => state(idle, plain.id) === "paused");
@@ -233,7 +238,10 @@ test("keep: a kept machine is not idle-paused, until its keep expires", async ()
   const life = await call<MachineLifecycleResponse>(idle, "GET", `/v1/machines/${kept.id}/lifecycle`);
   expect(life.body.machine.keep).toBe(true);
 
-  // The expiry clears keep, and the idle pause then applies again.
+  // The expiry clears keep, and the idle pause then applies again. The keep is cut short here,
+  // and the clock is read only after it was seen cleared.
+  const r = await call<MachineLifecycleResponse>(idle, "PATCH", `/v1/machines/${kept.id}`, { keepForMs: 100 });
+  expect(r.body.machine.keep).toBe(true);
   await until(() => idle.control.getMachine(kept.id)!.keep === false);
   expect(Date.now()).toBeGreaterThanOrEqual(r.body.keepUntil!);
   await until(() => state(idle, kept.id) === "paused");
