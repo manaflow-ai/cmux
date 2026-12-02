@@ -361,6 +361,13 @@ impl Hub {
                 Some(&session.read_meta(|m| m.cwd.clone())),
                 dead && !signed_out,
             );
+            // Drop any prewarmed processes for this harness so a retry after re-signing in
+            // (including on macOS Keychain, which the pool auth fingerprint cannot observe)
+            // never picks up a process warmed under the expired session.
+            if signed_out || crate::recovery::auth_kind(&e.message).is_some() {
+                let harness = session.read_meta(|m| m.harness.clone());
+                self.pool_evict_harness(&harness);
+            }
             // After the agent's own reason: its fallback could not take the turn, and why.
             super::fallback_start::say_fallback(e);
         }
@@ -493,7 +500,12 @@ impl Hub {
                     self.append(session, "mux", "turn_error", record);
                     self.note_model_refusal(session, &e.message);
                     self.goal_turn_ended(session, prompt_id, false);
-                    if !detached {
+                    // A turn acpmux ended as stalled holds nothing for the person's Resume: its
+                    // hung agent restarts and the turn goes on by itself (`stalled_turn.rs`), and
+                    // a prompt waiting behind it goes in now (Leo, 2026-11-30, on "Paused after an
+                    // error: the agent showed no sign of work for 10m": "we don't need to show
+                    // this message").
+                    if !detached && !Self::is_stalled_error(&e.message) {
                         self.pause_queue(session, turn_id);
                     }
                     let mut msg = json!({"status": "failed", "error": e.message, "code": e.code, "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});

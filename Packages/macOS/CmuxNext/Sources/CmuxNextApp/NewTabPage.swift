@@ -157,7 +157,7 @@ enum NewTabPage {
         NewTabPageHandler(
             open: open,
             typeAhead: { [weak services] key, text in services?.newTabTypeAhead.update(key, text: text) },
-            remember: { [weak services] pick in services?.newTabChoices.remember(pick) },
+            remember: { [weak services] pick in services?.newTabChoices.remember(pick); services?.newTabSpares.choicesDidChange() },
             edit: { [weak services] edit in if let services { self.edit(edit, services: services) } },
             jump: { [weak services] target, id in if let services { jump(target, id: id, services: services) } },
             editShortcut: { [weak services] kind in if let services { editShortcut(kind, services: services) } },
