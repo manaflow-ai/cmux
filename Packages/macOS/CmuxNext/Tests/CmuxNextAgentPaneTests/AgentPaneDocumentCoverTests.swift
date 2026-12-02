@@ -281,8 +281,9 @@ struct AgentPaneDocumentCoverTests {
         let (view, window) = try await Self.paintedWithPicture()
         let page = try #require(view.page)
         defer { page.close(); window.close() }
+        let before = "loadingUp=\(view.loadingView.superview === view) loadingHidden=\(view.loadingView.isHidden) painted=\(view.model.hasPainted) crash=\(view.crashNotice != nil) reloadCover=\(view.reloadCover != nil) holdsAway=\(view.holdsPageAway) frame=\(view.documentCover.frame != nil)"
         page.reload()
-        #expect(view.documentCover.isShown)
+        #expect(view.documentCover.isShown, "DIAG \(before) after: cause=\(String(describing: view.documentCover.cause)) loadingUp=\(view.loadingView.superview === view) covers=\(view.documentCover.covers) docsSince=\(view.documentCover.documentsSince)")
         let center = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
         #expect(view.documentCover.view.hitTest(view.documentCover.view.convert(center, from: view)) == nil, "the cover took a click meant for the page")
         // Keys: the cover never takes the keyboard; the page's view keeps first responder.
