@@ -7,7 +7,7 @@
 // swapHandoff.ts) and reloads. Hidden, nothing shows meanwhile, and the swapped-in document puts back its scroll,
 // fields and focus owner before it is shown again.
 //
-// The host already lets an idle hidden chat's page go (HiddenChatPages.swift, after 10 s, warm set after 60 s).
+// The host already lets an idle hidden chat's page go (HiddenChatPages.swift, after 10 s, warm set after 5 min).
 // This sheds what the pages it keeps grew: a working chat's, a pinned tab's, the warm set's.
 //
 // It never rebuilds a page that holds what a reload would lose (`pageReleaseHold`: an unsent prompt, a

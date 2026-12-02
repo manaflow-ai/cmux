@@ -45,6 +45,15 @@ import Testing
         #expect(RendererPacking.nextMove(pages, cap: 8) == 9)
     }
 
+    @Test func aChatThePersonCanSeeIsNeverRebuilt() {
+        // 2026-12-01: a chat read in place, with no input for 3 s, was torn down and loaded again under its picture.
+        #expect(!RendererPacking.mayRebuildShownChat(onScreen: true, inSight: true))
+        // Its window covered, miniaturized or hidden: the move goes on, unseen.
+        #expect(RendererPacking.mayRebuildShownChat(onScreen: true, inSight: false))
+        // Not mounted in a window: the hidden-page release lets it go instead.
+        #expect(!RendererPacking.mayRebuildShownChat(onScreen: false, inSight: false))
+    }
+
     @Test func theOldestRendererNeverMoves() {
         #expect(RendererPacking.nextMove([page(1, in: 1, movable: true)], cap: 8) == nil)
         #expect(RendererPacking.nextMove([page(9, in: 2, movable: true)], cap: 0) == nil)

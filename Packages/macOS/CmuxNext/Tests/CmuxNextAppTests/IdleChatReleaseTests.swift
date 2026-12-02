@@ -80,6 +80,7 @@ import Testing
         let host = Host()
         let planner = HiddenChatPages(host: host, deadline: Deadline(), freezeDeadline: Deadline())
         host.planner = planner
+        planner.physicalMemory = 16 << 30 // the warm set's size is the same on every Mac that runs this
         planner.pairedFace = { [weak host] in host?.paired.contains($0) ?? false }
         planner.update(setting: setting, pressure: pressure)
         return (planner, host)
@@ -217,7 +218,7 @@ import Testing
         }
         Self.advance(HiddenChatPages<Host>.minimumHidden, planner, host)
         // The warm set's size, written out so this test also runs (and fails) on a planner without one.
-        let warm = Array(order.suffix(2))
+        let warm = Array(order.suffix(6))
         #expect(Set(host.pages.keys) == Set(warm), "hidden idle chats past the warm set kept their page: \(host.pages.keys.sorted())")
         #expect(host.released == Array(order.dropLast(warm.count)), "released out of least-recently-seen order: \(host.released)")
         #expect(planner.hasDeadline, "the warm set has no idle deadline")
@@ -239,18 +240,44 @@ import Testing
         #expect(Set(host.pages.keys) == ["tab_busy"], "the warm set outlived the idle wait: \(host.pages.keys.sorted())")
     }
 
-    /// A chat due at once (archived) takes no place in the warm set: the two newest idle chats it would have
+    /// The warm set is sized for going between the chats in use (2026-12-01, a chat that blinks and
+    /// blanks now and then: with 2 warm chats for 60 s most switches met a page built from nothing): 6 chats on a Mac with
+    /// 16 GB or more, 4 below, for 5 minutes. Memory pressure brings back the 2 chats, and their pages go at once.
+    @Test func theWarmSetCoversTheChatsInUseAndShrinksUnderPressure() {
+        typealias Pages = HiddenChatPages<Host>
+        #expect(Pages.warmHidden(physicalBytes: 8 << 30, pressure: .normal) == 4)
+        #expect(Pages.warmHidden(physicalBytes: 16 << 30, pressure: .normal) == 6)
+        #expect(Pages.warmHidden(physicalBytes: 64 << 30, pressure: .normal) == 6, "the warm set grows with memory: open chats are not flat")
+        #expect(Pages.warmHidden(physicalBytes: 64 << 30, pressure: .warning) == 2)
+        #expect(Pages.idleRelease >= 300, "a chat left for a few minutes is built from nothing")
+
+        let (planner, host) = Self.make()
+        let order = (0..<6).map { "tab_\($0)" }
+        for key in order {
+            Self.hide(key, planner, host)
+            host.elapsed += .seconds(1)
+        }
+        Self.advance(4 * 60, planner, host)
+        #expect(Set(host.pages.keys) == Set(order), "a chat of the warm set was let go inside its wait: \(host.released)")
+
+        planner.update(setting: .fallback, pressure: .warning)
+        host.finish()
+        #expect(host.pages.isEmpty, "memory pressure kept the larger warm set past its shorter wait: \(host.pages.keys.sorted())")
+    }
+
+    /// A chat due at once (archived) takes no place in the warm set: the newest idle chats it would have
     /// pushed out keep their page for the idle wait.
     @Test func aChatDueAtOnceTakesNoWarmPlace() {
         let (planner, host) = Self.make()
-        for key in ["tab_old", "tab_warm_a", "tab_warm_b", "tab_archived"] {
+        let warm = (0..<6).map { "tab_warm_\($0)" }
+        for key in ["tab_old"] + warm + ["tab_archived"] {
             if key == "tab_archived" { host.archived = [key] }
             Self.hide(key, planner, host)
             host.elapsed += .seconds(1)
         }
         Self.advance(HiddenChatPages<Host>.minimumHidden, planner, host)
         #expect(Set(host.released) == ["tab_old", "tab_archived"], "released: \(host.released)")
-        #expect(Set(host.pages.keys) == ["tab_warm_a", "tab_warm_b"], "an archived chat took a warm place: \(host.pages.keys.sorted())")
+        #expect(Set(host.pages.keys) == Set(warm), "an archived chat took a warm place: \(host.pages.keys.sorted())")
     }
 
     @Test func theLeastRecentlySeenChatGoesFirst() {
@@ -260,7 +287,7 @@ import Testing
             Self.hide(key, planner, host)
             host.elapsed += .seconds(5)
         }
-        // All due at once: asked oldest hidden first (the hides above already asked for the chats past the warm set).
+        // All due at once: asked oldest hidden first.
         host.requested = []
         host.elapsed += .seconds(10 * 60)
         planner.replan()
