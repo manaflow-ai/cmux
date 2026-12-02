@@ -16,8 +16,19 @@ struct SubagentUnseen: Equatable {
     /// The transcript's rows now, and whether the reader is on the end. True when the count changed.
     @discardableResult
     mutating func update(rows: [TurnRow], following: Bool) -> Bool {
-        // Gap 6, red step: nothing is counted yet.
-        false
+        let was = count
+        if following {
+            lastSeen = nil
+            count = 0
+        } else if let lastSeen {
+            // From the end: only the rows that arrived are looked at. A row that is gone (it left the
+            // window) keeps the count as it was.
+            if let at = rows.lastIndex(where: { $0.id == lastSeen }) { count = rows.count - 1 - at }
+        } else {
+            lastSeen = rows.last?.id
+            count = 0
+        }
+        return count != was
     }
 }
 

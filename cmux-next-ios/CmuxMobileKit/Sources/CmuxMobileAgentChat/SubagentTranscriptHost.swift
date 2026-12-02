@@ -99,7 +99,49 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     /// cuts to one screen short first, then slides the last screen); with Reduce Motion it lands at
     /// once.
     func jumpToEnd() {
-        // Gap 6, red step: the jump is not made yet.
+        let scrollView = list.collectionView
+        // A fling still moving the page would carry it past the jump's target.
+        scrollView.haltScrollMomentum()
+        let slides = !reducesMotion()
+        jumping = slides
+        follow.follows = true
+        scrollView.layoutIfNeeded()
+        let target = bottomOffset
+        guard slides, abs(target - scrollView.contentOffset.y) > 0.5 else {
+            jumping = false
+            scrollView.contentOffset.y = target
+            syncFollowing()
+            return
+        }
+        let screen = scrollView.bounds.height
+        if target - scrollView.contentOffset.y > screen * 1.5 {
+            // Sliding across pages not drawn yet showed blank bands: cut, with no implicit animation.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            scrollView.contentOffset.y = target - screen
+            scrollView.layoutIfNeeded()
+            CATransaction.commit()
+        }
+        UIView.animate(springDuration: 0.4, bounce: 0) {
+            scrollView.contentOffset.y = target
+        } completion: { [weak self] _ in
+            guard let self else { return }
+            self.jumping = false
+            self.syncFollowing()
+            // Rows that landed during the slide grew the end: the next pass keeps it.
+            scrollView.setNeedsLayout()
+        }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let collectionView = list.collectionView
+        collectionView.frame = view.bounds
+        collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        collectionView.contentInsetAdjustmentBehavior = .always
+        collectionView.contentInset = UIEdgeInsets(top: 16, left: 0, bottom: 16, right: 0)
+        collectionView.alwaysBounceVertical = true
+        view.addSubview(collectionView)
     }
 
     override func viewDidLayoutSubviews() {
