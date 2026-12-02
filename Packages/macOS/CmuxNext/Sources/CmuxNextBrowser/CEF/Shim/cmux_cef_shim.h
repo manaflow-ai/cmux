@@ -202,6 +202,11 @@ typedef enum {
   // s1 = the host (host:port when not the default port), s2 = the realm.
   // Chromium waits for cmux_shim_auth_continue.
   CMUX_SHIM_AUTH_PROMPT = 52,
+  // A line from the page capture worker in the Screen Sharing helper (cmux_shim_capture_prepare):
+  // s1 = the worker's JSON line ({"ready":..}, {"permissions":..}, {"sources":..}, {"error":..},
+  // {"ended":..}, ...; cmux-tui/crates/cmux-rd-host/src/browser_capture.rs), or {"gone":{}} once its
+  // channel closed (it exited, or refused this process). browser 0.
+  CMUX_SHIM_CAPTURE_EVENT = 53,
 } cmux_shim_event_kind_t;
 
 typedef enum {
@@ -698,6 +703,28 @@ CMUX_SHIM_EXPORT int cmux_shim_download_control(int download_id, int command);
 // it unanswered (no dismissal is recorded; Chromium ends it with the page).
 // Returns 0 when the prompt is not waiting.
 CMUX_SHIM_EXPORT int cmux_shim_permission_continue(int prompt_token, int result);
+// Page capture in the Screen Sharing helper (plans/cmux-next/browser-permissions-shared-helper.md;
+// CEFShim/src/shim_capture.mm). 1 when the engine takes captures from the host (the fork's external
+// capture API); without it every call below does nothing and screen sharing stays in cmux.
+CMUX_SHIM_EXPORT int cmux_shim_capture_supported(void);
+// Makes the channel and frame port of a new worker and returns the descriptor the host starts
+// `cmux-screen-sharing __browser-capture` with, as its stdin and stdout (-1 on failure). A previous
+// worker's captures end and its channel closes.
+CMUX_SHIM_EXPORT int cmux_shim_capture_prepare(void);
+// The host started the worker as `pid` on that descriptor: the shim closes its own copy, says hello
+// and reads the worker (CAPTURE_EVENT). Returns 0 when nothing was prepared.
+CMUX_SHIM_EXPORT int cmux_shim_capture_attach(int pid);
+// Asks the worker: what 1 its grants, 2 macOS's Screen Recording prompt for the helper (then its
+// grants), 3 its displays and windows (request = the answer's id). The answer is a CAPTURE_EVENT.
+CMUX_SHIM_EXPORT int cmux_shim_capture_ask(int what, int request);
+// Answers a screen-share PERMISSION_PROMPT (prompt_token) with the person's pick: source is a
+// "display:<id>" or "window:<id>" the worker listed, label the name the page's track gets. Mints
+// that capture's single-use consent (60 s), registers it with the engine and grants the request
+// (video only). Returns 0, leaving the request waiting, when the prompt is not waiting, the source
+// is not one of those forms, no worker is attached or the engine refused the source.
+CMUX_SHIM_EXPORT int cmux_shim_display_capture_allow(int prompt_token, const char* source, const char* label);
+// Stops the screen captures of browser_id (the host's Stop Sharing).
+CMUX_SHIM_EXPORT void cmux_shim_browser_stop_capture(int browser_id);
 // Answers AUTH_PROMPT (token): a non-NULL user continues with user and password;
 // NULL cancels (the server's 401 page loads). Returns 0 when it is not waiting.
 CMUX_SHIM_EXPORT int cmux_shim_auth_continue(int token, const char* user, const char* password);

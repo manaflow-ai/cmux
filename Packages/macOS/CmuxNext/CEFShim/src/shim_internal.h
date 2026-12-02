@@ -20,6 +20,8 @@
 
 namespace cmux_shim {
 
+struct ForkExternalCaptureHandler;
+
 // Fork C API resolved with dlsym (include/cef_cmux.h in the artifact).
 struct ForkApi {
   int version = 0;
@@ -134,6 +136,21 @@ struct ForkApi {
   int (*browser_set_draw_on_input)(int, int) = nullptr;
   // API version 35: frames that mode drew for a key, so a bench can prove it is live, not inert.
   int (*draw_on_input_key_frames)(int) = nullptr;
+  // API N (external capture; bound by name until its number is assigned): page capture fed by the
+  // Screen Sharing helper (shim_capture.mm).
+  void (*set_external_capture_handler)(const ForkExternalCaptureHandler*, void*) = nullptr;
+  int (*browser_set_display_capture_source)(int, int, const char*, const char*) = nullptr;
+  int (*external_capture_frame)(uint64_t, void*, double, double, double, double, double, int64_t) = nullptr;
+  void (*external_capture_error)(uint64_t, const char*) = nullptr;
+  void (*browser_stop_capture)(int, int) = nullptr;
+};
+
+// cef_cmux.h's cmux_external_capture_handler_t: the fork calls start on a Chromium device thread for
+// the device it made for a registered capture source (kind 1 a display, 2 a window), and stop when
+// the device stops.
+struct ForkExternalCaptureHandler {
+  void (*start)(void* ctx, uint64_t device, const char* grant, int kind, int width, int height, double frame_rate);
+  void (*stop)(void* ctx, uint64_t device);
 };
 
 struct Host {
@@ -324,6 +341,17 @@ void ForgetPermissionPrompts();
 int AddAuthPrompt(CefRefPtr<CefAuthCallback> callback);
 int ContinueAuthPrompt(int token, const char* user, const char* password);
 void ForgetAuthPrompts();
+
+// A waiting getDisplayMedia() (PERMISSION_PROMPT with kPermissionDisplayCapture), UI thread:
+// Peek reads its browser and requesting origin; Continue grants it the desktop kinds in `grant`
+// that it asked for. Both return false when the token is not waiting.
+bool PeekDisplayCapture(int token, int* browser_id, std::string* origin);
+bool ContinueDisplayCapture(int token, uint32_t grant);
+
+// Page capture in the Screen Sharing helper (shim_capture.mm): the fork's handler, installed before
+// CefInitialize when the fork has the API; ForgetCaptures ends the worker before CefShutdown.
+void InstallExternalCapture();
+void ForgetCaptures();
 
 // Before CefShutdown: page requests waiting for their frame's URL (DeferredPageResource) stop
 // polling and are judged at once.
