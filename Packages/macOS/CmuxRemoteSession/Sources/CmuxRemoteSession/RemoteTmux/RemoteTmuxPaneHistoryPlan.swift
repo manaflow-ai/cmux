@@ -200,9 +200,10 @@ public struct RemoteTmuxPaneHistoryPlan: Equatable, Sendable {
     /// Use this when the reply's line count is not its row count, as with
     /// `capture-pane -J`, and pass the history size read right after the oldest chunk.
     /// - Parameter historySize: The pane's `history_size` once the oldest chunk was read.
-    /// - Returns: false for a plan with no growth room, which reads exactly what it planned.
+    /// - Returns: false for a truncated plan, whose ``isTruncated`` already says older rows
+    ///   went unread.
     public func oldestChunkMayHaveMissedRows(historySize: Int) -> Bool {
-        guard growthRows > 0, let oldest = chunks.first, let top = Int(oldest.start) else { return false }
+        guard !isTruncated, let oldest = chunks.first, let top = Int(oldest.start) else { return false }
         return historySize > -top
     }
 

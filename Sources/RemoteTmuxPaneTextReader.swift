@@ -11,9 +11,10 @@ import Foundation
 ///
 /// Rows can scroll into history between two chunks. The search this feeds can
 /// then see a row twice or miss one at a chunk edge, and the oldest chunk reads at most
-/// ``RemoteTmuxPaneHistoryPlan/growthRows`` rows past the history planned; it never
-/// reads past the pane's history. When more rows than that arrived, older history went
-/// unread and the text is marked truncated, as it is when that history size can't be read.
+/// ``RemoteTmuxPaneHistoryPlan/growthRows`` rows past the history planned (none when the
+/// plan had no room for them); it never reads past the pane's history. When more rows
+/// than that arrived, older history went unread and the text is marked truncated, as it
+/// is when that history size can't be read.
 @MainActor
 struct RemoteTmuxPaneTextReader {
     /// Sends one command and returns its reply.
@@ -76,7 +77,7 @@ struct RemoteTmuxPaneTextReader {
         // means rows scrolled in faster than the plan left room for, and older ones went
         // unread.
         var outgrewPlan = false
-        if !isCut, plan.growthRows > 0 {
+        if !isCut, !plan.isTruncated, !plan.chunks.isEmpty {
             guard !Task.isCancelled else { return nil }
             let reply = await query(RemoteTmuxControlConnection.paneHistoryShapeQueryCommand(paneId: paneId))
             if let line = reply.lines?.first, let now = RemoteTmuxPaneHistoryShape(reply: line) {
