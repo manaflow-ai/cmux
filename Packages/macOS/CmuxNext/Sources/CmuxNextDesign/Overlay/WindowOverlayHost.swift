@@ -262,10 +262,11 @@ public final class WindowOverlayHost {
             // In-tree pages: the overlays are views on top of the window's content (WindowOverlayHost+InWindow). A panel
             // left from a page window that showed (``servesPageWindows``) leaves first: its root comes off it below.
             if panel.parent === window, !detachPending { detachAfterEmptyFrame() }
-            let wasInWindow = isRootInWindow
+            // A modal keyed on the panel (beginModal's panel half) that moves with the root keeps the keyboard on the
+            // window, as one shown in-window takes it. Only that move: a modal being presented takes it in beginModal.
+            let movesKeyedModal = panel.acceptsKey && !isRootInWindow
             syncInWindowRoot(wanted: wanted)
-            // A modal that was in the panel keeps the keyboard on the window, as one shown in-window takes it.
-            if !wasInWindow, isRootInWindow, let top = handles.last(where: { $0.options.isModal }) {
+            if movesKeyedModal, isRootInWindow, let top = handles.last(where: { $0.options.isModal }) {
                 makeOverlayFirstResponder(Self.firstKeyView(in: top.content) ?? top.content)
             }
             placeAgentCursor()

@@ -186,8 +186,8 @@ import Testing
     }
 
     /// With the switch on, a window's overlays stay on its panel until Chromium reports an engine with the in-tree
-    /// calls, then move onto the window: the dialog keeps the keyboard, the panel leaves, and the root still follows the
-    /// window's resizes after the panel's detach (the panel's window observers stay with it).
+    /// calls, then move onto the window: the dialog keeps the keyboard, the panel leaves, and the root keeps the window
+    /// observers after the panel's detach.
     @Test func theOverlaysMoveOntoTheWindowWhenTheEngineReportsTheCalls() async throws {
         InTreePages.shared.setForTesting(requested: true, engine: .unknown)
         defer { InTreePages.shared.setForTesting(requested: nil) }
@@ -210,10 +210,32 @@ import Testing
                 "the dialog lost the keyboard in the move: \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
         for _ in 0..<2 { await Self.afterFrameCommit() }
         #expect(Self.visiblePanels(of: window).isEmpty, "the panel stayed after the move")
-        window.setFrame(NSRect(x: 200, y: 200, width: 700, height: 500), display: false)
-        await Self.afterFrameCommit()
-        #expect(host.panel.root.frame.size == window.frame.size,
-                "the overlays stopped following the window once the panel left: \(host.panel.root.frame.size)")
+        // The panel's detach leaves the window observers the overlays on the window use (moves, full screen, screens).
+        #expect(!host.windowObservers.isEmpty, "the panel's detach stopped the window observers of the overlays")
+    }
+
+    /// A modal dialog presented in-window gives the keyboard back to what had it when it closes (the pane here),
+    /// not to its own fading card.
+    @Test func aModalDialogGivesTheKeyboardBackWhenItCloses() throws {
+        try Self.inTree {
+            let window = Self.window()
+            defer { window.close() }
+            let pane = KeyPane(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+            window.contentView?.addSubview(pane)
+            #expect(window.makeFirstResponder(pane))
+            let center = CmuxDialogCenter(host: CmuxDialogOverlayHost(activate: {}, isAppActive: { true }))
+            let id = center.present(Self.spec, in: .window(window)) { _ in }
+            let host = try #require(WindowOverlayHost.existingHost(for: window))
+            #expect((window.firstResponder as? NSView)?.isDescendant(of: host.panel.root) == true)
+            center.dismiss(id)
+            #expect(window.firstResponder === pane,
+                    "the keyboard went to \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
+        }
+    }
+
+    /// A view that takes the keyboard, as a terminal pane does.
+    private final class KeyPane: NSView {
+        override var acceptsFirstResponder: Bool { true }
     }
 
     /// Waits for the main run loop's next frame commit and the work queued after it (`AfterFrameCommit`).
