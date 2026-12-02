@@ -11,9 +11,12 @@ process is /usr/local/bin/tailscaled), this tool measures the rows that need no 
               display time and keeps exact pixel rows and columns of it. A response frame is a frame whose kept
               pixels changed INSIDE the row's response region; a change elsewhere (sidebar, tab titles) is not one.
   Chrome arm  parity_chrome_cdp.py: DevTools input, Chrome's own trace (EventLatency / presented frames).
-  The page rows (PAGE_ROWS) drive the Chromium page's child window, which exists only with in-tree pages off (on by
-  default): a run with one of them launches every cmux app with CMUX_IN_TREE_PAGES=0 (in_tree_mode.py), and a launch
-  whose app reports another mode is "not run".
+  key-field, scroll-page and tab-switch find the Chromium page by its child window (page_box: debug.layers
+  child_windows) and send it debug.key / debug.mouse with target page; that window exists only with in-tree pages off
+  (on by default). The other rows show a Chromium page too (cmdt-first, window-resize, every loaded row's CPU page). So
+  `run` launches every cmux app with CMUX_IN_TREE_PAGES=0 (in_tree_mode.py), whatever rows it measures, until
+  debug.key and debug.mouse scroll have in-tree routes; a launch whose app reports another mode is "not run", and
+  each cmux entry records the mode it ran (`in_tree_requested`, `in_tree`).
 
 Every latency sample is "the bench's send stamp -> the frame's time" in both arms (Chrome: `send_ms`). The hop from
 the keyboard through WindowServer to the app is in NO number, and the two frame clocks differ (cmux: the display
@@ -82,9 +85,6 @@ from made_workspace import made_workspace  # noqa: E402
 METHOD = ("app-clock: socket input (no OS event), frames from the app's own ScreenCaptureKit recorder (display "
           "time); the OS input hop is not measured")
 ROWS = ["key-field", "key-terminal", "scroll-page", "scroll-terminal", "cmdt-first", "tab-switch", "window-resize"]
-# The rows that find the page by its child window (page_box: debug.layers child_windows) and send it debug.key /
-# debug.mouse with target page. That window exists only with in-tree pages off, and they are on by default.
-PAGE_ROWS = ("key-field", "scroll-page", "tab-switch")
 NOT_BY_APP_CLOCK = {
     "key-native": "Chrome's omnibox takes no DevTools key event",
     "cmdt-interactive": "omnibox typing after Cmd-T needs OS key events in Chrome",
@@ -232,7 +232,7 @@ class Cmux:
     # `run --keep-movies`: stop_recording keeps each recording's movie; `prune_movies` then leaves the first and the
     # worst of an entry, so a person can open what the numbers measured.
     keep_movies = False
-    # `run` with a PAGE_ROWS row: "off" for every launch of the run (one mode in one table); launch() refuses another.
+    # `run`: "off" for every launch of the run (one mode in one table, module doc); launch() refuses another.
     in_tree = "keep"
 
     def __init__(self, bundle, out, server, screen):
@@ -253,7 +253,8 @@ class Cmux:
             self.app.launch(timeout=180)
         except LaunchError as error:
             raise NotRun(f"cmux did not launch: {error.reason}") from error
-        problem = in_tree_mode.mismatch(self.in_tree, in_tree_mode.read(self.app.rpc))
+        self.in_tree_status = in_tree_mode.read(self.app.rpc)
+        problem = in_tree_mode.mismatch(self.in_tree, self.in_tree_status)
         if problem:
             self.quit()
             raise NotRun(f"cmux: {problem}")
@@ -772,6 +773,7 @@ def cmux_row(bundle, out, server, screen, hz, row, load, run_index, note="", dis
     try:
         cmux = Cmux(bundle, os.path.join(out, "work", f"cmux-{row}-{load}-{run_index}"), server, screen).launch()
         base["gui_session"] = cmux.app.gui_session
+        base.update(in_tree_mode.record(Cmux.in_tree, cmux.in_tree_status))
         result = RUNNERS[row](cmux, server, hz, load == "load", random.Random(f"{row}-{load}-{run_index}"))
         fault = screen_fault(result, hz, display_wanted)
         if fault:
@@ -870,9 +872,8 @@ def run(args):
     log(f"console {machine['console']}; displays {machine['displays']}")
     results = open(os.path.join(out, "results.jsonl"), "a")
     Cmux.keep_movies = bool(getattr(args, "keep_movies", False))
-    if any(row in PAGE_ROWS for row in rows):
-        Cmux.in_tree = "off"
-        in_tree_mode.apply(Cmux.in_tree)  # BenchApp passes it to every cmux launch of the run
+    Cmux.in_tree = "off"  # every row shows a Chromium page (module doc), so one mode for the whole run
+    in_tree_mode.apply(Cmux.in_tree)  # BenchApp passes it to every cmux launch of the run
     filmed = {}  # (row, load) -> [(movie or None, samples)] of the cmux arm, one item for each round (`filmed_round`)
 
     def record(entry):

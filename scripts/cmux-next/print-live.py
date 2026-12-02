@@ -266,6 +266,8 @@ try:
     if CHROMIUM:
         in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
         check(in_tree_problem is None, in_tree_problem or "in-tree pages are off")
+        if in_tree_problem:
+            raise SystemExit(1)  # the finally quits the app; failures past this would only echo this one
     for engine in opts.engines.split(","):
         run_engine(engine)
 finally:

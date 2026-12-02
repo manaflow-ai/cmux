@@ -120,8 +120,9 @@ public final class InTreePages {
 
     /// Whether pages are in the tree in this process: requested, and the loaded engine has the calls. Until Chromium
     /// loads and reports its support (``engineResolved(_:)``) nothing in-tree runs, so a launch whose engine lacks the
-    /// calls, or where Chromium never starts, behaves as with the switch off from its first window on.
-    public var isActive: Bool { isRequested && engine == .supported }
+    /// calls, or where Chromium never starts, behaves as with the switch off from its first window on. The engine is
+    /// read first, so nothing latches the switch before Chromium reports (after Debug Settings has started).
+    public var isActive: Bool { engine == .supported && isRequested }
 
     /// The browser read the engine's support once Chromium loaded. When that changes ``isActive`` (the engine has the
     /// calls, or turned out to lack them), the overlay hosts are told directly: their overlays move into the window or
