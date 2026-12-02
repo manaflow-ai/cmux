@@ -202,17 +202,22 @@ class PendingPopups {
   }
 
   // The popup of `opener` a new tab belongs to: the oldest live one whose
-  // target URL is exactly `url`. False when `url` is unknown (empty) or no
-  // live popup has it: a tab that cannot be matched gets no popup, so no
+  // target URL is exactly `url`, a popup before a link open (a page's
+  // window.open of the URL its link opens takes its own popup; the link open
+  // stays for the link's tab). False when `url` is unknown (empty) or no live
+  // record has it: a tab that cannot be matched gets no popup, so no
   // disposition and no user gesture (never a guess).
   bool Take(int opener, const std::string& url, int64_t now_ms, PendingPopup* out) {
     Expire(now_ms);
     if (url.empty()) return false;
-    for (size_t i = 0; i < entries_.size(); ++i) {
-      if (entries_[i].opener != opener || entries_[i].popup.url != url) continue;
-      *out = std::move(entries_[i].popup);
-      entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(i));
-      return true;
+    for (const bool link_open : {false, true}) {
+      for (size_t i = 0; i < entries_.size(); ++i) {
+        const Entry& entry = entries_[i];
+        if (entry.opener != opener || entry.popup.url != url || (entry.popup.popup_id == kLinkOpen) != link_open) continue;
+        *out = std::move(entries_[i].popup);
+        entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(i));
+        return true;
+      }
     }
     return false;
   }
@@ -292,12 +297,17 @@ class PendingPopups {
 // into a window, where its URL is known: AFTER_CREATED's packing, with the
 // popup's features and URL, for the popup of `opener` (or, with no opener,
 // the link open of any page) whose URL is `visible`, or with no URL yet the
-// only popup of `opener`, its gesture dropped; else 0 (nothing to change). Only a tab noted at its creation (`unmatched`, which it leaves) is
-// matched, and only once.
+// only popup of `opener`, its gesture dropped; else 0 (nothing to change). Only a tab noted at its creation
+// (`unmatched`: the time it was noted; it leaves it) is matched, only once, and only within a record's lifetime
+// of its note (a tab noted, placed, then moved much later takes nothing).
 inline int64_t TakeInsertedCreatedBy(PendingPopups& popups, std::map<int, int64_t>& unmatched, int browser, int opener,
                                      const std::string& visible, int64_t now_ms, std::string* features,
                                      std::string* url) {
-  if (unmatched.erase(browser) == 0) return 0;
+  const auto noted = unmatched.find(browser);
+  if (noted == unmatched.end()) return 0;
+  const int64_t age = now_ms - noted->second;
+  unmatched.erase(noted);
+  if (age > PendingPopups::kLifetimeMs || age < 0) return 0;
   PendingPopup popup;
   bool found = opener > 0 ? popups.Take(opener, visible, now_ms, &popup)
                            : popups.TakeLinkOpen(visible, now_ms, &opener, &popup);

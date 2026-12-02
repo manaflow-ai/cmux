@@ -578,9 +578,11 @@ class Client : public CefClient,
 
   // A Command-click or middle click on a link (NEW_BACKGROUND_TAB), or a
   // Shift-Command-click (NEW_FOREGROUND_TAB), comes here, not to
-  // OnBeforePopup: Chromium makes the tab itself, with no opener. Its
-  // AFTER_CREATED takes this record by URL (TakePopup), so the App opens it
-  // as the click asked, a background tab for a Command-click as in Chrome.
+  // OnBeforePopup: Chromium makes the tab itself, with no opener and no URL
+  // yet. Its insertion into a window takes this record by URL
+  // (TakeInsertedCreatedBy; AFTER_CREATED, TakePopup, when it has a URL
+  // already), so the App opens it as the click asked, a background tab for a
+  // Command-click as in Chrome.
   // Chromium goes on as it decides.
   bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, const CefString& target_url,
                         WindowOpenDisposition target_disposition, bool user_gesture) override {

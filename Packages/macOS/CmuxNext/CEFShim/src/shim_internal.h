@@ -288,7 +288,8 @@ void RememberPopup(int opener, int popup_id, const std::string& url, int disposi
 void AbortPopup(int opener, int popup_id);
 // A link a page opens through OpenURLFromTab (a Command-click or middle click
 // on a link: a new tab, no OnBeforePopup); the tab Chromium makes for it
-// has no opener and takes it by URL at its AFTER_CREATED (TakePopup).
+// has no opener and no URL yet at its AFTER_CREATED, so it takes this record
+// by URL when the fork inserts it into a window (TakeInsertedCreatedBy).
 void RememberLinkOpen(int opener, const std::string& url, int disposition, bool user_gesture);
 // Returns opener << 32 | user_gesture << 16 | disposition for AFTER_CREATED's
 // b, the window features ("x,y,width,height" or "") and the target URL. Takes
