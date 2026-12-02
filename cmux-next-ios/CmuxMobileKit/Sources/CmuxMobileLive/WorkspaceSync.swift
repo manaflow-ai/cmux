@@ -207,6 +207,7 @@ public final class WorkspaceSync {
         }
         let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName,
                                           firstWindow: ListFirstWindow.honors(macID, defaults: firstWindowDefaults),
+                                          recentOrder: ListFirstWindow.honorsRecent(macID, defaults: firstWindowDefaults),
                                           macID: macID)
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
@@ -226,6 +227,8 @@ public final class WorkspaceSync {
         var sentKnown = false
         /// The setup list asked for the first window (`ListFirstWindow`).
         var sentFirstWindow = false
+        /// The setup list asked for recent ordering on its first window.
+        var sentRecentOrder = false
         /// The setup list sent the revision of the tree this process held for the Mac (`heldKnown`).
         var sentHeld: WorkspaceProjection.KnownTree?
     }
@@ -255,10 +258,12 @@ public final class WorkspaceSync {
     /// order; events after the subscribe wait in the client's stream. Does not
     /// wait for the answers (a Mac that pairs holds them until `auth` passes).
     /// With `firstWindow` (the Mac advertised `list-workspaces-page-v1` last time) the list
-    /// is the first window only (`ListFirstWindow`); the whole tree follows after it is drawn.
+    /// is the first window only (`ListFirstWindow`); a Mac that also advertised recent ordering
+    /// gets that order on the bounded page. A later explicit refresh supplies the whole tree.
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String,
         firstWindow: Bool = false,
+        recentOrder: Bool = false,
         macID: String? = nil,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline,
@@ -270,7 +275,7 @@ public final class WorkspaceSync {
         // tree, no first window) (Leo, 2026-11-24: "deltas can be sipped and maintained").
         let held = sendsKnown ? macID.flatMap { id in heldKnown.withLock { $0[id] } } : nil
         let listParams = held.map { Self.listParams(known: $0, sendsKnown: true) }
-            ?? Self.setupListParams(sendsKnown: sendsKnown, firstWindow: firstWindow)
+            ?? Self.setupListParams(sendsKnown: sendsKnown, firstWindow: firstWindow, recentOrder: recentOrder)
         let client = DaemonClient(channel: channel, orderedEvents: true)
         await client.start()
         let replies = Task.detached { () -> [Result<DaemonClient.ReceivedLine, any Error>] in
@@ -292,6 +297,7 @@ public final class WorkspaceSync {
             return replies
         }
         return Prepared(client: client, replies: replies, sentKnown: sendsKnown, sentFirstWindow: firstWindow && held == nil,
+                        sentRecentOrder: firstWindow && recentOrder && held == nil,
                         sentHeld: held)
     }
 
@@ -376,6 +382,7 @@ public final class WorkspaceSync {
             listsKnown = setup.listsKnown
             Self.setupSendsKnown.withLock { $0 = setup.listsKnown }
             ListFirstWindow.note(macID, honors: setup.pages, defaults: firstWindowDefaults)
+            ListFirstWindow.noteRecent(macID, honors: setup.recentOrder, defaults: firstWindowDefaults)
             // A reconnect's list counts a prompt only by its own time (a turn already running
             // when the link came back is not a new prompt at the moment it is seen).
             for (surface, state) in setup.agents.bySurface where state.updatedAt != nil {
@@ -397,11 +404,12 @@ public final class WorkspaceSync {
                 arrangementSequence = personal.sequence
             }
             var snapshot = try replies[4].get()
-            if prepared.sentKnown || prepared.sentFirstWindow, (try? Self.check(snapshot.data)) == nil {
+            if prepared.sentKnown || prepared.sentFirstWindow || prepared.sentRecentOrder,
+               (try? Self.check(snapshot.data)) == nil {
                 // Sent `known` or `limit` on the last Mac's word and this one refused it: list
                 // again with only what this connection's `identify` advertised.
                 snapshot = try await client.requestOrdered("list-workspaces", params: Self.setupListParams(
-                    sendsKnown: setup.listsKnown, firstWindow: setup.pages))
+                    sendsKnown: setup.listsKnown, firstWindow: setup.pages, recentOrder: setup.recentOrder))
                 guard self.client === client, !Task.isCancelled else {
                     await closeFailedClient(client)
                     return
@@ -452,8 +460,8 @@ public final class WorkspaceSync {
                     return
                 }
                 Self.noteHeld(listed, macID: macID)
-                // A first window: draw it over the rows already held; the whole tree follows
-                // from `refresh()` below, in the background.
+                // A first window: draw it over the rows already held. Older rows stay deferred
+                // until an explicit full read.
                 if ListFirstWindow.isPartial(snapshot.data) { next = ListFirstWindow.drawn(next, keeping: kept) }
             }
             // Setup subscribed before its list. Replay every setup event;
@@ -472,7 +480,7 @@ public final class WorkspaceSync {
             // registered before bind returns, so a `listNow()` right after joins it instead of
             // racing a detached start (which made a second list or not by scheduling: run
             // 46250789336, six unchanged answers for five lists).
-            startRefresh()
+            if !ListFirstWindow.isPartial(snapshot.data) { startRefresh() }
         } catch {
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
@@ -842,7 +850,7 @@ public final class WorkspaceSync {
         pendingPublication = nil
     }
 
-    private nonisolated static func decodeSetup(_ replies: [Result<Data, any Error>]) throws -> (identity: String?, agents: AgentStates, listsKnown: Bool, pages: Bool) {
+    private nonisolated static func decodeSetup(_ replies: [Result<Data, any Error>]) throws -> (identity: String?, agents: AgentStates, listsKnown: Bool, pages: Bool, recentOrder: Bool) {
         _ = try check(replies[0].get())
         let identify = try check(replies[1].get())["data"] as? [String: Any]
         _ = try check(replies[2].get())
@@ -854,7 +862,9 @@ public final class WorkspaceSync {
         }
         let identity = identify.map { "\($0["app"] as? String ?? "cmux-tui") \($0["version"] as? String ?? "") protocol \($0["protocol"] as? Int ?? 0)" }
         let capabilities = identify?["capabilities"] as? [String] ?? []
-        return (identity, agents, capabilities.contains(Self.knownCapability), capabilities.contains(ListFirstWindow.capability))
+        return (identity, agents, capabilities.contains(Self.knownCapability),
+                capabilities.contains(ListFirstWindow.capability),
+                capabilities.contains(ListFirstWindow.recentCapability))
     }
 
     public func refresh() async {
@@ -1037,10 +1047,11 @@ public final class WorkspaceSync {
     }
 
     /// The setup batch's `list-workspaces` params: `known` (`{}`) when the daemon takes it, and
-    /// the first window's `limit` when it takes that (`ListFirstWindow`). A first window carries
-    /// no `tree_revision`, so the `refresh()` after it sends `known: {}` and gets the whole tree.
-    nonisolated static func setupListParams(sendsKnown: Bool, firstWindow: Bool) -> [String: Any] {
-        listParams(known: nil, sendsKnown: sendsKnown).merging(ListFirstWindow.params(honors: firstWindow)) { $1 }
+    /// the first window's `limit`/recent order when it takes those (`ListFirstWindow`). A first
+    /// window carries no `tree_revision`; older rows stay deferred until an explicit full read.
+    nonisolated static func setupListParams(sendsKnown: Bool, firstWindow: Bool, recentOrder: Bool = false) -> [String: Any] {
+        listParams(known: nil, sendsKnown: sendsKnown).merging(
+            ListFirstWindow.params(honors: firstWindow, recent: recentOrder)) { $1 }
     }
 
     /// Whether `reply` is the daemon's `{"unchanged": true}` answer to a `known` (the held
