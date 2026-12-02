@@ -87,9 +87,8 @@ public final class NewTabChoiceMemory {
         var picks = picks ?? AgentPaneLastPicks()
         if pick.forCloud {
             // Cloud's own bucket: this Mac's last agent and picks stay as they were.
-            let same = !pick.exact && picks.cloud?.harness == pick.agent ? picks.cloud : nil
-            let model = pick.model ?? same?.model ?? AgentPaneLastPicks.defaultModel
-            let effort = pick.effort ?? same?.effort
+            let model = pick.model ?? (picks.cloud?.harness == pick.agent ? picks.cloud?.model : nil) ?? AgentPaneLastPicks.defaultModel
+            let effort = pick.effort ?? (picks.cloud?.harness == pick.agent ? picks.cloud?.effort : nil)
             picks.cloud = .init(harness: pick.agent, model: model, effort: effort)
         } else {
             defaults.set(pick.agent, forKey: Self.agentKey)
