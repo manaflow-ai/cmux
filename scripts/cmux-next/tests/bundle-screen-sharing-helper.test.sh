@@ -82,15 +82,20 @@ expect_one_helper() { # <case> <expected helper name> <expected id>
 run
 expect_one_helper "first build, no Info.plist" "$NAME" "$ID.screen-sharing"
 
-# The helper's Location Services prompt text (pages' location runs in the helper): English in its Info.plist, the
-# catalog's English, and each of the catalog's other languages in <lang>.lproj/InfoPlist.strings.
+# The helper's Location Services, Camera and Microphone prompt texts (pages' location, camera and microphone run in
+# the helper): English in its Info.plist, the catalog's English, and each of the catalog's other languages in
+# <lang>.lproj/InfoPlist.strings.
 usage_helper="$library/$NAME Helper.app"
 python3 -I -c '
 import json, plistlib, sys
 helper, catalog = sys.argv[1], sys.argv[2]
 strings = json.load(open(catalog, encoding="utf-8"))["strings"]
 info = plistlib.load(open(helper + "/Contents/Info.plist", "rb"))
-for key in ("NSLocationUsageDescription", "NSLocationWhenInUseUsageDescription"):
+keys = ("NSCameraUsageDescription", "NSLocationUsageDescription", "NSLocationWhenInUseUsageDescription",
+        "NSMicrophoneUsageDescription")
+if sorted(strings) != list(keys):
+    sys.exit(f"the catalog has {sorted(strings)}, not {list(keys)}")
+for key in keys:
     english = strings[key]["localizations"]["en"]["stringUnit"]["value"]
     if info.get(key) != english:
         sys.exit(f"Info.plist {key} is {info.get(key)!r}, not the catalog English {english!r}")
@@ -108,19 +113,22 @@ for key in ("NSLocationUsageDescription", "NSLocationWhenInUseUsageDescription")
 write_info "$NAME" "$ID"
 run --stamp "$app"
 [[ "$(plist_value "$usage_helper/Contents/Info.plist" NSLocationUsageDescription)" == "Web pages you allow in cmux can use your location." \
+   && "$(plist_value "$usage_helper/Contents/Info.plist" NSCameraUsageDescription)" == "Web pages you allow in cmux can use your camera." \
+   && "$(plist_value "$usage_helper/Contents/Info.plist" NSMicrophoneUsageDescription)" == "Web pages you allow in cmux can use your microphone." \
    && -f "$usage_helper/Contents/Resources/ja.lproj/InfoPlist.strings" ]] || fail "--stamp dropped the helper's usage strings" "$out"
 rm -f "$app/Contents/Info.plist"
 
-# A build signed with a real identity: the hardened runtime, with the helper's entitlements (pages' location needs
-# its resource access), a file that grants exactly that.
+# A build signed with a real identity: the hardened runtime, with the helper's entitlements (pages' location, camera
+# and microphone need their resource access), a file that grants exactly those.
 rm -f "$TMP/codesign.log" "$build/tmp/bundle-screen-sharing-helper.stamp"
 SIGN_IDENTITY="Apple Development: Test (TEAMID1234)" run
 expect_one_helper "signed with an identity" "$NAME" "$ID.screen-sharing"
 grep -q -- "--options runtime --entitlements $ROOT/scripts/cmux-next/screen-sharing-helper.entitlements" "$TMP/codesign.log" \
   || fail "the helper was not signed with its entitlements: $(cat "$TMP/codesign.log")" "$out"
 [[ "$(python3 -I -c 'import plistlib, sys; print(sorted(plistlib.load(open(sys.argv[1], "rb"))))' \
-      "$ROOT/scripts/cmux-next/screen-sharing-helper.entitlements")" == "['com.apple.security.personal-information.location']" ]] \
-  || fail "screen-sharing-helper.entitlements grants more or less than location" "$out"
+      "$ROOT/scripts/cmux-next/screen-sharing-helper.entitlements")" \
+   == "['com.apple.security.device.audio-input', 'com.apple.security.device.camera', 'com.apple.security.personal-information.location']" ]] \
+  || fail "screen-sharing-helper.entitlements grants more or less than location, camera and microphone" "$out"
 rm -f "$build/tmp/bundle-screen-sharing-helper.stamp"
 
 # 2. The phase again over the bundled helper (the second build in the same DerivedData).
