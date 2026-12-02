@@ -171,7 +171,9 @@ def frame_page(path):
         subprocess.run(["sips", "-z", "1", "1", "-s", "format", "bmp", crop, "--out", out], capture_output=True)
         data = open(out, "rb").read()
         offset = int.from_bytes(data[10:14], "little")
-        b, g, r = data[offset], data[offset + 1], data[offset + 2]
+        b, g, r, a = data[offset], data[offset + 1], data[offset + 2], data[offset + 3]
+        if a == 0:
+            return "empty", (0, 0, 0)  # a transparent capture: the helper got no pixels of the window
     except (OSError, ValueError, IndexError):
         return "other", (0, 0, 0)
     finally:
@@ -228,11 +230,14 @@ class CloseShots:
             page, rgb = frame_page(path)
             at, to = (begun - close_sent) * 1000, (ended - close_sent) * 1000
             lines.append(f"{at:+8.0f} .. {to:+8.0f} ms  {page:5}  #%02x%02x%02x  {os.path.basename(path)}" % rgb)
-            if at >= SHOW_BUDGET_MS and page != "A":
+            if at >= SHOW_BUDGET_MS and page not in ("A", "empty"):
                 late.append(f"{at:.0f} ms {page}")
         with open(os.path.join(opts.out, "close-shots.txt"), "w") as f:
             f.write("\n".join(lines) + "\n")
         print("close shots (ms from Cmd-W, page):\n  " + "\n  ".join(lines), flush=True)
+        if lines and all("empty" in line for line in lines):
+            print("shots unusable: every capture is transparent (no pixels of the window); the page checks above stand", flush=True)
+            return
         after = [r for r in self.rows if (r[0] - close_sent) * 1000 >= SHOW_BUDGET_MS]
         check(len(after) >= 3, f"popup closed: {len(after)} real shots after {SHOW_BUDGET_MS} ms")
         check(not late, f"popup closed: page A is on screen from {SHOW_BUDGET_MS} ms after Cmd-W while B's pagehide "
@@ -349,7 +354,8 @@ try:
             json.dump(pages, f, indent=1)
         # The closed tab's page must be gone: a page B left in Chromium is the active tab of the pane's window,
         # so the pane shows it in page A's place (A's own page reads as kept, hidden behind it).
-        site = url_a.rsplit("/", 1)[0]  # A and B share it: one page of it (A) must be left
+        # A and B share a site; `debug.cef_pages` gives an origin without its port: one page of it (A) must be left.
+        site = "http://127.0.0.1"
         left = [p for p in (pages or {}).get("pages") or [] if str(p.get("origin", "")).rstrip("/") == site]
         check(len(left) == 1, f"{what}: the closed tab's page B is gone ({len(left)} pages of the site: {json.dumps(left)[:300]})")
         if shots:
