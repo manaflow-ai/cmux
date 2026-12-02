@@ -97,10 +97,12 @@ import Testing
     }
 
     /// The cookie import offer stays with its tab: a switch away and back shows it again (it shows once per launch).
+    /// Only an offer not seen yet waits: one made while the person is not in its tab. A card seen on its tab closes
+    /// on a switch instead (Leo 2026-11-22, `aSeenCardClosesOnBlurAndNeverComesBackOnRefocus`). The native card is
+    /// seen as it shows; the web card was seen only once its page measured itself, which no page here did.
     @Test func aCookieOfferComesBackWithItsTab() async {
         let t = Self.tab("t.example"), u = Self.tab("u.example")
         let stateT = BrowserChromeTabState(), stateU = BrowserChromeTabState()
-        stateT.hasKeyboard = true  // the person is in tab T: its cookie offer may show
         let pane = BrowserPaneChrome()
         let chrome = pane.bind(t, state: stateT)
         let window = Self.window(chrome)
@@ -111,19 +113,21 @@ import Testing
             u.close()
         }
         let offer = BrowserCookieImportOffer(icons: [], title: "Import", importTitle: "Import", notNowTitle: "Not now")
-        chrome.showCookieImportOffer(offer) { _ in }
+        chrome.showCookieImportOffer(offer) { _ in }  // the person is not in tab T yet: it waits, not seen
+        let card = chrome.currentCookieImportCard
         pane.bind(u, state: stateU)
         #expect(!chrome.showsCookieImportOffer)
         pane.bind(t, state: stateT)
+        stateT.hasKeyboard = true
         #expect(chrome.showsCookieImportOffer, "the offer left with the switch and never came back")
+        #expect(chrome.currentCookieImportCard === card, "a new card came back with its tab")
     }
 
     /// The cookie import card is native: it knows its height when made, so it is presented at that height at once
-    /// (it waited clear while a web page measured itself), and a tab switch brings back the same card at the same
-    /// height.
+    /// (it waited clear while a web page measured itself), shown and seen on the tab the person is in.
     @Test func aCookieOfferIsPresentedAtOnceAtItsHeight() async {
-        let t = Self.tab("t.example"), u = Self.tab("u.example")
-        let stateT = BrowserChromeTabState(), stateU = BrowserChromeTabState()
+        let t = Self.tab("t.example")
+        let stateT = BrowserChromeTabState()
         stateT.hasKeyboard = true  // the person is in tab T: its cookie offer may show
         let pane = BrowserPaneChrome()
         let chrome = pane.bind(t, state: stateT)
@@ -132,19 +136,13 @@ import Testing
             window.close()
             pane.drop()
             t.close()
-            u.close()
         }
         let offer = BrowserCookieImportOffer(icons: [], title: "Import", importTitle: "Import", notNowTitle: "Not now")
         chrome.showCookieImportOffer(offer) { _ in }
         let card = chrome.currentCookieImportCard
         #expect(card?.superview != nil, "the card was not presented")
-        let height = card?.frame.height ?? 0
-        #expect(height > 0, "the card was presented with no height")
-        pane.bind(u, state: stateU)
-        pane.bind(t, state: stateT)
-        #expect(chrome.currentCookieImportCard === card, "a new card came back with its tab")
-        #expect(card?.superview != nil, "the card did not come back with its tab")
-        #expect(card?.frame.height == height, "the card came back at another height")
+        #expect((card?.frame.height ?? 0) > 0, "the card was presented with no height")
+        #expect(chrome.showsCookieImportOffer && card?.wasSeen == true, "shown at once on the tab the person is in: seen")
     }
 
     /// Leo, 2026-11-08: "the import cookies from google chrome card flickers sometimes". The card shows
@@ -155,7 +153,8 @@ import Testing
     @Test func aCookieOfferAppearsOnceAndStaysPut() async throws {
         let t = Self.tab("t.example")
         let stateT = BrowserChromeTabState()
-        stateT.hasKeyboard = true  // the person is in tab T: its cookie offer may show
+        // The person is not in tab T yet: the card waits for the keyboard, not seen (a seen card closes when the
+        // keyboard leaves: `aSeenCardClosesOnBlurAndNeverComesBackOnRefocus`).
         let pane = BrowserPaneChrome()
         let chrome = pane.bind(t, state: stateT)
         let window = Self.window(chrome)
@@ -170,9 +169,7 @@ import Testing
         let card = try #require(chrome.currentCookieImportCard)
         let holder = try #require(card.superview, "the card was not presented")
 
-        stateT.hasKeyboard = false
         #expect(!chrome.showsCookieImportOffer, "the card shows over a terminal or chat beside the tab")
-        #expect(card.superview === holder, "the keyboard leaving the tab presented the card again")
         #expect(holder.isHidden, "the waiting card stays on screen")
         stateT.hasKeyboard = true
         #expect(chrome.showsCookieImportOffer)
@@ -192,8 +189,7 @@ import Testing
     @Test func theSameOfferOnAnotherTabNeverReusesTheHeldCard() async throws {
         let t = Self.tab("t.example"), u = Self.tab("u.example")
         let stateT = BrowserChromeTabState(), stateU = BrowserChromeTabState()
-        stateT.hasKeyboard = true
-        stateU.hasKeyboard = true
+        stateU.hasKeyboard = true  // tab T's offer waits, not seen, so the switch holds it for T
         let pane = BrowserPaneChrome()
         let chrome = pane.bind(t, state: stateT)
         let window = Self.window(chrome)
@@ -310,8 +306,7 @@ import Testing
     /// A tab moved to another pane while it did not show takes its held cookie import offer with it.
     @Test func aHiddenTabMovedToAnotherPaneTakesItsCookieOffer() async {
         let t = Self.tab("t.example"), u = Self.tab("u.example")
-        let stateT = BrowserChromeTabState(), stateU = BrowserChromeTabState()
-        stateT.hasKeyboard = true  // the person is in tab T: its cookie offer may show
+        let stateT = BrowserChromeTabState(), stateU = BrowserChromeTabState()  // T's offer waits for the keyboard, not seen
         let paneA = BrowserPaneChrome(), paneB = BrowserPaneChrome()
         let chromeA = paneA.bind(t, state: stateT)
         let window = Self.window(chromeA)
@@ -326,6 +321,7 @@ import Testing
         chromeA.showCookieImportOffer(offer) { _ in }
         paneA.bind(u, state: stateU)
         let chromeB = paneB.bind(t, state: stateT)
+        stateT.hasKeyboard = true
         #expect(chromeB.showsCookieImportOffer, "the moved tab's offer shows in its new pane")
         #expect(chromeA.currentCookieImportCard == nil, "and no longer waits in the old one")
     }
