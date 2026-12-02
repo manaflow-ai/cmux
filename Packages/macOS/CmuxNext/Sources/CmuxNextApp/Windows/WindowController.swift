@@ -50,10 +50,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
             content.contentView.setParked(true)
             self.root.contentHost.addPrewarmedSubview(content.contentView)
         }
-    },
-       teardown: { $0.teardown() }, workspace: { $0.workspace }, isReserved: { [weak self] in self?.services.daemon.store.reserves($0) ?? false })
-    /// What this window is likely to show next, warmed ahead within a memory budget (plans/cmux-next/workspace-prewarm-DESIGN.md).
-    private(set) lazy var prewarm = WorkspacePrewarmer<WorkspaceContentController>(owner: "WorkspacePrewarm", on: services.mainWork, hooks: prewarmHooks)
+    }, teardown: { $0.teardown() }, workspace: { $0.workspace }, isReserved: { [weak self] in self?.services.daemon.store.reserves($0) ?? false })
+    private(set) lazy var prewarm = WorkspacePrewarmer<WorkspaceContentController>(owner: "WorkspacePrewarm", on: services.mainWork, hooks: prewarmHooks) // what this window likely shows next, warmed within a memory budget (workspace-prewarm-DESIGN.md)
     /// Workspaces Toggle Left/Right/Top/Bottom Dock created for an empty edge, docked there once the daemon reports
     /// them (`arrangeOnScreen`). In memory only.
     var pendingDocks: [String: DockEdge] = [:]
@@ -193,8 +191,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         state.roomBrowserProfileOf = nil
         content?.teardown()
         content = nil
-        reservedContent.drop()
-        prewarm.dropAll()
+        reservedContent.drop(); prewarm.dropAll()
         parked.values.forEach { $0.teardown() }
         parked.removeAll()
         topPages.teardown()
@@ -280,8 +277,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         for (id, controller) in parked where unlisted.contains(id) || machines.workspace(id: id)?.0 !== controller.workspace || controller.isGuestView != guests.contains(id) {
             parked[id] = nil
             controller.teardown()
-        }
-        prewarm.prune { id, controller in !unlisted.contains(id) && machines.workspace(id: id)?.0 === controller.workspace }
+        }; prewarm.prune { id, controller in !unlisted.contains(id) && machines.workspace(id: id)?.0 === controller.workspace } // and a warm-up's
         if state.page.map(showTopPage) == true || showCreation() { return arrangeOnScreen() }
         if let requested, let (workspace, daemon) = machines.workspace(id: requested) { return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
         if requested != nil, state.machineID != MachineRegistry.localID, isWaiting(for: state.machineID) || showPausedMachine(state.machineID) { return }
@@ -322,8 +318,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         // Parking the current one never trims the one to show; a current one of the same id (a rebuilt model) is torn down below.
         if let current = content { park(current, leaving: workspace.id) }
         DebugWorkspaceSwitch.mark(self, "park")
-        let reserved = parked[workspace.id] == nil ? reservedContent.take { $0.workspace === workspace } : nil // Cmd-N's, built before the key
-        let warmed = parked[workspace.id] == nil && reserved == nil ? prewarm.take(workspace.id, fits: { prewarmFits($0, workspace, daemon) }) : nil // a hover's, built before the click
+        let reserved = parked[workspace.id] == nil ? reservedContent.take { $0.workspace === workspace } : nil, warmed = parked[workspace.id] == nil && reserved == nil ? prewarm.take(workspace.id, fits: { prewarmFits($0, workspace, daemon) }) : nil // Cmd-N's, built before the key; a hover's, before the click
         let controller: WorkspaceContentController, kept = parked.removeValue(forKey: workspace.id) ?? reserved ?? warmed
         if let kept, kept.workspace === workspace, kept.daemon === daemon {
             controller = kept
@@ -349,8 +344,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         // Only the room's own views (sidebar, titlebar, backdrop) run their theme hook and blend; content never blends.
         themeScope.show(controller.themeScope, animated: true)
         DebugWorkspaceSwitch.mark(self, "theme")
-        startupObservation?.cancel()
-        startupObservation = nil
+        startupObservation?.cancel(); startupObservation = nil
         if connectingView != nil { DebugTimings.markLaunch("connecting_view_left") }
         connectingView = nil
         DebugTimings.markLaunch("workspace_content_shown")

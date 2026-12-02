@@ -240,14 +240,8 @@ final class TabContentCache {
         return entry
     }
 
-    /// startup-tti: a visible pane waiting for its surface (one per frame) starts its terminal's attach now; the surface takes it (``TerminalAttachAhead``).
-    /// `visible` false: a warm-up's guess (plans/cmux-next/workspace-prewarm-DESIGN.md), hidden until a surface takes it, so a failed
-    /// attach waits for an event instead of retrying. Returns whether it started one.
-    @discardableResult
-    func attachAhead(_ tab: TabModel, daemon: DaemonService, visible: Bool = true) -> Bool {
-        guard terminals[tab.id] == nil, tab.kind == .pty, !tab.dead, !ProvisionalTab.isProvisional(surface: tab.surface) else { return false }
-        return attachAhead.start(tab.id, validity: daemon.terminalViewValidity(of: tab)) { newIO(for: tab, daemon: daemon, visible: visible, gate: nil) }
-    }
+    /// startup-tti: a visible pane waiting for its surface (one per frame) starts its terminal's attach now; the surface takes it (``TerminalAttachAhead``). `visible` false: a warm-up's guess, hidden until taken (workspace-prewarm-DESIGN.md). True: it started one.
+    @discardableResult func attachAhead(_ tab: TabModel, daemon: DaemonService, visible: Bool = true) -> Bool { guard terminals[tab.id] == nil, tab.kind == .pty, !tab.dead, !ProvisionalTab.isProvisional(surface: tab.surface) else { return false }; return attachAhead.start(tab.id, validity: daemon.terminalViewValidity(of: tab)) { newIO(for: tab, daemon: daemon, visible: visible, gate: nil) } }
     private func newIO(for tab: TabModel, daemon: DaemonService, visible: Bool, gate: TerminalTargetGate?) -> DaemonTerminalIO { // the daemon attachment of `tab`'s view: its making starts the attach
         DaemonTerminalIO(target: DaemonTerminalIO.Target(attachment: TerminalAttachment.Target(surface: tab.surface, terminalResourceID: tab.terminalResourceID, generation: daemon.store.generation), initialSize: tab.size ?? CellSize(cols: 80, rows: 24), cursorDefault: .user),
                          resizes: resizes, visible: visible, gate: gate, creatingInput: gate.flatMap { gate in daemon.creatingInput(tab.terminalID) { gate.isResolved } }, remoteShell: !daemon.isLocal, uploadsPasteboardFiles: daemon.machineID != "local",
