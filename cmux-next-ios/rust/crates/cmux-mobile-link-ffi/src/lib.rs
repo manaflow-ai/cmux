@@ -31,7 +31,6 @@ mod follow_camera;
 mod last_place;
 mod link_progress;
 mod link_side;
-pub mod local_link;
 mod mac_reachability;
 mod mac_screen;
 mod mailbox_client;
@@ -1180,16 +1179,13 @@ fn current_signaling(
 ) -> cmux_mobile_link::hybrid::SignalingSource {
     let key = socket.key.clone();
     let fallback = socket.client.clone();
-    let local = socket.local;
     let pool = Arc::clone(pool);
     Arc::new(move || {
         let key = key.clone();
         let fallback = fallback.clone();
         let pool = Arc::clone(&pool);
         Box::pin(async move {
-            // A local link signals through its own hub, not the service's socket.
-            let pooled = if local { None } else { pool.pooled(&key).await };
-            match pooled {
+            match pool.pooled(&key).await {
                 Some(socket) => Some(socket.client.clone()),
                 None => (fallback.closed_reason().is_none()).then_some(fallback),
             }
@@ -1258,8 +1254,6 @@ struct SocketKey {
 pub struct WarmSocket {
     key: SocketKey,
     client: SignalingClient,
-    /// A socket to a Mac's local hub (`local_link`): never pooled, never replaced by the service's.
-    local: bool,
 }
 
 impl Drop for WarmSocket {
@@ -1577,7 +1571,7 @@ impl Warm {
         client: SignalingClient,
         timeline: &Timeline,
     ) -> Arc<WarmSocket> {
-        let socket = Arc::new(WarmSocket { key: key.clone(), client, local: false });
+        let socket = Arc::new(WarmSocket { key: key.clone(), client });
         let mut pool = self.sockets.lock().await;
         pool.retain(|s| s.key != *key && s.client.closed_reason().is_none());
         pool.push(Arc::clone(&socket));
@@ -2060,7 +2054,7 @@ pub async fn reset_warm_state() {
     WarmPool::shared().reset().await;
 }
 
-/// The dial's options for `request` (the service's ICE servers; none for a hub dial).
+/// The dial's options for `request` (the service's ICE servers).
 fn dial_options(request: &ConnectRequest, ice_servers: Vec<IceServer>, timeline: &Timeline) -> DialOptions {
     let simulated = simulation::Simulation::of(request);
     DialOptions {
@@ -2107,40 +2101,6 @@ fn dial_options(request: &ConnectRequest, ice_servers: Vec<IceServer>, timeline:
 }
 
 async fn dial(
-    pool: &Arc<Warm>,
-    request: &ConnectRequest,
-    timeline: &Timeline,
-) -> Result<(cmux_mobile_link::Connected, Arc<WarmSocket>), CmuxMobileError> {
-    // A Mac found nearby (its ad matches the Mac the phone paired with) is also dialed through its
-    // own hub: no service round trip, and a link even with no route out. The two race from the
-    // same instant and the first link up wins (the loser is dropped), so an ad that outlived its
-    // network (Wi-Fi gone, the Mac asleep) costs the service dial nothing.
-    let local = local_link::dial_local(request, timeline);
-    let service = dial_service(pool, request, timeline);
-    tokio::pin!(local, service);
-    let mut local_done = false;
-    loop {
-        tokio::select! {
-            result = &mut local, if !local_done => {
-                local_done = true;
-                if let Some(ok) = result {
-                    return Ok(ok);
-                }
-            }
-            result = &mut service => {
-                return match result {
-                    Ok(ok) => Ok(ok),
-                    Err(error) if local_done => Err(error),
-                    // No service (no route out, no account): the hub is the only way left.
-                    Err(error) => local.await.map(Ok).unwrap_or(Err(error)),
-                };
-            }
-        }
-    }
-}
-
-/// `dial` through the service: its signaling socket and ICE servers.
-async fn dial_service(
     pool: &Arc<Warm>,
     request: &ConnectRequest,
     timeline: &Timeline,
