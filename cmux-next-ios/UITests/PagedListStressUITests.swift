@@ -5,7 +5,9 @@ import XCTest
 /// flings, `fast` flings) × load (`flood`: rows arriving, edits, inserts, removals, moves, 1000-edit
 /// bursts, failing and jittery pages; `edits`: 300 edits a second at the head, middle and tail, half
 /// of them changing a row's height, with 2000-edit bursts; `inserts`: rows inserted mid-list,
-/// removed and moved), plus a busy main thread and a 100,000-row list held in a 300-row window.
+/// removed and moved), plus a busy main thread, a 100,000-row list held in a 300-row window, and the
+/// flood on a list of sections (headers, grouped footers, a header above every section that changes
+/// height while the reader scrolls).
 ///
 /// Each case keeps its measurement as `PAGEDLIST STRESS-<direction>-<speed>-<load>` (the
 /// `ios-pagedlist` bench's rows) and fails when a row the reader was looking at moved in any frame
@@ -47,6 +49,11 @@ final class PagedListStressUITests: XCTestCase {
     @MainActor func testUpFastBusy() { stress("up", .fast, "busy", judgeHitches: false) }
     @MainActor func testDownFastHugeWindowed() { stress("down", .fast, "huge", window: 300) }
     @MainActor func testUpFastHugeWindowed() { stress("up", .fast, "huge", window: 300) }
+
+    // MARK: Sections, their headers and footers, and a header above them
+
+    @MainActor func testDownMediumSections() { stress("down", .medium, "sections") }
+    @MainActor func testUpMediumSections() { stress("up", .medium, "sections") }
 
     // MARK: The run
 
