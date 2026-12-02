@@ -63,6 +63,9 @@ export function composerHealthHarness(
   listed = true,
 ): string | undefined {
   if (snapshot.summary?.harness || snapshot.sessionId) return snapshot.summary?.harness;
+  // Before acpmux lists harnesses the bundled catalog's first (plain `claude`) is a guess: a person on
+  // a wrapper profile only acpmux lists was told that harness's sign-in expired (2026-12-01).
+  if (!listed) return undefined;
   const entries = composerPickerEntries(snapshot, pickerCatalog, listed);
   return pickerFaceHarness(entries) ?? entries[0]?.id;
 }

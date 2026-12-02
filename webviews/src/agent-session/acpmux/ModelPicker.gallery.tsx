@@ -924,6 +924,26 @@ export default componentEntry<GalleryProps>({
     // bad"): one menu row, its mark on the rows' inset, its Update as far from the divider, the
     // bottom and the end as a row highlight is from the popup's edges.
     "quick-harness-update": { props: { ...quick, harnessUpdates: oneHarnessUpdate }, play: openColumns },
+    // An expired sign-in with both actions (2026-12-01 capture after an update): the words ran one
+    // short line per syllable beside the two buttons and pushed the rail and models out of the menu.
+    // The buttons now wrap under the words and the lists keep their room.
+    "quick-auth-expired": {
+      props: {
+        ...quick,
+        // A local terminal login, so the strip offers Sign in as well as Check again (canSessionLogin).
+        sessionAuth: {
+          state: "expired",
+          source: "authCheck",
+          evidenceAt: 1,
+          harness: "claude",
+          host: null,
+          login: { kind: "terminal", command: "claude /login", host: null },
+        },
+        onSessionLogin: () => undefined,
+        onSessionAuthRefresh: () => undefined,
+      },
+      play: openColumns,
+    },
     // The same footer on a started chat's menu, which has no rail.
     "started-chat-update-offer": {
       props: {

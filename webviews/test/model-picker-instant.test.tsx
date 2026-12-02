@@ -47,10 +47,25 @@ describe("the model menu before acpmux lists its harnesses", () => {
     expect(after.find((entry) => entry.id === "gemini")?.notInstalled).toBe(true);
   });
 
-  test("the face draws the first catalog harness before the list", async () => {
+  // 2026-12-01, right after an update: a new chat whose person runs a Claude Code wrapper profile
+  // (only acpmux lists those) asked about the bundled catalog's first harness, plain `claude`, whose
+  // own login had expired. The chip, banner and picker said "Your Claude Code sign-in expired" until
+  // acpmux listed harnesses. Before the list, the composer's harness is unknown: nothing is checked.
+  test("a new chat checks no harness's health or sign-in before acpmux lists harnesses", async () => {
     const { composerHealthHarness } = await import("../src/agent-session/acpmux/composerPickerEntries");
     const catalog = { harnesses: [harness("claude", false)], provisional: true };
-    expect(composerHealthHarness({ catalog: [], summary: undefined } as never, catalog as never, false)).toBe("claude");
+    expect(
+      composerHealthHarness({ catalog: [], summary: undefined } as never, catalog as never, false),
+    ).toBeUndefined();
+    expect(composerHealthHarness({ catalog: [], summary: undefined } as never, catalog as never, true)).toBe("claude");
+    // A started chat names its own harness either way.
+    expect(
+      composerHealthHarness(
+        { catalog: [], sessionId: "s", summary: { harness: "claude-work" } } as never,
+        catalog as never,
+        false,
+      ),
+    ).toBe("claude-work");
   });
 
   test("a harness reporting only its default placeholder keeps its cached models", async () => {

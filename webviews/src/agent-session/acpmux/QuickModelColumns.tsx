@@ -1774,22 +1774,31 @@ function Columns({
                 <>
                   <div className="acpmux-cols-auth">
                     <span>{authNote}</span>
-                    {canSessionLogin(auth.verdict) && auth.onLogin && (
-                      <button
-                        type="button"
-                        className="acpmux-cols-update-action"
-                        onClick={() => {
-                          close();
-                          auth.onLogin?.();
-                        }}
-                      >
-                        {authLoginText(auth.verdict, t)}
-                      </button>
-                    )}
-                    {auth.onRefresh && (
-                      <button type="button" className="acpmux-cols-update-action" onClick={() => auth.onRefresh?.()}>
-                        {t("harnesses.checkAgain")}
-                      </button>
+                    {/* The actions move as one: beside the words, or together under them at the end. */}
+                    {((canSessionLogin(auth.verdict) && auth.onLogin) || auth.onRefresh) && (
+                      <div className="acpmux-cols-auth-actions">
+                        {canSessionLogin(auth.verdict) && auth.onLogin && (
+                          <button
+                            type="button"
+                            className="acpmux-cols-update-action"
+                            onClick={() => {
+                              close();
+                              auth.onLogin?.();
+                            }}
+                          >
+                            {authLoginText(auth.verdict, t)}
+                          </button>
+                        )}
+                        {auth.onRefresh && (
+                          <button
+                            type="button"
+                            className="acpmux-cols-update-action"
+                            onClick={() => auth.onRefresh?.()}
+                          >
+                            {t("harnesses.checkAgain")}
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                   <hr className="acpmux-cols-sep" />
