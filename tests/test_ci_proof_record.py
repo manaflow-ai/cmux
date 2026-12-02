@@ -282,7 +282,7 @@ class UnsignedPair(unittest.TestCase):
 
     def test_the_automatic_run_holds_the_account_only_in_the_verify_step(self):
         wf = (pathlib.Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next-ios-verify-auto.yml").read_text()
-        step = wf.split("- name: Run cmux ios verify and post the record", 1)[1].split("\n      - name:", 1)[0]
+        step = wf.split("- name: Run cmux ios verify", 1)[1].split("\n      - name:", 1)[0]
         self.assertIn("CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}", step)
         self.assertIn("CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}", step)
         self.assertEqual(wf.count("secrets.CMUX_DOGFOOD_STACK_"), 2)
