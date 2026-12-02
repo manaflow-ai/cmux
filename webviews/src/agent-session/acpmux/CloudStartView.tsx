@@ -725,7 +725,7 @@ export function CloudStartView({
   const rows = startupChecklist(start, t, now, language);
   const known = facts(start, t);
   const look = quietLook ?? experimentArm(cloudStartQuietLook);
-  const stage = look === "thinking" ? undefined : quietStage(start, rows, t);
+  const stage = look === "thinking" ? undefined : quietStage(start, rows, t, now);
   const openEnvironment = () => {
     const options = {
       ...((start.environmentId ?? start.environment)

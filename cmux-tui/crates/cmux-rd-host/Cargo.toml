@@ -102,6 +102,11 @@ link = ["dep:cmux-rd-link"]
 # links this crate for `cmux rd`, and the Linux pool's macOS cross SDK cannot link the engine's
 # AppKit and Accessibility desktop into it (cmux-tui tests/macos_bin_no_computer_use_desktop.rs).
 computer-use = ["dep:cmux-computer-use"]
+# `cmux-screen-sharing __browser-capture`: web pages' screen capture in the Screen Sharing helper,
+# under its grant instead of cmux's (plans/cmux-next/browser-permissions-shared-helper.md on the
+# feat-cmux-next-browser-permissions-remote branch). Empty until that worker lands: it is here first so
+# the rd-host check (scripts/ci/cmux-tui-rust-check.sh) can name it before the worker's own change does.
+browser-capture = []
 default = ["bench", "openh264", "link", "portal", "computer-use"]
 # Wayland screen sharing through xdg-desktop-portal: `portal-dbus` is the ScreenCast and
 # RemoteDesktop handshakes over D-Bus (the one-time grant `linux-host enable` makes, and the

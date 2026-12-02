@@ -5,6 +5,7 @@ use super::super::client_registry::machine_catalog::Publication;
 use super::super::{MessageWriter, Response, origin_gate, send_response};
 use crate::Mux;
 use crate::resource::MachinePublicId;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use serde_json::Value;
 use std::sync::Arc;
 

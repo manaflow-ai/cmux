@@ -777,7 +777,7 @@ class WiringTest(unittest.TestCase):
             if key == "gallery-health":
                 self.assertEqual(job["with"]["base"], "${{ needs.plan.outputs.base }}")
             self.assertNotIn("name", job, f"{key}: the caller job's name must be the suite key")
-        self.assertEqual(set(jobs["judge"]["needs"]), {"plan", *self.suites})
+        self.assertEqual(set(jobs["judge"]["needs"]), {"plan", "judge-early", *self.suites})
 
     def test_the_table_suites_reach_every_input_of_their_job(self) -> None:
         # A suite that runs `ci/run run --job J` must start for any path a step of J reads, or a merge that
@@ -864,7 +864,7 @@ class WiringTest(unittest.TestCase):
     def test_a_hung_checkout_is_bounded_and_tried_once_more(self) -> None:
         """A fetch that hangs must not take the job's whole budget and its verdict with it (plan job
         137288423007 and judge job 137302455752, 2026-11-22: cancelled in "Fetching the repository")."""
-        for key in ("plan", "judge", "revert"):
+        for key in ("plan", "judge-early", "judge", "revert"):
             job = self.workflow["jobs"][key]
             steps = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")]
             self.assertEqual(len(steps), 2, f"{key}: one checkout and one retry")
@@ -1174,6 +1174,89 @@ class DispatchProbeRetryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError), unittest.mock.patch("sys.stderr"):
             pmb.dispatch_probe("o/r", "feat-cmux-next", self.probe, api=api, sleep=lambda s: None)
         self.assertEqual(calls.count("POST"), 3)
+
+
+class EarlyJudgeTest(unittest.TestCase):
+    """cmux#71098: a red's range was named a median 7.1 h after its culprit landed, 2.1 h of it the batch waiting on
+    pr-pipeline-linux before its judge started. judge-early judges the fast suites as they end and starts their bisects."""
+
+    def setUp(self) -> None:
+        self.workflow = yaml.safe_load(WORKFLOW.read_text())
+        self.jobs = self.workflow["jobs"]
+        self.early = self.workflow["env"]["POST_MERGE_EARLY_SUITES"].split(",")
+
+    def test_the_filter_keeps_only_and_drops_skip(self) -> None:
+        verdicts = {"web / lint": ("web", "failure"), "pr-pipeline-linux / linux": ("pr-pipeline-linux", "failure"),
+                    "tooling-tests / t": ("tooling-tests", "success")}
+        self.assertEqual(pmb.judged_suites(verdicts), verdicts)
+        self.assertEqual(set(pmb.judged_suites(verdicts, only="web, tooling-tests")), {"web / lint", "tooling-tests / t"})
+        self.assertEqual(set(pmb.judged_suites(verdicts, skip="web,tooling-tests")), {"pr-pipeline-linux / linux"})
+
+    def judge(self, **filters) -> dict:
+        args = Namespace(mode="batch", manifest=str(pmb.MANIFEST), repo="o/r", branch="feat-cmux-next", run_id="70",
+                         sha="f" * 40, reds_dir="", dry_run=True, summary=None, github_output=None, **filters)
+        jobs = [{"name": "web / lint", "status": "completed", "conclusion": "failure"},
+                {"name": "pr-pipeline-linux / linux", "status": "completed", "conclusion": "failure"}]
+        seen: dict = {}
+
+        def new_reds(sha, verdicts, *a, **k):
+            seen["new"] = dict(verdicts)
+            return [], []
+
+        def stuck_reds(sha, verdicts, *a, **k):
+            seen["stuck"] = dict(verdicts)
+            return []
+
+        with mock.patch.object(pmb, "run_jobs", return_value=jobs), mock.patch.object(pmb, "list_runs", return_value=[]), \
+                mock.patch.object(pmb, "failing_steps", return_value={}), mock.patch.object(pmb, "new_reds", new_reds), \
+                mock.patch.object(pmb, "with_deeper_runs", return_value=[]), mock.patch.object(pmb, "stuck_reds", stuck_reds), \
+                mock.patch("sys.stderr"):
+            self.assertEqual(pmb.cmd_judge(args), 0)
+        self.assertEqual(seen["new"], seen["stuck"])
+        return seen["new"]
+
+    def test_the_early_and_final_judges_split_the_reds_between_them(self) -> None:
+        early = ",".join(self.early)
+        self.assertEqual(set(self.judge(suites=early, skip_suites="")), {"web / lint"})
+        self.assertEqual(set(self.judge(suites="", skip_suites=early)), {"pr-pipeline-linux / linux"})
+        # judge-early failed or was skipped: the final judge reads every suite, as before.
+        self.assertEqual(set(self.judge(suites="", skip_suites="")), {"web / lint", "pr-pipeline-linux / linux"})
+
+    def test_the_cli_takes_both_lists(self) -> None:
+        with mock.patch.object(pmb, "cmd_judge", return_value=0) as judge:
+            pmb.main(["judge", "--run-id", "1", "--suites", "web", "--skip-suites", "drill"])
+        self.assertEqual((judge.call_args.args[0].suites, judge.call_args.args[0].skip_suites), ("web", "drill"))
+
+    def test_judge_early_needs_exactly_its_suites_and_judges_only_those(self) -> None:
+        suites = pmb.load_manifest()
+        self.assertLessEqual(set(self.early), set(suites))
+        self.assertNotIn("pr-pipeline-linux", self.early)
+        job = self.jobs["judge-early"]
+        self.assertEqual(set(job["needs"]), {"plan", *self.early})
+        run = next(st for st in job["steps"] if st.get("id") == "judge")["run"]
+        self.assertIn('--suites "$POST_MERGE_EARLY_SUITES"', run)
+        self.assertIn("inputs.mode != 'probe'", job["if"])
+        self.assertIn("vars.POST_MERGE_EARLY_JUDGE != '0'", job["if"])
+        self.assertIn("!cancelled()", job["if"])
+
+    def test_the_final_judge_skips_them_only_after_judge_early_succeeded(self) -> None:
+        job = self.jobs["judge"]
+        self.assertIn("judge-early", job["needs"])
+        step = next(st for st in job["steps"] if st.get("id") == "judge")
+        self.assertEqual(step["env"]["SKIP_SUITES"],
+                         "${{ inputs.mode != 'probe' && needs.judge-early.result == 'success' && env.POST_MERGE_EARLY_SUITES || '' }}")
+        self.assertIn('--skip-suites "$SKIP_SUITES"', step["run"])
+        # judge-early's own verdict never gates the final one: it still runs when judge-early failed.
+        self.assertNotIn("judge-early", job["if"])
+
+    def test_only_the_final_judge_ticks_defers_and_counts_as_judged(self) -> None:
+        early = self.jobs["judge-early"]
+        self.assertNotIn("name", early)
+        text = str(early["steps"])
+        self.assertNotIn("post_merge_batch.py tick", text)
+        self.assertNotIn("post-merge-judge-deferred", text)
+        self.assertNotIn("outputs", early)
+        self.assertNotIn("judge-early", str(self.jobs["revert"].get("needs")))
 
 
 class JudgeEarlierRunUnreadableTest(unittest.TestCase):
@@ -2290,3 +2373,95 @@ class PerTestRedTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JudgeDeferTest(unittest.TestCase):
+    """A judge rate limited past POST_MERGE_JUDGE_DEFER_SECONDS gives back its runner and the next tick reruns it
+    alone (probe run 46538462440, 11-30 23:42Z: 14 min on a cmux-linux runner to sleep 832 s)."""
+
+    def tearDown(self) -> None:
+        pmb.JUDGE_DEFER["seconds"] = 0.0
+
+    def test_a_long_wait_defers_instead_of_sleeping(self) -> None:
+        pmb.JUDGE_DEFER["seconds"] = 180.0
+        pmb.API_WAIT_BUDGET["seconds"] = 3900.0
+        slept = []
+        limited = lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "API rate limit exceeded (HTTP 403)")  # noqa: E731
+        with mock.patch("sys.stderr"), self.assertRaises(pmb.RateLimitDeferred) as ctx:
+            pmb.gh_api("repos/o/r/actions/runs/1", run=limited, sleep=slept.append, clock=lambda: 1000.0,
+                       reset_at=lambda: 1832.0, tokens=["a"])
+        self.assertEqual(slept, [])
+        self.assertEqual(ctx.exception.reset, 1832.0)
+        self.assertNotIsInstance(ctx.exception, RuntimeError)
+
+    def test_a_short_wait_still_sleeps(self) -> None:
+        pmb.JUDGE_DEFER["seconds"] = 180.0
+        pmb.API_WAIT_BUDGET["seconds"] = 3900.0
+        slept, calls = [], []
+
+        def run_(argv, **_):
+            calls.append(argv)
+            if len(calls) == 1:
+                return subprocess.CompletedProcess(argv, 1, "", "API rate limit exceeded (HTTP 403)")
+            return subprocess.CompletedProcess(argv, 0, '{"ok": 1}', "")
+
+        with mock.patch("sys.stderr"):
+            got = pmb.gh_api("repos/o/r/x", run=run_, sleep=slept.append, clock=lambda: 1000.0,
+                             reset_at=lambda: 1060.0, tokens=["a"])
+        self.assertEqual(got, {"ok": 1})
+        self.assertEqual(slept, [65.0])
+
+    def test_defer_seconds_reads_the_variable(self) -> None:
+        self.assertEqual(pmb.defer_seconds(None), pmb.DEFER_DEFAULT_SECONDS)
+        self.assertEqual(pmb.defer_seconds("0"), 0.0)
+        self.assertEqual(pmb.defer_seconds("x"), pmb.DEFER_DEFAULT_SECONDS)
+
+    def test_main_marks_the_deferral_for_the_workflow_step(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"RUNNER_TEMP": tmp}), \
+                mock.patch("sys.stdout"):
+            self.assertEqual(pmb.defer_judge(pmb.RateLimitDeferred("x", 1832.0)), pmb.DEFER_EXIT)
+            self.assertTrue(Path(tmp, pmb.DEFER_MARK).exists())
+
+    def test_the_workflow_step_names_the_deferral(self) -> None:
+        doc = yaml.safe_load(WORKFLOW.read_text())
+        steps = doc["jobs"]["judge"]["steps"]
+        names = [st.get("name") for st in steps]
+        self.assertIn(pmb.DEFER_STEP, names)
+        step = steps[names.index(pmb.DEFER_STEP)]
+        self.assertIn(pmb.DEFER_MARK, step["run"])
+        judge = next(st for st in steps if st.get("id") == "judge")
+        self.assertIn("POST_MERGE_JUDGE_DEFER_SECONDS", judge["env"])
+
+    def test_the_tick_reruns_a_deferred_judge_alone_and_starts_no_batch(self) -> None:
+        posts = []
+        deferred = {"id": 77, "name": "judge", "conclusion": "failure",
+                    "steps": [{"name": "Judge the run", "conclusion": "failure"},
+                              {"name": pmb.DEFER_STEP, "conclusion": "failure"}]}
+        jobs = {9: [deferred]}
+
+        def api(path, method="GET", fields=None, **_):
+            if method == "POST":
+                posts.append(path)
+                return None
+            if path.endswith("/commits/feat-cmux-next"):
+                return {"sha": "a" * 40}
+            if "/runs/" in path and "/jobs" in path:
+                return {"jobs": jobs.get(int(path.split("/runs/")[1].split("/")[0]), [])}
+            return None
+
+        batch = {**run(9, "b" * 40, ago(40)), "conclusion": "failure", "run_attempt": 1}
+        args = Namespace(repo="o/r", branch="feat-cmux-next", window_minutes="120", dry_run=False)
+        with mock.patch.object(pmb, "gh_api", api), mock.patch.object(pmb, "list_runs", lambda repo, branch: [batch]), \
+                mock.patch("sys.stdout"):
+            self.assertEqual(pmb.cmd_tick(args), 0)
+        self.assertIn("repos/o/r/actions/jobs/77/rerun", posts)
+        self.assertFalse([p for p in posts if pmb.WORKFLOW in p])
+
+    def test_a_judge_that_failed_for_another_reason_is_not_rerun(self) -> None:
+        jobs = [{"id": 5, "name": "judge", "conclusion": "failure",
+                 "steps": [{"name": pmb.DEFER_STEP, "conclusion": "skipped"}]}]
+        self.assertIsNone(pmb.deferred_judge(jobs))
+        old = {**run(9, "b" * 40, ago(60 * 7)), "conclusion": "failure"}
+        args = Namespace(repo="o/r", dry_run=True)
+        got = pmb.rerun_deferred_judges(args, [old], datetime.now(timezone.utc), lambda rid: self.fail("read"))
+        self.assertEqual(got, [old])

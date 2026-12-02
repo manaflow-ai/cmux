@@ -96,10 +96,8 @@ final class CEFHostView: NSView {
         window.makeFirstResponder(self)
     }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateBackground()
-    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateBackground() }
+    override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); if superview != nil { updateBackground() } }
 
     override func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
@@ -118,8 +116,12 @@ final class CEFHostView: NSView {
     override func setFrameSize(_ newSize: NSSize) {
         let wasEmpty = bounds.isEmpty
         // Before super, whose frame notice makes the fork's tracker resize the page window: a drag that moves this page
-        // for the first time detaches it now (``CEFTabContentView/pageWillMoveInMotion()``).
-        if newSize != frame.size { (superview as? CEFTabContentView)?.pageWillMoveInMotion() }
+        // for the first time detaches it now (``CEFTabContentView/pageWillMoveInMotion()``). The flight recorder (DEBUG and
+        // bench builds) keeps the page this sends its new size (``ResizeStepTimes/notePage(_:width:height:)``).
+        if newSize != frame.size {
+            (superview as? CEFTabContentView)?.pageWillMoveInMotion()
+            if let browser = layerHosting.browser { ResizeStepTimes.notePage(browser, width: newSize.width, height: newSize.height) }
+        }
         super.setFrameSize(newSize)
         // After super: the fork's tracker resized the page window in the frame notice, so its compositor has the new
         // size the window's resize fence asks for (fork API 32, ``CEFLayerHosting/pageViewResized()``).
@@ -288,7 +290,7 @@ final class CEFHostView: NSView {
     }
 
     override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
+        super.viewDidMoveToWindow(); updateBackground()
         // The fork's tracker re-places the page on this view's frame notices and its ancestors'. A resize drag
         // keeps the pane views' notices for its end (`FrameNoticeHold`): a move they did not post reaches the fork
         // here, once (the window's page update in the same frame then finds the fork's read current).
@@ -447,7 +449,7 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     /// on: the page keeps the size it had when the slide began and lays out once at the landing
     /// (``holdPageForContentAreaMotion()``, ``paneMotionDidSettle()``). True from the slide's first layout to its landing.
     var pageSlideHold = false
-    /// The size the page took ahead of its pane's next layout commit, on an engine with no resize fence
+    /// The size the page took ahead of its pane's next layout commit, with the resize fence off
     /// (`CEFTabContentView+PaneCommit`); nil otherwise. The page holds it (``heldPageSize``) until this view takes a
     /// new size (the commit showed), the change goes, or its wait lets it go.
     var commitAheadSize: CGSize?
@@ -633,9 +635,9 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     /// the page's own background beside it. It lays out once when the drag lands. Only a plain page
     /// holds: a docked DevTools, a side panel or a device fit lay out as before.
     ///
-    /// With `dragResize` at `resizeSync` or `motion.frameOwner.pages` on (S5, fork API 27) the page lays out live instead,
-    /// and each page window over the pane (the page's, a docked DevTools') holds every app frame of the drag and its
-    /// landing for its frame at the new size, up to a bounded deadline (`CEFLayerHosting.paneResizeDrag`).
+    /// With `dragResize` at `resizeSync` or `motion.frameOwner.pages` on (S5, fork API 27) the page lays out live
+    /// and trails its pane: a page window over the pane (the page's, a docked DevTools') waits for its frame at the new
+    /// size only when `CMUX_CEF_DRAG_RESIZE_SYNC_MS` gives it a deadline (`CEFLayerHosting.paneResizeDrag`).
     func paneResizeGestureDidChange(active: Bool) {
         guard active else {
             endPageSync(.drag)

@@ -75,7 +75,7 @@ enum DebugToast {
         var windows: [JSONValue] = []
         for controller in services.windows.controllers {
             let toasts = controller.window.map { CmuxToastCenter.shared.toasts(in: $0) } ?? []
-            windows.append(.object(["window": .string(controller.state.id), "toasts": .array(toasts.map(report))]))
+            windows.append(.object((controller.window.map(CmuxToastAvoidance.placementReport(in:)) ?? [:]).mapValues { JSONValue.array($0.map(JSONValue.string)) }.merging(["window": .string(controller.state.id), "toasts": .array(toasts.map(report))]) { $1 })) // + where they rest, what lifts them
         }
         result["windows"] = .array(windows)
         result["notices"] = .array(CmuxToastCenter.shared.notices.map { .string($0.jsonLine) }) // each toast asked for, shown or not

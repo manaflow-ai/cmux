@@ -251,7 +251,13 @@ if counts.get("Passed"):
     # 2026-11-29; NOW's false reds). Only a test failure: a hang or a timeout (the watchdog's 124, a signal's 128+)
     # stays red, and so do more than IOS_FAST_FLAKE_RERUN_MAX failed cases. A pass prints a warning naming each one,
     # so a flaky test stays visible; a second failure is the verdict.
-    mapfile -t failed_ids < "$failed_file"
+    # A read loop, not mapfile: the Macs run /bin/bash 3.2, which has no mapfile, and under set -u the array it never
+    # filled crashed the verdict after real failures ("mapfile: command not found", then "failed_ids: unbound
+    # variable", cmux#70817 run 46566464554), hiding which tests failed.
+    failed_ids=()
+    if [[ -s "$failed_file" ]]; then
+      while IFS= read -r id || [[ -n "$id" ]]; do [[ -n "$id" ]] && failed_ids+=("$id"); done < "$failed_file"
+    fi
     if (( test_exit > 0 && test_exit < 124 )) && (( ${#failed_ids[@]} >= 1 &&
       ${#failed_ids[@]} <= ${IOS_FAST_FLAKE_RERUN_MAX:-3} )); then
       rerun_only=()

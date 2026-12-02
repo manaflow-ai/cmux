@@ -74,6 +74,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import collections
 import http.server
 import json
 import hashlib
@@ -89,6 +90,7 @@ import tempfile
 import threading
 import time
 import uuid
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 # ---------------------------------------------------------------- stand-in model
 
@@ -910,6 +912,11 @@ def via_acpmux(daemon: Daemon, harness, cwd):
                                                                       **model_meta(harness)}}})
     sid = r["sessionId"]
     out = {"ready": ms(t0, t_ready)}
+    # How session/new got its agent (`create_marks.rs`): `startPool` names a warm pooled agent
+    # it took (a spare, a hint), `startPoolWhy` the pool rule a cold start failed. The parity
+    # gate's cold-start delta reads differently with and without the spare, so each row says.
+    marks = ((r.get("_meta") or {}).get("acpmux") or {}) if isinstance(r, dict) else {}
+    out["start_pool"] = marks.get("startPool") or "cold:" + str(marks.get("startPoolWhy") or "-")
     io = daemon.io
     try:
         daemon.next += 1
@@ -1525,9 +1532,14 @@ def main():
                                         else None) for m in METRICS}
             summary["errors"] = rows["errors"]
             summary["runs"] = {"raw": rows["raw"], "acpmux": rows["acpmux"]}
+            pools = collections.Counter(r.get("start_pool") or "?" for r in rows["acpmux"])
+            summary["start_pool"] = dict(pools)
+            print(f"ACPMUX-START-POOL {h} " + " ".join(f"{k}={v}" for k, v in sorted(pools.items())), flush=True)
             results[h] = summary
     finally:
         daemon.close()
+        if os.environ.get("BENCH_KEEP_LOG"):
+            shutil.copy(os.path.join(home, "daemon.log"), os.environ["BENCH_KEEP_LOG"])
     results["_stand_in_hits"] = stand.hits
     results["_meta"] = {"label": args.label, "acpmux": args.acpmux, "n": args.n,
                         "host": socket.gethostname(), "load": os.getloadavg()}

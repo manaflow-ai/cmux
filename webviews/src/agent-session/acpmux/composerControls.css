@@ -266,7 +266,7 @@
   min-width: 0;
   gap: var(--ds-space-fixed-1);
   padding: 0 6px 0 8px;
-  color: var(--agent-muted);
+  color: var(--acpmux-chip-ink, var(--agent-muted));
 }
 .acpmux-options .acpmux-picker-button[aria-expanded="true"],
 .acpmux-options .acpmux-picker-button:hover { color: var(--agent-text); }
