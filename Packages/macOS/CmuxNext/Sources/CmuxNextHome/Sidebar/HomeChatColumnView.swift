@@ -53,8 +53,7 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
     /// down. Under the lights (a folded list, or the chat at the window's left edge with the
     /// window's sidebar closed) it starts after them, as Messages' compose beside its lights;
     /// elsewhere it keeps its inset. In full screen (no lights) it is centred in the header's band.
-    /// The traffic lights' row (its line) and what of them lies over the column, at the buttons' last placement (a layout
-    /// or a re-check of the lights).
+    /// The traffic lights' row (its line) and what of them lies over the column, at its last layout.
     private var windowControls: (row: CGRect?, over: CGRect?)
 
     /// The line from the lights' row (else, in full screen, the toolbar band's own line), and what to
@@ -65,14 +64,11 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
         return (homeLightsRow(band: HomeSidebarHeaderLayout.band) ?? reserve?.line, reserve?.clear)
     }
 
-    /// Re-places Chats and compose when the traffic lights over the column changed (the page moved in its window), at
-    /// once. The lights decide only where the buttons sit, so nothing else is laid out here: a live window resize moves
-    /// the main pane on every step, and laying out the column's whole subtree (the chat and its transcript) at its size
-    /// before the panes took their new one, which the pass then laid out again, cost about 1.6 ms of a 21.7 ms step.
+    /// Relays out only when the traffic lights over the column changed (the page moved in its window).
     func updateWindowControlsAvoidance() {
-        let controls = currentWindowControls
-        guard controls != windowControls else { return }
-        placeButtons(controls)
+        guard currentWindowControls != windowControls else { return }
+        needsLayout = true
+        layoutSubtreeIfNeeded()
     }
 
     override func viewDidMoveToWindow() {
@@ -89,13 +85,8 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
 
     override func layout() {
         super.layout()
-        placeButtons(currentWindowControls)
-    }
-
-    /// Chats and compose for `controls` (``currentWindowControls``), kept as the column's last.
-    private func placeButtons(_ controls: (row: CGRect?, over: CGRect?)) {
-        windowControls = controls
-        let frames = Self.buttonFrames(height: bounds.height, row: controls.row, over: controls.over,
+        windowControls = currentWindowControls
+        let frames = Self.buttonFrames(height: bounds.height, row: windowControls.row, over: windowControls.over,
                                        scale: window?.backingScaleFactor ?? 2)
         chats.frame = frames.chats
         compose.frame = frames.compose
