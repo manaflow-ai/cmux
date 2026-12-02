@@ -172,10 +172,15 @@ function closedOf(view: string | null): Set<string> {
 }
 /// How long a done card stays (dimmed, with its check) before it goes by itself.
 export const COMPUTER_USE_PREVIEW_DONE_LINGER_MS = 3000;
-let doneLingerMs: number = COMPUTER_USE_PREVIEW_DONE_LINGER_MS;
-/// Tests shorten the linger.
-export function setComputerUsePreviewDoneLinger(ms: number): void {
-  doneLingerMs = ms;
+type LingerTimer = (run: () => void, ms: number) => () => void;
+const realTimer: LingerTimer = (run, ms) => {
+  const id = setTimeout(run, ms);
+  return () => clearTimeout(id);
+};
+let lingerTimer: LingerTimer = realTimer;
+/// Tests run the linger on their own clock; none puts the real one back.
+export function setComputerUsePreviewLingerTimer(timer?: LingerTimer): void {
+  lingerTimer = timer ?? realTimer;
 }
 /// Done sessions whose linger ran out, by view: hidden until the session runs again.
 const settledByView = new Map<string | null, Set<string>>();
@@ -188,27 +193,40 @@ function settledOf(view: string | null): Set<string> {
   return settled;
 }
 /// Each view's pending linger: the done session it waits on.
-const lingers = new Map<string | null, { session: string; timer: ReturnType<typeof setTimeout> }>();
+const lingers = new Map<string | null, { session: string; cancel: () => void }>();
+/// Sessions whose run ended (a done push) since the person closed them, by view: the next running push is a new run.
+const endedByView = new Map<string | null, Set<string>>();
+function endedOf(view: string | null): Set<string> {
+  let ended = endedByView.get(view);
+  if (!ended) {
+    ended = new Set();
+    endedByView.set(view, ended);
+  }
+  return ended;
+}
 /// Starts `view`'s linger for a done card, or ends it (and shows the session again) when it runs again.
 function followDone(next: ComputerUsePreview | null, view: string | null): void {
   const pending = lingers.get(view);
   if (next?.done) {
     if (pending?.session === next.session || settledOf(view).has(next.session)) return;
-    if (pending) clearTimeout(pending.timer);
+    pending?.cancel();
     const session = next.session;
-    const timer = setTimeout(() => {
-      if (lingers.get(view)?.timer !== timer) return;
-      lingers.delete(view);
-      const settled = settledOf(view);
-      if (settled.size >= 64) settled.clear();
-      settled.add(session);
-      notify(view);
-    }, doneLingerMs);
-    lingers.set(view, { session, timer });
+    const linger = {
+      session,
+      cancel: lingerTimer(() => {
+        if (lingers.get(view) !== linger) return;
+        lingers.delete(view);
+        const settled = settledOf(view);
+        if (settled.size >= 64) settled.clear();
+        settled.add(session);
+        notify(view);
+      }, COMPUTER_USE_PREVIEW_DONE_LINGER_MS),
+    };
+    lingers.set(view, linger);
     return;
   }
   if (pending) {
-    clearTimeout(pending.timer);
+    pending.cancel();
     lingers.delete(view);
   }
   if (next) settledOf(view).delete(next.session);
@@ -342,8 +360,15 @@ export function setComputerUsePreview(value: unknown, view: string | null = null
     !movesOf(view).has(next.session)
   )
     closedOf(view).delete(next.session);
-  // A new run of a session the person closed (running after done): the close was for the run before.
-  if (next && !next.done && current?.session === next.session && current.done && closedOf(view).has(next.session)) {
+  // A closed session's run ended (done; a gone card alone may be the same run, its window closed).
+  if (next?.done && closedOf(view).has(next.session)) {
+    const ended = endedOf(view);
+    if (ended.size >= 64) ended.clear();
+    ended.add(next.session);
+  }
+  // A new run of a session the person closed (running after its run ended, even with the card gone between): the close was for the run before.
+  if (next && !next.done && endedOf(view).has(next.session)) {
+    endedOf(view).delete(next.session);
     closedOf(view).delete(next.session);
     const pending = movesOf(view).get(next.session);
     if (pending?.hidden !== undefined) {
@@ -371,6 +396,13 @@ export function closeComputerUsePreview(session: string, view: string | null = n
   if (closed.has(session) && movesOf(view).get(session)?.hidden === true) return;
   if (closed.size >= 64) closed.clear();
   closed.add(session);
+  // Closing a done card: its run is already over, so the session's next run shows.
+  const card = cards.get(view);
+  if (card?.session === session && card.done) {
+    const ended = endedOf(view);
+    if (ended.size >= 64) ended.clear();
+    ended.add(session);
+  }
   moveComputerUsePreview(session, { hidden: true }, view);
 }
 

@@ -7,7 +7,7 @@
 // COMPUTER_USE_PREVIEW_DONE_LINGER_MS), with the card's exit.
 // A click enlarges the card over the chat's top right (as the Codex app enlarges its preview) and a
 // second click shrinks it back; the close button (always shown, on the window's top left corner)
-// hides the card for that session. A new session's card starts small. The host owns the card; a close hides it here at
+// hides the card for that run (the session's next run shows it again). A new session's card starts small. The host owns the card; a close hides it here at
 // once, before the host's next push. It eases in, and when it goes it plays a short exit first
 // (cardMotion.ts); a new frame shows once it has decoded, so the stream never blanks.
 // The person drags it anywhere inside the pane (a press that moves less than

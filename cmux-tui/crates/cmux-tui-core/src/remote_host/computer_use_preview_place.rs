@@ -14,7 +14,8 @@
 //! - Hidden, the card's line still goes out once with `hidden: true`, then
 //!   its frames stop until it shows again; showing it sends its newest frame
 //!   at once. A close hides one run: the session's next run (running after
-//!   done, or a new card) shows again.
+//!   its card turned done) shows again; a running card whose window closed
+//!   and came back is the same run and stays hidden.
 //!
 //! The surfaces send the person's moves as `remote-host-call
 //! computer_use.preview {session, x?, y?, size?, hidden?}`; every relayed
@@ -91,8 +92,8 @@ struct Entry {
     /// (None: none went out hidden): a hidden card sends one line, then only
     /// when it turns done.
     sent_hidden: Option<bool>,
-    /// The session's last run ended (its card turned done or went): the next
-    /// running card is a new run, shown even if the person closed the last.
+    /// The session's last run ended (its card turned done): the next running
+    /// card is a new run, shown even if the person closed the last.
     run_over: bool,
     touched: u64,
 }
@@ -186,18 +187,18 @@ impl PreviewPlaces {
             return Some(line);
         }
         if !has_card {
-            // Gone: the place stays for the session's next card.
+            // Gone: the place stays for the session's next card. A running card goes too when its
+            // window closes, so gone is no end of the run: `run_over` stays as the last card left it.
             if let Some(entry) = self.entries.get_mut(&session) {
                 entry.last = None;
                 entry.sent_hidden = None;
-                entry.run_over = true;
             }
             return Some(line);
         }
         let done = line.pointer("/card/done").and_then(Value::as_bool).unwrap_or(false);
         let entry = self.entry(&session);
-        // A new run (running after done, or a new card after the last went): the person's close
-        // was for the run before, so this one shows again.
+        // A new run (running after done, even with the card gone between): the person's close was
+        // for the run before, so this one shows again.
         if !done && entry.run_over {
             entry.place.hidden = false;
         }

@@ -15,8 +15,7 @@ import {
   resizePreviewBox,
   setComputerUsePreview,
   setComputerUsePreviewControls,
-  setComputerUsePreviewDoneLinger,
-  COMPUTER_USE_PREVIEW_DONE_LINGER_MS,
+  setComputerUsePreviewLingerTimer,
 } from "./computerUsePreview";
 
 /// Runs `body` with the card's moving and full size on.
@@ -440,15 +439,27 @@ describe("the column keeps the card's room", () => {
     });
   });
 
-  test("a done card goes by itself after its linger and comes back when the session runs again", async () => {
+  test("a done card goes by itself after its linger and comes back when the session runs again", () => {
     const view = "linger-view";
-    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-    setComputerUsePreviewDoneLinger(10);
+    // A manual clock: `wait()` runs the lingers due now.
+    let due: (() => void)[] = [];
+    const wait = () => {
+      const run = due;
+      due = [];
+      for (const each of run) each();
+    };
+    setComputerUsePreviewLingerTimer((run) => {
+      let live = true;
+      due.push(() => live && run());
+      return () => {
+        live = false;
+      };
+    });
     try {
       setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: false, frame }, view);
       setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: true, frame }, view);
       expect(currentComputerUsePreview(view)?.done).toBe(true);
-      await wait(30);
+      wait();
       expect(currentComputerUsePreview(view)).toBe(null);
       // A repeated done push keeps it gone.
       setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: true, frame, icon }, view);
@@ -459,10 +470,10 @@ describe("the column keeps the card's room", () => {
       setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: true, frame }, view);
       // Running again before the linger ends keeps it shown.
       setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: false, frame: icon }, view);
-      await wait(30);
+      wait();
       expect(currentComputerUsePreview(view)?.done).toBe(false);
     } finally {
-      setComputerUsePreviewDoneLinger(COMPUTER_USE_PREVIEW_DONE_LINGER_MS);
+      setComputerUsePreviewLingerTimer();
       setComputerUsePreview(null, view);
     }
   });
@@ -478,6 +489,25 @@ describe("the column keeps the card's room", () => {
       expect(currentComputerUsePreview(view)).toBe(null);
       // The next turn runs again.
       setComputerUsePreview({ session: "cua_rerun", app: "Chrome", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)?.app).toBe("Chrome");
+    } finally {
+      setComputerUsePreview(null, view);
+    }
+  });
+
+  test("a close survives a gone card in the same run and ends with a done one", () => {
+    const view = "rerun-gone-view";
+    try {
+      setComputerUsePreview({ session: "cua_gone", app: "Calculator", done: false, frame }, view);
+      closeComputerUsePreview("cua_gone", view);
+      // Its window closed mid-run, then came back: still the same run, still closed.
+      setComputerUsePreview(null, view);
+      setComputerUsePreview({ session: "cua_gone", app: "Calculator", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // The run ends, the card goes, then the next run: shown.
+      setComputerUsePreview({ session: "cua_gone", app: "Calculator", done: true, frame }, view);
+      setComputerUsePreview(null, view);
+      setComputerUsePreview({ session: "cua_gone", app: "Chrome", done: false, frame }, view);
       expect(currentComputerUsePreview(view)?.app).toBe("Chrome");
     } finally {
       setComputerUsePreview(null, view);
