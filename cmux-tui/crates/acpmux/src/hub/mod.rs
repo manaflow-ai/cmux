@@ -2913,10 +2913,9 @@ impl Hub {
         if let Some(s) = sessions.get(key) {
             return Ok(s.clone());
         }
-        // Names are read under each session's meta lock, never cloned: a
-        // clone of every meta took ~45 ms with 2,500 sessions, on each Stop
-        // (`acpmux session cancel NAME`) and every other call by name. One
-        // pass sorts them into the tiers below.
+        // Names are read under each session's meta lock, never cloned: a clone of every meta took
+        // ~45 ms with 2,500 sessions, on each Stop (`acpmux session cancel NAME`) and every other
+        // call by name. One pass sorts them into the tiers below.
         let bare = !key.contains('/');
         let (mut by_name, mut by_segment, mut by_prefix) = (Vec::new(), Vec::new(), Vec::new());
         for s in sessions.values() {
