@@ -1506,8 +1506,6 @@ public final class AgentChatStore {
     /// reader holds its window or a page is on its way back.
     @discardableResult
     func trimSubagentWindow(_ id: String, keeping: Int = SubagentWindow.keep) -> Int {
-        // Gap 8, red step: nothing goes to disk yet.
-        if keeping >= 0 { return 0 }
         guard subagentWindowLimit != nil, let index = subagents.firstIndex(where: { $0.id == id }), subagents[index].items.count > keeping else { return 0 }
         if subagentWindowHeld(id) { return 0 }
         if subagentSpills[id]?.loading == true { return 0 }
