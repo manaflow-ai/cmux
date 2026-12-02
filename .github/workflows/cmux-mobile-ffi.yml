@@ -394,14 +394,15 @@ jobs:
           # the pin runs the pin, as every other iOS workflow does (tests/test_ios_sim_runtime.py).
           read -r runtime devtype < <(xcrun simctl list -j runtimes devicetypes \
             | python3 -I "$GITHUB_WORKSPACE/scripts/ci/ios_sim_runtime.py" --prefer-pin)
-          # An iPhone the host already has on that runtime, else a new one of that type.
-          udid="$(xcrun simctl list devices available -j | RUNTIME="$runtime" python3 -I -c '
+          # A device of that type the host already has on that runtime (never another iPhone, such as the
+          # two-display iPhone Duo the helper skips), else a new one.
+          udid="$(xcrun simctl list devices available -j | RUNTIME="$runtime" DEVTYPE="$devtype" python3 -I -c '
           import json, os, sys
           devices = json.load(sys.stdin)["devices"].get(os.environ["RUNTIME"], [])
-          print(next((d["udid"] for d in devices if d["name"].startswith("iPhone")), ""))
+          print(next((d["udid"] for d in devices if d.get("deviceTypeIdentifier") == os.environ["DEVTYPE"]), ""))
           ')"
           if [[ -z "$udid" ]]; then
-            echo "no iPhone on $runtime; creating one: $devtype"
+            echo "no $devtype on $runtime; creating one"
             udid="$(xcrun simctl create "cmux-mobile-ffi-${GITHUB_RUN_ID}" "$devtype" "$runtime")"
           fi
           if [[ -z "$udid" ]]; then
