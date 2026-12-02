@@ -136,12 +136,6 @@ public final class UpdateStateModel {
         setState(newState)
     }
 
-    /// Cancels whatever phase is active and returns the model to ``UpdateState/idle``,
-    /// clearing any override. Used when starting a fresh check.
-    public func cancelActiveStateForNewCheck() {
-        replaceActiveState(with: .idle)
-    }
-
     /// Replaces the visible phase before causally ending the old Sparkle prompt/check.
     ///
     /// The order matters: Sparkle is allowed to synchronously call back while its cancellation
@@ -172,45 +166,7 @@ public final class UpdateStateModel {
     }
 
     #if DEBUG
-    /// Sets the detected-update version directly without an appcast item. DEBUG-only, for UI
-    /// test scaffolding that wants to surface the passive banner without a real appcast.
-    public func debugSetDetectedVersion(_ version: String?) {
-        detectedUpdateItem = nil
-        detectedUpdateVersion = version
-    }
-
-    /// Overrides the state with a synthetic error so the matching error popover can be previewed
-    /// from the debug menu. DEBUG-only.
-    public func debugShowUpdateError(_ scenario: DebugUpdateErrorScenario) {
-        setOverrideState(.error(.init(
-            error: scenario.error,
-            retry: { [weak self] in self?.setOverrideState(nil) },
-            dismiss: { [weak self] in self?.setOverrideState(nil) },
-            technicalDetails: "debug scenario: \(scenario.rawValue)",
-            feedURLString: "https://github.com/manaflow-ai/cmux/releases/latest/download/appcast.xml"
-        )))
-    }
     #endif
-
-    /// Dismisses a detected available update, replying `.dismiss` to Sparkle for whichever of
-    /// ``state``/``overrideState`` is carrying it, and clearing the detected-update banner.
-    public func dismissDetectedAvailableUpdate() {
-        clearDetectedUpdate()
-
-        var didDismissUpdate = false
-        if case .updateAvailable(let update) = state {
-            update.reply(.dismiss)
-            didDismissUpdate = true
-            setState(.idle)
-        }
-
-        if let overrideState, case .updateAvailable(let update) = overrideState {
-            if !didDismissUpdate {
-                update.reply(.dismiss)
-            }
-            setOverrideState(nil)
-        }
-    }
 
     // MARK: - Derived display state
 
@@ -223,11 +179,6 @@ public final class UpdateStateModel {
     /// the foreground flow is idle.
     public var showsDetectedBackgroundUpdate: Bool {
         effectiveState.isIdle && detectedUpdateVersion != nil
-    }
-
-    /// Whether cached appcast details exist for the detected background update.
-    public var hasCachedDetectedUpdateDetails: Bool {
-        detectedUpdateItem != nil
     }
 
     /// Whether the update pill should be visible.
@@ -269,6 +220,9 @@ public final class UpdateStateModel {
             let percent = String(format: "%.0f%%", extracting.progress * 100)
             return String(localized: "update.extracting.progress", defaultValue: "Preparing: \(percent)")
         case .installing(let install):
+            if install.relaunchBlockers != nil {
+                return String(localized: "update.readyWaiting", defaultValue: "Update Ready")
+            }
             return install.isAutoUpdate ? String(localized: "update.restartToComplete", defaultValue: "Restart to Complete Update") : String(localized: "update.installing.status", defaultValue: "Installing…")
         case .notFound:
             return String(localized: "update.noUpdates.title", defaultValue: "No Updates Available")
@@ -276,22 +230,6 @@ public final class UpdateStateModel {
             return Self.userFacingErrorTitle(for: err.error)
         case .startingDownload:
             return String(localized: "update.startingDownload", defaultValue: "Starting Download…")
-        }
-    }
-
-    /// The widest title text the pill can show for the current phase, used to reserve layout
-    /// width so the pill does not resize as progress ticks.
-    public var maxWidthText: String {
-        if let detectedText = detectedUpdateText {
-            return detectedText
-        }
-        switch effectiveState {
-        case .downloading:
-            return "Downloading: 100%"
-        case .extracting:
-            return "Preparing: 100%"
-        default:
-            return text
         }
     }
 
@@ -315,8 +253,8 @@ public final class UpdateStateModel {
             return "arrow.down.circle"
         case .extracting:
             return "shippingbox"
-        case .installing:
-            return "power.circle"
+        case .installing(let install):
+            return install.relaunchBlockers == nil ? "power.circle" : "hourglass"
         case .notFound:
             return "info.circle"
         case .error:
@@ -342,6 +280,9 @@ public final class UpdateStateModel {
         case .extracting:
             return String(localized: "update.preparingUpdate", defaultValue: "Extracting and preparing the update")
         case let .installing(install):
+            if let blockers = install.relaunchBlockers {
+                return Self.relaunchBlockersDescription(blockers)
+            }
             return install.isAutoUpdate ? String(localized: "update.restartToComplete", defaultValue: "Restart to Complete Update") : String(localized: "update.installingAndRestarting", defaultValue: "Installing update and preparing to restart")
         case .notFound:
             return String(localized: "update.noUpdates.message", defaultValue: "You are running the latest version")
@@ -369,6 +310,25 @@ public final class UpdateStateModel {
         default:
             return nil
         }
+    }
+
+    /// Explains why a ready update is waiting to relaunch: busy agents are waited out, other
+    /// running commands need the user's Install Now.
+    public static func relaunchBlockersDescription(_ blockers: UpdateRelaunchBlockers) -> String {
+        var sentences: [String] = []
+        if blockers.busyAgentCount > 0 {
+            sentences.append(String(
+                localized: "update.readyWaiting.agents",
+                defaultValue: "Installs and relaunches when \(blockers.busyAgentCount) agents finish. Agents resume after the relaunch."
+            ))
+        }
+        if blockers.runningCommandCount > 0 {
+            sentences.append(String(
+                localized: "update.readyWaiting.commands",
+                defaultValue: "Relaunching will stop \(blockers.runningCommandCount) running commands. Choose Install Now when you're ready."
+            ))
+        }
+        return sentences.joined(separator: " ")
     }
 
     /// The detected-background-update title, when one should be shown.

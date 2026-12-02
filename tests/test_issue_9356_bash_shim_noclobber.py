@@ -94,10 +94,7 @@ def test_bash_shim_refresh_is_silent_and_refreshes_under_noclobber() -> None:
 
     with tempfile.TemporaryDirectory(prefix="cmux-9356-") as td:
         tmp = Path(td)
-        home = tmp / "home"
-        home.mkdir(mode=0o700)
-        cmuxterm = home / ".cmuxterm"
-        cmuxterm.mkdir(mode=0o700)
+        (tmp / "home" / ".cmuxterm").mkdir(parents=True)
         proc = _run_driver(tmp)
         debug = (
             f"\nexit={proc.returncode}"
