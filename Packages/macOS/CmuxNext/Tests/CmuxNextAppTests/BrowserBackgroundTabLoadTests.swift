@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextApp
 import CmuxNextBridge
 import CmuxNextBrowser
+import CmuxNextDaemon
 import CmuxNextTabs
 import Foundation
 import Network
@@ -15,48 +16,72 @@ import Testing
 /// title, and its page stays selected; it never reads "New Tab".
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct BrowserBackgroundTabLoadTests {
-    @Test func aBackgroundTabLoadsWithASpinnerThenItsTitleWhileThePageStaysSelected() async throws {
+    /// The engine's own page (a Chromium Command-click, a WebKit target=_blank): `.adoptTab(child, .backgroundTab)`.
+    @Test func anAdoptedBackgroundTabLoadsWithASpinnerThenItsTitleWhileThePageStaysSelected() async throws {
         let server = try await SlowPageServer.start()
         defer { server.stop() }
         try await PinnedPageTests.withApp { services, connection in
-            let store = services.daemon.store
-            let pane = try #require(services.windows.active?.focusedPane)
-            let handle = pane.pane.handle
-            let opener = try await connection.newFrontendBrowserTab(url: "https://example.com/inbox", engine: .webkit, in: handle, activate: true)
-            try await PinnedPageTests.until({ store.tab(surface: opener.surface).map { pane.orderedIDs.map(\.rawValue).contains($0.id) } == true })
-            let id = try #require(store.tab(surface: opener.surface)).id
-            pane.select(StripTabID(id))
-            try await PinnedPageTests.until({ pane.stripModel.selectedID?.rawValue == id && services.cache.browsers[id] != nil },
-                                            report: { "the page of \(id) was never shown" })
-            let page = try #require(services.cache.browsers[id]?.tab)
-            let before = Set(pane.orderedIDs.map(\.rawValue))
-
+            let (pane, id, page, before) = try await Self.openerPage(services, connection)
             // The engine made the child and loads it (a Command-click's tab): its document answers after 1.5 s.
             let child = services.cache.webKit.makeWebKitTab(initialURL: server.url("/slow"))
             services.cache.pageRequests.browserTab(page, didRequest: .adoptTab(child, .backgroundTab))
-
-            // Every strip state of the new tab until its page's title shows, sampled each 5 ms.
-            var seen: [(title: String, busy: Bool)] = []
-            var newID: String?
-            let deadline = ContinuousClock.now + .seconds(15)
-            while ContinuousClock.now < deadline {
-                if newID == nil { newID = pane.orderedIDs.map(\.rawValue).first { !before.contains($0) } }
-                if let newID, let item = pane.stripModel.tabs.first(where: { $0.id.rawValue == newID }) {
-                    if seen.last.map({ $0.title != item.title || $0.busy != item.isBusy }) ?? true { seen.append((item.title, item.isBusy)) }
-                    if item.title == "Slow mail", !item.isBusy { break }
-                }
-                try await Task.sleep(for: .milliseconds(5))
-            }
-            let tab = try #require(newID, "no tab opened: \(pane.orderedIDs)")
-            let shown = seen.map { "\($0.title)\($0.busy ? " (spinner)" : "")" }
-            #expect(seen.last?.title == "Slow mail", "the background tab never showed its page's title before it was selected: \(shown)")
-            #expect(seen.contains { $0.busy }, "the background tab showed no spinner while it loaded: \(shown)")
-            #expect(!seen.contains { $0.title == Strings.untitledBrowser }, "the background tab read \"New Tab\": \(shown)")
+            let tab = try await Self.expectLoadsInTheBackground(services, pane: pane, page: id, before: before, server: server)
             #expect(services.cache.existingBrowser(tab)?.tab === child, "the tab's page is not the engine's child")
-            #expect(store.tab(id: tab)?.titleText == "Slow mail", "the tab's record did not take its page's title")
-            #expect(pane.stripModel.selectedID?.rawValue == id, "the background tab took the selection")
-            #expect(server.count("/slow") == 1, "the background tab loaded \(server.count("/slow")) times")
         }
+    }
+
+    /// A WebKit page's Command-click asks for a new tab by address (`.openURL(url, .backgroundTab)`): its page is
+    /// made and loads now, not when the tab is first shown.
+    @Test func aBackgroundTabOpenedByAddressLoadsWithASpinnerThenItsTitleWhileThePageStaysSelected() async throws {
+        let server = try await SlowPageServer.start()
+        defer { server.stop() }
+        try await PinnedPageTests.withApp { services, connection in
+            let (pane, id, page, before) = try await Self.openerPage(services, connection)
+            services.cache.pageRequests.browserTab(page, didRequest: .openURL(server.url("/slow"), .backgroundTab))
+            _ = try await Self.expectLoadsInTheBackground(services, pane: pane, page: id, before: before, server: server)
+        }
+    }
+
+    /// The focused pane's selected WebKit page, shown, with the pane's tab ids before the click.
+    private static func openerPage(_ services: AppServices, _ connection: DaemonConnection) async throws
+        -> (PaneController, String, any BrowserTab, Set<String>) {
+        let store = services.daemon.store
+        let pane = try #require(services.windows.active?.focusedPane)
+        let opener = try await connection.newFrontendBrowserTab(url: "https://example.com/inbox", engine: .webkit, in: pane.pane.handle, activate: true)
+        try await PinnedPageTests.until({ store.tab(surface: opener.surface).map { pane.orderedIDs.map(\.rawValue).contains($0.id) } == true })
+        let id = try #require(store.tab(surface: opener.surface)).id
+        pane.select(StripTabID(id))
+        try await PinnedPageTests.until({ pane.stripModel.selectedID?.rawValue == id && services.cache.browsers[id] != nil },
+                                        report: { "the page of \(id) was never shown" })
+        return (pane, id, try #require(services.cache.browsers[id]?.tab), Set(pane.orderedIDs.map(\.rawValue)))
+    }
+
+    /// Samples the new tab's strip item each 5 ms until its page's title shows, and checks Chrome's rule: a spinner
+    /// while it loads, then the page's title, never "New Tab", one load, the page and its pane keep the selection and
+    /// the focus. Returns the new tab's id.
+    private static func expectLoadsInTheBackground(_ services: AppServices, pane: PaneController, page id: String,
+                                                   before: Set<String>, server: SlowPageServer) async throws -> String {
+        var seen: [(title: String, busy: Bool)] = []
+        var newID: String?
+        let deadline = ContinuousClock.now + .seconds(15)
+        while ContinuousClock.now < deadline {
+            if newID == nil { newID = pane.orderedIDs.map(\.rawValue).first { !before.contains($0) } }
+            if let newID, let item = pane.stripModel.tabs.first(where: { $0.id.rawValue == newID }) {
+                if seen.last.map({ $0.title != item.title || $0.busy != item.isBusy }) ?? true { seen.append((item.title, item.isBusy)) }
+                if item.title == "Slow mail", !item.isBusy { break }
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let tab = try #require(newID, "no tab opened: \(pane.orderedIDs)")
+        let shown = seen.map { "\($0.title)\($0.busy ? " (spinner)" : "")" }
+        #expect(seen.last?.title == "Slow mail", "the background tab never showed its page's title before it was selected: \(shown)")
+        #expect(seen.contains { $0.busy }, "the background tab showed no spinner while it loaded: \(shown)")
+        #expect(!seen.contains { $0.title == Strings.untitledBrowser }, "the background tab read \"New Tab\": \(shown)")
+        #expect(services.daemon.store.tab(id: tab)?.titleText == "Slow mail", "the tab's record did not take its page's title")
+        #expect(pane.stripModel.selectedID?.rawValue == id, "the background tab took the selection")
+        #expect(services.windows.active?.focusedPane === pane, "the background tab moved the focus to another pane")
+        #expect(server.count("/slow") == 1, "the background tab loaded \(server.count("/slow")) times")
+        return tab
     }
 }
 
