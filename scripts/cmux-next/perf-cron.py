@@ -304,8 +304,9 @@ PARTS = [
     # "Live resize". The bench build, like memory-agents and throughput: the frames people see are Release frames. Since
     # cmux#72530 the build ships in-tree pages (layer-hosted child windows before it), and the part asks for them
     # (cef-resize-cron.py's `--in-tree` is on unless a caller names another mode; a run of another mode gives no rows).
-    # `--in-tree=on` here names it and rebases the rows (part_config) instead of comparing in-tree pages with the child
-    # windows of the rows before; the controller's perfCronParts mirror need not carry it.
+    # `--in-tree=on` here names it; the rows' part_config carries the mode the report names (part_rows_named), so
+    # in-tree rows rebase instead of being compared with layer-hosted ones, a commit from before cmux#72530 measured
+    # under these args included. The controller's perfCronParts mirror need not carry it.
     {"name": "cef-resize", "args": [*MEASURE, "--config=bench", "--suite=cef-resize", "--in-tree=on"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "cef-resize",
      "run_seconds": 1800},  # 156 s with the bench app cached (step 5574ba49fb74, 2026-11-19); a cold bench build adds ~800 s
@@ -5808,6 +5809,12 @@ def part_rows_named(cur, name, p, report, mod, budgets, worker):
             if isinstance(cur.get("measure_version"), int):
                 row.setdefault("measure_version", cur["measure_version"])
     config = (cur.get("configs") or {}).get(name) if isinstance(cur.get("configs"), dict) else None
+    # The page mode the part's app reported (report.json `in_tree`, cef-resize-cron.py) is part of the config: the
+    # stamped config is this file's args, not the measured commit's, so a commit from before in-tree pages measured
+    # under the new args (its report names no mode) would otherwise share a config with the in-tree rows after it.
+    mode = report.get("in_tree") if isinstance(report, dict) else None
+    if isinstance(config, str) and isinstance(mode, str):
+        config = f"{config}+in_tree={mode.split(':', 1)[0]}"
     if isinstance(config, str):
         for row in part_rows.values():
             row.setdefault("part_config", config)

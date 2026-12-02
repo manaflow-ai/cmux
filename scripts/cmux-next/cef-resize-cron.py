@@ -13,13 +13,13 @@ cron route; perf-cron.py's part args also name `--in-tree=on`): a run whose app 
 fork API 39, x86_64 included, keeps layer-hosted child windows) gives no rows and fails. Rows from before cmux#72530
 measured layer-hosted child windows, where no resize waits on the page (CEFLayerHosting's defaults; the
 browserResize.layerHosting and .syncDeadline tunables that cef-resize-sync-bench.py's modes set are gone, and the app
-refuses them as unknown keys); the part's new args rebase them (perf-cron.py part_config) instead of comparing the two
-modes. In tree a page's resize holds the window's commit for the page's frame
-(CEFInTreeHosting.fenceTimeoutMs): at most half a display frame for a resize inside the window (a divider drag), and at
-most one display frame, rounded up to whole ms and at least 8 ms, for the window's own resize, so the window and the
-page take the new size in one frame. report.json and each of its rows name the mode the app reported (`in_tree`,
-pane-perf-terminal.py's read of `debug.cef`). Per layout and action it writes report.json's `rows` (perf-cron.py's
-budgets kind):
+refuses them as unknown keys); the rows' part_config carries the mode the report names (perf-cron.py part_rows_named),
+so in-tree rows rebase instead of being compared with layer-hosted ones. In tree a page's resize holds the window's
+commit for the page's frame (CEFInTreeHosting.fenceTimeoutMs): at most half a display frame for a resize inside the
+window (a divider drag), and at most one display frame, rounded up to whole ms and at least 8 ms, for the window's own
+resize, so the window and the page take the new size in one frame. report.json and each of its rows name the mode the
+app reported (`in_tree`, pane-perf-terminal.py's read of `debug.cef`). Per layout and action it writes report.json's
+`rows` (perf-cron.py's budgets kind):
 - cef_resize.<action>.<layout>.missed: display frames missed during the resize (median of the rounds), budget 0:
   plans/cmux-next/cef-layer-hosting-DESIGN.md "Live resize": "Every motion frame must show the page at that frame's
   size, in the same CA transaction as the pane";
@@ -126,8 +126,9 @@ def main(argv: list[str] | None = None) -> int:
             bench = json.load(f)
     except (OSError, ValueError):
         bench = {}
-    # Rows of another page mode than the part asked for are not this series' rows.
-    problem = in_tree_mode.mismatch(args.in_tree, bench.get("in_tree")) if bench else None
+    # Rows of another page mode than the part asked for are not this series' rows. A bench whose page never ran read
+    # no mode and has no rows; missing_from names that.
+    problem = in_tree_mode.mismatch(args.in_tree, bench["in_tree"]) if "in_tree" in bench else None
     rows = [] if problem else rows_from(bench)
     report = {"rows": rows, "bench_status": status, "layouts": LAYOUTS, "actions": ACTIONS,
               **in_tree_mode.record(args.in_tree, bench.get("in_tree")), "summary": bench.get("summary"),
