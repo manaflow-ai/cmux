@@ -86,6 +86,15 @@ pub fn frame_bytes(frame: &Frame, rows: u16, cursor: Cursor) -> Option<Vec<u8>> 
     if frame.base.is_none() {
         out.push_str("\x1b[H\x1b[2J");
     }
+    if delta.shift != 0 {
+        // A scroll moves the frame's rows: its own scroll region first (DECSTBM; it homes the
+        // cursor). The viewer's terminal may be taller than the frame (the phone's mirror) and
+        // keeps whatever region it last had: the phone's own rows, or its whole mirror after a
+        // resize. A line feed on the frame's last row then only moved the cursor, and the rows
+        // the frame did not rewrite stayed where they were (#45266: the pixel matrix's opencode
+        // and Codex stills under load).
+        let _ = write!(out, "\x1b[1;{rows}r");
+    }
     match delta.shift {
         0 => {}
         up if up > 0 => {

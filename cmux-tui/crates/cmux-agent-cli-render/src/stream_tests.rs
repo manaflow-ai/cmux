@@ -24,6 +24,22 @@ fn viewer(frames: &[&Frame]) -> Grid {
     shown.compose(&blank)
 }
 
+/// A frame that changes no cell (the cursor alone moved) is numbered after the one before
+/// it, keeps the screen, and a resume from before it still lands on the newest screen.
+#[test]
+fn a_still_frame_changes_no_cell_and_resumes_like_any_frame() {
+    let mut stream = HybridStream::new(20, 4);
+    let a = stream.update(&screen(&["> hi"]), 0).unwrap();
+    let still = stream.still(100);
+    assert_eq!((still.frame, still.base), (a.frame + 1, Some(a.frame)));
+    assert_eq!(viewer(&[&a, &still]).parity(&screen(&["> hi"])), (80, 80));
+    assert!(stream.update(&screen(&["> hi"]), 150).is_none(), "a still frame keeps the hashes");
+    let b = stream.update(&screen(&["> hi", "there"]), 200).unwrap();
+    assert_eq!(b.base, Some(still.frame));
+    let resumed = stream.resume(a.frame, 300).expect("the stream holds frame a");
+    assert_eq!(viewer(&[&a, &resumed]).parity(&screen(&["> hi", "there"])), (80, 80));
+}
+
 #[test]
 fn frames_turn_the_viewer_into_the_real_screen() {
     let mut stream = HybridStream::new(20, 4);

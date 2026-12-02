@@ -56,7 +56,7 @@ fn a_scroll_up_is_line_feeds_on_the_last_row() {
     let delta = Delta { seq: 0, at_ms: 0, shift: 2, spans: vec![] };
     let frame = Frame { frame: 2, base: Some(1), data: delta.encode() };
     let text = String::from_utf8(frame_bytes(&frame, 32, Cursor::default()).unwrap()).unwrap();
-    assert!(text.contains("\x1b[32;1H\n\n"), "{text:?}");
+    assert!(text.contains("\x1b[1;32r\x1b[32;1H\n\n"), "{text:?}");
     assert!(!text.contains("\x1b[2J"));
 }
 

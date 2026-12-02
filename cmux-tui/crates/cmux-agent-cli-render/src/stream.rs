@@ -109,6 +109,18 @@ impl HybridStream {
         self.shown.apply_delta_over_blank(&delta);
         // The shown screen now looks like `real`, row for row.
         std::mem::swap(&mut self.shown_hashes, &mut self.real_hashes);
+        Some(self.record(delta))
+    }
+
+    /// A frame that changes no cell: the screen's cells stayed but its cursor moved, showed or
+    /// hid (a full-screen program moving its cursor, a prompt showing it), which only a frame
+    /// tells the viewer. Numbered and kept for a resume like any other.
+    pub fn still(&mut self, at_ms: u64) -> Frame {
+        self.record(Delta { seq: 0, at_ms, shift: 0, spans: Vec::new() })
+    }
+
+    /// Numbers `delta` (already applied to the shown screen) and keeps it for a resume.
+    fn record(&mut self, delta: Delta) -> Frame {
         let data = delta.encode();
         let base = self.frame;
         self.frame += 1;
@@ -122,7 +134,7 @@ impl HybridStream {
             }
             self.base_frame += 1;
         }
-        Some(Frame { frame: self.frame, base: Some(base), data })
+        Frame { frame: self.frame, base: Some(base), data }
     }
 
     /// The newest screen as one delta over a blank screen.
