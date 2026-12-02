@@ -63,6 +63,10 @@ on:
       - "cmux-tui/crates/cmux-background-ready/**"
       - "cmux-tui/crates/cmux-bookmarks-core/**"
       - "cmux-tui/crates/cmux-build-space/**"
+      - "cmux-tui/crates/cmux-auto-session/**"
+      - "cmux-tui/crates/cmux-cloud-api/**"
+      - "cmux-tui/crates/cmux-cloud-client/**"
+      - "cmux-tui/crates/cmux-cloud-wire/**"
       - "cmux-tui/crates/cmux-cloud-config/**"
       - "cmux-tui/crates/cmux-cloud-disk/**"
       - "cmux-tui/crates/cmux-cloud-environment/**"
@@ -115,6 +119,7 @@ on:
       - "cmux-tui/crates/cmux-feed-push-core/**"
       - "cmux-tui/bindings/rust/**"
       - "cmux-tui/crates/cmux-remote-browser/**"
+      - "cmux-tui/crates/cmux-rollout/**"
       - "cmux-tui/crates/cmux-tasks-core/**"
       - "cmux-tui/crates/cmux-terminal-prediction/**"
       - "cmux-tui/crates/cmux-url-input/**"
@@ -150,6 +155,8 @@ on:
       - "cmux-tui/crates/cmux-rd-proto/tests/**"
       # cmux-wallpaper's lottie code includes tests/fixtures/lottie/orbs.json (include_bytes!).
       - "cmux-tui/crates/cmux-wallpaper/tests/**"
+      # cmux-auto-session names a file under its tests/ from a library source.
+      - "cmux-tui/crates/cmux-auto-session/tests/**"
   workflow_dispatch:
     inputs:
       universal:
