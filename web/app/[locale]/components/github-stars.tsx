@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import posthog from "posthog-js";
+import { useTranslations } from "next-intl";
 
 const STARS_CACHE_TTL_MS = 300_000;
 let cachedStars: number | null = null;
@@ -70,6 +71,7 @@ export function GitHubStarsBadge({
   location?: string;
   className?: string;
 } = {}) {
+  const t = useTranslations("common");
   const [stars, setStars] = useState<number | null>(() => cachedStars);
   // The count slot keeps its width while the count loads, and collapses only
   // when the fetch settles with no count.
@@ -104,7 +106,7 @@ export function GitHubStarsBadge({
       className={classes}
     >
       {GITHUB_ICON}
-      <span className="sr-only">GitHub</span>
+      <span className="sr-only">{t("viewOnGitHub")}</span>
       {stars === null && unavailable ? null : (
         <span className="inline-block min-w-[5ch] text-xs tabular-nums">
           {stars === null ? null : formatStars(stars)}

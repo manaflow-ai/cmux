@@ -42,7 +42,6 @@ const read = (path: string) => readFileSync(join(webRoot, path), "utf8");
 
 test("PostHog initializes on page load with no stored consent flag", () => {
   expect(calls).toEqual(["init"]);
-  expect(initOptions[0]?.opt_out_capturing_by_default).toBe(false);
 });
 
 test("the site renders no analytics consent banner or settings link", () => {

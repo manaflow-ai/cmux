@@ -2,6 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { renderToString } from "react-dom/server";
 
 mock.module("posthog-js", () => ({ default: { capture: () => undefined } }));
+mock.module("next-intl", () => ({ useTranslations: () => (key: string) => (key === "viewOnGitHub" ? "View on GitHub" : key) }));
 
 const { GitHubStarsBadge } = await import("../app/[locale]/components/github-stars");
 
@@ -13,6 +14,6 @@ test("the server-rendered badge reserves its box before the star count loads", (
   const html = renderToString(<GitHubStarsBadge />);
   expect(html).toContain('href="https://github.com/manaflow-ai/cmux"');
   expect(html).toContain("<svg");
-  expect(html).toContain('<span class="sr-only">GitHub</span>');
+  expect(html).toContain('<span class="sr-only">View on GitHub</span>');
   expect(html).toMatch(/<span[^>]*class="[^"]*min-w-\[[^\]]+\][^"]*"[^>]*>/);
 });

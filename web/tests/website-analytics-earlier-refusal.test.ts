@@ -28,8 +28,6 @@ try {
   target.window = previousWindow;
 }
 
-test("an earlier No thanks keeps capture and storage off", () => {
-  expect(initOptions).toHaveLength(1);
-  expect(initOptions[0]?.opt_out_capturing_by_default).toBe(true);
-  expect(initOptions[0]?.opt_out_persistence_by_default).toBe(true);
+test("an earlier No thanks keeps PostHog uninitialized", () => {
+  expect(initOptions).toEqual([]);
 });
