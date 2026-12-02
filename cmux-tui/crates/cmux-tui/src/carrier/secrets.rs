@@ -140,73 +140,13 @@ pub(super) fn gh_output(args: &[&str]) -> Result<(bool, Zeroizing<String>), GhFa
     gh_output_as(args, None)
 }
 
-/// Resolve the `gh` binary: `CMUX_GH` when set, else `gh` on `PATH`, else standard
-/// install locations that macOS `.app` bundles launched from Finder/Dock lack on `PATH`.
-pub(super) fn resolve_gh() -> std::ffi::OsString {
-    resolve_gh_with(
-        std::env::var_os("CMUX_GH"),
-        std::env::var_os("PATH"),
-        std::env::var_os("HOME"),
-        is_executable_file,
-    )
-}
-
-fn is_executable_file(path: &std::path::Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::metadata(path)
-            .is_ok_and(|meta| meta.is_file() && (meta.permissions().mode() & 0o111 != 0))
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
-}
-
-pub(super) fn resolve_gh_with(
-    override_gh: Option<std::ffi::OsString>,
-    path_env: Option<std::ffi::OsString>,
-    home: Option<std::ffi::OsString>,
-    exists: impl Fn(&std::path::Path) -> bool,
-) -> std::ffi::OsString {
-    if let Some(gh) = override_gh.filter(|v| !v.is_empty()) {
-        return gh;
-    }
-    if let Some(path_env) = path_env {
-        for dir in std::env::split_paths(&path_env) {
-            if dir.as_os_str().is_empty() {
-                continue;
-            }
-            let candidate = dir.join("gh");
-            if exists(&candidate) {
-                return candidate.into_os_string();
-            }
-        }
-    }
-    let mut fallbacks = vec![
-        std::path::PathBuf::from("/opt/homebrew/bin/gh"),
-        std::path::PathBuf::from("/usr/local/bin/gh"),
-    ];
-    if let Some(home) = home.filter(|h| !h.is_empty()) {
-        fallbacks.push(std::path::PathBuf::from(home).join(".local/bin/gh"));
-    }
-    fallbacks.push(std::path::PathBuf::from("/usr/bin/gh"));
-    for candidate in fallbacks {
-        if exists(&candidate) {
-            return candidate.into_os_string();
-        }
-    }
-    std::ffi::OsString::from("gh")
-}
-
 /// [`gh_output`], with `token` as gh's only credential when given (so a check
 /// reads the very token it was handed, not gh's active account's).
 pub(super) fn gh_output_as(
     args: &[&str],
     token: Option<&str>,
 ) -> Result<(bool, Zeroizing<String>), GhFailed> {
-    let gh = resolve_gh();
+    let gh = std::env::var_os("CMUX_GH").filter(|v| !v.is_empty()).unwrap_or_else(|| "gh".into());
     let mut child = cmux_process::Command::new(gh)
         .args(args)
         .env_remove("GH_TOKEN")

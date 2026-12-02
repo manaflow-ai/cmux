@@ -79,7 +79,7 @@
   border: 0;
   background: none;
   color: inherit;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
 }
 .cv-subagent-started__face:disabled {
   cursor: default;

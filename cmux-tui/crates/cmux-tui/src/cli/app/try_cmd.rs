@@ -134,7 +134,7 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         return Ok(Command::Help);
     }
     if rest.first().map(String::as_str) == Some("tip") {
-        return tip::parse(rest.get(1..).unwrap_or_default()).map(Command::Tip).map_err(UsageError::new);
+        return tip::parse(&rest[1..]).map(Command::Tip).map_err(UsageError::new);
     }
     let mut dry_run = false;
     let mut app = None;

@@ -1093,7 +1093,7 @@ button.acpmux-attachment-pasted-open:hover {
   min-width: var(--ds-icon-16);
   height: var(--ds-icon-16);
   padding: 0 var(--ds-space-fixed-1);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   /* The accent role and the text the theme draws on it. */
   background: var(--agent-accent);
   color: var(--agent-on-accent, var(--agent-page-bg, #fff));

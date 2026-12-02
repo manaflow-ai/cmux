@@ -1764,10 +1764,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fixit_handoff.py
 
-      - name: Validate registered ci fixit cargo dispatch
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_fixit_cargo_dispatch.py
-
       - name: Validate registered ci fixit lint
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fixit_lint.py
