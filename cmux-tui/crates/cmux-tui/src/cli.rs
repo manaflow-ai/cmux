@@ -332,8 +332,6 @@ mod machine_list_reads;
 mod machine_preview;
 mod machine_request;
 #[cfg(unix)]
-mod mobile_pair_requests;
-#[cfg(unix)]
 pub(crate) use machine_join::{
     Auth as PlatformAuth, CallError as PlatformCallError, Platform,
     device_credential as joined_machine_credential, platform_origin,
@@ -1257,7 +1255,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| machine_keep_warm::run_if_requested(args))
         .or_else(|| machine_preview::run_if_requested(args))
         .or_else(|| machine_link::run_if_requested(args))
-        .or_else(|| mobile_pair_requests::run_if_requested(args))
         .or_else(|| machine_join::run_if_requested(args))
         .or_else(|| machine_doctor::run_if_requested(args))
         .or_else(|| safe_mode::run_if_requested(args))
