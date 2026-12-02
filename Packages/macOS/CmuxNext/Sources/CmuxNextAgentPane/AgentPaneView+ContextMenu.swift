@@ -92,6 +92,9 @@ final class AgentPaneContextMenuReporter: NSObject, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let view, message.webView === view.webView, message.frameInfo.isMainFrame else { return }
         view.receiveContextMenuReport(message.body)
+        #if DEBUG || CMUX_BENCH_HOOKS
+        view.menuReports.reported() // `debug.agent_pane {action: "context_menu"}` waits for it
+        #endif
     }
 }
 
@@ -233,6 +236,32 @@ extension AgentPaneView {
         messageMenuTarget = AgentPaneMessageTarget(report: body)
         menuSelection = AgentPaneContextMenu.selection(report: body)
     }
+
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// `debug.agent_pane {action: "context_menu", selector}`: a right-click's page report on the first element
+    /// matching `selector` (a `contextmenu` event at its center), then the titles of the menu the pane builds
+    /// from it, which is never shown. Nil when no element matches.
+    /// `run`: the title of a row to choose, as a person's click on it does.
+    public func debugContextMenu(selector: String, run: String? = nil) async -> [String]? {
+        let found = try? await callPageScript("""
+            const el = document.querySelector(selector);
+            if (!el) return false;
+            const box = el.getBoundingClientRect();
+            el.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, button: 2,
+              clientX: box.left + box.width / 2, clientY: box.top + box.height / 2}));
+            return true;
+            """, arguments: ["selector": selector])
+        guard (found as? Bool) == true else { return nil }
+        await menuReports.untilReported()
+        let menu = NSMenu()
+        editContextMenu(menu)
+        if let run, let item = menu.items.first(where: { $0.title == run }), let action = item.action {
+            model.gestures.record(click: true)
+            NSApp.sendAction(action, to: item.target, from: item)
+        }
+        return menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
+    }
+    #endif
 
     /// Builds the pane's menu from WebKit's for the last report, which it uses up.
     func editContextMenu(_ menu: NSMenu) {

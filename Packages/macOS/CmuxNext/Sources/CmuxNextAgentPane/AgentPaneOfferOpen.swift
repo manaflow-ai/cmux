@@ -12,6 +12,12 @@ enum AgentPaneOfferOpen {
     @MainActor static func open(_ session: String, sender: Bool = false, in model: AgentPaneModel) {
         guard let chat = model.sessionId, model.newTab == nil, let header = model.header,
               allows(session, sender: sender, chat: chat, header: header, in: model) else { return }
+        // An engine chat (its own header or transcript, or another thread of this computer's engine): the
+        // thread opens in a split on the chat's right, as a link to it does; its own chat too, a second view.
+        if model.host is EngineHost {
+            if session == chat || !header.showSession(session) { _ = header.openRight(session) }
+            return
+        }
         if !header.showSession(session) { header.openSide(chat, session) }
     }
 
@@ -20,11 +26,15 @@ enum AgentPaneOfferOpen {
     /// Right would be refused.
     @MainActor static func goTo(_ session: String, sender: Bool = false, in model: AgentPaneModel) -> (@MainActor () -> Void)? {
         guard let chat = model.sessionId, model.newTab == nil, let header = model.header,
-              allows(session, sender: sender, chat: chat, header: header, in: model), header.hasTab(session) else { return nil }
+              session != chat, allows(session, sender: sender, chat: chat, header: header, in: model), header.hasTab(session) else { return nil }
         return { _ = header.jumpToSession(session) }
     }
 
+    /// An engine page names only threads of this computer's engine (`engine/apps/web/src/cmux/contextMenuReport.ts`:
+    /// a thread row, or the chat it shows), each one a chat this Mac opens in a tab: any of them, its own chat too
+    /// (Open on Right shows it in a split; Go to Chat, for another chat only, focuses its tab).
     @MainActor private static func allows(_ session: String, sender: Bool, chat: String, header: AgentPaneHeaderHooks, in model: AgentPaneModel) -> Bool {
-        session != chat && (sender || AgentPaneSideChat.holds(session, chat: chat, in: model) || header.isFamily(session, chat))
+        if model.host is EngineHost { return true }
+        return session != chat && (sender || AgentPaneSideChat.holds(session, chat: chat, in: model) || header.isFamily(session, chat))
     }
 }

@@ -158,6 +158,7 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import { cmuxOwnsThreadMenu } from "../../cmux/contextMenuReport";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -1012,6 +1013,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onAcknowledgeWoke(threadRef, props.wokeAt);
   };
   const handleContextMenu = (event: ReactMouseEvent) => {
+    // In a cmux pane the native menu has the chat's rows (cmux/contextMenuReport.ts).
+    if (cmuxOwnsThreadMenu()) return;
     event.preventDefault();
     onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
   };
