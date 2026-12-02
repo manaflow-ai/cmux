@@ -397,7 +397,7 @@ public final class AgentChatsModel {
             chats += page.chats.filter { seen.insert($0.id).inserted && $0.isActive && !$0.archived }
             cursor = page.nextCursor
             if let cursor, !cursors.insert(cursor).inserted {
-                throw WorkspaceCreationError("Couldn't read all agent chats. Try again.", isForPerson: true)
+                throw WorkspaceCreationError("Couldn't read every working chat: the Mac sent the same page twice.", isForPerson: true)
             }
         } while cursor != nil
         return chats
