@@ -256,4 +256,151 @@ struct CloudStartTrustBesideTests {
         #expect(daemon.commands("agent-session-trust").count == 1)
         #expect(daemon.commands("agent-session-prewarm").count == 1)
     }
+
+    @Test func earlyPrewarmSendsWorkspaceKeyBeforeOpenAndSkipsPostOpenTrust() async throws {
+        let prewarm = try Self.prewarm()
+        let earlyCaps = Self.fullCapabilities + [AgentSessionAttachClient.prewarmEarlyCapability]
+        let daemon = try FakePrewarmDaemon(capabilities: earlyCaps, prewarmReply: .accepted(trusted: true))
+        defer { daemon.stop() }
+        let workspaceKey = "11111111-2222-3333-4444-555555555555"
+
+        let logged = Mutex<[String]>([])
+        let early = CloudStartTrustBeside.begin(prewarm, workspaceKey: workspaceKey, trusted: true,
+                                                supports: { earlyCaps.contains($0) },
+                                                endpoint: { DaemonEndpoint(socketPath: daemon.path) }, ownerLink: Self.ownerLink,
+                                                permissionMode: nil, sameAccount: { true }, read: { nil },
+                                                log: { msg in logged.withLock { $0.append(msg) } })
+        defer { early?.cancel() }
+        #expect(early != nil)
+        // Wait for the early prewarm to reach the daemon BEFORE finish() (simulating workspace open overlap).
+        for _ in 0..<100 where daemon.commands("agent-session-prewarm").isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let sent = try #require(daemon.commands("agent-session-prewarm").first)
+        #expect(sent["workspace_key"] as? String == workspaceKey)
+        #expect(sent["surface"] == nil)
+        #expect(sent["trust_copied"] as? Bool == true)
+
+        await CloudStartTrustBeside.finish(early, prewarm: prewarm, cwd: prewarm.cwd, trusted: true, surface: 9,
+                                           endpoint: { DaemonEndpoint(socketPath: daemon.path) }, ownerLink: Self.ownerLink,
+                                           permissionMode: nil, sameAccount: { true }, read: { nil },
+                                           log: { msg in logged.withLock { $0.append(msg) } })
+        #expect(daemon.commands("agent-session-trust").isEmpty, "early prewarm already recorded trust")
+        #expect(daemon.commands("agent-session-prewarm").count == 1)
+        #expect(logged.withLock { $0 }.contains { $0.contains("early") })
+    }
+
+    @Test func earlyPrewarmFallsBackToTrustAndSurfacePrewarmAndDetachesNonBlockingWhenUntrusted() async throws {
+        let prewarm = try Self.prewarm()
+        let earlyCaps = Self.fullCapabilities + [AgentSessionAttachClient.prewarmEarlyCapability]
+
+        // 1. Trusted copy where early prewarm is refused -> finish() falls back to agent-session-trust and surface-based prewarm.
+        let refusedDaemon = try FakePrewarmDaemon(capabilities: earlyCaps, prewarmReply: .refused)
+        defer { refusedDaemon.stop() }
+        let refusedKey = "22222222-2222-3333-4444-555555555555"
+        let refusedEarly = CloudStartTrustBeside.begin(prewarm, workspaceKey: refusedKey, trusted: true,
+                                                       supports: { earlyCaps.contains($0) },
+                                                       endpoint: { DaemonEndpoint(socketPath: refusedDaemon.path) }, ownerLink: Self.ownerLink,
+                                                       permissionMode: nil, sameAccount: { true }, read: { nil }, log: { _ in })
+        defer { refusedEarly?.cancel() }
+        await CloudStartTrustBeside.finish(refusedEarly, prewarm: prewarm, cwd: prewarm.cwd, trusted: true, surface: 9,
+                                           endpoint: { DaemonEndpoint(socketPath: refusedDaemon.path) }, ownerLink: Self.ownerLink,
+                                           permissionMode: nil, sameAccount: { true }, read: { nil }, log: { _ in })
+        #expect(refusedDaemon.commands("agent-session-trust").count == 1)
+        for _ in 0..<100 where refusedDaemon.commands("agent-session-prewarm").count < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let fallback = try #require(refusedDaemon.commands("agent-session-prewarm").last)
+        #expect(fallback["surface"] as? Int == 9)
+        #expect(fallback["workspace_key"] == nil)
+
+        // 2. Untrusted folder (trusted: false) -> finish() returns BEFORE the held early prewarm completes, without sending trust_copied.
+        let untrustedDaemon = try FakePrewarmDaemon(capabilities: earlyCaps, prewarmReply: .accepted(trusted: false))
+        defer { untrustedDaemon.stop() }
+        let untrustedKey = "33333333-2222-3333-4444-555555555555"
+        @MainActor final class ReadGate {
+            var continuation: CheckedContinuation<Void, Never>?
+            var entered = false
+            func wait() async -> CloudAgentPrewarm.Credential? {
+                entered = true
+                await withCheckedContinuation { continuation = $0 }
+                return nil
+            }
+            func release() { continuation?.resume(); continuation = nil }
+        }
+        let gate = ReadGate()
+        let untrustedEarly = CloudStartTrustBeside.begin(prewarm, workspaceKey: untrustedKey, trusted: false,
+                                                         supports: { earlyCaps.contains($0) },
+                                                         endpoint: { DaemonEndpoint(socketPath: untrustedDaemon.path) }, ownerLink: Self.ownerLink,
+                                                         permissionMode: nil, sameAccount: { true }, read: { await gate.wait() }, log: { _ in })
+        while !gate.entered { await Task.yield() }
+        await CloudStartTrustBeside.finish(untrustedEarly, prewarm: prewarm, cwd: prewarm.cwd, trusted: false, surface: 9,
+                                           endpoint: { DaemonEndpoint(socketPath: untrustedDaemon.path) }, ownerLink: Self.ownerLink,
+                                           permissionMode: nil, sameAccount: { true }, read: { nil }, log: { _ in })
+        // Prove finish() returned before the early prewarm was answered, and cancel() does not kill the detached task.
+        #expect(untrustedDaemon.commands("agent-session-prewarm").isEmpty, "finish() must not wait on untrusted early prewarm")
+        untrustedEarly?.cancel()
+        gate.release()
+        for _ in 0..<100 where untrustedDaemon.commands("agent-session-prewarm").isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let sent = try #require(untrustedDaemon.commands("agent-session-prewarm").first)
+        #expect(sent["workspace_key"] as? String == untrustedKey)
+        #expect(sent["trust_copied"] == nil)
+        #expect(untrustedDaemon.commands("agent-session-trust").isEmpty)
+
+        // 3. Untrusted folder where early prewarm is refused -> detached watcher still falls back to surface-based prewarm.
+        let untrustedRefused = try FakePrewarmDaemon(capabilities: earlyCaps, prewarmReply: .refused)
+        defer { untrustedRefused.stop() }
+        let untrustedRefusedKey = "44444444-2222-3333-4444-555555555555"
+        let untrustedRefusedEarly = CloudStartTrustBeside.begin(prewarm, workspaceKey: untrustedRefusedKey, trusted: false,
+                                                                supports: { earlyCaps.contains($0) },
+                                                                endpoint: { DaemonEndpoint(socketPath: untrustedRefused.path) }, ownerLink: Self.ownerLink,
+                                                                permissionMode: nil, sameAccount: { true }, read: { nil }, log: { _ in })
+        await CloudStartTrustBeside.finish(untrustedRefusedEarly, prewarm: prewarm, cwd: prewarm.cwd, trusted: false, surface: 9,
+                                           endpoint: { DaemonEndpoint(socketPath: untrustedRefused.path) }, ownerLink: Self.ownerLink,
+                                           permissionMode: nil, sameAccount: { true }, read: { nil }, log: { _ in })
+        for _ in 0..<100 where untrustedRefused.commands("agent-session-prewarm").count < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let untrustedFallback = try #require(untrustedRefused.commands("agent-session-prewarm").last)
+        #expect(untrustedFallback["surface"] as? Int == 9)
+        #expect(untrustedFallback["workspace_key"] == nil)
+    }
+
+    @Test func earlyCredentialPrefetchesForHomeAndRepoAndSkipsDuplicatePrewarmWithoutTrustCap() async throws {
+        let prewarms = [
+            try #require(CloudAgentPrewarm(cwd: nil, harness: "claude", model: nil, mode: nil, served: true, servesChatFolder: true)),
+            try #require(CloudAgentPrewarm(cwd: "/home/cmux/work/app", harness: "claude", model: nil, mode: nil, served: true)),
+        ]
+        for prewarm in prewarms {
+            let reads = Mutex<Int>(0)
+            let early = CloudStartTrustBeside.early(prewarm, trusted: false, supports: { _ in false }) {
+                reads.withLock { $0 += 1 }
+                return nil
+            }
+            let started = try #require(early, "early credential prefetch must run for home and repo prewarms")
+            #expect(!started.canTrustCopy)
+            _ = try await started.value()
+            #expect(reads.withLock { $0 } == 1)
+        }
+        #expect(CloudStartTrustBeside.early(nil, trusted: false, supports: { _ in true }) { nil } == nil)
+
+        // Older daemon without prewarmTrustCapability: trusted start prefetches credentials but must not send a prewarm before trust.
+        let folderPrewarm = try Self.prewarm()
+        let olderDaemon = try FakePrewarmDaemon(capabilities: Self.baseCapabilities, prewarmReply: .accepted(trusted: nil))
+        defer { olderDaemon.stop() }
+        let early = try #require(CloudStartTrustBeside.early(folderPrewarm, trusted: true, supports: { Self.baseCapabilities.contains($0) }) { nil })
+        #expect(!early.canTrustCopy)
+        while early.result == nil { await Task.yield() }
+        let done = Mutex<String?>(nil)
+        await CloudStartTrustBeside.trustAndPrewarm(folderPrewarm, early: early, cwd: folderPrewarm.cwd, trusted: true, surface: 1,
+                                                    endpoint: { DaemonEndpoint(socketPath: olderDaemon.path) }, ownerLink: Self.ownerLink,
+                                                    permissionMode: nil, read: { nil }, log: { msg in done.withLock { $0 = msg } })
+        for _ in 0..<100 where done.withLock({ $0 }) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(olderDaemon.commands("agent-session-trust").count == 1)
+        #expect(olderDaemon.commands("agent-session-prewarm").count == 1, "must not send a duplicate prewarm before trustCopiedFolder")
+    }
 }
