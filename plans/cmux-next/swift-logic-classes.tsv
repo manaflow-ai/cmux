@@ -17150,7 +17150,6 @@ CmuxVNCWebRTC	extension	VNCRules	0	PLATFORM	0	0	Packages/Shared/CmuxVNCWebRTC/So
 CmuxVNCWebRTC	struct	RulesLibrary	0	PLATFORM	0	0	Packages/Shared/CmuxVNCWebRTC/Sources/CmuxVNCWebRTC/ScreenRulesLibrary.swift	struct RulesLibrary: dlopen/dlsym loader of libcmux_rd_screen.dylib
 CmuxVisibleRows	enum	RowSpans	0	LOGIC	100	0	Packages/Shared/CmuxVisibleRows/Sources/CmuxVisibleRows/RowSpans.swift	enum RowSpans: visible row span math (pure, any platform)
 CmuxVisibleRows	struct	VisibleRowsIndex	0	LOGIC	100	0	Packages/Shared/CmuxVisibleRows/Sources/CmuxVisibleRows/VisibleRowsIndex.swift	struct VisibleRowsIndex: row offset prefix sums and viewport binary search
-CmuxNextMobile	actor	MobileHostAcpmuxSupply	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostAcpmuxSupply.swift	actor MobileHostAcpmuxSupply: one endpoint lookup per child, shared by startup and refresh
 CmuxNextMobile	struct	MobileHostRules	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostRules.swift	struct MobileHostRules: Thin FFI wrapper over cmux-mobile-host-core (mobile_host op)
 CmuxNextDesign	class	AutoRetry	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/AutoRetry.swift	class AutoRetry: automatic retry policy: when to retry, back off and go quiet; no platform API
 CmuxNextDesign	class	FirstMouseHostingView	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/PopupCardColors.swift	class FirstMouseHostingView: NSHostingView first-mouse subclass

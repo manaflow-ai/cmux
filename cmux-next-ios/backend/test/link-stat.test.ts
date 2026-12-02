@@ -51,23 +51,6 @@ describe("link_stat log line", () => {
     })
   })
 
-  it("accepts hop paths and bounds hop repair counters", () => {
-    const line = linkStatLine(
-      stat({ path: "hop", hop: { srttMs: 712, lossPermille: 12, resent: 8, repaired: 3 } }),
-      "phone",
-      ingress,
-      "LAX"
-    )!
-    expect(line).toMatchObject({ path: "hop", hopSrttMs: 712, hopLossPermille: 12, hopResent: 8, hopRepaired: 3 })
-    const bounded = linkStatLine(
-      stat({ path: "hop", hop: { srttMs: 1e12, lossPermille: 1e12, resent: 1e12, repaired: 1e12 } }),
-      "phone",
-      undefined,
-      null
-    )!
-    expect(bounded).toMatchObject({ hopSrttMs: 600_000, hopLossPermille: 1_000, hopResent: 100_000, hopRepaired: 100_000 })
-  })
-
   it("clamps numbers, drops unknown marks, words and free text, and never copies an id", () => {
     const line = linkStatLine(
       stat({
@@ -103,16 +86,6 @@ describe("link_stat log line", () => {
     expect(linkStatLine(stat({ egress: "proxy" }), "phone", ingress, null)!.egress).toBe("proxy")
     expect(linkStatLine(stat({ egress: "proxy.corp:3128" }), "phone", ingress, null)!.egress).toBeUndefined()
     expect(linkStatLine(stat(), "phone", ingress, null)!.egress).toBeUndefined()
-  })
-
-  it("logs which protocol mapped the Mac's endpoint and whether the route uses it, fixed words only", () => {
-    expect(linkStatLine(stat({ path: "direct", portmap: { by: "pcp", used: true } }), "phone", ingress, null)).toMatchObject({ path: "direct", portmapBy: "pcp", portmapUsed: true })
-    expect(linkStatLine(stat({ portmap: { by: "upnp", used: false } }), "phone", ingress, null)).toMatchObject({ portmapBy: "upnp", portmapUsed: false })
-    for (const bad of [{ by: "203.0.113.7", used: true }, { by: "pcp", used: "yes" }, "pcp", null]) {
-      const line = linkStatLine(stat({ portmap: bad }), "phone", ingress, null)!
-      expect(line.portmapBy).toBeUndefined()
-      expect(line.portmapUsed).toBeUndefined()
-    }
   })
 
   it("flattens keystroke round trips and keeps at most six clamped spikes", () => {

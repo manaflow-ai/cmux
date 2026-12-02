@@ -80,7 +80,7 @@ impl AsyncWrite for Throttled {
 
 fn config() -> LinkConfig {
     // No keepalive pings of its own: only the test's pings are timed.
-    LinkConfig { keepalive: None, suspect_after: None, ..LinkConfig::default() }
+    LinkConfig { keepalive: None, ..LinkConfig::default() }
 }
 
 fn millis(d: Duration) -> f64 {

@@ -34,18 +34,25 @@ pub enum Mark {
 #[cfg(target_os = "linux")]
 pub(crate) const EF_TOS: libc::c_int = 46 << 2;
 
-/// The environment variable that turns marking off (`0`).
+/// The environment variable that turns marking on (`1`). Off by default:
+/// cmux#55569 marked input and screen datagrams by default, and the iOS
+/// owner undid Leo's November connectivity changes, this default among them.
 pub const MARK_ENV: &str = "CMUX_WG_DSCP";
 
 /// Set once the kernel refused a marked send (EINVAL from a stack that
 /// does not take the option per datagram): every later send goes unmarked.
 static MARKS_OFF: AtomicBool = AtomicBool::new(false);
 
-/// Whether sends carry their [`Mark`].
+/// Whether sends carry their [`Mark`]: only with [`MARK_ENV`] set to `1`.
 pub(crate) fn marking() -> bool {
     static ENV_ON: OnceLock<bool> = OnceLock::new();
-    *ENV_ON.get_or_init(|| std::env::var(MARK_ENV).map_or(true, |value| value != "0"))
+    *ENV_ON.get_or_init(|| marking_from(std::env::var(MARK_ENV).ok().as_deref()))
         && !MARKS_OFF.load(Ordering::Relaxed)
+}
+
+/// [`MARK_ENV`]'s value as a switch: on only for `1`.
+pub(crate) fn marking_from(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value.trim() == "1")
 }
 
 /// A marked send was refused as invalid: stop marking (the caller resends
@@ -321,7 +328,14 @@ pub(crate) mod linux {
     /// Send datagrams `from..` of `batch` with one `sendmmsg`. Returns how
     /// many datagrams left (at least one), or the error of the first message.
     pub(crate) fn send(fd: RawFd, batch: &SendBatch, from: usize) -> io::Result<usize> {
-        send_with(batch, from, &GSO_SEGMENT_MAX, |messages| send_messages(fd, batch, messages))
+        send_marked(fd, batch, from, super::marking())
+    }
+
+    /// As [`send`], with `marks` saying whether marks are sent at all.
+    fn send_marked(fd: RawFd, batch: &SendBatch, from: usize, marks: bool) -> io::Result<usize> {
+        send_with(batch, from, &GSO_SEGMENT_MAX, marks, |messages| {
+            send_messages(fd, batch, messages)
+        })
     }
 
     /// As [`send`], through `sender` (one `sendmmsg` of the messages), with
@@ -330,10 +344,10 @@ pub(crate) mod linux {
         batch: &SendBatch,
         from: usize,
         segment_max: &AtomicUsize,
+        marks: bool,
         mut sender: impl FnMut(&[Message]) -> io::Result<usize>,
     ) -> io::Result<usize> {
         let gso = !GSO_OFF.load(Ordering::Relaxed);
-        let marks = super::marking();
         loop {
             let messages = plan(batch, from, gso, marks, segment_max.load(Ordering::Relaxed));
             let marked = messages.iter().any(|message| message.mark != Mark::Plain);
@@ -659,9 +673,10 @@ pub(crate) mod linux {
                 batch.push_marked(&[1; 100], target, Mark::Voice);
                 batch.push(&[2; 100], target);
                 batch.push_marked(&[3; 40], target, Mark::Voice);
+                // Marking is opt-in (`CMUX_WG_DSCP=1`); this sends as it does when on.
                 let mut sent = 0;
                 while sent < batch.len() {
-                    sent += send(from.as_raw_fd(), &batch, sent).unwrap();
+                    sent += send_marked(from.as_raw_fd(), &batch, sent, true).unwrap();
                 }
                 let classes: Vec<u8> = (0..3).map(|_| received_class(&to)).collect();
                 let ef = EF_TOS as u8;
@@ -723,14 +738,14 @@ pub(crate) mod linux {
                 batch.push(&[7; 1452], addr(1));
             }
             let mut left = Vec::new();
-            let sent = send_with(&batch, 0, &bound, path_of(1432, &mut left)).unwrap();
+            let sent = send_with(&batch, 0, &bound, false, path_of(1432, &mut left)).unwrap();
             assert_eq!(sent, 4, "every datagram left");
             assert_eq!(left, vec![1, 1, 1, 1]);
             assert_eq!(bound.load(Ordering::Relaxed), 1451);
 
             let mut again = Vec::new();
             let mut refused = 0;
-            let sent = send_with(&batch, 0, &bound, |messages: &[Message]| {
+            let sent = send_with(&batch, 0, &bound, false, |messages: &[Message]| {
                 let result = path_of(1432, &mut again)(messages);
                 refused += usize::from(result.is_err());
                 result
@@ -744,7 +759,7 @@ pub(crate) mod linux {
                 small.push(&[8; 1412], addr(1));
             }
             let mut left = Vec::new();
-            assert_eq!(send_with(&small, 0, &bound, path_of(1432, &mut left)).unwrap(), 4);
+            assert_eq!(send_with(&small, 0, &bound, false, path_of(1432, &mut left)).unwrap(), 4);
             assert_eq!(left, vec![4]);
         }
 
@@ -756,7 +771,7 @@ pub(crate) mod linux {
             let mut batch = SendBatch::default();
             batch.push(&[7; 1452], addr(1));
             let mut calls = 0;
-            let result = send_with(&batch, 0, &bound, |_: &[Message]| {
+            let result = send_with(&batch, 0, &bound, false, |_: &[Message]| {
                 calls += 1;
                 Err(io::Error::from_raw_os_error(libc::EMSGSIZE))
             });
@@ -878,5 +893,22 @@ mod send_batch_tests {
         assert!(batch.entries.len() < 200, "consumed entries were compacted away");
         batch.consume(100);
         assert!(batch.is_empty() && batch.data.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod mark_env_tests {
+    use super::marking_from;
+
+    /// Marking is opt-in: unset, `0` or anything else leaves datagrams
+    /// unmarked; `1` marks input and screen datagrams.
+    #[test]
+    fn marking_is_off_unless_the_environment_turns_it_on() {
+        assert!(!marking_from(None));
+        for value in ["0", "", "on", "true", "2"] {
+            assert!(!marking_from(Some(value)), "{value:?}");
+        }
+        assert!(marking_from(Some("1")));
+        assert!(marking_from(Some(" 1 ")));
     }
 }

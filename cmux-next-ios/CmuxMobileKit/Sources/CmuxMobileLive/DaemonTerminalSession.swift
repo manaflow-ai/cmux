@@ -327,15 +327,8 @@ public final class DaemonTerminalSession: TerminalSession {
     /// a lost reply does not stop input (later sends keep both directions
     /// moving, and the loss is repaired by duplicate ACKs).
     static let maxInputInFlight = 64
-    /// A send that made no progress for this long (no bytes taken by the link, no answer to an
-    /// earlier send) frees its slot and reports uncertain delivery. A send that keeps moving
-    /// goes on, up to ``DaemonClient/progressCeiling`` (Leo, 2026-11-24: "a 10s timeout that
-    /// kills messages while they're making progress is a shame. make it progress-based, not a
-    /// wall clock").
+    /// A missing input reply frees its slot and reports uncertain delivery.
     var inputRequestDeadline: Duration = .seconds(10)
-    /// Sends answered later than ``inputRequestDeadline`` after they went out: each one the old
-    /// fixed 10 s cut would have dropped while it was still moving.
-    private(set) var sendsPastFixedDeadline = 0
     /// How long a `send` may go unanswered before ``armTailProbe()`` writes
     /// `ping`s behind it: many round trips, well under the 1 s RTO.
     var tailProbeDelay: Duration = .milliseconds(150)
@@ -437,8 +430,9 @@ public final class DaemonTerminalSession: TerminalSession {
     }
     private var attaching = false
     /// A ``reconnect()`` came while an attach ran (the link was served meanwhile): the attach
-    /// that is out may have looked for the link before it came, so one that ends waiting for the
-    /// link attaches again at once instead of waiting for a link that is already here.
+    /// that is out may have looked for the link before it came, so one that fails attaches again
+    /// on the new link (the backoff's next try, or a fresh round once the tries ran out) instead
+    /// of giving up on a link that is already here.
     private var reconnectWhileAttaching = false
     /// The daemon said the surface is gone (`detached`): never reattach.
     private var ended = false
@@ -935,12 +929,10 @@ public final class DaemonTerminalSession: TerminalSession {
                 enqueue(.size(columns: size.columns, rows: size.rows))
             }
             settleReclaimHold()
-            armLiveness()
         } else {
             reclaimDeadline?.cancel()
             reclaimDeadline = nil
             stopLeaseRefresh()
-            stopLiveness()
             if attached, sizeClaimed {
                 log.notice("surface \(self.surface, privacy: .public): left the screen, releasing its size")
                 releaseNow()
@@ -1000,11 +992,6 @@ public final class DaemonTerminalSession: TerminalSession {
         echoDueAckMs = nil
         tailProbe?.cancel()
         tailProbe = nil
-        autoReattach?.cancel()
-        autoReattach = nil
-        autoReattaching = false
-        stopLiveness()
-        inputUnansweredSince = nil
     }
 
     /// An attach refused because the Mac does not know the surface (its
@@ -1470,9 +1457,6 @@ public final class DaemonTerminalSession: TerminalSession {
 
     private func attach() async {
         guard !attaching, !parked else { return }
-        // Whoever attaches now (a new link, Retry, a key) supersedes a pending self-reattach.
-        autoReattach?.cancel()
-        autoReattach = nil
         attaching = true
         reconnectWhileAttaching = false
         awaitingReplay = false
@@ -1899,11 +1883,9 @@ public final class DaemonTerminalSession: TerminalSession {
                     await old.close()
                 }
             }
-            autoReattaching = false
             drain()
             drainInput()
             openInputLane(for: client)
-            armLiveness()
             scheduleHistoryPrefetch()
         } catch let refused as FencedAttachRefused {
             // The Mac restarted (another boot), the terminal moved to another
@@ -1943,28 +1925,6 @@ public final class DaemonTerminalSession: TerminalSession {
                 markInputDetached()
                 draining = false
                 if handler != nil, !ended { handler?(.connection(connectionState)) }
-            }
-            if Self.waitsForTheLink(error) {
-                // An attach found no link: the link is down, and its return
-                // reattaches every session (`LiveCoordinator` calls `reconnect()`).
-                // Wait for it, "Reattaching…" with keys held, never into the
-                // retries' "Can't reach" with Send refused. Any attach, not only a
-                // self-reattach: back from minutes away, a tab's attach ran while
-                // the link still redialed, spent its 16 s of retries on "no link"
-                // and gave up (Send refused, keys dropped) before the link was back.
-                // A link that stays down is the Mac's offline bound
-                // (`setMacOffline`, `inputHoldLimit`), not this attach's to call.
-                autoReattaching = false
-                attachRetries = 0
-                if let client = self.client { self.client = nil; Task { await client.close() } }
-                if handler != nil, !ended { handler?(.connection(connectionState)) }
-                // The link came while this attach was out: attach on it now (after this
-                // attach's `defer`), not on a return that already happened.
-                if reconnectWhileAttaching, handler != nil, !ended {
-                    reconnectWhileAttaching = false
-                    Task { [weak self] in self?.reconnect() }
-                }
-                return
             }
             if attachRetries < reattachBackoff.count, handler != nil, !ended {
                 // Keep the last frame and try again (bounded backoff). A first
@@ -2013,9 +1973,8 @@ public final class DaemonTerminalSession: TerminalSession {
         }
     }
 
-    /// The channel ended. After `detached` that is the end; otherwise the
-    /// session attaches again by itself (``scheduleAutoReattach(_:)``), or
-    /// when a new link calls ``reconnect()``, whichever comes first.
+    /// The channel ended. After `detached` that is the end; otherwise the link
+    /// dropped and the session waits for ``reconnect()``.
     private func channelEnded(_ client: DaemonClient) {
         guard self.client === client else { return }
         self.client = nil
@@ -2024,7 +1983,6 @@ public final class DaemonTerminalSession: TerminalSession {
         stopLeaseRefresh()
         markInputDetached()
         draining = false
-        stopLiveness()
         guard handler != nil, !ended else { return }
         if resyncAfterClose {
             // An agent CLI frame failed: attach again at once, for a keyframe or bytes.
@@ -2033,9 +1991,7 @@ public final class DaemonTerminalSession: TerminalSession {
             return
         }
         handler?(.connection(connectionState))
-        // Not only when a new link comes: the link may be fine (the daemon
-        // closed this channel), and then nothing else would ever reattach.
-        scheduleAutoReattach("attach channel ended")
+        log.info("surface \(self.surface): link dropped, waiting to reattach")
     }
 
     /// One event line from the daemon channel, decoded on the main actor
@@ -2381,9 +2337,7 @@ public final class DaemonTerminalSession: TerminalSession {
                 if self.client === client {
                     self.client = nil
                     attached = false
-                    stopLiveness()
                     handler?(.connection(connectionState))
-                    scheduleAutoReattach("a size request failed on the attach channel")
                 }
                 outbox.insert(next, at: 0)
                 draining = false
@@ -2548,7 +2502,6 @@ public final class DaemonTerminalSession: TerminalSession {
         Task { [weak self] in
             guard let self else { return }
             var written = false
-            let started = ContinuousClock.now
             do {
                 let submit: @Sendable () async throws -> String = {
                     var params: [String: Any]
@@ -2580,7 +2533,6 @@ public final class DaemonTerminalSession: TerminalSession {
                 }
                 written = true
                 inputWriting = false
-                if inputUnansweredSince == nil { inputUnansweredSince = .now }
                 inputProgress += 1
                 armTailProbe()
                 drainInput()
@@ -2595,11 +2547,6 @@ public final class DaemonTerminalSession: TerminalSession {
                     laneProgress.progressed()  // the lane answered
                 } else {
                     reply = try await target.reply(to: id)
-                }
-                let took = ContinuousClock.now - started
-                if took >= deadline {
-                    sendsPastFixedDeadline += 1
-                    log.notice("send \(number, privacy: .public) answered after \(took, privacy: .public) while it kept moving: a fixed \(deadline, privacy: .public) cut would have dropped it (\(self.sendsPastFixedDeadline, privacy: .public) so far)")
                 }
                 if timesEcho, Self.error(in: reply) == nil {
                     keyAnswered(number: number, typedAt: typedAt)
@@ -2625,8 +2572,8 @@ public final class DaemonTerminalSession: TerminalSession {
                     #endif
                 }
             } catch {
-                if onLane, Self.madeNoProgress(error) {
-                    // Stalled for `deadline`: the lane is given up, as when it was a wall clock.
+                if onLane, Self.timedOut(error) {
+                    // The client's deadline passed: the lane is given up, as when `within` runs out.
                     abandonInputLane(target, number: number, batch: batch, typed: typedBytes, key: key, resent: resent, paste: paste, wasWriting: !written)
                     return
                 }
@@ -2646,14 +2593,10 @@ public final class DaemonTerminalSession: TerminalSession {
                     self.client = nil
                     inputClient = nil
                     attached = false
-                    stopLiveness()
                     // Fails this channel's other unanswered sends, which
                     // otherwise wait on a channel nobody reads.
                     Task { await target.close() }
                     handler?(.connection(connectionState))
-                    // The keys it held are never sent again (above); the
-                    // terminal comes back by itself, not at the next link.
-                    scheduleAutoReattach("a send failed on the attach channel")
                 }
             }
             inputSettled()
@@ -2666,8 +2609,8 @@ public final class DaemonTerminalSession: TerminalSession {
         error is CancellationError || (error as? LinkError)?.code == "write_timeout"
     }
 
-    /// A send's client gave it up after ``inputRequestDeadline`` without progress.
-    static func madeNoProgress(_ error: any Error) -> Bool {
+    /// A send's client gave it up at ``inputRequestDeadline``.
+    static func timedOut(_ error: any Error) -> Bool {
         let code = (error as? LinkError)?.code
         return code == DaemonClient.replyTimeout || code == "write_timeout"
     }
@@ -2694,7 +2637,6 @@ public final class DaemonTerminalSession: TerminalSession {
     private func inputSettled() {
         inputInFlight -= 1
         inputProgress += 1
-        inputUnansweredSince = inputInFlight == 0 ? nil : .now
         guard inputInFlight == 0 else {
             armTailProbe()
             return drainInput()
@@ -2865,13 +2807,7 @@ public final class DaemonTerminalSession: TerminalSession {
     /// After the retries ran out, a fresh round starts on its own this long later (as well as on
     /// a keystroke, Retry or a new link), so a terminal never waits for the person to ask
     /// (Leo, 2026-11-22: "vacuous decisions like that should be just done").
-    /// It was 30 s: a terminal whose round failed under a live link then sat dark that long, the
-    /// size of "intermittent 30s lag/disconnects on ios app on terminal" (Leo, 2026-11-21). Now
-    /// it is the backoff's own last step, so a terminal keeps retrying at the pace it already had.
-    var gaveUpRetryDelay: Duration = DaemonTerminalSession.defaultGaveUpRetryDelay
-    /// The backoff's longest step (8 s).
-    static let defaultGaveUpRetryDelay: Duration =
-        .milliseconds(Int64((defaultReattachBackoff.last ?? 8) * 1000))
+    var gaveUpRetryDelay: Duration = .seconds(30)
     private var gaveUpRetry: Task<Void, Never>?
 
     private func scheduleGaveUpRetry() {
@@ -2885,118 +2821,6 @@ public final class DaemonTerminalSession: TerminalSession {
             guard self.gaveUp, !self.macOffline else { return }
             self.reconnect()
         }
-    }
-
-    /// An attach that failed for want of a link (`no-link`): it waits for the link's return,
-    /// which reattaches it, and spends no retry (so never gives up on it).
-    nonisolated static func waitsForTheLink(_ error: any Error) -> Bool {
-        (error as? LinkError)?.code == "no-link"
-    }
-
-    // MARK: Self-recovery
-
-    /// Leo, 2026-11-21: "i noticed intermittent 30s lag/disconnects on ios app
-    /// on terminal." A channel that ended (or went silent) while the link
-    /// stayed up waited for the whole link to die (20-35 s) or for ever.
-    /// Now the session attaches again by itself, through the reattach backoff.
-    private var autoReattach: Task<Void, Never>?
-    /// The running reattach was started by ``scheduleAutoReattach(_:)``: a
-    /// failure because there is no link stops it quietly (the new link
-    /// reattaches every session), never into "Can't reach this terminal".
-    private var autoReattaching = false
-    /// Asks the link to prove itself now (its quick probe), so a link that
-    /// really died is redialed at once instead of after its heartbeat.
-    public var onLinkSuspect: (@MainActor () -> Void)?
-
-    /// The liveness check of the attach channel while it is on screen: a
-    /// `send` unanswered for ``livenessSendWait`` or no frame at all for
-    /// ``livenessQuietWait`` sends a `ping`; no frame within
-    /// ``livenessPingTimeout`` after it closes the channel and reattaches.
-    /// The link's heartbeat only proves the Mac-to-phone direction (any frame
-    /// skips its probe), so a broken uplink under streaming output stalled
-    /// keys for 10-35 s.
-    private var liveness: Task<Void, Never>?
-    var livenessSendWait: Duration = .seconds(2)
-    var livenessQuietWait: Duration = .seconds(3)
-    var livenessPingTimeout: Duration = .seconds(2)
-    static let livenessTick: Duration = .milliseconds(250)
-    /// The oldest `send` written and not answered since (the last answer
-    /// moves it), nil with none in flight.
-    private var inputUnansweredSince: ContinuousClock.Instant?
-    /// The liveness check is running (tests).
-    var livenessArmed: Bool { liveness != nil }
-
-    /// The channel died under an attached session (it ended, a write failed,
-    /// or it went silent): attach again after the backoff's first delay,
-    /// without waiting for a new link. A no-op once stopped or ended, while
-    /// attached or attaching, and while the Mac is offline (its link
-    /// reattaches every session when it comes back).
-    private func scheduleAutoReattach(_ why: String) {
-        guard handler != nil, !ended, !attached, !attaching, autoReattach == nil else { return }
-        let delay = reattachBackoff.first ?? 0.25
-        log.notice("surface \(self.surface, privacy: .public): \(why, privacy: .public); reattaching in \(delay, privacy: .public) s")
-        onLinkSuspect?()
-        autoReattach = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard let self, !Task.isCancelled else { return }
-            self.autoReattach = nil
-            guard !self.macOffline, !self.gaveUp else { return }
-            self.autoReattaching = true
-            self.reconnect()
-        }
-    }
-
-    /// Starts (or restarts, for a new channel) the liveness check: only
-    /// attached and on screen (``setClaimsSize(_:)``); it stops by itself
-    /// when the channel changes, is hidden or the session stops.
-    private func armLiveness() {
-        liveness?.cancel()
-        liveness = nil
-        guard attached, claimsSize, handler != nil, let client else { return }
-        let tick = Self.livenessTick
-        liveness = Task { [weak self] in
-            var position: UInt64 = 0
-            // The last proof the channel is alive: a frame from the Mac, or an answered ping.
-            var provenAt = ContinuousClock.now
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: tick) } catch { return }
-                let seen = await client.receivedPosition
-                guard let self, !Task.isCancelled, self.attached, self.claimsSize, self.client === client else { return }
-                let at = ContinuousClock.now
-                // The screen is behind and holds the Mac back: silence is ours, not the link's.
-                if self.outputPaused { provenAt = at; position = seen; continue }
-                if seen != position {
-                    position = seen
-                    // Output proves the Mac-to-phone direction only: a key still
-                    // unanswered keeps its own clock (a broken uplink under a
-                    // streaming terminal).
-                    if self.inputUnansweredSince == nil { provenAt = at }
-                }
-                let stalled = self.inputUnansweredSince.map { at - max($0, provenAt) >= self.livenessSendWait } ?? false
-                let quiet = self.inputUnansweredSince == nil && at - provenAt >= self.livenessQuietWait
-                guard stalled || quiet else { continue }
-                let timeout = self.livenessPingTimeout
-                let answered = (try? await Self.within(timeout) {
-                    try await client.request("ping", deadline: timeout)
-                }) != nil
-                guard !Task.isCancelled, self.client === client else { return }
-                if answered {
-                    provenAt = .now
-                    position = await client.receivedPosition
-                    continue
-                }
-                log.error("surface \(self.surface, privacy: .public): attach channel silent (\(stalled ? "send unanswered" : "no frame", privacy: .public), ping unanswered for \(timeout, privacy: .public)); reattaching")
-                self.liveness = nil
-                self.channelEnded(client)
-                Task { await client.close() }
-                return
-            }
-        }
-    }
-
-    private func stopLiveness() {
-        liveness?.cancel()
-        liveness = nil
     }
 
     /// The size the attach already carried (no separate resize needed).

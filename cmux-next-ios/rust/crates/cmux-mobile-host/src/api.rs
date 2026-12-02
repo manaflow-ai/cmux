@@ -79,21 +79,11 @@ pub const LINK_SERVICES: &[LinkService] = &[
         meaning: "Sealed content-defined chunks (RFD 0142 R7).",
     },
     LinkService { name: "version", capability: None, meaning: "`{hostd, link, capabilities}`." },
-    LinkService {
-        name: "lan",
-        capability: Some(crate::lan::CAPABILITY),
-        meaning: "Enroll for the LAN direct path.",
-    },
     LinkService { name: "machine", capability: None, meaning: "A machine's grants (machine links only)." },
     LinkService {
         name: "needs-you",
         capability: Some(names::NEEDS_YOU),
         meaning: "Chats waiting on the person.",
-    },
-    LinkService {
-        name: "pair-requests",
-        capability: Some(names::PAIR_REQUESTS),
-        meaning: "Other devices asking to pair.",
     },
     LinkService { name: "appearance", capability: Some(names::APPEARANCE), meaning: "The Mac's theme." },
     LinkService {

@@ -87,9 +87,6 @@ const PARITY_HEADER: usize = 16;
 /// Type, receiver index and counter in front of a WireGuard data message's
 /// ciphertext.
 const WG_DATA_HEADER: usize = 16;
-/// A WireGuard keepalive: a data message with an empty payload, so its
-/// ciphertext is only the 16-byte Poly1305 tag.
-const WG_KEEPALIVE_LEN: usize = WG_DATA_HEADER + 16;
 /// Received data datagrams kept for rebuilding. Parity follows its group
 /// within one pass, so a few groups' worth is enough.
 const KEEP: usize = 256;
@@ -117,22 +114,6 @@ const MAX_COPIES: u8 = 4;
 /// bytes of each group (its datagrams and their repair) stay within this
 /// multiple of its data bytes ([`rs_parity_datagrams`]).
 const MAX_AGREED_OVERHEAD: u32 = 4;
-/// Auto's floor under its first loss. Auto starts with repair off, so the
-/// first loss of a keystroke's echo (and any after Auto turned itself off)
-/// waits for TCP: a round trip when later segments draw a SACK, a 200 ms or
-/// longer timeout when none does. At 1 % loss that is a stall every second or
-/// two on a cellular path. While repair is off, each interactive datagram of at
-/// most [`FLOOR_MAX_DATAGRAM`] bytes (a keystroke, its echo, an ACK) is
-/// grouped with the ones sent in the same pass and followed by one
-/// Reed-Solomon parity, which rebuilds one lost member of the group a one-way
-/// delay after the loss. Bulk datagrams and anything bigger send nothing
-/// extra, so a clean download still sends the bytes it sends with repair off.
-/// The wire is unchanged: the receiver rebuilds from trusted parity
-/// whatever its own mode (a build without ultra mode refuses the parity).
-pub(crate) const FLOOR_MODE: UltraMode = UltraMode::Rs { group: FLOOR_GROUP, parity: 1 };
-const FLOOR_GROUP: u8 = 4;
-/// Longest datagram (header included) the floor protects.
-const FLOOR_MAX_DATAGRAM: usize = 256;
 /// The environment variable that turns the mode on.
 pub const ENV: &str = "CMUX_WG_ULTRA";
 /// The tunnel's TCP congestion control. Unset or `bbr`: the model-based
@@ -143,37 +124,6 @@ pub const ENV: &str = "CMUX_WG_ULTRA";
 /// stream window); for benches, as it is unfair to other traffic on a
 /// congested link.
 pub const CC_ENV: &str = "CMUX_WG_ULTRA_CC";
-
-/// Parities per group for bulk data (the pacer's bulk class: paced TCP
-/// transfers), at most the mode's own. Bulk needs its repair at any loss (a
-/// loss gate cut 50 ms / 2 % echo-flood goodput from 18.1 to 2.1 Mbit/s,
-/// RFD 0164 row 106), but not the four parities per four data datagrams
-/// input gets: a lost bulk datagram costs TCP a fast retransmit, a lost
-/// keystroke costs a visible stall. Two parities rebuild any two losses of a
-/// group of four. Measured at 50 ms (median of 3, echo-flood goodput in
-/// Mbit/s, bulk parity 4 / 2 / 1): 0.5 % loss 70.5 / 82.4 / 75.8, 1 % loss
-/// 68.5 / 74.4 / 45.5, 2 % loss 49.1 / 55.6 / 33.6; one parity loses goodput
-/// from 1 % loss up, two match four at half the parity bytes.
-const BULK_PARITY: u8 = 2;
-/// Benches only: the cap on bulk parities per group (1 to 15), in place of
-/// [`BULK_PARITY`]. A cap, not a count: a bulk group sends the smaller of
-/// this and the mode's own parities, so a value above the mode's changes
-/// nothing (`Fec { group: 4, parity: 4 }` with 8 still sends 4).
-pub const BULK_PARITY_ENV: &str = "CMUX_WG_ULTRA_BULK_PARITY";
-
-/// Bulk parities per group: [`BULK_PARITY_ENV`] when set and in range, else
-/// [`BULK_PARITY`]. Read once per process.
-fn bulk_parity() -> u8 {
-    static PARITY: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *PARITY.get_or_init(|| bulk_parity_from(std::env::var(BULK_PARITY_ENV).ok().as_deref()))
-}
-
-pub(crate) fn bulk_parity_from(value: Option<&str>) -> u8 {
-    value
-        .and_then(|value| value.trim().parse::<u8>().ok())
-        .filter(|parity| (1..=MAX_PARITY).contains(parity))
-        .unwrap_or(BULK_PARITY)
-}
 
 /// Benches only: `class` makes remote desktop media (`Priority::Media`) follow
 /// its Braid class's repair rule (class 1, state: copies or parity only above
@@ -392,18 +342,6 @@ impl UltraMode {
         mode.normalized()
     }
 
-    /// The mode a bulk group closes in: the same code and group, at most
-    /// [`bulk_parity`] parities. Copies are not cut: duplicating bulk is a
-    /// mode someone chose by hand.
-    fn for_bulk(self) -> Self {
-        let cut = |parity: u8| parity.min(bulk_parity());
-        match self {
-            Self::Fec { group, parity } => Self::Fec { group, parity: cut(parity) },
-            Self::Rs { group, parity } => Self::Rs { group, parity: cut(parity) },
-            other => other,
-        }
-    }
-
     /// Parities for a group of `members`: in proportion to `parity / group`,
     /// at least one, so a small group pays no more than a full one would.
     fn parities_for(group: u8, parity: u8, members: usize) -> usize {
@@ -477,17 +415,6 @@ pub(crate) fn data_id(datagram: &[u8]) -> Option<([u8; 4], u64)> {
     let index: [u8; 4] = datagram.get(4..8)?.try_into().ok()?;
     let counter: [u8; 8] = datagram.get(8..16)?.try_into().ok()?;
     Some((index, u64::from_le_bytes(counter)))
-}
-
-/// A WireGuard keepalive past a session's first message: it carries nothing,
-/// and a lost one is replaced by the next (the air floor sends one every few
-/// seconds on an idle link), so it gets no copies, parity or group. Before,
-/// Auto's floor or repair made each idle keepalive its own group with one or
-/// two 32-byte parities: two or three datagrams per keepalive on the radio.
-/// Counter 0 keeps its repair: an initiator's first keepalive confirms a new
-/// handshake, and the responder cannot send until it arrives.
-fn is_idle_keepalive(datagram: &[u8]) -> bool {
-    datagram.len() == WG_KEEPALIVE_LEN && data_id(datagram).is_some_and(|(_, counter)| counter > 0)
 }
 
 /// Datagrams the loss window spans before it halves.
@@ -828,9 +755,6 @@ pub(crate) struct UltraUnderlay {
     /// The network is metered (or the peer's is): repair bytes stay within
     /// `ultra_auto::METERED_OVERHEAD` times the data.
     metered: bool,
-    /// Auto's floor: while repair data is off, a tiny interactive datagram
-    /// still gets one parity ([`FLOOR_MODE`]). See [`UltraUnderlay::set_floor`].
-    floor: bool,
     /// Loss on the way in, for Auto.
     meter: LossMeter,
     /// Loss on the way in over about the last 1000 datagrams: what the
@@ -841,7 +765,6 @@ pub(crate) struct UltraUnderlay {
     group: Option<Group>,
     received: Kept,
     /// Rebuild from parity: on when this side sends FEC or the peer does.
-    /// While off, only datagrams Auto's floor protects are kept.
     decoding: bool,
     /// Parities still waiting for a member, with where they came from.
     pending: VecDeque<(Vec<u8>, Origin)>,
@@ -877,7 +800,6 @@ impl UltraUnderlay {
             mode,
             configured: mode,
             metered: false,
-            floor: false,
             meter: LossMeter::default(),
             window: LossWindow::default(),
             unread: LossSample::default(),
@@ -931,8 +853,7 @@ impl UltraUnderlay {
 
     /// Whether a datagram of this class gets copies or parity: input at any
     /// loss (Auto decides when repair is on at all), screen state only above
-    /// 1 % measured loss. Bulk keeps repair, with fewer parities per group
-    /// ([`BULK_PARITY`]): the pacer's bulk
+    /// 1 % measured loss. Bulk keeps the mode's repair: the pacer's bulk
     /// class is mostly paced TCP connections, and with no repair their
     /// goodput at 50 ms / 2 % loss fell from 16.8 to 2.1 Mbit/s
     /// (`link_stream_bench --workload echo-flood`). Datagrams of no class
@@ -954,28 +875,16 @@ impl UltraUnderlay {
     }
 
     fn send_with(&mut self, datagram: &[u8], priority: Option<Priority>) {
-        match priority {
-            // Class 0 (input) goes on the best two paths; its repair below does not.
-            Some(p) if p.braid_class().duplicates() => self.inner.send_duplicated(datagram, p),
-            _ => self.forward(datagram, priority),
-        }
+        self.forward(datagram, priority);
         UltraCounters::add(&self.counters.data_bytes, datagram.len() as u64);
-        if is_idle_keepalive(datagram) || !self.repairs(priority) {
+        if !self.repairs(priority) {
             return;
         }
         // Repaired screen state groups with input.
         let priority =
             priority.map(|p| if p == Priority::Screen { Priority::Interactive } else { p });
         match self.mode {
-            UltraMode::Off => {
-                if self.floor
-                    && priority == Some(Priority::Interactive)
-                    && datagram.len() <= FLOOR_MAX_DATAGRAM
-                    && let Some((index, counter)) = data_id(datagram)
-                {
-                    self.add_member(index, counter, datagram, priority, FLOOR_GROUP);
-                }
-            }
+            UltraMode::Off => {}
             UltraMode::Duplicate { copies } => {
                 for _ in 1..copies {
                     self.forward(datagram, priority);
@@ -1036,9 +945,7 @@ impl UltraUnderlay {
 
     fn close_group(&mut self) {
         let Some(group) = self.group.take() else { return };
-        let mode = if self.mode == UltraMode::Off && self.floor { FLOOR_MODE } else { self.mode };
-        let mode = if group.priority == Some(Priority::Bulk) { mode.for_bulk() } else { mode };
-        let parities = match mode {
+        let parities = match self.mode {
             UltraMode::Fec { group: k, parity: m } => parity_datagrams(&group, k, m),
             UltraMode::Rs { group: k, parity: m } => {
                 let cap = if self.metered {
@@ -1090,14 +997,6 @@ impl UltraUnderlay {
         turned_on
     }
 
-    /// Auto's floor on or off (see [`FLOOR_MODE`]): set for a tunnel in Auto.
-    pub(crate) fn set_floor(&mut self, floor: bool) {
-        if floor != self.floor {
-            self.close_group();
-            self.floor = floor;
-        }
-    }
-
     /// Keep repair bytes within the metered cap, or stop keeping them.
     pub(crate) fn set_metered(&mut self, metered: bool) {
         if metered != self.metered {
@@ -1134,8 +1033,8 @@ impl UltraUnderlay {
         }
         let Some(parity) = parse_parity(datagram) else { return };
         UltraCounters::add(&self.counters.parity_received, 1);
-        // Every datagram is kept from the first trusted parity on; before
-        // it only small ones were, so a first group of those is rebuilt.
+        // Kept datagrams start with the first trusted parity; that group is
+        // not rebuilt.
         self.decoding = true;
         if parity.code == Code::ReedSolomon {
             let key = parity.group_key();
@@ -1276,10 +1175,6 @@ impl Underlay for UltraUnderlay {
         UltraCounters::add(&self.counters.data_bytes, datagram.len() as u64);
     }
 
-    fn hold_routine_probes(&mut self, floor: Option<Instant>) {
-        self.inner.hold_routine_probes(floor);
-    }
-
     fn poll_probes(&mut self, now: Instant) -> DueProbes {
         self.inner.poll_probes(now)
     }
@@ -1355,13 +1250,8 @@ impl Underlay for UltraUnderlay {
         if let Some((index, counter)) = staged {
             self.meter.observe(index, counter, self.staged_rebuilt);
         }
-        // Before the first trusted parity, small datagrams are kept anyway:
-        // they are what Auto's floor protects, and a sender whose first
-        // protected keystroke is lost sends that parity right behind it, so
-        // its group (often of one) must already be kept to be rebuilt. Bulk
-        // datagrams are not copied until parity shows the peer sends it.
         if let Some((index, counter)) = staged
-            && (self.decoding || WG_DATA_HEADER + self.staged_bytes.len() <= FLOOR_MAX_DATAGRAM)
+            && self.decoding
         {
             let ciphertext = std::mem::take(&mut self.staged_bytes);
             self.on_data(index, counter, &ciphertext);
@@ -1378,10 +1268,6 @@ impl Underlay for UltraUnderlay {
 
     fn has_peer(&self) -> bool {
         self.inner.has_peer()
-    }
-
-    fn take_path_change(&mut self) -> bool {
-        self.inner.take_path_change()
     }
 
     fn peer_hint(&self) -> Option<SocketAddr> {

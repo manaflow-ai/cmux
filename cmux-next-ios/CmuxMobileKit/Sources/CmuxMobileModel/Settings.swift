@@ -277,10 +277,6 @@ public final class SettingsStore {
     /// Settings → Transport → Align Keepalives (off by default): every keepalive goes out on
     /// one 10 s beat. Read by the dial and by the app's timers (`KeepaliveBeat`) through the same key.
     public var alignKeepalives: Bool { didSet { save(alignKeepalives, "alignKeepalives") } }
-    /// Settings → Transport → Direct on Wi-Fi (on by default): talk to a Mac directly when the
-    /// phone and the Mac share a network. Off: always the relay. Read at each dial
-    /// (`FFIMacLinkDialer`) through the same key.
-    public var lanDirect: Bool { didSet { save(lanDirect, "lanDirect") } }
     /// Settings → Transport → Tailscale Carrier (off by default). Read at each dial
     /// (`FFIMacLinkDialer.applyTailnetCarrierToCore`) through the same key.
     public var tailnetCarrier: TailnetCarrier { didSet { save(tailnetCarrier.rawValue, "tailnetCarrier") } }
@@ -358,14 +354,19 @@ public final class SettingsStore {
         terminalFitToPhone = bool("terminalFitToPhone", TerminalFitDefault.fitToPhone)
         browserOpenDefault = string("browserOpenDefault").flatMap(BrowserOpenDefault.init(rawValue:)) ?? BrowserOpenDefault.fallback
         cloudAutoMode = bool("cloudAutoMode", false)
-        // The earlier "Ultra mode on cellular" switch: on reads as Always.
-        let ultra = string("ultra").flatMap(UltraConnection.init(rawValue:))
-            ?? (bool("ultraOnCellular", false) ? .always : .auto)
+        // Ultra mode is Off by default again (cmux#39317 undone). While Auto was the default, every
+        // launch saved it, so a saved Auto reads as Off once; Always, only ever a person's own pick,
+        // stays. The earlier "Ultra mode on cellular" switch: on reads as Always.
+        var saved = string("ultra").flatMap(UltraConnection.init(rawValue:))
+        if !bool("ultraOffByDefault", false) {
+            if saved == .auto { saved = .off }
+            defaults.set(true, forKey: "cmuxMobile.settings.ultraOffByDefault")
+        }
+        let ultra = saved ?? (bool("ultraOnCellular", false) ? .always : .off)
         self.ultra = ultra
         // Saved now: the dial reads this key, and the earlier switch is retired below.
         defaults.set(ultra.rawValue, forKey: "cmuxMobile.settings.ultra")
         alignKeepalives = bool("alignKeepalives", false)
-        lanDirect = bool("lanDirect", true)
         tailnetCarrier = string("tailnetCarrier").flatMap(TailnetCarrier.init(rawValue:)) ?? .off
         quietCloudConnect = bool("quietCloudConnect", false)
         tailscaleFallback = bool("tailscaleFallback", false)

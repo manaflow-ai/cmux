@@ -26,16 +26,12 @@ blake3 = "1"
 cmux-message-preview.workspace = true
 cmux-mobile-link.workspace = true
 cmux-mobile-api.workspace = true
-# JSONC to JSON for cmux-next.json's transport.tailnetCarrier (src/lan.rs, RFD 0164 T5).
-cmux-json.workspace = true
 # The relay publisher (src/relay_publish.rs): seals the newest snapshot and each delta per phone.
 cmux-relay-snapshot.workspace = true
 # Mac output to phone paint (src/output_paint.rs): its ring and window math.
 cmux-output-paint.workspace = true
 cmux-egress.workspace = true
 cmux-rd-core.workspace = true
-# This Mac's interface table, for which interfaces a session uses (src/netwatch.rs).
-cmux-transport.workspace = true
 # The shared rd media engine: the in-hostd host of a simulator surface (src/surface.rs).
 cmux-rd-engine.workspace = true
 cmux-rd-proto.workspace = true
@@ -46,18 +42,11 @@ cmux-phone-page.workspace = true
 # overlay datagram port they go on.
 cmux-terminal-projection.workspace = true
 cmux-wg.workspace = true
-# tailscaled's read-only path to a peer: direct-only drops a link that arrived over DERP (src/lan.rs, RFD 0164 T5).
-cmux-tailnet-local.workspace = true
 # Compressed acpmux messages on the phone link (src/link_deflate.rs).
 flate2.workspace = true
 futures-util.workspace = true
 libc = "0.2"
-# The local link's Bonjour ad and the dial tool's browse (src/local_link.rs, ultra-connectivity P7).
-mdns-sd = { version = "0.22", default-features = false, features = ["async"] }
 reqwest.workspace = true
-# The local link's one-shot mDNS query on each interface, and the Mac's
-# answer to a QU question on port 5353 beside mdns-sd (src/local_link.rs).
-socket2 = { version = "0.6", features = ["all"] }
 rustls.workspace = true
 # P-256 verification of the phone's pairing keys (src/pairing.rs); already in
 # the graph through rustls.

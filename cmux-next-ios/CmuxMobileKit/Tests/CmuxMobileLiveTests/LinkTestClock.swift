@@ -23,10 +23,6 @@ final class LinkTestClock: Clock, @unchecked Sendable {
     private var calls: [Instant] = []
     var now: Instant { lock.withLock { instant } }
     var minimumResolution: Duration { .zero }
-    /// The earliest deadline a sleeper waits for, if any.
-    var nextDeadline: Instant? {
-        lock.withLock { sleepers.map(\.deadline).min() }
-    }
     /// The deadlines asked for by the sleeps after the first `from`, and how many sleeps there were.
     func sleepCalls(from: Int) -> (deadlines: [Instant], count: Int) {
         lock.withLock { (Array(calls.dropFirst(from)), calls.count) }
@@ -42,11 +38,6 @@ final class LinkTestClock: Clock, @unchecked Sendable {
                 sleepers.filter { $0.deadline == deadline }.count >= deadlines.filter { $0 == deadline }.count
             }
         }
-    }
-
-    /// Some timer waits past now (the heartbeat's next beat once it re-armed).
-    func isSleeping(after instant: Instant) -> Bool {
-        lock.withLock { sleepers.contains { $0.deadline > instant } }
     }
 
     func sleep(until deadline: Instant, tolerance: Duration? = nil) async throws {

@@ -2158,18 +2158,6 @@ public protocol ChannelHandleProtocol: AnyObject, Sendable {
     
     func send(data: Data) async throws 
     
-    /**
-     * As send, with chunk progress and cancellation scoped to this write.
-     */
-    func sendObserved(data: Data, watch: ChannelWriteWatch) async throws 
-    
-    /**
-     * Payload bytes this channel has queued for the transport so far. It moves while a long
-     * write is taken by the link and stops when the link stalls: a request's deadline reads it
-     * as progress, not a wall clock (`DaemonClient` on iOS).
-     */
-    func sentBytes()  -> UInt64
-    
 }
 /**
  * One multiplexed channel.
@@ -2292,39 +2280,6 @@ open func send(data: Data)async throws   {
         )
 }
     
-    /**
-     * As send, with chunk progress and cancellation scoped to this write.
-     */
-open func sendObserved(data: Data, watch: ChannelWriteWatch)async throws   {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_method_channelhandle_send_observed(
-                    self.uniffiCloneHandle(),
-                    FfiConverterData.lower(data),FfiConverterTypeChannelWriteWatch_lower(watch)
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_void,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_void,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_void,
-            liftFunc: { $0 },
-            errorHandler: FfiConverterTypeCmuxMobileError_lift
-        )
-}
-    
-    /**
-     * Payload bytes this channel has queued for the transport so far. It moves while a long
-     * write is taken by the link and stops when the link stalls: a request's deadline reads it
-     * as progress, not a wall clock (`DaemonClient` on iOS).
-     */
-open func sentBytes() -> UInt64  {
-    return try!  FfiConverterUInt64.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_channelhandle_sent_bytes(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
 
     
 }
@@ -2368,152 +2323,6 @@ public func FfiConverterTypeChannelHandle_lift(_ handle: UInt64) throws -> Chann
 #endif
 public func FfiConverterTypeChannelHandle_lower(_ value: ChannelHandle) -> UInt64 {
     return FfiConverterTypeChannelHandle.lower(value)
-}
-
-
-
-
-
-
-/**
- * Progress and cancellation for one outgoing message. While waiting to write, its progress
- * includes the serialized writes ahead of it.
- */
-public protocol ChannelWriteWatchProtocol: AnyObject, Sendable {
-    
-    func cancel() 
-    
-    /**
-     * Whether this write or one ahead of it queued bytes since the previous observation.
-     */
-    func takeProgress()  -> Bool
-    
-}
-/**
- * Progress and cancellation for one outgoing message. While waiting to write, its progress
- * includes the serialized writes ahead of it.
- */
-open class ChannelWriteWatch: ChannelWriteWatchProtocol, @unchecked Sendable {
-    fileprivate let handle: UInt64
-
-    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public struct NoHandle {
-        public init() {}
-    }
-
-    // TODO: We'd like this to be `private` but for Swifty reasons,
-    // we can't implement `FfiConverter` without making this `required` and we can't
-    // make it `required` without making it `public`.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    required public init(unsafeFromHandle handle: UInt64) {
-        self.handle = handle
-    }
-
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public init(noHandle: NoHandle) {
-        self.handle = 0
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public func uniffiCloneHandle() -> UInt64 {
-        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_channelwritewatch(self.handle, $0) }
-    }
-public convenience init() {
-    let handle =
-        try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_constructor_channelwritewatch_new($0
-    )
-}
-    self.init(unsafeFromHandle: handle)
-}
-
-    deinit {
-        if handle == 0 {
-            // Mock objects have handle=0 don't try to free them
-            return
-        }
-
-        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_channelwritewatch(handle, $0) }
-    }
-
-    
-
-    
-open func cancel()  {try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_channelwritewatch_cancel(
-            self.uniffiCloneHandle(),$0
-    )
-}
-}
-    
-    /**
-     * Whether this write or one ahead of it queued bytes since the previous observation.
-     */
-open func takeProgress() -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_channelwritewatch_take_progress(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-
-    
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeChannelWriteWatch: FfiConverter {
-    typealias FfiType = UInt64
-    typealias SwiftType = ChannelWriteWatch
-
-    public static func lift(_ handle: UInt64) throws -> ChannelWriteWatch {
-        return ChannelWriteWatch(unsafeFromHandle: handle)
-    }
-
-    public static func lower(_ value: ChannelWriteWatch) -> UInt64 {
-        return value.uniffiCloneHandle()
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChannelWriteWatch {
-        let handle: UInt64 = try readInt(&buf)
-        return try lift(handle)
-    }
-
-    public static func write(_ value: ChannelWriteWatch, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(value))
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeChannelWriteWatch_lift(_ handle: UInt64) throws -> ChannelWriteWatch {
-    return try FfiConverterTypeChannelWriteWatch.lift(handle)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeChannelWriteWatch_lower(_ value: ChannelWriteWatch) -> UInt64 {
-    return FfiConverterTypeChannelWriteWatch.lower(value)
 }
 
 
@@ -3200,14 +3009,6 @@ public protocol ComposerOutboxProtocol: AnyObject, Sendable {
     func answer(seq: UInt64, answer: ComposerSendAnswer)  -> ComposerSendDone?
     
     /**
-     * The session is on `connection` (its serial). Returns whether that is a new one: then what
-     * was in flight goes again under its key, every entry not answered yet stays queued in tap
-     * order under its own hold (nothing is given up for the change alone), and the daemon is
-     * asked `identify` once before anything goes on it (see [`Self::needs_identify`]).
-     */
-    func attach(connection: UInt64)  -> Bool
-    
-    /**
      * Sends past the hold at `now_ms`, given up, in tap order.
      */
     func expire(nowMs: UInt64)  -> [ComposerSendDone]
@@ -3233,12 +3034,6 @@ public protocol ComposerOutboxProtocol: AnyObject, Sendable {
     func linkLost() 
     
     /**
-     * Whether the attached connection's daemon still has to be asked `identify`: once per
-     * connection, never per entry.
-     */
-    func needsIdentify()  -> Bool
-    
-    /**
      * Milliseconds after `now_ms` until the oldest Send runs out of hold (0 when it has), or
      * none when empty.
      */
@@ -3259,12 +3054,6 @@ public protocol ComposerOutboxProtocol: AnyObject, Sendable {
      * A tap on Send at `now_ms`. Returns the Send's number.
      */
     func push(text: String, submit: Bool, nowMs: UInt64)  -> UInt64
-    
-    /**
-     * Typed keys at `now_ms`: raw terminal bytes as one keyed `send {bytes, key}`, in the same
-     * queue and order as composer Sends. Returns the entry's number.
-     */
-    func pushKeys(bytes: Data, nowMs: UInt64)  -> UInt64
     
     /**
      * A tap on Send of a one-line draft for a full-screen program at `now_ms`: typed, then
@@ -3359,21 +3148,6 @@ open func answer(seq: UInt64, answer: ComposerSendAnswer) -> ComposerSendDone?  
 }
     
     /**
-     * The session is on `connection` (its serial). Returns whether that is a new one: then what
-     * was in flight goes again under its key, every entry not answered yet stays queued in tap
-     * order under its own hold (nothing is given up for the change alone), and the daemon is
-     * asked `identify` once before anything goes on it (see [`Self::needs_identify`]).
-     */
-open func attach(connection: UInt64) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_composeroutbox_attach(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(connection),$0
-    )
-})
-}
-    
-    /**
      * Sends past the hold at `now_ms`, given up, in tap order.
      */
 open func expire(nowMs: UInt64) -> [ComposerSendDone]  {
@@ -3430,18 +3204,6 @@ open func linkLost()  {try! rustCall() {
 }
     
     /**
-     * Whether the attached connection's daemon still has to be asked `identify`: once per
-     * connection, never per entry.
-     */
-open func needsIdentify() -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_composeroutbox_needs_identify(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-    /**
      * Milliseconds after `now_ms` until the oldest Send runs out of hold (0 when it has), or
      * none when empty.
      */
@@ -3486,20 +3248,6 @@ open func push(text: String, submit: Bool, nowMs: UInt64) -> UInt64  {
             self.uniffiCloneHandle(),
         FfiConverterString.lower(text),
         FfiConverterBool.lower(submit),
-        FfiConverterUInt64.lower(nowMs),$0
-    )
-})
-}
-    
-    /**
-     * Typed keys at `now_ms`: raw terminal bytes as one keyed `send {bytes, key}`, in the same
-     * queue and order as composer Sends. Returns the entry's number.
-     */
-open func pushKeys(bytes: Data, nowMs: UInt64) -> UInt64  {
-    return try!  FfiConverterUInt64.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_composeroutbox_push_keys(
-            self.uniffiCloneHandle(),
-        FfiConverterData.lower(bytes),
         FfiConverterUInt64.lower(nowMs),$0
     )
 })
@@ -4165,16 +3913,6 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
      */
     func openSurface(argsJson: String, observer: BrowserObserver) async throws  -> BrowserStream
     
-    /**
-     * Before the OS suspends the app: ask the Mac to hold this link for up
-     * to `hold_ms` (at most 10 minutes) while the phone is silent, waiting
-     * at most `timeout_ms` for the answer (PROTOCOL.md "Parked link").
-     * `true`: parked, and nothing on the link wakes the phone until
-     * `resume`. `false`: an older Mac, no answer in time, or a WebRTC link,
-     * which cannot be held; the link closes on silence as before.
-     */
-    func park(holdMs: UInt32, timeoutMs: UInt32) async throws  -> Bool
-    
     func path()  -> LinkPath
     
     /**
@@ -4191,13 +3929,6 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func ping() async throws  -> UInt32
     
     /**
-     * Wake the radio before a keystroke (the terminal's keyboard took focus
-     * or a finger touched it): one datagram ping on a link quiet for a
-     * second. Free when the link is busy, parked or closed. `true` when sent.
-     */
-    func prewake()  -> Bool
-    
-    /**
      * Whether the link is alive within `timeout_ms`: the round trip in
      * milliseconds on the pong, `None` when other frames from the Mac came
      * first (a slow relay's queue; the link is alive), an error only when
@@ -4208,27 +3939,6 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func probe(timeoutMs: UInt32) async throws  -> UInt32?
     
     /**
-     * How long a probe may wait for its pong on this link: `floor_ms`, or
-     * three smoothed round trips when longer (at most 5 s). The standby loop
-     * uses it, so a 1 s round trip does not time out every probe.
-     */
-    func probeTimeoutMs(floorMs: UInt32)  -> UInt32
-    
-    /**
-     * Milliseconds since the link last made progress: anything heard from
-     * the Mac, or a write other than a keepalive taken by the transport
-     * (`Link::progress_ago`). The one progress clock a send's hold reads:
-     * `ChatPromptOutbox.progressed(nowMs - progressAgoMs())` is the adapter.
-     */
-    func progressAgoMs()  -> UInt64
-    
-    /**
-     * How many times the link made progress; monotonic, so a change since
-     * the last read means it moved in between (`Link::progress_count`).
-     */
-    func progressCount()  -> UInt64
-    
-    /**
      * Milliseconds since the link last received any frame from the Mac.
      * Any frame proves the link alive as a probe's pong would, so the app's
      * heartbeat probes only a link quiet for a whole beat.
@@ -4236,23 +3946,10 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func receivedAgoMs()  -> UInt64
     
     /**
-     * Back from the background: the link expects the Mac again. `true` when
-     * it was parked and its hold has not passed. The tunnel then moves onto
-     * a fresh socket (as on a network change) and the caller probes; the
-     * first frame back ends the park on both sides.
      * This link's relay-held send route (RFD 0142 R8), or `None` while [`relay_hold::set_relay_hold_enabled`]
      * is off or the link is not a WireGuard session. One per link: keep it while the link lives.
      */
     func relayHold()  -> RelayHoldRoute?
-    
-    func resume()  -> Bool
-    
-    /**
-     * How long a resumed parked link may stay silent before the app races a
-     * fresh dial against it: three smoothed round trips plus 100 ms, within
-     * 250 ms and 1.5 s (500 ms before any round trip was measured).
-     */
-    func resumeHedgeMs()  -> UInt32
     
     /**
      * The latest WireGuard roam of this link (`network_changed`,
@@ -4260,14 +3957,6 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
      * ...), in milliseconds since the network changed; empty before any.
      */
     func roamTimings()  -> [TimingMark]
-    
-    /**
-     * The app is in the foreground with a terminal or chat on screen
-     * (`true`), or not. While it is and the link's pings travel as
-     * WireGuard datagrams, the link probes every 3 s and is suspect after
-     * two unanswered probes; otherwise it pings on its 15 s keepalive alone.
-     */
-    func setForegroundProbe(on: Bool) 
     
     /**
      * The dial's steps (`signaling_open`, `ice_connected`, `channel_open`,
@@ -4537,31 +4226,6 @@ open func openSurface(argsJson: String, observer: BrowserObserver)async throws  
         )
 }
     
-    /**
-     * Before the OS suspends the app: ask the Mac to hold this link for up
-     * to `hold_ms` (at most 10 minutes) while the phone is silent, waiting
-     * at most `timeout_ms` for the answer (PROTOCOL.md "Parked link").
-     * `true`: parked, and nothing on the link wakes the phone until
-     * `resume`. `false`: an older Mac, no answer in time, or a WebRTC link,
-     * which cannot be held; the link closes on silence as before.
-     */
-open func park(holdMs: UInt32, timeoutMs: UInt32)async throws  -> Bool  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_park(
-                    self.uniffiCloneHandle(),
-                    FfiConverterUInt32.lower(holdMs),FfiConverterUInt32.lower(timeoutMs)
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_i8,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_i8,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_i8,
-            liftFunc: FfiConverterBool.lift,
-            errorHandler: FfiConverterTypeCmuxMobileError_lift
-        )
-}
-    
 open func path() -> LinkPath  {
     return try!  FfiConverterTypeLinkPath_lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_path(
@@ -4605,19 +4269,6 @@ open func ping()async throws  -> UInt32  {
 }
     
     /**
-     * Wake the radio before a keystroke (the terminal's keyboard took focus
-     * or a finger touched it): one datagram ping on a link quiet for a
-     * second. Free when the link is busy, parked or closed. `true` when sent.
-     */
-open func prewake() -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_prewake(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-    /**
      * Whether the link is alive within `timeout_ms`: the round trip in
      * milliseconds on the pong, `None` when other frames from the Mac came
      * first (a slow relay's queue; the link is alive), an error only when
@@ -4643,46 +4294,6 @@ open func probe(timeoutMs: UInt32)async throws  -> UInt32?  {
 }
     
     /**
-     * How long a probe may wait for its pong on this link: `floor_ms`, or
-     * three smoothed round trips when longer (at most 5 s). The standby loop
-     * uses it, so a 1 s round trip does not time out every probe.
-     */
-open func probeTimeoutMs(floorMs: UInt32) -> UInt32  {
-    return try!  FfiConverterUInt32.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_probe_timeout_ms(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt32.lower(floorMs),$0
-    )
-})
-}
-    
-    /**
-     * Milliseconds since the link last made progress: anything heard from
-     * the Mac, or a write other than a keepalive taken by the transport
-     * (`Link::progress_ago`). The one progress clock a send's hold reads:
-     * `ChatPromptOutbox.progressed(nowMs - progressAgoMs())` is the adapter.
-     */
-open func progressAgoMs() -> UInt64  {
-    return try!  FfiConverterUInt64.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_progress_ago_ms(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-    /**
-     * How many times the link made progress; monotonic, so a change since
-     * the last read means it moved in between (`Link::progress_count`).
-     */
-open func progressCount() -> UInt64  {
-    return try!  FfiConverterUInt64.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_progress_count(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-    /**
      * Milliseconds since the link last received any frame from the Mac.
      * Any frame proves the link alive as a probe's pong would, so the app's
      * heartbeat probes only a link quiet for a whole beat.
@@ -4696,37 +4307,12 @@ open func receivedAgoMs() -> UInt64  {
 }
     
     /**
-     * Back from the background: the link expects the Mac again. `true` when
-     * it was parked and its hold has not passed. The tunnel then moves onto
-     * a fresh socket (as on a network change) and the caller probes; the
-     * first frame back ends the park on both sides.
      * This link's relay-held send route (RFD 0142 R8), or `None` while [`relay_hold::set_relay_hold_enabled`]
      * is off or the link is not a WireGuard session. One per link: keep it while the link lives.
      */
 open func relayHold() -> RelayHoldRoute?  {
     return try!  FfiConverterOptionTypeRelayHoldRoute.lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_relay_hold(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-open func resume() -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_resume(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-    /**
-     * How long a resumed parked link may stay silent before the app races a
-     * fresh dial against it: three smoothed round trips plus 100 ms, within
-     * 250 ms and 1.5 s (500 ms before any round trip was measured).
-     */
-open func resumeHedgeMs() -> UInt32  {
-    return try!  FfiConverterUInt32.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_resume_hedge_ms(
             self.uniffiCloneHandle(),$0
     )
 })
@@ -4743,20 +4329,6 @@ open func roamTimings() -> [TimingMark]  {
             self.uniffiCloneHandle(),$0
     )
 })
-}
-    
-    /**
-     * The app is in the foreground with a terminal or chat on screen
-     * (`true`), or not. While it is and the link's pings travel as
-     * WireGuard datagrams, the link probes every 3 s and is suspect after
-     * two unanswered probes; otherwise it pings on its 15 s keepalive alone.
-     */
-open func setForegroundProbe(on: Bool)  {try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_set_foreground_probe(
-            self.uniffiCloneHandle(),
-        FfiConverterBool.lower(on),$0
-    )
-}
 }
     
     /**
@@ -11157,7 +10729,7 @@ public struct ConnectOptions: Equatable, Hashable {
     public var noWebrtcMedia: Bool
     /**
      * WireGuard: the person's Settings > Transport > Ultra Mode, as the app
-     * stores it: `"off"`, `"auto"` (the default: no extra data on a clean
+     * stores it: `"off"` (the default), `"auto"` (no extra data on a clean
      * link, repair data once packets are lost, capped while
      * `set_cellular_path` says cellular) or `"always"` (repair data on
      * every datagram, about 2-3x the bytes).
@@ -11205,11 +10777,11 @@ public struct ConnectOptions: Equatable, Hashable {
          */noWebrtcMedia: Bool = false, 
         /**
          * WireGuard: the person's Settings > Transport > Ultra Mode, as the app
-         * stores it: `"off"`, `"auto"` (the default: no extra data on a clean
+         * stores it: `"off"` (the default), `"auto"` (no extra data on a clean
          * link, repair data once packets are lost, capped while
          * `set_cellular_path` says cellular) or `"always"` (repair data on
          * every datagram, about 2-3x the bytes).
-         */ultra: String = "auto") {
+         */ultra: String = "off") {
         self.relayOnly = relayOnly
         self.blockUdp = blockUdp
         self.proxyOnly = proxyOnly
@@ -12035,121 +11607,6 @@ public func FfiConverterTypeKeychainLeftover_lower(_ value: KeychainLeftover) ->
 
 
 /**
- * One resolved address of a discovered ad, as the platform prints it: `192.168.1.5`,
- * `fe80::1%en0` or `fe80::1%awdl0` (a scope is an interface name or its index).
- */
-public struct LocalEndpoint: Equatable, Hashable {
-    public var host: String
-    public var port: UInt16
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(host: String, port: UInt16) {
-        self.host = host
-        self.port = port
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension LocalEndpoint: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeLocalEndpoint: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalEndpoint {
-        return
-            try LocalEndpoint(
-                host: FfiConverterString.read(from: &buf), 
-                port: FfiConverterUInt16.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: LocalEndpoint, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.host, into: &buf)
-        FfiConverterUInt16.write(value.port, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLocalEndpoint_lift(_ buf: RustBuffer) throws -> LocalEndpoint {
-    return try FfiConverterTypeLocalEndpoint.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLocalEndpoint_lower(_ value: LocalEndpoint) -> RustBuffer {
-    return FfiConverterTypeLocalEndpoint.lower(value)
-}
-
-
-/**
- * One TXT pair of a discovered ad (`id`, `v`, `k`).
- */
-public struct LocalTxt: Equatable, Hashable {
-    public var key: String
-    public var value: String
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(key: String, value: String) {
-        self.key = key
-        self.value = value
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension LocalTxt: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeLocalTxt: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalTxt {
-        return
-            try LocalTxt(
-                key: FfiConverterString.read(from: &buf), 
-                value: FfiConverterString.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: LocalTxt, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.key, into: &buf)
-        FfiConverterString.write(value.value, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLocalTxt_lift(_ buf: RustBuffer) throws -> LocalTxt {
-    return try FfiConverterTypeLocalTxt.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLocalTxt_lower(_ value: LocalTxt) -> RustBuffer {
-    return FfiConverterTypeLocalTxt.lower(value)
-}
-
-
-/**
  * What `mac_reachability_resolve` reads.
  */
 public struct MacReachabilityInput: Equatable, Hashable {
@@ -12821,89 +12278,6 @@ public func FfiConverterTypeMailboxTarget_lift(_ buf: RustBuffer) throws -> Mail
 #endif
 public func FfiConverterTypeMailboxTarget_lower(_ value: MailboxTarget) -> RustBuffer {
     return FfiConverterTypeMailboxTarget.lower(value)
-}
-
-
-/**
- * What [`wait_for_network_return`] ended on (`cmux_mobile_link::net_return::Return`).
- */
-public struct NetworkReturn: Equatable, Hashable {
-    /**
-     * A probe got through after one that did not: the network is back; redial now.
-     */
-    public var back: Bool
-    /**
-     * The first probe got through: the network was not down (stop watching).
-     */
-    public var neverDown: Bool
-    /**
-     * With `back`: from the first failed probe to the one that got through.
-     */
-    public var downMillis: UInt64
-    public var probes: UInt32
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(
-        /**
-         * A probe got through after one that did not: the network is back; redial now.
-         */back: Bool, 
-        /**
-         * The first probe got through: the network was not down (stop watching).
-         */neverDown: Bool, 
-        /**
-         * With `back`: from the first failed probe to the one that got through.
-         */downMillis: UInt64, probes: UInt32) {
-        self.back = back
-        self.neverDown = neverDown
-        self.downMillis = downMillis
-        self.probes = probes
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension NetworkReturn: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeNetworkReturn: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NetworkReturn {
-        return
-            try NetworkReturn(
-                back: FfiConverterBool.read(from: &buf), 
-                neverDown: FfiConverterBool.read(from: &buf), 
-                downMillis: FfiConverterUInt64.read(from: &buf), 
-                probes: FfiConverterUInt32.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: NetworkReturn, into buf: inout [UInt8]) {
-        FfiConverterBool.write(value.back, into: &buf)
-        FfiConverterBool.write(value.neverDown, into: &buf)
-        FfiConverterUInt64.write(value.downMillis, into: &buf)
-        FfiConverterUInt32.write(value.probes, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeNetworkReturn_lift(_ buf: RustBuffer) throws -> NetworkReturn {
-    return try FfiConverterTypeNetworkReturn.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeNetworkReturn_lower(_ value: NetworkReturn) -> RustBuffer {
-    return FfiConverterTypeNetworkReturn.lower(value)
 }
 
 
@@ -18702,7 +18076,7 @@ public func FfiConverterTypeHeldKeysExpiryReason_lower(_ value: HeldKeysExpiryRe
 /**
  * Link state events, in order: `Connecting`, then `Connected` (or
  * `Disconnected` when the dial fails), then any number of `PathChanged`,
- * `Rtt`, `Media` and `Suspect`, then one `Disconnected`.
+ * `Rtt` and `Media`, then one `Disconnected`.
  */
 
 public enum LinkEvent: Equatable, Hashable {
@@ -18721,17 +18095,6 @@ public enum LinkEvent: Equatable, Hashable {
     case media(state: MediaState
     )
     case disconnected(reason: String
-    )
-    /**
-     * The link heard nothing for `silent_millis` after a ping
-     * (`Link::suspect_state`): a dead or silent Mac, a dead network, a
-     * blackout. The link stays open and probes every second; the next
-     * `Rtt` says it answered again, and it closes (`Disconnected`) only
-     * after its keepalive timeout (45 s), so a blackout it survives keeps
-     * the session. Last in the enum so the other variants keep their
-     * numbers in the bindings.
-     */
-    case suspect(silentMillis: UInt32
     )
 
 
@@ -18772,9 +18135,6 @@ public struct FfiConverterTypeLinkEvent: FfiConverterRustBuffer {
         case 6: return .disconnected(reason: try FfiConverterString.read(from: &buf)
         )
         
-        case 7: return .suspect(silentMillis: try FfiConverterUInt32.read(from: &buf)
-        )
-        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -18812,11 +18172,6 @@ public struct FfiConverterTypeLinkEvent: FfiConverterRustBuffer {
         case let .disconnected(reason):
             writeInt(&buf, Int32(6))
             FfiConverterString.write(reason, into: &buf)
-            
-        
-        case let .suspect(silentMillis):
-            writeInt(&buf, Int32(7))
-            FfiConverterUInt32.write(silentMillis, into: &buf)
             
         }
     }
@@ -23840,56 +23195,6 @@ fileprivate struct FfiConverterSequenceTypeKeychainLeftover: FfiConverterRustBuf
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterSequenceTypeLocalEndpoint: FfiConverterRustBuffer {
-    typealias SwiftType = [LocalEndpoint]
-
-    public static func write(_ value: [LocalEndpoint], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeLocalEndpoint.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [LocalEndpoint] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [LocalEndpoint]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeLocalEndpoint.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceTypeLocalTxt: FfiConverterRustBuffer {
-    typealias SwiftType = [LocalTxt]
-
-    public static func write(_ value: [LocalTxt], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeLocalTxt.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [LocalTxt] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [LocalTxt]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeLocalTxt.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterSequenceTypeMacScreenDisplay: FfiConverterRustBuffer {
     typealias SwiftType = [MacScreenDisplay]
 
@@ -24896,19 +24201,6 @@ public func resetWarmState()async   {
         )
 }
 /**
- * The phone app went to (`true`) or came back from (`false`) the
- * background (`LinkMachine.isBackgrounded`). While it is there no
- * WireGuard session re-probes a dead direct path every 750 ms while
- * relayed; the path keeps its 30 s turn, so a backgrounded phone does not
- * wake its radio for it. False until the app says.
- */
-public func setAppBackgrounded(backgrounded: Bool)  {try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_set_app_backgrounded(
-        FfiConverterBool.lower(backgrounded),$0
-    )
-}
-}
-/**
  * A dev build's cloud data space, `dev:<slug>` (Swift `CMUXBuildSpace`),
  * set once at launch by the app's composition root before any `connect`
  * or `prewarm`: every `GET /v1/ice` and signaling upgrade then carries
@@ -24958,19 +24250,6 @@ public func setNetworkKind(kind: String)  {try! rustCall() {
 }
 }
 /**
- * Keep the IP literals every dialed host (TURN, STUN, signaling, API) last resolved to in the
- * file at `path` (an Application Support file of this build's own), so a dial after a relaunch
- * with DNS down still reaches them (`cmux_mobile_link::route_literals`). Without a call they
- * are kept for this process only. Returns how many hosts the file remembered.
- */
-public func setRouteLiteralsPath(path: String) -> UInt32  {
-    return try!  FfiConverterUInt32.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_set_route_literals_path(
-        FfiConverterString.lower(path),$0
-    )
-})
-}
-/**
  * The Tailscale-only failure `message` (a dial error's text) names, if any.
  */
 public func tailnetFailure(message: String) -> TailnetFailure?  {
@@ -25000,27 +24279,6 @@ public func terminalLeanStreamCapabilities() -> [String]  {
     uniffi_cmux_mobile_link_ffi_fn_func_terminal_lean_stream_capabilities($0
     )
 })
-}
-/**
- * Probes the cmux service at `base_url` once a second (a TCP connect, each
- * bounded under a second) until one gets through or `max_wait_millis`
- * passes: the network-back signal when iOS reports no path change. The app
- * runs it only while a link is down and the app is in front.
- */
-public func waitForNetworkReturn(baseUrl: String, maxWaitMillis: UInt64)async  -> NetworkReturn  {
-    return
-        try!  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_func_wait_for_network_return(FfiConverterString.lower(baseUrl),FfiConverterUInt64.lower(maxWaitMillis)
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterTypeNetworkReturn_lift,
-            errorHandler: nil
-            
-        )
 }
 /**
  * Sizes a picked image to what an agent needs (design/attachment-upload.md, Next, item 2): the
@@ -25218,28 +24476,6 @@ public func feedStacking(items: [FeedStackItem], expanded: [String], `open`: [St
 })
 }
 /**
- * The folder (in the app's own container) where the LAN direct path keeps
- * this phone's key and what each Mac told it; `None` turns the path off.
- * Call once at launch, before `connect`.
- */
-public func setLanMemoryDir(dir: String?)  {try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_set_lan_memory_dir(
-        FfiConverterOptionString.lower(dir),$0
-    )
-}
-}
-/**
- * This phone's `transport.tailnetCarrier` (`off`, `direct-only`, `on`; anything else is off).
- * Not `off`: [`race`] adds the Mac's reported tailnet addresses as direct candidates beside
- * the LAN ones and the relay. Call at launch and whenever the setting changes.
- */
-public func setTailnetCarrier(mode: String)  {try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_set_tailnet_carrier(
-        FfiConverterString.lower(mode),$0
-    )
-}
-}
-/**
  * Keys held for a detached terminal, typed `typed_ages_ms` ago: why they go now, or none while
  * they wait. `offline_age_ms`: how long the Mac has been called offline, while it is;
  * `progress_age_ms`: how long since the link's last progress (`LinkProgressClock`), if it made
@@ -25265,98 +24501,6 @@ public func linkOpenSide(url: String) -> LinkOpenSide  {
     return try!  FfiConverterTypeLinkOpenSide_lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_func_link_open_side(
         FfiConverterString.lower(url),$0
-    )
-})
-}
-/**
- * Dial Mac `mac_device_id` from this phone (`device_id`) through its local hub at `endpoints`
- * (what the browser resolved; best first is decided here), with no service involved. The
- * everyday dial (`connect`) already takes this path by itself when the Mac is nearby; this is the
- * explicit form, for a caller that holds the addresses.
- */
-public func connectLocal(deviceId: String, macDeviceId: String, endpoints: [LocalEndpoint], transport: Transport, observer: LinkObserver?)async throws  -> LinkHandle  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_func_connect_local(FfiConverterString.lower(deviceId),FfiConverterString.lower(macDeviceId),FfiConverterSequenceTypeLocalEndpoint.lower(endpoints),FfiConverterTypeTransport_lower(transport),FfiConverterOptionTypeLinkObserver.lower(observer)
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u64,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u64,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u64,
-            liftFunc: FfiConverterTypeLinkHandle_lift,
-            errorHandler: FfiConverterTypeCmuxMobileError_lift
-        )
-}
-/**
- * Whether the ad with TXT `txt` is Mac `mac_device_id` (and the key `identity_public_key`, when
- * both the ad and the caller carry one). For a browser that wants to filter before it resolves.
- */
-public func localLinkMatches(txt: [LocalTxt], macDeviceId: String, identityPublicKey: Data?) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_local_link_matches(
-        FfiConverterSequenceTypeLocalTxt.lower(txt),
-        FfiConverterString.lower(macDeviceId),
-        FfiConverterOptionData.lower(identityPublicKey),$0
-    )
-})
-}
-/**
- * Whether Mac `mac_device_id` is nearby now (its ad is live and matches).
- */
-public func localLinkNearby(macDeviceId: String) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_local_link_nearby(
-        FfiConverterString.lower(macDeviceId),$0
-    )
-})
-}
-/**
- * The browser resolved (or refreshed) service `instance`. Returns whether it is a cmux ad with an
- * address the phone can dial (anything else is ignored).
- */
-public func localLinkObserve(instance: String, txt: [LocalTxt], endpoints: [LocalEndpoint]) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_local_link_observe(
-        FfiConverterString.lower(instance),
-        FfiConverterSequenceTypeLocalTxt.lower(txt),
-        FfiConverterSequenceTypeLocalEndpoint.lower(endpoints),$0
-    )
-})
-}
-/**
- * The phone paired with Mac `mac_device_id`, whose identity public key is `identity_public_key`
- * (nil: forget the key). Its ad is then trusted only with the key tag of that key. The key is the
- * bytes the Mac hashes for its tag: its X9.63 identity key as lowercase hex (`MacPins`), so a
- * phone hands over exactly what it pinned. Device ids compare without case, as the pins do.
- */
-public func localLinkPair(macDeviceId: String, identityPublicKey: Data?)  {try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_local_link_pair(
-        FfiConverterString.lower(macDeviceId),
-        FfiConverterOptionData.lower(identityPublicKey),$0
-    )
-}
-}
-/**
- * The browser saw service `instance` go away.
- */
-public func localLinkRemove(instance: String)  {try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_local_link_remove(
-        FfiConverterString.lower(instance),$0
-    )
-}
-}
-/**
- * Whether the browser should resolve service `instance` (ad TXT `txt`) now. Resolving opens a
- * connection to the Mac's hub, so it is worth it only for the ad of a Mac this phone paired with,
- * carrying the tag of the key it pinned, and not again while that instance's addresses are still
- * live (a TXT refresh of the same ad changes nothing). Another phone's Mac is never touched.
- */
-public func localLinkWantsResolve(instance: String, txt: [LocalTxt]) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_local_link_wants_resolve(
-        FfiConverterString.lower(instance),
-        FfiConverterSequenceTypeLocalTxt.lower(txt),$0
     )
 })
 }
@@ -26473,9 +25617,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_reset_warm_state() != 25219) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_set_app_backgrounded() != 56864) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_build_space() != 53497) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -26488,9 +25629,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_network_kind() != 35548) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_set_route_literals_path() != 31443) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_tailnet_failure() != 62433) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -26498,9 +25636,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_lean_stream_capabilities() != 31447) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_wait_for_network_return() != 9115) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_image_plan() != 32375) {
@@ -26554,37 +25689,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_feed_stacking() != 45213) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_set_lan_memory_dir() != 45946) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_set_tailnet_carrier() != 33287) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_held_keys_expiry() != 25051) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_link_open_side() != 2441) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_connect_local() != 37246) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_local_link_matches() != 16597) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_local_link_nearby() != 37142) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_local_link_observe() != 50449) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_local_link_pair() != 8011) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_local_link_remove() != 50001) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_local_link_wants_resolve() != 31019) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_mac_reachability_action() != 9011) {
@@ -26854,18 +25962,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_channelhandle_send() != 33874) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_channelhandle_send_observed() != 65000) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_channelhandle_sent_bytes() != 4104) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_channelwritewatch_cancel() != 17976) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_channelwritewatch_take_progress() != 45961) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_close() != 25269) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -26896,9 +25992,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_surface() != 44893) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_park() != 63347) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_path() != 46489) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -26908,37 +26001,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_ping() != 22934) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_prewake() != 45304) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_probe() != 33821) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_probe_timeout_ms() != 8844) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_progress_ago_ms() != 45731) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_progress_count() != 51728) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_received_ago_ms() != 55134) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_relay_hold() != 44510) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_resume() != 26847) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_resume_hedge_ms() != 7041) {
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_relay_hold() != 39842) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_roam_timings() != 26202) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_set_foreground_probe() != 19184) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_timings() != 339) {
@@ -27193,9 +26265,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_composeroutbox_answer() != 43398) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_composeroutbox_attach() != 60193) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_composeroutbox_expire() != 45077) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -27211,9 +26280,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_composeroutbox_link_lost() != 26551) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_composeroutbox_needs_identify() != 37913) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_composeroutbox_next_deadline_ms() != 21898) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -27224,9 +26290,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_composeroutbox_push() != 49833) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_composeroutbox_push_keys() != 23485) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_composeroutbox_push_typed() != 31394) {
@@ -27554,9 +26617,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_zstdstreamdecoder_decode() != 4528) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_channelwritewatch_new() != 60331) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_attachmentuploads_new() != 13417) {

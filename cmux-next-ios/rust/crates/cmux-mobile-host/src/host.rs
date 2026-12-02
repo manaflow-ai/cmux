@@ -36,16 +36,12 @@ pub enum IceSource {
     /// `GET /v1/ice` with a current access token (the signaling socket
     /// outlives any one token), cached while the credentials have half
     /// their lifetime left and refreshed ahead of the next dial, so an
-    /// answer never waits on an HTTP round trip. After a wake or a network
-    /// change the last servers stay, stale: an answer uses them at once and
-    /// a refresh runs beside it, for the next answer.
+    /// answer never waits on an HTTP round trip.
     Api {
         base_url: String,
         build_space: Option<BuildSpace>,
         tokens: Arc<Tokens>,
         cache: Arc<IceCache>,
-        /// A background refresh is running (one at a time).
-        refreshing: Arc<std::sync::atomic::AtomicBool>,
     },
 }
 
@@ -53,64 +49,8 @@ pub enum IceSource {
 const LONG_LIVED: Duration = Duration::from_secs(20);
 const QUICK_RECONNECT: Duration = Duration::from_millis(150);
 
-/// How long an answer waits for `GET /v1/ice` when nothing was ever fetched
-/// (the first answer of this process, or after a failed first fetch).
+/// How long an answer waits for `GET /v1/ice` when nothing is cached.
 const ICE_BUDGET: Duration = Duration::from_secs(5);
-
-/// Measurement only: answer as before stale ICE servers were kept (a wake
-/// or a network change drops them, and the next answer waits for
-/// `GET /v1/ice`). Off by default; tests turn it on for their baseline.
-static FETCH_AFTER_WAKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Measurement only (see [`FETCH_AFTER_WAKE`]).
-pub fn set_fetch_after_wake(on: bool) {
-    FETCH_AFTER_WAKE.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// The timelines of this process's latest answers, newest last, so a test
-/// can read why an answer took its time from its marks (where the ICE
-/// servers came from, whether `wg-resp` waited for the STUN gather) and
-/// not from a stopwatch that a busy machine stretches.
-static ANSWER_TIMELINES: std::sync::Mutex<std::collections::VecDeque<(String, Timeline)>> =
-    std::sync::Mutex::new(std::collections::VecDeque::new());
-const ANSWER_TIMELINES_KEPT: usize = 32;
-
-fn keep_answer_timeline(session_id: &str, timeline: &Timeline) {
-    let mut kept = ANSWER_TIMELINES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if kept.len() == ANSWER_TIMELINES_KEPT {
-        kept.pop_front();
-    }
-    kept.push_back((session_id.to_owned(), timeline.clone()));
-}
-
-/// The Mac-side timeline of the answer to session `session_id`, while it
-/// is one of the latest [`ANSWER_TIMELINES_KEPT`] answers.
-pub fn answer_timeline(session_id: &str) -> Option<Timeline> {
-    let kept = ANSWER_TIMELINES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    kept.iter().rev().find(|(id, _)| id == session_id).map(|(_, timeline)| timeline.clone())
-}
-
-/// Where an answer's ICE servers came from (its timeline mark).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IceOrigin {
-    /// Fresh in the cache (or fixed).
-    Cached,
-    /// The last ones, past a wake, a network change or their lifetime; a
-    /// refresh runs in the background.
-    Stale,
-    /// Fetched while the answer waited.
-    Fetched,
-}
-
-impl IceOrigin {
-    fn mark(self) -> &'static str {
-        match self {
-            Self::Cached => "ice_servers_cached",
-            Self::Stale => "ice_servers_stale",
-            Self::Fetched => "ice_servers_fetched",
-        }
-    }
-}
 
 impl IceSource {
     /// cmux's WebSocket relay for an answer of `device_id` (PROTOCOL.md
@@ -135,99 +75,52 @@ impl IceSource {
     }
 
     pub fn api(base_url: String, build_space: Option<BuildSpace>, tokens: Arc<Tokens>) -> Self {
-        Self::Api {
-            base_url,
-            build_space,
-            tokens,
-            cache: Arc::new(IceCache::new()),
-            refreshing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        }
+        Self::Api { base_url, build_space, tokens, cache: Arc::new(IceCache::new()) }
     }
 
-    /// The servers for an answer and where they came from. Only with
-    /// nothing ever fetched does this wait (at most [`ICE_BUDGET`]).
-    pub async fn servers(&self) -> (Vec<IceServer>, IceOrigin) {
+    /// The servers and whether they came from the cache.
+    pub(crate) async fn servers(&self) -> (Vec<IceServer>, bool) {
         match self {
-            Self::Fixed(servers) => (servers.clone(), IceOrigin::Cached),
-            Self::Api { cache, .. } => {
+            Self::Fixed(servers) => (servers.clone(), true),
+            Self::Api { base_url, build_space, tokens, cache } => {
                 if let Some(servers) = cache.fresh() {
-                    return (servers, IceOrigin::Cached);
+                    return (servers, true);
                 }
-                if !FETCH_AFTER_WAKE.load(std::sync::atomic::Ordering::Relaxed)
-                    && let Some(servers) = cache.last()
-                {
-                    self.refresh_in_background();
-                    return (servers, IceOrigin::Stale);
-                }
-                (self.fetch().await, IceOrigin::Fetched)
+                let token = match tokens.access_token().await {
+                    Ok(token) => token,
+                    Err(error) => {
+                        tracing::warn!("no access token for GET /v1/ice ({error:#}); host candidates only");
+                        return (Vec::new(), false);
+                    }
+                };
+                let api = ApiClient::new(base_url, &token).with_build_space(build_space.clone());
+                cache.get(&api, ICE_BUDGET).await
             }
         }
     }
 
-    /// `GET /v1/ice` within [`ICE_BUDGET`], into the cache; no servers when
-    /// it fails.
-    async fn fetch(&self) -> Vec<IceServer> {
-        let Self::Api { base_url, build_space, tokens, cache, .. } = self else { return Vec::new() };
-        let token = match tokens.access_token().await {
-            Ok(token) => token,
-            Err(error) => {
-                tracing::warn!("no access token for GET /v1/ice ({error:#}); host candidates only");
-                return Vec::new();
-            }
-        };
-        let api = ApiClient::new(base_url, &token).with_build_space(build_space.clone());
-        cache.get(&api, ICE_BUDGET).await.0
-    }
-
-    /// Fetch fresh servers beside the caller, unless a refresh runs already.
-    fn refresh_in_background(&self) {
-        let Self::Api { refreshing, .. } = self else { return };
-        if refreshing.swap(true, std::sync::atomic::Ordering::AcqRel) {
-            return;
-        }
-        let source = self.clone();
-        let flag = Arc::clone(refreshing);
-        tokio::spawn(async move {
-            source.fetch().await;
-            flag.store(false, std::sync::atomic::Ordering::Release);
-        });
-    }
-
-    /// A sleep can outlast TURN credentials while the platform's monotonic
-    /// clock stands still, and a network change may need other servers: the
-    /// cached ones are stale now. They are kept for the next answer, which
-    /// would otherwise wait for `GET /v1/ice`, and a refresh starts at once.
-    pub fn invalidate(&self) {
+    /// A sleep can outlast TURN credentials while the platform's monotonic clock
+    /// stands still. Never reuse pre-wake ICE credentials for the next phone dial.
+    fn invalidate(&self) {
         if let Self::Api { cache, .. } = self {
-            if FETCH_AFTER_WAKE.load(std::sync::atomic::Ordering::Relaxed) {
-                cache.clear();
-                return;
-            }
-            cache.mark_stale();
-            self.refresh_in_background();
+            cache.clear();
         }
     }
 
     /// Measurement support (`CMUX_MOBILE_BASELINE`): fetch per answer, as before the cache.
-    async fn servers_uncached(&self) -> (Vec<IceServer>, IceOrigin) {
-        if let Self::Api { cache, .. } = self {
-            cache.clear();
-        }
+    async fn servers_uncached(&self) -> (Vec<IceServer>, bool) {
+        self.invalidate();
         self.servers().await
     }
 
     /// Keep the cache filled while the host runs: fetch now, then again
     /// whenever it is about to go stale.
     fn keep_fresh(&self) -> Option<tokio::task::JoinHandle<()>> {
-        let Self::Api { cache, .. } = self else { return None };
+        let Self::Api { .. } = self else { return None };
         let source = self.clone();
-        let cache = Arc::clone(cache);
         Some(tokio::spawn(async move {
             loop {
-                let servers = match cache.fresh() {
-                    Some(servers) => servers,
-                    None => source.fetch().await,
-                };
+                let (servers, _) = source.servers().await;
                 let wait = if servers.is_empty() { Duration::from_secs(30) } else { Duration::from_secs(60) };
                 tokio::time::sleep(wait).await;
             }
@@ -287,8 +180,6 @@ async fn run_with_changes(
     config: HostConfig,
     mut changes: tokio::sync::watch::Receiver<u64>,
 ) -> Result<Stopped> {
-    // Off the first keystroke's path (services::warm_contract).
-    let _ = crate::services::warm_contract();
     let tokens = Arc::new(Tokens::new(config.tokens.clone()));
     let mut services = config.services.clone();
     if let Some(pairing) = services.pairing.as_mut() {
@@ -330,7 +221,7 @@ async fn run_with_changes(
     let _relay_feed = (crate::relay_feed::enabled() && services.pairing.is_some()).then(|| {
         AbortTask(tokio::spawn(crate::relay_feed::run(
             Arc::clone(&services),
-            crate::relay_feed::cache_base_url(&config.base_url),
+            config.base_url.clone(),
             config.build_space.clone(),
             config.device_id.clone(),
             Arc::clone(&tokens),
@@ -339,9 +230,6 @@ async fn run_with_changes(
         )))
     });
     let mailbox = mailbox_for(&services, config.session_exposure.clone());
-    // Phones beside this Mac link through its local hub with no Worker and
-    // no internet (local_link.rs); it outlives every Worker reconnect.
-    let _local_link = crate::local_link::start(&config, &services, &mailbox).await;
     // This Mac reaching the person's other machines through the same warm
     // socket (`link_socket.rs`); only with the app, which holds the identity key.
     let (signaling_now, signaling_watch) = tokio::sync::watch::channel(None::<SignalingClient>);
@@ -357,7 +245,6 @@ async fn run_with_changes(
             identity: pairing.identity.clone(),
             activity: Arc::clone(&pairing.activity),
             links: Default::default(),
-            pairing: Some(pairing.clone()),
         });
         let path = crate::link_socket::socket_path(&services.daemon_socket());
         AbortTask(tokio::spawn(async move {
@@ -370,11 +257,6 @@ async fn run_with_changes(
     let _traffic = AbortTask(tokio::spawn(crate::traffic::run_sampler()));
     // Phones keep their WireGuard sessions when the Mac changes networks.
     let _network_watch = AbortTask(tokio::spawn(crate::netwatch::run()));
-    // NAT port mapping (portmap.rs): sessions answered from now on ask the
-    // home router for a public port, in the background; off with
-    // CMUX_MOBILE_PORTMAP=0. A network change roams each session, which maps
-    // its new socket and deletes the old mapping.
-    crate::portmap::install();
     // Live tunnels can roam even while signaling is unreachable. Rehome resends
     // their latest endpoint announcements once the replacement socket connects.
     let _endpoint_refresh = AbortTask(tokio::spawn(crate::netwatch::refresh_endpoints(changes.clone())));
@@ -384,12 +266,6 @@ async fn run_with_changes(
         tracing::warn!("test signals on (SIGUSR1 media black hole, SIGUSR2 media kill)");
         crate::media_session::spawn_test_signals();
     }
-    // The LAN direct path (lan.rs): runs whether or not signaling is up, so a
-    // phone on this Mac's network reaches it with the internet down.
-    let _lan =
-        crate::lan::start(Arc::clone(&services), config.include_loopback, config.session_exposure.clone())
-            .await
-            .map(AbortTask);
     let mut backoff = Duration::from_secs(1);
     loop {
         control::emit(&Event::Connecting);
@@ -488,8 +364,6 @@ async fn connect_once(
     )
     .await
     .context("signaling connect")?;
-    // Relay first (the answers' default): a phone's early `wg-relay` opens its session.
-    signaling.accept_early_relay_cue(DialOptions::default().relay_first);
     // Cancellation on wake/network change must close the old socket and stop
     // its auxiliary tasks; dropping a SignalingClient alone does neither.
     signaling_now.send_replace(Some(signaling.clone()));
@@ -802,10 +676,7 @@ async fn answer_session(
     kind: TransportKind,
     context: AnswerContext,
 ) {
-    // Before anything that waits (the ICE fetch): a LAN link that comes up
-    // meanwhile still ends this answer.
-    let lan_up = lan_link_up_of(&first.from);
-    let peer = Peer {
+    let mut peer = Peer {
         device_id: first.from.clone(),
         session_id: first.session_id.clone(),
         video: None,
@@ -817,11 +688,10 @@ async fn answer_session(
     let session_id = first.session_id.clone();
     let timeline = Timeline::new();
     timeline.mark("offer_received");
-    keep_answer_timeline(&session_id, &timeline);
     let baseline = std::env::var_os("CMUX_MOBILE_BASELINE").is_some();
-    let (ice_servers, origin) =
+    let (ice_servers, cached) =
         if baseline { context.ice.servers_uncached().await } else { context.ice.servers().await };
-    timeline.mark(origin.mark());
+    timeline.mark(if cached { "ice_servers_cached" } else { "ice_servers_fetched" });
     let options = DialOptions {
         ice_servers,
         relay: context.ice.relay(signaling.device_id()),
@@ -857,22 +727,7 @@ async fn answer_session(
         resume_registry: reliable_link().then(|| resume_registry(&peer.device_id)),
         ..DialOptions::default()
     };
-    let answer = dial::answer(&signaling, first, events, &options, LinkConfig::default());
-    let Some(answered) = unless_lan_wins(lan_up, answer).await else {
-        // The phone raced this relayed dial against its LAN one and kept the
-        // LAN link; it drops the relayed dial without a `bye`, so this
-        // answer would hold the relay and TURN allocations until its timeout
-        // and then log a failure that was a lost race.
-        tracing::info!(session_id, ?kind, phone = peer.device_id, timings = %timeline.summary(), "answer dropped: the phone's LAN link came up");
-        signaling.unsubscribe(&session_id);
-        let _ = signaling.send_signal(
-            &peer.device_id,
-            &session_id,
-            SignalPayload::Bye { reason: "lan_won".into() },
-        );
-        return;
-    };
-    let connected = match answered {
+    let connected = match dial::answer(&signaling, first, events, &options, LinkConfig::default()).await {
         Ok(connected) => connected,
         Err(error) => {
             tracing::warn!(session_id, ?kind, %error, timings = %timeline.summary(), "answer failed");
@@ -888,61 +743,6 @@ async fn answer_session(
         tracing::info!(session_id, ?kind, phone = peer.device_id, timings = %timeline.summary(), "link resumed");
         return;
     }
-    serve_link(connected, kind, peer, timeline, context.services).await;
-}
-
-/// Each phone's LAN link coming up (`lan.rs`, lowercased device ids). The
-/// phone dials its Mac on the LAN and through signaling at once and keeps
-/// the first link up (`cmux-mobile-link-ffi` `lan::race`), dropping the
-/// other dial without a word, so an answer to that phone still running
-/// ends when its LAN link comes up ([`unless_lan_wins`]).
-static LAN_UPS: std::sync::LazyLock<tokio::sync::broadcast::Sender<String>> =
-    std::sync::LazyLock::new(|| tokio::sync::broadcast::channel(64).0);
-
-/// `device_id`'s LAN link is up (`lan.rs`).
-pub(crate) fn lan_link_up(device_id: &str) {
-    let _ = LAN_UPS.send(device_id.to_lowercase());
-}
-
-/// Resolves when `device_id`'s LAN link comes up after this call (it
-/// subscribes at once, not when first polled); never otherwise.
-fn lan_link_up_of(device_id: &str) -> impl std::future::Future<Output = ()> + Send + 'static {
-    use tokio::sync::broadcast::error::RecvError;
-    let mut ups = LAN_UPS.subscribe();
-    let device = device_id.to_lowercase();
-    async move {
-        loop {
-            match ups.recv().await {
-                Ok(id) if id == device => return,
-                Ok(_) | Err(RecvError::Lagged(_)) => {}
-                Err(RecvError::Closed) => std::future::pending::<()>().await,
-            }
-        }
-    }
-}
-
-/// `answer`'s result, or `None` when `lan_up` resolves first.
-async fn unless_lan_wins<T>(
-    lan_up: impl std::future::Future<Output = ()>,
-    answer: impl std::future::Future<Output = T>,
-) -> Option<T> {
-    tokio::select! {
-        biased;
-        answered = answer => Some(answered),
-        () = lan_up => None,
-    }
-}
-
-/// Serve a link that is up (answered through signaling, or accepted on the
-/// LAN mesh, `lan.rs`) until it closes.
-pub(crate) async fn serve_link(
-    connected: dial::Connected,
-    kind: TransportKind,
-    mut peer: Peer,
-    timeline: Timeline,
-    service_config: Arc<ServiceConfig>,
-) {
-    let session_id = peer.session_id.clone();
     let path = *connected.path.borrow();
     peer.route =
         Some(crate::services::LinkRoute { path: connected.path.clone(), peer: connected.peer.clone() });
@@ -1000,7 +800,7 @@ pub(crate) async fn serve_link(
             &peer.device_id,
             video.clone(),
             Arc::clone(&auth),
-            service_config.pairing.is_some(),
+            context.services.pairing.is_some(),
             connected.link.closed_state(),
         )),
         _ => None,
@@ -1030,74 +830,31 @@ pub(crate) async fn serve_link(
         }
         // In open order: a channel opened after `auth` waits for it. One
         // `auth` runs at a time per link.
-        if incoming.service == "auth" && service_config.pairing.is_some() && !auth.try_begin() {
+        if incoming.service == "auth" && context.services.pairing.is_some() && !auth.try_begin() {
             tokio::spawn(services::refuse(incoming, "busy", "this iPhone's pairing is already running"));
             continue;
         }
-        if incoming.service == "auth" && service_config.pairing.is_none() {
+        if incoming.service == "auth" && context.services.pairing.is_none() {
             auth.begin();
         }
-        tokio::spawn(services::serve(Arc::clone(&service_config), peer.clone(), Arc::clone(&auth), incoming));
+        tokio::spawn(services::serve(
+            Arc::clone(&context.services),
+            peer.clone(),
+            Arc::clone(&auth),
+            incoming,
+        ));
     }
     let reason = connected.link.closed().await;
     path_watch.abort();
     path_report.abort();
     drop_watch.abort();
-    let quiet = connected.link.received_ago();
-    let parked = connected.link.is_parked();
-    let cause = drop_cause(&reason, quiet, parked);
-    let quiet_ms = u64::try_from(quiet.as_millis()).unwrap_or(u64::MAX);
-    tracing::info!(session_id, reason, cause, quiet_ms, parked, "link down");
+    tracing::info!(session_id, reason, "link down");
     control::emit(&Event::PhoneDown { session_id, reason });
-}
-
-/// How long a phone link may go unheard before its close counts as the phone
-/// having gone silent: the phone pings every 15 s and its tunnel keeps alive
-/// every 10 s, so two missed pings.
-const PHONE_SILENT: Duration = Duration::from_secs(30);
-
-/// Why a phone link dropped, from the Mac's side, for the `link down` line.
-/// A close reason alone ("read failed: the tunnel connection was reset,
-/// timed out or lost its peer") reads the same for a phone that went quiet a
-/// minute ago and one that reset a link it was still talking on.
-/// - `parked_phone_silent`: the phone parked the link (it left the
-///   foreground) and the hold or the transport ran out.
-/// - `phone_silent`: nothing from the phone for [`PHONE_SILENT`] or more on a
-///   link it never parked: it was suspended without a park, or lost the path.
-/// - `reset_while_heard`: the transport failed while the phone was still
-///   heard: a reset, the phone's replacement link taking the tunnel, or the
-///   Mac's own side.
-/// - `closed`: an orderly close (the phone closed, removed, replaced).
-fn drop_cause(reason: &str, quiet: Duration, parked: bool) -> &'static str {
-    if parked {
-        "parked_phone_silent"
-    } else if quiet >= PHONE_SILENT {
-        "phone_silent"
-    } else if reason.starts_with("read failed") || reason.starts_with("write failed") {
-        "reset_while_heard"
-    } else {
-        "closed"
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_link_down_says_whether_the_phone_went_silent_or_was_reset() {
-        let lost = "read failed: the tunnel connection was reset, timed out or lost its peer";
-        // The office Wi-Fi drops: a minute of nothing from the phone, then the
-        // tunnel's timeout. Not a reset, though the reason says one.
-        assert_eq!(drop_cause(lost, Duration::from_secs(60), false), "phone_silent");
-        assert_eq!(drop_cause("keepalive timed out", Duration::from_secs(60), false), "phone_silent");
-        // A new link from the same phone took the tunnel while this one was heard.
-        assert_eq!(drop_cause(lost, Duration::from_secs(1), false), "reset_while_heard");
-        assert_eq!(drop_cause(lost, PHONE_SILENT - Duration::from_millis(1), false), "reset_while_heard");
-        assert_eq!(drop_cause(lost, Duration::from_secs(60), true), "parked_phone_silent");
-        assert_eq!(drop_cause("park expired", Duration::from_secs(600), true), "parked_phone_silent");
-        assert_eq!(drop_cause("removed", Duration::from_secs(1), false), "closed");
-    }
 
     #[test]
     fn a_4002_close_is_a_removal() {
@@ -1148,30 +905,6 @@ mod tests {
         assert!(!unauthorized(&server));
         assert!(!unauthorized(&anyhow::Error::new(cmux_mobile_link::api::ApiError::Http("dns".into()))));
         assert!(!unauthorized(&anyhow::anyhow!("the app sent no access token")));
-    }
-
-    /// A phone that won its LAN race drops the relayed dial without a `bye`;
-    /// the Mac's answer to it ended only at its timeout ("answer failed ...
-    /// timed out" with TURN allocations held 25 s, 2026-12-01).
-    #[tokio::test]
-    async fn the_phones_lan_link_ends_its_relayed_answer() {
-        let mine = lan_link_up_of("LAN-RACE-PHONE-A");
-        let other = lan_link_up_of("lan-race-phone-b");
-        let answer = unless_lan_wins(mine, std::future::pending::<()>());
-        lan_link_up("lan-race-phone-a");
-        let answered = tokio::time::timeout(Duration::from_secs(5), answer).await;
-        assert_eq!(answered, Ok(None), "the phone's own LAN link ends the answer");
-        let theirs = unless_lan_wins(other, std::future::pending::<()>());
-        let still = tokio::time::timeout(Duration::from_millis(50), theirs).await;
-        assert!(still.is_err(), "another phone's LAN link does not");
-    }
-
-    #[tokio::test]
-    async fn an_answer_that_finishes_is_kept_and_a_later_lan_link_is_not_counted() {
-        lan_link_up("lan-race-phone-c");
-        // Subscribed after that LAN link: only a later one counts.
-        let lan_up = lan_link_up_of("lan-race-phone-c");
-        assert_eq!(unless_lan_wins(lan_up, async { 7 }).await, Some(7));
     }
 }
 

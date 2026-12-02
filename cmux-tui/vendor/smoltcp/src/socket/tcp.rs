@@ -889,9 +889,6 @@ pub struct Socket<'a> {
     /// cmux patch: lower the segment size when full segments keep timing out
     /// ([set_black_hole_fallback](#method.set_black_hole_fallback)).
     black_hole_fallback: bool,
-    /// cmux patch: the most data in the network at once, below the congestion
-    /// window ([set_send_window_cap](#method.set_send_window_cap)).
-    send_window_cap: Option<usize>,
     /// cmux patch: retransmission timeouts in a row, with no ACK of new data
     /// between them, of a head segment larger than the base.
     black_hole_rtos: u8,
@@ -1045,7 +1042,6 @@ impl<'a> Socket<'a> {
             path_change_retransmit: false,
             retransmit_paused: false,
             black_hole_fallback: false,
-            send_window_cap: None,
             black_hole_rtos: 0,
             path_mss_cap: None,
             repaired_below: None,
@@ -1512,9 +1508,7 @@ impl<'a> Socket<'a> {
     /// cmux patch: the smoothed round-trip time (RFC 6298 SRTT), `None`
     /// before the first measurement.
     pub fn smoothed_rtt(&self) -> Option<Duration> {
-        self.rtte
-            .have_measurement
-            .then(|| Duration::from_millis(self.rtte.srtt as u64))
+        self.rtte.have_measurement.then(|| Duration::from_millis(self.rtte.srtt as u64))
     }
 
     /// cmux patch: the delayed-ACK allowance of tail-loss probes, `None` when they are off.
@@ -1580,24 +1574,6 @@ impl<'a> Socket<'a> {
     /// cmux patch: whether SACK loss recovery is on.
     pub fn sack_recovery(&self) -> bool {
         self.sack_recovery
-    }
-
-    /// cmux patch: the most data the connection keeps in the network at
-    /// once (bytes sent and neither acknowledged nor known lost), below the
-    /// congestion window. The receive window bounds how much a connection
-    /// could use; this bounds how much it does, so an owner that measures
-    /// the path can keep a large buffer for long paths without a whole
-    /// buffer of data queued in front of every segment on short ones.
-    /// Retransmissions and zero window probes do not wait for it.
-    ///
-    /// `None` (the default) leaves the congestion and remote windows alone.
-    pub fn set_send_window_cap(&mut self, cap: Option<usize>) {
-        self.send_window_cap = cap;
-    }
-
-    /// cmux patch: the cap [set_send_window_cap](#method.set_send_window_cap) set.
-    pub fn send_window_cap(&self) -> Option<usize> {
-        self.send_window_cap
     }
 
     /// cmux patch: turn black-hole fallback (RFC 4821 section 7.7, Linux's
@@ -2655,9 +2631,7 @@ impl<'a> Socket<'a> {
         } else {
             self.flight_size()
         };
-        let window = self.congestion_controller.inner().window();
-        let window = self.send_window_cap.map_or(window, |cap| window.min(cap));
-        window.saturating_sub(in_network)
+        self.congestion_controller.inner().window().saturating_sub(in_network)
     }
 
     /// Return the amount of octets queued in the receive buffer. This value can be larger than
@@ -3024,9 +2998,6 @@ impl<'a> Socket<'a> {
         let segment_start = repr.seq_number;
         let segment_end = repr.seq_number + repr.payload.len();
 
-        // cmux patch: set when a segment past a closed receive window still
-        // counts for its ACK (below); `Some(true)` if it carried data.
-        let mut zero_window_reply: Option<bool> = None;
         let (payload, payload_offset) = match self.state {
             // In LISTEN and SYN-SENT states, we have not yet synchronized with the remote end.
             State::Listen | State::SynSent => (&[][..], 0),
@@ -3097,28 +3068,6 @@ impl<'a> Socket<'a> {
                         &repr.payload[overlap_start - segment_start..overlap_end - segment_start],
                         overlap_start - window_start,
                     )
-                } else if window_start == window_end
-                    && segment_start >= window_start
-                    && repr.ack_number.is_some()
-                    && matches!(repr.control, TcpControl::None | TcpControl::Psh)
-                    && matches!(
-                        self.state,
-                        State::Established | State::CloseWait | State::FinWait1 | State::FinWait2
-                    )
-                {
-                    // cmux patch: our receive window is closed, so the
-                    // segment's data is dropped, but not its ACK (RFC 9293
-                    // 3.10.7.4: "special allowance should be made to accept
-                    // valid ACKs"). The remote acknowledges what we send on
-                    // the segments it sends us: its data, or a pure ACK past
-                    // the data we dropped. Dropping those whole left our
-                    // send queue unacknowledged and the user timeout counting
-                    // from the last segment we did take, so a connection whose
-                    // peer kept acknowledging was reset after one timeout.
-                    // The ACK (and window) is processed with no payload, and
-                    // the reply the segment drew before is still sent.
-                    zero_window_reply = Some(!repr.payload.is_empty());
-                    (&[][..], 0)
                 } else {
                     // Out-of-window RSTs are silently dropped, per RFC 9293
                     // (3.10.7.4) and RFC 5961 (3.2): no reply is sent, and the
@@ -3127,27 +3076,6 @@ impl<'a> Socket<'a> {
                     if repr.control == TcpControl::Rst {
                         net_debug!("dropping out-of-window RST");
                         return None;
-                    }
-
-                    // cmux patch: a keep-alive probe (one octet, or none, just
-                    // below the window) proves the remote is alive as well as
-                    // the ACK it elicits proves us alive to it. Count it for
-                    // the timeout. The passive side (it listened) also pushes
-                    // its own probe a quarter interval past the remote's
-                    // next one: on an idle connection only the active side
-                    // then probes, half the datagrams, and its probes keep
-                    // our timeout as our own did. One side only: probes
-                    // that cross would defer both alike, and both would
-                    // still fire together.
-                    if repr.control == TcpControl::None
-                        && repr.payload.len() <= 1
-                        && segment_start + 1 == window_start
-                    {
-                        self.remote_last_ts = Some(cx.now());
-                        if self.listen_endpoint.port != 0 {
-                            let defer = self.keep_alive.map(|interval| interval + interval / 4);
-                            self.timer.rewind_keep_alive(cx.now(), defer);
-                        }
                     }
 
                     // If we're in the TIME-WAIT state, restart the TIME-WAIT timeout, since
@@ -3587,17 +3515,9 @@ impl<'a> Socket<'a> {
                     self.arm_retransmit_timer(cx.now());
                 }
             }
-            Timer::Idle { keep_alive_at } => {
+            Timer::Idle { .. } => {
                 // any packet on idle refresh the keepalive timer.
-                // cmux patch: but never earlier than a probe the remote's
-                // keep-alive deferred (above): the ACK to a probe of ours
-                // that crossed it would undo the deferral.
-                let fresh = self.keep_alive.map(|interval| cx.now() + interval);
-                let at = match (keep_alive_at, fresh) {
-                    (Some(deferred), Some(fresh)) => Some(deferred.max(fresh)),
-                    (_, fresh) => fresh,
-                };
-                self.timer = Timer::Idle { keep_alive_at: at };
+                self.timer.set_for_idle(cx.now(), self.keep_alive);
             }
             _ => {}
         }
@@ -3620,12 +3540,7 @@ impl<'a> Socket<'a> {
 
         let payload_len = payload.len();
         if payload_len == 0 {
-            // cmux patch: the reply a segment past a closed window draws.
-            return match zero_window_reply {
-                Some(true) => Some(self.ack_reply(ip_repr, repr)),
-                Some(false) => self.challenge_ack_reply(cx, ip_repr, repr),
-                None => None,
-            };
+            return None;
         }
 
         let assembler_was_empty = self.assembler.is_empty();
@@ -4391,15 +4306,10 @@ impl<'a> Socket<'a> {
         // Use max() so a fast-retransmit segment (whose seq_number is local_seq_no, well
         // behind the current frontier) doesn't rewind the tracked "highest sent" sequence.
         let send_max = self.remote_last_seq + self.remote_rewound;
-        self.remote_last_seq = self
-            .remote_last_seq
-            .max(repr.seq_number + repr.segment_len());
+        self.remote_last_seq = self.remote_last_seq.max(repr.seq_number + repr.segment_len());
         // As `keep_send_max`, inline: `repr` still borrows the send buffer.
-        self.remote_rewound = if send_max > self.remote_last_seq {
-            send_max - self.remote_last_seq
-        } else {
-            0
-        };
+        self.remote_rewound =
+            if send_max > self.remote_last_seq { send_max - self.remote_last_seq } else { 0 };
         self.remote_last_ack = repr.ack_number;
         self.remote_last_win = repr.window_len;
         // cmux patch: the SYN|ACK acknowledging SYN data is out (`set_syn_data`).
@@ -8458,38 +8368,6 @@ mod test {
 
     #[test]
     #[cfg(feature = "socket-tcp-reno")]
-    fn test_send_window_cap_limits_data_in_flight_below_cwnd() {
-        let mut s = socket_established_with_buffer_sizes(8192, 64);
-        s.set_congestion_control(CongestionControl::Reno);
-        s.remote_win_len = 65535;
-        s.remote_mss = 1024;
-        // Reno's initial window is 2048 bytes; the cap allows one segment.
-        s.set_send_window_cap(Some(1024));
-        assert_eq!(s.send_window_cap(), Some(1024));
-
-        let data = [b'x'; 8192];
-        s.send_slice(&data[..]).unwrap();
-        recv!(s, time 0, Ok(TcpRepr {
-            seq_number: LOCAL_SEQ + 1,
-            ack_number: Some(REMOTE_SEQ + 1),
-            payload: &data[..1024],
-            ..RECV_TEMPL
-        }));
-        recv_nothing!(s, time 0);
-
-        // Lifting the cap lets the congestion window's second segment out.
-        s.set_send_window_cap(None);
-        recv!(s, time 0, Ok(TcpRepr {
-            seq_number: LOCAL_SEQ + 1 + 1024,
-            ack_number: Some(REMOTE_SEQ + 1),
-            payload: &data[..1024],
-            ..RECV_TEMPL
-        }));
-        recv_nothing!(s, time 0);
-    }
-
-    #[test]
-    #[cfg(feature = "socket-tcp-reno")]
     fn test_congestion_window_doesnt_limit_fast_retransmit() {
         let mut s = socket_established_with_buffer_sizes(8192, 64);
         s.set_congestion_control(CongestionControl::Reno);
@@ -10927,149 +10805,6 @@ mod test {
         assert_eq!(s.state, State::Closed);
     }
 
-    /// cmux patch: what the socket sends at `ms`, as (seq, payload length,
-    /// control), every segment it has.
-    fn sent_at(s: &mut TestSocket, ms: i64) -> Vec<(TcpSeqNumber, usize, TcpControl)> {
-        s.cx.set_now(Instant::from_millis(ms));
-        let mut out = Vec::new();
-        while out.len() < 64 {
-            let mut got = None;
-            let _ = s.socket.dispatch(&mut s.cx, |_, _, (_, repr)| {
-                got = Some((
-                    repr.seq_number,
-                    repr.payload.len(),
-                    repr.control.quash_psh(),
-                ));
-                Ok::<(), ()>(())
-            });
-            match got {
-                Some(segment) => out.push(segment),
-                None => break,
-            }
-        }
-        out
-    }
-
-    /// cmux patch: the user timeout (60 s, the link's) counts from the last
-    /// segment the remote sent, so a transfer it keeps acknowledging for
-    /// longer than that is never aborted, and one it stops acknowledging is
-    /// aborted exactly 60 s after the first unacknowledged send.
-    #[test]
-    fn test_timeout_is_not_a_cap_on_an_acked_transfer() {
-        let mut s = socket_established();
-        s.set_timeout(Some(Duration::from_secs(60)));
-        let mut acked = 0;
-        for round in 0..15 {
-            let at = 1_000 + round * 10_000;
-            s.send_slice(b"abcdef").unwrap();
-            let sent = sent_at(&mut s, at);
-            assert_eq!(sent, vec![(LOCAL_SEQ + 1 + acked, 6, TcpControl::None)]);
-            acked += 6;
-            send!(s, time at + 50, TcpRepr {
-                seq_number: REMOTE_SEQ + 1,
-                ack_number: Some(LOCAL_SEQ + 1 + acked),
-                ..SEND_TEMPL
-            });
-            assert_eq!(s.send_queue(), 0);
-            assert_eq!(
-                s.state,
-                State::Established,
-                "aborted at {at} ms with bytes acked"
-            );
-        }
-        // 141 s of acknowledged transfer. Now the remote goes silent.
-        let start = 160_000;
-        s.send_slice(b"abcdef").unwrap();
-        for at in (start..start + 60_000)
-            .step_by(1_000)
-            .chain([start + 59_999])
-        {
-            let sent = sent_at(&mut s, at);
-            assert!(
-                sent.iter()
-                    .all(|(_, _, control)| *control != TcpControl::Rst)
-            );
-            assert_eq!(s.state, State::Established, "aborted early, at {at} ms");
-        }
-        let sent = sent_at(&mut s, start + 60_000);
-        assert_eq!(sent, vec![(LOCAL_SEQ + 1 + acked + 6, 0, TcpControl::Rst)]);
-        assert_eq!(s.state, State::Closed);
-    }
-
-    /// cmux patch: with our receive window closed, the remote's ACKs of our
-    /// data ride on segments past that window (its own data). Their data is
-    /// dropped and their ACK still counts, for the send queue and for the
-    /// user timeout: past 60 s the connection lives while they acknowledge,
-    /// and is aborted 60 s after they stop.
-    #[test]
-    fn test_timeout_counts_acks_past_a_zero_window() {
-        let mut s = socket_established_with_buffer_sizes(64, 6);
-        s.set_timeout(Some(Duration::from_secs(60)));
-        send!(
-            s,
-            TcpRepr {
-                seq_number: REMOTE_SEQ + 1,
-                ack_number: Some(LOCAL_SEQ + 1),
-                payload: &b"abcdef"[..],
-                ..SEND_TEMPL
-            }
-        );
-        recv!(
-            s,
-            [TcpRepr {
-                seq_number: LOCAL_SEQ + 1,
-                ack_number: Some(REMOTE_SEQ + 1 + 6),
-                window_len: 0,
-                ..RECV_TEMPL
-            }]
-        );
-        let mut acked = 0;
-        for round in 0..15 {
-            let at = 1_000 + round * 10_000;
-            s.send_slice(b"abcdef").unwrap();
-            let sent = sent_at(&mut s, at);
-            assert_eq!(sent, vec![(LOCAL_SEQ + 1 + acked, 6, TcpControl::None)]);
-            acked += 6;
-            // The remote's next data, past our closed window, acknowledges ours:
-            // its data is dropped (the reply still advertises no window), its
-            // ACK is taken.
-            send!(s, time at + 50, TcpRepr {
-                seq_number: REMOTE_SEQ + 1 + 6,
-                ack_number: Some(LOCAL_SEQ + 1 + acked),
-                payload: &b"123456"[..],
-                ..SEND_TEMPL
-            }, Some(TcpRepr {
-                seq_number: LOCAL_SEQ + 1 + acked,
-                ack_number: Some(REMOTE_SEQ + 1 + 6),
-                window_len: 0,
-                ..RECV_TEMPL
-            }));
-            assert_eq!(s.send_queue(), 0, "the ACK past the window was not taken");
-            assert_eq!(s.recv_queue(), 6);
-            assert_eq!(
-                s.state,
-                State::Established,
-                "aborted at {at} ms with bytes acked"
-            );
-        }
-        let start = 160_000;
-        s.send_slice(b"abcdef").unwrap();
-        for at in (start..start + 60_000)
-            .step_by(1_000)
-            .chain([start + 59_999])
-        {
-            let sent = sent_at(&mut s, at);
-            assert!(
-                sent.iter()
-                    .all(|(_, _, control)| *control != TcpControl::Rst)
-            );
-            assert_eq!(s.state, State::Established, "aborted early, at {at} ms");
-        }
-        let sent = sent_at(&mut s, start + 60_000);
-        assert_eq!(sent, vec![(LOCAL_SEQ + 1 + acked + 6, 0, TcpControl::Rst)]);
-        assert_eq!(s.state, State::Closed);
-    }
-
     #[test]
     fn test_established_keep_alive_timeout() {
         let mut s = socket_established();
@@ -11190,138 +10925,6 @@ mod test {
                 ack_number: Some(REMOTE_SEQ + 1),
                 ..RECV_TEMPL
             })
-        );
-    }
-
-    // cmux patch: the remote's keep-alive counts for the timeout and defers
-    // our own probe past its next one.
-    #[test]
-    fn test_remote_keep_alive_defers_ours_and_counts_as_heard() {
-        let mut s = socket_established();
-        // The passive side: it listened.
-        s.listen_endpoint = LISTEN_END;
-        s.set_keep_alive(Some(Duration::from_millis(100)));
-        s.set_timeout(Some(Duration::from_millis(400)));
-        recv!(s, time 0, Ok(TcpRepr {
-            seq_number: LOCAL_SEQ,
-            ack_number: Some(REMOTE_SEQ + 1),
-            payload:    &[0],
-            ..RECV_TEMPL
-        }));
-        send!(s, time 50, TcpRepr {
-            seq_number: REMOTE_SEQ + 1,
-            ack_number: Some(LOCAL_SEQ + 1),
-            ..SEND_TEMPL
-        });
-        assert_eq!(
-            s.socket.poll_at(&mut s.cx),
-            PollAt::Time(Instant::from_millis(150))
-        );
-        // The remote probes first: it gets its ACK, and ours waits 125 ms.
-        send!(
-            s,
-            time 140,
-            TcpRepr {
-                seq_number: REMOTE_SEQ,
-                ack_number: Some(LOCAL_SEQ + 1),
-                payload: &b"\x00"[..],
-                ..SEND_TEMPL
-            },
-            Some(TcpRepr {
-                seq_number: LOCAL_SEQ + 1,
-                ack_number: Some(REMOTE_SEQ + 1),
-                ..RECV_TEMPL
-            })
-        );
-        assert_eq!(
-            s.socket.poll_at(&mut s.cx),
-            PollAt::Time(Instant::from_millis(265))
-        );
-        recv_nothing!(s, time 260);
-        assert_eq!(s.remote_last_ts, Some(Instant::from_millis(140)));
-        // Silent past it: our probe goes out as before.
-        recv!(s, time 265, Ok(TcpRepr {
-            seq_number: LOCAL_SEQ,
-            ack_number: Some(REMOTE_SEQ + 1),
-            payload:    &[0],
-            ..RECV_TEMPL
-        }));
-    }
-
-    // cmux patch: probes that crossed. The ACK to ours, arriving after the
-    // remote's probe deferred our next one, does not pull it back.
-    #[test]
-    fn test_remote_keep_alive_deferral_survives_a_crossing_ack() {
-        let mut s = socket_established();
-        s.listen_endpoint = LISTEN_END;
-        s.set_keep_alive(Some(Duration::from_millis(100)));
-        recv!(s, time 0, Ok(TcpRepr {
-            seq_number: LOCAL_SEQ,
-            ack_number: Some(REMOTE_SEQ + 1),
-            payload:    &[0],
-            ..RECV_TEMPL
-        }));
-        send!(
-            s,
-            time 5,
-            TcpRepr {
-                seq_number: REMOTE_SEQ,
-                ack_number: Some(LOCAL_SEQ + 1),
-                payload: &b"\x00"[..],
-                ..SEND_TEMPL
-            },
-            Some(TcpRepr {
-                seq_number: LOCAL_SEQ + 1,
-                ack_number: Some(REMOTE_SEQ + 1),
-                ..RECV_TEMPL
-            })
-        );
-        assert_eq!(
-            s.socket.poll_at(&mut s.cx),
-            PollAt::Time(Instant::from_millis(130))
-        );
-        send!(s, time 10, TcpRepr {
-            seq_number: REMOTE_SEQ + 1,
-            ack_number: Some(LOCAL_SEQ + 1),
-            ..SEND_TEMPL
-        });
-        assert_eq!(
-            s.socket.poll_at(&mut s.cx),
-            PollAt::Time(Instant::from_millis(130))
-        );
-    }
-
-    // cmux patch: the active side counts the remote's keep-alive but keeps
-    // its own beat, so probes that cross do not defer both sides alike.
-    #[test]
-    fn test_remote_keep_alive_leaves_the_active_sides_beat() {
-        let mut s = socket_established();
-        s.set_keep_alive(Some(Duration::from_millis(100)));
-        recv!(s, time 0, Ok(TcpRepr {
-            seq_number: LOCAL_SEQ,
-            ack_number: Some(REMOTE_SEQ + 1),
-            payload:    &[0],
-            ..RECV_TEMPL
-        }));
-        send!(
-            s,
-            time 60,
-            TcpRepr {
-                seq_number: REMOTE_SEQ,
-                ack_number: Some(LOCAL_SEQ + 1),
-                payload: &b"\x00"[..],
-                ..SEND_TEMPL
-            },
-            Some(TcpRepr {
-                seq_number: LOCAL_SEQ + 1,
-                ack_number: Some(REMOTE_SEQ + 1),
-                ..RECV_TEMPL
-            })
-        );
-        assert_eq!(s.remote_last_ts, Some(Instant::from_millis(60)));
-        assert_eq!(
-            s.socket.poll_at(&mut s.cx),
-            PollAt::Time(Instant::from_millis(100))
         );
     }
 

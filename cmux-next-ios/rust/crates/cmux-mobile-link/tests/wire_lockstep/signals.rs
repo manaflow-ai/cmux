@@ -81,15 +81,6 @@ fn add_samples<T: DeserializeOwned + Serialize>(
     );
 }
 
-fn peer_relay_offer() -> cmux_mobile_link::peer_relay::PeerRelayOffer {
-    cmux_mobile_link::peer_relay::PeerRelayOffer {
-        device_id: "mac".into(),
-        user_id: "user".into(),
-        url: "https://mac.example/v1/relay".into(),
-        at_ms: 1,
-    }
-}
-
 pub(super) fn names() -> BTreeSet<String> {
     let messages = [
         SignalMessage::Hello {
@@ -100,9 +91,7 @@ pub(super) fn names() -> BTreeSet<String> {
                 online: true,
                 last_seen_at: Some(serde_json::json!(1)),
                 owner_user_id: Some("user".into()),
-                peer_relay: Some(peer_relay_offer()),
             }],
-            hub_version: 1,
         },
         SignalMessage::Presence {
             mac: MacPresence {
@@ -111,17 +100,16 @@ pub(super) fn names() -> BTreeSet<String> {
                 online: true,
                 last_seen_at: Some(serde_json::json!(1)),
                 owner_user_id: Some("user".into()),
-                peer_relay: Some(peer_relay_offer()),
             },
         },
-        SignalMessage::Signal(Box::new(SignalEnvelope {
+        SignalMessage::Signal(SignalEnvelope {
             to: "mac".into(),
             from: "phone".into(),
             session_id: "session".into(),
             payload: SignalPayload::Bye { reason: "closed".into() },
             from_user_id: Some("user".into()),
             relay_ticket: Some("ticket".into()),
-        })),
+        }),
         SignalMessage::Mailbox {
             items: vec![MailboxItem {
                 id: "id".into(),
@@ -166,8 +154,6 @@ pub(super) fn names() -> BTreeSet<String> {
             relayed_tls: vec!["127.0.0.1:2".into()],
             version: WG_VERSION,
             relay: Some("relay".into()),
-            ticket_early: true,
-            hop: Some("127.0.0.1:2".into()),
         },
         SignalPayload::WgResp {
             public_key: "key".into(),
@@ -184,12 +170,8 @@ pub(super) fn names() -> BTreeSet<String> {
             endpoints: vec!["127.0.0.1:1".into()],
             relayed: vec!["127.0.0.1:2".into()],
             relayed_tls: vec!["127.0.0.1:2".into()],
-            mapped: vec!["127.0.0.1:1".into()],
-            mapped_by: Some("pcp".into()),
-            hop: Some("127.0.0.1:2".into()),
         },
-        SignalPayload::WgRelay { peer_relay: Some("vm".into()) },
-        SignalPayload::WgTicket {},
+        SignalPayload::WgRelay {},
         SignalPayload::TailnetInit { token: "token".into(), lanes: vec!["input".into()] },
         SignalPayload::TailnetResp { endpoints: vec!["100.64.0.1:1".into()], lanes: vec!["input".into()] },
         SignalPayload::Bye { reason: "closed".into() },
@@ -200,21 +182,11 @@ pub(super) fn names() -> BTreeSet<String> {
             endpoints: vec!["127.0.0.1:1".into()],
             relayed: vec!["127.0.0.1:2".into()],
             relayed_tls: vec!["127.0.0.1:2".into()],
-            mapped: vec!["127.0.0.1:1".into()],
-            mapped_by: Some("pcp".into()),
-            hop: Some("127.0.0.1:2".into()),
         },
         RoamMessage::Ack { generation: 1 },
-        RoamMessage::Metered { addresses: vec!["127.0.0.1:3".into()] },
         RoamMessage::Reach { from: Some("127.0.0.1:1".into()), via: Some("udp".into()) },
     ];
     let mut names = BTreeSet::new();
-    // `peer_relay` (SignalingClient::send_peer_relay) is sent as JSON, not a SignalMessage.
-    collect(
-        &serde_json::json!({"type": "peer_relay", "url": "https://mac.example/v1/relay"}),
-        "",
-        &mut names,
-    );
     add_samples(&mut names, "type", messages);
     add_samples(&mut names, "kind", payloads);
     add_samples(&mut names, "t", roam);

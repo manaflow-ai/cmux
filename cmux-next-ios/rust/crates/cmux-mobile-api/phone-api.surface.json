@@ -1,5 +1,5 @@
 {
-  "revision": 1,
+  "revision": 2,
   "surface": {
     "event:acpmux/_acpmux/chunk": {
       "/dt": {
@@ -24402,12 +24402,6 @@
         "nullable": true
       }
     },
-    "request:link/lan": {
-      "/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
     "request:link/live-code": {
       "/*untyped*": {
         "ty": "json",
@@ -24427,12 +24421,6 @@
       }
     },
     "request:link/needs-you": {
-      "/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
-    "request:link/pair-requests": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true

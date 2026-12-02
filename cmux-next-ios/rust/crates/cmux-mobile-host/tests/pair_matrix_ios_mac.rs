@@ -7,9 +7,9 @@
 //!
 //! - real: the phone's `Link` and WireGuard dialer (cmux-mobile-link), the Mac's answer and
 //!   `Link`, the host's `acpmux` splice (exposure policy, session canonicalization over a side
-//!   connection, deflate envelopes on the link hop, two independent halves), the park
-//!   (`_link.park`, link.rs `PARK_SERVICE`), the roam (`wireguard::roam_session`,
-//!   `resume_session`), TURN (`testing::TestTurn`, webrtc-rs's TURN server on loopback).
+//!   connection, deflate envelopes on the link hop, two independent halves), the roam
+//!   (`wireguard::roam_session`), TURN (`testing::TestTurn`, webrtc-rs's TURN server on
+//!   loopback).
 //! - stand-ins: signaling (`testing::FakeSignaling`), and acpmux itself: [`FakeAcpmux`], a
 //!   WebSocket that answers `initialize`, `_acpmux/watch`, `_acpmux/info` and
 //!   `_acpmux/attach` (newest page under `limit`/`maxBytes`, or every record after
@@ -33,9 +33,8 @@
 //! Conditions (DESIGN.md of the pair matrix): `loss` (`lossy-3` the whole cell), `latency`
 //! (`rtt-400`: the `lte` rate, 400 ms RTT, no loss, defined here), `handoff` (`5g-lte-handoff`:
 //! the phone's network goes away, a 1-3 s stall drawn from the seed, then it roams onto a new
-//! socket, as the app does on a path change), `sleep` (`lte`: the phone parks its link, then
-//! 60 s with nothing through either way, then `resume` + `resume_session` + a 1.5 s probe, as
-//! the app on foreground), `failover` (`lte`; relay: TURN server A dies and stays dead;
+//! socket, as the app does on a path change), `sleep` (`lte`: 60 s with nothing through
+//! either way, then a 1.5 s probe, as the app on foreground; the link parks no more), `failover` (`lte`; relay: TURN server A dies and stays dead;
 //! direct: the direct path dies and stays dead while a TURN relay is offered), `long` (`lte`,
 //! one session held `PAIRMATRIX_LONG_MINUTES` with a steady chat stream, then a 5 s blackout).
 //! Opt-in (not in the default list): `bulk-<profile>` (`bulk-lte`, `bulk-lossy-3`, any
@@ -1091,15 +1090,10 @@ async fn run_cell(cell: &Cell<'_>) {
             end
         }
         "sleep" => {
-            let parked = phone.connected.link.park(Duration::from_secs(600), Duration::from_secs(5)).await;
             BLACKOUT.store(true, Ordering::Relaxed);
             tokio::time::sleep(SLEEP).await;
             BLACKOUT.store(false, Ordering::Relaxed);
-            let end = Instant::now();
-            let resumed = phone.connected.link.resume();
-            wireguard::resume_session(&phone.connected.session_id);
-            notes = json!({"parked": format!("{parked:?}"), "resumed": resumed});
-            end
+            Instant::now()
         }
         "failover" => {
             match cell.path {
@@ -1128,7 +1122,7 @@ async fn run_cell(cell: &Cell<'_>) {
     let from_bytes = if cell.condition == "long" { WIRE_BYTES.load(Ordering::Relaxed) } else { changed_from };
     let marker = rig.acpmux.append(0, "assistant", "agent_message", "fresh after the change");
     if cell.condition == "sleep" {
-        // The app's probe right after resume (it ends the Mac's park).
+        // The app's probe on return to the foreground.
         let probe = phone.connected.link.probe(Duration::from_millis(1500)).await;
         notes["probe"] = json!(format!("{probe:?}"));
     }
@@ -1192,15 +1186,6 @@ fn env_u64(name: &str, default: u64) -> u64 {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "transport pair matrix bench: timed, run alone in release with --ignored"]
 async fn pair_matrix_ios_mac() {
-    // PAIRMATRIX_TRACE=<filter> (e.g. `cmux_mobile_link=debug`): the link's log on stderr, to see what a slow cell
-    // waited on.
-    if let Ok(filter) = std::env::var("PAIRMATRIX_TRACE") {
-        let _ = tracing_subscriber::fmt()
-            .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
-            .with_writer(std::io::stderr)
-            .with_ansi(false)
-            .try_init();
-    }
     let runs = env_u64("PAIRMATRIX_N", 5);
     let seed_base = env_u64("PAIRMATRIX_SEED_BASE", 0);
     let conditions = env_list("PAIRMATRIX_CONDITIONS", "loss,latency,handoff,sleep,failover,long");

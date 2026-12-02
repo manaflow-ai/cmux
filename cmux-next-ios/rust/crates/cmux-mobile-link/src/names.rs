@@ -29,8 +29,8 @@ impl Side {
 /// Keep this registry in the link crate, alongside the capability declarations. The
 /// host dispatch and lockstep manifest generator can consume the same exhaustive list,
 /// so adding a service cannot silently leave one of those surfaces behind. The
-/// private link park service (`_link.park`) is handled by the framing layer and is
-/// intentionally separate.
+/// retired link park service (`_link.park`, undone 2026-12-01) is not one: an older
+/// phone that opens it is refused `unknown_service`.
 macro_rules! host_services {
     ($(($variant:ident, $wire:literal)),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -74,7 +74,6 @@ host_services! {
     (Api, "api"),
     (Machine, "machine"),
     (NeedsYou, "needs-you"),
-    (PairRequests, "pair-requests"),
     (Appearance, "appearance"),
     (LiveCode, "live-code"),
     (AppearanceWallpaper, "appearance-wallpaper"),
@@ -86,7 +85,6 @@ host_services! {
     (PhonePage, "phone-page"),
     (PhoneFrames, "phone-frames"),
     (Tabs, "tabs"),
-    (Lan, "lan"),
 }
 
 /// One capability name and its one-line meaning.
@@ -107,7 +105,6 @@ pub const CLOUD_DIRECTORY: &str = "cloud-directory-v1";
 pub const CLOUD_ACPMUX: &str = "cloud-acpmux-v1";
 pub const NEEDS_YOU: &str = "needs-you-v1";
 pub const APPEARANCE: &str = "appearance-v1";
-pub const PAIR_REQUESTS: &str = "pair-requests-v1";
 pub const PHONE_FRAMES: &str = "phone-frames-v1";
 pub const TAB_SNAPSHOTS: &str = "tab-snapshots-v1";
 pub const PHONE_PAGE: &str = "phone-page-v1";
@@ -200,19 +197,6 @@ pub const ALL: &[Capability] = &[
         APPEARANCE,
         "(2026-11-12) The host serves `appearance` and `appearance-wallpaper`: the Mac's theme and wallpaper.",
         &["service:appearance", "service:appearance-wallpaper", "param:appearance-wallpaper#id"],
-    ),
-    host(
-        PAIR_REQUESTS,
-        "The host serves `pair-requests`: a paired device answers a pairing request waiting on this Mac.",
-        &[
-            "service:pair-requests",
-            "control:pair-requests/list",
-            "control:pair-requests/answer",
-            "param:pair-requests#action",
-            "param:pair-requests#deviceId",
-            "param:pair-requests#fingerprint",
-            "param:pair-requests#allow",
-        ],
     ),
     host(
         PHONE_FRAMES,

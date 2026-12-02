@@ -40,7 +40,6 @@ fn link_event_name(e: &LinkEvent) -> &'static str {
         LinkEvent::Rtt { .. } => "Rtt",
         LinkEvent::Media { .. } => "Media",
         LinkEvent::Disconnected { .. } => "Disconnected",
-        LinkEvent::Suspect { .. } => "Suspect",
     }
 }
 
@@ -110,7 +109,6 @@ fn link_event(step: &Value) -> LinkEvent {
         "Disconnected" => {
             LinkEvent::Disconnected { reason: step["reason"].as_str().unwrap_or("").to_string() }
         }
-        "Suspect" => LinkEvent::Suspect { silent_millis: u32_of(&step["silent_millis"]) },
         other => panic!("unknown link event {other}"),
     }
 }
@@ -140,7 +138,7 @@ fn every_link_event_and_media_variant_is_in_the_contract_and_a_scenario() {
 #[test]
 fn every_scenario_follows_the_documented_link_event_order() {
     // Connecting, then Connected (or Disconnected when the dial fails), then any number of
-    // PathChanged, Rtt, Media and Suspect, then one Disconnected. A dial_failed, a drop or a
+    // PathChanged, Rtt and Media, then one Disconnected. A dial_failed, a drop or a
     // fresh dial ends the link the machine knew; stale steps belong to a dead link.
     #[derive(PartialEq, Debug, Clone, Copy)]
     enum L {
@@ -167,16 +165,13 @@ fn every_scenario_follows_the_documented_link_event_order() {
                         (L::Dialing | L::Up, LinkEvent::Disconnected { .. }) => L::None,
                         (
                             L::Up,
-                            LinkEvent::PathChanged { .. }
-                            | LinkEvent::Rtt { .. }
-                            | LinkEvent::Media { .. }
-                            | LinkEvent::Suspect { .. },
+                            LinkEvent::PathChanged { .. } | LinkEvent::Rtt { .. } | LinkEvent::Media { .. },
                         ) => L::Up,
                         (state, e) => panic!("{at}: {} after {state:?}", link_event_name(e)),
                     };
                 }
                 "dial_failed" | "probe_failed" => l = L::None,
-                // A fresh dial is a new link (the old one, if kept, is the standby).
+                // A fresh dial is a new link.
                 _ if step["effects"].as_array().unwrap().iter().any(|e| e == "dial") => l = L::None,
                 _ => {}
             }
@@ -250,21 +245,11 @@ fn every_reachability_case_resolves_as_the_contract_says() {
 #[test]
 fn every_protocol_version_matches_and_names_its_old_peer_tests() {
     let f = fixture();
-    let multipath =
-        std::fs::read_to_string(crates_dir().join("cmux-mobile-link/src/dial/wireguard_multipath.rs"))
-            .unwrap();
     for v in f["versions"].as_array().unwrap() {
         let name = v["name"].as_str().unwrap();
         let actual: Option<u32> = match name {
             "WG_VERSION" => Some(cmux_mobile_link::signaling::WG_VERSION),
             "WG_REACH_VERSION" => Some(cmux_mobile_link::signaling::WG_REACH_VERSION),
-            "AD_VERSION" => Some(cmux_mobile_link::local::AD_VERSION),
-            "HUB_VERSION" => Some(cmux_mobile_link::local::HUB_VERSION),
-            // Private to the dial module: read from its source.
-            "MULTIPATH_VERSION" => multipath
-                .lines()
-                .find_map(|l| l.trim().strip_prefix("pub const MULTIPATH_VERSION: u32 = "))
-                .map(|s| s.trim_end_matches(';').parse().unwrap()),
             _ => None,
         };
         assert_eq!(actual.map(u64::from), v["value"].as_u64(), "{name}: bump it here and in iOS");

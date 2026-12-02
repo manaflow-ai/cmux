@@ -16,17 +16,13 @@ use crate::signaling::{SessionEvent, SignalEnvelope, SignalPayload, SignalingCli
 
 pub mod diagnosis;
 pub(crate) mod dpi;
-pub mod portmap;
 pub mod relay;
 pub(crate) mod turn;
 #[doc(hidden)]
 pub use dpi::dropped_wireguard_datagrams;
-pub mod turn_hold;
 /// Measurement support (cmux-mobile-path-probe).
 pub use turn::{TimedAllocation, TurnTransport, timed_allocation};
 pub mod tailnet;
-pub use turn_hold::{HOLD_MAX_AGE, TurnHold};
-pub use wireguard::EarlyTurn;
 pub mod webrtc;
 pub mod wireguard;
 
@@ -49,9 +45,7 @@ impl TransportKind {
         match payload {
             SignalPayload::WebrtcOffer { media_for: Some(_), .. } => None,
             SignalPayload::WebrtcOffer { .. } => Some(Self::WebRtc),
-            SignalPayload::WgInit { .. }
-            | SignalPayload::WgRelay { .. }
-            | SignalPayload::WgResumed { .. } => Some(Self::WireGuard),
+            SignalPayload::WgInit { .. } => Some(Self::WireGuard),
             SignalPayload::TailnetInit { .. } => Some(Self::Tailnet),
             _ => None,
         }
@@ -89,8 +83,6 @@ pub enum LinkPath {
     /// Through a TURN server whose client leg is TCP or TLS (a network that
     /// blocks UDP); WireGuard only.
     TurnTls,
-    /// Through the hop/1 UDP PoP relay, with per-leg repair.
-    Hop,
     /// Through cmux's own WebSocket relay over HTTPS (PROTOCOL.md "WebSocket
     /// relay"), the last resort when neither UDP nor TURN gets through;
     /// WireGuard only.
@@ -102,13 +94,12 @@ pub enum LinkPath {
 
 impl LinkPath {
     /// The path's wire name (`link_stat`, the debug probes): `direct`, `turn`, `turn-tls`,
-    /// `hop`, `https-relay`, `none`.
+    /// `https-relay`, `none`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Direct => "direct",
             Self::Turn => "turn",
             Self::TurnTls => "turn-tls",
-            Self::Hop => "hop",
             Self::HttpsRelay => "https-relay",
             Self::NoPath => "none",
         }
@@ -170,38 +161,11 @@ pub struct DialOptions {
     /// side joins it when neither plain UDP nor TURN reaches the peer.
     /// `None`: no relay (tests, tools, and the dial fails as before).
     pub relay: Option<relay::RelayEndpoint>,
-    /// Which relay a join uses (RFD 0142 T-d, [`crate::peer_relay`]): the
-    /// host picks it with [`crate::peer_relay::choose`] before the dial, and both
-    /// ends of a session pass the same one. A [`crate::peer_relay::RelayChoice::Peer`]
-    /// joins that device's relay URL instead of [`Self::relay`]'s, with the same
-    /// device id, token and egress; only while [`crate::peer_relay::enabled`], so
-    /// with `CMUX_MOBILE_PEER_RELAY` unset every join is where it was.
-    pub relay_choice: crate::peer_relay::RelayChoice,
     /// Debug "Relay via cmux (HTTPS) only" (and the rig's
     /// `CMUX_MOBILE_DEV_FORCE_RELAY`): WireGuard sends no plain UDP, takes no
     /// TURN allocation, and joins the relay at once, so the link rides it
     /// (path `https-relay`); without [`Self::relay`] the dial fails at once.
     pub force_relay: bool,
-    /// Join the relay as the dial starts (`relay: "first"`, PROTOCOL.md
-    /// "WebSocket relay") when the peer offers that too, rather than 3 s
-    /// after nothing reached it. On by default; off dials as a build before
-    /// relay-first did (tests of the older join rules).
-    pub relay_first: bool,
-    /// The phone joins the relay right after its early `wg-relay` (PROTOCOL.md "Early
-    /// join"), with its Bearer token, so the join runs beside the gather and the signaling
-    /// round trip. Needs [`Self::relay_first`] and a Mac that offers `first` too (else the
-    /// join ends unused). On by default; off dials as a build before it did (the phone
-    /// joins as its tunnel starts on the Mac's answer).
-    pub relay_join_early: bool,
-    /// Keep cmux's relay joined as the warm second path while a direct path
-    /// carries the session and nothing else could take over (no TURN
-    /// allocation, no hop leg): RFD 0229 Next 4. The leave rule otherwise
-    /// lets it go after [`Self::relay_leave_after`], and a direct path that
-    /// then dies waits out a fresh join. While it is held the selector keeps
-    /// it probed, and keystrokes and screen frames are copied onto it (RFD
-    /// 0229 Next 2), so whichever path is faster delivers them. Off unless
-    /// `CMUX_LINK_WARM_RELAY=on` until a real-phone test; both sides read it.
-    pub warm_relay: bool,
     /// Where a WireGuard dial records each path's failure, for the error it
     /// returns when none works ([`DialError::Blocked`]). Shared by clones.
     pub diagnosis: diagnosis::Diagnosis,
@@ -213,10 +177,6 @@ pub struct DialOptions {
     /// test TURN server's self-signed certificate); wins over `egress.trust`.
     #[doc(hidden)]
     pub turn_tls_roots: Option<std::sync::Arc<rustls::RootCertStore>>,
-    /// Where TURN and STUN names resolve: DNS raced against the literals they last resolved
-    /// to ([`crate::route_literals`]), so a dial with DNS down still reaches them. The
-    /// process's memory by default; a test's own (with its own resolver) otherwise.
-    pub routes: std::sync::Arc<crate::route_literals::RouteLiterals>,
     /// Test support: WireGuard silently drops every UDP datagram this side
     /// sends, as when the OS refuses the route (macOS Local Network
     /// privacy) or a firewall drops outbound UDP. Inbound UDP still works.
@@ -232,15 +192,6 @@ pub struct DialOptions {
     /// side's route to the LAN is broken but the internet works.
     #[doc(hidden)]
     pub drop_udp_to: Option<fn(&std::net::SocketAddr) -> bool>,
-    /// Measurement only: in relay first the phone sends `wg-init` after its
-    /// STUN and TURN gather, as before the offer went out first. Off.
-    #[doc(hidden)]
-    pub init_after_gather: bool,
-    /// Measurement only: in relay first, an answer that comes before the
-    /// phone's gather ended waits for it before the tunnel starts, as before
-    /// the tunnel went first. Off.
-    #[doc(hidden)]
-    pub tunnel_after_gather: bool,
     /// Test support: called with each plain UDP datagram's length as
     /// WireGuard hands it to the OS (the bytes a radio sends).
     #[doc(hidden)]
@@ -301,7 +252,7 @@ pub struct DialOptions {
     #[doc(hidden)]
     pub stock_ice_waits: bool,
     /// WireGuard: the person's Settings > Transport > Ultra Mode (Off, Auto
-    /// or Always; Auto by default, the Mac's side of the link too). Auto
+    /// or Always; Off by default, the Mac's side of the link too). Auto
     /// sends no extra data on a clean link and Reed-Solomon repair data from
     /// the first loss, capped while the phone's network is cellular
     /// ([`wireguard::set_cellular_path`], [`wireguard::ultra_for_dial`]);
@@ -313,14 +264,6 @@ pub struct DialOptions {
     /// dialed with [`crate::LinkConfig::aligned`] pings on every 10 s beat
     /// instead ([`crate::keepalive`]).
     pub aligned_keepalives: bool,
-    /// WireGuard: the idle air gap for the tunnel's routine path probes
-    /// (`cmux_wg::WgNet::set_idle_air_gap`), [`IDLE_AIR_GAP`] by default;
-    /// `None` probes on schedule.
-    pub idle_air_gap: Option<Duration>,
-    /// WireGuard, the dialing phone only: the longest its tunnel stays
-    /// silent (`cmux_wg::WgNet::set_air_floor`), [`PHONE_AIR_FLOOR`] by
-    /// default; `None` leaves only the persistent keepalive.
-    pub air_floor: Option<Duration>,
     /// Bound on the whole dial or answer.
     pub timeout: Duration,
     /// Dial side, WebRTC: how long an offer waits for the Mac's answer. An
@@ -335,11 +278,11 @@ pub struct DialOptions {
 /// Settings > Transport > Ultra Mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UltraSetting {
-    /// No repair data.
+    /// No repair data (the default).
+    #[default]
     Off,
     /// No extra data on a clean link; repair data within about one round
     /// trip of a loss, capped on cellular.
-    #[default]
     Auto,
     /// Repair data on every datagram, cellular too.
     Always,
@@ -347,42 +290,22 @@ pub enum UltraSetting {
 
 impl UltraSetting {
     /// `"off"`, `"auto"` or `"always"` (what the app stores); anything else
-    /// is the default, Auto.
+    /// is the default, Off.
     pub fn parse(text: &str) -> Self {
         match text.trim() {
-            "off" => Self::Off,
+            "auto" => Self::Auto,
             "always" => Self::Always,
-            _ => Self::Auto,
+            _ => Self::Off,
         }
     }
 }
-
-/// The phone's air floor: LTE and NR carriers put an idle radio to sleep
-/// after 5 to 12 s of nothing on the air (an LTE RRC inactivity timer; Huang
-/// et al., MobiSys 2012, measured 11.6 s), and the next key then waits for
-/// the radio's promotion (about 260 ms) and, for the echo, a paging slot (up
-/// to 1.28 s). Something goes on the air at least this often, below the
-/// shortest timer: at most 13 empty 32-byte keepalives a minute on an idle
-/// link, about 25 KB an hour. `typing_echo --radio lte --radio-tail-ms 5000`:
-/// 22 radio wakes in 5 min and a first-key p90 of 190 ms without it, 1 wake
-/// and 74 ms with it.
-pub const PHONE_AIR_FLOOR: Duration = Duration::from_millis(4500);
-
-/// The idle air gap for routine path probes: with the air floor holding the
-/// radio awake, a probe gap only saves bytes, and 20 s saved as much as 30 s
-/// (a third of an idle link's datagrams in `typing_echo`).
-pub const IDLE_AIR_GAP: Duration = Duration::from_secs(20);
 
 impl Default for DialOptions {
     fn default() -> Self {
         Self {
             ice_servers: Vec::new(),
             relay: None,
-            relay_choice: crate::peer_relay::RelayChoice::Pop,
             force_relay: false,
-            relay_first: true,
-            relay_join_early: true,
-            warm_relay: std::env::var("CMUX_LINK_WARM_RELAY").is_ok_and(|value| value == "on"),
             diagnosis: diagnosis::Diagnosis::default(),
             relay_leave_after: None,
             include_loopback: false,
@@ -392,12 +315,9 @@ impl Default for DialOptions {
             drop_wireguard_udp: false,
             egress: crate::egress::Egress::default(),
             turn_tls_roots: None,
-            routes: crate::route_literals::RouteLiterals::shared(),
             drop_outbound_udp: false,
             refuse_udp_to: None,
             drop_udp_to: None,
-            init_after_gather: false,
-            tunnel_after_gather: false,
             on_udp_sent: None,
             restrict_inbound_udp: false,
             impair_inbound: None,
@@ -410,10 +330,8 @@ impl Default for DialOptions {
             video_cap_bps: 0,
             video_blackout: None,
             stock_ice_waits: false,
-            ultra: UltraSetting::Auto,
+            ultra: UltraSetting::Off,
             aligned_keepalives: false,
-            idle_air_gap: Some(IDLE_AIR_GAP),
-            air_floor: Some(PHONE_AIR_FLOOR),
             timeout: Duration::from_secs(25),
             answer_timeout: Duration::from_secs(8),
             timeline: crate::Timeline::new(),
@@ -453,13 +371,13 @@ pub fn is_lan(ip: std::net::IpAddr) -> bool {
 
 /// The route a link's bytes take, as one word: `direct-lan` (a peer address on this network),
 /// `direct-wan` (routed: the internet, a tailnet, CGNAT), `direct` (direct, address unknown),
-/// `relay` (a TURN or hop server, over UDP, TCP or TLS) or `none`.
+/// `relay` (a TURN server, over UDP, TCP or TLS) or `none`.
 pub fn route_name(path: LinkPath, peer: Option<std::net::IpAddr>) -> &'static str {
     match (path, peer) {
         (LinkPath::Direct, Some(ip)) if is_lan(ip) => "direct-lan",
         (LinkPath::Direct, Some(_)) => "direct-wan",
         (LinkPath::Direct, None) => "direct",
-        (LinkPath::Turn | LinkPath::TurnTls | LinkPath::Hop | LinkPath::HttpsRelay, _) => "relay",
+        (LinkPath::Turn | LinkPath::TurnTls | LinkPath::HttpsRelay, _) => "relay",
         (LinkPath::NoPath, _) => "none",
     }
 }
@@ -518,9 +436,6 @@ pub struct Overlay {
     pub peer_ip: std::net::IpAddr,
 }
 
-/// Runs once the link exists (see [`Dialed::on_link`]).
-pub type OnLink = Box<dyn FnOnce(&Link) + Send>;
-
 /// A dialed or answered transport.
 pub struct Dialed {
     pub stream: Box<dyn LinkStream>,
@@ -535,15 +450,9 @@ pub struct Dialed {
     pub media: Option<PendingMedia>,
     /// Both sides listed [`WEBRTC_MEDIA_LANE`] (WireGuard).
     pub webrtc_media: bool,
-    /// Holds the transport while the link is parked (WireGuard); `None`
-    /// when it cannot be held (WebRTC).
-    pub hold: Option<crate::link::HoldHook>,
     /// Pings and pongs as datagrams, when both sides listed
     /// [`crate::link::LIVENESS_LANE`] (WireGuard).
     pub liveness: Option<crate::link::LivenessDatagrams>,
-    /// Runs once the link exists (a WireGuard tunnel's lease learns how its
-    /// link closes, [`wireguard::dormant`]).
-    pub on_link: Option<OnLink>,
     /// Both sides listed [`crate::RELIABLE_LANE`].
     pub reliable: bool,
     /// The tunnel's static keys (WireGuard); `None` on WebRTC.
@@ -593,23 +502,6 @@ pub(crate) fn offered_lanes(options: &DialOptions, video: bool, webrtc_media: bo
     }
     if options.reliable {
         lanes.push(crate::RELIABLE_LANE.to_owned());
-    }
-    lanes
-}
-
-/// Lanes an answer advertises after both sides have negotiated reliability.
-/// Reliable links carry input on their main carrier, so omit the legacy
-/// second stream. The initial phone offer still includes `input` so an older
-/// Mac can keep using that lane when reliability is not mutually supported.
-pub(crate) fn answered_lanes(
-    options: &DialOptions,
-    video: bool,
-    webrtc_media: bool,
-    reliable: bool,
-) -> Vec<String> {
-    let mut lanes = offered_lanes(options, video, webrtc_media);
-    if reliable {
-        lanes.retain(|lane| lane != crate::link::INPUT_LANE);
     }
     lanes
 }
@@ -793,84 +685,28 @@ pub async fn connect(
     link_config: LinkConfig,
 ) -> Result<Connected, DialError> {
     refuse_unreachable(kind, options)?;
-    connect_on(signaling, mac, kind, options, link_config, None).await
-}
-
-/// Phone side, [`connect`] taking `early`, the TURN allocation a cold dial
-/// started as soon as `/v1/ice` answered, beside the signaling socket's open
-/// ([`EarlyTurn::for_dial`] on these `options`): its round trips (behind a
-/// proxy: a `CONNECT`, TLS through it, then the allocation) overlap the
-/// socket's instead of following them. `None` is [`connect`]. An allocation
-/// the dial never takes (it was refused, or this future was dropped) is
-/// released at once.
-pub async fn connect_with_early_turn(
-    signaling: &SignalingClient,
-    mac: &str,
-    kind: TransportKind,
-    options: &DialOptions,
-    link_config: LinkConfig,
-    early: Option<EarlyTurn>,
-) -> Result<Connected, DialError> {
-    refuse_unreachable(kind, options)?;
-    connect_on(signaling, mac, kind, options, link_config, early.filter(|_| kind == TransportKind::WireGuard))
-        .await
-}
-
-/// [`connect_with_early_turn`], a WireGuard dial taking `held`'s allocation
-/// when it has a good one ([`TurnHold`]): no Allocate on the dial's path.
-/// Without one the dial is [`connect`]'s.
-pub async fn connect_held(
-    signaling: &SignalingClient,
-    mac: &str,
-    kind: TransportKind,
-    options: &DialOptions,
-    link_config: LinkConfig,
-    held: Option<&TurnHold>,
-) -> Result<Connected, DialError> {
-    let early = held.filter(|_| kind == TransportKind::WireGuard).and_then(|held| held.take(options));
-    connect_with_early_turn(signaling, mac, kind, options, link_config, early).await
-}
-
-/// Phone side, a redial: `signaling` is the signaling reconnect, and the
-/// dial ([`connect`]) follows it on the client it gives. A WireGuard dial's
-/// TURN allocation starts now, beside the reconnect, instead of after it:
-/// its round trips overlap the reconnect's. Nothing is allocated before
-/// this is called, and an allocation the dial never takes (the reconnect
-/// failed, or this future was dropped) is released at once. Marks
-/// `signaling_connected` when the reconnect is done, then [`connect`]'s
-/// marks (`turn_early_allocated` when the allocation is in hand). Returns
-/// the client with the link.
-pub async fn connect_after<E: std::fmt::Display>(
-    signaling: impl Future<Output = Result<SignalingClient, E>>,
-    mac: &str,
-    kind: TransportKind,
-    options: &DialOptions,
-    link_config: LinkConfig,
-) -> Result<(SignalingClient, Connected), DialError> {
-    connect_after_held(signaling, mac, kind, options, link_config, None).await
-}
-
-/// [`connect_after`], a WireGuard redial taking `held`'s allocation when it
-/// has a good one ([`TurnHold`]) instead of starting one beside the
-/// reconnect: no Allocate on the redial's path. Without one it is
-/// [`connect_after`]'s.
-pub async fn connect_after_held<E: std::fmt::Display>(
-    signaling: impl Future<Output = Result<SignalingClient, E>>,
-    mac: &str,
-    kind: TransportKind,
-    options: &DialOptions,
-    link_config: LinkConfig,
-    held: Option<&TurnHold>,
-) -> Result<(SignalingClient, Connected), DialError> {
-    refuse_unreachable(kind, options)?;
-    let early = held
-        .filter(|_| kind == TransportKind::WireGuard)
-        .and_then(|held| held.take(options))
-        .or_else(|| EarlyTurn::for_dial(kind, options));
-    let signaling = signaling.await.map_err(|error| DialError::Signaling(error.to_string()))?;
-    options.timeline.mark("signaling_connected");
-    let connected = connect_on(&signaling, mac, kind, options, link_config, early).await?;
-    Ok((signaling, connected))
+    let (dialed, session_id) = dial_transport(signaling, mac, kind, options).await?;
+    let link_config = reliable_config(link_config, dialed.reliable, None);
+    let link = Link::new(dialed.stream, Role::Phone, link_config, Some(dialed.guard));
+    follow_lane(&link, dialed.lane);
+    if let Some(liveness) = dialed.liveness {
+        link.attach_liveness_datagrams(liveness);
+    }
+    if let Some(media) = dialed.media {
+        link.attach_media(media.start(&link));
+    }
+    options.timeline.mark("link_ready");
+    Ok(Connected {
+        link,
+        transport: kind,
+        path: dialed.path,
+        peer: dialed.peer,
+        session_id,
+        webrtc_media: dialed.webrtc_media,
+        resumed: false,
+        tunnel_keys: dialed.tunnel_keys,
+        overlay: dialed.overlay,
+    })
 }
 
 /// A dial that cannot work with what `options` offer fails at once.
@@ -897,46 +733,6 @@ fn refuse_unreachable(kind: TransportKind, options: &DialOptions) -> Result<(), 
     Ok(())
 }
 
-/// [`connect`] on `signaling`, a WireGuard dial taking the TURN allocation
-/// `early` when a redial started one.
-async fn connect_on(
-    signaling: &SignalingClient,
-    mac: &str,
-    kind: TransportKind,
-    options: &DialOptions,
-    link_config: LinkConfig,
-    early: Option<wireguard::EarlyTurn>,
-) -> Result<Connected, DialError> {
-    let (dialed, session_id) = dial_transport(signaling, mac, kind, options, early).await?;
-    let link_config = reliable_config(link_config, dialed.reliable, None);
-    let link = Link::new(dialed.stream, Role::Phone, link_config, Some(dialed.guard));
-    if let Some(on_link) = dialed.on_link {
-        on_link(&link);
-    }
-    if let Some(hold) = dialed.hold {
-        link.set_hold_hook(hold);
-    }
-    follow_lane(&link, dialed.lane);
-    if let Some(liveness) = dialed.liveness {
-        link.attach_liveness_datagrams(liveness);
-    }
-    if let Some(media) = dialed.media {
-        link.attach_media(media.start(&link));
-    }
-    options.timeline.mark("link_ready");
-    Ok(Connected {
-        link,
-        transport: kind,
-        path: dialed.path,
-        peer: dialed.peer,
-        session_id,
-        webrtc_media: dialed.webrtc_media,
-        resumed: false,
-        tunnel_keys: dialed.tunnel_keys,
-        overlay: dialed.overlay,
-    })
-}
-
 /// Phone side: a reliable `link` whose carrier dropped resumes over a new
 /// transport to `mac` (dial it before dialing a new link): its channels see
 /// no drop. An error (the Mac did not agree on the reliable link, or no
@@ -952,7 +748,7 @@ pub async fn resume(
         return Err(DialError::Unexpected("the link is not a reliable link".into()));
     }
     refuse_unreachable(kind, options)?;
-    let (dialed, session_id) = dial_transport(signaling, mac, kind, options, None).await?;
+    let (dialed, session_id) = dial_transport(signaling, mac, kind, options).await?;
     if !dialed.reliable {
         let _ =
             signaling.send_signal(mac, &session_id, SignalPayload::Bye { reason: "no reliable link".into() });
@@ -965,13 +761,6 @@ pub async fn resume(
     link.resume_carrier(dialed.stream, Some(dialed.guard))
         .await
         .map_err(|error| DialError::Transport(error.to_string()))?;
-    // The new tunnel's lease learns how this link closes.
-    if let Some(on_link) = dialed.on_link {
-        on_link(link);
-    }
-    if let Some(hold) = dialed.hold {
-        link.set_hold_hook(hold);
-    }
     if let Some(liveness) = dialed.liveness {
         link.attach_liveness_datagrams(liveness);
     }
@@ -989,24 +778,18 @@ pub async fn resume(
     })
 }
 
-/// Phone side: dial `mac` over `kind` (a WireGuard dial taking the TURN
-/// allocation `early` when a redial started one); the transport and its
-/// session id.
+/// Phone side: dial `mac` over `kind`; the transport and its session id.
 async fn dial_transport(
     signaling: &SignalingClient,
     mac: &str,
     kind: TransportKind,
     options: &DialOptions,
-    early: Option<wireguard::EarlyTurn>,
 ) -> Result<(Dialed, String), DialError> {
     let session_id = uuid::Uuid::new_v4().to_string();
     let events = SessionEvents::subscribe(signaling, &session_id);
     let dialer = kind.dialer();
     options.timeline.mark("dial_start");
-    let dial = match early {
-        Some(early) => wireguard::dial_wireguard(signaling, mac, &session_id, events, options, Some(early)),
-        None => dialer.dial(signaling, mac, &session_id, events, options),
-    };
+    let dial = dialer.dial(signaling, mac, &session_id, events, options);
     // A WireGuard dial whose last way (the relay) failed too ends then, with
     // why, instead of waiting out its timeout.
     // Armed while the dial awaits the Mac: a caller that drops this future (a stale-socket
@@ -1073,14 +856,8 @@ pub async fn answer(
     let dialed = match result {
         Ok(Ok(dialed)) => dialed,
         Ok(Err(error)) => {
-            // No bye for an early cue that no `wg-init` followed.
-            if !matches!(&error, DialError::Bye(reason) if reason == wireguard::EARLY_CUE_STALE) {
-                let _ = signaling.send_signal(
-                    &peer,
-                    &session_id,
-                    SignalPayload::Bye { reason: error.to_string() },
-                );
-            }
+            let _ =
+                signaling.send_signal(&peer, &session_id, SignalPayload::Bye { reason: error.to_string() });
             return Err(error);
         }
         Err(_) => {
@@ -1101,14 +878,6 @@ pub async fn answer(
             crate::Accepted::New(link) => (link, false),
             crate::Accepted::Resumed(link) => (link, true),
         };
-        if let Some(on_link) = dialed.on_link {
-            on_link(&link);
-        }
-        // A resumed link's new carrier is a new transport: its hook replaces
-        // the last carrier's.
-        if let Some(hold) = dialed.hold {
-            link.set_hold_hook(hold);
-        }
         if let Some(liveness) = dialed.liveness {
             link.attach_liveness_datagrams(liveness);
         }
@@ -1130,12 +899,6 @@ pub async fn answer(
     }
     let link =
         Link::new(dialed.stream, Role::Mac, reliable_config(link_config, false, None), Some(dialed.guard));
-    if let Some(on_link) = dialed.on_link {
-        on_link(&link);
-    }
-    if let Some(hold) = dialed.hold {
-        link.set_hold_hook(hold);
-    }
     follow_lane(&link, dialed.lane);
     if let Some(liveness) = dialed.liveness {
         link.attach_liveness_datagrams(liveness);
@@ -1155,29 +918,6 @@ pub async fn answer(
         tunnel_keys: dialed.tunnel_keys,
         overlay: dialed.overlay,
     })
-}
-
-/// Run a link on a stream dialed or accepted off signaling (the LAN path,
-/// [`crate::lan`]): no session to unsubscribe and no media beside it.
-pub(crate) fn run_dialed(
-    dialed: Dialed,
-    role: Role,
-    link_config: LinkConfig,
-    transport: TransportKind,
-) -> Connected {
-    let link = Link::new(dialed.stream, role, link_config, Some(dialed.guard));
-    follow_lane(&link, dialed.lane);
-    Connected {
-        link,
-        transport,
-        path: dialed.path,
-        peer: dialed.peer,
-        session_id: uuid::Uuid::new_v4().to_string(),
-        webrtc_media: false,
-        resumed: false,
-        tunnel_keys: dialed.tunnel_keys,
-        overlay: dialed.overlay,
-    }
 }
 
 #[cfg(test)]
@@ -1202,7 +942,6 @@ mod tests {
         assert_eq!(route_name(LinkPath::Direct, None), "direct");
         assert_eq!(route_name(LinkPath::Turn, ip("192.168.1.23")), "relay");
         assert_eq!(route_name(LinkPath::TurnTls, None), "relay");
-        assert_eq!(route_name(LinkPath::Hop, None), "relay");
         assert_eq!(route_name(LinkPath::NoPath, None), "none");
     }
 
@@ -1374,181 +1113,6 @@ mod tests {
         assert_eq!(peer_scope(ip("2001:db8::1")), "wan");
         // A relayed path, or no route yet.
         assert_eq!(peer_scope(None), "");
-    }
-
-    /// A Mac on `signaling` that answers every session (`answer`), or
-    /// takes them and never answers.
-    async fn mac(signaling: &crate::testing::FakeSignaling, answer: bool) -> (String, SignalingClient) {
-        let mac_id = uuid::Uuid::new_v4().to_string();
-        let mac = SignalingClient::connect(&signaling.base_url, "user:alice", "team", &mac_id)
-            .await
-            .expect("Mac signaling");
-        let serving = mac.clone();
-        tokio::spawn(async move {
-            let mut held = Vec::new();
-            while let Some(session) = serving.next_session().await {
-                if !answer {
-                    held.push(session);
-                    continue;
-                }
-                let events = SessionEvents {
-                    backend: serving.events(),
-                    session_id: session.first.session_id.clone(),
-                    session: session.events,
-                };
-                let (mac, options) =
-                    (serving.clone(), DialOptions { include_loopback: true, ..DialOptions::default() });
-                tokio::spawn(async move {
-                    if let Ok(connected) = answer_on(&mac, session.first, events, &options).await {
-                        // Held for the rest of the test.
-                        std::mem::forget(connected);
-                    }
-                });
-            }
-        });
-        (mac_id, mac)
-    }
-
-    async fn answer_on(
-        mac: &SignalingClient,
-        first: SignalEnvelope,
-        events: SessionEvents,
-        options: &DialOptions,
-    ) -> Result<Connected, DialError> {
-        super::answer(mac, first, events, options, LinkConfig::default()).await
-    }
-
-    fn relayed(turn: &crate::testing::TestTurn) -> DialOptions {
-        DialOptions {
-            include_loopback: true,
-            relay_only: true,
-            ice_servers: vec![turn.udp_only()],
-            timeout: Duration::from_secs(10),
-            ..DialOptions::default()
-        }
-    }
-
-    /// Waits up to 5 s for the TURN server to hold `count` allocations.
-    async fn held(turn: &crate::testing::TestTurn, count: usize) -> bool {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while turn.allocations() != count {
-            if tokio::time::Instant::now() >= deadline {
-                return false;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        true
-    }
-
-    /// A redial's TURN allocation is made while signaling reconnects (the
-    /// reconnect here finishes only once the server holds it), and the dial
-    /// rides that allocation: no second one.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_redial_allocates_turn_while_signaling_reconnects() {
-        let signaling = crate::testing::FakeSignaling::start(crate::testing::FakeOptions::default()).await;
-        let turn = crate::testing::TestTurn::start().await;
-        let (mac_id, _mac) = mac(&signaling, true).await;
-        let options = relayed(&turn);
-        assert_eq!(turn.allocations(), 0, "nothing is held before the redial");
-        let reconnect = async {
-            if !held(&turn, 1).await {
-                return Err("no TURN allocation while signaling reconnected");
-            }
-            // The server counts the allocation before its answer reaches the
-            // phone, which marks it then: wait for the phone's mark too.
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-            while options.timeline.get("turn_early_allocated").is_none() {
-                if tokio::time::Instant::now() >= deadline {
-                    return Err("the phone never had its early allocation");
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            SignalingClient::connect(&signaling.base_url, "user:alice", "team", "phone")
-                .await
-                .map_err(|_| "signaling")
-        };
-        let (_phone, connected) =
-            connect_after(reconnect, &mac_id, TransportKind::WireGuard, &options, LinkConfig::default())
-                .await
-                .expect("the redial connects");
-        assert_eq!(*connected.path.borrow(), LinkPath::Turn);
-        let at = |name: &str| options.timeline.get(name).unwrap_or_else(|| panic!("no {name} mark"));
-        assert!(at("turn_early_allocated") <= at("signaling_connected"));
-        assert!(at("signaling_connected") <= at("dial_start"));
-        assert!(at("dial_start") <= at("turn_allocated"));
-        assert_eq!(turn.allocations(), 1, "the dial took the early allocation");
-    }
-
-    /// An early allocation whose signaling reconnect fails is released.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_redial_whose_signaling_fails_releases_its_turn_allocation() {
-        let turn = crate::testing::TestTurn::start().await;
-        let options = relayed(&turn);
-        let reconnect = async {
-            let allocated = held(&turn, 1).await;
-            Err::<SignalingClient, _>(if allocated { "signaling down" } else { "not allocated" })
-        };
-        let result =
-            connect_after(reconnect, "mac", TransportKind::WireGuard, &options, LinkConfig::default()).await;
-        assert!(
-            matches!(&result, Err(DialError::Signaling(reason)) if reason == "signaling down"),
-            "{:?}",
-            result.err()
-        );
-        assert!(held(&turn, 0).await, "{} allocations still held", turn.allocations());
-    }
-
-    /// A redial dropped mid-dial (the Mac never answers), and one dropped
-    /// while signaling still reconnects, hold no allocation afterwards.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn an_abandoned_redial_releases_its_turn_allocation() {
-        let signaling = crate::testing::FakeSignaling::start(crate::testing::FakeOptions::default()).await;
-        let turn = crate::testing::TestTurn::start().await;
-        let (mac_id, _mac) = mac(&signaling, false).await;
-        let options = relayed(&turn);
-        let reconnect = SignalingClient::connect(&signaling.base_url, "user:alice", "team", "phone");
-        let mut redial = Box::pin(connect_after(
-            reconnect,
-            &mac_id,
-            TransportKind::WireGuard,
-            &options,
-            LinkConfig::default(),
-        ));
-        let waited = tokio::select! {
-            result = &mut redial => panic!("an unanswered dial ended: {:?}", result.err()),
-            waited = async {
-                let allocated = held(&turn, 1).await;
-                // The dial took it and waits for the Mac's answer.
-                while options.timeline.get("wg_init_sent").is_none() {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                allocated
-            } => waited,
-        };
-        assert!(waited, "the redial allocated");
-        drop(redial);
-        assert!(held(&turn, 0).await, "{} allocations held after the abandoned dial", turn.allocations());
-
-        let options = relayed(&turn);
-        let reconnect = std::future::pending::<Result<SignalingClient, &str>>();
-        let mut redial = Box::pin(connect_after(
-            reconnect,
-            &mac_id,
-            TransportKind::WireGuard,
-            &options,
-            LinkConfig::default(),
-        ));
-        let allocated = tokio::select! {
-            _ = &mut redial => unreachable!("the reconnect never ends"),
-            allocated = held(&turn, 1) => allocated,
-        };
-        assert!(allocated, "the redial allocated while signaling reconnects");
-        drop(redial);
-        assert!(
-            held(&turn, 0).await,
-            "{} allocations held after the abandoned reconnect",
-            turn.allocations()
-        );
     }
 
     fn error(session_id: Option<&str>) -> SignalingEvent {

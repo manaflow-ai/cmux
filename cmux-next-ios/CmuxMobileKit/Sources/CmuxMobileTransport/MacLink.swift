@@ -74,10 +74,6 @@ public enum LinkState: Equatable, Sendable {
     /// The media session beside a WireGuard link changed.
     case media(VideoMediaState)
     case disconnected(reason: String)
-    /// The link heard nothing for `silentMillis` after a ping (Rust
-    /// `Link::suspect_state`). Still open; the next `connected` says it
-    /// answered again. Only `disconnected` ends it.
-    case suspect(silentMillis: UInt32)
 }
 
 /// A transport-agnostic connection to one Mac. Implementations: `FFIMacLink`
@@ -102,19 +98,6 @@ public protocol MacLink: AnyObject, Sendable {
     /// nil when other frames from the Mac came first (the pong trails a busy
     /// queue: alive), a throw only when nothing came back at all.
     func probe(timeout: Duration) async throws -> UInt32?
-    /// How long a probe of this link may wait for its pong: `floor`, or
-    /// longer on a link whose measured round trip needs it (the Rust link:
-    /// three smoothed round trips, at most 5 s).
-    func probeTimeout(floor: Duration) -> Duration
-    /// The app is in the foreground with a terminal or chat on screen, or
-    /// not. The Rust link probes more often while it is (every 3 s on its
-    /// datagram lane); a link without one ignores it.
-    func setForegroundProbe(_ on: Bool)
-    /// The person is about to type (the keyboard is coming up): wake the
-    /// phone's radio with one tiny datagram so the first key does not pay
-    /// the LTE/5G idle-to-connected promotion (RFD 0142 hypothesis 2). The
-    /// Rust link sends at most one per second, and only on a quiet link.
-    func prewake()
     func close() async
     /// The path of a link that is already up when the dial returns (nil:
     /// unknown until its first `states` element). The controller then adopts
@@ -172,9 +155,6 @@ extension MacLink {
     public var receivedAgo: Duration? { nil }
     public var trafficAgo: Duration? { nil }
     public var tunnelKeys: TunnelKeys? { nil }
-    public func probeTimeout(floor: Duration) -> Duration { floor }
-    public func setForegroundProbe(_ on: Bool) {}
-    public func prewake() {}
 
     /// A link that only pings: the pong or nothing.
     public func probe(timeout: Duration) async throws -> UInt32? {
@@ -186,64 +166,19 @@ extension MacLink {
     }
 }
 
-/// A link the Mac can hold while the app is suspended (PROTOCOL.md "Parked
-/// link"): a WireGuard link to a Mac that knows parking.
-public protocol ParkableMacLink: MacLink {
-    /// Before the OS suspends the app: ask the Mac to hold the link for up to
-    /// `hold` while the phone is silent. `true`: parked, and nothing on the
-    /// link wakes the phone until ``resumeParked()``. `false`: an older Mac,
-    /// no answer within `timeout`, or a transport that cannot be held.
-    func park(hold: Duration, timeout: Duration) async -> Bool
-    /// Back in front: `true` when the link was parked and its hold has not
-    /// passed. The tunnel then moves onto a fresh socket; probe it, and the
-    /// first frame back ends the park on both sides.
-    func resumeParked() -> Bool
-    /// In front again, how long the resumed link may stay silent before a
-    /// redial is raced against it (the Rust link: three smoothed round trips
-    /// plus 100 ms, within 250 ms and 1.5 s); nil keeps the controller's own.
-    var resumeHedge: Duration? { get }
-}
-
-public extension ParkableMacLink {
-    var resumeHedge: Duration? { nil }
-}
-
-/// A single outgoing message. Its deadline observes accepted chunks from this write and,
-/// while it waits for an earlier serialized writer, that writer. Cancellation stops the send.
-public struct LinkWrite: Sendable {
-    public let send: @Sendable () async throws -> Void
-    public let takeProgress: (@Sendable () -> Bool)?
-    public let cancel: @Sendable () -> Void
-
-    public init(send: @escaping @Sendable () async throws -> Void,
-                takeProgress: (@Sendable () -> Bool)? = nil,
-                cancel: @escaping @Sendable () -> Void = {}) {
-        self.send = send
-        self.takeProgress = takeProgress
-        self.cancel = cancel
-    }
-}
-
 /// One multiplexed channel inside a link.
 public protocol LinkChannel: AnyObject, Sendable {
     var id: UInt32 { get }
     func send(_ data: Data) async throws
-    func observedWrite(_ data: Data) -> LinkWrite
     /// The next message, or nil once the channel is closed.
     func receive() async throws -> Data?
     func close(code: String, reason: String) async
     /// Why the Mac closed the channel, once `receive()` returned nil (nil: unknown).
     var closedBy: LinkError? { get }
-    /// Payload bytes the link has taken from this channel so far; it moves while a long write
-    /// drains and stops when the link stalls (nil: not known). ``DaemonClient/submit`` reads it
-    /// as progress.
-    var sentBytes: UInt64? { get }
 }
 
 public extension LinkChannel {
-    func observedWrite(_ data: Data) -> LinkWrite { LinkWrite(send: { try await self.send(data) }) }
     var closedBy: LinkError? { nil }
-    var sentBytes: UInt64? { nil }
 }
 
 public struct LinkError: Error, Equatable, Sendable {

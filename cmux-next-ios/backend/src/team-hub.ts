@@ -1,9 +1,7 @@
 import { DurableObject } from "cloudflare:workers"
 import { primaryProject, type Caller } from "./auth.ts"
-import type { CachedIce } from "./ice.ts"
 import type { Env } from "./env.ts"
-import { MAILBOX_PENDING_LIMIT, MAILBOX_TTL_MS, MAILBOX_PAGE } from "./push.ts"
-import { FREE_MAILBOX_LIMITS, type MailboxLimits } from "./mailbox-limits.ts";
+import { MAILBOX_PENDING_LIMIT, MAILBOX_TTL_MS, MAILBOX_HOLD_BYTES, MAILBOX_HOLD_LIMIT, MAILBOX_PAGE } from "./push.ts";
 import { userTeams } from "./stack.ts"
 import { locationHintOf, relayPlacement, relayRoomName } from "./placement.ts"
 import { RegionLearner } from "./region-pick.ts"
@@ -29,8 +27,6 @@ export interface Attachment {
   connectedAt?: number
   /** Where the socket's upgrade entered Cloudflare (set by the Worker from `req.cf`; link_stat log lines). */
   ingress?: Ingress
-  /** The peer relay this Mac socket offers (`peer_relay`, PROTOCOL.md "Peer relays"): in its presence while it is open. */
-  peerRelay?: { url: string; atMs: number }
 }
 
 /** Cloudflare's codes for where a request entered: colo (`SJC`), country (`US`), continent (`NA`). */
@@ -47,30 +43,17 @@ export interface Ingress {
   rtt?: Partial<Record<string, number>>
 }
 
-/** The longest peer relay URL a `peer_relay` frame may name (PROTOCOL.md "Peer relays"). */
-export const MAX_PEER_RELAY_URL = 512
-
-const isHttpsUrl = (url: string) => {
-  try {
-    return new URL(url).protocol === "https:"
-  } catch {
-    return false
-  }
-}
-
 /** The most a `link_stat` frame may be (PROTOCOL.md "Link stats"; the phone's are under 768 bytes). */
 export const MAX_LINK_STAT_FRAME = 2048
 /** A socket's stats closer together than this are dropped silently (the phone sends one a minute). */
 export const LINK_STAT_MIN_GAP_MS = 5000
 const LINK_STAT_TRANSPORTS = new Set(["wireguard", "webrtc", "tailnet"])
-const LINK_STAT_PATHS = new Set(["direct", "turn", "turn-tls", "hop", "https-relay", "none"])
+const LINK_STAT_PATHS = new Set(["direct", "turn", "turn-tls", "https-relay", "none"])
 const LINK_STAT_REASONS = new Set(["first", "periodic", "path", "end"])
 const LINK_STAT_ENDS = new Set(["app", "keepalive", "transport", "other"])
 const LINK_STAT_NETS = new Set(["cellular", "other"])
 // How the link left the device: through a proxy, or one that inspects TLS (absent: direct).
 const LINK_STAT_EGRESS = new Set(["proxy", "inspected"])
-/** Which protocol mapped the Mac's endpoint (PROTOCOL.md "Mapped endpoints"). */
-const LINK_STAT_PORTMAP = new Set(["pcp", "nat-pmp", "upnp", "unknown"])
 const LINK_STAT_MARKS = new Set([
   "signaling_open",
   "signaling_reused",
@@ -128,16 +111,6 @@ export function linkStatLine(f: Record<string, unknown>, kind: Attachment["kind"
     const max = num(r.max, LINK_STAT_MAX_MS)
     if (n && p50 !== undefined && p95 !== undefined && max !== undefined) Object.assign(line, { rttN: n, rttP50: p50, rttP95: p95, rttMax: max })
   }
-  if (typeof f.hop === "object" && f.hop !== null && !Array.isArray(f.hop)) {
-    const h = f.hop as Record<string, unknown>
-    const srttMs = num(h.srttMs, LINK_STAT_MAX_MS)
-    const lossPermille = num(h.lossPermille, 1_000)
-    const resent = num(h.resent, 100_000)
-    const repaired = num(h.repaired, 100_000)
-    if (srttMs !== undefined && lossPermille !== undefined && resent !== undefined && repaired !== undefined) {
-      Object.assign(line, { hopSrttMs: srttMs, hopLossPermille: lossPermille, hopResent: resent, hopRepaired: repaired })
-    }
-  }
   const switches = num(f.switches, 10_000)
   if (switches !== undefined) line.switches = switches
   const net = word(f.net, LINK_STAT_NETS)
@@ -149,11 +122,6 @@ export function linkStatLine(f: Record<string, unknown>, kind: Attachment["kind"
   const end = reason === "end" ? word(f.end, LINK_STAT_ENDS) : undefined
   if (end) line.end = end
   if (typeof f.lib === "string" && LIB_VERSION.test(f.lib)) line.lib = f.lib
-  if (typeof f.portmap === "object" && f.portmap !== null) {
-    const p = f.portmap as Record<string, unknown>
-    const by = word(p.by, LINK_STAT_PORTMAP)
-    if (by && typeof p.used === "boolean") Object.assign(line, { portmapBy: by, portmapUsed: p.used })
-  }
   // Keystroke round trips (PROTOCOL.md "Link stats", `echo`, `ack`, `spikes`) and the phone's outbox wait
   // (`outboxUs`, µs): flattened as `rtt` is.
   for (const [field, prefix, maxN, cap] of [
@@ -226,16 +194,13 @@ export interface MailboxItem {
 }
 
 /** `seq` and `expiresAt` (ms) since API 0.18.0 ("Store and forward"): a phone that gets no `seq` talks to an older hub. */
-export type MailboxPost = { queued: true; delivered: boolean; seq: number; expiresAt: number } | { error: "conflict" | "full" | "daily" }
+export type MailboxPost = { queued: true; delivered: boolean; seq: number; expiresAt: number } | { error: "conflict" | "full" }
 type MailboxWhen = { seq?: number; expiresAt?: number }
 /** `sig`: the Mac's identity signature over the outcome (PROTOCOL.md), which the phone checks; absent from an older Mac. */
 export type MailboxState =
-  | ({ state: "queued" | "expired" | "withdrawn" } & MailboxWhen)
+  | ({ state: "queued" | "expired" } & MailboxWhen)
   | ({ state: "applied"; sig?: string } & MailboxWhen)
   | ({ state: "rejected"; reason: string; sig?: string } & MailboxWhen)
-
-/** `withdrawn`: taken back before the Mac had it; `delivered`: the Mac has it or may have it (already sent). */
-export type MailboxWithdraw = "withdrawn" | "delivered" | "not_found" | "not_sender"
 
 const MAX_ACK_RESULTS = 64
 const ACK_REASON = /^[a-z_]{1,32}$/
@@ -258,16 +223,6 @@ export interface MacPresence {
   quietMs?: number
   /** The model kind from the device registration, for per-device glyphs. */
   kind?: string | null
-  /** The peer relay the Mac offers its owner's other devices (PROTOCOL.md "Peer relays"); only while `online`. */
-  peerRelay?: PeerRelayOffer
-}
-
-/** A Mac's peer relay offer as presence carries it (cmux-mobile-link `peer_relay.rs` `PeerRelayOffer`). */
-export interface PeerRelayOffer {
-  deviceId: string
-  userId: string
-  url: string
-  atMs: number
 }
 
 /**
@@ -276,15 +231,6 @@ export interface PeerRelayOffer {
  * only reports `quietMs`.
  */
 export const FRESH_MS = 18_000
-
-/**
- * A Mac's socket the hub has not heard for this long is gone (cmux#52200): its network was cut or it slept, and
- * no close reached the hub (a silent drop leaves the socket half open forever). Six missed 15 s pings, and past
- * the Mac's own 40 s give-up (`KEEPALIVE_TIMEOUT` in cmux-mobile-link `signaling.rs`), so a Mac that is alive but
- * overloaded still reads "not responding" (`quietMs`) first. The hub closes the socket and phones hear the Mac
- * offline, last seen when it was last heard.
- */
-export const GONE_MS = 90_000
 
 /** A device registration as the Worker hands it to the hub (POST /v1/devices). */
 export interface HubDevice {
@@ -459,8 +405,6 @@ export class TeamHub extends DurableObject<Env> {
     addColumn("mailbox", "seq", "INTEGER")
     addColumn("mailbox", "sent_conn", "INTEGER")
     this.sql.exec(`CREATE TABLE IF NOT EXISTS mailbox_seq (mac TEXT NOT NULL, from_device TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (mac, from_device))`)
-    // Held posts per UTC day (`MailboxLimits.perDay`); only today's row is kept.
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS mailbox_day (day TEXT PRIMARY KEY, n INTEGER NOT NULL)`)
     // Each party's relay ticket (PROTOCOL.md "WebSocket relay"), made when the session opens.
     addColumn("sessions", "initiator_ticket")
     addColumn("sessions", "responder_ticket")
@@ -469,81 +413,6 @@ export class TeamHub extends DurableObject<Env> {
   }
 
   // ---- RPC from the Worker -------------------------------------------------------------------
-
-  // Used only on the reserved TURN cache object. Out-of-order writes from
-  // different Worker isolates must keep the newer mint.
-  async readIce(): Promise<CachedIce | undefined> {
-    const entry = await this.ctx.storage.get<CachedIce>("turn-credentials")
-    return entry && Date.now() < entry.usableUntil ? entry : undefined
-  }
-
-  async writeIce(entry: CachedIce): Promise<void> {
-    await this.ctx.storage.transaction(async (tx) => {
-      const current = await tx.get<CachedIce>("turn-credentials")
-      if (entry.usableUntil <= Date.now() || (current && current.issuedAt > entry.issuedAt)) return
-      await tx.put("turn-credentials", entry)
-      await tx.setAlarm(entry.usableUntil)
-    })
-  }
-
-  async alarm(): Promise<void> {
-    let iceUntil: number | undefined
-    await this.ctx.storage.transaction(async (tx) => {
-      const entry = await tx.get<CachedIce>("turn-credentials")
-      if (!entry) return
-      if (Date.now() < entry.usableUntil) iceUntil = entry.usableUntil
-      else await tx.delete("turn-credentials")
-    })
-    const reapAt = this.reapSilentMacs(Date.now())
-    const next = Math.min(iceUntil ?? Infinity, reapAt ?? Infinity)
-    if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next)
-  }
-
-  /**
-   * Closes every Mac socket not heard for ``GONE_MS`` as gone (cmux#52200), and returns when the next open Mac
-   * socket would be (undefined: none open). Only a socket of a host that pings: one that predates application
-   * pings is never heard after its connect, and stays as before.
-   */
-  private reapSilentMacs(now: number): number | undefined {
-    let next: number | undefined
-    for (const ws of this.ctx.getWebSockets()) {
-      const att = this.attach(ws)
-      if (!att || att.kind !== "mac" || att.replaced || ws.readyState !== WebSocket.OPEN) continue
-      const pinged = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime()
-      const heard = Math.max(att.connectedAt ?? 0, pinged ?? 0)
-      if (!heard) continue
-      if (pinged === undefined && this.recordedPing(att.deviceId) === null) {
-        // No ping yet, none on record: a new host before its first ping (15 s), or one that predates them. Look again
-        // when it would be due, so an alarm that came first does not end the chain and leave it never reaped.
-        if (now - heard < GONE_MS) next = Math.min(next ?? Infinity, heard + GONE_MS)
-        continue
-      }
-      if (now - heard < GONE_MS) {
-        next = Math.min(next ?? Infinity, heard + GONE_MS)
-        continue
-      }
-      this.recordPing(ws, att.deviceId)
-      // Marked replaced first, so its close event (if one ever comes) does not announce it a second time.
-      this.setAttach(ws, { ...att, replaced: true })
-      try {
-        // Never 4002: that is `removed`, and hostd stops for good on it (a quiet Mac only lost its connection).
-        ws.close(4005, "silent")
-      } catch {}
-      if (this.live.get(att.deviceId) === ws) this.live.delete(att.deviceId)
-      if (this.open(att.deviceId)) continue
-      this.sql.exec(`UPDATE macs SET last_seen_at = ? WHERE device_id = ?`, heard, att.deviceId)
-      const mac = this.macRow(att.deviceId)
-      console.log(JSON.stringify({ event: "mac_silent_closed", deviceId: att.deviceId, quietMs: now - heard }))
-      if (mac) this.broadcast(mac.team_id, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), ws)
-    }
-    return next
-  }
-
-  /** Makes sure an alarm comes by `at` (a Mac socket's reap deadline), keeping an earlier one. */
-  private async armReap(at: number) {
-    const current = await this.ctx.storage.getAlarm()
-    if (current === null || current > at) await this.ctx.storage.setAlarm(at)
-  }
 
   /** Team membership through Stack, cached 60 s (15 s for a refusal) per team. Throws when Stack fails. */
   async isMember(teamId: string, caller: Caller, owner: HubOwner): Promise<boolean> {
@@ -704,7 +573,7 @@ export class TeamHub extends DurableObject<Env> {
     // Before `meta` (the owner key names the relay objects) goes.
     for (const r of this.sql.exec<{ session_id: string }>(`SELECT session_id FROM relay_sessions`).toArray())
       this.closeRelay(r.session_id, RELAY_CLOSE.removed, "removed")
-    for (const t of ["macs", "devices", "sessions", "meta", "forgotten", "turn_pushes", "mailbox", "mailbox_seq", "mailbox_day", "relay_sessions"]) this.sql.exec(`DELETE FROM ${t}`)
+    for (const t of ["macs", "devices", "sessions", "meta", "forgotten", "turn_pushes", "mailbox", "mailbox_seq", "relay_sessions"]) this.sql.exec(`DELETE FROM ${t}`)
     this.ownerKey = null
   }
 
@@ -909,11 +778,10 @@ export class TeamHub extends DurableObject<Env> {
    * once when the Mac's socket is open, else right after its next `hello`. The same id with the same blob is
    * the same item (a retried request, answered its first `seq`); with another blob it is a conflict. An item held
    * at most MAILBOX_TTL_MS counts against MAILBOX_PENDING_LIMIT per Mac; a longer hold ("Store and forward") counts
-   * per (Mac, phone) against `limits.holdItems` items and `limits.holdBytes` sealed characters, and per account
-   * against `limits.perDay` posts a UTC day (`daily`). `ttlMs` is the phone's `hold` (MAILBOX_TTL_MS when it sent
-   * none), already capped at `limits.holdMaxMs` by the Worker.
+   * per (Mac, phone) against MAILBOX_HOLD_LIMIT items and MAILBOX_HOLD_BYTES sealed characters. `ttlMs` is the
+   * phone's `hold` (MAILBOX_TTL_MS when it sent none).
    */
-  async mailboxPost(owner: HubOwner, item: MailboxItem, ttlMs: number = MAILBOX_TTL_MS, limits: MailboxLimits = FREE_MAILBOX_LIMITS): Promise<MailboxPost> {
+  async mailboxPost(owner: HubOwner, item: MailboxItem, ttlMs: number = MAILBOX_TTL_MS): Promise<MailboxPost> {
     this.bind(owner)
     const now = Date.now()
     this.mailboxSweep(now)
@@ -942,12 +810,7 @@ export class TeamHub extends DurableObject<Env> {
           MAILBOX_TTL_MS
         )
         .toArray()[0]
-      if ((held?.n ?? 0) >= limits.holdItems || (held?.bytes ?? 0) + item.sealed.length > limits.holdBytes) return { error: "full" }
-      const day = new Date(now).toISOString().slice(0, 10)
-      this.sql.exec(`DELETE FROM mailbox_day WHERE day != ?`, day)
-      const today = this.sql.exec<{ n: number }>(`SELECT n FROM mailbox_day WHERE day = ?`, day).toArray()[0]?.n ?? 0
-      if (today >= limits.perDay) return { error: "daily" }
-      this.sql.exec(`INSERT INTO mailbox_day (day, n) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET n = n + 1`, day)
+      if ((held?.n ?? 0) >= MAILBOX_HOLD_LIMIT || (held?.bytes ?? 0) + item.sealed.length > MAILBOX_HOLD_BYTES) return { error: "full" }
     }
     const last = this.sql.exec<{ seq: number }>(`SELECT seq FROM mailbox_seq WHERE mac = ? AND from_device = ?`, item.mac, item.from).toArray()[0]?.seq ?? 0
     const seq = last + 1
@@ -990,27 +853,7 @@ export class TeamHub extends DurableObject<Env> {
     const when = row.seq ? { seq: row.seq, expiresAt: row.expires_at } : {}
     if (row.state === "applied") return { state: "applied", ...sig, ...when }
     if (row.state === "rejected") return { state: "rejected", reason: row.reason ?? "refused", ...sig, ...when }
-    if (row.state === "withdrawn") return { state: "withdrawn", ...when }
     return row.expires_at <= now ? { state: "expired", ...when } : { state: "queued", ...when }
-  }
-
-  /**
-   * Takes back one held item its phone `from` sent (Stop on the phone), so the Mac never gets it: only while no
-   * Mac socket was sent it. Idempotent: a repeat answers `withdrawn` again. An item already sent to the Mac, or
-   * settled by it, is `delivered` (the Mac has it or may have it); its outcome comes from `mailboxState`.
-   */
-  async mailboxWithdraw(owner: HubOwner, mac: string, id: string, from: string): Promise<MailboxWithdraw> {
-    this.bind(owner)
-    this.mailboxSweep(Date.now())
-    const row = this.sql
-      .exec<{ from_device: string; state: string; sent_conn: number | null }>(`SELECT from_device, state, sent_conn FROM mailbox WHERE id = ? AND mac = ?`, id, mac)
-      .toArray()[0]
-    if (!row) return "not_found"
-    if (row.from_device !== from) return "not_sender"
-    if (row.state === "withdrawn") return "withdrawn"
-    if (row.state !== "queued" || row.sent_conn !== null) return "delivered"
-    this.sql.exec(`UPDATE mailbox SET state = 'withdrawn', sealed = '' WHERE id = ? AND state = 'queued' AND sent_conn IS NULL`, id)
-    return "withdrawn"
   }
 
   /**
@@ -1065,20 +908,6 @@ export class TeamHub extends DurableObject<Env> {
     }
     for (const r of items) this.sql.exec(`UPDATE mailbox SET sent_conn = ? WHERE id = ?`, conn, r.id)
     return items.map((r) => r.id)
-  }
-
-  /**
-   * `peer_relay` from a Mac socket (RFD 0142 T-d, PROTOCOL.md "Peer relays"): the https relay URL it offers its
-   * owner's other devices, or "" to withdraw it. Held on the socket, so it goes with it; every socket of the team
-   * hears the Mac's presence again. The hub is the user's own, so only that user's devices ever hear it.
-   */
-  private peerRelay(ws: WebSocket, att: Attachment, url: unknown) {
-    if (att.kind !== "mac") return this.error(ws, "bad_request", "only a Mac offers a peer relay")
-    if (typeof url !== "string" || url.length > MAX_PEER_RELAY_URL || (url !== "" && !isHttpsUrl(url)))
-      return this.error(ws, "bad_request", "url must be an https URL of at most 512 characters, or empty")
-    const { peerRelay: _old, ...rest } = att
-    this.setAttach(ws, url === "" ? rest : { ...rest, peerRelay: { url, atMs: Date.now() } })
-    this.broadcast(att.teamId, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), ws)
   }
 
   /** `mailbox_ack` from a Mac socket: settles that Mac's own queued items; anything else is ignored or refused. */
@@ -1162,7 +991,6 @@ export class TeamHub extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server, [att.deviceId])
     this.setAttach(server, { ...att, connectedAt: Date.now() })
     this.live.set(att.deviceId, server)
-    if (att.kind === "mac") await this.armReap(Date.now() + GONE_MS)
     if (att.kind === "mac") {
       this.sql.exec(
         `INSERT INTO macs (device_id, name, owner_user_id, owner_project_id, team_id, last_seen_at, model_kind) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -1207,7 +1035,6 @@ export class TeamHub extends DurableObject<Env> {
         return this.error(ws, "bad_request", "invalid JSON")
       }
       if (f.type === "mailbox_ack") return this.mailboxAck(ws, att, f.results)
-      if (f.type === "peer_relay") return this.peerRelay(ws, att, (f as { url?: unknown }).url)
       if (f.type === "link_stat") return message.length > MAX_LINK_STAT_FRAME ? undefined : this.linkStat(ws, att, f as Record<string, unknown>)
       if (f.type !== "signal") return this.error(ws, "bad_request", "unknown frame type")
       if (typeof f.to !== "string" || !UUID.test(f.to)) return this.error(ws, "bad_request", "to must be a deviceId")
@@ -1227,13 +1054,7 @@ export class TeamHub extends DurableObject<Env> {
       // also carries the recipient's own relay ticket (PROTOCOL.md "WebSocket relay"), never a client's.
       const relayTicket = f.payload.kind.startsWith("wg-") ? this.ticketFor(f.sessionId, f.to) : undefined
       target.send(JSON.stringify({ type: "signal", to: f.to, from: att.deviceId, fromUserId: att.userId, sessionId: f.sessionId, payload: f.payload, ...(relayTicket ? { relayTicket } : {}) }))
-      if (f.payload.kind === "wg-init") {
-        // PROTOCOL.md "Early relay ticket": a dialer with no path but the relay asks for its own ticket now, so its
-        // join runs while the Mac gathers and answers. Only the service sends `wg-ticket`; a client's is refused above.
-        const early = (f.payload as { ticketEarly?: unknown }).ticketEarly === true ? this.ticketFor(f.sessionId, att.deviceId) : null
-        if (early) ws.send(JSON.stringify({ type: "signal", to: att.deviceId, from: f.to, fromUserId: att.userId, sessionId: f.sessionId, payload: { kind: "wg-ticket" }, relayTicket: early }))
-        this.prewarmRelay(f.sessionId, att, target)
-      }
+      if (f.payload.kind === "wg-init") this.prewarmRelay(f.sessionId, att, target)
       if (f.payload.kind === "bye") this.endSession(f.sessionId)
       return
     }
@@ -1516,8 +1337,7 @@ export class TeamHub extends DurableObject<Env> {
       ownerUserId: r.owner_user_id,
       machineId: r.machine_id ?? null,
       kind: r.model_kind ?? null,
-      ...(quietMs !== undefined ? { quietMs } : {}),
-      ...(ws && this.attach(ws).peerRelay ? { peerRelay: { deviceId, userId: r.owner_user_id, ...this.attach(ws).peerRelay! } } : {})
+      ...(quietMs !== undefined ? { quietMs } : {})
     }
   }
 
@@ -1531,7 +1351,7 @@ export class TeamHub extends DurableObject<Env> {
     return heard > 0 ? Math.max(0, now - heard) : undefined
   }
 
-  /** The presence frame body: PROTOCOL.md `{deviceId, name, online, lastSeenAt, machineId, kind, quietMs, peerRelay}`. */
+  /** The presence frame body: PROTOCOL.md `{deviceId, name, online, lastSeenAt, machineId, kind, quietMs}`. */
   private presenceOf(deviceId: string) {
     const p = this.presence(deviceId)!
     return {
@@ -1541,8 +1361,7 @@ export class TeamHub extends DurableObject<Env> {
       lastSeenAt: p.lastSeenAt,
       ...(p.machineId ? { machineId: p.machineId } : {}),
       ...(p.kind ? { kind: p.kind } : {}),
-      ...(p.quietMs !== undefined ? { quietMs: p.quietMs } : {}),
-      ...(p.peerRelay ? { peerRelay: p.peerRelay } : {})
+      ...(p.quietMs !== undefined ? { quietMs: p.quietMs } : {})
     }
   }
 

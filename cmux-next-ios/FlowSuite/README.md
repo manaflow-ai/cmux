@@ -57,7 +57,7 @@ A flow's macOS `swift` tests are named as delegated to pr pipeline's mac job.
  "compile": {"paths": ["cmux-next-ios/**", ...], "swift_roots": [...], "cargo_roots": [...],
              "ignore": ["cmux-next-ios/**/*.md", ...], "scripts": ["cargo check ... -p cmux-mobile-link"]},
  "flows": [{"id": "terminal-first-attach", "title": "...", "source": ["regression:1"],
-            "kit": ["CmuxMobileLiveTests/AttachWaitsForTheLinkTests"], "ui": ["TerminalAttachFirstFrameUITests"],
+            "kit": ["CmuxMobileLiveTests/TerminalFirstAttachTests"], "ui": ["TerminalAttachFirstFrameUITests"],
             "swift": [{"package": "Packages/...", "filter": "SuiteName"}], "scripts": ["..."],
             "paths": ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/**", ...],
             "smoke": false, "build_for_testing": false}]}
@@ -82,7 +82,7 @@ Full rows (why each was not caught, evidence): [REGRESSIONS-2026-11.md](REGRESSI
 
 | Row | What broke | Root PR | Fix | Flow | Catching test | Would `cmux ios verify` have caught it |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Terminal stuck on its skeleton at first attach | cmux#53596 | cmux#56970 | terminal-first-attach | AttachWaitsForTheLinkTests, TerminalAttachFirstFrameUITests | yes |
+| 1 | Terminal stuck on its skeleton at first attach | cmux#53596 | cmux#56970 | terminal-first-attach | TerminalFirstAttachTests, TerminalAttachFirstFrameUITests | yes |
 | 2 | Key row floats over terminal text when the keyboard shows or hides | cmux#53325 | cmux#56673, cmux#56712 (Aziz); 2026-11-28 Aziz undid #53325 and #56673, the row shows keyboard up or down again | terminal-key-row-layout | TerminalDockVisibilityTests, TerminalComposerDockUITests, TerminalDockInsetUITests | yes |
 | 3 | Workspace row stays highlighted after going back | cmux#53590 | cmux#56970; Aziz's cmux#57347 is a different design, Aziz decides | workspace-row-selection-clears | WorkspaceRowSelectionClearsUITests | yes |
 | 4 | App and kit tests stop compiling (7 cross-PR breaks) | several | cmux#55399 | compile-app-and-tests | build-for-testing on the merged tree | yes, base merged first |

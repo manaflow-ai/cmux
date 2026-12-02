@@ -21,9 +21,7 @@ anyhow.workspace = true
 async-trait = "0.1"
 base64.workspace = true
 bytes.workspace = true
-cmux-braid-carrier.workspace = true
 cmux-braid-class.workspace = true
-cmux-braid-path.workspace = true
 cmux-build-space.workspace = true
 cmux-bundle.workspace = true
 cmux-egress.workspace = true
@@ -38,7 +36,6 @@ cmux-remote-protocol.workspace = true
 cmux-relay-snapshot.workspace = true
 cmux-transport.workspace = true
 cmux-wg.workspace = true
-flate2.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 hkdf = "0.12"
@@ -49,12 +46,10 @@ rcgen = { version = "0.13", optional = true }
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# The local ad's key tag (local.rs); already in the graph.
+# The mailbox seal's HKDF and digests (mailbox_client/seal.rs); already in the graph.
 sha2 = "0.10"
 # Larger UDP socket buffers for the tunnel (a replay burst after a roam).
-socket2 = { version = "0.6", features = ["all"] }
-# if_nametoindex: the cellular interface a second socket is bound to.
-libc.workspace = true
+socket2 = "0.6"
 thiserror.workspace = true
 tokio.workspace = true
 # TURN over TLS (dial/turn.rs); ring only, like every other TLS here.
@@ -78,7 +73,6 @@ cmux-egress = { workspace = true, features = ["capture"] }
 # The Mac's relay publisher for the pair matrix's `relay-cache` path (tests/pair_matrix_mac_asleep.rs). A
 # dev-dependency cycle: cmux-mobile-host depends on this crate, which Cargo allows for tests.
 cmux-mobile-host = { path = "../cmux-mobile-host" }
-cmux-hop-relay = { path = "../../../../cmux-tui/crates/cmux-hop-relay" }
 cmux-wire-lockstep.workspace = true
 cmux-mobile-link = { path = ".", features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }

@@ -10,8 +10,8 @@ import { HUB_ERROR_HOLD_MS, MIN_HOLD_MS, type LegCounters, type LinkRelay } from
 import { relayRoomName } from "../src/placement.ts"
 import { MIB } from "../src/relay-access.ts"
 import { checkFrame, splitTagged } from "../src/relay-frame.ts"
-import { linkStatLine, userHubName, uuidToBytes } from "../src/team-hub.ts"
-import { connect, register, sockOf, token, worker, type Sock, waitDeadline } from "./helpers.ts";
+import { linkStatLine, uuidToBytes, userHubName } from "../src/team-hub.ts";
+import { connect, register, sockOf, token, waitDeadline, worker, type Sock } from "./helpers.ts"
 
 // PROTOCOL.md "WebSocket relay": the last way a WireGuard link reaches its peer, WireGuard datagrams in relay
 // frames over a real HTTP/1.1 WebSocket upgrade on the Worker's own host. Only the two devices the owner's hub
@@ -31,8 +31,8 @@ const frame = (datagrams: Uint8Array[], peer = new Uint8Array(16).fill(0xee), ki
 const tickets = new Map<string, string>()
 const TICKET = "x-cmux-relay-ticket"
 
-/** A join as `deviceId`, with that device's own ticket unless `extra` names another (or `null`: none), and `query` after `deviceId`. */
-const join = (tok: string, sessionId: string, deviceId: string, extra: Record<string, string | null> = {}, query = "") => {
+/** A join as `deviceId`, with that device's own ticket unless `extra` names another (or `null`: none). */
+const join = (tok: string, sessionId: string, deviceId: string, extra: Record<string, string | null> = {}) => {
   const headers: Record<string, string> = { Upgrade: "websocket", authorization: `Bearer ${tok}` }
   const own = tickets.get(`${sessionId}|${deviceId}`)
   if (own) headers[TICKET] = own
@@ -40,7 +40,7 @@ const join = (tok: string, sessionId: string, deviceId: string, extra: Record<st
     if (v === null) delete headers[k]
     else headers[k] = v
   }
-  return worker.fetch(`https://api.test/v1/relay/${sessionId}?deviceId=${deviceId}${query}`, { headers })
+  return worker.fetch(`https://api.test/v1/relay/${sessionId}?deviceId=${deviceId}`, { headers })
 }
 
 /** The ticket stamped on the last signal of `sessionId` that `sock` (device `deviceId`) received, recorded. */
@@ -59,8 +59,8 @@ const exchange = async (p: Sock, phone: string, m: Sock, mac: string, sessionId:
   return { macTicket, phoneTicket: recordTicket(p, sessionId, phone) }
 }
 
-const joined = async (tok: string, sessionId: string, deviceId: string, extra: Record<string, string | null> = {}, query = ""): Promise<Sock> => {
-  const res = await join(tok, sessionId, deviceId, extra, query)
+const joined = async (tok: string, sessionId: string, deviceId: string, extra: Record<string, string | null> = {}): Promise<Sock> => {
+  const res = await join(tok, sessionId, deviceId, extra)
   expect(res.status, await (res.status === 101 ? Promise.resolve("") : res.text())).toBe(101)
   const s = sockOf(res.webSocket!)
   await s.until((x) => x.frames.some((f) => f.type === "joined"))
@@ -221,28 +221,6 @@ describe("link relay: what it carries", () => {
     b.ws.close()
   })
 
-  // Wire lockstep (PROTOCOL.md "Relay placement"): a client with netcheck on reports it on its relay join; one
-  // without (every client before it) does not; a malformed report is ignored. All three join and carry frames.
-  it("takes a join with or without a netcheck report, and a malformed one, and carries frames between them", async () => {
-    for (const [phoneQuery, macQuery] of [
-      ["&netcheck=wnam:31,enam:72", ""],
-      ["", "&netcheck=weur:9"],
-      ["&netcheck=mars:1,wnam:-4,,enam", "&netcheck=" + "wnam:1,".repeat(80)],
-    ]) {
-      const { tok, phone, mac, sessionId } = await session()
-      const a = await joined(tok, sessionId, phone, {}, phoneQuery)
-      const b = await joined(tok, sessionId, mac, {}, macQuery)
-      a.ws.send(frame([new Uint8Array([4, 0, 0, 0, 1])]))
-      await b.until((x) => x.binary.length === 1)
-      expect(toHex(b.binary[0]!.subarray(2, 18))).toBe(toHex(uuidToBytes(phone)))
-      b.ws.send(frame([new Uint8Array([4, 0, 0, 0, 2])]))
-      await a.until((x) => x.binary.length === 1)
-      expect(toHex(a.binary[0]!.subarray(2, 18))).toBe(toHex(uuidToBytes(mac)))
-      a.ws.close()
-      b.ws.close()
-    }
-  })
-
   it("says the peer is not there instead of dropping frames without a word, and when it leaves", async () => {
     const { tok, phone, mac, sessionId } = await session()
     const a = await joined(tok, sessionId, phone)
@@ -299,93 +277,6 @@ describe("link relay: what it carries", () => {
     a.ws.send("ping")
     expect(await pong).toBe("pong")
     a.ws.close()
-  })
-})
-
-describe("link relay: tail replay on a rejoin (RFD 0142 R3)", () => {
-  const dg = (n: number) => new Uint8Array([4, 0, 0, 0, n])
-  /** The datagram bytes of a relayed frame (after its 18-byte header), as hex. */
-  const body = (b: Uint8Array) => toHex(b.subarray(18))
-
-  it("what went to the phone's old socket in the last second goes out again on its new one, oldest first, then live frames", async () => {
-    const { tok, phone, mac, sessionId } = await session()
-    const m = await joined(tok, sessionId, mac)
-    const old = await joined(tok, sessionId, phone)
-    // The Mac sends while the phone's old network is going away: the old socket is still open, so they are
-    // "delivered" into it and lost there.
-    m.ws.send(frame([dg(1)]))
-    m.ws.send(frame([dg(2)]))
-    await old.until((x) => x.binary.length === 2)
-    // The phone is back on a new network: its new socket replaces the old.
-    const fresh = await joined(tok, sessionId, phone)
-    await fresh.until((x) => x.binary.length === 2)
-    expect(fresh.binary.map(body)).toEqual([body(frame([dg(1)])), body(frame([dg(2)]))])
-    // Stamped with the sender, as live frames are.
-    expect(toHex(fresh.binary[0]!.subarray(2, 18))).toBe(toHex(uuidToBytes(mac)))
-    m.ws.send(frame([dg(3)]))
-    await fresh.until((x) => x.binary.length === 3)
-    expect(body(fresh.binary[2]!)).toBe(body(frame([dg(3)])))
-    // A second rejoin replays nothing already replayed (only what was sent since).
-    const third = await joined(tok, sessionId, phone)
-    await third.until((x) => x.binary.length === 1)
-    await new Promise((r) => setTimeout(r, 100))
-    expect(third.binary.map(body)).toEqual([body(frame([dg(3)]))])
-    third.ws.close()
-    m.ws.close()
-  })
-
-  it("what the Mac sent while the phone had no socket reaches the phone when it joins", async () => {
-    const { tok, phone, mac, sessionId } = await session()
-    const m = await joined(tok, sessionId, mac)
-    const p = await joined(tok, sessionId, phone)
-    p.ws.close(1000, "network gone")
-    await m.until((x) => x.frames.some((f) => f.type === "peer" && f.online === false))
-    m.ws.send(frame([dg(7)]))
-    await m.until((x) => x.frames.filter((f) => f.type === "peer" && f.online === false).length >= 1)
-    const back = await joined(tok, sessionId, phone)
-    await back.until((x) => x.binary.length === 1)
-    expect(body(back.binary[0]!)).toBe(body(frame([dg(7)])))
-    back.ws.close()
-    m.ws.close()
-  })
-
-  it("replays only the last second, and only toward the device that rejoined", async () => {
-    const { tok, phone, mac, sessionId } = await session()
-    const m = await joined(tok, sessionId, mac)
-    const p = await joined(tok, sessionId, phone)
-    m.ws.send(frame([dg(1)]))
-    p.ws.send(frame([dg(9)]))
-    await p.until((x) => x.binary.length === 1)
-    await m.until((x) => x.binary.length === 1)
-    await new Promise((r) => setTimeout(r, 1100))
-    m.ws.send(frame([dg(2)]))
-    await p.until((x) => x.binary.length === 2)
-    const back = await joined(tok, sessionId, phone)
-    await back.until((x) => x.binary.length === 1)
-    await new Promise((r) => setTimeout(r, 100))
-    // dg(1) is older than a second; dg(9) went the other way.
-    expect(back.binary.map(body)).toEqual([body(frame([dg(2)]))])
-    back.ws.close()
-    m.ws.close()
-  })
-
-  it("LINK_RELAY_TAIL=off keeps nothing and replays nothing", async () => {
-    const { tok, phone, mac, sessionId } = await session()
-    const vars = env as unknown as { LINK_RELAY_TAIL?: string }
-    vars.LINK_RELAY_TAIL = "off"
-    try {
-      const m = await joined(tok, sessionId, mac)
-      const p = await joined(tok, sessionId, phone)
-      m.ws.send(frame([dg(1)]))
-      await p.until((x) => x.binary.length === 1)
-      const back = await joined(tok, sessionId, phone)
-      await new Promise((r) => setTimeout(r, 200))
-      expect(back.binary.length).toBe(0)
-      back.ws.close()
-      m.ws.close()
-    } finally {
-      delete vars.LINK_RELAY_TAIL
-    }
   })
 })
 

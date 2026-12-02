@@ -2,12 +2,10 @@
 //! WireGuard dropped, HTTPS relay only), each from the app's request or the rig's environment
 //! (`CMUX_MOBILE_DEV_*`, which `review.sh`'s relay-only relaunch and the simulator soaks set).
 //!
-//! Read in one place so every path of a dial agrees: the relayed dial's options (`dial_options`), and
-//! the two direct racers beside it, the enrolled LAN dial (`lan::race`) and the nearby Mac's hub dial
-//! (`local_link::dial_local`). Each simulation is a network where the phone must not reach the Mac
-//! directly, so both racers sit it out. Before, the LAN race read none of them and the hub dial only the
-//! request's own fields: a phone with Local Network access, launched with `CMUX_MOBILE_DEV_RELAY_ONLY=1`,
-//! linked over the LAN and the hand-off's relay-only check failed.
+//! Read in one place so every path of a dial agrees: the relayed dial's options (`dial_options`). Each
+//! simulation is a network where the phone must not reach the Mac directly. (The direct LAN and
+//! nearby-hub racers that also read it were undone with the November 2026 connectivity changes;
+//! `direct_paths_off` stays as the rule such a racer must follow.)
 
 use crate::ConnectRequest;
 
@@ -47,7 +45,8 @@ impl Simulation {
 
     /// Whether the direct racers (LAN, tailnet and the nearby hub) sit this dial out: any simulation
     /// is a network where the phone does not reach the Mac directly, and a direct link would hide the
-    /// relayed path the simulation tests.
+    /// relayed path the simulation tests. No direct racer runs beside the relayed dial today.
+    #[cfg(test)]
     pub(crate) fn direct_paths_off(self) -> bool {
         self.relay_only || self.block_udp || self.proxy_only || self.drop_wireguard || self.force_relay
     }

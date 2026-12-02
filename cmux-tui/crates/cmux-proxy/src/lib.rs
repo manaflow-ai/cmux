@@ -157,9 +157,8 @@ pub async fn connect_tcp(
     .await
 }
 
-/// [`connect_tcp`] whose direct hop is `direct` (the signaling socket's raced,
-/// remembered dial, `crate::signal_dial`); a proxy hop connects to the proxy
-/// itself as [`connect_tcp`] does.
+/// [`connect_tcp`] whose direct hop is `direct` (a caller's own direct dial);
+/// a proxy hop connects to the proxy itself as [`connect_tcp`] does.
 pub async fn connect_tcp_with<F, Fut>(
     host: &str,
     port: u16,

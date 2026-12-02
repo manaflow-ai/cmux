@@ -1,7 +1,6 @@
 import CmuxMobileAgentChat
 import CmuxMobileFeed
 import CmuxMobileModel
-import CmuxMobileNotifications
 import CmuxMobileTransport
 import Foundation
 import Testing
@@ -231,20 +230,6 @@ private final class FakeMac: @unchecked Sendable {
     let lockstep = Lockstep()
     private let lock = NSLock()
     private var oneWayLatency: Duration = .milliseconds(40)
-    private var acceptsParks = false
-    private var linkEpoch = 0
-
-    /// The Mac accepts a park (PROTOCOL.md "Parked link"); off, it refuses as an older Mac.
-    var parks: Bool {
-        get { lock.withLock { acceptsParks } }
-        set { lock.withLock { acceptsParks = newValue } }
-    }
-
-    /// The links the Mac holds now; `forgetLinks` drops them (a long background:
-    /// the phone's old link is gone, so the chain measured is a fresh link's).
-    var epoch: Int { lock.withLock { linkEpoch } }
-    func forgetLinks() { lock.withLock { linkEpoch += 1 } }
-
     private var dialCount = 0
     private var keyArrival: ContinuousClock.Instant?
     private var keyOnLink: ContinuousClock.Instant?
@@ -342,7 +327,7 @@ private final class ChainChannel: LinkChannel, @unchecked Sendable {
 /// A link to the fake Mac. Opening a channel costs no round trip (the open frame travels with
 /// the data behind it); the Mac serves a channel opened after `auth` only once `auth` passed.
 // crash-allow: every mutable field is read and written only under `lock`
-private final class ChainLink: ParkableMacLink, @unchecked Sendable {
+private final class ChainLink: MacLink, @unchecked Sendable {
     let transport: CmuxMobileTransport.TransportKind = .wireGuard
     let connectedPath: LinkPathKind? = .direct
     let states: AsyncStream<LinkState>
@@ -351,7 +336,6 @@ private final class ChainLink: ParkableMacLink, @unchecked Sendable {
     private let oneWay: Duration
     private let lock = NSLock()
     private var nextID: UInt32 = 1
-    private let epoch: Int
     private var paired = false
     private var closed = false
     /// The path died while the phone was suspended (ResumeMatrixBenchTests): nothing crosses, nothing closes.
@@ -361,19 +345,10 @@ private final class ChainLink: ParkableMacLink, @unchecked Sendable {
     private var channels: [ChainChannel] = []
     /// acpmux request id -> method, to name the replies.
     private var methods: [String: String] = [:]
-    /// Parked: nothing the Mac sends reaches the phone until it resumes the link (its tunnel
-    /// sits on a socket the suspension left behind, and the Mac holds its writes).
-    private var parked = false
-    private var heldDown: [(ChainChannel, Data, Bool)] = []
-    private var parks = 0
-    private var resumes = 0
-    var parkCount: Int { lock.withLock { parks } }
-    var resumeCount: Int { lock.withLock { resumes } }
 
     init(mac: FakeMac) {
         let delay = mac.oneWay
         self.mac = mac
-        epoch = mac.epoch
         oneWay = delay
         (states, stateContinuation) = AsyncStream.makeStream()
         stateContinuation.yield(.connected(.wireGuard, .direct, rttMillis: rttMillis))
@@ -421,37 +396,7 @@ private final class ChainLink: ParkableMacLink, @unchecked Sendable {
     func stall() { lock.withLock { stalled = true } }
     var isStalled: Bool { lock.withLock { stalled } }
 
-    /// A link the Mac forgot never answers (the probe's bound is on the test clock, so it waits
-    /// until the link closes).
-    func probe(timeout: Duration) async throws -> UInt32? {
-        if epoch != mac.epoch {
-            try await Task.sleep(for: .seconds(3600))
-            return nil
-        }
-        return try await ping()
-    }
-
-    func park(hold: Duration, timeout: Duration) async -> Bool {
-        guard mac.parks else { return false }
-        lock.withLock {
-            parks += 1
-            parked = true
-        }
-        return true
-    }
-
-    func resumeParked() -> Bool {
-        let held = lock.withLock { () -> [(ChainChannel, Data, Bool)]? in
-            guard parked else { return nil }
-            parked = false
-            resumes += 1
-            defer { heldDown = [] }
-            return heldDown
-        }
-        guard let held else { return false }
-        for (channel, data, stream) in held { toPhone(channel, data, stream: stream) }
-        return true
-    }
+    func probe(timeout: Duration) async throws -> UInt32? { try await ping() }
 
     var isClosed: Bool { lock.withLock { closed } }
 
@@ -519,12 +464,6 @@ private final class ChainLink: ParkableMacLink, @unchecked Sendable {
     // MARK: Mac side (runs when the phone's message arrives)
 
     private func toPhone(_ channel: ChainChannel, _ data: Data, stream: Bool = false) {
-        let held = lock.withLock { () -> Bool in
-            guard parked else { return false }
-            heldDown.append((channel, data, stream))
-            return true
-        }
-        guard !held else { return }
         mac.lockstep.send(up: false) { [self] in arrived(channel, data, stream: stream) }
     }
 
@@ -696,38 +635,6 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
         return Rig(live: live, mac: mac, clock: clock, session: session, chat: chat, pick: pick)
     }
 
-    /// Leo, 2026-11-22: "shit shouldnt somehow instantly dissipate after i navigate away for like
-    /// one second". A 1 s app switch keeps the link: with the Mac's answers held (no round trip
-    /// yet), the same link, pairing, chats, daemon channel and chat are all still there, so the
-    /// first key and the first frame cost no round trip. The old `.resume` closed the link here
-    /// and every one of these waited for the chain `reconnectChainAfterForeground` measures.
-    @Test func shortResumeKeepsTheLinkWithNoRoundTrip() async throws {
-        let rig = try await rig()
-        defer { rig.stop() }
-        let (live, mac, session, chat) = (rig.live, rig.mac, rig.session, rig.chat)
-        let kept = try #require(session.link.link) as AnyObject
-        let serial = session.workspaces.connectionSerial
-        var lines: [String] = []
-        for _ in 0..<20 {
-            mac.lockstep.hold()
-            live.background()
-            live.foreground(after: .seconds(1))
-            #expect((session.link.link as AnyObject?) === kept, "a 1 s resume replaced the link")
-            #expect(session.workspaces.connectionSerial == serial, "a 1 s resume unbound the workspaces")
-            #expect(session.workspaces.daemon != nil, "a key typed now would throw no-link")
-            #expect(session.pairingState == .paired)
-            #expect(session.acpmux.isReady)
-            #expect(chat.turns.contains { $0.id == "l0" })
-            // The quick probe's pong comes back in one round trip; the link stays.
-            mac.lockstep.roundTrip()
-            mac.lockstep.release()
-            #expect((session.link.link as AnyObject?) === kept)
-        }
-        lines.append(#"RESUME_KEEP {"away_s":1,"n":20,"round_trips_to_input":0,"round_trips_to_frame":0,"redials":0}"#)
-        print(lines[0])
-        Attachment.record(lines.joined(separator: "\n"), named: "resume-keep.txt")
-    }
-
     @Test func reconnectChainAfterForeground() async throws {
         let rig = try await rig()
         defer { rig.stop() }
@@ -758,11 +665,10 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
                 let liveTurn = FakeAcpmux.liveTurn(reattach)
                 marks.reset()
                 mac.lockstep.hold()
-                mac.forgetLinks()
                 live.background()
                 marks.mark("resume")
-                // A suspend iOS ended the link of: `.resume` replaces it (a short one keeps it).
-                live.foreground(after: nil)
+                // A suspend iOS ended the link of: `.resume` replaces it.
+                live.foreground()
                 // Main-actor marks: each counts once its old state was seen gone.
                 var sawUnpaired = false
                 var sawNotReady = false
@@ -810,159 +716,6 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
     }
 }
 
-/// What a parked link does for work that can't wait for the phone to come back (PROTOCOL.md
-/// "Parked link"): a call on the link keeps it out of the park, and a notification action taken in
-/// the background resumes it for its request. The fake Mac parks: while parked, nothing it sends
-/// reaches the phone until the phone resumes the link. Nothing here brings the scene back.
-@MainActor
-@Suite(.serialized, .timeLimit(.minutes(2))) struct ParkedLinkWorkTests {
-    /// A coordinator linked to `mac`, paired and with its chats ready.
-    private struct Rig {
-        let live: LiveCoordinator
-        let mac: FakeMac
-        let session: MacSession
-        let stop: @MainActor () -> Void
-
-        @MainActor var link: ChainLink? { session.link.link as? ChainLink }
-    }
-
-    private func rig() async throws -> Rig {
-        let userID = "user-\(UUID().uuidString)"
-        let teamID = "t-park-\(UUID().uuidString.prefix(8))"
-        let macID = "mac-park-\(UUID().uuidString.prefix(8).lowercased())"
-        let host = "svc-\(UUID().uuidString.prefix(8).lowercased()).cmuxMobile.test"
-        ServiceStub.install(host: host) { _ in nil }
-        let directory = FileManager.default.temporaryDirectory.appending(path: "cmux-mobile-park-\(UUID().uuidString)")
-        let snapshots = LiveSnapshotStore(directory: directory)
-        snapshots.save(LiveSnapshot(
-            teamID: teamID, teamName: "One", macs: [MacDevice(id: macID, name: "Studio", isOnline: true)], linkedMacID: macID,
-            workspaces: [macID: .init(workspaces: [], savedAt: Date(timeIntervalSince1970: 1_000))]
-        ), accountID: userID)
-        snapshots.flush()
-        let mac = FakeMac(macID: macID)
-        let secrets = MemorySecretStore()
-        let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
-        // No heartbeat, probe bound or retry fires unless the test moves this clock.
-        let clock = LinkTestClock()
-        let live = LiveCoordinator(
-            store: store,
-            api: LiveAPI(baseURL: URL(string: "https://\(host)")!, session: ServiceStub.session()) { _ in "token" },
-            identity: DeviceIdentity(link: UUID().uuidString, presence: UUID().uuidString),
-            userID: userID, deviceName: "iPhone", transport: .wireGuard, dialer: ChainDialer(mac: mac),
-            feedStore: FeedStore(items: []),
-            keys: PhoneKeys(userID: userID, service: "test.park.\(UUID())", store: secrets, enclave: false),
-            snapshots: snapshots, secrets: secrets,
-            readMarks: FeedReadMarks(url: directory.appending(path: "read.json")),
-            pins: MacPins(file: nil), clock: clock
-        )
-        live.transcriptCache = nil
-        let stop: @MainActor () -> Void = {
-            live.stop()
-            clock.stop()
-            UserDefaults.standard.removeObject(forKey: "cmuxMobile.live.mac.\(teamID)")
-        }
-        do {
-            try await waitFor("the link") { store.macConnection[macID] == .connected }
-            let session = try #require(live.session(macID: macID))
-            try await waitFor("the pairing") { session.pairingState == .paired }
-            try await waitFor("acpmux ready") { session.acpmux.isReady }
-            mac.parks = true
-            return Rig(live: live, mac: mac, session: session, stop: stop)
-        } catch {
-            stop()
-            throw error
-        }
-    }
-
-    /// Polls `done` on the main actor until it holds, for at most `within` awake.
-    func waitFor(_ what: String, within: Duration = .seconds(30), _ done: () -> Bool) async throws {
-        var watchdog = AwakeDeadline(within)
-        while !done(), watchdog.hasTimeLeft() { try await Task.sleep(for: .milliseconds(1)) } // test: polls the condition
-        try #require(done(), "timed out waiting for \(what)")
-    }
-
-    /// Whether a request on the Mac's acpmux comes back within `within`: a reply the Mac
-    /// sends on a parked link waits there until the phone resumes it.
-    func answers(_ hub: AcpmuxHub, within: Duration) async throws -> Bool {
-        var answered = false
-        let request = Task { @MainActor in
-            _ = try? await hub.request("_acpmux/events", .object(["sessionId": .string("s1")]))
-            answered = true
-        }
-        defer { request.cancel() }
-        var watchdog = AwakeDeadline(within)
-        while !answered, watchdog.hasTimeLeft() { try await Task.sleep(for: .milliseconds(1)) } // test: polls the condition
-        return answered
-    }
-
-    /// The phone locks during a call: the call's link is not parked, so the agent's replies
-    /// (read aloud) still reach the phone, and it parks once the call ends.
-    @Test func aLinkACallUsesIsNotParkedWhenThePhoneLocks() async throws {
-        let rig = try await rig()
-        defer { rig.stop() }
-        let link = try #require(rig.link)
-        rig.live.setCallMac(rig.mac.macID)
-        rig.live.background()
-        #expect(try await answers(rig.session.acpmux, within: .seconds(4)), "a reply on the call's link did not arrive")
-        #expect(link.parkCount == 0, "the call's link was parked")
-        #expect(!rig.session.link.isParked)
-
-        rig.live.setCallMac(nil)
-        try await waitFor("the park after the call", within: .seconds(10)) { rig.session.link.isParked }
-        #expect(link.parkCount == 1)
-    }
-
-    /// A call that starts while the phone is away (Siri, the Action Button) resumes the parked
-    /// link, with no redial.
-    @Test func aCallStartingOnAParkedLinkResumesIt() async throws {
-        let rig = try await rig()
-        defer { rig.stop() }
-        let link = try #require(rig.link)
-        rig.live.background()
-        try await waitFor("the park", within: .seconds(10)) { rig.session.link.isParked }
-
-        rig.live.setCallMac(rig.mac.macID)
-        #expect(!rig.session.link.isParked)
-        #expect(link.resumeCount == 1)
-        #expect(try await answers(rig.session.acpmux, within: .seconds(4)), "a reply on the call's link did not arrive")
-        #expect(rig.link === link, "the call's link was redialed")
-    }
-
-    /// Deny on a notification while the app is in the background, on a parked link: the
-    /// permission lookup comes back within the reply's budget, and the link parks again after.
-    @Test func aBackgroundDenyOnAParkedLinkGetsItsLookupAnswered() async throws {
-        let rig = try await rig()
-        defer { rig.stop() }
-        let link = try #require(rig.link)
-        rig.live.background()
-        try await waitFor("the park", within: .seconds(10)) { rig.session.link.isParked }
-
-        let reply = PushReply(mac: rig.mac.macID, kind: .permission, sessionId: "s1", permissionId: "perm-1",
-                              action: .deny(optionID: nil))
-        var outcome: Result<Void, any Error>?
-        let delivery = Task { @MainActor in
-            do {
-                try await rig.live.deliver(reply)
-                outcome = .success(())
-            } catch {
-                outcome = .failure(error)
-            }
-        }
-        defer { delivery.cancel() }
-        var watchdog = AwakeDeadline(LiveCoordinator.pushReplyBudget)
-        while outcome == nil, watchdog.hasTimeLeft() { try await Task.sleep(for: .milliseconds(1)) } // test: polls the condition
-        let result = try #require(outcome, "the permission lookup did not answer within the reply's budget")
-        // The fake Mac lists nothing pending: the lookup answered, and said so.
-        #expect(rig.mac.marks.all["info_in"] != nil, "no answer to _acpmux/info reached the phone")
-        if case .failure(let error) = result {
-            #expect((error as? LiveCoordinator.PushReplyFailure)?.reason == .refused(String(localized: "This was already answered.")))
-        }
-        #expect(rig.link === link, "the parked link was redialed")
-        try await waitFor("the park after the reply", within: .seconds(10)) { rig.session.link.isParked }
-        #expect(link.parkCount == 2)
-    }
-}
-
 /// One typed key's send; `failed` once it threw (no-link), so the bench sends it again.
 @MainActor private final class KeyAttempt { var failed = false; var lost = false; var counted = false; var typedAt: Double? }
 
@@ -981,10 +734,9 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
     /// the fake Mac 80 ms away (40 ms each way): per app switch, whether the chat kept its content,
     /// how long the first typed key takes to reach the Mac's daemon (through the terminal's `send`
     /// path, retried every 5 ms while it throws no-link), the round trips that took, and the links
-    /// dialed. The away time is injected (`foreground(after:)`), never slept: the link machine
-    /// decides on it alone. Each row runs twice in the same process: `base` is the pre-fix return
-    /// (`foreground(after: nil)` sends `.resume`, which redials every link, the path every return took
-    /// before), `after` is the return with its away time. Asserts only that the key lands.
+    /// dialed. The away time is not slept: every return sends `.resume`, which redials every
+    /// link whatever the time away, so a row's `away_s` only names it. Asserts only that the key
+    /// lands.
     ///
     /// Two clocks per key: `first_key_*` to the Mac's daemon (it includes the fake wire's 40 ms
     /// one way, a fixed floor no app change moves), and `key_on_link_*` to the key's bytes on the
@@ -1009,7 +761,7 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
         }
         var report: [String] = []
         let rows: [(away: Int, duress: Bool)] = [(1, false), (5, false), (30, false), (300, false), (1, true), (30, true)]
-        for mode in ["base", "after"] { for row in rows {
+        for mode in ["resume"] { for row in rows {
             var keyMillis: [Double] = []
             var linkMillis: [Double] = []
             var roundTrips: [Double] = []
@@ -1029,7 +781,7 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
                 mac.resetKey()
                 let dialsBefore = mac.dials
                 live.background()
-                live.foreground(after: mode == "base" ? nil : .seconds(row.away))
+                live.foreground()
                 let start = ContinuousClock.now
                 // The screen's model, read on every pass until the key lands: never cleared.
                 var contentKept = pre.allSatisfy { id in chat.turns.contains { $0.id == id } }
@@ -1128,7 +880,7 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
 /// terminal is bound to a new connection, or after 3 s), reconnects (links dialed), and the
 /// channel payload bytes the phone received (with the duress stream's share).
 ///
-/// Suspension is modeled, not slept: the away time is injected (`foreground(after:)`), and a
+/// Suspension is modeled, not slept: every return redials (`.resume`) whatever the time away, and a
 /// process suspended for `pathDiesAfter` or longer finds its link stalled: from the moment it
 /// left, nothing crosses it either way and nothing closes it (a carrier's UDP NAT mapping or the
 /// Mac's session gone while the phone sent no keepalive). The coordinator's clock follows wall
@@ -1210,7 +962,7 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
     static func model(_ away: Away, _ reentry: Reentry) -> String {
         let link: String
         if away.seconds == nil { link = "relaunch: new coordinator on the saved snapshot, keys and identity" }
-        else if reentry == .shareSheet { link = "no suspension (the sheet is in-process): link live, foreground(after: nil) only" }
+        else if reentry == .shareSheet { link = "no suspension (the sheet is in-process): link live, foreground() only" }
         else if away.seconds! >= pathDiesAfter { link = "suspended past the path's life: link stalled, never closed" }
         else { link = "suspended: link alive" }
         switch reentry {
@@ -1331,13 +1083,13 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
                 case let seconds?:
                     if reentry == .shareSheet {
                         start = .now
-                        live.foreground(after: nil)
+                        live.foreground()
                     } else {
                         live.background()
                         // Frozen past the path's life: the link died while the phone sent nothing.
                         if seconds >= Self.pathDiesAfter { mac.currentLink?.stall() }
                         start = .now
-                        live.foreground(after: .seconds(seconds))
+                        live.foreground()
                         if reentry == .notificationTap {
                             chat = AgentChatStore(source: session.acpmux.source(sessionID: "s1", summary: Self.summary))
                         }

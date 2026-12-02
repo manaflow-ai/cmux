@@ -1,7 +1,7 @@
 {
   "protocol": "mobile-link",
   "format": 1,
-  "negotiated_in": "hostd version.capabilities; daemon identify/set-client-info; signaling offer/answer lanes and WireGuard version; _link.park encoding",
+  "negotiated_in": "hostd version.capabilities; daemon identify/set-client-info; signaling offer/answer lanes and WireGuard version",
   "legacy": [
     "control:auth/pair",
     "control:auth/unpair",
@@ -27,7 +27,6 @@
     "control:close/not_found",
     "control:close/not_offered",
     "control:close/overflow",
-    "control:close/parked",
     "control:close/phone_closed",
     "control:close/protocol",
     "control:close/rate_limited",
@@ -67,7 +66,6 @@
     "control:ws-close#4000",
     "control:ws-close#4001",
     "control:ws-close#4002",
-    "control:ws-close#4005",
     "event:ack",
     "event:bye",
     "event:endpoints",
@@ -85,7 +83,6 @@
     "event:wg-init",
     "event:wg-relay",
     "event:wg-resp",
-    "event:wg-ticket",
     "field:ack#generation",
     "field:ack#t",
     "field:auth#challenge",
@@ -102,23 +99,18 @@
     "field:close#reason",
     "field:endpoints#endpoints",
     "field:endpoints#generation",
-    "field:endpoints#hop",
-    "field:endpoints#mapped",
-    "field:endpoints#mappedBy",
     "field:endpoints#relayed",
     "field:endpoints#relayedTls",
     "field:endpoints#t",
     "field:error#code",
     "field:error#message",
     "field:error#sessionId",
-    "field:hello#hubVersion",
     "field:hello#macs",
     "field:hello#you",
     "field:link_stat#ack",
     "field:link_stat#echo",
     "field:link_stat#egress",
     "field:link_stat#end",
-    "field:link_stat#hop",
     "field:link_stat#lib",
     "field:link_stat#lost",
     "field:link_stat#marks",
@@ -126,7 +118,6 @@
     "field:link_stat#outboxUs",
     "field:link_stat#path",
     "field:link_stat#pings",
-    "field:link_stat#portmap",
     "field:link_stat#reason",
     "field:link_stat#rtt",
     "field:link_stat#setupMs",
@@ -165,8 +156,6 @@
     "field:link_stat.outboxUs#p50",
     "field:link_stat.outboxUs#p95",
     "field:link_stat.outboxUs#p99",
-    "field:link_stat.portmap#by",
-    "field:link_stat.portmap#used",
     "field:link_stat.rtt#max",
     "field:link_stat.rtt#n",
     "field:link_stat.rtt#p50",
@@ -190,7 +179,6 @@
     "field:mailbox_ack.results#reason",
     "field:mailbox_ack.results#sig",
     "field:open#args",
-    "field:open#background",
     "field:open#delivery",
     "field:open#lane",
     "field:open#service",
@@ -226,22 +214,16 @@
     "field:webrtc-offer#sdp",
     "field:wg-endpoints#endpoints",
     "field:wg-endpoints#generation",
-    "field:wg-endpoints#hop",
-    "field:wg-endpoints#mapped",
-    "field:wg-endpoints#mappedBy",
     "field:wg-endpoints#relayed",
     "field:wg-endpoints#relayedTls",
     "field:wg-init#endpoints",
-    "field:wg-init#hop",
     "field:wg-init#lanes",
     "field:wg-init#overlayIP",
     "field:wg-init#publicKey",
     "field:wg-init#relay",
     "field:wg-init#relayed",
     "field:wg-init#relayedTls",
-    "field:wg-init#ticketEarly",
     "field:wg-init#version",
-    "field:wg-relay#peerRelay",
     "field:wg-resp#endpoints",
     "field:wg-resp#lanes",
     "field:wg-resp#overlayIP",
@@ -257,8 +239,6 @@
     "frame:pong=4",
     "header:authorization",
     "header:x-cmux-build-space",
-    "param:_link.park#encoding",
-    "param:_link.park#hold_ms",
     "param:auth#action",
     "param:auth#appBuild",
     "param:auth#approvalKey",
@@ -269,7 +249,6 @@
     "param:auth#name",
     "param:auth#pushKey",
     "param:auth#pushKeySignature",
-    "service:_link.park",
     "service:acpmux",
     "service:auth",
     "service:catch-up",
@@ -277,7 +256,6 @@
     "service:daemon",
     "service:echo",
     "service:file",
-    "service:lan",
     "service:live-code",
     "service:machine",
     "service:upload",
@@ -342,9 +320,6 @@
     "conversation-tabs-v1": [
       "field:list-workspaces#conversation"
     ],
-    "deflate-v1": [
-      "frame:deflated-data=5"
-    ],
     "file-preview-v1": [
       "field:file-preview#size",
       "param:file-preview#path",
@@ -372,24 +347,6 @@
     ],
     "page-tabs-v1": [
       "field:list-workspaces#page"
-    ],
-    "pair-requests-v1": [
-      "control:pair-requests/answer",
-      "control:pair-requests/list",
-      "param:pair-requests#action",
-      "param:pair-requests#allow",
-      "param:pair-requests#deviceId",
-      "param:pair-requests#fingerprint",
-      "service:pair-requests"
-    ],
-    "peer-relay-v1": [
-      "event:peer_relay",
-      "field:mac#peerRelay",
-      "field:mac.peerRelay#atMs",
-      "field:mac.peerRelay#deviceId",
-      "field:mac.peerRelay#url",
-      "field:mac.peerRelay#userId",
-      "field:peer_relay#url"
     ],
     "phone-frames-v1": [
       "control:phone-frames/scrollback",
@@ -470,11 +427,6 @@
       "field:reach#t",
       "field:reach#via"
     ],
-    "wg-version=3": [
-      "event:metered",
-      "field:metered#addresses",
-      "field:metered#t"
-    ],
     "zstd-stream-v1": [
       "param:acpmux#compressions"
     ]
@@ -482,7 +434,7 @@
   "versions": {
     "hostd-link": 2,
     "link_stat": 1,
-    "wireguard": 3
+    "wireguard": 2
   },
   "accepts": {
     "wireguard": [
@@ -490,5 +442,40 @@
       2,
       3
     ]
+  },
+  "retired": {
+    "control:close/parked": "parked link undone 2026-12-01; a park is refused as unknown_service",
+    "control:pair-requests/answer": "pair-requests undone 2026-12-01; an open is refused as unknown_service",
+    "control:pair-requests/list": "pair-requests undone 2026-12-01; an open is refused as unknown_service",
+    "control:ws-close#4005": "silent-Mac reaper undone 2026-12-01; hostd still reconnects on a 4005 (#68835)",
+    "deflate-v1": "parked link undone 2026-12-01; frame 5 is never sent and stays unused",
+    "event:wg-ticket": "early relay ticket undone 2026-12-01; the ticket comes with wg-resp, as from an older hub",
+    "field:endpoints#hop": "hop PoP undone 2026-12-01; an old peer's hop fields are ignored, TURN stays",
+    "field:endpoints#mapped": "NAT port mapping undone 2026-12-01; the mapped endpoint reads as a plain one",
+    "field:endpoints#mappedBy": "NAT port mapping undone 2026-12-01; the mapped endpoint reads as a plain one",
+    "field:hello#hubVersion": "local hub undone 2026-12-01; a hello's hubVersion is ignored",
+    "field:link_stat#hop": "hop PoP undone 2026-12-01; an old peer's hop fields are ignored, TURN stays",
+    "field:link_stat#portmap": "NAT port mapping undone 2026-12-01; the mapped endpoint reads as a plain one",
+    "field:link_stat.portmap#by": "NAT port mapping undone 2026-12-01; the mapped endpoint reads as a plain one",
+    "field:link_stat.portmap#used": "NAT port mapping undone 2026-12-01; the mapped endpoint reads as a plain one",
+    "field:open#background": "background tier undone 2026-12-01; every open runs in the normal class",
+    "field:wg-endpoints#hop": "hop PoP undone 2026-12-01; an old peer's hop fields are ignored, TURN stays",
+    "field:wg-endpoints#mapped": "NAT port mapping undone 2026-12-01; the mapped endpoint reads as a plain one",
+    "field:wg-endpoints#mappedBy": "NAT port mapping undone 2026-12-01; the mapped endpoint reads as a plain one",
+    "field:wg-init#hop": "hop PoP undone 2026-12-01; an old peer's hop fields are ignored, TURN stays",
+    "field:wg-init#ticketEarly": "early relay ticket undone 2026-12-01; the ticket comes with wg-resp, as from an older hub",
+    "field:wg-relay#peerRelay": "peer relay undone 2026-12-01; no Mac lists it, a wg-relay's peerRelay is ignored",
+    "pair-requests-v1": "pair-requests undone 2026-12-01; the Mac does not list it, an open is refused",
+    "param:_link.park#encoding": "parked link undone 2026-12-01; a park is refused as unknown_service",
+    "param:_link.park#hold_ms": "parked link undone 2026-12-01; a park is refused as unknown_service",
+    "param:pair-requests#action": "pair-requests undone 2026-12-01; an open is refused as unknown_service",
+    "param:pair-requests#allow": "pair-requests undone 2026-12-01; an open is refused as unknown_service",
+    "param:pair-requests#deviceId": "pair-requests undone 2026-12-01; an open is refused as unknown_service",
+    "param:pair-requests#fingerprint": "pair-requests undone 2026-12-01; an open is refused as unknown_service",
+    "peer-relay-v1": "peer relay undone 2026-12-01; no Mac lists it, a wg-relay's peerRelay is ignored",
+    "service:_link.park": "parked link undone 2026-12-01; a park is refused as unknown_service",
+    "service:lan": "direct LAN path undone 2026-12-01; an open is refused as unknown_service",
+    "service:pair-requests": "pair-requests undone 2026-12-01; an open is refused as unknown_service",
+    "wg-version=3": "cell beside Wi-Fi undone 2026-12-01; a version-3 peer's metered message is skipped"
   }
 }

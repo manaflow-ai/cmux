@@ -42,9 +42,6 @@ public enum CmuxMobilePreferences {
         /// Settings → Transport → Align Keepalives (off by default); read at each dial and by
         /// the app's keepalive timers (`KeepaliveBeat.defaultsKey`, the same key).
         public static let alignKeepalives = "cmuxMobile.settings.alignKeepalives"
-        /// Settings → Transport → Direct on Wi-Fi (on by default); read at each dial
-        /// (`FFIMacLinkDialer.applyLanDirectToCore`, the same key).
-        public static let lanDirect = "cmuxMobile.settings.lanDirect"
         /// Settings → Transport → Tailscale Carrier (off by default; `off`, `direct-only`, `on`); read at
         /// each dial (`FFIMacLinkDialer.applyTailnetCarrierToCore`, the same key).
         public static let tailnetCarrier = "cmuxMobile.settings.tailnetCarrier"

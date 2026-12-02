@@ -119,16 +119,6 @@ pub trait Underlay: Send + 'static {
         self.send(datagram);
     }
 
-    /// Send one data datagram of a class Braid duplicates
-    /// (`cmux_braid_class::Class::duplicates`, RFD 0164 class 0): a carrier
-    /// with several live paths sends one copy on each of the best two, and
-    /// the far end keeps the first (WireGuard's replay window drops the
-    /// other). Repair data never comes here, only the datagram itself. The
-    /// default sends it once, as [`send_classified`](Underlay::send_classified).
-    fn send_duplicated(&mut self, datagram: &[u8], priority: Priority) {
-        self.send_classified(datagram, priority);
-    }
-
     /// Send one liveness datagram (`WgDatagramSocket::send_liveness`): a
     /// single datagram, in the interactive class, never repaired or
     /// replayed (its sender resends it). `answer`: it answers the peer's
@@ -147,10 +137,6 @@ pub trait Underlay: Send + 'static {
 
     /// Probes due at `now`. The driver calls this only while the session
     /// carries traffic; a carrier with one path never probes.
-    /// Hold routine path probes until `floor`, or lift the hold
-    /// (`PathWatch::hold_routine`). An underlay without probes ignores it.
-    fn hold_routine_probes(&mut self, _floor: Option<Instant>) {}
-
     fn poll_probes(&mut self, _now: Instant) -> DueProbes {
         DueProbes::default()
     }
@@ -190,15 +176,6 @@ pub trait Underlay: Send + 'static {
     /// socket can keep sending to the same place.
     fn peer_hint(&self) -> Option<SocketAddr> {
         None
-    }
-
-    /// Whether the carrier moved the session to another route since the last
-    /// call (a switch, datagrams going on every path after the current one
-    /// went quiet, or the peer roaming to a new address). The driver then has
-    /// the tunnel's TCP resend what was in flight at once, instead of waiting
-    /// out a timer that backed off while the old route lost it.
-    fn take_path_change(&mut self) -> bool {
-        false
     }
 }
 
@@ -384,18 +361,7 @@ pub struct SocketPath<S> {
     retry: Option<Pin<Box<Sleep>>>,
     retry_after: Duration,
     refusals: u32,
-    /// The peer roamed to a new address after a silence, since the last
-    /// `take_path_change`.
-    roamed: bool,
-    /// When the peer last sent an authenticated datagram, from any address.
-    heard: Option<Instant>,
 }
-
-/// How long the peer must have been silent before a datagram from a new
-/// address counts as the peer moving off a lost path: the multipath
-/// selector's shortest silence window, so a path cut under a stream counts and
-/// paths that alternate while both answer do not.
-const ROAM_QUIET: Duration = Duration::from_millis(100);
 
 /// The default underlay: one UDP socket, one peer address.
 pub type UdpUnderlay = SocketPath<UdpSocket>;
@@ -413,8 +379,6 @@ impl<S: DatagramSocket> SocketPath<S> {
             retry: None,
             retry_after: INTERFACE_RETRY_MIN,
             refusals: 0,
-            roamed: false,
-            heard: None,
         }
     }
 
@@ -585,15 +549,7 @@ impl<S: DatagramSocket> Underlay for SocketPath<S> {
 
     fn authenticated(&mut self, origin: Origin) {
         if let Some(addr) = origin.addr {
-            // Learning the first address is not a move, and neither is a peer
-            // whose datagrams alternate between live paths (probes on one,
-            // data on another). A new address after the peer went silent is:
-            // whatever was sent to the old one in that silence is lost.
-            let now = Instant::now();
-            let quiet = self.heard.is_none_or(|heard| now - heard >= ROAM_QUIET);
-            self.roamed |= quiet && self.peer.is_some_and(|peer| peer != addr);
             self.peer = Some(addr);
-            self.heard = Some(now);
         }
     }
 
@@ -603,10 +559,6 @@ impl<S: DatagramSocket> Underlay for SocketPath<S> {
 
     fn peer_hint(&self) -> Option<SocketAddr> {
         self.peer
-    }
-
-    fn take_path_change(&mut self) -> bool {
-        std::mem::take(&mut self.roamed)
     }
 }
 

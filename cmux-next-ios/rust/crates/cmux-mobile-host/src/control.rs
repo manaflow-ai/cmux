@@ -388,16 +388,6 @@ pub enum Event {
     Unpaired {
         phone_device_id: String,
     },
-    /// Another of the person's paired devices (`by_device_id`) answered the waiting request of
-    /// `phone_device_id` with these keys (`pair_requests.rs`): the app answers it as the person's
-    /// Allow or Don't Allow, only while that request with these keys still waits.
-    PairAnswer {
-        phone_device_id: String,
-        identity_key: String,
-        approval_key: String,
-        allow: bool,
-        by_device_id: String,
-    },
     /// A phone opened browser tab `tab`: start the app's browser host on
     /// `url` and answer with `browser` (or `browser_failed`) for `request`.
     NeedBrowser {
@@ -508,8 +498,6 @@ pub fn spawn_stdin_reader() -> Supplied {
                     resolve_cloud_links(request, paid, desktops, links);
                 }
                 Some(Inbound::DropPhone { phone_device_id }) => {
-                    // A removed phone resumes no dormant tunnel either.
-                    cmux_mobile_link::dial::wireguard::dormant::forget(&phone_device_id);
                     let _ =
                         DROPS.get_or_init(|| broadcast::channel(16).0).send(phone_device_id.to_lowercase());
                 }
@@ -553,7 +541,6 @@ pub fn path_name(path: cmux_mobile_link::dial::LinkPath) -> &'static str {
         cmux_mobile_link::dial::LinkPath::Direct => "direct",
         cmux_mobile_link::dial::LinkPath::Turn => "turn",
         cmux_mobile_link::dial::LinkPath::TurnTls => "turn-tls",
-        cmux_mobile_link::dial::LinkPath::Hop => "hop",
         cmux_mobile_link::dial::LinkPath::HttpsRelay => "https-relay",
         cmux_mobile_link::dial::LinkPath::NoPath => "none",
     }

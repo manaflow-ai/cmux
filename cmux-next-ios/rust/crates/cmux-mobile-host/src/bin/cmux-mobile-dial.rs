@@ -4,14 +4,7 @@
 //!            [--transport webrtc|wireguard]... [--relay-only] [--block-udp]
 //!            [--drop-wireguard] [--proxy-only]
 //!            [--exclude-cgnat] [--bytes N] [--daemon] [--pings N] [--no-turn]
-//!            [--no-turn-prewarm] [--relay] [--init-after-gather] [--tunnel-after-gather]
-//!   cmux-mobile-dial --local --mac MAC_DEVICE_ID [--local-addr HOST:PORT]... [...]
-//!
-//! `--local` (ultra-connectivity P7) dials with no Worker and no internet:
-//! it browses mDNS for the Mac's `_cmux-link._tcp` ad (or takes
-//! `--local-addr`), signals through the Mac's local hub, and offers no ICE
-//! servers. It needs no `--base-url`, `--token-file` or `--team`; the JSON
-//! adds `discover_ms` (the browse) and `local: true`.
+//!            [--relay]
 //!
 //! Prints one JSON line per transport: connect time, path, RTT, echo
 //! throughput, and the daemon `identify` answer.
@@ -26,12 +19,7 @@
 //!
 //! `--relay` joins cmux's WebSocket relay at `--base-url` (PROTOCOL.md
 //! "WebSocket relay") with the same token, as the app does, so relay first
-//! runs: the early join, `wg-init` before the STUN and TURN gather, the
-//! tunnel on the Mac's answer before the gather ends. Without it the dial has
-//! no relay, as before. `--init-after-gather` and `--tunnel-after-gather` are
-//! relay first's baselines (measurement only): the offer waits for the gather,
-//! and the tunnel waits for it, as before each went first. netlab's
-//! relay-legs.sh times both sides of RFD 0142 R1 with these.
+//! runs. Without it the dial has no relay, as before.
 //!
 //! `--hold-seconds S` keeps the link up for S seconds instead and probes it:
 //! a 16-byte echo every `--probe-ms` (200), one JSON event line per answer
@@ -51,9 +39,7 @@
 //!
 //! As the app does, `GET /v1/ice` runs beside the signaling socket's open
 //! (the device registration, which the app does at sign-in, comes first and
-//! is not timed), and once ICE answers a WireGuard dial's TURN allocation
-//! starts beside the rest of the open (`EarlyTurn`, as a redial's does beside
-//! its reconnect). `--no-turn-prewarm` leaves the allocation to the dial.
+//! is not timed); the dial starts once both have answered.
 //! `ice_fetch_ms` is `/v1/ice`'s time and `connect_ms` the time from its
 //! answer to link up, so `ice_fetch_ms + connect_ms` stays the link up time
 //! (now with ICE and signaling overlapped); `timings` count from the start of
@@ -86,9 +72,6 @@ struct Args {
     daemon: bool,
     pings: usize,
     stock_ice_waits: bool,
-    no_turn_prewarm: bool,
-    local: bool,
-    local_addrs: Vec<std::net::SocketAddr>,
     hold_seconds: f64,
     probe_ms: u64,
     watch_net: bool,
@@ -97,8 +80,6 @@ struct Args {
     turn_ca: Option<String>,
     network_probe_ms: u64,
     relay: bool,
-    init_after_gather: bool,
-    tunnel_after_gather: bool,
 }
 
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
@@ -116,14 +97,12 @@ fn parse() -> Result<Args> {
     let (mut stock_ice_waits, mut block_udp) = (false, false);
     let (mut drop_wireguard, mut proxy_only) = (false, false);
     let (mut bytes, mut pings) = (10 * 1024 * 1024, 20);
-    let (mut no_input_lane, mut no_turn_prewarm) = (false, false);
-    let mut local = false;
-    let mut local_addrs = Vec::new();
+    let mut no_input_lane = false;
     let mut turn_ca = None;
     let mut network_probe_ms = 1000;
     let (mut hold_seconds, mut probe_ms, mut watch_net, mut dead_after_ms) = (0.0, 200, false, 0);
     let mut device_file = None;
-    let (mut relay, mut init_after_gather, mut tunnel_after_gather) = (false, false, false);
+    let mut relay = false;
     while let Some(arg) = args.next() {
         let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
         match arg.as_str() {
@@ -147,43 +126,21 @@ fn parse() -> Result<Args> {
             "--turn-ca" => turn_ca = Some(value()?),
             "--network-probe-ms" => network_probe_ms = value()?.parse()?,
             "--no-input-lane" => no_input_lane = true,
-            "--no-turn-prewarm" => no_turn_prewarm = true,
             "--daemon" => daemon = true,
             "--stock-ice-waits" => stock_ice_waits = true,
-            "--local" => local = true,
-            "--local-addr" => {
-                local = true;
-                local_addrs.push(value()?.parse().context("--local-addr is HOST:PORT")?);
-            }
             "--hold-seconds" => hold_seconds = value()?.parse()?,
             "--probe-ms" => probe_ms = value()?.parse()?,
             "--watch-net" => watch_net = true,
             "--dead-after-ms" => dead_after_ms = value()?.parse()?,
             "--device-file" => device_file = Some(value()?),
             "--relay" => relay = true,
-            "--init-after-gather" => init_after_gather = true,
-            "--tunnel-after-gather" => tunnel_after_gather = true,
             other => bail!("unknown argument {other}"),
         }
     }
-    let token = match (local, token_file) {
-        (true, None) => String::new(),
-        (_, token_file) => {
-            let token_file = token_file.context("--token-file is required")?;
-            std::fs::read_to_string(&token_file).with_context(|| format!("reading {token_file}"))?
-        }
-    };
+    let token_file = token_file.context("--token-file is required")?;
+    let token = std::fs::read_to_string(&token_file).with_context(|| format!("reading {token_file}"))?;
     if transports.is_empty() {
-        // A local dial is WireGuard's: the phone's link to a Mac beside it.
-        transports = if local {
-            vec![TransportKind::WireGuard]
-        } else {
-            vec![TransportKind::WebRtc, TransportKind::WireGuard]
-        };
-    }
-    if local {
-        base_url.get_or_insert_default();
-        team.get_or_insert_default();
+        transports = vec![TransportKind::WebRtc, TransportKind::WireGuard];
     }
     Ok(Args {
         base_url: base_url.context("--base-url is required")?,
@@ -202,9 +159,6 @@ fn parse() -> Result<Args> {
         daemon,
         pings,
         stock_ice_waits,
-        no_turn_prewarm,
-        local,
-        local_addrs,
         hold_seconds,
         probe_ms: probe_ms.max(10),
         watch_net,
@@ -213,8 +167,6 @@ fn parse() -> Result<Args> {
         turn_ca,
         network_probe_ms,
         relay,
-        init_after_gather,
-        tunnel_after_gather,
     })
 }
 
@@ -232,13 +184,7 @@ fn millis(duration: Duration) -> f64 {
     (duration.as_secs_f64() * 10_000.0).round() / 10.0
 }
 
-/// How long `--local` browses mDNS for the Mac's ad.
-const BROWSE_WAIT: Duration = Duration::from_secs(5);
-
 async fn run(args: &Args, kind: TransportKind) -> Result<serde_json::Value> {
-    if args.local {
-        return run_local(args, kind).await;
-    }
     let api = ApiClient::new(&args.base_url, &args.token);
     // The phone's device id: registered once (the app does it at sign-in) when
     // --device-file keeps it, else a new device registered for this run.
@@ -281,8 +227,7 @@ async fn run(args: &Args, kind: TransportKind) -> Result<serde_json::Value> {
             },
         ));
     }
-    // `/v1/ice` beside the signaling socket's open, as the app does; the TURN
-    // allocation starts once ICE answers.
+    // `/v1/ice` beside the signaling socket's open, as the app does.
     let ice = async {
         let mut ice_servers = api.ice().await.map(|c| c.ice_servers).unwrap_or_default();
         let ice_fetch = started.elapsed();
@@ -293,15 +238,7 @@ async fn run(args: &Args, kind: TransportKind) -> Result<serde_json::Value> {
             }
             ice_servers.retain(|server| !server.urls.is_empty());
         }
-        let early = if args.no_turn_prewarm {
-            None
-        } else {
-            cmux_mobile_link::dial::EarlyTurn::for_dial(
-                kind,
-                &DialOptions { ice_servers: ice_servers.clone(), ..options.clone() },
-            )
-        };
-        (ice_servers, ice_fetch, early)
+        (ice_servers, ice_fetch)
     };
     let signaling = async {
         let signaling = SignalingClient::connect(&args.base_url, &args.token, &args.team, &device).await;
@@ -309,45 +246,16 @@ async fn run(args: &Args, kind: TransportKind) -> Result<serde_json::Value> {
         timeline.mark("signaling_open");
         signaling.map(|signaling| (signaling, signaled))
     };
-    let ((ice_servers, ice_fetch, early), signaling) = tokio::join!(ice, signaling);
+    let ((ice_servers, ice_fetch), signaling) = tokio::join!(ice, signaling);
     let (signaling, signaled) = signaling?;
     let turn_urls = cmux_mobile_link::dial::turn_url_count(&ice_servers);
     let options = DialOptions { ice_servers, ..options };
     // From ICE's answer, so that ice_fetch_ms + connect_ms is the link up time.
     let mut result =
-        measure(args, kind, signaling, options, early, started + ice_fetch, signaled, ice_fetch, device)
-            .await?;
-    result["turn_prewarm"] = json!(!args.no_turn_prewarm);
+        measure(args, kind, signaling, options, started + ice_fetch, signaled, ice_fetch, device).await?;
     result["ice_beside_signaling"] = json!(true);
     result["ice_fetch_ms"] = json!(millis(ice_fetch));
     result["ice_turn_urls"] = json!(turn_urls);
-    Ok(result)
-}
-
-/// `--local`: find the Mac's hub (mDNS, or `--local-addr`), signal through it.
-async fn run_local(args: &Args, kind: TransportKind) -> Result<serde_json::Value> {
-    let browse_started = Instant::now();
-    let addresses = if args.local_addrs.is_empty() {
-        cmux_mobile_host::local_link::browse(&args.mac, None, BROWSE_WAIT).await
-    } else {
-        cmux_mobile_link::local::ordered(args.local_addrs.clone())
-    };
-    let discover = browse_started.elapsed();
-    if addresses.is_empty() {
-        bail!("no local ad for Mac {} within {}s", args.mac, BROWSE_WAIT.as_secs());
-    }
-    let device = uuid::Uuid::new_v4().to_string();
-    let started = Instant::now();
-    let timeline = cmux_mobile_link::Timeline::starting_at(started);
-    let signaling = cmux_mobile_link::local::connect_hub(&addresses, &device).await?;
-    let signaled = started.elapsed();
-    timeline.mark("signaling_open");
-    let options = dial_options(args, &timeline)?;
-    let mut result =
-        measure(args, kind, signaling, options, None, started, signaled, Duration::ZERO, device).await?;
-    result["local"] = json!(true);
-    result["discover_ms"] = json!(millis(discover));
-    result["hub_addresses"] = json!(addresses.iter().map(ToString::to_string).collect::<Vec<_>>());
     Ok(result)
 }
 
@@ -362,8 +270,6 @@ fn dial_options(args: &Args, timeline: &cmux_mobile_link::Timeline) -> Result<Di
         input_lane: !args.no_input_lane,
         timeline: timeline.clone(),
         stock_ice_waits: args.stock_ice_waits,
-        init_after_gather: args.init_after_gather,
-        tunnel_after_gather: args.tunnel_after_gather,
         turn_tls_roots: args.turn_ca.as_deref().map(turn_roots).transpose()?,
         ..DialOptions::default()
     })
@@ -376,22 +282,14 @@ async fn measure(
     kind: TransportKind,
     signaling: SignalingClient,
     options: DialOptions,
-    early: Option<cmux_mobile_link::dial::EarlyTurn>,
     connect_from: Instant,
     signaled: Duration,
     ice_fetch: Duration,
     device: String,
 ) -> Result<serde_json::Value> {
     let timeline = options.timeline.clone();
-    let connected = cmux_mobile_link::dial::connect_with_early_turn(
-        &signaling,
-        &args.mac,
-        kind,
-        &options,
-        LinkConfig::default(),
-        early,
-    )
-    .await?;
+    let connected =
+        cmux_mobile_link::dial::connect(&signaling, &args.mac, kind, &options, LinkConfig::default()).await?;
     let connect = connect_from.elapsed();
     if args.hold_seconds > 0.0 {
         let path = format!("{:?}", *connected.path.borrow()).to_lowercase();
@@ -491,11 +389,10 @@ async fn measure(
         "transport": format!("{kind:?}").to_lowercase(),
         "relay_only": args.relay_only,
         "relay": args.relay,
-        "init_after_gather": args.init_after_gather,
-        "tunnel_after_gather": args.tunnel_after_gather,
         "block_udp": args.block_udp,
         "no_turn": args.no_turn,
         "path": path,
+        "ice_fetch_ms": millis(ice_fetch),
         "signaling_ms": millis(signaled),
         "connect_ms": millis(connect),
         "timings": marks,
@@ -576,26 +473,30 @@ async fn hold(
                 if now != last {
                     event(json!({"event": "net-change", "from": last, "to": now, "epoch_ms": epoch_ms()}));
                     last = now;
-                    // As the app (cmux-mobile-link-ffi network_changed_on): roam, and at the same
-                    // time open a new signaling socket, the old one probed beside it
-                    // (`after_network_change`), and rehome onto the new one.
+                    // As the app (cmux-mobile-link-ffi network_changed_on): roam, open a new
+                    // signaling socket and rehome onto it; the old one is probed only when no
+                    // new one opens.
                     let roam = tokio::spawn(cmux_mobile_link::dial::wireguard::network_changed());
                     let current = shared.lock().await.clone();
-                    let open = SignalingClient::connect(&base_url, &token, &team, &device);
-                    use cmux_mobile_link::signaling::{AfterNetworkChange, after_network_change};
-                    match after_network_change(Some(&current), open).await {
-                        AfterNetworkChange::Opened(fresh) => {
+                    match SignalingClient::connect(&base_url, &token, &team, &device).await {
+                        Ok(fresh) => {
                             let moved = cmux_mobile_link::dial::wireguard::rehome(&fresh);
                             event(json!({"event": "rehomed", "sessions": moved, "epoch_ms": epoch_ms()}));
                             current.close();
                             *shared.lock().await = fresh;
                         }
-                        AfterNetworkChange::OldAnswered { .. } => {
-                            event(json!({"event": "signaling-alive", "epoch_ms": epoch_ms()}));
+                        Err(error) if current.probe(Duration::from_secs(1)).await => {
+                            let moved = cmux_mobile_link::dial::wireguard::rehome(&current);
+                            event(json!({
+                                "event": "signaling-alive",
+                                "sessions": moved,
+                                "error": error.to_string(),
+                                "epoch_ms": epoch_ms(),
+                            }));
                         }
-                        AfterNetworkChange::Failed(error) => event(json!({
+                        Err(error) => event(json!({
                             "event": "signaling-failed",
-                            "error": error.map(|e| e.to_string()).unwrap_or_default(),
+                            "error": error.to_string(),
                             "epoch_ms": epoch_ms(),
                         })),
                     }

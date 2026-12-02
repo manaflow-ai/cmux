@@ -34,8 +34,8 @@ everything in flight. A probe resends the oldest unacknowledged segment once
 `max(2 * SRTT, 10 ms) + max_ack_delay` passes with no ACK of new data,
 keeps the congestion window, and leaves the RTO's deadline as it was. It runs
 only in ESTABLISHED and CLOSE-WAIT, only after an RTT measurement, only when it
-would fire before the RTO, and at most once per ACK of new data. cmux-wg turns
-it on with a 25 ms allowance.
+would fire before the RTO, and at most once per ACK of new data. cmux-wg
+leaves it off.
 
 The patch also adds SACK loss recovery (RFC 6675), off by default:
 `Socket::set_sack_recovery(true)`. smoltcp already offers SACK in its SYN and
@@ -80,8 +80,8 @@ on, and builds smoltcp with a 32-range assembler
 out-of-order segment past its fourth hole.
 
 `Socket::path_changed()` is for a tunnel whose route under the connection
-changed (cmux-wg calls it when its multipath underlay leaves the path that
-carried the session, or the peer roams). With data unacknowledged, the socket
+changed (cmux-wg reaches it through `set_retransmit_paused(false)` below; it no
+longer calls it when its multipath underlay leaves a path or the peer roams). With data unacknowledged, the socket
 resends from the oldest unacknowledged byte at its next poll, as an RTO would,
 slow start included, but its RTO returns to the RTT estimate's value instead of
 doubling: the losses were the old route's. With nothing in flight it resends
@@ -167,36 +167,6 @@ waited for the RTO, which Karn's backoff stretched past the user timeout under
 heavy loss; with a window that loss does not shrink, that failed 2 of the first 48
 seeds of cmux-wg's tunnel TCP model at 12% loss. The detector is
 `test_sack_lost_resend_of_the_head_goes_again_once_later_data_is_sacked`.
-
-A keep-alive probe from the remote (one octet or none, just below the receive
-window) counts as hearing from it for the user timeout. On the passive side
-(the socket listened) it also pushes the socket's own next probe to 1.25
-keep-alive intervals out. Upstream answered the probe but refreshed neither the
-timeout nor the idle timer, so both ends of an idle connection probed on their
-own clocks: two probes and two ACKs per interval. Now the active end keeps
-probing, the passive end only answers, and its timeout is fed by those probes
-as it was by the ACKs of its own. When the remote goes quiet the deferred probe
-goes out as before. Only one side defers: probes that crossed would defer both
-alike, and both would still fire together. The idle refresh that any segment
-triggers never moves a deferred probe earlier: the ACK to a probe of ours that
-crossed the remote's would undo the deferral. Nothing changes on the wire, so
-any peer works. The detectors are
-`test_remote_keep_alive_defers_ours_and_counts_as_heard`,
-`test_remote_keep_alive_deferral_survives_a_crossing_ack` and
-`test_remote_keep_alive_leaves_the_active_sides_beat`.
-
-An ACK that arrives while our receive window is closed counts for the user
-timeout. Upstream dropped every segment past a zero window whole: a data
-segment got an ACK back, a pure ACK off the window edge got a challenge ACK,
-and neither refreshed `remote_last_ts`, so a peer that kept acknowledging our
-data while we could not take its data was reset at the user timeout with
-bytes still being acknowledged. Now such a segment (in a synchronized state,
-with an ACK, not a SYN, FIN or RST) is processed for its ACK and window with
-its payload trimmed, as RFC 9293 3.10.7.4 asks ("special allowance should be
-made to accept valid ACKs"), and gets the same reply as before. The timeout
-itself stays an idle timer: 60 s with nothing heard is still 60 s. The
-detectors are `test_timeout_is_not_a_cap_on_an_acked_transfer` and
-`test_timeout_counts_acks_past_a_zero_window`.
 
 The changes are in `src/socket/tcp/congestion/cubic.rs`,
 `src/socket/tcp/congestion/bbr.rs` and `src/socket/tcp.rs`, each marked

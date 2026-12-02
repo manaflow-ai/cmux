@@ -1,6 +1,6 @@
 {
   "about": "The phone's connection contract at the FFI boundary (cmux-next-ios/contract/README.md). Rust reads it in cmux-mobile-link-ffi/tests/connection_contract.rs; Swift reads the same file in CmuxMobileLinkFFILinuxTests/ConnectionContractTests.swift (through the real binding), CmuxMobileLiveTests/ConnectionContractScenarioTests.swift (LinkMachine) and CmuxMobileModelTests/ConnectionContractCopyTests.swift (the Mac view's words). A Rust change to an event, a resolution or a protocol version fails the Rust test until this file says what changed; the file's change then fails the Swift tests until iOS handles it.",
-  "link_event_variants": ["Connecting", "Connected", "PathChanged", "Rtt", "Media", "Disconnected", "Suspect"],
+  "link_event_variants": ["Connecting", "Connected", "PathChanged", "Rtt", "Media", "Disconnected"],
   "media_state_variants": ["Off", "Connecting", "Up", "Failed"],
   "reachability_kinds": ["Connected", "Connecting", "NotConnected", "Slow", "Offline", "NoAnswer", "ServiceDown", "AuthRequired", "NotAllowed", "PhoneOffline"],
   "reachability": [
@@ -60,24 +60,23 @@
       ]
     },
     {
-      "name": "a surface opens (attach) while the redial is in flight",
+      "name": "a surface opened (attach) while the redial is in flight waits for it",
       "behaviour": "attach-during-reconnect",
       "steps": [
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
         {"do": "link", "event": "Disconnected", "reason": "peer closed", "phase": "connecting", "effects": ["close", "dial"]},
-        {"do": "open", "phase": "connecting", "effects": []},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []}
       ]
     },
     {
-      "name": "a surface opens (attach) while the redial waits out its backoff",
+      "name": "a surface opened (attach) while the redial waits out its backoff waits for the retry",
       "behaviour": "attach-during-reconnect",
       "steps": [
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
         {"do": "dial_failed", "phase": "connecting", "effects": ["dial"]},
         {"do": "dial_failed", "phase": "waiting", "effects": ["scheduleRetry"]},
-        {"do": "open", "phase": "connecting", "effects": ["dial"]},
+        {"do": "retry_due", "phase": "connecting", "effects": ["dial"]},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []}
       ]
     },
@@ -89,42 +88,29 @@
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
         {"do": "target_offline", "phase": "connected", "effects": ["quickProbe"]},
         {"do": "probe_failed", "phase": "macOffline", "effects": ["close"]},
-        {"do": "open", "phase": "connecting", "effects": ["dial"]},
-        {"do": "dial_failed", "phase": "macOffline", "effects": []},
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []}
       ]
     },
     {
-      "name": "Mac silent while listed online: suspect, standby beside the redial",
+      "name": "Mac silent while listed online: a failed probe closes the link and redials",
       "behaviour": "mac-asleep-offline",
       "steps": [
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
-        {"do": "link", "event": "Suspect", "silent_millis": 5000, "phase": "connected", "effects": ["quickProbe"]},
-        {"do": "probe_failed", "phase": "connecting", "effects": ["keepStandby", "dial"]},
+        {"do": "probe_failed", "phase": "connecting", "effects": ["close", "dial"]},
         {"do": "dial_failed", "phase": "connecting", "effects": ["dial"]},
         {"do": "dial_failed", "phase": "waiting", "effects": ["scheduleRetry"]},
         {"do": "mac_signaled", "phase": "connecting", "effects": ["dial"]},
-        {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": ["closeStandby"]}
+        {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []}
       ]
     },
     {
-      "name": "a blackout the link survives: suspect, then a pong",
-      "behaviour": "drop+reconnect",
-      "steps": [
-        {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
-        {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
-        {"do": "link", "event": "Suspect", "silent_millis": 3000, "phase": "connected", "effects": ["quickProbe"]},
-        {"do": "link", "event": "Rtt", "millis": 25, "phase": "connected", "effects": []}
-      ]
-    },
-    {
-      "name": "network change: a dial restarts, a live link roams in place",
+      "name": "network change: a dial in flight runs on, a live link roams in place, a backoff ends",
       "behaviour": "network-change",
       "steps": [
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
-        {"do": "network_changed", "phase": "connecting", "effects": ["dial"]},
+        {"do": "network_changed", "phase": "connecting", "effects": []},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
         {"do": "network_changed", "phase": "connected", "effects": []},
         {"do": "link", "event": "PathChanged", "path": "Turn", "phase": "connected", "effects": []},
@@ -137,36 +123,14 @@
       ]
     },
     {
-      "name": "background a moment: the Mac parks the link, resume roams it",
+      "name": "background and back: the link kept across suspension is closed and redialed",
       "behaviour": "background-foreground",
       "steps": [
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
-        {"do": "background", "phase": "connected", "effects": ["park"]},
-        {"do": "parked", "phase": "connected", "effects": []},
-        {"do": "resumed", "away_ms": 5000, "phase": "connected", "effects": ["resumeParked"]},
-        {"do": "link", "event": "Rtt", "millis": 20, "phase": "connected", "effects": []}
-      ]
-    },
-    {
-      "name": "background a moment, an older Mac refuses the park: keep and probe",
-      "behaviour": "background-foreground",
-      "steps": [
-        {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
-        {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
-        {"do": "background", "phase": "connected", "effects": ["park"]},
-        {"do": "resumed", "away_ms": 5000, "phase": "connected", "effects": ["quickProbe"]}
-      ]
-    },
-    {
-      "name": "background two minutes: redial with the old link kept beside it",
-      "behaviour": "background-foreground",
-      "steps": [
-        {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
-        {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
-        {"do": "background", "phase": "connected", "effects": ["park"]},
-        {"do": "resumed", "away_ms": 120000, "phase": "connecting", "effects": ["keepStandby", "dial"]},
-        {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": ["closeStandby"]}
+        {"do": "background", "phase": "connected", "effects": []},
+        {"do": "resume", "phase": "connecting", "effects": ["close", "dial"]},
+        {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []}
       ]
     },
     {
@@ -175,7 +139,7 @@
       "steps": [
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
         {"do": "background", "phase": "connecting", "effects": []},
-        {"do": "resumed", "away_ms": 60000, "phase": "connecting", "effects": ["close", "dial"]},
+        {"do": "resume", "phase": "connecting", "effects": ["close", "dial"]},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
         {"do": "foreground", "phase": "connected", "effects": ["probe"]}
       ]
@@ -195,12 +159,8 @@
   ],
   "behaviours": ["connect", "drop+reconnect", "attach-during-reconnect", "mac-asleep-offline", "network-change", "background-foreground", "media"],
   "versions": [
-    {"name": "WG_VERSION", "value": 3, "old_peer": "A version-0 or -2 peer: relay frames, reach and trickle stay beside version 3; a feature checks the version that brought it.", "guards": [["cmux-mobile-link/src/dial/wireguard.rs", "a_version_2_peer_keeps_reach_and_trickle_beside_version_3"], ["cmux-mobile-link/tests/loopback.rs", "wireguard_with_an_older_peer_confirms_by_its_datagrams"]]},
-    {"name": "WG_REACH_VERSION", "value": 2, "old_peer": "A peer below 2 gets relay frames and the three-second relay rule.", "guards": [["cmux-mobile-link/tests/https_relay.rs", "an_older_peer_keeps_the_three_second_relay_rule"], ["cmux-mobile-link/tests/https_relay.rs", "an_older_phone_against_a_new_mac_keeps_the_three_second_relay_rule"]]},
-    {"name": "MULTIPATH_VERSION", "value": 3, "old_peer": "A peer below 3 never gets a second socket's datagrams or the metered message.", "guards": [["cmux-mobile-link/src/dial/wireguard_roam.rs", "metered_messages_old_and_new"]]},
-    {"name": "AD_VERSION", "value": 1, "old_peer": "A newer ad version is skipped; a missing one reads as 1.", "guards": [["cmux-mobile-link/src/local.rs", "lockstep_newer_ad_version_is_skipped_by_this_browser"], ["cmux-mobile-link/src/local.rs", "lockstep_unknown_keys_and_missing_version_read_as_v1"]]},
-    {"name": "HUB_VERSION", "value": 1, "old_peer": "Either side missing hubVersion is version 0: the common signaling subset, unknown fields forwarded, unknown types ignored.", "guards": [["cmux-mobile-link/src/signaling.rs", "lockstep_hello_hub_version_both_ways"], ["cmux-mobile-link/src/local_hub.rs", "lockstep_old_phone_against_new_hub"], ["cmux-mobile-link/src/local_hub.rs", "lockstep_new_phone_against_old_and_new_hub"]]},
-    {"name": "park", "value": null, "old_peer": "An older Mac refuses the park: the phone keeps the link and probes it on return.", "guards": [["cmux-mobile-link/src/link.rs", "an_older_mac_refuses_the_park"]]},
+    {"name": "WG_VERSION", "value": 2, "old_peer": "A version-0 peer: relay frames, confirmed by its datagrams. A version-3 peer (2026-11-25 to 2026-12-01) keeps reach, and its metered message is skipped; a feature checks the version that brought it.", "guards": [["cmux-mobile-link/src/dial/wireguard.rs", "a_version_3_peer_keeps_reach_beside_version_2"], ["cmux-mobile-link/src/dial/wireguard_roam.rs", "a_version_3_peers_metered_message_is_skipped"], ["cmux-mobile-link/tests/loopback.rs", "wireguard_with_an_older_peer_confirms_by_its_datagrams"]]},
+    {"name": "WG_REACH_VERSION", "value": 2, "old_peer": "A peer below 2 sends no reach: its authenticated datagrams confirm the route. A version-3 peer still reads reach.", "guards": [["cmux-mobile-link/tests/loopback.rs", "wireguard_with_an_older_peer_confirms_by_its_datagrams"], ["cmux-mobile-link/src/dial/wireguard.rs", "a_version_3_peer_keeps_reach_beside_version_2"]]},
     {"name": "media lane", "value": null, "old_peer": "An older Mac or phone gets no media lane: browser video stays on the channel.", "guards": [["cmux-mobile-link/tests/media.rs", "wireguard_with_an_older_mac_stays_on_the_channel"], ["cmux-mobile-link/tests/media.rs", "wireguard_with_an_older_phone_stays_on_the_channel"]]}
   ]
 }

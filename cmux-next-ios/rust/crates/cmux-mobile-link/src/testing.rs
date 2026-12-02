@@ -32,8 +32,8 @@ mod relay_cache;
 mod shaped;
 pub use hub::{FakeHub, FakeHubMode, FakeHubStats};
 pub use shaped::{
-    Direction, LINK_PROFILES_JSON, LinkProfile, PeriodicLoss, RadioModel, radio_wakes, set_link_profile,
-    set_periodic_loss, set_radio_model, shape_by_profile, shape_downlink, shape_uplink, shaped_counts,
+    Direction, LINK_PROFILES_JSON, LinkProfile, RadioModel, radio_wakes, set_link_profile, set_radio_model,
+    shape_by_profile, shape_downlink, shape_uplink, shaped_counts,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -48,8 +48,6 @@ pub struct FakeOptions {
     pub strip_wg_version: bool,
     /// What `GET /v1/ice` returns besides Cloudflare STUN (a [`TestTurn`]).
     pub ice_servers: Vec<crate::api::IceServer>,
-    /// Additive hop/1 entries returned as `hopServers` by `GET /v1/ice`.
-    pub hop_servers: Vec<crate::api::HopServer>,
     /// `GET /v1/ice` answers after this long (a slow Worker or TURN API).
     pub ice_delay: std::time::Duration,
     /// The STUN server `GET /v1/ice` names instead of Cloudflare's
@@ -162,9 +160,6 @@ struct State {
     relay_replayed: u64,
     /// Devices whose relay socket's network died ([`FakeSignaling::blackhole_relay`]).
     relay_blackholed: std::collections::HashSet<String>,
-    /// A peer relay's home service ([`FakeSignaling::start_peer_relay_of`]): the
-    /// sessions it bound, which a peer relay admits joins by.
-    session_source: Option<Arc<Mutex<State>>>,
 }
 
 pub struct FakeSignaling {
@@ -204,16 +199,6 @@ impl FakeSignaling {
             }
         });
         Self { base_url, state, task }
-    }
-
-    /// A same-user peer relay (RFD 0142 T-d): the relay of this fake, answering
-    /// the `/v1/relay/` joins of sessions `home` bound (the peer signals nothing;
-    /// the ends' service does), with its own join and frame counts.
-    pub async fn start_peer_relay_of(home: &FakeSignaling, options: FakeOptions) -> Self {
-        let relay = Self::start(options).await;
-        relay.state.lock().unwrap_or_else(PoisonError::into_inner).session_source =
-            Some(Arc::clone(&home.state));
-        relay
     }
 
     /// How many `route` requests (`snapshot GET`, `snapshot PUT`, `delta POST`, `catch-up`,
@@ -619,19 +604,6 @@ async fn serve_relay(
     // The join reaches the Worker after its TCP and TLS legs: it is admitted by the
     // session as it stands then, as the hub's relayPeer answers on arrival.
     tokio::time::sleep(options.relay_join_delay + options.signal_leg * 4).await;
-    // A peer relay admits by its home service's sessions.
-    let source = state.lock().unwrap_or_else(PoisonError::into_inner).session_source.clone();
-    if let Some(source) = source {
-        let bound = source.lock().unwrap_or_else(PoisonError::into_inner).sessions.get(&session).cloned();
-        if let Some(bound) = bound {
-            state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .sessions
-                .entry(session.clone())
-                .or_insert(bound);
-        }
-    }
     let peer = {
         let state = state.lock().unwrap_or_else(PoisonError::into_inner);
         state.sessions.get(&session).and_then(|(a, b)| {
@@ -1018,21 +990,7 @@ async fn answer_http(
         servers.extend(ice.iter().map(|server| {
             json!({"urls": server.urls, "username": server.username, "credential": server.credential})
         }));
-        let hop_servers: Vec<Value> = options
-            .hop_servers
-            .iter()
-            .filter_map(|hop| {
-                let url = hop.url.as_ref()?;
-                let ticket =
-                    hop.ticket.clone().unwrap_or_else(|| format!("dev-{}", uuid::Uuid::new_v4().simple()));
-                Some(json!({"kind": hop.kind.as_deref().unwrap_or("hop"), "url": url, "ticket": ticket}))
-            })
-            .collect();
-        let mut reply = json!({"iceServers": servers, "ttl": 3600, "turn": !ice.is_empty()});
-        if !hop_servers.is_empty() {
-            reply["hopServers"] = Value::Array(hop_servers);
-        }
-        ("200 OK", reply)
+        ("200 OK", json!({"iceServers": servers, "ttl": 3600, "turn": !ice.is_empty()}))
     } else if line.starts_with("POST /v1/devices") {
         // A device id belongs to the user who registered it first (PROTOCOL.md `POST /v1/devices`).
         let id = body.get("deviceId").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -1238,18 +1196,6 @@ impl webrtc::turn::auth::AuthHandler for TestAuth {
         _source: std::net::SocketAddr,
     ) -> Result<Vec<u8>, webrtc::turn::Error> {
         Ok(webrtc::turn::auth::generate_auth_key(username, realm, "secret"))
-    }
-}
-
-/// A host name [`TestTurn`]'s TLS certificate also names (beside `127.0.0.1`), for a test
-/// that dials it by name through its own resolver (`route_literals`).
-pub const TEST_TURN_HOST: &str = "turn.cmux.test";
-
-/// [`TestTurn::ice`] with `host` in place of `127.0.0.1`.
-pub fn ice_named(ice: &crate::api::IceServer, host: &str) -> crate::api::IceServer {
-    crate::api::IceServer {
-        urls: ice.urls.iter().map(|url| url.replace("127.0.0.1", host)).collect(),
-        ..ice.clone()
     }
 }
 
@@ -1504,11 +1450,8 @@ impl TestTurn {
                 (chain, key, Arc::new(rustls::RootCertStore::empty()))
             }
             None => {
-                let certified = rcgen::generate_simple_self_signed(vec![
-                    "127.0.0.1".to_owned(),
-                    TEST_TURN_HOST.to_owned(),
-                ])
-                .expect("certificate");
+                let certified =
+                    rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).expect("certificate");
                 let mut roots = rustls::RootCertStore::empty();
                 roots.add(certified.cert.der().clone()).expect("root");
                 let key = rustls::pki_types::PrivateKeyDer::Pkcs8(
@@ -1664,11 +1607,6 @@ impl TestTurn {
         self.granted.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// Total successful Allocate requests, retained after the relay is released.
-    pub fn allocation_count(&self) -> usize {
-        self.granted.lock().unwrap_or_else(PoisonError::into_inner).len()
-    }
-
     /// Every permission every current UDP client holds lapses now, as when
     /// a phone sleeps past the server's 300 s permission lifetime with no
     /// refresh: the server drops what a client relays (ChannelData, Send
@@ -1708,12 +1646,6 @@ impl TestTurn {
     /// Stream connections (TLS or TCP) the server accepted so far.
     pub fn stream_connections(&self) -> usize {
         self.streams.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    /// Allocations this server holds now (each until it is released or
-    /// expires).
-    pub fn allocations(&self) -> usize {
-        self.allocated.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 
     /// Whether `addr` is one of this server's relayed addresses.

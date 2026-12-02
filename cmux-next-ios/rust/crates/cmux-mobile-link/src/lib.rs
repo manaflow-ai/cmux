@@ -14,8 +14,6 @@
 //! - [`link_stat`]: the phone's path report (`link_stat` on the signaling socket).
 //! - [`path_report`]: one log line per path change and per 10 s (path, srtt).
 //! - [`names`]: the link's capability names, declared once (PROTOCOL.md "Capabilities").
-//! - [`local`], [`local_hub`]: nearby links with no internet (mDNS ad policy, the Mac's local hub).
-//! - [`route_literals`]: the IP literals each dialed host last resolved to (a dial needs no DNS).
 //! - [`zstd_stream`]: `zstd-stream-v1`, one zstd stream per acpmux channel on the link.
 //! - [`reconnect`]: the reconnect decision as one pure step (a port of `LinkMachine.swift`).
 //! - [`surface_freshness`]: per-surface versions (derived from each store's own sequence), pushed
@@ -41,29 +39,19 @@ pub mod hybrid;
 pub mod keepalive;
 pub mod key_echo;
 pub mod key_paint;
-pub mod lan;
 pub mod link;
 pub mod link_stat;
-mod liveness;
-pub mod local;
-pub mod local_dns;
-pub mod local_hub;
 pub mod mailbox_client;
 pub mod media;
 pub mod names;
-pub mod net_return;
-pub mod netcheck;
 pub mod outbox_wait;
 pub mod path_report;
-pub mod peer_relay;
 pub mod reconnect;
 pub mod relay_cache;
 pub mod relay_hold;
 pub mod relay_tail;
 pub mod reliable;
-pub mod route_literals;
 mod send_queue;
-pub mod signal_dial;
 pub mod signaling;
 pub mod surface_freshness;
 #[cfg(feature = "testing")]

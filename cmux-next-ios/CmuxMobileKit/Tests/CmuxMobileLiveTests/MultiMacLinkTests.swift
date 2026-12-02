@@ -2,7 +2,6 @@ import CmuxMobileAgentChat
 import CmuxMobileBrowserStream
 import CmuxMobileFeed
 import CmuxMobileModel
-import CmuxMobileTerminal
 import CmuxMobileTransport
 import Foundation
 import Testing
@@ -17,15 +16,11 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
     /// Each Mac's `acpmux` service (by Mac id and request); nil leaves it unanswered.
     let acpmux: (@Sendable (String, Data) -> [Data])?
     let silentNotifications: Bool
-    /// Macs whose dials the cmux service refuses as unauthorized (a revoked session).
-    let refused: Set<String>
 
-    init(screens: [String: String] = [:], acpmux: (@Sendable (String, Data) -> [Data])? = nil, silentNotifications: Bool = false,
-         refused: Set<String> = []) {
+    init(screens: [String: String] = [:], acpmux: (@Sendable (String, Data) -> [Data])? = nil, silentNotifications: Bool = false) {
         self.screens = screens
         self.acpmux = acpmux
         self.silentNotifications = silentNotifications
-        self.refused = refused
     }
 
     func dialCount(_ macID: String) -> Int { lock.withLock { dials[macID] ?? 0 } }
@@ -43,9 +38,6 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
             return !unreachable.contains(mac)
         }
         guard reachable else { throw LinkError(code: "timeout", message: "dial timed out") }
-        if refused.contains(mac) {
-            throw LinkError(code: LinkError.unauthorized, message: "signaling connect failed: 401 Unauthorized")
-        }
         let screen = screens[mac] ?? mac
         let acpmux = acpmux
         let silentNotifications = silentNotifications
@@ -146,13 +138,13 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
     let host = "svc-\(UUID().uuidString.prefix(8).lowercased()).cmuxMobile.test"
     let userID = "user-\(UUID().uuidString)"
 
-    func coordinator(store: AppStore, dialer: PerMacDialer, savedOnline: Bool = true) -> LiveCoordinator {
+    func coordinator(store: AppStore, dialer: PerMacDialer) -> LiveCoordinator {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cmux-mobile-multimac-\(UUID().uuidString)")
         let snapshots = LiveSnapshotStore(directory: directory)
         let saved = Date(timeIntervalSince1970: 1_000)
         snapshots.save(LiveSnapshot(
             teamID: "t-multimac", teamName: "One",
-            macs: [MacDevice(id: "m1", name: "Aziz's MacBook Pro", isOnline: savedOnline), MacDevice(id: "m2", name: "MacBook Pro", isOnline: true)],
+            macs: [MacDevice(id: "m1", name: "Aziz's MacBook Pro", isOnline: true), MacDevice(id: "m2", name: "MacBook Pro", isOnline: true)],
             linkedMacID: "m1",
             workspaces: ["m1": .init(workspaces: [], savedAt: saved), "m2": .init(workspaces: [], savedAt: saved)]
         ), accountID: userID)
@@ -283,41 +275,6 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         #expect(dialer.dialCount("m2") == 2)
     }
 
-    /// A Mac whose dials the service refuses even with a refreshed token is
-    /// signed out. Closing its link as idle (`applyLinks`) and showing it
-    /// again must not redial it: only a new sign-in does.
-    @Test func aSignedOutMacStaysSignedOutWhenItsIdleLinkReopens() async {
-        let key = "cmuxMobile.live.mac.t-multimac"
-        UserDefaults.standard.removeObject(forKey: key)
-        defer { UserDefaults.standard.removeObject(forKey: key) }
-        let store = emptyStore()
-        let dialer = PerMacDialer(refused: ["m2"])
-        let live = coordinator(store: store, dialer: dialer)
-        defer { live.stop() }
-        live.linkPolicy = MacLinkPolicy(idleAfter: .milliseconds(200))
-        live.showing(macIDs: nil)
-        // The store hears a phase one main-actor hop after the link (observe(_:)'s onChange Task), so wait
-        // for the store too: on a busy runner the phase alone settled while m2 still read .connecting.
-        await settle {
-            store.macConnection["m1"] == .connected && live.sessions["m2"]?.link.phase == .signedOut
-                && store.macConnection["m2"] == .failed("Signed out")
-        }
-        #expect(live.sessions["m2"]?.link.phase == .signedOut)
-        #expect(store.macConnection["m2"] == .failed("Signed out"))
-        // The first refusal, then one dial with a refreshed token.
-        #expect(dialer.dialCount("m2") == 2)
-        // Only the first Mac on screen: the second's link closes as idle.
-        live.showing(macIDs: ["m1"])
-        await settle { live.sessions["m2"]?.link.target == nil }
-        #expect(live.sessions["m2"]?.link.target == nil)
-        // Shown again: still signed out, and no dial.
-        live.showing(macIDs: nil)
-        await drain()
-        #expect(dialer.dialCount("m2") == 2)
-        #expect(live.sessions["m2"]?.link.phase == .signedOut)
-        #expect(store.macConnection["m1"] == .connected)
-    }
-
     /// Transport settings reach every Mac's link.
     @Test func aTransportChangeRedialsEveryLink() async {
         let key = "cmuxMobile.live.mac.t-multimac"
@@ -354,40 +311,6 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         await settle { store.macConnection["m2"] == .connected }
         #expect(store.macConnection["m2"] == .connected)
         #expect(live.focusedMacID == "m1")
-    }
-
-    /// Leo, cold open into a browser tab, then the terminal: "It just says like, you know,
-    /// cosmic gray is offline or something. But like clearly it wasn't". The saved snapshot
-    /// (stale presence) says the Mac is offline: launch dials it anyway, the browser and
-    /// the terminal share that one link, and the terminal never says offline before a
-    /// dial has really failed.
-    @Test func coldOpenIntoBrowserThenTerminalDialsAndNeverSaysOffline() async {
-        let key = "cmuxMobile.live.mac.t-multimac"
-        UserDefaults.standard.removeObject(forKey: key)
-        defer { UserDefaults.standard.removeObject(forKey: key) }
-        let store = emptyStore()
-        let dialer = PerMacDialer()
-        let live = coordinator(store: store, dialer: dialer, savedOnline: false)
-        defer { live.stop() }
-        // The browser tab opens first, before anything connected.
-        _ = await live.browserLink(macID: "m1")
-        // The flag every terminal of the Mac reads, from launch until the Mac is live.
-        var saidOffline = live.sessions["m1"]?.terminalsOffline ?? false
-        await settle {
-            saidOffline = saidOffline || (live.sessions["m1"]?.terminalsOffline ?? false)
-            return store.macDataPhase("m1") == .live
-        }
-        #expect(store.macConnection["m1"] == .connected)
-        #expect(dialer.dialCount("m1") == 1)
-        #expect(!saidOffline)
-        // Then the terminal: it rides the same link, and is not offline.
-        let terminal = live.terminalSession(tabID: "s1", programName: "zsh", macID: "m1")
-        #expect(terminal != nil)
-        if let terminal, case .offline = terminal.connectionState { Issue.record("terminal says offline on a live link") }
-        // Opening the browser tab again does not dial a second link.
-        _ = await live.browserLink(macID: "m1")
-        await drain()
-        #expect(dialer.dialCount("m1") == 1)
     }
 
     @Test func bannerRetryRedialsTheFocusedMacAndKeepsErrorsInDiagnostics() async throws {
@@ -430,28 +353,6 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         #expect(dialer.dialCount("m2") == 0)
     }
 
-    /// Leo, 2026-11-27: "An error set by a timeout clears when the next good data arrives, as in #62661."
-    @Test func workspacesArrivingClearTheDeadlineErrorWithNoRetry() async throws {
-        let key = "cmuxMobile.live.mac.t-multimac"
-        UserDefaults.standard.removeObject(forKey: key)
-        defer { UserDefaults.standard.removeObject(forKey: key) }
-        let store = emptyStore()
-        let dialer = PerMacDialer()
-        let live = coordinator(store: store, dialer: dialer)
-        defer { live.stop() }
-        await settle { store.macConnection["m1"] == .connected && store.macDataPhase("m1") == .live }
-        let session = try #require(live.sessions["m1"])
-        // The workspaces deadline passed on a slow first load (armWorkspacesDeadline).
-        session.daemonError = "the Mac didn't send its workspaces"
-        live.phaseChanged(session)
-        #expect(store.macLinkDiagnostics["m1"]?.contains("didn't send its workspaces") == true)
-        let dials = dialer.dialCount("m1")
-        live.workspacesArrived(session)
-        #expect(session.daemonError == nil)
-        #expect(store.macLinkDiagnostics["m1"]?.contains("didn't send its workspaces") != true)
-        #expect(dialer.dialCount("m1") == dials, "cleared by the data, not by a redial")
-    }
-
     /// Leo, 2026-11-27: "Hidden-error changes keep Retry tested." and "When connection text is hidden, a test
     /// still checks that a long outage shows Retry or Reconnect." A redial's header line says only
     /// "Reconnecting…", so a link that stays down must still reach a state with Retry: the Mac's view says "Not responding" and offers Retry, and its terminals
@@ -487,7 +388,7 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         #expect(!session.terminalsOffline)
 
         // A minute later, still redialing: far past every bound (the quiet bound, the stall's twice that).
-        session.outage.foregrounded(at: ContinuousClock.now - .seconds(60))
+        session.linkDownSince = ContinuousClock.now - .seconds(60)
         live.phaseChanged(session)
         #expect(store.macLinkStatus["m1"] == "Reconnecting…", "the header line stays Reconnecting…")
         #expect(store.macConnection["m1"] == .failed(LiveCoordinator.stalledLine))

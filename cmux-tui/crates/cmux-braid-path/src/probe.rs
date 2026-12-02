@@ -68,11 +68,6 @@ impl Default for ProbeConfig {
 pub(crate) struct PathProbe {
     next_at: Option<Instant>,
     outstanding: Option<(u64, Instant)>,
-    /// When the last ping left, answered or not.
-    last_ping: Option<Instant>,
-    /// Something asked for a probe now (`due_now`): it goes out whatever
-    /// traffic says.
-    urgent: bool,
 }
 
 impl PathProbe {
@@ -87,7 +82,6 @@ impl PathProbe {
         if self.next_at.is_none_or(|at| at > now) {
             self.next_at = Some(now);
         }
-        self.urgent = true;
     }
 }
 
@@ -101,8 +95,6 @@ pub struct PathWatch {
     unanswered_since: Option<Instant>,
     /// The outstanding probe that already made this path suspect.
     flagged_probe: Option<u64>,
-    /// Routine pings wait until then (`hold_routine`).
-    routine_floor: Option<Instant>,
 }
 
 /// What a [`PathWatch`] found at one step.
@@ -127,13 +119,6 @@ impl PathWatch {
         self.unanswered_since.get_or_insert(now);
     }
 
-    /// How long since the first send on the path that nothing authenticated
-    /// came back after: `None` while every send is answered.
-    #[must_use]
-    pub fn quiet_for(&self, now: Instant) -> Option<Duration> {
-        self.unanswered_since.map(|since| now.saturating_duration_since(since))
-    }
-
     /// An authenticated datagram arrived on the path: it is not silent.
     pub fn heard(&mut self) {
         self.unanswered_since = None;
@@ -146,39 +131,9 @@ impl PathWatch {
         self.probe.due_now(now);
     }
 
-    /// [`Self::probe_now`], also when a probe is outstanding: one sent at
-    /// least `min_age` ago is given up (reported neither answered nor lost;
-    /// a late answer to it is ignored), so the new one goes at the next step
-    /// instead of after the old one's timeout. For a path the peer just
-    /// reached us on while it was dead or never answered: the outstanding
-    /// probe went out while the path was black-holed, and waiting out its
-    /// 1 s timeout is what kept a session on the relay after the direct path
-    /// opened (RFD 0142 R1). `min_age` bounds it to one probe per that long
-    /// however many datagrams arrive.
-    pub fn probe_now_fresh(&mut self, now: Instant, min_age: Duration) {
-        if let Some((_, sent)) = self.probe.outstanding
-            && now.saturating_duration_since(sent) >= min_age
-        {
-            self.probe.outstanding = None;
-            self.flagged_probe = None;
-        }
-        self.probe.due_now(now);
-    }
-
-    /// Hold this path's routine pings until `floor` (the link's idle air
-    /// gap: the radio stays asleep between the tunnel's own sends), or lift
-    /// the hold with `None`. A ping something asked for (`probe_now`, a
-    /// path gone quiet) and a new or suspect path's pings never wait.
-    pub fn hold_routine(&mut self, floor: Option<Instant>) {
-        self.routine_floor = floor;
-    }
-
     /// The round trip of probe `id`'s answer, if it is the one outstanding.
-    /// The answer also says the path is not silent.
     pub fn answer(&mut self, config: &ProbeConfig, id: u64, now: Instant) -> Option<u64> {
-        let rtt_us = config.answer(&mut self.probe, id, now)?;
-        self.unanswered_since = None;
-        Some(rtt_us)
+        config.answer(&mut self.probe, id, now)
     }
 
     /// The path's step at `now`. `current` is whether the selector sends on
@@ -215,7 +170,6 @@ impl PathWatch {
                 },
             }
         }
-        self.wait_for_floor(view, now);
         let step = config.step(&mut self.probe, view, current, next_id, now);
         found.lost = step.lost;
         found.ping = step.ping;
@@ -228,19 +182,6 @@ impl PathWatch {
             (a, b) => a.or(b),
         };
         found
-    }
-}
-
-impl PathWatch {
-    /// A routine ping due before the hold's floor waits for it.
-    fn wait_for_floor(&mut self, view: &PathView, now: Instant) {
-        let Some(floor) = self.routine_floor.filter(|floor| *floor > now) else { return };
-        let probe = &mut self.probe;
-        let routine_due = probe.outstanding.is_none() && probe.next_at.is_some_and(|at| now >= at);
-        if routine_due && !probe.urgent && matches!(view.state, PathState::Alive | PathState::Dead)
-        {
-            probe.next_at = Some(floor);
-        }
     }
 }
 
@@ -283,8 +224,6 @@ impl ProbeConfig {
         if probe.outstanding.is_none() && probe.next_at.is_none_or(|at| now >= at) {
             *next_id += 1;
             probe.outstanding = Some((*next_id, now));
-            probe.last_ping = Some(now);
-            probe.urgent = false;
             probe.next_at = Some(now + self.interval(view, current));
             step.ping = Some(*next_id);
         }
@@ -356,19 +295,5 @@ mod tests {
         let start = Instant::now();
         let (mut watch, mut id) = proven(start);
         assert!(step(&mut watch, &mut id, start + Duration::from_secs(5)).is_some());
-    }
-
-    #[test]
-    fn the_air_gap_holds_routine_pings_but_not_one_asked_for() {
-        let start = Instant::now();
-        let secs = |n| start + Duration::from_secs(n);
-        let (mut watch, mut id) = proven(start);
-        watch.hold_routine(Some(secs(20)));
-        assert_eq!(step(&mut watch, &mut id, secs(5)), None, "held to the floor");
-        watch.probe_now(secs(6));
-        let urgent = step(&mut watch, &mut id, secs(6)).expect("asked for: goes now");
-        watch.answer(&ProbeConfig::default(), urgent, secs(6));
-        assert_eq!(step(&mut watch, &mut id, secs(11)), None);
-        assert!(step(&mut watch, &mut id, secs(20)).is_some(), "the floor passed");
     }
 }

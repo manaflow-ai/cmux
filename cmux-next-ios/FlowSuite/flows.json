@@ -53,7 +53,7 @@
       "id": "terminal-first-attach",
       "title": "Opening a terminal shows its content within 10 s of the link coming up; the skeleton shows only while it attaches",
       "source": ["regression:1"],
-      "kit": ["CmuxMobileLiveTests/AttachWaitsForTheLinkTests"],
+      "kit": ["CmuxMobileLiveTests/TerminalFirstAttachTests"],
       "ui": ["TerminalAttachFirstFrameUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/**",
@@ -175,7 +175,6 @@
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/**",
-        "cmux-next-ios/rust/crates/cmux-mobile-tailnet/**",
         "cmux-tui/crates/cmux-tailnet/**",
         "cmux-tui/crates/cmux-braid-path/**"
       ]

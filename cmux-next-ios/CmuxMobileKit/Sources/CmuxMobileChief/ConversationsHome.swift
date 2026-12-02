@@ -85,15 +85,17 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// and for as long as a retry runs.
     private var showsHomeProblem: Bool { connectionStatus != nil }
 
-    /// The Home Mac's link is down: the shared ``MacPresence`` (``AppStore/macPresence(_:)``).
-    private var homeIsOffline: Bool { store.macPresence(homeMacID).isDown }
+    private var homeIsOffline: Bool {
+        guard store.tracksMacData, let homeMacID else { return false }
+        return store.macConnection[homeMacID] != .connected && store.macConnection[homeMacID] != .connecting
+    }
 
     /// What Home says while its list is not live (``HomeConnectionStatus``): Workspaces' subtitle
-    /// over the kept rows, or its empty state when none are kept. Whether the Mac is there is the
-    /// shared ``MacPresence``, never a copy of Home's own.
+    /// over the kept rows, or its empty state when none are kept.
     private var connectionStatus: HomeConnectionStatus? {
-        HomeConnectionStatus.make(presence: store.macPresence(homeMacID), failed: feed.problem != nil,
-                                  retrying: homeRetries > 0, macName: macTag)
+        let mac = homeMacID.flatMap { id in store.activeTeam?.macs.first { $0.id == id } }
+        return HomeConnectionStatus.make(linkDown: homeIsOffline, macOnline: mac?.isOnline, failed: feed.problem != nil,
+                                         retrying: homeRetries > 0, macName: macTag)
     }
 
     /// The connection toast over kept rows, the states Workspaces' toast uses (``ConnectionBannerState``).

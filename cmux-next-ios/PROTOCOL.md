@@ -170,12 +170,12 @@ Worker was deployed before its database migration; the message names it), `membe
 | --- | --- |
 | `POST /v1/devices` | `{deviceId, kind, name, teamId, wgPublicKey?, machineId?, siblingDeviceIds?}` → `{device:{deviceId,ownerUserId,teamId,kind,name,wgPublicKey,machineId?,createdAt,updatedAt,lastSeenAt}}` (upsert; caller must be a team member; a deviceId owned by another user is `403 not_owner`). `machineId` (added 2026-10-21, "Machine id" above; every Mac list, `hello` and `presence` carries it, and omits the key for a Mac that has none) is a Mac's only: 32 lowercase hex digits, else `400`; omitted keeps the stored one. `siblingDeviceIds` (with `machineId`, at most 16 UUIDs) are the device ids of other cmux builds found on the same Mac (their `device-id` files): each that is a Mac of the caller with no machine id yet gets this one, so a deleted build's record is listed as that computer's; another owner's device, a phone or a Mac that reported its own machine id is never changed |
 | `GET /v1/teams/:teamId/macs` | → `{macs:[{deviceId,name,online,lastSeenAt,ownerUserId,machineId,quietMs?}]}` (`quietMs` added 2026-11-21: "Mac freshness"): the caller's own Macs registered in `teamId` (caller must be a member). Changed in 0.10.0: a teammate's Macs are never listed (before, every Mac of the team was), so `ownerUserId` is always the caller |
-| `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?}]}` (`quietMs` added 2026-11-21: "Mac freshness"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 30 s while its active team has an online Mac; while it has none, every 4 s for a minute, then doubling back to 30 s; a request that fails backs off 8, 16, 32, then 60 s and never counts as "no Mac online"; a presence frame or network change looks at once but keeps the backoff, wakes in a row spaced 4, 8, 16, then 30 s apart; `MacDiscoveryPoll`) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
+| `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?}]}` (`quietMs` added 2026-11-21: "Mac freshness"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 4 s while its active team has no online Mac, else every 30 s) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
 | `GET /v1/teams/:teamId/prefs` | → `{color, emoji, transparent}` for the caller (per user per team; `transparent` added in 0.12.0, always `false` without an icon) |
 | `PUT /v1/teams/:teamId/prefs` | `{color?: "#RRGGBB", emoji?: string\|null, transparent?: boolean}`. `emoji` is the avatar glyph: `null` = automatic (team initial), `""` = none (color only), otherwise exactly one grapheme (letter, digit, symbol or emoji; not whitespace). `transparent` (0.12.0) draws that grapheme with no background; `true` needs one (`400` otherwise; `false` is always accepted), `color` stays stored as the fallback for clients that predate it, an `emoji` change to `null` or `""` turns it off, and a PUT that sets `color` without `transparent` (any older build) turns it off. Answers the stored `{color, emoji, transparent}` |
 | `POST /v1/teams` | `{name}` (1 to 64 characters, trimmed, no control characters; 3 a minute per user) → `{team:{id,name}}`: creates a Stack team with the caller as creator and first member, using the project's server key (Stack refuses client-side team creation), then grants the caller `team_admin` so the web team settings treat them as its admin. If that grant fails, the team is deleted again and the route answers `502 team_create_failed`. `503 team_creation_unavailable` when the Worker has no server key for the caller's project; `403`/`502 team_create_failed` when Stack refuses. New clients list, create, rename and delete teams through the web team API (`/api/teams`, docs/team-settings-and-invites.md); this route stays for older builds. |
 | `POST /v1/teams/:teamId/invites` | `{email}` → `{url, sent:true}`: Stack emails a team invitation whose link opens `url` (the configured callback) with the code. Changed from a bare link: without a Stack server key the API can only send the invitation email, not mint a shareable link. Needs the caller's `$invite_members` team permission. |
-| `GET /v1/ice` | → `{iceServers:[{urls:[...],username?,credential?}], ttl, turn, hopServers?}` from the Cloudflare TURN key (generate-ice-servers), STUN `stun:stun.cloudflare.com:3478` always included (STUN only if TURN is unavailable). `turn` (0.7.0) is `false` when no TURN server could be included: clients must say so (off-LAN WebRTC may then fail) instead of failing silently. `ttl` is 1 h (was 4 h) |
+| `GET /v1/ice` | → `{iceServers:[{urls:[...],username?,credential?}], ttl, turn}` from the Cloudflare TURN key (generate-ice-servers), STUN `stun:stun.cloudflare.com:3478` always included (STUN only if TURN is unavailable). `turn` (0.7.0) is `false` when no TURN server could be included: clients must say so (off-LAN WebRTC may then fail) instead of failing silently. `ttl` is 1 h (was 4 h) |
 | `GET /v1/me/devices` | → `{devices:[{deviceId,kind,name,teamId,createdAt,updatedAt,lastSeenAt,online,machineId,push}]}` (0.7.0): every Mac and phone the caller registered, in any team or personal space. `online` is live presence for Macs and `null` for phones; `push` is whether the phone has an APNs token |
 | `DELETE /v1/devices/:deviceId` | → `{deleted:true, deviceId}` (0.7.0). Owner only (`403 not_owner`, `404 not_found`). Deletes the row and its push token; the owner's hub drops the Mac from presence (broadcasting `presence` with `removed:true`), closes the device's signaling socket with code 4002 `removed`, and ends its signaling sessions. A removed device that registers again is a new registration: removal tidies stale devices, it does not ban an id. Used by the phone (Settings → Connection → Macs / Phones) and by the Mac app ("Unpair this Mac") |
 | `PUT /v1/devices/:deviceId/push` | `{token, environment, topic, kinds?}` → `{push:{environment,topic,kinds,updatedAt}}` (0.7.0). Phone only, owner only. `token` is the APNs device token in hex (64 to 200 hex digits), `environment` `sandbox` or `production` (the app's `aps-environment`), `topic` its bundle id, which must be one of the Worker's `APNS_TOPICS`. `kinds` is which events to push (default all): `question`, `permission`, `completed`, `failed`, `chief` |
@@ -184,7 +184,7 @@ Worker was deployed before its database migration; the message names it), `membe
 | `DELETE /v1/me` | → `{deleted:{devices:n}}` (0.7.0): purges everything the Worker stores for the caller (devices with their push tokens, team prefs) and evicts the caller's sockets: the caller's hub closes every socket with 4002 `removed` and forgets its devices and sessions. The app calls it first when the user deletes their account, then deletes the Stack account through cmux's account deletion (`DELETE <cmux API>/api/account`, as the main cmux app) |
 | `POST /v1/me/bootstrap` | `{teamId, devices:[{deviceId,kind,name}]}` (at most 4) → `{devices:[{device}\|{error}], macs:{macs}\|{error}, myMacs:{macs}\|{error}, ice:{iceServers,ttl,turn}\|{error}}`: the phone's launch in one round trip (added in 0.8.0). Each part is the response of its own route (`POST /v1/devices` with `teamId`, `GET /v1/teams/:teamId/macs`, `GET /v1/me/macs`, `GET /v1/ice`), run at once; a part's error does not fail the others. A 404 means an older service: make the separate calls |
 | `POST /v1/diagnostics/connectivity-incidents` | One state of a major connectivity incident (0.15.0; "Connectivity incidents" below) → `202 {accepted:true, route:"team"\|"test", note?:"duplicate"\|"rate_limited"}`; `403 not_team` / `email_unverified` for anyone whose verified Stack email is not on a cmux team domain; `409 conflict` for an incident id another account used; `502 user_unavailable` when Stack cannot be asked (retry) |
-| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0 and `mailbox-withdraw-v1` from 0.20.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
+| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
 | `GET /v1/teams/:teamId/hub` | → `{ingressColo, hubColo, locationHint}`: diagnostics added in 0.6.0. Where this request entered Cloudflare, where the caller's hub runs (since 0.10.0 the hub is the caller's, whatever `teamId` names; the caller must still be a member of it), and the region a hub created by this request would get (`null` when unknown) |
 
 Every response carries `Server-Timing` (0.8.0): the steps it waited on, for example
@@ -260,10 +260,10 @@ hub. The server selects
 subprotocol `cmux-mobile.v1` when offered (never the bearer entry). One socket per
 device: a newer connection closes the older with code 4000 `replaced` (no
 offline presence in between); a Mac re-registered into another team is
-closed with 4001 `moved`; a removed device with 4002 `removed`; a Mac socket
-not heard past `GONE_MS` with 4005 `silent` (reconnect: it is not a removal;
-hubs before 2026-11-29 sent 4002 `silent`, which hostd reads as a lost
-connection too).
+closed with 4001 `moved`; a removed device with 4002 `removed`. The hub
+closes no socket for silence (the 90 s reaper of 2026-11-25 to 2026-12-01 is
+gone); a hub that still runs it closes with 4005 `silent`, or 4002 `silent`
+before 2026-11-29, and hostd reads either as a lost connection, never a removal.
 
 - server → client on connect: `{"type":"hello","you":deviceId,"macs":[{deviceId,name,online,lastSeenAt,ownerUserId,quietMs?}]}` (the user's own Macs in the socket's team; `quietMs`: "Mac freshness" below)
 - server → the user's sockets of the Mac's team: `{"type":"presence","mac":{deviceId,name,online,lastSeenAt,machineId,quietMs?}}` (`machineId` added 2026-10-21; `quietMs` added 2026-11-21, "Mac freshness" below; also in `hello.macs`, and sent again when a registration gives an older build its machine id); a deleted Mac's last presence adds `"removed":true` (0.7.0), and clients drop it from their lists
@@ -277,7 +277,7 @@ connection too).
     An offer with `mediaFor` (added 2026-10-19) opens a media session for
     the WireGuard link with that session id, not a link of its own ("Media
     session" below).
-  - `wg-init` `{publicKey, endpoints:[ "ip:port" ], overlayIP, lanes?, relayed?, relayedTls?, hop?, version?}`,
+  - `wg-init` `{publicKey, endpoints:[ "ip:port" ], overlayIP, lanes?, relayed?, relayedTls?, version?}`,
     `wg-resp` `{publicKey, endpoints, overlayIP, lanes?, relayed?, relayedTls?, version?}`.
     `relayed` (optional) lists which of the sender's endpoints are its TURN
     relayed addresses (the phone's; a Mac's only when its network blocks
@@ -288,18 +288,15 @@ connection too).
     from peers that never send relay frames and confirm routes with an
     in-tunnel `reach` message (below). `relay` (0.17.0, optional) says the
     sender can join the session's WebSocket relay ("WebSocket relay"
-    below): `"ready"` (when nothing else reaches the peer), `"first"`
-    (relay first: it joins as its dial starts, beside the direct
-    race, and so does a peer that said `"first"` too; a peer that reads
-    it as `"ready"` keeps the older rule) or `"now"` (it has no other
-    path: no plain UDP and no TURN allocation, so the peer joins at once
-    too); absent from older peers, which never join, and then neither
-    does this side. A roam's endpoint announcement
-    (`{"t":"endpoints", generation, endpoints, relayed?, relayedTls?, mapped?, mappedBy?, hop?}`)
+    below): `"ready"` (when nothing else reaches the peer) or `"now"` (it
+    has no other path: no plain UDP and no TURN allocation, so the peer
+    joins at once too); absent from older peers, which never join, and
+    then neither does this side. A roam's endpoint announcement
+    (`{"t":"endpoints", generation, endpoints, relayed?, relayedTls?}`)
     carries a new allocation's address the same way. Older peers omit all
     of these, and the label stays `direct`.
-  - `wg-endpoints` `{generation, endpoints, relayed?, relayedTls?, mapped?, mappedBy?, hop?}` (API
-    0.9.0; `mapped`, `mappedBy`: "Mapped endpoints" below; `hop`: the hop/1 allocation, next paragraph): the same endpoint announcement a roaming side sends inside the
+  - `wg-endpoints` `{generation, endpoints, relayed?, relayedTls?}` (API
+    0.9.0): the same endpoint announcement a roaming side sends inside the
     tunnel (below), also sent through signaling, because the peer may not
     receive anything from the new address yet (a NAT that filters by
     address). The receiver applies the newer generation of either copy.
@@ -328,21 +325,7 @@ connection too).
   `ip:port` strings (host and STUN-reflexive addresses of the tunnel's UDP
   socket); `overlayIP` is the sender's IPv4 address inside the tunnel (the
   dialer uses `10.77.0.2`, the answerer `10.77.0.1`).
-- An enabled UDP PoP adds `hopServers: [{kind:"hop",url:"hop://host:port",ticket}]` to
-  the authenticated ICE response. Older clients ignore this field. WebRTC receives
-  only standard ICE URLs. Each dial uses its own ticket for BIND, and repeats BIND
-  with the same ticket after a roam to keep its relayed port. If the PoP
-  refuses an expired ticket, the phone requests a new ticket from the authenticated
-  ICE service and announces the replacement port on the existing session. The phone lists the
-  BIND_OK address in `endpoints` and `relayed` and identifies it in `hop` on
-  `wg-init` and subsequent endpoint announcements. This optional field negotiates
-  the Mac leg independently of the WireGuard signaling version. An older Mac sends
-  plain WireGuard to the same port. A hop-aware Mac uses hop/1 there. Both legs
-  carry WireGuard ciphertext and submit control, input, bulk and media in classes
-  0, 2, 3 and 4. A producer can explicitly tag an encrypted state update for
-  latest-wins class 1. See [the hop/1 wire format](../docs/cmux-next/relay-pop-hop.md).
-- WireGuard paths, in order: plain UDP (direct, hole-punched), a proven hop/1
-  relay when configured (allocated concurrently with TURN), then TURN
+- WireGuard paths, in order: plain UDP (direct, hole-punched), then TURN
   over UDP, then TURN over TLS on 443, then (0.17.0) cmux's WebSocket
   relay on the service's own host ("WebSocket relay"). When `/v1/ice` lists a TURN server
   the dialer allocates a TURN relay and adds the relayed address to its
@@ -498,10 +481,7 @@ is forwarded, and the service never answers it.
 ```
 
 - `transport`: `wireguard` or `webrtc`. `path`: `direct`, `turn`, `turn-tls`
-  (WireGuard over TURN on TCP/TLS), `hop` (WireGuard over the hop/1 PoP), `https-relay` (WireGuard over cmux's WebSocket relay), or `none` (no working route right now).
-- `hop` is present only when `path` is `hop` and carries the selected hop/1 leg's
-  bounded counters. It has `srttMs` (at most 600000), `lossPermille` (at most 1000),
-  `resent` and `repaired` (at most 100000 each). `repaired` includes NACK and FEC repairs.
+  (WireGuard over TURN on TCP/TLS) or `none` (no working route right now).
 - `reason`: `first` (once the link's first ping is answered, or 5 s after it
   came up), `periodic` (every 60 s while up), `path` (the path changed; at
   most one per 10 s, a change inside that only counts in `switches`), `end`
@@ -536,12 +516,6 @@ is forwarded, and the service never answers it.
   Clamped to 600000000.
 - Bounded: every stat is under 768 bytes; ms values are clamped to 600000.
   It names no user, device, session or address.
-- `portmap` (optional, added 2026-11-24): `{"by":"pcp"|"nat-pmp"|"upnp"|"unknown","used":bool}`,
-  present when the Mac offered a NAT-mapped endpoint ("Mapped endpoints"): which
-  protocol mapped it, and whether the link's direct route goes to it. The
-  service logs it as `portmapBy` and `portmapUsed`; `link-stats.py` counts a
-  direct link with `portmapUsed` as path `direct-mapped`. An older service
-  drops the field.
 
 The service (`TeamHub.linkStat`) takes it only from a phone socket, under the
 socket's text rate limit, and drops silently (no error frame: a session-less
@@ -559,57 +533,6 @@ A Worker older than the frame answers it `{"type":"error","code":"bad_request",
 "message":"unknown frame type"}` without `sessionId`. The phone takes that
 answer, within 30 s of a stat it sent, as the refusal of the stat: it never
 reaches a dial, and that socket sends no more stats.
-
-### Mapped endpoints (`mapped`; added 2026-11-24, backward compatible)
-
-The Mac asks its home router for a public UDP port that forwards to the
-session's WireGuard socket, with PCP (RFC 6887), else NAT-PMP (RFC 6886),
-else UPnP-IGD (`cmux-mobile-host/src/portmap.rs`), and offers the mapped
-address to the phone. A phone behind a NAT that maps per destination
-(symmetric NAT, a carrier's CGNAT) reaches a mapped port directly, where
-hole punching alone ends on TURN.
-
-- It never holds up a link: the Mac asks after `wg-resp`, in the
-  background, and announces the address when (if) the router grants it,
-  with the roaming announcement (`{"t":"endpoints",...}` in the tunnel and
-  `wg-endpoints` through signaling), as one more entry of `endpoints`.
-- `mapped` lists which of `endpoints` are mapped (at most 2; an entry not
-  among `endpoints` is ignored); `mappedBy` names the protocol: `pcp`,
-  `nat-pmp` or `upnp` (another word reads as unknown). Both are absent when
-  nothing is mapped.
-- Backward compatible both ways: an older phone ignores the two fields and
-  dials the address as any endpoint; a newer phone with an older Mac sees
-  neither and has nothing mapped. The phone sends neither (it maps
-  nothing).
-- The Mac renews a mapping at half its lifetime (asking for 3600 s), and
-  deletes it when the session closes or roams (a roam maps the new socket
-  and announces it), and every live one when hostd stops. A mapped address
-  that is not public (private, CGNAT 100.64/10: another NAT beyond the
-  router) is deleted and not offered. The protocol a router answered is
-  remembered per (gateway, local address), and a router that maps nothing
-  is not asked again until either changes.
-- `CMUX_MOBILE_PORTMAP=0` in hostd's environment turns it off.
-
-### Peer relays (`peer_relay`, `peer-relay-v1`; RFD 0142 T-d, added 2026-11-30, off by default)
-
-A machine of the user's own (a Cloud VM, a Mac with a mapped port) can relay
-for that user's other devices with the same frame and sealing as the PoP
-relay; it carries only sealed datagrams it cannot open.
-
-- A Mac socket offers itself with `{"type":"peer_relay","url":"https://..."}`
-  (an https URL of at most 512 characters); `"url":""` withdraws it. Anything
-  else, or the frame from a phone, is answered `bad_request`.
-- The hub holds the offer on that socket, so it goes when the socket does,
-  and puts it in the Mac's `presence` and `hello` entry as
-  `peerRelay: {deviceId, userId, url, atMs}`. The hub is the user's own, so
-  only that user's devices hear it.
-- A device keeps the latest offer per Mac (`peer_relay::PeerRelayBook`):
-  only from an online Mac, and only an offer naming that Mac itself. A dial
-  uses a peer only when it is clearly nearer both ends than the PoP
-  (`peer_relay::choose`), and only while `CMUX_MOBILE_PEER_RELAY=1`.
-- Backward compatible both ways: an older device ignores `peerRelay`; an
-  older Worker refuses the frame (`unknown frame type`), which the client
-  swallows and stops sending on that socket.
 
 ## WebSocket relay (API 0.17.0)
 
@@ -680,16 +603,6 @@ relay was retired: [docs/cmux-next/phone-link-https-relay.md](../docs/cmux-next/
   the hub one grant at a time (at most 256 frames wait for it); a refusal
   holds for the hub's retry-after, and a hub that fails grants nothing for
   1 s (fail closed), so frames past the budget cost no hub call each.
-- **Tail replay** (RFD 0142 R3): the relay keeps, in memory only, the frames
-  of the last 1 s it sent (or found no socket for) toward each device, at
-  most 256 KiB a session. When a device joins, after `joined`, those frames
-  go out on its new socket at once, oldest first, and leave the tail: what
-  went into a socket whose network had just gone (Wi-Fi to cell), or arrived
-  between two sockets, reaches the receiver one relay leg after it is back
-  instead of after the sender's retransmit timer. A client sees the same
-  WireGuard datagrams again; the ones it already had die in WireGuard's
-  replay window. A held frame spends the budget when it goes.
-  `LINK_RELAY_TAIL=off` turns it off.
 - **Closes:** the service closes a relay socket with 4000 `replaced` (the
   same device joined again), 4001 `ended` (the session's `bye`, also when the
   peer's signaling socket is closed, or the session passed its 24 h), 4002
@@ -700,33 +613,9 @@ relay was retired: [docs/cmux-next/phone-link-https-relay.md](../docs/cmux-next/
   other party's socket is joined), then `{"type":"peer","online":bool}` when
   it joins or leaves, or at most every 5 s while frames find it absent. A
   client's `ping` is answered `pong` without waking the object.
-- **Early join (`wg-relay` before `wg-init`):** a phone that offers `relay:
-  "first"` sends `wg-relay` (an ordinary signal, nothing else in it) as its
-  dial starts, before the gather that `wg-init` waits for. Being the
-  session's first admitted signal, it binds the session, so both devices can
-  join the relay with the Bearer token alone, before either has sent
-  `wg-init` / `wg-resp`: the phone joins right after sending it, and a Mac
-  that offers `first` opens the session on it and joins at once, then waits
-  for the `wg-init`. No ticket and no new frame are involved (a join presents
-  a relay ticket only if a service ever stamps one). A join that finds the
-  peer absent sends its pending handshake initiation again the moment the
-  relay reports the peer (`joined` `peer:true`), not at the 250 ms repeat. A
-  cue no `wg-init` follows within the dial timeout ends the Mac's session
-  quietly: no `bye` (it could end something the phone still holds).
-  Versioning: an older Mac drops a signal of a session it has not seen, so
-  the cue is lost quietly; it answers `relay: "ready"`, keeps the 3 s rule,
-  and the phone lets its early join go unused. An older phone never sends the
-  cue, and a new Mac joins on its `wg-init` as before. With relay first off on
-  either side, the phone sends no cue or the Mac drops it as an older Mac does.
 - **When a side joins** (`cmux-mobile-link` `relay.rs`, `wireguard_roam.rs`):
   only when both sides offered `relay`. At once when either has no other
-  path (`relay: "now"`); as the dial starts when both said `"first"` (both
-  on the phone's early `wg-relay` above; else the Mac on the phone's
-  `wg-init`, the phone as its tunnel starts on the Mac's `wg-resp`; beside the direct race and TURN; the phone's pending
-  handshake initiation goes through the relay as it joins, the same
-  message, so a direct answer in flight still completes it; apart from the
-  early cue neither asks the other with `wg-relay`, and a join that finds the peer already heard
-  is dropped unused, as below); else when nothing from the peer authenticated 3 s
+  path (`relay: "now"`); else when nothing from the peer authenticated 3 s
   after its tunnel started or after it roamed (TURN over TLS is already
   open by then: the dial races it from the start), when the phone's link
   heard nothing for 16 s in the foreground, when its relay socket dies while
@@ -762,44 +651,6 @@ relay was retired: [docs/cmux-next/phone-link-https-relay.md](../docs/cmux-next/
   fails at once. `CMUX_MOBILE_DEV_NO_RELAY=1` dials without it, and
   `CMUX_MOBILE_RELAY=0` turns it off for `cmux-mobile-host`.
 
-### Early relay ticket
-
-A dialer whose gather left it no path but the relay (`relay: "now"`) used to
-learn its ticket only from the Mac's `wg-resp`, so its join (TCP, TLS and the
-upgrade, about three round trips to the edge) waited behind the Mac's gather
-and answer. Now it asks for the ticket at once:
-
-- **Ask:** the dialer's `wg-init` carries `ticketEarly: true` when it sends
-  `relay: "now"`, or `relay: "first"` (RFD 0142 R1: its join then starts as
-  the hub forwards the offer, beside the direct race and the Mac's own join,
-  not after `wg-resp`). Absent means false; an older Mac ignores the field.
-  A `first` dialer whose Mac answers `ready` (a build before relay first)
-  lets the early join go and keeps the 3 s rule.
-- **Answer:** a hub that forwarded that `wg-init` sends the dialer, on its
-  own signaling socket, `{"type":"signal","to":<dialer>,"from":<mac>,
-  "sessionId":...,"payload":{"kind":"wg-ticket"},"relayTicket":<the
-  dialer's ticket>}`. Only the service sends `wg-ticket`: it is not in the
-  kinds a client may send, so a client's is refused `unknown payload kind`.
-- **Offer before the gather** (RFD 0142 R1, disco over the relay): a
-  `first` dialer with plain UDP on sends `wg-init` at once, before its STUN
-  and TURN gather (timeline `wg_init_before_gather`). That `wg-init` carries
-  host endpoints, the relay offer and `ticketEarly`, and no
-  `relayed`/`relayedTls`. The gather runs beside the Mac's answer and both
-  joins. When the tunnel is up, the gathered endpoints (reflexive, mapped,
-  TURN-relayed) follow as the roam announcement: `wg-endpoints` through
-  signaling, and the sealed in-tunnel announcement, which rides the relay
-  when nothing else carries the tunnel (timeline `endpoints_trickled`).
-  Every build already takes both, so nothing new is negotiated. A dialer
-  without relay first, or with plain UDP off, gathers before its offer as
-  before.
-- **Join:** the dialer starts its relay join when `wg-ticket` arrives
-  (timeline `relay_early_join`) and keeps waiting for `wg-resp`; the relay
-  watch's first join takes that carrier instead of starting its own. A plan
-  that ends with no relay (the Mac offered none) aborts it.
-- **Old and new:** an older dialer never asks and never gets `wg-ticket`; a
-  new dialer with an older hub gets no `wg-ticket` and joins after `wg-resp`
-  as before. The ticket is the one `wg-resp` carries too.
-
 ### Relay placement
 
 A Durable Object stays where it is first created, so the first reach of it
@@ -828,16 +679,6 @@ split wins.
   `netcheck=<region>:<ms>,...` to its signal socket's URL (and may add it to
   a relay join). Entries that fail to parse are dropped. The hub keeps the
   value with the socket and never stores it.
-- **The Rust client (added 2026-11-25, off by default, no version change):**
-  `cmux-mobile-link` (`src/netcheck.rs`) measures every region in the
-  background after its signal socket connects (3 pings each, 3 s per region,
-  cached 30 min per service, build space and network, measured again on a
-  roam), and reports the cached value on its next signal socket and on every
-  relay join. It never waits on a measurement, so a join is no slower. It is
-  off unless `CMUX_MOBILE_NETCHECK=1`. On the wire this is only the optional
-  query parameter above: a Worker before netcheck reads only `deviceId` and
-  ignores it, and a client without it gets the geolocation estimate, so old
-  and new clients and Workers mix in both directions.
 - **Prewarm (added 2026-11-24, server-only, no version change):** when the
   hub forwards a session's first `wg-init`, it creates the session's relay
   object (the same name the relay route uses) without waiting for it, placed
@@ -1026,7 +867,6 @@ most 16 KiB (readers still accept 256 KiB from older peers).
 | 1 `data` | raw bytes |
 | 2 `close` | payload JSON `{"code","reason"}` |
 | 3 `ping` / 4 `pong` | channel 0, 8-byte nonce |
-| 5 `deflated data` | parked writes only, negotiated below. Original payload length (u32 BE) and one raw DEFLATE stream |
 
 A channel whose owner does not read it may hold the link reader for at
 most 3 s; then that channel is closed `overflow` on both sides and the rest
@@ -1050,49 +890,6 @@ sockets ping on every 10 s beat, the Cloud Chief socket on every 20 s beat,
 and the app's heartbeat probes a link with no traffic (only pings and pongs)
 on its 2.5 s foreground or 10 s background beat. No interval is longer than
 before.
-
-### Parked link (added 2026-11-16; backward compatible)
-
-When the app leaves the screen with a live WireGuard link, the phone asks
-the Mac to hold the link while iOS suspends it, so returning skips the
-full dial. It opens the service `_link.park` with `{"hold_ms": N}`. A Mac
-that knows parking answers `close` with code `parked` (a control frame) and
-holds for N ms, at most 10 minutes. An older Mac answers `unknown_service`,
-and the phone redials on return as before. While parked:
-
-- Neither side sends a link keepalive or closes the link for silence.
-- The tunnel is held (`cmux-wg` `WgNet::hold`): no TCP keepalive probe,
-  each link connection waits for the hold plus 30 s instead of its user
-  timeout, and no WireGuard keepalive (persistent or passive) goes out. The
-  Mac sends a suspended phone nothing at all.
-- The Mac writes only control frames. Channel data waits in each channel's
-  queue (up to its 256 KiB, then its writer waits, as on a slow link).
-- The app's heartbeat, foreground and presence probes are suspended: a
-  ping ends the park.
-
-A phone that can read type 5 adds `"encoding":"deflate-v1"` to its
-park request. For that park the Mac can encode each held data frame
-independently if it shrinks. Its original length (at most 16 KiB) counts
-towards the same queue limit. The phone restores each frame in channel
-order, including its original boundary. Other frames use their usual
-encoding. A Mac that predates the encoding ignores the argument, and a
-phone that omits it receives ordinary data.
-
-The park ends on the Mac at the phone's first ping, channel data or new
-channel (other than `_link.park`): a phone that sends a request (a
-notification action run in the background) is awake and waits for the
-answer. The phone parks no link a call is using, and a request it runs in
-the background resumes its link for the request, then parks it again. On
-the phone the park ends at the first frame from the Mac after `resume`. On return within the hold
-(less a 30 s margin, on the clock that runs while the device sleeps), the
-phone moves the tunnel onto a fresh socket, as for a network change, and
-probes once with a 1.5 s timeout. The first explicit probe starts on the
-ordered stream even when liveness datagrams are available, so its ping
-follows the park request and releases queued output on the Mac. The Mac
-queues its pong before releasing the writers. If the probe fails, the phone redials. If
-the hold passes with nothing heard, the Mac closes the link (`park
-expired`). A WebRTC link is never parked: ICE consent ends a silent data
-channel after 30 s whatever the link does.
 
 ### Lanes (added with the input lane; backward compatible)
 
@@ -1843,7 +1640,6 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `cloud-acpmux-v1` | hostd `version` | (2026-11-01) The host drives an owned Cloud machine's agents through the Mac carrier (`cloud-acpmux`). |
 | `needs-you-v1` | hostd `version` | The host serves `needs-you`: the Mac app's own open Feed requests. |
 | `appearance-v1` | hostd `version` | (2026-11-12) The host serves `appearance` and `appearance-wallpaper`: the Mac's theme and wallpaper. |
-| `pair-requests-v1` | hostd `version` | The host serves `pair-requests`: a paired device answers a pairing request waiting on this Mac. |
 | `phone-frames-v1` | hostd `version` | The host serves `phone-frames`: the phone's terminal scroll frame times, logged to `phone-frames.jsonl` on the Mac. |
 | `tab-snapshots-v1` | hostd `version` | (2026-11-22) The host serves `tabs`: every tab's title, favicon, thumbnail or terminal screen text, each picture sent once by hash and then only changes. |
 | `phone-page-v1` | hostd `version` | (2026-11-24) The host routes agents' `browser.page.*` calls to a tab the phone shows itself (`phone-page`, the phone opens it; RFD 0089). |
@@ -1980,7 +1776,7 @@ Nothing here changes the wire; it is how a phone keeps a dial short.
   background so an answer never waits on it.
 - WebRTC nominates the first working candidate pair (host, srflx and prflx
   at once; relay after 300 ms unless relay only). WireGuard tries direct
-  UDP, an offered hop/1 PoP, TURN over UDP and (only when UDP gets no TURN allocation) TURN over
+  UDP, TURN over UDP and (only when UDP gets no TURN allocation) TURN over
   TLS on 443.
 - A signaling socket lost after the answer does not fail a WebRTC dial or
   answer: ICE and DTLS finish without it. Lost before the answer, the dial
@@ -2055,7 +1851,7 @@ one redials.
 The phone's link line names the path: "WireGuard direct", "WireGuard relay
 (TURN)", "WireGuard relay (TURN over TLS)", "WireGuard relay (cmux, HTTPS)"
 (and the same for WebRTC's TURN). cmux-mobile-host reports the path as
-`direct`, `turn`, `turn-tls`, `hop`, `https-relay` or `none` (`phone_up`, `phone_path`).
+`direct`, `turn`, `turn-tls`, `https-relay` or `none` (`phone_up`, `phone_path`).
 
 ## Tailscale-only links (`tailnet`, `tailnet-v1`; added 2026-11-23, backward compatible)
 
@@ -2745,31 +2541,6 @@ Mac keeps the reply mailbox above as it is.
   Items not acked are sent again on the next socket.
 - `GET /v1/devices/:macId/mailbox/:id` adds `seq` and `expiresAt` for an item
   that has them; `expired` is reported once `expiresAt` passed unsettled.
-
-**Withdraw (Stop; `mailbox-withdraw-v1` in `/v1/health`, API 0.20.0).**
-
-- `DELETE /v1/devices/:macId/mailbox/:id?from=<phoneId>` takes back one held
-  item before the Mac has it. `from` must be the caller's own phone and the
-  phone that posted the item (`403 not_owner` otherwise; `404` for no such
-  item).
-- An item no Mac socket was sent: its blob is dropped, it is never delivered,
-  and the answer is `200 {state:"withdrawn"}`; a repeat answers the same, and
-  `GET` reports `withdrawn`. Its `seq` stays used: the Mac already allows the
-  gap.
-- An item already sent on a Mac socket (acked or not), applied or rejected:
-  `409 already_delivered`. The Mac has it or may have it; its outcome comes
-  from `GET` as before.
-
-**Limits per plan (API 0.20.0).** The Worker reads the bounds of held items
-(longer than 600 s) from one table keyed by the account's plan, the
-`MAILBOX_PLAN_LIMITS` setting (JSON: `{"<plan>": {holdMaxSec, holdItems,
-holdBytes, perDay}}`, each field optional). Absent, unreadable, or a plan not
-listed: the free limits, which every signed-in account gets: a hold up to
-86400 s, 64 items and 524288 sealed characters per (Mac, phone), 500 held
-posts a UTC day per account. `holdMaxSec` is capped at 86400 (the Mac refuses
-longer); a longer `hold` is cut to the plan's and `expiresAt` says so. Past
-the daily count: `429 rate_limited`. Clients never branch on a plan. Until the
-Worker learns an account's plan, every account is `free`.
 
 **Mac (hostd).**
 

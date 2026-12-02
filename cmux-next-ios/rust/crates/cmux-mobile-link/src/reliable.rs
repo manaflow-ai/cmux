@@ -196,12 +196,8 @@ pub(crate) fn open_seq(mut payload: Bytes) -> Option<(u64, FrameType, Bytes)> {
     }
     let sequence = payload.get_u64();
     let kind = FrameType::from_u8(payload.get_u8())?;
-    // A parked Mac's deflated data is a channel frame like any other.
-    matches!(
-        kind,
-        FrameType::Open | FrameType::Data | FrameType::DeflatedData | FrameType::Sequenced | FrameType::Close
-    )
-    .then_some((sequence, kind, payload))
+    matches!(kind, FrameType::Open | FrameType::Data | FrameType::Sequenced | FrameType::Close)
+        .then_some((sequence, kind, payload))
 }
 
 pub(crate) fn ack_payload(acks: &[(u32, u64)]) -> Bytes {

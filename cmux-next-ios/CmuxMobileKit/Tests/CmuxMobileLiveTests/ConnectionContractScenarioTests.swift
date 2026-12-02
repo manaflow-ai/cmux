@@ -8,8 +8,8 @@ import Testing
 /// ``LinkMachine``, the same file Rust checks its events against (tests/connection_contract.rs).
 ///
 /// A `link` step is a Rust `LinkEvent`. It reaches the machine as the app maps it: FFIMacLink's
-/// StateObserver turns it into a ``LinkState`` and LinkController.adopt into a machine event
-/// (or, for Suspect, its quick probe). Keep `deliver` in step with those two. A step or event
+/// StateObserver turns it into a ``LinkState`` and LinkController.adopt into a machine event.
+/// Keep `deliver` in step with those two. A step or event
 /// this file does not know fails the suite: a new Rust event, or an old one in a new place, is
 /// not handled on iOS until this passes.
 @Suite struct ConnectionContractScenarioTests {
@@ -55,15 +55,11 @@ import Testing
         case "dial_failed": return machine.handle(.dialFailed(generation: generation, reason: "no answer"))
         case "probe_failed": return machine.handle(.probeFailed(generation: generation, reason: "probe timed out"))
         case "retry_due": return machine.handle(.retryDue(generation: generation))
-        case "open": return machine.handle(.open)
         case "background": return machine.handle(.background)
-        case "parked": return machine.handle(.parked(generation: generation))
         case "foreground": return machine.handle(.foreground)
         case "network_changed": return machine.handle(.networkChanged)
         case "mac_signaled": return machine.handle(.macSignaled)
-        case "resumed":
-            let ms = (step["away_ms"] as? NSNumber)?.int64Value ?? 0
-            return machine.handle(.resumed(after: .milliseconds(ms)))
+        case "resume": return machine.handle(.resume)
         case "link":
             // A dead link's events carry the generation before the current one.
             let gen = step["stale"] as? Bool == true ? generation - 1 : generation
@@ -105,7 +101,6 @@ import Testing
         case "Disconnected":
             current = nil
             return .disconnected(reason: step["reason"] as? String ?? "")
-        case "Suspect": return .suspect(silentMillis: (step["silent_millis"] as? NSNumber)?.uint32Value ?? 0)
         default:
             Issue.record("\(at): a LinkEvent iOS does not map")
             return nil
@@ -123,9 +118,6 @@ import Testing
             return effects + machine.handle(.linkUpdated(generation: generation, path: path, rttMillis: rtt))
         case .media(let media): return machine.handle(.mediaUpdated(generation: generation, media))
         case .disconnected(let reason): return machine.handle(.linkDropped(generation: generation, reason: reason))
-        case .suspect:
-            // LinkController.suspect: a quick probe of a connected link.
-            return machine.phase.isConnected ? [.quickProbe(generation: machine.generation)] : []
         case .idle, .connecting: return []
         }
     }
@@ -156,14 +148,8 @@ import Testing
         case .dial: "dial"
         case .close: "close"
         case .scheduleRetry: "scheduleRetry"
-        case .dialDeadline: "dialDeadline"
         case .probe: "probe"
         case .quickProbe: "quickProbe"
-        case .park: "park"
-        case .resumeParked: "resumeParked"
-        case .keepStandby: "keepStandby"
-        case .promoteStandby: "promoteStandby"
-        case .closeStandby: "closeStandby"
         }
     }
 

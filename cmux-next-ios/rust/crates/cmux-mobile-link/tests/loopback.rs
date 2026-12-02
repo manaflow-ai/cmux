@@ -1,9 +1,5 @@
 //! Both dialers carry the same Link through a local fake signaling server.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -91,8 +87,6 @@ async fn exercise(kind: TransportKind, fake: FakeOptions) -> (LinkPath, u64) {
         Some(ChannelEvent::Closed(info)) => assert_eq!(info.code, "unknown_service"),
         other => panic!("unexpected {other:?}"),
     }
-    // On WireGuard the pings ride the tunnel's liveness datagrams.
-    assert_eq!(connected.link.pings_as_datagrams(), kind == TransportKind::WireGuard);
     let rtt = connected.link.ping().await.unwrap();
     assert!(rtt < Duration::from_secs(5));
     let path = *connected.path.borrow();
@@ -410,43 +404,6 @@ async fn wireguard_with_udp_blocked_rides_turn_over_tls() {
     assert_eq!(run.binary, 0);
 }
 
-/// The same UDP-blocked link through a real eturnal (not `TestTurn`), the relay we deploy
-/// (`backend/deploy/turn`, RFD 0088). `deploy/turn/test-udp-blocked.sh` starts it with only a TLS
-/// listener and passes `CMUX_ETURNAL_URLS`, `_USER`, `_CREDENTIAL` (the HMAC REST credential `/v1/ice`
-/// mints) and `_CA_DER` (its test certificate); run it with `--ignored`. The phone blocks UDP, so the only
-/// way to a link is TURN over TLS: the test asserts both sides report `turn-tls`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs a running eturnal: deploy/turn/test-udp-blocked.sh"]
-async fn wireguard_with_udp_blocked_rides_a_real_eturnal_over_tls() {
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .with_test_writer()
-        .try_init();
-    let var = |name: &str| {
-        std::env::var(name).unwrap_or_else(|_| panic!("{name} not set: run deploy/turn/test-udp-blocked.sh"))
-    };
-    let mut roots = rustls::RootCertStore::empty();
-    roots
-        .add(rustls::pki_types::CertificateDer::from(std::fs::read(var("CMUX_ETURNAL_CA_DER")).unwrap()))
-        .unwrap();
-    let ice = cmux_mobile_link::api::IceServer {
-        urls: var("CMUX_ETURNAL_URLS").split(',').map(str::to_owned).collect(),
-        username: Some(var("CMUX_ETURNAL_USER")),
-        credential: Some(var("CMUX_ETURNAL_CREDENTIAL")),
-    };
-    let phone = DialOptions {
-        block_udp: true,
-        ice_servers: vec![ice],
-        turn_tls_roots: Some(std::sync::Arc::new(roots)),
-        ..options()
-    };
-    let run = exercise_turn(phone, options()).await;
-    assert_eq!(run.phone, LinkPath::TurnTls, "{run:?}");
-    assert_eq!(run.mac, Some(LinkPath::TurnTls), "{run:?}");
-    assert!(run.changes.is_empty(), "path flapped: {run:?}");
-    println!("udp-blocked path: {}", run.phone.as_str());
-}
-
 /// The fallback order: TURN over UDP is tried first; when it gets no
 /// allocation (UDP to the TURN server is dropped), TLS takes over.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -459,48 +416,6 @@ async fn wireguard_falls_back_from_turn_udp_to_turn_tls() {
     assert_eq!(run.phone, LinkPath::TurnTls, "{run:?}");
     assert_eq!(turn.stream_connections(), 1);
     eprintln!("UDP-blocked fallback run took {:?}", started.elapsed());
-}
-
-/// A service can advertise more than one stream TURN endpoint at the same
-/// rank. If the preferred listener is unreachable, a UDP-blocked phone tries
-/// the next TLS endpoint within the same stream allocation budget.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn wireguard_falls_back_to_second_turn_stream_when_preferred_relay_is_unreachable() {
-    let turn = TestTurn::start().await;
-    turn.set_udp_blocked(true);
-    let blocked_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let blocked_port = blocked_listener.local_addr().unwrap().port();
-    let blocked_connections = Arc::new(AtomicUsize::new(0));
-    let blocked_connections_task = {
-        let blocked_connections = Arc::clone(&blocked_connections);
-        tokio::spawn(async move {
-            loop {
-                let (socket, _) = blocked_listener.accept().await.unwrap();
-                blocked_connections.fetch_add(1, Ordering::SeqCst);
-                tokio::spawn(async move {
-                    let _socket = socket;
-                    tokio::time::sleep(Duration::from_secs(10)).await;
-                });
-            }
-        })
-    };
-    let mut ice = turn.ice.clone();
-    ice.urls.insert(1, format!("turns:127.0.0.1:{blocked_port}?transport=tcp"));
-    let phone = DialOptions {
-        ice_servers: vec![ice],
-        // Drop the phone's direct UDP packets and unsolicited replies at the
-        // test network boundary. The dialer still offers every normal route.
-        drop_outbound_udp: true,
-        restrict_inbound_udp: true,
-        turn_tls_roots: Some(std::sync::Arc::clone(&turn.roots)),
-        ..options()
-    };
-    let run = exercise_turn(phone, options()).await;
-    assert_eq!(run.phone, LinkPath::TurnTls, "{run:?}");
-    assert_eq!(run.mac, Some(LinkPath::TurnTls), "{run:?}");
-    assert_eq!(blocked_connections.load(Ordering::SeqCst), 1, "the preferred relay was not attempted");
-    assert_eq!(turn.stream_connections(), 1, "the working TLS endpoint should be the only accepted stream");
-    blocked_connections_task.abort();
 }
 
 /// The Mac's network blocks UDP (STUN never answers, here simulated by
