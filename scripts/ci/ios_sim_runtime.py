@@ -27,7 +27,8 @@ Xcode 26.6 runs it, so "the newest" there moved a run to iOS 27.
 Neither set: the newest available iOS runtime, as before.
 
 The iPhone is the first of PHONES the runtime supports, unless the step names one:
-`--device NAME` (the step's device= argument) picks that iPhone type and nothing else. The one
+`--device NAME` (the step's device= argument) picks that iPhone type and nothing else, on the newest
+candidate runtime that has it (2026-12-01: a host's newest iOS 27.2 runtime listed only iPhone Duo). The one
 other families it takes are the iPad mini: its window (744 x 1133 pt) stands in for an unfolded
 foldable iPhone's nearly square screen, which the app's Debug build lays out for (cmuxterm-hq
 docs/design/ios-foldable.md); and the 13-inch iPad App Review judges the app on (IPAD_13, the same
@@ -95,8 +96,23 @@ def find_device(types, want):
     )
 
 
-def pick_runtime(listing, declared, prefer=()):
-    """The runtime dict, or raise SystemExit with the reason."""
+def has_device(runtime, want):
+    """Whether runtime supports the device a step names (find_device's match), without failing."""
+    names = {t["name"]: t["identifier"] for t in runtime.get("supportedDeviceTypes", []) if "name" in t and "identifier" in t}
+    try:
+        find_device(names, want)
+    except SystemExit:
+        return False
+    return True
+
+
+def pick_runtime(listing, declared, prefer=(), device=None):
+    """The runtime dict, or raise SystemExit with the reason.
+
+    device: the newest of the candidates that has that device type, when one has it (a host's newest
+    runtime is not always one with the phone: iOS 27.2's iPhone19,4 runtime lists only the two-display
+    iPhone Duo, PagedList stress runs 46535783801 and 46535461726). With a declaration, only declared
+    builds; without one, a preferred build first, then any."""
     runtimes = [r for r in listing.get("runtimes", []) if r.get("isAvailable") and r.get("platform") == "iOS"]
     if declared:
         candidates = [r for r in runtimes if r.get("buildversion") in declared]
@@ -110,6 +126,10 @@ def pick_runtime(listing, declared, prefer=()):
         candidates = [r for r in runtimes if r.get("buildversion") in prefer] or runtimes
     if not candidates:
         raise SystemExit("cmux-next-ios-sim.sh: no available iOS simulator runtime on this host")
+    if device:
+        pool = candidates if declared else candidates + [r for r in runtimes if r not in candidates]
+        with_device = [r for r in candidates if has_device(r, device)] or [r for r in pool if has_device(r, device)]
+        candidates = with_device or candidates
     return max(candidates, key=version_key)
 
 
@@ -117,7 +137,7 @@ def select(listing, declared, device=None, prefer=(), phones=PHONES, exact=False
     """(runtime identifier, device type identifier, device type name), or raise SystemExit with the reason.
 
     exact: only a phone in `phones`, no fallback to another iPhone."""
-    runtime = pick_runtime(listing, declared, prefer)
+    runtime = pick_runtime(listing, declared, prefer, device)
     names = {t["name"]: t["identifier"] for t in runtime.get("supportedDeviceTypes", []) if "name" in t and "identifier" in t}
     if device:
         ident, name = find_device(names, device)
