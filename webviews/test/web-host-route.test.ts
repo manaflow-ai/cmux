@@ -48,11 +48,19 @@ describe("web host routes", () => {
     expect(webHostStart("/m/my-vm/agent/claude/s1?message=m1", hash)).toEqual({
       open: "chat",
       route: { kind: "agent", machine: { name: "my-vm" }, harness: "claude", session: "s1", message: "m1" },
+      connection: expect.objectContaining({ endpoint: "ws://127.0.0.1:4321", token: "t" }),
     });
     expect(webHostStart("/settings", hash).open).toBe("nothing");
     expect(webHostStart(`/m/my-vm/ws/ws_${"1".repeat(32)}`, hash).open).toBe("nothing");
     // No connection, or one off this machine's loopback: nothing opens.
     expect(webHostStart("/m/my-vm/agent/claude/s1", "").open).toBe("nothing");
     expect(webHostStart("/m/my-vm/agent/claude/s1", "#endpoint=ws://evil.com:1&token=t").open).toBe("nothing");
+  });
+
+  test("main.ts draws only the resolver's reason, with no copy of its own", () => {
+    // A second literal here once drew a connection state the connection-notices check refused.
+    const main = readFileSync(join(import.meta.dir, "../src/web-host/main.ts"), "utf8");
+    expect(main).toContain("showNothing(start.reason)");
+    expect(main).not.toMatch(/showNothing\([^)]*"/);
   });
 });
