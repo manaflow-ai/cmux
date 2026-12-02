@@ -367,10 +367,11 @@ test("the chip says what its card says of a machine that is asleep, waking, fail
 });
 
 test("Wake machine keeps the menu open, so the person sees Asleep turn to Waking", async () => {
+  // One word for a stopped machine: the chip and its card both say Asleep.
   const sent: string[] = [];
   setNativeHost((method) => {
     sent.push(method);
-    return new Promise(() => {});
+    return new Promise(() => {}); // the resume is still running while the person looks
   });
   try {
     machine("paused");
@@ -381,6 +382,7 @@ test("Wake machine keeps the menu open, so the person sees Asleep turn to Waking
     await act(async () => row("machine-wake")!.click());
     await settle();
     expect(sent).toContain("cloudMachine.resume");
+    // The menu stayed open: its card is still there and now says Waking, as the chip does.
     expect(text(".acpmux-machine-card-status")).toBe("Waking");
     expect(text(".acpmux-machine-chip-state")).toBe("Waking");
   } finally {
