@@ -116,7 +116,7 @@ class TipSwiftSuitePriority(unittest.TestCase):
     def test_the_named_suites_run_first(self):
         outputs, summary, _ = classify_tip_dispatch(TIP_PRIORITY_SUITES=self.SUITES)
         self.assertEqual(outputs["swift_priority_filter"],
-                         r".*[./](InTreePageWindowPlacementTests|NewTabSparePressureTests|RelaunchBeforeHomeEnsuredTests)[./]")
+                         r"[./](InTreePageWindowPlacementTests|NewTabSparePressureTests|RelaunchBeforeHomeEnsuredTests)[./]")
         self.assertEqual(outputs["swift_targets"], "all")
         self.assertEqual(outputs["swift_filter"], "")
         self.assertIn("NewTabSparePressureTests", summary)
@@ -137,6 +137,42 @@ class TipSwiftSuitePriority(unittest.TestCase):
                      "CmuxNextAppTests.NewTabSparePressureTestsTwo/x()"):
             self.assertIsNone(pattern.search(test), test)
 
+    def test_own_step_suites_never_go_first(self):
+        # swift-test-package-tests.sh runs these after the broad pass in steps of their own; in the priority pass
+        # they would share one process with the other suites (CloudBringBackTests needs a fresh one per case).
+        own = "BranchStateResourcesTests,CLISurfaceParityTests,CloudBringBackTests,CommitBoundaryAppKitTests"
+        outputs, summary, _ = classify_tip_dispatch(TIP_PRIORITY_SUITES=own + ",NewTabSparePressureTests")
+        self.assertEqual(outputs["swift_priority_filter"], "[./](NewTabSparePressureTests)[./]")
+        self.assertIn("verdict: NewTabSparePressureTests\n", summary)
+        outputs, summary, _ = classify_tip_dispatch(TIP_PRIORITY_SUITES=own)
+        self.assertEqual(outputs["swift_priority_filter"], "", "only own-step suites: no priority pass")
+        self.assertNotIn("first, the suites changed", summary)
+
+    def test_the_filter_fits_the_fleet_steps_env_limit(self):
+        # cmux-ci refuses a step env value over 1024 bytes (ciStepMaxEnvValue), and the tip suite can take the
+        # fleet route: 40 long names are cut to fit, and the ones left out run in the broad pass.
+        names = [f"CmuxNextLongSuiteName{i:02d}BehaviourTests" for i in range(40)]
+        outputs, summary, stdout = classify_tip_dispatch(TIP_PRIORITY_SUITES=",".join(names))
+        priority = outputs["swift_priority_filter"]
+        self.assertLessEqual(len(priority.encode()), 1024)
+        kept = priority[len("[./]("):-len(")[./]")].split("|")
+        self.assertEqual(kept, names[:len(kept)], "the first names are kept, in order")
+        self.assertGreater(len(kept), 20)
+        self.assertIn(f"::warning title=tip_priority_suites cut::{40 - len(kept)} suite(s) left out", stdout)
+        self.assertNotIn(names[-1], summary)
+        # One that fits exactly is kept whole.
+        short = [f"S{i}Tests" for i in range(40)]
+        outputs, _, stdout = classify_tip_dispatch(TIP_PRIORITY_SUITES=",".join(short))
+        self.assertEqual(outputs["swift_priority_filter"], "[./](" + "|".join(short) + ")[./]")
+        self.assertNotIn("cut::", stdout)
+
+    def test_the_ignored_warning_carries_no_workflow_command(self):
+        _, _, stdout = classify_tip_dispatch(TIP_PRIORITY_SUITES="FooTests\n::error::injected")
+        warning = [line for line in stdout.splitlines() if "tip_priority_suites ignored" in line]
+        self.assertEqual(len(warning), 1)
+        self.assertNotIn("::error", "\n".join(line for line in stdout.splitlines() if line not in warning))
+        self.assertIn("FooTests???error??injected", warning[0])
+
     def test_no_names_or_bad_names_leave_the_plain_tip_suite(self):
         for value in ("", "Foo Tests", "Foo;rm -rf /", "A,", ",".join(f"S{i}Tests" for i in range(41))):
             outputs, summary, stdout = classify_tip_dispatch(TIP_PRIORITY_SUITES=value)
@@ -147,7 +183,7 @@ class TipSwiftSuitePriority(unittest.TestCase):
             if value:
                 self.assertIn("tip_priority_suites ignored", stdout, value)
         outputs, _, _ = classify_tip_dispatch(TIP_PRIORITY_SUITES=",".join(f"S{i}Tests" for i in range(40)))
-        self.assertTrue(outputs["swift_priority_filter"].startswith(".*[./](S0Tests|"), "40 names still go first")
+        self.assertTrue(outputs["swift_priority_filter"].startswith("[./](S0Tests|"), "40 names still go first")
         # An old dispatcher sends no input at all: the env value is empty.
         outputs, _, _ = classify_tip_dispatch()
         self.assertEqual(outputs["swift_priority_filter"], "")
