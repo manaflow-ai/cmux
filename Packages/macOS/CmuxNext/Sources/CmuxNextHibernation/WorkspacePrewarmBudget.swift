@@ -50,6 +50,26 @@ package nonisolated struct WorkspacePrewarmBudget: Equatable, Sendable {
         }
     }
 
+    /// The same budget with the app's own load in it, so warming never adds to a Mac that is already short:
+    /// - `footprintBytes` (the app's `phys_footprint`): past a quarter of physical memory the warning tier (no
+    ///   premounted view), past a third nothing. The system's pressure level comes late on a Mac with free memory
+    ///   while this app alone grows; this is the app's own brake.
+    /// - `thermal`: serious keeps the Low Power tier (warming costs CPU and GPU too), critical makes nothing.
+    package func limited(footprintBytes: UInt64, physicalBytes: UInt64, thermal: WorkspacePrewarmHeat) -> WorkspacePrewarmBudget {
+        guard physicalBytes > 0 else { return self }
+        if footprintBytes >= physicalBytes / 3 || thermal == .critical { return .none }
+        var result = self
+        if footprintBytes >= physicalBytes / 4 { result = result.atMost(WorkspacePrewarmBudget(mounts: 0, contents: 1, neighborRadius: 0, attaches: 2)) }
+        if thermal == .serious { result = result.atMost(WorkspacePrewarmBudget(mounts: 1, contents: 2, neighborRadius: 0, attaches: 2)) }
+        return result
+    }
+
+    /// Each tier at most `cap`'s.
+    package func atMost(_ cap: WorkspacePrewarmBudget) -> WorkspacePrewarmBudget {
+        WorkspacePrewarmBudget(mounts: min(mounts, cap.mounts), contents: min(contents, cap.contents),
+                               neighborRadius: min(neighborRadius, cap.neighborRadius), attaches: min(attaches, cap.attaches))
+    }
+
     /// The rows `radius` steps before and after `id` in `order` (nearest first, the row after before the row before:
     /// a pointer moving down the list is the usual way), never `id` itself. Empty when `id` is not listed.
     package static func neighbors<ID: Equatable>(of id: ID, in order: [ID], radius: Int) -> [ID] {

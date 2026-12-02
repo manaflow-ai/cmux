@@ -18,6 +18,10 @@ enum DebugHibernationControl {
                 hibernation.pressureDidChange(level)
                 return .value(.object(["pressure": .string(hibernation.pressure.rawValue)]))
             },
+            .mainActor("debug.workspace_prewarm") { [weak services] _ in // what each window's warm-up holds and why (workspace-prewarm-DESIGN.md)
+                .value(.object(["windows": .array(services?.windows.controllers.map { $0.prewarm.report(window: $0.state.id, shown: $0.state.workspaceID) } ?? []),
+                                "attached_ahead": .array(services?.cache.attachAhead.keys.map { .string($0) } ?? [])]))
+            },
         ]
     }
 }
