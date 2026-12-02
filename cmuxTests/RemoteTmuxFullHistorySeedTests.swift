@@ -13,6 +13,16 @@ import Testing
 /// the attach seed.
 @MainActor
 @Suite struct RemoteTmuxFullHistorySeedTests: RemoteTmuxFullHistorySeedTesting {
+    // MARK: - The pane's history shape
+
+    @Test func aShapeReplyNeedsAScreenFlagOfZeroOrOne() {
+        #expect(RemoteTmuxPaneHistoryShape(reply: "40 80 0")?.isAlternateScreen == false)
+        #expect(RemoteTmuxPaneHistoryShape(reply: "40 80 1")?.isAlternateScreen == true)
+        // A malformed flag fails the reply rather than reading as the primary screen.
+        #expect(RemoteTmuxPaneHistoryShape(reply: "40 80 2") == nil)
+        #expect(RemoteTmuxPaneHistoryShape(reply: "40 80 on") == nil)
+    }
+
     // MARK: - Reseed over the control stream
 
     @Test(.timeLimit(.minutes(1))) func fullHistoryReseedPaintsEveryHistoryRowBeforeTheScreen() async throws {

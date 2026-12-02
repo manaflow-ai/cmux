@@ -13,7 +13,7 @@ struct SurfaceSearchFullHistoryButton: View {
                     .controlSize(.small)
                     .frame(width: 16, height: 16)
             } else {
-                Image(systemName: symbolName)
+                Image(systemName: Self.symbolName(for: search.state))
             }
         }
         .buttonStyle(SearchButtonStyle())
@@ -22,10 +22,13 @@ struct SurfaceSearchFullHistoryButton: View {
         .accessibilityIdentifier("TerminalFindFullTmuxHistoryButton")
     }
 
-    private var symbolName: String {
-        switch search.state {
+    /// The button's symbol for a load state.
+    static func symbolName(for state: RemoteTmuxFullHistorySearch.State) -> String {
+        switch state {
         case .notLoaded, .loading: return "clock.arrow.circlepath"
-        case .loaded: return "checkmark.circle"
+        case .loaded(_, let truncated):
+            // A partial load gets its own symbol so it reads as partial without the tooltip.
+            return truncated ? "checkmark.circle.trianglebadge.exclamationmark" : "checkmark.circle"
         case .alternateScreen: return "rectangle.slash"
         case .failed: return "exclamationmark.triangle"
         }
