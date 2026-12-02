@@ -173,6 +173,8 @@ test("snapshot, list, create from a snapshot, fork, restore and delete", async (
 
   // Restore: a machine from the snapshot takes the original's place, keeping its name and settings.
   await call(app, "PATCH", `/v1/machines/${m.id}`, { keep: true });
+  const chat = (await call<{ thread: ThreadInfo }>(app, "POST", "/v1/threads", { machineId: m.id, agent: "echo", prompt: "before the restore" })).body.thread;
+  await until(() => app.control.getThread(chat.id)?.status === "idle");
   const restored = await call<RestoreMachineResponse>(app, "POST", `/v1/machines/${m.id}/restore`, { snapshotId: snap.id });
   expect(restored.status).toBe(200);
   expect(restored.body.replaced).toBe(m.id);
@@ -180,6 +182,12 @@ test("snapshot, list, create from a snapshot, fork, restore and delete", async (
   expect(app.control.getMachine(m.id)).toBeUndefined();
   await ready(app, restored.body.machine.id);
   expect(await sh(app, restored.body.machine.id, "cat marker.txt")).toBe("one\n");
+  // The machine's threads and snapshots follow it to its new id, and a thread still takes a prompt there.
+  expect(app.control.getThread(chat.id)?.machineId).toBe(restored.body.machine.id);
+  expect((await call<{ snapshots: SnapshotInfo[] }>(app, "GET", `/v1/machines/${restored.body.machine.id}/snapshots`)).body.snapshots.map((x) => x.id)).toContain(snap.id);
+  const before = app.control.getThread(chat.id)!.lastSeq;
+  expect((await call(app, "POST", `/v1/threads/${chat.id}/prompt`, { text: "after the restore" })).status).toBe(200);
+  await until(() => app.control.getThread(chat.id)!.lastSeq > before && app.control.getThread(chat.id)?.status === "idle");
 
   expect((await call(app, "POST", `/v1/machines/${restored.body.machine.id}/restore`, { snapshotId: "snap_missing" })).status).toBe(404);
   expect((await call(app, "POST", "/v1/snapshots/snap_missing/machines", {})).status).toBe(404);
