@@ -30,6 +30,11 @@ pub struct Viewport {
     pub display_scale: f64,
     pub screen_pixel_w: u32,
     pub screen_pixel_h: u32,
+    /// No screen that shows the Mac's tab cards is on the phone's screen: the Mac pushes only
+    /// rows and favicons, and the thumbnails and terminal screens the phone lacks go when it
+    /// says it is back (a `want` still goes at once). Absent from older phones: on screen.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub off_screen: bool,
 }
 
 /// The phone's last applied manifest rev and the producer epoch it came
