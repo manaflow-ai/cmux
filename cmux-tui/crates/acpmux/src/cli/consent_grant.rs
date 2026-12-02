@@ -118,6 +118,7 @@ pub const ENROLL_WINDOW_MS: u64 = 60_000;
 ///
 /// This is stored with the window so a later home walk can identify which local
 /// entry point wrote it without exposing any join credential.
+#[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EnrollmentWindowSource {
     SignInEnroll,
