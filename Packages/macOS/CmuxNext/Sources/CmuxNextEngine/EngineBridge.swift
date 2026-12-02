@@ -16,7 +16,7 @@ nonisolated private let logger = Logger(subsystem: "com.cmuxterm.app.next", cate
 ///   `{type:"workspace", id}` (the folder a new chat in this pane opens in, ``workspaceFolder``)
 /// - host to page: `{type:"open", id}`, `{type:"message", id, data}`, `{type:"close", id, code, reason}`,
 ///   `{type:"error", id, message?}`, `{type:"http", id, status, headers, body?, bodyEncoding?}`,
-///   `{type:"workspace", id?, folder, fromWorkspace}` (the answer; without an id, a change the host pushes)
+///   `{type:"workspace", id?, folder, fromWorkspace, pending}` (the answer; without an id, a change the host pushes)
 ///
 /// Only the main frame of the engine page (``pageScheme``://``pageHost``) is served. Paths are
 /// relative to the engine (`/ws?...`, `/api/...`); bodies, sockets and frames have caps. The
@@ -77,6 +77,9 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
     /// workspace uses), nil when the pane has none. The page gets the home folder then
     /// (``currentWorkspaceFolder()``), never a project picker.
     public var workspaceFolder: (@MainActor () -> String?)?
+    /// True while the pane has no workspace yet (a prewarmed pane): the page waits for
+    /// ``workspaceFolderChanged()`` instead of opening a chat in the home folder.
+    public var workspacePending: (@MainActor () -> Bool)?
 
     public init(source: any EngineConnectionSource, limits: Limits = Limits()) {
         self.source = source
@@ -168,7 +171,8 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
 
     private func workspaceMessage(id: String?) -> [String: Any] {
         let (folder, fromWorkspace) = currentWorkspaceFolder()
-        var message: [String: Any] = ["type": "workspace", "folder": folder, "fromWorkspace": fromWorkspace]
+        var message: [String: Any] = ["type": "workspace", "folder": folder, "fromWorkspace": fromWorkspace,
+                                      "pending": !fromWorkspace && workspacePending?() == true]
         if let id { message["id"] = id }
         return message
     }

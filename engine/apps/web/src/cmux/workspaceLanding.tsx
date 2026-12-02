@@ -10,13 +10,19 @@
  * new one) and a new thread draft there, in place of the index page. The engine's own project
  * picker stays reachable (command palette, Add project) for another folder.
  *
- * A prewarmed pane loads before it has a workspace: when a workspace adopts it, the host pushes the
- * new folder, and a draft this landing opened that the person has not left moves there.
+ * A prewarmed pane loads before it has a workspace: the host says `pending`, and the landing waits
+ * for the folder the host pushes when a workspace adopts the pane. A push that names another folder
+ * after the landing also moves the draft it opened, while the person still shows it untouched.
  */
 import { DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION } from "@cmux-engine/contracts";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import {
+  composerDraftHasUserContent,
+  type DraftId,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { useOpenLocalWorkspace } from "../hooks/useOpenLocalWorkspace";
 import { randomUUID } from "../lib/utils";
 import {
@@ -26,18 +32,33 @@ import {
   requestCmuxWorkspaceFolder,
 } from "./bridgeTransport";
 
+/** How long a landing with a folder waits for this Mac's server before the engine's own landing. */
+const READY_LIMIT_MS = 20_000;
+
 /** The draft the landing last opened: its folder and its page. */
-let landed: { readonly folder: string; readonly pathname: string; readonly router: AnyRouter } | null =
-  null;
-/** The folder the host pushed last, if any. */
+let landed: {
+  readonly folder: string;
+  readonly pathname: string;
+  readonly router: AnyRouter;
+} | null = null;
+/** The folder the host pushed after the landing last asked, if any. */
 let pushedFolder: string | null = null;
 let following = false;
+
+/** True when the draft page `pathname` holds text, images or other input the person added. */
+function draftHasInput(pathname: string): boolean {
+  const match = /^\/draft\/([^/]+)$/.exec(pathname);
+  if (match?.[1] === undefined) return false;
+  const draftId = decodeURIComponent(match[1]) as DraftId;
+  return composerDraftHasUserContent(useComposerDraftStore.getState().getComposerDraft(draftId));
+}
 
 /** Lands again when the host's folder is not the one the open draft uses, and the draft still shows. */
 function relandIfMoved(): void {
   const current = landed;
   if (current === null || pushedFolder === null || pushedFolder === current.folder) return;
-  if (current.router.state.location.pathname !== current.pathname) return;
+  const pathname = current.router.state.location.pathname;
+  if (pathname !== current.pathname || draftHasInput(pathname)) return;
   landed = null;
   void current.router.navigate({ to: "/", replace: true });
 }
@@ -64,7 +85,8 @@ function hostPlatform(): "darwin" | "linux" | "win32" {
 
 /**
  * Opens a new thread draft in the pane's folder. Renders `fallback` (the engine's own landing)
- * only when the host gives no folder or the project cannot open.
+ * only when the host gives no folder, the local server does not connect in time, or the project
+ * cannot open.
  */
 export function CmuxWorkspaceLanding({ fallback }: { readonly fallback: ReactNode }) {
   const openLocalWorkspace = useOpenLocalWorkspace();
@@ -75,19 +97,27 @@ export function CmuxWorkspaceLanding({ fallback }: { readonly fallback: ReactNod
   // Read at effect time; this page can stay mounted while the router is already navigating away.
   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
 
-  // oxlint-disable-next-line cmux-engine/no-unreasoned-state-sync -- asks the host once for the pane's folder (a bridge round trip, not derived state)
+  // oxlint-disable-next-line cmux-engine/no-unreasoned-state-sync -- asks the host for the pane's folder over the bridge and follows its pushes (an external system, not derived state)
   useEffect(() => {
     followFolderChanges();
     let live = true;
+    const unsubscribe = onCmuxWorkspaceFolderChange((pushed) => {
+      if (live) setFolder(pushed);
+    });
     void requestCmuxWorkspaceFolder().then((answer) => {
-      if (live) setFolder(answer);
+      if (!live) return;
+      // The answer is the host's current folder: an earlier push is no reason to move again.
+      pushedFolder = null;
+      setFolder((current) => (current === undefined || current?.pending ? answer : current));
     });
     return () => {
       live = false;
+      unsubscribe();
     };
   }, []);
 
-  const land = useEffectEvent(async (target: string) => {
+  // True when the draft opened; the caller shows the fallback otherwise.
+  const land = useEffectEvent(async (target: string): Promise<boolean> => {
     const response = await openLocalWorkspace.open(
       {
         version: DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
@@ -98,27 +128,36 @@ export function CmuxWorkspaceLanding({ fallback }: { readonly fallback: ReactNod
       },
       { replace: true },
     );
-    if (!response.ok) {
-      setFailed(true);
-      return;
-    }
+    if (!response.ok) return false;
     landed = { folder: target, pathname: router.state.location.pathname, router };
     // A push that came while the project opened.
     relandIfMoved();
+    return true;
   });
 
   // oxlint-disable-next-line cmux-engine/no-unreasoned-state-sync -- opens the folder's project and a draft once the folder and the local server are ready, while still on the index
   useEffect(() => {
-    if (startedRef.current || folder === undefined) return;
-    if (folder === null) {
-      startedRef.current = true;
-      setFailed(true);
-      return;
-    }
+    if (startedRef.current || folder === undefined || folder === null || folder.pending) return;
     if (!openLocalWorkspace.ready || !isStillOnIndex()) return;
     startedRef.current = true;
-    land(folder.folder).catch(() => setFailed(true));
+    void land(folder.folder).then(
+      (opened) => {
+        if (!opened) setFailed(true);
+      },
+      () => setFailed(true),
+    );
   }, [folder, openLocalWorkspace.ready]);
 
-  return failed ? fallback : null;
+  // oxlint-disable-next-line cmux-engine/no-unreasoned-state-sync -- a bounded wait for this Mac's server: without it a pane whose server never connects would stay blank
+  useEffect(() => {
+    if (folder === undefined || folder === null || folder.pending || openLocalWorkspace.ready)
+      return;
+    const timer = setTimeout(() => {
+      if (!startedRef.current) setFailed(true);
+    }, READY_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, [folder, openLocalWorkspace.ready]);
+
+  // No folder from the host (an older host, or no answer): the engine's own landing.
+  return failed || folder === null ? fallback : null;
 }

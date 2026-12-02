@@ -19,8 +19,8 @@
  *     { type: "close",   id, code, reason }
  *     { type: "error",   id, message? }
  *     { type: "http",    id, status, headers, body?, bodyEncoding? }
- *     { type: "workspace", id?, folder, fromWorkspace }  the answer; without an id, a change the host
- *                                                        pushes (a prewarmed pane joined a workspace)
+ *     { type: "workspace", id?, folder, fromWorkspace, pending }  the answer; without an id, a change
+ *                                       the host pushes (a prewarmed pane joined a workspace)
  *
  * `bodyEncoding: "base64"` marks a binary body (uploads, downloads); without it the body is text.
  *
@@ -57,7 +57,12 @@ type BridgeOutgoing =
 export type BridgeIncoming =
   | { readonly type: "open"; readonly id: string }
   | { readonly type: "message"; readonly id: string; readonly data: string }
-  | { readonly type: "close"; readonly id: string; readonly code?: number; readonly reason?: string }
+  | {
+      readonly type: "close";
+      readonly id: string;
+      readonly code?: number;
+      readonly reason?: string;
+    }
   | { readonly type: "error"; readonly id: string; readonly message?: string }
   | {
       readonly type: "http";
@@ -72,6 +77,7 @@ export type BridgeIncoming =
       readonly id?: string;
       readonly folder: string;
       readonly fromWorkspace: boolean;
+      readonly pending?: boolean;
     };
 
 interface MessageHandler {
@@ -115,6 +121,8 @@ export interface CmuxWorkspaceFolder {
   readonly folder: string;
   /** False when the pane has no workspace folder and `folder` is the home folder. */
   readonly fromWorkspace: boolean;
+  /** True while the pane has no workspace yet (prewarmed): its folder comes as a push later. */
+  readonly pending: boolean;
 }
 
 const pendingWorkspace = new Map<string, (folder: CmuxWorkspaceFolder | null) => void>();
@@ -153,7 +161,11 @@ export function onCmuxWorkspaceFolderChange(
 function receive(message: BridgeIncoming): void {
   if (message.type === "workspace") {
     if (typeof message.folder !== "string" || message.folder.length === 0) return;
-    const folder = { folder: message.folder, fromWorkspace: message.fromWorkspace === true };
+    const folder = {
+      folder: message.folder,
+      fromWorkspace: message.fromWorkspace === true,
+      pending: message.pending === true,
+    };
     if (message.id === undefined) {
       for (const listener of workspaceListeners) listener(folder);
       return;
@@ -400,7 +412,9 @@ export function installCmuxEngineBridge(): boolean {
   const nativeFetch = globalThis.fetch.bind(globalThis);
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
-    return url !== null && isBridgeUrl(url) ? cmuxBridgeFetch(input, init) : nativeFetch(input, init);
+    return url !== null && isBridgeUrl(url)
+      ? cmuxBridgeFetch(input, init)
+      : nativeFetch(input, init);
   }) as typeof fetch;
 
   const NativeWebSocket = globalThis.WebSocket;
