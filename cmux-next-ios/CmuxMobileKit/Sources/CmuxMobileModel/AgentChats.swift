@@ -123,6 +123,33 @@ extension AgentChatListing {
     }
 }
 
+extension Array where Element == AgentChatListing {
+    /// This list (newest first) with the newest page read again because the Mac told of a chat it
+    /// doesn't list (CHATS-LIVE): the page's chats this list lacks go on top, in the page's order,
+    /// and the rows it has keep their places, taking the page's state when it is not older. Unlike
+    /// ``Swift/Array/mergingFirstPage(_:hasMore:)`` (a pull or a reopen, which the reader asked for),
+    /// it re-sorts nothing: a row patched in place earlier never jumps to the top, and the list counts
+    /// only the chats that are new (SH-11). Nil when the page shares no row with this list and more
+    /// follow it (more new chats than a page: the rest is unknown).
+    public func mergingLiveHead(_ page: [AgentChatListing], hasMore: Bool) -> [AgentChatListing]? {
+        var at: [String: Int] = [:]
+        for (index, chat) in enumerated() where at[chat.id] == nil { at[chat.id] = index }
+        if hasMore, !page.isEmpty, !page.contains(where: { at[$0.id] != nil }) { return nil }
+        var head: [AgentChatListing] = []
+        var next = self
+        for chat in page {
+            if let index = at[chat.id] {
+                let was = next[index]
+                if let older = chat.updatedAt, let newer = was.updatedAt, older < newer { continue }
+                next[index] = chat
+            } else if !head.contains(where: { $0.id == chat.id }) {
+                head.append(chat)
+            }
+        }
+        return head + next
+    }
+}
+
 /// The Mac's agent chats on a phone: the Chats list (Search Agent Chats), opening one in a
 /// tab or a new workspace (Open Agent Session in Tab / in New Workspace), Archive and
 /// Unarchive, and Open Chat Folder in Terminal.
