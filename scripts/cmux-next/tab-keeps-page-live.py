@@ -14,6 +14,8 @@ field), and checks, each against A's document:
   1. popup:  a real click in A runs `window.open` (same site, with opener, as Gmail's popout); the new tab shows;
              Cmd-W closes it while its pagehide holds the shared renderer 900 ms; A shows again. Again with Cmd
              held, as Lawrence's Cmd-click. A's renderer is busy 800 ms each time A shows, as Gmail's.
+  1a. video: the Mac at memory pressure warning (Chromium's moderate notice too); a Cmd-click opens B and Cmd-W
+             closes it 1 s and 0.2 s after it shows, while B still loads (Lawrence's two closes in the video).
   2. switch: a tab of another site opens and shows; Cmd-Shift-[ goes back to A, twice.
   3. pressure: the same switch with the app's memory pressure at warning (`debug.hibernation.pressure`).
   4. trim: the critical pressure notice cmux's hidden-page trim sends (CEFHiddenPageTrim), while A is hidden.
@@ -358,6 +360,37 @@ def popup_round(name, modifiers, tab_a, before):
     safe_print(f"{name}: page A's visibility", js("JSON.stringify(window.__vis)", tab_a), flush=True)
 
 
+def video_round(name, close_after, tab_a, before, pressure_notice):
+    """The video's path: the Mac at memory pressure warning (the app's own level, and Chromium's moderate notice, which
+    the kernel's warning gave it), a real Cmd-click on A's button opens B, and Cmd-W closes B `close_after` s after its
+    tab shows, while B still loads (it answers after --b-delay s), as Lawrence closed Gmail's popout."""
+    what = f"{name}: "
+    rpc("debug.hibernation.pressure", {"level": "warning"})
+    js("(() => { window.__vis.length = 0; return true })()", tab_a)
+    count = len(tabs())
+    opened = False
+    for attempt in range(3):
+        real_click_element("open", ["cmd"])
+        if until(lambda: len(tabs()) > count, 3):
+            opened = True
+            break
+    check(opened, f"{what}the popup's tab opens")
+    if opened:
+        if title() == "page-a":  # a Cmd-click may open B behind A, as Chrome does: show it
+            key("]", ["command", "shift"])
+        until(lambda: title() != "page-a", 3)
+        pressure_notice("moderate")  # A is hidden now
+        until(lambda: None, close_after)
+        safe_print(f"{name}: closing B while it shows {title()!r}", flush=True)
+        mark(f"{name} closed with Cmd-W {close_after:g} s after it opened")
+        key("w", ["command"])
+        check(bool(until(lambda: title() == "page-a", 20)), f"{what}Cmd-W closes B and page A shows again")
+        until(lambda: None, 3.0)  # a reload would land in this time
+        same_document(before, read_a(tab_a), f"{name}: closed while loading")
+    rpc("debug.hibernation.pressure", {"level": "normal"})
+    safe_print(f"{name}: page A's visibility", js("JSON.stringify(window.__vis)", tab_a), flush=True)
+
+
 FILM, MARKS = None, []
 
 
@@ -550,15 +583,15 @@ try:
         pages = (rpc("debug.cef_pages") or {}).get("pages") or []
         return next((p["browser"] for p in pages if str(p.get("origin", "")).startswith("cmux-page://")), None)
 
-    def trim_notice():
+    def trim_notice(level=TRIM_LEVEL, settle=3.0):
         """The hidden-page trim's notice, through a cmux page (the trim sends it through a hidden chat page)."""
         page = cmux_page()
         if page is None:
             print("note: no cmux page to send the trim's notice through", flush=True)
             return False
-        safe_print("trim notice", rpc("debug.cef_page_devtools", {"browser": page, "method": "Memory.simulatePressureNotification",
-                                                                  "params": {"level": TRIM_LEVEL}}), flush=True)
-        until(lambda: None, 3.0)  # Chromium's discard runs after the notice, on its own task
+        safe_print("pressure notice", level, rpc("debug.cef_page_devtools", {"browser": page, "method": "Memory.simulatePressureNotification",
+                                                                  "params": {"level": level}}), flush=True)
+        until(lambda: None, settle)  # Chromium's discard runs after the notice, on its own task
         return True
 
     if opts.site:
@@ -591,6 +624,9 @@ try:
     # 1. popup: window.open from a real click, then Cmd-W; again with Cmd held (Lawrence's Cmd-click in Gmail).
     for name, modifiers in (("popup", []), ("popup-cmd", ["cmd"])):
         popup_round(name, modifiers, tab_a, before)
+    # 1a. the video's path: pressure warning, Cmd-click, Cmd-W about 1 s and 0.2 s after B opens (B still loading).
+    for name, close_after in (("video-1s", 1.0), ("video-0.2s", 0.2)):
+        video_round(name, close_after, tab_a, before, lambda level: trim_notice(level, settle=0.0))
     # 1b. a new tab (Cmd-T, as the video's second round), then Cmd-W back to A.
     key("t", ["command"])
     check(bool(until(lambda: title() != "page-a" or len([t for t in tabs()]) > 1, 10)), "Cmd-T opens a new tab")
