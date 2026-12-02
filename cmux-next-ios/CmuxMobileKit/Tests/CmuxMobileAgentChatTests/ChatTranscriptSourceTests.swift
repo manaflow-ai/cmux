@@ -27,18 +27,17 @@ import UIKit
     }
 
     /// A subagent's transcript: its task, then its rows. No session line, no action row, no
-    /// "Worked for" fold, no working, stopped or failed row; its prompt offers no Edit and Resend.
+    /// working, stopped or failed row; its prompt offers no Edit and Resend.
     @Test(arguments: [AgentSubagent.State.running, .completed, .failed])
     func aSubagentShowsItsTranscriptWithoutTheChatsTurnRows(_ state: AgentSubagent.State) throws {
         let store = Self.subagentStore(task: "Check the dialer", state: state)
         let list = ChatTranscriptList(store: store, surface: AgentChatSurface(), source: .subagent("s", store: store))
-        list.foldsWork = false
         let ids = Self.shown(list)
         let rows = ids.compactMap { list.row($0) }
         #expect(rows.count == ids.count)
         for row in rows {
             switch row.kind {
-            case .sessionStart, .actions, .worked, .working, .stopped, .failed, .editedFiles, .nextStep:
+            case .sessionStart, .actions, .working, .stopped, .failed, .editedFiles, .nextStep:
                 Issue.record("a chat row in a subagent's transcript: \(row.id)")
             default: break
             }

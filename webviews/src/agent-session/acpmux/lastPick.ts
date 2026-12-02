@@ -8,7 +8,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { isDefaultChoice } from "./defaultChoice";
 import { postNative } from "./native";
 
-export type LastPick = { harness: string; model: string; effort?: string; fast?: string };
+export type LastPick = { harness: string; model: string };
 /// `picked`: this page picked since its storage began. The app's copy a later context carries can
 /// be older than that pick (a context built before it, a reloaded page), so it no longer seeds.
 /// `seq`: how many picks this page's storage has seen, so a pick that names the same harness and model
@@ -30,25 +30,11 @@ const MAX_FOLDERS = 50;
 /// The harnesses whose last model is kept; the oldest pick goes first.
 const MAX_HARNESSES = 50;
 
-function parsePick(value: unknown): LastPick | undefined {
-  const pick = value as Partial<LastPick> | null;
-  if (typeof pick?.harness !== "string" || typeof pick.model !== "string" || pick.harness === "" || pick.model === "")
-    return undefined;
-  const effort =
-    typeof pick.effort === "string" && pick.effort !== "" && pick.effort !== "default" && pick.effort.length <= 128
-      ? pick.effort
-      : undefined;
-  const fast = typeof pick.fast === "string" && pick.fast !== "" && pick.fast.length <= 64 ? pick.fast : undefined;
-  return {
-    harness: pick.harness,
-    model: pick.model,
-    ...(effort ? { effort } : {}),
-    ...(fast ? { fast } : {}),
-  };
-}
-
 function isPick(value: unknown): value is LastPick {
-  return parsePick(value) !== undefined;
+  const pick = value as Partial<LastPick> | null;
+  return (
+    typeof pick?.harness === "string" && typeof pick.model === "string" && pick.harness !== "" && pick.model !== ""
+  );
 }
 
 type FolderPick = LastPick & { folder: string };
@@ -90,19 +76,9 @@ export function seedLastPicks(value: unknown): void {
   changed();
 }
 
-/// Another page's pick (the chat the person is on, selectedChatPick.ts) reaches an open New Tab page
-/// through the window's `storage` event, so its chips draw it before the next render asks.
-function onStorage(event: StorageEvent): void {
-  if (event.key === STORAGE_KEY || event.key === null) changed();
-}
-
 const subscribe = (listener: () => void) => {
-  if (listeners.size === 0) globalThis.addEventListener?.("storage", onStorage);
   listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) globalThis.removeEventListener?.("storage", onStorage);
-  };
+  return () => listeners.delete(listener);
 };
 
 /// `lastPick(folder)`, drawn again when a pick is remembered or the app's copy arrives.
@@ -153,9 +129,8 @@ function read(): Stored {
     const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "{}");
     if (!parsed || typeof parsed !== "object") return {};
     const { global, folders, harnesses, picked, seq } = parsed as Stored;
-    const globalPick = parsePick(global);
     return {
-      ...(globalPick ? { global: globalPick } : {}),
+      ...(isPick(global) ? { global } : {}),
       harnesses: Object.fromEntries(
         Object.entries(harnesses && typeof harnesses === "object" ? harnesses : {}).filter(
           (entry) => entry[0] !== "" && typeof entry[1] === "string" && entry[1] !== "",
@@ -163,12 +138,7 @@ function read(): Stored {
       ),
       ...(picked === true ? { picked } : {}),
       ...(typeof seq === "number" && Number.isFinite(seq) ? { seq } : {}),
-      folders: Object.fromEntries(
-        Object.entries(folders ?? {}).flatMap(([key, entry]) => {
-          const parsedEntry = parsePick(entry);
-          return parsedEntry ? ([[key, parsedEntry]] as const) : [];
-        }),
-      ),
+      folders: Object.fromEntries(Object.entries(folders ?? {}).filter((entry) => isPick(entry[1]))),
     };
   } catch {
     return {};
@@ -183,40 +153,22 @@ export const DEFAULT_PICK_MODEL = "default";
 /// one that names no model (an account, a fork, a New Tab agent row): that one keeps the model of
 /// the last pick while it is on the same harness, else names the harness's default.
 /// `post` sends it to the app (a page's `callNative`); else the page's native bridge.
-/// `exact`: `pick` is a whole chat's state (selectedChatPick.ts), so omitted effort/fast clear what
-/// was remembered before and stale picks in other folders no longer override the selected chat.
 export function rememberPick(
-  pick: { harness: string; model?: string; effort?: string; fast?: string },
+  pick: { harness: string; model?: string },
   folder?: string,
   post?: (method: string, params: Record<string, unknown>) => Promise<unknown>,
-  exact = false,
 ): void {
   const { harness } = pick;
   // The app keeps what it can take (AgentPaneRequest+Decoding): a longer value is no pick.
   if (!harness || harness.length > 128 || (pick.model?.length ?? 0) > 256 || (folder?.length ?? 0) > 4096) return;
-  const same = storedPick(harness, folder);
   const model = !pick.model
-    ? exact
-      ? DEFAULT_PICK_MODEL
-      : (same?.model ?? DEFAULT_PICK_MODEL)
+    ? (storedModel(harness, folder) ?? DEFAULT_PICK_MODEL)
     : isDefaultChoice({ id: pick.model })
       ? DEFAULT_PICK_MODEL
       : pick.model;
-  const rawEffort = exact ? pick.effort : (pick.effort ?? same?.effort);
-  const effort =
-    typeof rawEffort === "string" && rawEffort !== "" && rawEffort !== "default" && rawEffort.length <= 128
-      ? rawEffort
-      : undefined;
-  const rawFast = exact ? pick.fast : (pick.fast ?? same?.fast);
-  const fast = typeof rawFast === "string" && rawFast !== "" && rawFast.length <= 64 ? rawFast : undefined;
-  const picked: LastPick = {
-    harness,
-    model,
-    ...(effort ? { effort } : {}),
-    ...(fast ? { fast } : {}),
-  };
+  const picked: LastPick = { harness, model };
   const stored = read();
-  const folders = exact ? {} : { ...stored.folders };
+  const folders = { ...stored.folders };
   if (folder) {
     delete folders[folder];
     folders[folder] = picked;
@@ -233,18 +185,6 @@ export function rememberPick(
   const direct = post ? undefined : window.cmuxAcpmuxActions?.["newTab.remember"];
   const send = post ?? ((method: string, body: typeof params) => (direct ? direct(body) : postNative(method, body)));
   void send("newTab.remember", params).catch(() => undefined);
-}
-
-/// Whether `pick` is already the last pick anywhere and, given `folder`, in it: remembering it again
-/// would change nothing but the count of picks.
-export function isLastPick(pick: LastPick, folder?: string): boolean {
-  const stored = read();
-  const same = (kept: LastPick | undefined) =>
-    kept?.harness === pick.harness &&
-    kept.model === pick.model &&
-    kept.effort === pick.effort &&
-    kept.fast === pick.fast;
-  return same(stored.global) && (!folder || same(stored.folders?.[folder]));
 }
 
 /// The last pick in `folder`, else the last pick anywhere.
@@ -276,15 +216,10 @@ export function lastHarnessOf(harnesses: readonly string[]): string | undefined 
 
 /// `folder`'s last pick while it is on `harness`, else the last pick anywhere while it is, else the
 /// model last picked on `harness` before another harness was picked.
-function storedPick(harness: string, folder?: string): LastPick | undefined {
+function storedModel(harness: string, folder?: string): string | undefined {
   const stored = read();
   const inFolder = folder ? stored.folders?.[folder] : undefined;
-  if (inFolder?.harness === harness) return inFolder;
-  if (stored.global?.harness === harness) return stored.global;
-  const model = stored.harnesses?.[harness];
-  return model ? { harness, model } : undefined;
-}
-
-function storedModel(harness: string, folder?: string): string | undefined {
-  return storedPick(harness, folder)?.model;
+  if (inFolder?.harness === harness) return inFolder.model;
+  if (stored.global?.harness === harness) return stored.global.model;
+  return stored.harnesses?.[harness];
 }

@@ -409,18 +409,6 @@ public final class WebMarkdownRenderer {
     #endif
 }
 
-/// WebKit owns range selection in rendered math. Append the same surrounding message actions
-/// as a native label when WebKit asks its responder chain to build the edit menu.
-private final class MarkdownWebView: WKWebView {
-    var selectionMenuRows: SelectionMenuRows?
-
-    override func buildMenu(with builder: any UIMenuBuilder) {
-        super.buildMenu(with: builder)
-        guard builder.system == .context, let rows = selectionMenuRows?(self), !rows.isEmpty else { return }
-        builder.insertChild(UIMenu(options: .displayInline, children: rows), atEndOfMenu: .root)
-    }
-}
-
 /// One reusable web view. Holds the template, routes height messages to the current owner.
 @MainActor
 final class PooledWebView: UIView, WKNavigationDelegate {
@@ -429,9 +417,46 @@ final class PooledWebView: UIView, WKNavigationDelegate {
     #if DEBUG
     /// Made since launch (`WebMarkdownRenderer.census`).
     nonisolated static let made = Atomic<Int>(0)
+    /// What this view's page did (tests: cmux#72002): renders asked, its messages (current render's / an earlier
+    /// one's), and the paint snapshots asked, answered and dropped.
+    struct PageTrace: Sendable {
+        var renders = 0
+        var ready = 0
+        var heights = 0
+        var staleHeights = 0
+        var painted = 0
+        var stalePainted = 0
+        var answers = 0
+        var dropped = 0
+        /// Loads of the template finished, failed (the last error's code), and web processes that ended.
+        var loaded = 0
+        var failed = 0
+        var lastError = 0
+        var terminated = 0
+    }
+    private(set) var pageTrace = PageTrace()
+    var pageTraceLine: String {
+        let t = pageTrace
+        return "ready=\(isReady)/\(t.ready) renders=\(t.renders) heights=\(t.heights)/\(t.staleHeights) "
+            + "painted=\(t.painted)/\(t.stalePainted) snaps=\(t.answers)/\(t.dropped) alpha=\(webView.alpha) "
+            + "loads=\(t.loaded)/\(t.failed)(\(t.lastError)) ended=\(t.terminated) loading=\(webView.isLoading) "
+            + "inWindow=\(window != nil) hidden=\(window?.isHidden == true)"
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { pageTrace.loaded += 1 }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        pageTrace.failed += 1
+        pageTrace.lastError = (error as NSError).code
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        pageTrace.failed += 1
+        pageTrace.lastError = (error as NSError).code
+    }
     #endif
 
-    fileprivate let webView: MarkdownWebView
+    let webView: WKWebView
     private var isReady = false
     private var pending: (() -> Void)?
     var onHeight: ((CGFloat) -> Void)?
@@ -439,23 +464,14 @@ final class PooledWebView: UIView, WKNavigationDelegate {
     var onPainted: (() -> Void)?
     /// The web process ended and the page reloads: what it showed is gone.
     var onLostContent: (() -> Void)?
-    var onTap: (() -> Void)? { didSet { updateInteraction() } }
-    var allowsTextSelection = false {
+    /// Set when the host wants taps (and side-scrolling code and tables); nil keeps the
+    /// web view inert so the cell's own gestures win.
+    var onTap: (() -> Void)? {
         didSet {
-            webView.allowsLinkPreview = !allowsTextSelection
-            updateInteraction()
+            let interactive = onTap != nil
+            webView.isUserInteractionEnabled = interactive
+            isUserInteractionEnabled = interactive
         }
-    }
-
-    var selectionMenuRows: SelectionMenuRows? {
-        get { webView.selectionMenuRows }
-        set { webView.selectionMenuRows = newValue }
-    }
-
-    private func updateInteraction() {
-        let interactive = allowsTextSelection || onTap != nil
-        webView.isUserInteractionEnabled = interactive
-        isUserInteractionEnabled = interactive
     }
     private(set) var renderedKey: String?
     private var renderToken = 0
@@ -478,7 +494,7 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         configuration.dataDetectorTypes = []
         let controller = WKUserContentController()
         configuration.userContentController = controller
-        webView = MarkdownWebView(frame: CGRect(x: 0, y: 0, width: 360, height: 100), configuration: configuration)
+        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 360, height: 100), configuration: configuration)
         super.init(frame: .zero)
         controller.add(MessageProxy(owner: self), name: "cmuxMobile")
         webView.isOpaque = false
@@ -532,6 +548,9 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         switch type {
         case "ready":
             isReady = true
+            #if DEBUG
+            pageTrace.ready += 1
+            #endif
             let work = pending
             pending = nil
             work?()
@@ -540,6 +559,9 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         case "height":
             // The height of this view's current render only: not the page's first layout (posted before any
             // render, empty: 0), and not an earlier body's (posted as the view went to another host).
+            #if DEBUG
+            if (message["token"] as? NSNumber)?.intValue == renderToken { pageTrace.heights += 1 } else { pageTrace.staleHeights += 1 }
+            #endif
             if let value = message["height"] as? Double, (message["token"] as? NSNumber)?.intValue == renderToken {
                 onHeight?(CGFloat(value))
             }
@@ -554,6 +576,9 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         let key = Self.key(markdown: markdown, style: style)
         renderedKey = key
         renderToken &+= 1
+        #if DEBUG
+        pageTrace.renders += 1
+        #endif
         let token = renderToken
         isPainted = false
         // A recycled view still shows its previous body until the new one paints: hidden until then (the host's
@@ -562,7 +587,7 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         let work = { [weak self] in
             guard let self else { return }
             let json = (try? JSONEncoder().encode([markdown])).flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
-            let script = "cmuxMobileRender(\(json)[0], \(style == .compact), \(self.allowsTextSelection), \(token))"
+            let script = "cmuxMobileRender(\(json)[0], \(style == .compact), \(token))"
             self.webView.evaluateJavaScript(script) { result, _ in
                 let height = (result as? Double).map { CGFloat($0) } ?? (result as? Int).map { CGFloat($0) }
                 MainActor.assumeIsolated { completion?(height) }
@@ -575,6 +600,9 @@ final class PooledWebView: UIView, WKNavigationDelegate {
     /// loaded): WebKit's next presentation update puts that frame on screen, and only then does the view show.
     /// A page that draws no frame (its process throttled, out of a window) keeps its host's text until it does.
     private func painted(_ token: Int) {
+        #if DEBUG
+        if token == renderToken, !isPainted { pageTrace.painted += 1 } else { pageTrace.stalePainted += 1 }
+        #endif
         guard token == renderToken, !isPainted else { return }
         let configuration = WKSnapshotConfiguration()
         configuration.rect = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -589,6 +617,8 @@ final class PooledWebView: UIView, WKNavigationDelegate {
                 #if DEBUG
                 let answered = CACurrentMediaTime()
                 defer { Self.paintCost.answer(CACurrentMediaTime() - answered) }
+                self?.pageTrace.answers += 1
+                if let self, token != self.renderToken || self.isPainted { self.pageTrace.dropped += 1 }
                 #endif
                 guard let self, token == self.renderToken, !self.isPainted else { return }
                 self.isPainted = true
@@ -629,8 +659,6 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         onTap = nil
         onPainted = nil
         onLostContent = nil
-        allowsTextSelection = false
-        webView.selectionMenuRows = nil
         renderedKey = nil
         isPainted = false
         reveals = false
@@ -647,6 +675,9 @@ final class PooledWebView: UIView, WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        #if DEBUG
+        pageTrace.terminated += 1
+        #endif
         isReady = false
         renderedKey = nil
         isPainted = false
@@ -737,14 +768,11 @@ public final class WebMarkdownUIView: UIView {
     var lastAsked = 0
 
     public var onHeight: ((CGFloat) -> Void)?
-    /// A tap on the body (nil: the web view takes no touches unless it allows text selection).
+    /// A tap on the body (nil: the web view takes no touches).
     public var onTap: (() -> Void)? {
         didSet { if (onTap == nil) != (oldValue == nil) { web.map(wireTap) } }
     }
     public var style: WebMarkdownRenderer.Style = .body
-    private var allowsTextSelection = false
-    private var selectionMenuRows: SelectionMenuRows?
-
     private var web: PooledWebView?
     private var markdown: String?
     private var contentHeight: CGFloat = 0
@@ -790,13 +818,6 @@ public final class WebMarkdownUIView: UIView {
         sync()
     }
 
-    /// Text selection in the web view, with the message's own actions after WebKit's.
-    func setSelection(_ allows: Bool, menuRows: SelectionMenuRows?) {
-        allowsTextSelection = allows
-        selectionMenuRows = allows ? menuRows : nil
-        if let web { web.selectionMenuRows = selectionMenuRows }
-    }
-
     /// Shows nothing and holds no web view.
     public func clear() {
         markdown = nil
@@ -819,6 +840,8 @@ public final class WebMarkdownUIView: UIView {
     #if DEBUG
     /// The height its web view drew the current body at (tests: a drawing taller than its row stays hidden).
     var drawnBodyHeight: CGFloat? { drawnHeight }
+    /// Web views it has taken since it was made (tests: a cell built for a row off screen never takes one).
+    private(set) var attachCount = 0
     #endif
 
     /// Takes, keeps or gives back a web view as `demand` says, and renders the body into the one it holds.
@@ -862,10 +885,12 @@ public final class WebMarkdownUIView: UIView {
 
     private func attach(_ view: PooledWebView) {
         WebMarkdownRenderer.shared.attaches &+= 1
+        #if DEBUG
+        attachCount &+= 1
+        #endif
         web = view
         drawnHeight = nil
         insertSubview(view, belowSubview: fallback)
-        view.selectionMenuRows = selectionMenuRows
         view.onHeight = { [weak self] height in
             guard let self, self.markdown != nil else { return }
             self.drawnHeight = height
@@ -910,9 +935,7 @@ public final class WebMarkdownUIView: UIView {
         }
         web.contentHeight = contentHeight
         web.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(contentHeight, bounds.height))
-        let selectionChanged = web.allowsTextSelection != allowsTextSelection
-        if selectionChanged { web.allowsTextSelection = allowsTextSelection }
-        if selectionChanged || web.renderedKey != PooledWebView.key(markdown: markdown, style: style) {
+        if web.renderedKey != PooledWebView.key(markdown: markdown, style: style) {
             drawnHeight = nil
             // The page lays out at the column's width before it renders, not at the view's last one.
             web.layoutIfNeeded()
@@ -1502,7 +1525,6 @@ public struct WebMarkdownView: View {
     let style: WebMarkdownRenderer.Style
     var collapsedHeight: CGFloat?
     var isExpanded: Bool
-    let allowsTextSelection: Bool
     var onContentHeight: ((CGFloat) -> Void)?
     var onTap: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1511,10 +1533,9 @@ public struct WebMarkdownView: View {
 
     public init(
         markdown: String, style: WebMarkdownRenderer.Style = .body, collapsedHeight: CGFloat? = nil,
-        isExpanded: Bool = false, allowsTextSelection: Bool = false, onTap: (() -> Void)? = nil, onContentHeight: ((CGFloat) -> Void)? = nil
+        isExpanded: Bool = false, onTap: (() -> Void)? = nil, onContentHeight: ((CGFloat) -> Void)? = nil
     ) {
         self.onTap = onTap
-        self.allowsTextSelection = allowsTextSelection
         self.markdown = markdown
         self.style = style
         self.collapsedHeight = collapsedHeight
@@ -1535,8 +1556,7 @@ public struct WebMarkdownView: View {
     public var body: some View {
         let full = contentHeight
         let shown = (collapsedHeight.map { isExpanded ? full : min(full, $0) }) ?? full
-        WebMarkdownRepresentable(markdown: markdown, style: style, contentHeight: full, textSize: dynamicTypeSize,
-                                 allowsTextSelection: allowsTextSelection, onTap: onTap) { height in
+        WebMarkdownRepresentable(markdown: markdown, style: style, contentHeight: full, textSize: dynamicTypeSize, onTap: onTap) { height in
             guard measured != height else { return }
             WebMarkdownRenderer.shared.store(height: height, markdown: markdown, style: style, width: width)
             measured = height
@@ -1577,8 +1597,6 @@ struct WebMarkdownRepresentable: UIViewRepresentable {
     let style: WebMarkdownRenderer.Style
     let contentHeight: CGFloat
     var textSize: DynamicTypeSize = .large
-    var allowsTextSelection = false
-    @Environment(\.selectionMenuRows) var menuRows
     var onTap: (() -> Void)?
     let onHeight: (CGFloat) -> Void
 
@@ -1593,7 +1611,6 @@ struct WebMarkdownRepresentable: UIViewRepresentable {
         view.style = style
         view.onHeight = onHeight
         view.onTap = onTap
-        view.setSelection(allowsTextSelection, menuRows: menuRows)
         view.show(markdown, contentHeight: contentHeight)
     }
 
