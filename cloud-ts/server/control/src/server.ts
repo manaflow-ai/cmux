@@ -4,58 +4,16 @@ import { parse } from "@cloud-ts/protocol";
 import { type Control, type Subscriber, visibleTo } from "./control.ts";
 import { binFrame } from "../../../packages/protocol/src/ext/bin.ts";
 import { authenticate, buildRoutes, dispatch } from "./http.ts";
+import { handleLive } from "./live.ts";
 import webIndex from "../../../apps/web/index.html";
 
 type WsData =
   | { kind: "machine"; machineId: string; link?: ReturnType<Control["onMachineOpen"]> }
   | { kind: "live"; principal: Awaited<ReturnType<typeof authenticate>>; sub?: Subscriber };
 
-export type ServerOpts = { port: number; hostname?: string; apiToken?: string; development?: boolean };
+export { handleLive };
 
-/** Handle one client socket message. Shared by Bun (here) and the Worker socket layer. */
-export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
-  // Every thread op is scoped to the principal's team, and a terminal to the socket that opened it.
-  const mine = (threadId: string) => {
-    const t = control.getThread(threadId);
-    if (t && visibleTo(sub.principal, t.teamId)) return true;
-    sub.send({ op: "error", message: `no thread ${threadId}` });
-    return false;
-  };
-  const myTerm = (termId: string) => control.termOwner(termId) === sub;
-  switch (m.op) {
-    case "sub":
-      if (m.threadId === "*") return control.subscribeAll(sub);
-      return control.subscribe(m.threadId, sub, m.since);
-    case "unsub":
-      return control.unsubscribe(m.threadId, sub);
-    case "prompt":
-      if (!mine(m.threadId)) return;
-      return void control.prompt(m.threadId, m.text).catch((e) => sub.send({ op: "error", message: e.message }));
-    case "cancel":
-      if (!mine(m.threadId)) return;
-      return control.cancel(m.threadId);
-    case "permission":
-      if (!mine(m.threadId)) return;
-      return control.permission(m.threadId, m.requestId, m.optionId);
-    case "term.open": {
-      const mach = control.getMachine(m.machineId);
-      if (!mach || !visibleTo(sub.principal, mach.teamId)) return sub.send({ op: "error", message: "no machine" });
-      if (control.termOwner(m.termId) && !myTerm(m.termId)) return sub.send({ op: "error", message: "terminal id taken" });
-      return void control.termOpen(m.machineId, m.termId, m.cols, m.rows, sub);
-    }
-    case "term.input":
-      if (!myTerm(m.termId)) return;
-      return control.termInput(m.termId, m.data);
-    case "term.resize":
-      if (!myTerm(m.termId)) return;
-      return control.termResize(m.termId, m.cols, m.rows);
-    case "term.close":
-      if (!myTerm(m.termId)) return;
-      return control.termClose(m.termId);
-    case "ext":
-      return control.onClientExt(sub, m);
-  }
-}
+export type ServerOpts = { port: number; hostname?: string; apiToken?: string; development?: boolean };
 
 /** HTTP + WebSocket front of the control plane on Bun. Serves the web app too (HMR in development). */
 export function serve(control: Control, o: ServerOpts) {
