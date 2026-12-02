@@ -257,7 +257,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
           // the frame's layout, its animation would apply only from the next frame, and this one would
           // paint the end height (29 px at once, composer-geometry-stable.test.ts). Its own observer
           // of the text retargets it.
-          if (changed && !moving.has(field)) follow(undefined, true);
+          if (changed && !moving.has(field)) follow(undefined, true, true);
         });
         observeTiles();
         restObserver = new ResizeObserver((entries) => {
@@ -319,7 +319,18 @@ export function fieldGrowth(external: () => boolean): Plugin {
       };
       // perf-hot: growth edits read layout only when the observer reports a changed height (or a tile
       // moves); retargeting a running motion still reads the animated height so its curve stays continuous.
-      const follow = (measuredTo?: number, tile = false) => {
+      // A move started after this frame's layout (a tile's resize report: a picture that took its size
+      // with no render to tell it) applies from the next frame in WebKit, so this frame painted the end
+      // height: 70.8 -> 172 px at once (composer-geometry-stable.test.ts, WebKit attachment add). The
+      // field holds its start height inline for that one frame (a resize observer's style change is laid
+      // out again before paint); the running animation covers it from the next frame, then it is dropped.
+      const holdFirstFrame = (field: HTMLElement, height: string) => {
+        field.style.height = height;
+        requestAnimationFrame(() => {
+          if (field.style.height === height) field.style.removeProperty("height");
+        });
+      };
+      const follow = (measuredTo?: number, tile = false, afterLayout = false) => {
         const field = scroller;
         if (!field) return;
         const running = moving.get(field);
@@ -433,6 +444,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         // Read at the end height above: the text fits the field it lands on, so no thumb meanwhile.
         field.toggleAttribute(SETTLING_SCROLLER_ATTRIBUTE, !capped);
         run(field, motion, animation);
+        if (afterLayout) holdFirstFrame(field, `${from / scale}px`);
         observer?.observe(view.dom);
         // The transcript takes the end height into its room now and moves its rows on this curve.
         let claimed = !outside;
