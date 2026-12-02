@@ -218,8 +218,8 @@ public final class CEFEngine: BrowserEngine {
     public var startMarks: [CEFStartMark] { CEFStartSteps.shared.marks }
 
     /// `startReport.launchMarks(now:)` plus the start's points before `CefInitialize` as `cef.step.<name>`
-    /// (`start_called`, `map_waited_first_frame`, `map_done`, `keychain_done`, `launch_prep_read`, `first_frame_waited`),
-    /// each once, to see which step holds `cef.initialize_start` back; and the first window's steps (see below).
+    /// including the framework, keychain, launch preparation and first-frame wait. Each appears once, alongside
+    /// the first window's steps, to show what held `cef.initialize_start` back.
     ///
     /// - Parameter now: Seconds since the process started, on the caller's clock.
     /// - Returns: Each mark's name and its offset from now.
