@@ -31,13 +31,25 @@ public struct RemoteTmuxPaneText: Equatable, Sendable {
     }
 
     /// The most terminal rows `line` can take at ``paneWidth`` columns. Each Unicode
-    /// scalar outside ASCII is counted as two columns, the most any character takes, so
-    /// this never comes out under the rows tmux wrapped the line onto. Scalars skip the
-    /// grapheme work of iterating characters, and count at least as many columns.
+    /// scalar outside ASCII is counted as two columns, the most any character takes, and
+    /// the line is wrapped the way a terminal wraps it: a character that doesn't fit in
+    /// what is left of a row starts the next one. Wrapping wider characters never takes
+    /// fewer rows, so this never comes out under the rows tmux wrapped the line onto.
+    /// Scalars skip the grapheme work of iterating characters, and count at least as many
+    /// columns.
     /// - Parameter line: One of ``lines``.
     /// - Returns: The rows, at least 1.
     public func maximumRows(of line: String) -> Int {
-        let columns = line.unicodeScalars.reduce(0) { $0 + ($1.isASCII ? 1 : 2) }
-        return max(1, (columns + paneWidth - 1) / paneWidth)
+        var rows = 1
+        var column = 0
+        for scalar in line.unicodeScalars {
+            let width = scalar.isASCII ? 1 : 2
+            if column > 0, column + width > paneWidth {
+                rows += 1
+                column = 0
+            }
+            column += width
+        }
+        return rows
     }
 }
