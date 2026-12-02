@@ -1540,7 +1540,6 @@ extension LiveCoordinator {
         updateMacState(session)
         workspacesLinkBack(session)
         updateTerminalsOffline(session)
-        updateNetworkReturnWatch()
         let status = statusLines()
         if status != store.macLinkStatus { store.macLinkStatus = status }
         // The banner speaks for the focused Mac only: another Mac's link
