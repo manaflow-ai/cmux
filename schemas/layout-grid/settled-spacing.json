@@ -6,7 +6,7 @@
       "what": "From the newest row's line to the top of the bottom stack (the running tray, else the composer)",
       "value": 56,
       "source": {
-        "file": "webviews/src/agent-session/acpmux/model.ts",
+        "file": "webviews/src/chat/transcript/model.ts",
         "pattern": "export const REST_GAP = (\\d+(?:\\.\\d+)?);"
       },
       "date": "2026-11-01",

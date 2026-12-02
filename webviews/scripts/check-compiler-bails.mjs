@@ -5,7 +5,7 @@ import { transformSync } from "@babel/core";
 import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
 
 /**
- * React Compiler bail ratchet for the agent chat (src/agent-session/acpmux). The compiler skips a
+ * React Compiler bail ratchet for the agent chat (src/chat/transcript). The compiler skips a
  * whole component or hook for one construct it cannot compile (a `try` with no `catch`, `??=`, a ref
  * written or read during render, a closure that reads a value declared below it), and says nothing at
  * build time: the component ships uncompiled, and every render of it re-creates every child's props.
@@ -26,7 +26,7 @@ import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const scope = path.join(root, "src/agent-session/acpmux");
+const scope = path.join(root, "src/chat/transcript");
 const baselinePath = path.join(root, "scripts/compiler-bails-baseline.tsv");
 const HEADER =
   "# Functions the React Compiler skips, per file, from before the rule (scripts/check-compiler-bails.mjs). Only moves down.\n";

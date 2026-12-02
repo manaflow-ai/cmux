@@ -13,15 +13,14 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "../src");
-const ACPMUX = "agent-session/acpmux";
+const TRANSCRIPT = "chat/transcript";
 /// The files the rule reads, under src/: single files, and directories read whole.
 export const LOOP_FILES = [
-  `${ACPMUX}/direct.ts`,
-  `${ACPMUX}/placedHeightIndex.ts`,
-  `${ACPMUX}/tailCache.ts`,
-  `${ACPMUX}/conversation/turns.ts`,
+  `${TRANSCRIPT}/placedHeightIndex.ts`,
+  `${TRANSCRIPT}/tailCache.ts`,
+  `${TRANSCRIPT}/conversation/turns.ts`,
 ];
-export const LOOP_DIRS = [`${ACPMUX}/rows`];
+export const LOOP_DIRS = [`${TRANSCRIPT}/rows`];
 
 /// A `//` or `///` comment that says why its loop ends.
 const MARKER = /^\/\/\/?\s*ends:\s*\S/;

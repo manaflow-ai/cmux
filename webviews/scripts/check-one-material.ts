@@ -18,7 +18,7 @@
 //               --*tint* token): a private glass recipe beside .ui-glass, the prompt rail card's bug.
 //  c. surface   a component renders a floating surface class (FLOATING) with no data-host-glass mark
 //               and no `data-page-glass="<reason>"` of its own, in the agent pane's code (ui/,
-//               agent-session/), where the App draws host glass. A marked surface must carry .ui-glass:
+//               chat/), where the App draws host glass. A marked surface must carry .ui-glass:
 //               it is the page's material when the App does not draw (data-host-glass-drawn="0").
 //               Files on the backlog (PENDING, and surface-materials.json web_floating_pending) pass
 //               and fail as stale once clean.
@@ -56,17 +56,10 @@ export const FLOATING = [
   "nt-composer-surface",
   "acpmux-minimap__card",
 ] as const;
-const SURFACE_SCOPES = ["ui/", "agent-session/"];
+const SURFACE_SCOPES = ["ui/", "chat/"];
 
 /** Agent-pane files whose floating surfaces are not yet on one decided material, with why. Shrink only. */
-export const PENDING: Record<string, string> = {
-  "chat/transcript/SlashMenu.tsx":
-    "the slash menu's Listbox shell (shellClassName) takes no host-glass mark yet: page glass",
-  "chat/transcript/MentionMenu.tsx":
-    "the mention menu's Listbox shell (shellClassName) takes no host-glass mark yet: page glass",
-  "chat/transcript/HelpSheet.tsx":
-    "drawn in the slash list's place and material (SlashMenu, above); they move to host glass together: page glass",
-};
+export const PENDING: Record<string, string> = {};
 /** Files that render a floating class but no live surface. */
 const EXEMPT: Record<string, string> = {};
 
