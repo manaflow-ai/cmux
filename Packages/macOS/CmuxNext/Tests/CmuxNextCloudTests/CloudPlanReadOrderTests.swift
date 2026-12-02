@@ -8,8 +8,10 @@ struct CloudPlanReadOrderTests {
         var order = CloudPlanReadOrder()
         let first = order.ask()
         let second = order.ask()
-        #expect(order.land(first))
-        #expect(order.land(second))
+        let firstLanded = order.land(first)
+        let secondLanded = order.land(second)
+        #expect(firstLanded)
+        #expect(secondLanded)
     }
 
     @Test func overlappingReadsNeverStarve() {
@@ -28,8 +30,10 @@ struct CloudPlanReadOrderTests {
         var order = CloudPlanReadOrder()
         let first = order.ask()
         let second = order.ask()
-        #expect(order.land(second))
-        #expect(!order.land(first))
+        let secondLanded = order.land(second)
+        let firstLanded = order.land(first)
+        #expect(secondLanded)
+        #expect(!firstLanded)
         #expect(!order.mayFail(first))
         let third = order.ask()
         #expect(order.mayFail(third))
