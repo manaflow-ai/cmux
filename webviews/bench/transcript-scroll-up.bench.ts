@@ -180,6 +180,14 @@ async function run(name: string, engine: BrowserType) {
     // One init script, so the split's phases and the asks go through one `__cmuxOlderTrace` whatever order
     // init scripts run in.
     const page = await pane.open({ width: 1100, height: 800 }, async (page) => {
+      // EXPERIMENTS='{"skim-rows":"on"}': experiment arms for this run (experiments/experiment.ts `cmuxExperiments`).
+      if (process.env.EXPERIMENTS)
+        await page.addInitScript(
+          (arms: Record<string, string>) => {
+            (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = arms;
+          },
+          JSON.parse(process.env.EXPERIMENTS) as Record<string, string>,
+        );
       await page.addInitScript((splitting: boolean) => {
         const wire = {
           sent: new Map<number, { before: number; limit: number; sentAt: number }>(),
