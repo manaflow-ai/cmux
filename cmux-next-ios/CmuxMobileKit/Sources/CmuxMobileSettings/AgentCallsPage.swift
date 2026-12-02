@@ -138,6 +138,8 @@ struct AgentCallsPage: View {
     @State private var working = false
     @State private var problem: String?
     @State private var notice: String?
+    /// Which section the last result belongs to: a test call's shows under Test Call, beside the button.
+    @State private var resultAtTest = false
     @State private var changingNumber = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -212,6 +214,7 @@ struct AgentCallsPage: View {
                     SettingsLabel("Next call", symbol: "timer", value: nextCall(state, at: context.date))
                         .accessibilityIdentifier("settings.agentCalls.debounce")
                 }
+                if resultAtTest { resultRows }
             } footer: {
                 Text("At most one call in any 30 seconds, shared by every Mac. An event that comes sooner still sends its notification and its alarm.")
             }
@@ -291,15 +294,7 @@ struct AgentCallsPage: View {
                     Button("Cancel") { changingNumber = false }
                 }
             }
-            if let problem {
-                Label(problem, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(theme.colors.label2)
-                    .accessibilityIdentifier("settings.agentCalls.problem")
-            }
-            if let notice {
-                Label(notice, systemImage: "phone.arrow.up.right")
-                    .accessibilityIdentifier("settings.agentCalls.notice")
-            }
+            if !resultAtTest { resultRows }
         } header: {
             Text("Your number")
         } footer: {
@@ -341,8 +336,23 @@ struct AgentCallsPage: View {
         }
     }
 
-    private func run(_ body: () async throws -> Void) async {
+    /// The last action's outcome: what went wrong, or the call on its way.
+    @ViewBuilder
+    private var resultRows: some View {
+        if let problem {
+            Label(problem, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(theme.colors.label2)
+                .accessibilityIdentifier("settings.agentCalls.problem")
+        }
+        if let notice {
+            Label(notice, systemImage: "phone.arrow.up.right")
+                .accessibilityIdentifier("settings.agentCalls.notice")
+        }
+    }
+
+    private func run(atTest: Bool = false, _ body: () async throws -> Void) async {
         working = true
+        resultAtTest = atTest
         problem = nil
         notice = nil
         do { try await body() } catch { problem = Self.describe(error) }
@@ -387,7 +397,7 @@ struct AgentCallsPage: View {
 
     private func test() async {
         guard let service else { return }
-        await run {
+        await run(atTest: true) {
             let calling = try await service.testAgentCall()
             notice = String(localized: "Calling \(calling)…")
             state = try await service.agentCall()
