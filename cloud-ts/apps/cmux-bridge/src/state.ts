@@ -14,6 +14,10 @@ export type SessionRecord = {
   config?: Record<string, string>;
   cwd?: string;
   repo?: RepoRef;
+  /** The composer's Cloud options for the start (extras.ts): an environment, a snapshot, variables. */
+  start?: { environmentId?: string; snapshot?: string; env?: Record<string, string> };
+  /** Set when the chat shows a moved chat's thread (moves.ts): Cloud v2's id for that chat. */
+  movedChat?: string;
   createdAt: number;
 };
 
@@ -33,6 +37,14 @@ export class SessionStore {
       if (existsSync(this.path)) return JSON.parse(readFileSync(this.path, "utf8")) as Record<string, SessionRecord>;
     } catch {}
     return {};
+  }
+  /** The chat that shows a thread (the newest, when a moved chat has had more than one). */
+  byThread(threadId: string): { id: string; record: SessionRecord } | undefined {
+    this.map = { ...this.read(), ...this.map };
+    const found = Object.entries(this.map)
+      .filter(([, r]) => r.threadId === threadId)
+      .sort((a, b) => b[1].createdAt - a[1].createdAt)[0];
+    return found ? { id: found[0], record: found[1] } : undefined;
   }
   get(id: string): SessionRecord | undefined {
     return this.map[id] ?? (this.map = { ...this.read(), ...this.map })[id];

@@ -6,6 +6,7 @@
 //   write <file> <text>        writes a file in the session's folder
 //   commit <message>           git add -A && git commit
 //   hostcall <operation> <json params>   calls the cmux-host MCP tool and answers with its text
+//   env <NAME>                 answers "<NAME>=<value in the harness's environment>"
 //   hostops                    answers with the host_operations tool's text
 //   anything else              answers "turn <n>: <prompt>", n counting this session's user turns
 import { spawn, spawnSync } from "node:child_process";
@@ -62,6 +63,7 @@ async function answer(sid: string, text: string): Promise<string> {
     const r = spawnSync("git", ["-c", "user.name=agent", "-c", "user.email=agent@example.invalid", "commit", "-q", "-m", [a, ...rest].join(" ")], { cwd: s.cwd });
     reply = r.status === 0 ? "committed" : `commit failed: ${r.stderr}`;
   } else if (verb === "hostcall" && a) reply = host ? await mcpCall(host, "host_call", { operation: a, params: JSON.parse(rest.join(" ") || "{}") }) : "error: no cmux-host MCP server";
+  else if (verb === "env" && a) reply = `${a}=${process.env[a] ?? ""}`;
   else if (verb === "hostops") reply = host ? await mcpCall(host, "host_operations", {}) : "error: no cmux-host MCP server";
   else reply = `turn ${lines(p).filter((l) => l.role === "user").length}: ${text}`;
   appendFileSync(p, `${JSON.stringify({ role: "assistant", text: reply })}\n`);

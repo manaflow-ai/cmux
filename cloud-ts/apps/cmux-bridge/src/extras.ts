@@ -1,0 +1,287 @@
+import type { CloudClient } from "@cloud-ts/client";
+import type { AgentKind, CreateThreadRequest, MachineInfo, MachineSize, RepoRef, ThreadInfo } from "@cloud-ts/protocol";
+import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
+import { setPolicy } from "../../../packages/client/src/move.ts";
+import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
+import { GithubLogin } from "./github.ts";
+import { hostIdOf, serveChats } from "./host.ts";
+import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
+import type { SessionRecord, SessionStore } from "./state.ts";
+
+// What a Cloud v2 chat does beyond its turns, and the one channel the composer page has to ask
+// for it. cmux's agent daemon passes a page's `session/set_config_option` on to the harness,
+// whatever the option's id, and nothing else of the page's reaches a harness. So each request
+// below is an option of the chat, named `cloud_...`:
+//
+//   cloud_move_from  <local chat id>     Move to Cloud: that chat's session continues in this one
+//   cloud_move       here | here_force | here_interrupt | cloud | status      Bring Back, move again
+//   cloud_policy     here | auto | cloud                                      AutoCloud
+//   cloud_github     status | connect | carry | forget                        the GitHub card
+//   cloud_environment <id or name>, cloud_snapshot <id>, cloud_repo <owner/name[@ref]>,
+//   cloud_env        <JSON object of variables>                               picks of the start
+//
+// A move takes longer than a page waits for an option, so `cloud_move_from` and `cloud_move`
+// answer at once and the work goes on; every answer carries where things stand in
+// `_meta["cmux.cloud"]` (`move`, `moved`, `github`), and `cloud_move status` reads it again.
+
+export const CLOUD = {
+  moveFrom: "cloud_move_from",
+  move: "cloud_move",
+  policy: "cloud_policy",
+  github: "cloud_github",
+  environment: "cloud_environment",
+  snapshot: "cloud_snapshot",
+  repo: "cloud_repo",
+  env: "cloud_env",
+} as const;
+const IDS = new Set<string>(Object.values(CLOUD));
+
+/** The bridge's own state of one chat, as far as this file reads and writes it. */
+export type ExtSession = SessionRecord & { id: string; lastSeq: number };
+
+/** What this file needs from the bridge. */
+export type BridgeHost = {
+  client: CloudClient;
+  store: SessionStore;
+  statePath: string;
+  size: MachineSize;
+  log(line: string): void;
+  persist(s: ExtSession): void;
+  /** Whether a turn runs in the chat. */
+  busy(s: ExtSession): boolean;
+  /** Make the chat show `thread`, and draw the thread's log after `from` as its history. */
+  bind(s: ExtSession, thread: ThreadInfo, from: number): Promise<void>;
+};
+
+type Job = { state: "moving" | "returning" | "done" | "failed"; to: "cloud" | "local"; error?: MoveFailure; backupRef?: string | null; skipped?: string[] };
+type Env = Record<string, string | undefined>;
+
+export class Extras {
+  readonly registry: MoveRegistry;
+  readonly github: GithubLogin;
+  private readonly jobs = new Map<string, Job>();
+  private readonly auto: AutoCloud;
+  private readonly deps: MoveDeps;
+  private local: LocalChats | null = null;
+  private hosting: { stop(): void } | null = null;
+
+  constructor(
+    private readonly host: BridgeHost,
+    private readonly env: Env = process.env,
+    /** Tests give the local chats directly; otherwise they are the agent daemon's. */
+    local?: LocalChats,
+  ) {
+    const paths = movePaths(host.statePath);
+    this.registry = new MoveRegistry(paths.registry);
+    this.github = new GithubLogin(host.client, env, host.log);
+    this.local = local ?? null;
+    const self = this;
+    this.deps = {
+      client: host.client,
+      registry: this.registry,
+      get local() {
+        return self.localChats();
+      },
+      hostId: hostIdOf(env),
+      home: env.CMUX_CLOUD_V2_HARNESS_HOME || undefined,
+      size: host.size,
+      log: host.log,
+    };
+    this.auto = new AutoCloud(this.deps, { lockPath: paths.lock, renewMs: Number(env.CMUX_CLOUD_V2_AUTO_RENEW_MS) || undefined });
+    if (env.CMUX_CLOUD_V2_AUTO !== "off") this.auto.run();
+  }
+
+  private localChats(): LocalChats {
+    return (this.local ??= new AcpmuxSocket(socketPath(this.env), localAgents(this.env)));
+
+  }
+
+  close() {
+    this.auto.stop();
+    this.hosting?.stop();
+    this.local?.close();
+  }
+
+  handles(configId: string): boolean {
+    return IDS.has(configId);
+  }
+
+  // ---------- options ----------
+
+  async setOption(s: ExtSession, id: string, value: string): Promise<void> {
+    switch (id) {
+      case CLOUD.moveFrom:
+        return this.moveFrom(s, value);
+      case CLOUD.move:
+        return this.move(s, value);
+      case CLOUD.policy:
+        return this.policy(s, value);
+      case CLOUD.github:
+        return this.githubAsk(s, value);
+    }
+    if (s.threadId) throw new Error("this pick is made before the chat starts");
+    if (id === CLOUD.environment) s.start = { ...s.start, environmentId: value || undefined };
+    else if (id === CLOUD.snapshot) s.start = { ...s.start, snapshot: value || undefined };
+    else if (id === CLOUD.repo) s.repo = value ? repoRef(value) : undefined;
+    else if (id === CLOUD.env) s.start = { ...s.start, env: value ? variables(value) : undefined };
+    this.host.persist(s);
+  }
+
+  private run(s: ExtSession, job: Job, work: () => Promise<Partial<Job> | void>) {
+    const running = this.jobs.get(s.id);
+    if (running?.state === "moving" || running?.state === "returning") throw new Error("this chat is already moving");
+    this.jobs.set(s.id, job);
+    void work().then(
+      (r) => this.jobs.set(s.id, { ...job, ...r, state: "done" }),
+      (e) => {
+        this.host.log(`move failed: ${(e as Error).message}`);
+        this.jobs.set(s.id, { ...job, state: "failed", error: failureOf(e) });
+      },
+    );
+  }
+
+  /** Move to Cloud, asked of the new `cloud-v2` chat the page opened for it. */
+  private moveFrom(s: ExtSession, localId: string) {
+    if (!localId) throw new Error("name the chat to move");
+    if (s.threadId) throw new Error("this chat already runs in Cloud");
+    this.run(s, { state: "moving", to: "cloud" }, async () => {
+      const moved = await toCloud(this.deps, localId);
+      this.registry.put({ ...moved.entry, session: s.id });
+      s.movedChat = moved.entry.chatId;
+      s.cwd = moved.entry.cwd;
+      await this.host.bind(s, moved.thread, 0);
+      this.serve();
+      return { skipped: moved.skipped };
+    });
+  }
+
+  private move(s: ExtSession, value: string) {
+    if (value === "status") return;
+    const entry = this.registry.find(s.id) ?? (s.movedChat ? this.registry.find(s.movedChat) : undefined);
+    if (!entry) throw new Error("this chat started in Cloud: it has no folder or session on this computer to come back to");
+    if (value === "cloud") {
+      if (entry.place === "cloud") return;
+      if (!entry.local) throw new Error("this chat has no local chat to move");
+      return this.run(s, { state: "moving", to: "cloud" }, async () => {
+        const moved = await toCloud(this.deps, entry.local!);
+        this.registry.put({ ...moved.entry, session: s.id });
+        // The thread is the same one: only what the local turns added is new here.
+        await this.host.bind(s, moved.thread, s.lastSeq);
+        return { skipped: moved.skipped };
+      });
+    }
+    if (!/^here(_force|_interrupt)?$/.test(value)) throw new Error(`cloud_move takes here, here_force, here_interrupt, cloud or status, not ${value}`);
+    if (entry.place === "local") return;
+    if (this.host.busy(s) && value !== "here_interrupt") throw new Error("a turn is running in this chat; stop it, or wait for it to end, then bring the chat back");
+    this.run(s, { state: "returning", to: "local" }, async () => {
+      const back = await comeBack(this.deps, entry, { force: value === "here_force", interrupt: value === "here_interrupt" });
+      return { backupRef: back.result.backupRef };
+    });
+  }
+
+  private async policy(s: ExtSession, value: string) {
+    if (value !== "here" && value !== "auto" && value !== "cloud") throw new Error(`cloud_policy takes here, auto or cloud, not ${value}`);
+    const entry = this.registry.find(s.id) ?? (s.movedChat ? this.registry.find(s.movedChat) : undefined);
+    if (!entry) throw new Error("this chat started in Cloud and stays there");
+    const r = await setPolicy(this.host.client, entry.chatId, value);
+    this.registry.put({ ...entry, policy: r.chat.policy });
+    if (r.action.action === "bring_back" && value === "here") this.move(s, "here");
+    if (this.env.CMUX_CLOUD_V2_AUTO !== "off") this.auto.run();
+  }
+
+  private async githubAsk(s: ExtSession, value: string) {
+    if (!s.threadId) throw new Error("the chat has not started");
+    if (value === "connect") await this.github.connect(s.threadId);
+    else if (value === "carry") await this.github.carry(s.threadId);
+    else if (value === "forget") await this.github.forget(s.threadId);
+    else await this.github.status(s.threadId);
+  }
+
+  // ---------- the chat's life ----------
+
+  /** For a new chat: the moved chat that waits for it (`moves.ts` `show`), with its thread. */
+  async adopt(s: ExtSession): Promise<ThreadInfo | undefined> {
+    const entry = this.registry.take(s.cwd);
+    if (!entry?.threadId) return undefined;
+    const thread = await this.host.client.thread(entry.threadId);
+    this.registry.put({ ...entry, session: s.id });
+    s.movedChat = entry.chatId;
+    this.serve();
+    return thread;
+  }
+
+  /** The start's fields beyond the picks: environment, snapshot, variables, GitHub login. */
+  async startFields(s: ExtSession): Promise<Partial<CreateThreadRequest> & GithubThreadOptions> {
+    const out: Partial<CreateThreadRequest> & GithubThreadOptions = { ...this.github.startFields() };
+    if (s.start?.environmentId) out.environmentId = s.start.environmentId;
+    if (s.start?.env && Object.keys(s.start.env).length) out.env = s.start.env;
+    if (s.start?.snapshot && !s.start.environmentId) {
+      // A snapshot pick is a machine booted from it, which the thread then runs on.
+      const r = await this.host.client.call<{ machine: MachineInfo }>("POST", `/v1/snapshots/${encodeURIComponent(s.start.snapshot)}/machines`, { size: s.size });
+      out.machineId = r.machine.id;
+    }
+    return out;
+  }
+
+  started(thread: ThreadInfo, fields: GithubThreadOptions) {
+    this.github.started(thread.id, fields);
+    this.serve();
+  }
+
+  /** Before a prompt goes to the thread. Throws when the chat does not run in Cloud now. */
+  async beforePrompt(s: ExtSession) {
+    const entry = s.movedChat ? this.registry.find(s.movedChat) : undefined;
+    if (entry?.place === "local") throw new Error("This chat runs on this computer now. Continue it in its local chat, or move it to Cloud again.");
+    const job = this.jobs.get(s.id);
+    if (job?.state === "moving" || job?.state === "returning") throw new Error("This chat is moving. Send again when the move is done.");
+    if (s.threadId) await this.github.refresh(s.threadId);
+  }
+
+  /** This computer answers host calls of the person's chats once one of them runs in Cloud. */
+  private serve() {
+    if (this.hosting || this.env.CMUX_CLOUD_V2_HOST === "off") return;
+    this.hosting = serveChats(this.host.client, this.host.store, this.registry, { hostId: this.deps.hostId, log: this.host.log });
+  }
+
+  /** What `_meta["cmux.cloud"]` says beyond the thread: the move, the chat's two faces, GitHub. */
+  meta(s: ExtSession): Record<string, unknown> {
+    const entry = s.movedChat ? this.registry.find(s.movedChat) : undefined;
+    const job = this.jobs.get(s.id);
+    const github = this.github.last(s.threadId);
+    return {
+      ...(entry ? { moved: { chatId: entry.chatId, local: entry.local ?? null, place: entry.place, policy: entry.policy } } : {}),
+      ...(job ? { move: { state: job.state, to: job.to, ...(job.error ?? {}), ...(job.backupRef ? { backupRef: job.backupRef } : {}), ...(job.skipped?.length ? { skipped: job.skipped } : {}) } } : {}),
+      ...(github ? { github } : {}),
+    };
+  }
+}
+
+/** `owner/name[@ref]`, cmux's `github:owner/name[@ref]`, or a GitHub URL. */
+export function repoRef(value: string): RepoRef {
+  const m = /^(?:github:|https:\/\/github\.com\/)?([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:@(.+))?$/.exec(value.trim());
+  if (!m) throw new Error(`a repository is owner/name, not ${value.slice(0, 80)}`);
+  return { owner: m[1]!, name: m[2]!, ...(m[3] ? { ref: m[3] } : {}) };
+}
+
+/** The composer's variables: a JSON object of names to values. */
+export function variables(json: string): Record<string, string> {
+  let v: unknown;
+  try {
+    v = JSON.parse(json);
+  } catch {
+    throw new Error("cloud_env takes a JSON object of variable names to values");
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("cloud_env takes a JSON object of variable names to values");
+  const out: Record<string, string> = {};
+  for (const [k, x] of Object.entries(v)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k)) throw new Error(`${k.slice(0, 40)} is not a variable name`);
+    if (typeof x === "string") out[k] = x;
+  }
+  return out;
+}
+
+/** CMUX_CLOUD_V2_LOCAL_AGENTS (`my-profile=claude,other=codex`): the Cloud v2 agent for a harness cmux does not name by family. */
+export function localAgents(env: Env): (harness: string) => AgentKind | undefined {
+  const map = new Map((env.CMUX_CLOUD_V2_LOCAL_AGENTS ?? "").split(",").map((p) => p.split("=") as [string, string]));
+  return (harness) => map.get(harness) as AgentKind | undefined;
+}

@@ -36,6 +36,8 @@ export type EnableOptions = {
   models?: string;
   state?: string;
   debug?: string;
+  /** More environment for the bridge, by variable name (CMUX_CLOUD_V2_GITHUB_LOGIN, CMUX_CLOUD_V2_HARNESS_HOME, ...). */
+  env?: Record<string, string>;
   /** The program that runs main.ts; default: this Bun. */
   bun?: string;
 };
@@ -55,6 +57,7 @@ export function profileToml(o: EnableOptions = {}): string {
   if (o.models) env.push(["CMUX_CLOUD_V2_MODELS", q(o.models)]);
   if (o.state) env.push(["CMUX_CLOUD_V2_STATE", q(resolve(o.state))]);
   if (o.debug) env.push(["CMUX_CLOUD_V2_DEBUG", q(resolve(o.debug))]);
+  for (const [k, v] of Object.entries(o.env ?? {})) env.push([k, q(v)]);
   return [
     "# cmux Cloud v2 (experimental). Written by `cmux-cloud-v2 enable`; `cmux-cloud-v2 disable` removes it.",
     "schema = 1",
@@ -171,6 +174,13 @@ async function main(argv: string[]) {
     }
     case "term":
       return term(f);
+    // Move to Cloud, Bring Back, AutoCloud and the GitHub card's calls (cli-moves.ts).
+    case "move":
+    case "presence":
+    case "auto":
+    case "github":
+      for (const word of rest) if (!word.startsWith("--") && ["status", "connect", "carry", "forget"].includes(word)) f[word] = true;
+      process.exit(await (await import("./cli-moves.ts")).moveCommand(cmd, f));
     default:
       console.log("usage: cmux-cloud-v2 enable|disable|status|term  (see apps/cmux-bridge/src/cli.ts)");
       process.exitCode = cmd ? 2 : 0;
