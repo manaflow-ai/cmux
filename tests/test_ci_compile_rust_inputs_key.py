@@ -165,6 +165,43 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn("steps.compile.outcome == 'success'", save["if"])
             self.assertIn("github.event_name == 'pull_request'", save["if"])
 
+    def test_installing_zig_keeps_the_pinned_cargo_and_the_selected_zig(self):
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["compile-rust"]["steps"]
+        install_step = next(step for step in steps if step.get("name") == "Install zig")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pinned = root / "pinned"
+            shared = root / "shared"
+            for directory in (pinned, shared):
+                directory.mkdir()
+                for tool in ("cargo", "zig"):
+                    executable = directory / tool
+                    executable.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+                    executable.chmod(0o755)
+
+            (root / "scripts").mkdir()
+            (root / "scripts/ci").symlink_to(ROOT / "scripts/ci", target_is_directory=True)
+            installer = root / "scripts/install-zig-ci.sh"
+            installer.write_text(
+                '#!/bin/bash\nprintf "%s\\n" "$SHARED" >> "$GITHUB_PATH"\n'
+                'printf "CMUX_ZIG=%s/zig\\n" "$SHARED" >> "$GITHUB_ENV"\n',
+                encoding="utf-8",
+            )
+            installer.chmod(0o755)
+            path_file = root / "github-path"
+            env = {**os.environ, "PATH": f"{pinned}{os.pathsep}{os.environ['PATH']}",
+                   "GITHUB_PATH": str(path_file), "GITHUB_ENV": str(root / "github-env"),
+                   "RUNNER_TEMP": tmp, "RUNNER_OS": "Linux", "SHARED": str(shared)}
+            subprocess.run(["bash", "-e", "-o", "pipefail", "-c", install_step["run"]],
+                           cwd=root, env=env, check=True, capture_output=True, text=True)
+
+            additions = path_file.read_text(encoding="utf-8").splitlines()
+            env["PATH"] = os.pathsep.join([*reversed(additions), env["PATH"]])
+            cargo, zig = subprocess.check_output(["bash", "-c", "command -v cargo\ncommand -v zig"],
+                                                 env=env, text=True).splitlines()
+            self.assertEqual(Path(cargo), pinned / "cargo")
+            self.assertEqual(Path(zig).resolve(), shared / "zig")
+
 
 if __name__ == "__main__":
     unittest.main()
