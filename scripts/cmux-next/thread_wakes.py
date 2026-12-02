@@ -33,7 +33,11 @@ RECORD_GRACE_S = 180  # after --time-limit, xctrace processes and saves the reco
 # one 5 s window of every six); a 15 s trace saw it in half the runs at most.
 MAX_SECONDS = 40
 MAX_BYTES = 4 << 30
-MIN_FREE = 30 << 30
+# What a fleet worker keeps free (its disk-policy hard_bytes): a trace at its size cap still leaves that much. It was
+# 30 GiB, more than the only bench host (cmux20-bench, 15-37 GiB free between steps, 2026-12-02) holds, so every trace
+# there was refused.
+WORKER_HARD_FLOOR = 10 << 30
+MIN_FREE = MAX_BYTES + WORKER_HARD_FLOOR
 OVER_SIZE = 125  # _run_bounded's code for a run ended at the size cap
 EXPORT_TIMEOUT_S = 300
 # Thread states: a thread that was waiting and then runs (directly or through Runnable) woke once; a
