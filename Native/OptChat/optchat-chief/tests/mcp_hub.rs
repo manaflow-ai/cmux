@@ -1263,5 +1263,8 @@ fn a_hand_saved_server_lists_its_real_tools_and_one_with_none_is_flagged() {
     let again = hub_at(&r.root, &r.shared, &r.skills, &notes);
     let list = call(&again, json!({"action": "list"}));
     let mesh = list_line(&list, "mesh");
-    assert!(!mesh.contains(": 0 tool(s)") && !mesh.contains("[live]"), "{mesh}");
+    assert!(
+        !mesh.contains(": 0 tool(s)") && !mesh.contains("[live]"),
+        "{mesh}"
+    );
 }
