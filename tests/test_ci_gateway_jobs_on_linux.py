@@ -26,6 +26,7 @@ LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux
 
 GATEWAY_MAC = frozenset({
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
+    "cmux-next-cef-shim-compile.yml#shim-compile-fleet",  # #68742, compile the CEF shim on the build fleet
     "cmux-next-head-compile.yml#compile",
     "cmux-next-ios-energy-nightly.yml#bench",
     "cmux-next-ios-keyboard-motion.yml#bench",
@@ -35,6 +36,8 @@ GATEWAY_MAC = frozenset({
     "cmux-next-web-perf.yml#stress-measure",
     "cmux-next-tab-switch.yml#frames",
     "fleet-compile-check.yml#compile-check",
+    # The warm compile check needs the fleet controller, which the cmux-linux pool cannot reach.
+    "cmux-tui-artifacts.yml#compile-check-fleet",
     "ios-base-bisect.yml#bisect",
     "ios-sim-linux-build.yml#build-fleet",
     "ios-sim-linux-build.yml#shots-fleet",  # #57700 took it by vars.CI_EVAL_STEP_GATEWAY; #54437 froze it to the label
@@ -72,6 +75,10 @@ GATEWAY_MAC = frozenset({
     "nightly-pr-build.yml#swift-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
     "cmux-next.yml#release-compile-fleet",
+    # Existing NEXT push and DEV fleet clients use the same gateway route.
+    "cmux-next.yml#daemon-test-fleet",
+    "cmux-next.yml#dev-release-fleet",
+    "cmux-next.yml#swift-test-fleet",
 })
 
 MOVED = {
