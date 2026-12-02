@@ -712,8 +712,10 @@ class WorkflowTest(unittest.TestCase):
         # GitHub coerces null and '0' to numeric zero. String normalization keeps an
         # unset switch enabled and still lets an explicit '0' disable the verdict.
         # The hosted control probe is recorded in the 2026-11-27-ios-fast-unset-switch workflow note.
+        # cmux#72470: a pull request never starts the picker; a push, nightly or dispatch still does.
         self.assertEqual(self.jobs["ios-fast-runner"]["if"],
-                         "${{ !cancelled() && !inputs.web_browser_only && !inputs.ios_fast_skip && format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}")
+                         "${{ github.event_name != 'pull_request' && !cancelled() && !inputs.web_browser_only && "
+                         "!inputs.ios_fast_skip && format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}")
 
     def test_the_picker_plans_then_picks_only_when_a_target_changed(self) -> None:
         runner = self.jobs["ios-fast-runner"]
@@ -748,7 +750,12 @@ class WorkflowTest(unittest.TestCase):
     def test_a_skipped_caller_need_never_skips_the_picker(self) -> None:
         # pr-router.yml's pipeline needs fast-gates, which skips on a landing head; the implicit success() reads the
         # caller's needs too, so without !cancelled() the picker skipped and cmux/ios-fast stayed pending (cmux#57755).
-        self.assertTrue(self.jobs["ios-fast-runner"]["if"].startswith("${{ !cancelled() && "))
+        # Any status function anywhere in the expression drops the implicit success(), so its place does not matter
+        # (cmux#72470 put the pull_request clause ahead of it).
+        expr = self.jobs["ios-fast-runner"]["if"]
+        self.assertTrue(expr.startswith("${{ ") and expr.endswith(" }}"), expr)
+        self.assertRegex(expr, r"(?:^\$\{\{ |&& )!cancelled\(\) &&")
+        self.assertNotRegex(expr, r"\|\|")
 
     def test_the_mac_job_runs_the_plan_warm(self) -> None:
         job = self.jobs["ios-fast"]
