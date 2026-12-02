@@ -335,11 +335,6 @@ public final class BrowserToolbarButtonsView: NSStackView {
     /// button (`pinned`); choosing one calls `toggle`. Rows are disabled
     /// when `enabled` is false (a managed list).
     public func showInToolbarItem(enabled: Bool, toggle: @escaping (BrowserToolbarButton) -> Void) -> NSMenuItem {
-        Self.showInToolbarItem(pinned: pinned.map(\.rawValue), enabled: enabled, toggle: toggle)
-    }
-
-    /// Static variant for toolbars without a `BrowserToolbarButtonsView` instance (e.g. New Tab omnibar).
-    public static func showInToolbarItem(pinned: [String], enabled: Bool, toggle: @escaping (BrowserToolbarButton) -> Void) -> NSMenuItem {
         let item = NSMenuItem(title: BrowserToolbarButton.showInToolbarTitle, action: nil, keyEquivalent: "")
         // Every other More row has its icon; without one this row starts its text an empty icon slot in (Leo 2026-11-22).
         item.image = NSImage.menuSymbol("pin")
@@ -351,7 +346,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
             let row = NSMenuItem(title: button.pinTitle, action: #selector(MenuTrampoline.fire), keyEquivalent: "")
             row.target = trampoline
             row.representedObject = trampoline // the item keeps its target alive
-            row.state = pinned.contains(button.rawValue) ? .on : .off
+            row.state = pinned.contains(button) ? .on : .off
             row.isEnabled = enabled
             submenu.addItem(row)
         }
