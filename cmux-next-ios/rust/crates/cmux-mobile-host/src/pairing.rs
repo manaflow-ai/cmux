@@ -216,9 +216,6 @@ pub struct Pairing {
     pub mailbox_cursor: Arc<crate::mailbox::MailboxCursor>,
     /// What other machines did here (`activity.rs`).
     pub activity: Arc<crate::activity::Activity>,
-    /// The requests this hostd asked the app about and still waits on, which another of the
-    /// person's paired devices may answer (`pair_requests.rs`).
-    pub waiting: Arc<crate::pair_requests::Waiting>,
     /// What this Mac last published to the relay cache, per surface (`relay_feed.rs`): the
     /// `relay` heads a `catch-up` reply carries. Empty while the feed is off.
     pub relay_heads: Arc<crate::relay_feed::RelayHeads>,
@@ -242,7 +239,6 @@ impl Pairing {
             spent_replies: Arc::new(crate::mailbox::SpentReplies::memory()),
             mailbox_cursor: Arc::new(crate::mailbox::MailboxCursor::memory()),
             activity: Arc::new(crate::activity::Activity::memory()),
-            waiting: Arc::default(),
             relay_heads: Arc::default(),
         }
     }
@@ -959,9 +955,6 @@ async fn authenticate(
         Err(_) => return Err(("unavailable", "the Mac app has not loaded its paired iPhones yet".into())),
     }
     let mut asked = false;
-    // Held while this `auth` waits for the answer, so another paired device may give it
-    // (`pair_requests.rs`); dropped however the wait ends.
-    let mut held = None;
     let result = tokio::time::timeout(APPROVAL_WAIT, async {
         loop {
             let current = trust.borrow_and_update().clone().unwrap_or_default();
@@ -1004,14 +997,6 @@ async fn authenticate(
                     bundle_id: bundle_id.clone(),
                     kind,
                 });
-                held = Some(pairing.waiting.hold(crate::pair_requests::WaitingRequest {
-                    device_id: phone.to_owned(),
-                    name: name.clone(),
-                    kind,
-                    identity_key: identity_key.to_owned(),
-                    approval_key: approval_key.to_owned(),
-                    since: Instant::now(),
-                }));
                 send(sender, json!({"pending": true})).await;
             }
             if trust.changed().await.is_err() {
@@ -1020,7 +1005,6 @@ async fn authenticate(
         }
     })
     .await;
-    drop(held);
     match result {
         Ok(Ok(())) => {
             if let Some(push_key) = push_key {

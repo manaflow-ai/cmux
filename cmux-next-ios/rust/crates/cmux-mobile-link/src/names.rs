@@ -74,7 +74,6 @@ host_services! {
     (Api, "api"),
     (Machine, "machine"),
     (NeedsYou, "needs-you"),
-    (PairRequests, "pair-requests"),
     (Appearance, "appearance"),
     (LiveCode, "live-code"),
     (AppearanceWallpaper, "appearance-wallpaper"),
@@ -106,7 +105,6 @@ pub const CLOUD_DIRECTORY: &str = "cloud-directory-v1";
 pub const CLOUD_ACPMUX: &str = "cloud-acpmux-v1";
 pub const NEEDS_YOU: &str = "needs-you-v1";
 pub const APPEARANCE: &str = "appearance-v1";
-pub const PAIR_REQUESTS: &str = "pair-requests-v1";
 pub const PHONE_FRAMES: &str = "phone-frames-v1";
 pub const TAB_SNAPSHOTS: &str = "tab-snapshots-v1";
 pub const PHONE_PAGE: &str = "phone-page-v1";
@@ -199,19 +197,6 @@ pub const ALL: &[Capability] = &[
         APPEARANCE,
         "(2026-11-12) The host serves `appearance` and `appearance-wallpaper`: the Mac's theme and wallpaper.",
         &["service:appearance", "service:appearance-wallpaper", "param:appearance-wallpaper#id"],
-    ),
-    host(
-        PAIR_REQUESTS,
-        "The host serves `pair-requests`: a paired device answers a pairing request waiting on this Mac.",
-        &[
-            "service:pair-requests",
-            "control:pair-requests/list",
-            "control:pair-requests/answer",
-            "param:pair-requests#action",
-            "param:pair-requests#deviceId",
-            "param:pair-requests#fingerprint",
-            "param:pair-requests#allow",
-        ],
     ),
     host(
         PHONE_FRAMES,

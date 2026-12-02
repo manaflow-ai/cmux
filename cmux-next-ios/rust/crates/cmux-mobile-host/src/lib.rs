@@ -46,7 +46,6 @@ pub mod notify_terminal;
 mod notify_waiting;
 pub mod output_paint;
 pub mod paint_latency;
-pub mod pair_requests;
 pub mod pairing;
 pub mod path_probe;
 pub mod peer;

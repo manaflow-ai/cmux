@@ -328,6 +328,27 @@ pub(super) fn manifest() -> Manifest {
             "parked link undone 2026-12-01; a park is refused as unknown_service".into(),
         );
     }
+    // Answering a pairing request from another paired device (2026-11-22 to 2026-12-01) is
+    // undone: this Mac no longer lists `pair-requests-v1`, and an older peer that opens the
+    // service anyway is refused `unknown_service`.
+    manifest.retired.insert(
+        "pair-requests-v1".into(),
+        "pair-requests undone 2026-12-01; the Mac does not list it, an open is refused".into(),
+    );
+    for name in [
+        "service:pair-requests",
+        "control:pair-requests/list",
+        "control:pair-requests/answer",
+        "param:pair-requests#action",
+        "param:pair-requests#deviceId",
+        "param:pair-requests#fingerprint",
+        "param:pair-requests#allow",
+    ] {
+        manifest.retired.insert(
+            name.into(),
+            "pair-requests undone 2026-12-01; an open is refused as unknown_service".into(),
+        );
+    }
     manifest
 }
 

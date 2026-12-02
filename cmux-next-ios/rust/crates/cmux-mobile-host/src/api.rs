@@ -85,11 +85,6 @@ pub const LINK_SERVICES: &[LinkService] = &[
         capability: Some(names::NEEDS_YOU),
         meaning: "Chats waiting on the person.",
     },
-    LinkService {
-        name: "pair-requests",
-        capability: Some(names::PAIR_REQUESTS),
-        meaning: "Other devices asking to pair.",
-    },
     LinkService { name: "appearance", capability: Some(names::APPEARANCE), meaning: "The Mac's theme." },
     LinkService {
         name: "appearance-wallpaper",

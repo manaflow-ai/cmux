@@ -181,11 +181,6 @@ pub async fn serve_with_upload_timeout(
             crate::machine::serve(&sender, &name, &grants).await
         }
         Some(HostService::NeedsYou) => crate::needs_you::serve(&sender, receiver).await,
-        Some(HostService::PairRequests) => {
-            crate::pair_requests::serve(config.pairing.as_ref(), &peer.device_id, &link, &args, &sender)
-                .await
-                .map_err(|(code, reason)| Refusal::new(code, reason))
-        }
         Some(HostService::Appearance) => crate::appearance::serve(&sender, receiver, &peer.device_id).await,
         // Swift live code patches for a cmux Dev app on this phone (live_code.rs).
         Some(HostService::LiveCode) => crate::live_code::serve(&sender, receiver).await,
@@ -302,8 +297,6 @@ const UPLOAD_PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(
 /// `needs-you-v1`: the `needs-you` service (the Mac app's own open Feed requests, `needs_you.rs`).
 /// `appearance-v1`: the `appearance` and `appearance-wallpaper` services (the Mac's theme and
 /// wallpaper, `appearance.rs`).
-/// `pair-requests-v1`: the `pair-requests` service (a paired device answers a pairing request
-/// waiting on this Mac, `pair_requests.rs`).
 /// `phone-frames-v1`: the `phone-frames` service (the phone's terminal scroll frame times,
 /// logged to `phone-frames.jsonl`, `phone_frames.rs`).
 /// `tab-snapshots-v1`: the `tabs` service (every tab's title, favicon, thumbnail or screen text,
@@ -315,7 +308,7 @@ const UPLOAD_PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(
 /// `bundle-v1`: the `bundle` service (attachment `put` and file `get` as sealed
 /// content-defined chunks, `bundle.rs`).
 /// The names are declared once in `cmux_mobile_link::names`.
-pub const CAPABILITIES: [&str; 16] = [
+pub const CAPABILITIES: [&str; 15] = [
     names::REMOVAL,
     names::FILE_PREVIEW,
     names::LOCALHOST_FORWARD,
@@ -324,7 +317,6 @@ pub const CAPABILITIES: [&str; 16] = [
     names::CLOUD_ACPMUX,
     names::NEEDS_YOU,
     names::APPEARANCE,
-    names::PAIR_REQUESTS,
     names::PHONE_FRAMES,
     names::TAB_SNAPSHOTS,
     names::PHONE_PAGE,
@@ -3641,7 +3633,6 @@ mod tests {
                 "cloud-acpmux-v1",
                 "needs-you-v1",
                 "appearance-v1",
-                "pair-requests-v1",
                 "phone-frames-v1",
                 "tab-snapshots-v1",
                 "phone-page-v1",
@@ -3666,7 +3657,6 @@ mod tests {
                 "cloud-acpmux-v1",
                 "needs-you-v1",
                 "appearance-v1",
-                "pair-requests-v1",
                 "phone-frames-v1",
                 "tab-snapshots-v1",
                 "phone-page-v1",
