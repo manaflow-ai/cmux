@@ -60,10 +60,9 @@ pub struct Edit {
 }
 
 /// `OmnibarState.HighlightSource`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HighlightSource {
-    #[default]
     Keyboard {},
     Mouse {},
 }
@@ -119,7 +118,7 @@ impl Popup {
 
     /// The one row drawn highlighted.
     pub fn highlighted(&self) -> Option<i64> {
-        if self.source == HighlightSource::Mouse {}
+        if self.source == (HighlightSource::Mouse {})
             && let Some(hover) = self.hover
             && self.contains(hover)
         {
@@ -130,7 +129,9 @@ impl Popup {
 
     /// The keyboard selection when it is an arrowed row (past the default one).
     fn arrowed(&self) -> Option<usize> {
-        self.selected.filter(|selected| *selected > 0 && self.contains(*selected)).map(|row| row as usize)
+        self.selected
+            .filter(|selected| *selected > 0 && self.contains(*selected))
+            .map(|row| row as usize)
     }
 }
 
@@ -146,7 +147,9 @@ pub struct UndoEntry {
 impl UndoEntry {
     /// Swift's synthesized `==` (the text compares under canonical equivalence).
     fn same(&self, other: &Self) -> bool {
-        swift_eq(&self.text, &other.text) && self.selection == other.selection && self.untouched == other.untouched
+        swift_eq(&self.text, &other.text)
+            && self.selection == other.selection
+            && self.untouched == other.untouched
     }
 }
 
@@ -160,13 +163,24 @@ pub enum EditKind {
 }
 
 /// `OmnibarState.KeywordEntry`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum KeywordEntry {
-    #[default]
     Space {},
     Tab {},
     Shortcut {},
+}
+
+impl Default for HighlightSource {
+    fn default() -> Self {
+        Self::Keyboard {}
+    }
+}
+
+impl Default for KeywordEntry {
+    fn default() -> Self {
+        Self::Space {}
+    }
 }
 
 /// `OmnibarInput.MouseButton`.
@@ -260,11 +274,11 @@ impl State {
     }
 
     fn is_editing(&self) -> bool {
-        self.phase == Phase::Editing {}
+        self.phase == (Phase::Editing {})
     }
 
     fn is_focused(&self) -> bool {
-        self.phase == Phase::Focused {}
+        self.phase == (Phase::Focused {})
     }
 
     /// The selected suffix range while an inline completion shows.
@@ -602,7 +616,11 @@ pub fn reduce(request: &ReduceRequest) -> Reply {
     };
     step.handle(request.input.clone());
     if step.oracle.asks.is_empty() {
-        Reply::Transition(Transition { state: step.state, effects: step.effects, handled: step.handled })
+        Reply::Transition(Transition {
+            state: step.state,
+            effects: step.effects,
+            handled: step.handled,
+        })
     } else {
         Reply::Asks(step.oracle.asks)
     }
@@ -649,11 +667,23 @@ impl Oracle<'_> {
     }
 
     fn keyword_url(&mut self, engine: &Value, query: &str) -> Option<Url> {
-        self.answer(Ask::KeywordUrl { engine: engine.clone(), query: query.to_owned() }).and_then(|a| a.url.clone())
+        self.answer(Ask::KeywordUrl { engine: engine.clone(), query: query.to_owned() })
+            .and_then(|a| a.url.clone())
     }
 
-    fn merge(&mut self, visible: &[Row], highlight: i64, incoming: &[Row], capacity: i64) -> Vec<Row> {
-        let ask = Ask::Merge { visible: visible.to_vec(), highlight, incoming: incoming.to_vec(), capacity };
+    fn merge(
+        &mut self,
+        visible: &[Row],
+        highlight: i64,
+        incoming: &[Row],
+        capacity: i64,
+    ) -> Vec<Row> {
+        let ask = Ask::Merge {
+            visible: visible.to_vec(),
+            highlight,
+            incoming: incoming.to_vec(),
+            capacity,
+        };
         self.answer(ask).and_then(|a| a.rows.clone()).unwrap_or_else(|| visible.to_vec())
     }
 
@@ -748,7 +778,10 @@ pub fn has_prefix(text: &str, prefix: &str) -> bool {
 /// Swift `hasSuffix`.
 fn has_suffix(text: &str, suffix: &str) -> bool {
     let mut characters = text.graphemes(true).rev();
-    suffix.graphemes(true).rev().all(|wanted| characters.next().is_some_and(|got| swift_eq(got, wanted)))
+    suffix
+        .graphemes(true)
+        .rev()
+        .all(|wanted| characters.next().is_some_and(|got| swift_eq(got, wanted)))
 }
 
 /// The first scalar of a character, as Swift's `Character` properties read it.
@@ -758,7 +791,11 @@ fn first_scalar(character: &str) -> char {
 
 /// `CharacterSet.whitespaces`: general category Zs and tab.
 pub fn is_whitespace_scalar(c: char) -> bool {
-    matches!(c, '\t' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}')
+    matches!(
+        c,
+        '\t' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+    )
 }
 
 /// `CharacterSet.newlines`.
@@ -807,7 +844,10 @@ pub fn single_line(text: &str) -> String {
 /// the text is anything else (a scheme, a port, spaces, a host with a dot).
 pub fn desired_tld_text(typed: &str) -> Option<String> {
     let text = trim_whitespace(typed);
-    if text.is_empty() || text.graphemes(true).any(|c| first_scalar(c).is_whitespace()) || text.contains(':') {
+    if text.is_empty()
+        || text.graphemes(true).any(|c| first_scalar(c).is_whitespace())
+        || text.contains(':')
+    {
         return None;
     }
     let host_end = text
@@ -844,8 +884,9 @@ pub fn keyword_match<'k>(text: &str, keywords: &'k [Keyword]) -> Option<(&'k Key
 /// site as the field shows a completed address.
 pub fn keyword_exact<'k>(text: &str, keywords: &[&'k Keyword]) -> Option<&'k Keyword> {
     let lowered = lowercased(text);
-    if let Some(keyword) =
-        keywords.iter().find(|k| !k.keyword.is_empty() && swift_eq(&lowercased(&k.keyword), &lowered))
+    if let Some(keyword) = keywords
+        .iter()
+        .find(|k| !k.keyword.is_empty() && swift_eq(&lowercased(&k.keyword), &lowered))
     {
         return Some(keyword);
     }
@@ -860,7 +901,11 @@ pub fn keyword_exact<'k>(text: &str, keywords: &[&'k Keyword]) -> Option<&'k Key
     }
     keywords
         .iter()
-        .find(|k| k.search_engine.is_some() && !k.keyword.is_empty() && swift_eq(&lowercased(&k.keyword), &host))
+        .find(|k| {
+            k.search_engine.is_some()
+                && !k.keyword.is_empty()
+                && swift_eq(&lowercased(&k.keyword), &host)
+        })
         .copied()
 }
 
@@ -889,7 +934,9 @@ impl Step<'_> {
             Input::FocusLost {} => self.focus_lost(),
             Input::FieldChanged { field, kind } => self.field_changed(field, kind),
             Input::Key { key } => self.key(key),
-            Input::FieldMouseDown { click_count, button, word } => self.field_mouse_down(click_count, button, word),
+            Input::FieldMouseDown { click_count, button, word } => {
+                self.field_mouse_down(click_count, button, word)
+            }
             Input::FieldMouseDragged {} => {
                 if let Some(mouse) = &mut self.state.mouse {
                     mouse.dragged = true;
@@ -946,7 +993,9 @@ impl Step<'_> {
     fn fill_text(&mut self, row: &Row) -> String {
         match row.kind {
             Kind::Search {} => row.title.clone(),
-            Kind::Keyword {} | Kind::Answer {} => row.content.clone().unwrap_or_else(|| row.title.clone()),
+            Kind::Keyword {} | Kind::Answer {} => {
+                row.content.clone().unwrap_or_else(|| row.title.clone())
+            }
             Kind::Navigate {} | Kind::History {} | Kind::Bookmark {} | Kind::SwitchToTab {} => {
                 self.oracle.info(Some(&row.url)).editing
             }
@@ -973,7 +1022,9 @@ impl Step<'_> {
                     let row = self.state.popup.rows[selected].clone();
                     self.fill_text(&row)
                 }
-                None => format!("{}{}", self.state.edit.user_text, self.state.edit.inline_completion),
+                None => {
+                    format!("{}{}", self.state.edit.user_text, self.state.edit.inline_completion)
+                }
             },
         }
     }
@@ -993,14 +1044,20 @@ impl Step<'_> {
     /// `OmnibarRules.completionForms`: the compact display text and the full URL.
     fn completion_forms(&mut self, url: &str) -> Vec<String> {
         let info = self.oracle.info(Some(url));
-        let full = if has_suffix(url, "/") && info.root { drop_last(url).to_owned() } else { url.to_owned() };
+        let full = if has_suffix(url, "/") && info.root {
+            drop_last(url).to_owned()
+        } else {
+            url.to_owned()
+        };
         [info.display, full].into_iter().filter(|form| !form.is_empty()).collect()
     }
 
     /// `OmnibarRules.inlineCompletion`: the suffix that completes `typed` to `row`'s URL, or nil.
     fn inline_completion(&mut self, row: &Row, typed: &str) -> Option<String> {
-        let completes = matches!(row.kind, Kind::Navigate {} | Kind::History {} | Kind::Bookmark {});
-        let last_is_space = typed.graphemes(true).next_back().is_some_and(|c| first_scalar(c).is_whitespace());
+        let completes =
+            matches!(row.kind, Kind::Navigate {} | Kind::History {} | Kind::Bookmark {});
+        let last_is_space =
+            typed.graphemes(true).next_back().is_some_and(|c| first_scalar(c).is_whitespace());
         if !row.inline_completable || !completes || typed.is_empty() || last_is_space {
             return None;
         }
@@ -1044,14 +1101,14 @@ impl Step<'_> {
         if retained.is_empty() {
             self.state.edit_has_paste = false;
             self.state.phase = Phase::Focused {};
-            self.state.elided = source != FocusSource::Keyboard {} && self.can_elide();
+            self.state.elided = source != (FocusSource::Keyboard {}) && self.can_elide();
             let text = self.field_text();
             self.state.edit = Edit { selection: all(&text), ..Edit::default() };
         } else {
             self.state.phase = Phase::Editing {};
             self.state.elided = false;
             // Chromium `OnFocus` restores the saved selection; a click and Cmd-L select all.
-            let selection = if source == FocusSource::Programmatic {} {
+            let selection = if source == (FocusSource::Programmatic {}) {
                 saved.map(|saved| clamped(saved, length(&retained)))
             } else {
                 None
@@ -1064,7 +1121,7 @@ impl Step<'_> {
             };
         }
         // AppKit makes the field first responder before it forwards the press.
-        if source == FocusSource::Mouse {} && self.state.mouse.is_none() {
+        if source == (FocusSource::Mouse {}) && self.state.mouse.is_none() {
             self.state.mouse = Some(Mouse {
                 pressed: false,
                 click_count: 0,
@@ -1088,9 +1145,16 @@ impl Step<'_> {
             // Chromium `OnBlur`: typed text that equals the permanent display text reverts to it.
             let text = self.visible_user_text();
             let display = self.display_text();
-            self.state.retained_text = if text.is_empty() || swift_eq(&text, &display) { None } else { Some(text.clone()) };
-            self.state.saved_selection =
-                self.state.retained_text.as_ref().map(|_| clamped(self.state.edit.selection, length(&text)));
+            self.state.retained_text = if text.is_empty() || swift_eq(&text, &display) {
+                None
+            } else {
+                Some(text.clone())
+            };
+            self.state.saved_selection = self
+                .state
+                .retained_text
+                .as_ref()
+                .map(|_| clamped(self.state.edit.selection, length(&text)));
         }
         self.state.phase = Phase::Idle {};
         self.end_session();
@@ -1180,8 +1244,12 @@ impl Step<'_> {
         self.state.phase = Phase::Editing {};
         self.state.elided = false;
         self.state.popup = Popup::default();
-        self.state.edit =
-            Edit { selection: all(&cleaned), user_text: cleaned, suppress_completion: true, ..Edit::default() };
+        self.state.edit = Edit {
+            selection: all(&cleaned),
+            user_text: cleaned,
+            suppress_completion: true,
+            ..Edit::default()
+        };
         self.state.last_edit_kind = None;
         self.state.edit_has_paste = true;
         self.query();
@@ -1189,7 +1257,7 @@ impl Step<'_> {
 
     /// Loads `url` and ends editing; the chrome returns focus to the page.
     fn commit(&mut self, url: Url, disposition: Disposition) {
-        let here = disposition == Disposition::CurrentTab {};
+        let here = disposition == (Disposition::CurrentTab {});
         if here {
             self.state.page_url = Some(url.clone());
         }
@@ -1199,7 +1267,8 @@ impl Step<'_> {
         self.state.edit_has_paste = false;
         self.end_session();
         self.effects.push(Effect::CancelQuery {});
-        let reason = if here { EndReason::Commit { url } } else { EndReason::Open { url, disposition } };
+        let reason =
+            if here { EndReason::Commit { url } } else { EndReason::Open { url, disposition } };
         self.effects.push(Effect::Ended { reason });
     }
 
@@ -1208,7 +1277,11 @@ impl Step<'_> {
         match self.state.phase {
             Phase::Focused {} => {
                 let text = self.permanent_text();
-                if text.is_empty() { None } else { self.oracle.destination(&text).map(|d| d.url().clone()) }
+                if text.is_empty() {
+                    None
+                } else {
+                    self.oracle.destination(&text).map(|d| d.url().clone())
+                }
             }
             Phase::Editing {} => {
                 let popup = &self.state.popup;
@@ -1238,7 +1311,10 @@ impl Step<'_> {
             return;
         }
         self.state.generation = self.state.generation.wrapping_add(1);
-        self.effects.push(Effect::Query { generation: self.state.generation, text: self.state.edit.user_text.clone() });
+        self.effects.push(Effect::Query {
+            generation: self.state.generation,
+            text: self.state.edit.user_text.clone(),
+        });
     }
 
     /// The visible rows no longer match the text: keep them on screen until fresh ones arrive, but
@@ -1265,8 +1341,9 @@ impl Step<'_> {
     fn field_changed(&mut self, field: Field, kind: Option<EditKind>) {
         let shown = self.field_text();
         let text_changed = !swift_eq(&field.text, &shown);
-        let unchanged =
-            !text_changed && field.selection == self.state.edit.selection && field.marked == self.state.edit.marked;
+        let unchanged = !text_changed
+            && field.selection == self.state.edit.selection
+            && field.marked == self.state.edit.marked;
         if unchanged && self.state.has_focus() {
             return;
         }
@@ -1322,21 +1399,23 @@ impl Step<'_> {
             self.refresh_suggestions(false);
             return;
         }
-        let paste = kind == EditKind::Paste {};
+        let paste = kind == (EditKind::Paste {});
         let text = if paste { single_line(&field.text) } else { field.text };
         if !was_composing && (Some(kind) != self.state.last_edit_kind || paste) {
             self.push_undo();
         }
         self.state.last_edit_kind = if paste { None } else { Some(kind) };
-        let previous = format!("{}{}", self.state.edit.user_text, self.state.edit.inline_completion);
-        let had_completion = !self.state.edit.inline_completion.is_empty() && self.state.is_editing();
+        let previous =
+            format!("{}{}", self.state.edit.user_text, self.state.edit.inline_completion);
+        let had_completion =
+            !self.state.edit.inline_completion.is_empty() && self.state.is_editing();
         let selection = clamped(field.selection, length(&text));
         let at_end = selection == caret_at_end(&text);
         self.state.phase = Phase::Editing {};
         self.state.edit = Edit {
             user_text: text.clone(),
             selection,
-            suppress_completion: kind != EditKind::Insert {} || !at_end,
+            suppress_completion: kind != (EditKind::Insert {}) || !at_end,
             ..Edit::default()
         };
         if paste {
@@ -1347,7 +1426,7 @@ impl Step<'_> {
         // Typing the next characters of a shown completion keeps the rest of it on screen.
         let typed = count(&text);
         if had_completion
-            && kind == EditKind::Insert {}
+            && kind == (EditKind::Insert {})
             && at_end
             && !was_composing
             && count(&previous) > typed
@@ -1407,7 +1486,9 @@ impl Step<'_> {
             self.state.edit.inline_completion.clear();
             self.state.edit.suppress_completion = true;
             requery = true;
-        } else if !self.state.edit.inline_completion.is_empty() && field.selection != self.state.completion_range() {
+        } else if !self.state.edit.inline_completion.is_empty()
+            && field.selection != self.state.completion_range()
+        {
             // Any caret move accepts the inline completion as typed text.
             let completion = std::mem::take(&mut self.state.edit.inline_completion);
             self.state.edit.user_text.push_str(&completion);
@@ -1441,7 +1522,8 @@ impl Step<'_> {
             self.state.phase = Phase::Focused {};
             self.state.elided = self.can_elide() && swift_eq(&entry.text, &self.display_text());
             let text = self.field_text();
-            self.state.edit = Edit { selection: clamped(entry.selection, length(&text)), ..Edit::default() };
+            self.state.edit =
+                Edit { selection: clamped(entry.selection, length(&text)), ..Edit::default() };
             self.close_popup();
             self.effects.push(Effect::CancelQuery {});
         } else {
@@ -1469,10 +1551,16 @@ impl Step<'_> {
         if clicks == 1 {
             self.state.double_click_word = None;
         }
-        let mut mouse =
-            Mouse { pressed: true, click_count: clicks, button, select_all_on_release: focusing, word_at_press: None, dragged: false };
+        let mut mouse = Mouse {
+            pressed: true,
+            click_count: clicks,
+            button,
+            select_all_on_release: focusing,
+            word_at_press: None,
+            dragged: false,
+        };
         if !focusing
-            && button == MouseButton::Left {}
+            && button == (MouseButton::Left {})
             && clicks == 1
             && self.state.is_focused()
             && self.state.elided
@@ -1481,7 +1569,11 @@ impl Step<'_> {
             mouse.word_at_press = word;
         }
         self.state.mouse = Some(mouse);
-        if button == MouseButton::Right {} && focusing && self.state.has_focus() && !self.state.is_composing() {
+        if button == (MouseButton::Right {})
+            && focusing
+            && self.state.has_focus()
+            && !self.state.is_composing()
+        {
             self.accept_shown_text();
             let text = self.field_text();
             self.state.edit.selection = all(&text);
@@ -1503,7 +1595,8 @@ impl Step<'_> {
         }
         if self.state.is_focused() && self.state.elided {
             // A double-click unelides at its press; a single click or drag at its release.
-            let gesture = if mouse.click_count >= 2 { Unelision::Other } else { Unelision::MouseRelease };
+            let gesture =
+                if mouse.click_count >= 2 { Unelision::Other } else { Unelision::MouseRelease };
             let offset = self.unelide(gesture);
             if let Some(offset) = offset
                 && mouse.click_count == 1
@@ -1552,11 +1645,15 @@ impl Step<'_> {
     /// Home: unelide even from select-all and go to the start of the full URL; with nothing to
     /// unelide the field editor handles it.
     fn home(&mut self, extend: bool) {
-        if !self.state.has_focus() || self.state.is_composing() || self.unelide(Unelision::Home).is_none() {
+        if !self.state.has_focus()
+            || self.state.is_composing()
+            || self.unelide(Unelision::Home).is_none()
+        {
             self.handled = false;
             return;
         }
-        self.state.edit.selection = if extend { (0, upper_bound(self.state.edit.selection)) } else { (0, 0) };
+        self.state.edit.selection =
+            if extend { (0, upper_bound(self.state.edit.selection)) } else { (0, 0) };
     }
 
     /// `UnapplySteadyStateElisions`: shows the full URL and maps the selection into it. Returns the
@@ -1589,7 +1686,10 @@ impl Step<'_> {
         let mut start = selection.0;
         let mut end = upper_bound(selection);
         let selected = utf16_substring(&shown, selection);
-        if selection.1 > 0 && gesture == Unelision::MouseRelease && !self.classifies_as_search(&selected) {
+        if selection.1 > 0
+            && gesture == Unelision::MouseRelease
+            && !self.classifies_as_search(&selected)
+        {
             // A URL-like drag from the start keeps the scheme in the selection.
             if start != 0 {
                 start += offset;
@@ -1649,7 +1749,8 @@ impl Step<'_> {
             return None;
         }
         if let Some(row) = self.chosen_row() {
-            let typed = matches!(row.kind, Kind::Navigate {} | Kind::History {} | Kind::Bookmark {});
+            let typed =
+                matches!(row.kind, Kind::Navigate {} | Kind::History {} | Kind::Bookmark {});
             return (self.state.popup.selected == Some(0) && typed).then_some(row.url);
         }
         let text = self.field_text();
@@ -1663,11 +1764,16 @@ impl Step<'_> {
     /// text the user typed.
     fn typo_fixed_destination(&mut self) -> Option<TypoFix> {
         let state = &self.state;
-        if !state.is_editing() || state.keyword.is_some() || state.edit_has_paste || !state.edit.inline_completion.is_empty() {
+        if !state.is_editing()
+            || state.keyword.is_some()
+            || state.edit_has_paste
+            || !state.edit.inline_completion.is_empty()
+        {
             return None;
         }
         if let Some(row) = self.chosen_row()
-            && (self.state.popup.selected != Some(0) || !matches!(row.kind, Kind::Navigate {} | Kind::Search {}))
+            && (self.state.popup.selected != Some(0)
+                || !matches!(row.kind, Kind::Navigate {} | Kind::Search {}))
         {
             return None;
         }
@@ -1686,7 +1792,8 @@ impl Step<'_> {
         {
             return;
         }
-        let highlight = state.popup.highlighted().unwrap_or(0).max(state.popup.selected.unwrap_or(0));
+        let highlight =
+            state.popup.highlighted().unwrap_or(0).max(state.popup.selected.unwrap_or(0));
         let visible = state.popup.rows.clone();
         self.state.popup.rows = self.oracle.merge(&visible, highlight, rows, capacity);
     }
@@ -1704,7 +1811,9 @@ impl Step<'_> {
                 self.effects.push(Effect::Ended { reason: EndReason::SwitchToTab { key } });
             }
             Disposition::NewWindow {} => self.commit(row.url, Disposition::CurrentTab {}),
-            Disposition::NewBackgroundTab {} | Disposition::NewForegroundTab {} => self.commit(row.url, disposition),
+            Disposition::NewBackgroundTab {} | Disposition::NewForegroundTab {} => {
+                self.commit(row.url, disposition)
+            }
         }
     }
 
@@ -1784,13 +1893,13 @@ impl Step<'_> {
             return self.commit_keyword(&text, disposition);
         }
         if let Some(row) = self.chosen_row()
-            && row.kind == Kind::SwitchToTab {}
+            && row.kind == (Kind::SwitchToTab {})
             && let Some(key) = row.tab_key.clone()
         {
             return self.switch_to_tab(row, key, disposition);
         }
         if let Some(row) = self.chosen_row()
-            && row.kind == Kind::Answer {}
+            && row.kind == (Kind::Answer {})
         {
             self.effects.push(Effect::CopyAnswer { text: row.content.unwrap_or(row.title) });
             return;
@@ -1819,7 +1928,7 @@ impl Step<'_> {
 
     /// A typed https upgrade loading in this tab may fall back to http.
     fn note_https_upgrade(&mut self, url: &str, disposition: Disposition) {
-        if disposition == Disposition::CurrentTab {} && scheme_is(url, "https") {
+        if disposition == (Disposition::CurrentTab {}) && scheme_is(url, "https") {
             self.effects.push(Effect::TypedHttpsUpgrade { url: url.to_owned() });
         }
     }
@@ -1889,7 +1998,7 @@ impl Step<'_> {
         let Some(line) = line.filter(|line| {
             self.state.is_popup_open()
                 && !self.state.is_composing()
-                && popup.rows[*line as usize].kind == Kind::History {}
+                && popup.rows[*line as usize].kind == (Kind::History {})
         }) else {
             self.handled = false;
             return;
@@ -1933,7 +2042,8 @@ impl Step<'_> {
         let text = self.state.edit.user_text.clone();
         let edit = &self.state.edit;
         let at_end = edit.selection == caret_at_end(&text)
-            || (!edit.inline_completion.is_empty() && edit.selection == self.state.completion_range());
+            || (!edit.inline_completion.is_empty()
+                && edit.selection == self.state.completion_range());
         let may_complete = !self.state.is_composing() && !edit.suppress_completion && at_end;
         self.state.edit.inline_completion.clear();
         if may_complete {
@@ -1995,7 +2105,10 @@ impl Step<'_> {
 
     fn row_click(&mut self, row: i64, disposition: Disposition) {
         // The view commits marked text first; never commit around the IME.
-        if !self.state.is_popup_open() || !self.state.popup.contains(row) || self.state.is_composing() {
+        if !self.state.is_popup_open()
+            || !self.state.popup.contains(row)
+            || self.state.is_composing()
+        {
             self.handled = false;
             return;
         }
@@ -2004,12 +2117,12 @@ impl Step<'_> {
             let text = self.fill_text(&chosen);
             return self.commit_keyword(&text, disposition);
         }
-        if chosen.kind == Kind::SwitchToTab {}
+        if chosen.kind == (Kind::SwitchToTab {})
             && let Some(key) = chosen.tab_key.clone()
         {
             return self.switch_to_tab(chosen, key, disposition);
         }
-        if chosen.kind == Kind::Answer {} {
+        if chosen.kind == (Kind::Answer {}) {
             self.effects.push(Effect::CopyAnswer { text: chosen.content.unwrap_or(chosen.title) });
             return;
         }
@@ -2021,13 +2134,15 @@ impl Step<'_> {
     /// Starts a session when an insert made the text "<keyword> ...". True when it did.
     fn start_keyword_if_typed(&mut self, text: &str, kind: EditKind) -> bool {
         if self.state.keyword.is_some()
-            || kind != EditKind::Insert {}
+            || kind != (EditKind::Insert {})
             || self.state.is_composing()
             || self.state.edit.selection != caret_at_end(text)
         {
             return false;
         }
-        let Some((keyword, rest)) = keyword_match(text, &self.oracle.request.keywords) else { return false };
+        let Some((keyword, rest)) = keyword_match(text, &self.oracle.request.keywords) else {
+            return false;
+        };
         self.start_keyword(keyword.clone(), rest, KeywordEntry::Space {});
         true
     }
@@ -2046,7 +2161,8 @@ impl Step<'_> {
         let mut keyword = keyword_exact(&self.state.edit.user_text, &keywords);
         if keyword.is_none() {
             // A search engine's site its inline completion shows (`youtu` + `be.com`).
-            let engines: Vec<&Keyword> = request.keywords.iter().filter(|k| k.search_engine.is_some()).collect();
+            let engines: Vec<&Keyword> =
+                request.keywords.iter().filter(|k| k.search_engine.is_some()).collect();
             let text = self.field_text();
             keyword = keyword_exact(&text, &engines);
         }
@@ -2061,8 +2177,12 @@ impl Step<'_> {
         self.state.keyword_entry = entry;
         self.state.phase = Phase::Editing {};
         self.state.elided = false;
-        self.state.edit =
-            Edit { selection: caret_at_end(&text), user_text: text, suppress_completion: true, ..Edit::default() };
+        self.state.edit = Edit {
+            selection: caret_at_end(&text),
+            user_text: text,
+            suppress_completion: true,
+            ..Edit::default()
+        };
         self.state.undo.clear();
         self.state.redo.clear();
         self.state.last_edit_kind = None;
@@ -2167,7 +2287,11 @@ impl Step<'_> {
         self.end_session();
         self.effects.push(Effect::CancelQuery {});
         self.effects.push(Effect::Ended {
-            reason: EndReason::Keyword { extension_id: keyword.extension_id, text: text.to_owned(), disposition },
+            reason: EndReason::Keyword {
+                extension_id: keyword.extension_id,
+                text: text.to_owned(),
+                disposition,
+            },
         });
     }
 }

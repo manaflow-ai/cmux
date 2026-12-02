@@ -15,3 +15,6 @@ workspace = true
 cmux-url-input.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Swift string semantics for the omnibar (src/omnibar.rs): Character counts and canonical equality.
+unicode-normalization.workspace = true
+unicode-segmentation.workspace = true

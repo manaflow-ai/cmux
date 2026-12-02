@@ -1663,6 +1663,8 @@ dependencies = [
  "cmux-url-input",
  "serde",
  "serde_json",
+ "unicode-normalization",
+ "unicode-segmentation",
 ]
 
 [[package]]
