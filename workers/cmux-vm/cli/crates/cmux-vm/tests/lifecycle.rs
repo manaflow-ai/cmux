@@ -2881,7 +2881,8 @@ async fn run_fails_fast_and_deletes_a_vm_whose_answer_has_no_state() {
 
 /// A server for a run that is created with `created` as its answer, boots,
 /// runs a command whose every exec answers exit status 0 (at least `execs`
-/// exec calls; 0 when none may come) and is deleted (`deletes` times).
+/// exec calls; a test that needs none counts them itself) and is deleted
+/// (`deletes` times).
 async fn network_run_server(created: Value, execs: u64, deletes: u64) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

@@ -34,8 +34,9 @@
 //! nothing and deletes its VM, with `--keep` too.
 //!
 //! The exit status is the command's; 124 when `--timeout` killed it and 130
-//! when the run was interrupted. The last stderr line names the VM and what
-//! happened to it (`deleted` or `paused`).
+//! when the run was interrupted. A stderr line names the VM and what happened
+//! to it (`deleted` or `paused`): the last one, unless an error ended the run,
+//! whose message follows it.
 
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -284,9 +285,9 @@ pub async fn run(
     } else if network == Network::Unconfirmed {
         // The command may need the network it asked for: never run it
         // on a VM whose network the API did not confirm.
-        Some(Err(CliError::unexpected(
-            "the cmux VM API did not confirm the network --public-egress or --egress-allow asked for, so the command did not run and its VM is deleted (with --keep too); run it again",
-        )))
+        Some(Err(CliError::unexpected(format!(
+            "the cmux VM API did not confirm the network --public-egress or --egress-allow asked for VM {vm_id} (its answer had no matching initialNetwork), so the command did not run and the VM is not kept, even with --keep"
+        ))))
     } else {
         tokio::select! {
             result = wait_running(client, &vm) => Some(result),
@@ -402,7 +403,7 @@ impl Network {
                 format!(" reaching only {} HTTPS names: {shown}", names.len())
             }
             Self::Unconfirmed => {
-                " without the network it asked for confirmed; the command will not run and the VM is deleted".to_owned()
+                " without the network it asked for confirmed; the command will not run".to_owned()
             }
         }
     }
@@ -459,7 +460,7 @@ fn explain_network_refusal(error: CliError, args: &RunArgs) -> CliError {
     {
         let p = crate::error::program();
         error.with_recovery(&format!(
-            "--public-egress and --egress-allow need a key that holds vm:network, and a `{p} token create` key never does (it holds vm:read, vm:write and vm:exec); no VM was created. Run without them (the VM then has no internet), or set CMUX_VM_API_KEY to a key that holds vm:network"
+            "--public-egress and --egress-allow need a key that holds vm:network, and a `{p} token create` key never does (it holds vm:read, vm:write and vm:exec); no VM was created. Run without them (the VM then has no internet), or with a key its issuer granted vm:network (CMUX_VM_API_KEY)"
         ))
     } else {
         error
