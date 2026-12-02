@@ -175,10 +175,11 @@ export type AcpmuxCompaction = {
 /// acpmux moved the chat to its fallback harness after a usage limit (`failover` record).
 export type AcpmuxFailover = { from: string; to: string };
 
-/// A session recap (acpmux `recap` record, `hub/away_recap.rs`), shown on return after 5+ minutes away.
-/// Never a prompt; the daemon decides when. `key`: chat and record seq, which the dismissal remembers
-/// (conversation/recapDismissed.ts).
-export type AcpmuxRecap = { key: string; text: string; awayMs?: number };
+/// A session recap (acpmux `recap` record, `hub/away_recap.rs`): where the chat stands, shown when
+/// the person comes back after 5+ minutes away. Never a prompt; the daemon decides when.
+/// `key`: the chat and the record's seq, which the dismissal remembers (conversation/recapDismissed.ts).
+/// `chatOn`: the chat's own Session Recap option is on, so it shows with the app setting off.
+export type AcpmuxRecap = { key: string; text: string; awayMs?: number; chatOn?: boolean };
 
 /// "New since you looked" (conversation/SinceDivider.tsx): drawn after the last record the person
 /// saw (acpmux `seenSeq`, `hub/seen.rs`) when turns ended since. The recap for the same return
@@ -3150,14 +3151,21 @@ function fallbackRowHeight(
   if (row.kind === TASK_LINE && row.tasks) return finish(row.tasks.length * toolRowHeight());
   // A paused agent pair: sentence over the held count and Resume; resumed, one line.
   if (row.kind === "agentPair") return finish(row.agentPair?.resumed ? 37 : 37 + 24);
-  // A recap's heading and bullets; the unread divider supplies its own heading.
+  // A recap's heading and bullet points; the unread divider already supplies its heading. Nothing
+  // while Session Recap is off and the chat's own option is not on (rows/RecapRow.tsx).
   if (row.kind === "recap")
-    return finish(recapHeight(row.recap?.text ?? "", width, metrics().lineHeight, currentLanguage()));
-  // The unread line takes no height (conversation/SinceDivider.tsx: it overlays the gap it
-  // marks); only its recap does.
+    return finish(
+      sessionRecapEnabled() || row.recap?.chatOn
+        ? recapHeight(row.recap?.text ?? "", width, metrics().lineHeight, currentLanguage())
+        : 0,
+    );
+  // The unread line takes no height (conversation/SinceDivider.tsx: it lies over the gap it
+  // marks, so it never moves a row); only its recap, which is content, does.
   if (row.kind === SINCE_DIVIDER)
     return finish(
-      row.since?.recap ? recapHeight(row.since.recap.text, width, metrics().lineHeight, currentLanguage(), false) : 0,
+      row.since?.recap && (sessionRecapEnabled() || row.since.recap.chatOn)
+        ? recapHeight(row.since.recap.text, width, metrics().lineHeight, currentLanguage(), false)
+        : 0,
     );
   // A memory offer (conversation/MemoryOfferCard.tsx): file line, a 24px diff line per open fact
   // plus the heading's, Accept all under two or more, 1px edges, 8px row margins; settled, one 24px note.
@@ -4848,6 +4856,7 @@ import {
   type ChatMetrics,
   drawnFontSize,
   promptCoachEnabled,
+  sessionRecapEnabled,
   transcriptGapScale,
 } from "./chatDisplay";
 import { EDIT_DIFF_LANE, editDiffBox } from "./conversation/editDiffBox";

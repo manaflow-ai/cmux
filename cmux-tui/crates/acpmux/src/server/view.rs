@@ -16,6 +16,16 @@ use super::*;
 use crate::hub::Look;
 use crate::hub::presence::Who;
 
+/// Whether a request that shows a chat stands for a person looking at it, for the session recap
+/// (`hub/away_recap.rs`, #34075): it says so (`visible: true`), and no agent or trigger may be
+/// behind its connection (`Conn::agent_side`). A person's client always says what it shows (the
+/// app's pane, the remote pane's `_acpmux/view`, a peer's link forwarding them); a script, an
+/// agent's CLI or a supervisor that attaches to read or follow a chat says nothing, and so makes
+/// no recap however it is written. A person's chat only ([`shows_person`]'s `a_person`).
+fn recaps_person(conn: &Conn, said_visible: bool) -> bool {
+    said_visible && a_person(conn) && !conn.agent_side() && !conn.is_trigger()
+}
+
 /// How `opts` holds its chat (`hub/seen.rs`).
 fn look(opts: &SubOpts) -> Look {
     Look::of(opts.hidden, opts.idle)
@@ -50,8 +60,14 @@ pub(super) fn shows_person(conn: &Conn, visible: Option<&Value>) -> bool {
 
 /// Subscribes for `_acpmux/attach`, counting a new attachment and a changed
 /// visibility of an existing one. A connection that is not a person's never shows the chat
-/// (`shows_person`).
-pub(super) fn attach(hub: &Hub, conn: &Conn, s: &crate::hub::Session, mut opts: SubOpts) {
+/// (`shows_person`). `said_visible`: the request said `visible: true` (the session recap).
+pub(super) fn attach(
+    hub: &Hub,
+    conn: &Conn,
+    s: &crate::hub::Session,
+    mut opts: SubOpts,
+    said_visible: bool,
+) {
     if !a_person(conn) {
         opts.hidden = true;
         opts.idle = false;
@@ -64,8 +80,8 @@ pub(super) fn attach(hub: &Hub, conn: &Conn, s: &crate::hub::Session, mut opts: 
         hub.started_at,
     ));
     // A person's client shows it, here or through a peer's link (whose own subscriptions are
-    // hidden, `peer_forward.rs`): it may get a session recap (`hub/away_recap.rs`).
-    if !hidden {
+    // hidden, `peer_forward.rs`): it may get a session recap.
+    if recaps_person(conn, said_visible) {
         hub.recap_person_shows(s);
     }
     let after = look(&opts);
@@ -294,7 +310,7 @@ pub(super) fn view(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcE
             cutover,
         )?;
     }
-    if author.is_none() && visible && a_person(conn) {
+    if author.is_none() && recaps_person(conn, visible) {
         hub.recap_person_shows(&s);
     }
     let mut back = None;

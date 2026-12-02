@@ -28,7 +28,7 @@ import {
 } from "./chatDetail";
 import { configureSenderIconLook } from "./subagents/senderIconLook";
 import { HARNESS_PLACEMENT_KEY, harnessPlacement, type HarnessPlacement } from "../../ui/harnessPlacement";
-import { experimentArm, isArm } from "../../experiments/experiment";
+import { isArm, experimentArm } from "../../experiments/experiment";
 import { readingLook, readingLookValues } from "./readingLook.experiment";
 import {
   HIGH_CONTRAST_CHAT_VARIABLES,
@@ -204,6 +204,11 @@ export const COMMAND_LABELS_KEY = "agentPane.display.commandLabels";
 /// a card shows how the first prompt could have said it at once (conversation/PromptCoachCard.tsx).
 /// Off, the page asks acpmux for no rewrite and draws no card. Not in ChatDisplay.
 export const PROMPT_COACH_KEY = "agentPane.display.promptCoach";
+/// Settings > Chats > Session Recap, on unless set false (Swift AgentPaneDisplaySetting.followedAppPaths):
+/// the recap acpmux makes for a chat the person comes back to (`hub/away_recap.rs`). The daemon gets
+/// the same setting and makes none while it is off; this hides a recap already drawn at once
+/// (rows/RecapRow.tsx). Not part of ChatDisplay.
+export const SESSION_RECAP_KEY = "agents.chats.sessionRecap";
 /// Settings > Agent Chat > Environment Card, off by default: a floating top-right card with changes,
 /// branch or worktree, Commit or push and Create PR (session-info/EnvironmentCard.tsx), after the Codex
 /// app's Environment panel. A look turns it on. Not in ChatDisplay.
@@ -593,6 +598,7 @@ let autoCloudOn = false;
 let defaultImage = "auto";
 let commandLabels = "null";
 let promptCoachOn = true;
+let sessionRecapOn = true;
 /// Session Info sections the person turned off (session-info/shownSections.ts); none by default.
 const NO_HIDDEN_SECTIONS: readonly PickableSessionInfoSection[] = [];
 let sessionInfoHidden: readonly PickableSessionInfoSection[] = NO_HIDDEN_SECTIONS;
@@ -747,6 +753,7 @@ function showChatDisplay(values: Values): void {
   const image = typeof storedImage === "string" && CLOUD_ENVIRONMENT_ID.test(storedImage) ? storedImage : "auto";
   const labels = JSON.stringify(raw[COMMAND_LABELS_KEY] ?? null);
   const coach = raw[PROMPT_COACH_KEY] !== false;
+  const recap = raw[SESSION_RECAP_KEY] !== false;
   const hiddenSections = hiddenSessionInfoSections(raw);
   const sameHiddenSections = hiddenSections.join(",") === sessionInfoHidden.join(",");
   const environmentCard = raw[ENVIRONMENT_CARD_KEY] === true;
@@ -797,6 +804,7 @@ function showChatDisplay(values: Values): void {
     image === defaultImage &&
     labels === commandLabels &&
     coach === promptCoachOn &&
+    recap === sessionRecapOn &&
     environmentCard === environmentCardOn &&
     changesPill === changesPillOn &&
     pickerStyle === modelPickerStyle &&
@@ -810,6 +818,8 @@ function showChatDisplay(values: Values): void {
   picked = pickedNow;
   commandLabels = labels;
   promptCoachOn = coach;
+  const recapChanged = recap !== sessionRecapOn;
+  sessionRecapOn = recap;
   environmentCardOn = environmentCard;
   changesPillOn = changesPill;
   modelPickerStyle = pickerStyle;
@@ -830,6 +840,9 @@ function showChatDisplay(values: Values): void {
   threadMinimapArm = threadMinimap;
   chatDetail = detail;
   featureTipsOn = tips;
+  // Session Recap changes rows' heights (model.ts): a new look makes the transcript measure them
+  // again, off-screen ones too, so a hidden recap keeps no space.
+  if (same && recapChanged) current = { ...current };
   autoCloudOn = autoCloud;
   defaultImage = image;
   if (same) {
@@ -985,6 +998,13 @@ export const promptCoachEnabled = (): boolean => promptCoachOn;
 const promptCoachSnapshot = () => promptCoachOn;
 export const usePromptCoachOn = (): boolean =>
   useSyncExternalStore(subscribe, promptCoachSnapshot, promptCoachSnapshot);
+/// Whether session recaps show (SESSION_RECAP_KEY), for the row estimate (model.ts).
+export const sessionRecapEnabled = (): boolean => sessionRecapOn;
+const sessionRecapSnapshot = () => sessionRecapOn;
+/// Whether session recaps show (SESSION_RECAP_KEY): off, a recap row or a recap under "New since you
+/// looked" draws nothing.
+export const useSessionRecapOn = (): boolean =>
+  useSyncExternalStore(subscribe, sessionRecapSnapshot, sessionRecapSnapshot);
 const renderPipelineSnapshot = () => renderPipelineOn;
 export const useChatRenderPipeline = (): boolean =>
   useSyncExternalStore(subscribe, renderPipelineSnapshot, renderPipelineSnapshot);
