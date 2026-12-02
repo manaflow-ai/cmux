@@ -705,7 +705,6 @@ final class AgentTabStore {
         model.onEditNewTab = { [weak self] edit in self?.pageHandler(self?.resolve(provisional, machine: scoped.machine) ?? provisional, machine: scoped.machine)?.edit(edit) }
         model.onJump = { [weak self] target, id in self?.newTabPage(self?.resolve(provisional, machine: scoped.machine) ?? provisional, machine: scoped.machine)?.handler.jump(target, id) }
         model.onEditShortcut = { [weak self] kind in self?.newTabPage(self?.resolve(provisional, machine: scoped.machine) ?? provisional, machine: scoped.machine)?.handler.editShortcut(kind) }
-        model.onNewTabToolbarMenu = { [weak self] in self.flatMap { let key = $0.resolve(provisional, machine: scoped.machine); return $0.newTabPage(key, machine: scoped.machine)?.handler.toolbarMenu(key) } }
         model.machineLink = machineLink
         model.onRunAction = { [weak self] id, arguments in
             guard let self, let registry = actionRegistry else { return .notRun }
