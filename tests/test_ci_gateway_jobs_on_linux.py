@@ -35,6 +35,8 @@ GATEWAY_MAC = frozenset({
     "cmux-next-web-perf.yml#stress-measure",
     "cmux-next-tab-switch.yml#frames",
     "fleet-compile-check.yml#compile-check",
+    # The warm compile check needs the fleet controller, which the cmux-linux pool cannot reach.
+    "cmux-tui-artifacts.yml#compile-check-fleet",
     "ios-base-bisect.yml#bisect",
     "ios-sim-linux-build.yml#build-fleet",
     "ios-sim-linux-build.yml#shots-fleet",  # #57700 took it by vars.CI_EVAL_STEP_GATEWAY; #54437 froze it to the label
