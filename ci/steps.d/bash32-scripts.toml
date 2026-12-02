@@ -1,0 +1,33 @@
+# Every shell script a job runs uses nothing macOS /bin/bash 3.2 lacks (mapfile, declare -A, ${x,,}, |&, ...): those
+# parse under 3.2 and fail only when the line runs on a Mac. cmux#68321 put mapfile in scripts/ci/ios_fast_verdict.sh,
+# and the ios-fast job reran no failed kit case from then on (run 46529920060: "mapfile: command not found"). The
+# bash 3.2 parse job (signing-keychain-macos.yml bash32-syntax) read mapfile only in scripts named for the Mac, and
+# skips a feat-cmux-next pull request; this step reads every script, on the pull request. Text only (--no-parse: a
+# Linux runner has no bash 3.2; the bash32-syntax job parses on the push).
+[step.bash32-scripts]
+job = "linux"
+timeout = 120
+title = "Shell scripts: nothing macOS bash 3.2 lacks"
+about = "scripts/ci/check-bash32-parse.sh --every --no-parse: every scripts/ci, scripts/measure and .github shell script, and every one a workflow, composite action or step table file names (and those name), has no bash 4 builtin, expansion or syntax"
+inputs = [
+  "ci/steps.d/bash32-scripts.toml",
+  "ci/steps.d/*.toml",
+  "ci/steps.toml",
+  ".github/workflows/*.yml",
+  ".github/actions/*/action.yml",
+  ".github/actions/*/*/action.yml",
+  ".github/actions/*/*.sh",
+  ".github/scripts/*.sh",
+  "scripts/*.sh",
+  "scripts/*/*.sh",
+  "scripts/*/*/*.sh",
+  "scripts/*/*/*/*.sh",
+  "scripts/ci/*",
+  "cmux-next-ios/scripts/*.sh",
+  "cmux-next-ios/rust/scripts/*.sh",
+  "tests/test_bash32_parse_guard.sh",
+]
+run = '''
+bash scripts/ci/check-bash32-parse.sh --every --no-parse .github/workflows/*.yml .github/actions/*/action.yml \
+  .github/actions/*/*/action.yml ci/steps.toml ci/steps.d/*.toml
+'''
