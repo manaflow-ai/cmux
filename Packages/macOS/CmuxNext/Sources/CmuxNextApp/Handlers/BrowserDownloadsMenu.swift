@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextDesign
-import UniformTypeIdentifiers
 import CmuxNextCompat
 
 /// A download row's menu in the toolbar's Downloads popup
@@ -81,21 +80,6 @@ enum BrowserDownloadsMenu {
     private static func webLink(of download: BrowserDownload) -> URL? {
         guard let source = download.sourceURL, source.scheme == "http" || source.scheme == "https" else { return nil }
         return source
-    }
-
-    /// The file a finished row drags out and opens: its destination while
-    /// it is still a regular file there; nil before then or once it is gone.
-    static func draggableFile(_ download: BrowserDownload) -> URL? {
-        guard download.status == .finished, let file = download.destination?.standardizedFileURL, file.isFileURL,
-              (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return nil }
-        return file
-    }
-
-    /// The row's icon: the system icon of its file type.
-    static func icon(for download: BrowserDownload, size: CGFloat) -> NSImage {
-        let icon = NSWorkspace.shared.icon(for: UTType(filenameExtension: (download.filename as NSString).pathExtension) ?? .data)
-        icon.size = NSSize(width: size, height: size)
-        return icon
     }
 
     /// The row's second line: progress and size while running, else how

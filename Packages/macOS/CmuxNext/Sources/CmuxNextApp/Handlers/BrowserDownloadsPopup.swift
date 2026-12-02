@@ -4,7 +4,6 @@ import CmuxNextBrowser
 import CmuxNextDesign
 import Observation
 import SwiftUI
-import UniformTypeIdentifiers
 import CmuxNextWakeups
 
 /// The toolbar's Downloads popup (`browser.downloads.show`, Chrome's
@@ -31,10 +30,6 @@ final class BrowserDownloadsPopup {
     private var content: ThemedHostingView<BrowserDownloadsPopupView>?
     /// Chrome's bubble (``ChromeDownloadsBubbleView``) while the pane draws Chrome's materials; else the glass list.
     private var chrome: ChromeDownloadsBubbleView?
-    /// Ended downloads a closed bubble showed: the partial bubble shows only the others (Chrome's partial view).
-    private var seen: Set<UUID> = []
-    /// Ended downloads the open bubble shows; they become `seen` when it closes (a resize keeps them).
-    private var shownOpen: Set<UUID> = []
     private weak var anchor: NSView?
     /// The toolbar the popup opened from, which draws its button pressed while it is open.
     private weak var buttons: BrowserToolbarButtonsView?
@@ -160,14 +155,8 @@ final class BrowserDownloadsPopup {
         return bubble
     }
 
-    /// Chrome's rows: every download newest first, or (the partial bubble) the ended ones no bubble showed ended
-    /// yet, else the newest. A bubble marks only ended rows seen: a row it showed running comes back once it ends.
     private func showRows(_ list: BrowserDownloadList, partial: Bool) {
-        let all = Array(list.items.suffix(Self.shown).reversed())
-        let rows = partial ? all.filter { (!seen.contains($0.id) || shownOpen.contains($0.id)) && $0.status != .inProgress } : all
-        let shown = rows.isEmpty ? Array(all.prefix(1)) : rows
-        chrome?.show(shown, partial: partial)
-        shownOpen.formUnion(shown.filter { $0.status != .inProgress }.map(\.id))
+        chrome?.showDownloads(Array(list.items.suffix(Self.shown).reversed()), partial: partial)
     }
 
     private func chromeActions(list: BrowserDownloadList, registry: ActionRegistry, fullHistory: @escaping () -> Void) -> ChromeDownloadsBubbleView.Actions {
@@ -180,18 +169,14 @@ final class BrowserDownloadsPopup {
         actions.retry = { run("browser.download.retry", $0) }
         actions.close = { [weak self] in self?.close() }
         actions.fullHistory = { [weak self] in self?.close(); fullHistory() }
-        actions.file = BrowserDownloadsMenu.draggableFile
+        actions.file = { $0.landedFile }
         actions.menu = { [weak registry] in BrowserDownloadsMenu.actions($0, list: list, registry: registry) }
-        actions.icon = { BrowserDownloadsMenu.icon(for: $0, size: 20) }
+        actions.icon = { $0.fileTypeIcon(size: 20) }
         actions.endedStatus = BrowserDownloadsMenu.status
         actions.pointerEntered = { [weak self] in self?.model.pointerEntered() }
-        actions.labels.showInFinder = BrowserHitStrings.downloadShowInFinder
-        actions.labels.open = BrowserHitStrings.downloadOpen
-        actions.labels.pause = BrowserHitStrings.downloadPause
-        actions.labels.resume = BrowserHitStrings.downloadResume
-        actions.labels.cancel = BrowserHitStrings.downloadCancel
-        actions.labels.retry = BrowserHitStrings.downloadRetry
-        actions.labels.empty = BrowserHitStrings.downloadsEmpty
+        typealias S = BrowserHitStrings
+        actions.labels = .init(showInFinder: S.downloadShowInFinder, open: S.downloadOpen, pause: S.downloadPause, resume: S.downloadResume,
+                               cancel: S.downloadCancel, retry: S.downloadRetry, empty: S.downloadsEmpty)
         return actions
     }
 
@@ -236,8 +221,7 @@ final class BrowserDownloadsPopup {
     private func cancelAutoClose() { autoClose.cancel() }
 
     private func closed() {
-        seen.formUnion(shownOpen)
-        shownOpen = []
+        chrome?.bubbleClosed()
         cancelAutoClose()
         generation += 1
         buttons?.onDetach = nil
@@ -350,7 +334,7 @@ private struct BrowserDownloadPopupRow: View {
     var body: some View {
         HStack(spacing: 6) {
             HStack(spacing: 10) {
-                Image(nsImage: BrowserDownloadsMenu.icon(for: download, size: 24))
+                Image(nsImage: download.fileTypeIcon(size: 24))
                     .frame(width: 24, height: 24)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -369,7 +353,7 @@ private struct BrowserDownloadPopupRow: View {
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .overlay(BrowserDownloadRowEvents(
-                file: { BrowserDownloadsMenu.draggableFile(download) },
+                file: { download.landedFile },
                 menu: { model.menu(for: download) },
                 open: { file in model.onOpen(file) },
                 hover: { inside in
@@ -380,7 +364,7 @@ private struct BrowserDownloadPopupRow: View {
             // Show in Finder on the hovered row (Chrome's folder button). Its
             // slot is always there, so the name does not shift on hover.
             ZStack {
-                if hovered, let file = BrowserDownloadsMenu.draggableFile(download) {
+                if hovered, let file = download.landedFile {
                     Button { model.onReveal(file) } label: {
                         Image(systemName: "folder")
                             .font(Font(Typography.body))
@@ -457,64 +441,5 @@ private struct BrowserDownloadRowEvents: NSViewRepresentable {
         view.menuProvider = menu
         view.onOpen = open
         view.onHover = hover
-    }
-}
-
-final class BrowserDownloadRowEventView: NSView, NSDraggingSource {
-    var fileProvider: () -> URL? = { nil }
-    var menuProvider: () -> NSMenu? = { nil }
-    var onOpen: (URL) -> Void = { _ in }
-    var onHover: (Bool) -> Void = { _ in }
-    private var downEvent: NSEvent?
-    private var dragged = false
-    private var tracking: NSTrackingArea?
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .assumeInside], owner: self)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { onHover(true) }
-    override func mouseExited(with event: NSEvent) { onHover(false) }
-
-    override func mouseDown(with event: NSEvent) {
-        downEvent = event
-        dragged = false
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard !dragged, let down = downEvent else { return }
-        let start = down.locationInWindow, now = event.locationInWindow
-        guard hypot(now.x - start.x, now.y - start.y) >= 3, let file = fileProvider() else { return }
-        dragged = true
-        let item = NSDraggingItem(pasteboardWriter: file as NSURL)
-        let icon = NSWorkspace.shared.icon(forFile: file.path(percentEncoded: false))
-        icon.size = NSSize(width: 32, height: 32)
-        let point = convert(down.locationInWindow, from: nil)
-        item.setDraggingFrame(NSRect(x: point.x - 16, y: point.y - 16, width: 32, height: 32), contents: icon)
-        beginDraggingSession(with: [item], event: down, source: self)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        defer { downEvent = nil }
-        guard !dragged, bounds.contains(convert(event.locationInWindow, from: nil)), let file = fileProvider() else { return }
-        onOpen(file)
-    }
-
-    /// The row's right-click menu: a standard macOS menu in this row's light or dark look.
-    func themedMenu() -> NSMenu? { menuProvider()?.themeRows(in: themeScope.fullStrength) }
-
-    override func rightMouseDown(with event: NSEvent) {
-        guard let menu = themedMenu() else { return super.rightMouseDown(with: event) }
-        NSMenu.popUpContextMenu(menu.withoutSystemItems(), with: event, for: self)
-    }
-
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? [.copy, .generic] : [.copy, .generic, .link]
     }
 }

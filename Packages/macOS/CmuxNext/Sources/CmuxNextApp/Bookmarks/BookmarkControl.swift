@@ -109,11 +109,7 @@ enum BookmarkControl {
             "bar_shown": .bool(services.bookmarks.isBarShown),
             "storage": .string(services.bookmarks.usesDaemon ? "daemon" : "file"),
         ]
-        if let bubble = BookmarkEditBubble.current, let frame = bubble.shownFrame {
-            object["bubble"] = .object(["frame": .array([frame.minX, frame.minY, frame.width, frame.height].map { .number(Double($0)) }),
-                                        "chrome": .bool(bubble.drawsChrome), "name": .string(bubble.shownName),
-                                        "folder": .string(bubble.shownFolder), "name_focused": .bool(bubble.nameFocused)])
-        }
+        object["bubble"] = BookmarkEditBubble.current?.debugJSON.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
         if let key, let entry = services.cache.existingBrowser(key) {
             object["tab"] = .string(key)
             object["profile"] = .string(services.bookmarks.profile(ofTab: key))

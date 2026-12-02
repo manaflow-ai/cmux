@@ -73,6 +73,10 @@ public final class ChromeDownloadsBubbleView: NSView {
     public struct Labels {
         public var showInFinder = "", open = "", pause = "", resume = "", cancel = "", retry = "", empty = ""
         public init() {}
+        public init(showInFinder: String, open: String, pause: String, resume: String, cancel: String, retry: String, empty: String) {
+            (self.showInFinder, self.open, self.pause, self.resume) = (showInFinder, open, pause, resume)
+            (self.cancel, self.retry, self.empty) = (cancel, retry, empty)
+        }
     }
 
     public var actions = Actions() {
@@ -118,6 +122,26 @@ public final class ChromeDownloadsBubbleView: NSView {
 
     public override var isFlipped: Bool { true }
 
+    /// Ended downloads a closed bubble showed: the partial bubble lists only the others (Chrome's partial view).
+    private var seen: Set<UUID> = []
+    /// Ended downloads the open bubble shows; they become `seen` when it closes (a resize keeps them).
+    private var shownOpen: Set<UUID> = []
+
+    /// Chrome's rows from `all` (newest first): all of them, or (the partial bubble) the ended ones no closed bubble
+    /// showed ended, else the newest. Only ended rows become seen: a row shown running comes back once it ends.
+    public func showDownloads(_ all: [BrowserDownload], partial: Bool) {
+        let rows = partial ? all.filter { (!seen.contains($0.id) || shownOpen.contains($0.id)) && $0.status != .inProgress } : all
+        let chosen = rows.isEmpty ? Array(all.prefix(1)) : rows
+        show(chosen, partial: partial)
+        shownOpen.formUnion(chosen.filter { $0.status != .inProgress }.map(\.id))
+    }
+
+    /// The bubble closed: what it showed ended is seen.
+    public func bubbleClosed() {
+        seen.formUnion(shownOpen)
+        shownOpen = []
+    }
+
     /// Shows `downloads` (newest first); `partial` is the auto bubble's rows-only look.
     public func show(_ downloads: [BrowserDownload], partial: Bool) {
         let same = downloads.count == self.downloads.count && zip(downloads, self.downloads).allSatisfy { $0 === $1 }
@@ -135,8 +159,20 @@ public final class ChromeDownloadsBubbleView: NSView {
         return CGSize(width: Chrome.width, height: Chrome.headerHeight + body + Chrome.footerHeight)
     }
 
-    /// The row views, newest first (`debug`, captures).
-    public var rowViews: [ChromeDownloadRowView] { rows }
+    /// `debug.downloads`: after `hover` (a row index, newest first; -1 none) shows that row's buttons as the pointer
+    /// does, the bubble as JSON: partial or not, its card `frame` (screen points) and each row's name, status, buttons.
+    public func debugJSON(hover: Int?, frame: CGRect?) -> Data? {
+        if let hover {
+            for (index, row) in rows.enumerated() { row.setHovering(index == hover) }
+            layoutSubtreeIfNeeded()
+        }
+        let object: [String: Any] = [
+            "partial": partial,
+            "frame": frame.map { [$0.minX, $0.minY, $0.width, $0.height] } ?? [],
+            "rows": rows.map { ["filename": $0.download.filename, "status": $0.statusText, "buttons": $0.buttonIDs] },
+        ]
+        return try? JSONSerialization.data(withJSONObject: object)
+    }
 
     private func rebuild() {
         rows.forEach { $0.removeFromSuperview() }

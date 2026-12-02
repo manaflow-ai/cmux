@@ -144,12 +144,18 @@ public final class BookmarkEditBubble: NSObject {
 
     /// The bubble's card on screen (`debug.window_list`, tests).
     public var shownFrame: CGRect? { popup.isShown ? popup.cardFrame : nil }
-    /// Chrome's bubble is the one showing (`debug.bookmarks`).
-    public var drawsChrome: Bool { chromeView != nil }
-    /// The name and folder as the bubble shows them, and whether the name field has the keyboard (`debug.bookmarks`).
-    public var shownName: String { chromeView?.nameBox.field.stringValue ?? model.title }
-    public var shownFolder: String { chromeView?.folderBox.selectedTitle ?? model.folders.first { $0.id == model.folder }?.title ?? "" }
-    public var nameFocused: Bool { chromeView?.nameBox.isEditing ?? false }
+    /// `debug.bookmarks`: the shown bubble as JSON: its card `frame` (screen points), whether it is Chrome's, the name
+    /// and folder it shows, and whether the name field has the keyboard. Nil while none shows.
+    public var debugJSON: Data? {
+        guard let frame = shownFrame else { return nil }
+        let object: [String: Any] = [
+            "frame": [frame.minX, frame.minY, frame.width, frame.height], "chrome": chromeView != nil,
+            "name": chromeView?.nameBox.field.stringValue ?? model.title,
+            "folder": chromeView?.folderBox.selectedTitle ?? model.folders.first { $0.id == model.folder }?.title ?? "",
+            "name_focused": chromeView?.nameBox.isEditing ?? false,
+        ]
+        return try? JSONSerialization.data(withJSONObject: object)
+    }
 
     /// Clicks Remove, Done or Close of Chrome's bubble (`debug.bookmarks press`); nil or another name does nothing.
     public func debugPress(_ name: String?) {

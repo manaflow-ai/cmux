@@ -2,7 +2,6 @@ import CmuxNextBrowser
 import CmuxNextControl
 import CmuxNextSettings
 import Foundation
-import AppKit
 
 // `debug.downloads` (DEBUG builds): the App's downloads list, oldest first, each row's id, file name, status,
 // progress and what the Downloads menu offers for it, and `folder`, where a download with no chosen file goes
@@ -37,23 +36,10 @@ extension DebugDownloads {
         if let item = row("retry") { list.retry(item) }
         if let item = row("cancel") { item.cancel() }
         let popup = BrowserDownloadsPopup.shared
-        if let hover = params["hover"]?.intValue, let bubble = popup.chromeBubble {
-            for (index, view) in bubble.rowViews.enumerated() { view.setHovering(index == hover) }
-            bubble.layoutSubtreeIfNeeded()
-        }
-        var bubble: JSONValue = .null
-        if let view = popup.chromeBubble, let frame = popup.shownFrame {
-            bubble = .object([
-                "partial": .bool(view.partial),
-                "frame": .array([frame.minX, frame.minY, frame.width, frame.height].map { .number(Double($0)) }),
-                "rows": .array(view.rowViews.map { row in
-                    .object(["filename": .string(row.download.filename), "status": .string(row.statusText),
-                             "buttons": .array(row.buttonIDs.map(JSONValue.string))])
-                }),
-            ])
-        }
+        let bubble = popup.chromeBubble?.debugJSON(hover: params["hover"]?.intValue, frame: popup.shownFrame)
         return .object(["downloads": .array(list.items.map(report)), "folder": .string(folder.path(percentEncoded: false)),
-                        "popup_shown": .bool(popup.isShown), "bubble": bubble])
+                        "popup_shown": .bool(popup.isShown),
+                        "bubble": bubble.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) } ?? .null])
     }
 
     private static func report(_ item: BrowserDownload) -> JSONValue {
