@@ -235,6 +235,12 @@ public final class CEFEngine: BrowserEngine {
                     ("cef.step.pump_longest_end", at(longest) + longest.milliseconds / 1_000)]
         }
         if let window = marks.first(where: { $0.name == "first_window" }) { out.append(("cef.step.first_window", at(window))) }
+        // create_window_end plus all pump time until first_window: first_window minus this is the
+        // main thread's other work (or idle) while Chromium built the window.
+        if let create = marks.first(where: { $0.name == "create_window" }) {
+            let pumped = CEFStartSteps.shared.pumpMillisecondsUntilFirstWindow
+            out.append(("cef.step.pump_busy_end", at(create) + (create.milliseconds + pumped) / 1_000))
+        }
         return out
     }
 
