@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/cmux-mobile-link", "crates/cmux-mobile-host", "crates/cmux-mobile-link-ffi", "crates/cmux-mobile-auto", "crates/cmux-mobile-tailnet", "crates/cmux-region-pick", "crates/cmux-mobile-api"]
+members = ["crates/cmux-mobile-link", "crates/cmux-mobile-host", "crates/cmux-mobile-link-ffi", "crates/cmux-mobile-auto", "crates/cmux-region-pick", "crates/cmux-mobile-api"]
 
 [workspace.package]
 edition = "2024"
@@ -87,10 +87,6 @@ cmux-rd-screen = { path = "../../cmux-tui/crates/cmux-rd-screen" }
 cmux-share-approval = { path = "../../cmux-tui/crates/cmux-share-approval" }
 # The egress gate (docs/privacy.md): every HTTP client and WebSocket connect the phone and the Mac bridge make.
 cmux-egress = { path = "../../cmux-tui/crates/cmux-egress" }
-# The phone's userspace tailnet node (crates/cmux-mobile-tailnet): the join checks it shares with the
-# Mac and VMs, and the embedded tsnet node behind its `tsnet` feature.
-cmux-tailnet-join = { path = "../../cmux-tui/crates/cmux-tailnet-join" }
-cmux-tailnet = { path = "../../cmux-tui/crates/cmux-tailnet" }
 # The cmux vault (cmuxterm-hq docs/design/e2e-vault.md): end to end encrypted secrets, this phone one
 # enrolled device; it seals values to the machines it starts (crates/cmux-mobile-link-ffi/src/vault.rs).
 cmux-vault-e2e = { path = "../../cmux-tui/crates/cmux-vault-e2e" }
