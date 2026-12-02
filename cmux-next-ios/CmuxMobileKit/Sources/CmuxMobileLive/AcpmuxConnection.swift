@@ -121,9 +121,6 @@ public actor AcpmuxConnection {
         start()
         let id = nextID
         nextID += 1
-        let isWrite = !AcpmuxHub.steadyMethods.contains(method)
-        if isWrite { writes.insert(id) }
-        defer { if isWrite { writes.remove(id) } }
         let message: JSONValue = .object(["jsonrpc": .string("2.0"), "id": .number(Double(id)), "method": .string(method),
                                           "params": Self.traced(params)])
         let data = try JSONEncoder().encode(message)
@@ -221,7 +218,6 @@ public actor AcpmuxConnection {
         defer { if let traceStart { PhoneTrace.roundTrip(method, start: traceStart, args: ["write": true]) } }
         submitted.insert(id)
         if !AcpmuxHub.steadyMethods.contains(method) {
-            writes.insert(id)
             // Bounded by this write's own deadline below, so a recovery it holds off is too.
             sending.insert(id)
         }
@@ -274,7 +270,6 @@ public actor AcpmuxConnection {
     private func release(_ id: Int) {
         sending.remove(id)
         submitted.remove(id)
-        writes.remove(id)
         answered[id] = nil
     }
 
@@ -295,14 +290,6 @@ public actor AcpmuxConnection {
     /// Submitted requests not yet answered to their ``reply(to:)``, and answers that came
     /// before it was called.
     private var submitted: Set<Int> = []
-    /// Requests and submits other than idempotent reads (``AcpmuxHub/steadyMethods``) the Mac has
-    /// not answered yet. An answer, a release or the channel's end takes each out (an answer kept
-    /// for a later ``reply(to:)`` is no longer in flight).
-    private var writes: Set<Int> = []
-
-    /// A prompt or mutation is still waiting for the Mac on this channel: a slow answer here is
-    /// work, not a stall, and closing the channel would lose it.
-    var hasWritesInFlight: Bool { !writes.isEmpty }
     /// Submitted writes (``submit(_:_:timeout:base:)``, not idempotent reads) whose bytes are still
     /// going out on the channel: the channel has not taken them whole yet.
     private var sending: Set<Int> = []
@@ -414,7 +401,6 @@ public actor AcpmuxConnection {
             } else {
                 outcome = .success(value["result"] ?? .null)
             }
-            writes.remove(Int(id))
             guard let continuation = pending.removeValue(forKey: Int(id)) else {
                 // A submitted request answered before its ``reply(to:)``: keep it for the caller.
                 if submitted.contains(Int(id)) {
@@ -690,7 +676,6 @@ public actor AcpmuxConnection {
         // A submitted request whose `reply(to:)` is still to come fails there.
         for id in submitted where pending[id] == nil && answered[id] == nil { answered[id] = .failure(error) }
         submitted.subtract(pending.keys)
-        writes.removeAll()
         sending.removeAll()
         pending.removeAll()
         continuation.finish()
