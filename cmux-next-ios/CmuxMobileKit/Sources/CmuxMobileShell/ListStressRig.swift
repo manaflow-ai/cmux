@@ -42,6 +42,8 @@ final class ListStressRig: NSObject {
     private var live: Task<Void, Never>?
     /// Rows Home's live Mac changed (`home` with `LIST_LIVE_HZ`).
     private(set) var liveChanges = 0
+    /// Home's measurement line for its stress suite (`CMUX_MOBILE_LIST_HUD=1`, HOME-9).
+    private var homeHUD: HomeStressHUD?
     /// The live rig's last tick and the row it changed (a slow apply names them).
     private var liveTick: (tick: Int, row: String) = (0, "")
     /// `CMUX_MOBILE_LIST_FLOOD=N`: the fake busy Mac on the real live path.
@@ -212,6 +214,9 @@ final class ListStressRig: NSObject {
             shell.tab = .feed
         case "home":
             MacHomeFeed.shared.seedStressRows(count: settings.count, macID: "mac-studio")
+            if ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_HUD"] == "1" {
+                homeHUD = HomeStressHUD(changes: { [weak self] in self?.liveChanges ?? 0 })
+            }
             shell.tab = .home
         case "subagent", "subagents", "inspector":
             // A subagent's transcript, the Subagents list or the Event Inspector (ListStressChatScreens),
@@ -684,6 +689,54 @@ enum RigSignals {
                 Task { @MainActor in RigSignals.handlers[key]?() }
             },
             full as CFString, nil, .deliverImmediately)
+    }
+}
+/// Home's measurement line for its stress suite (`HomeStressUITests`, HOME-9): ``PagedLabHUD`` fed
+/// by a probe on Home's list (``HomeListProbeHook``), shown as a one-point label whose accessibility
+/// value is the HUD's JSON (`lab.hud`, as the lab's), refreshed four times a second.
+@MainActor
+final class HomeStressHUD {
+    private let hud = PagedLabHUD()
+    private let probe = PagedListProbe()
+    private let label = UILabel()
+    // task-owner: the HUD's refresh loop, for the rig's life
+    private var refresh: Task<Void, Never>?
+
+    init(changes: @escaping @MainActor () -> Int) {
+        probe.pageLanded = { [hud] shift, rows in hud.landed(shift: shift, rows: rows) }
+        probe.landingDetail = { [hud] shift, detail in hud.landedDetail(shift, detail) }
+        probe.scrolling = { [hud] moving in hud.scrolling(moving) }
+        probe.frameShift = { [hud] shift in hud.sampled(shift) }
+        probe.shiftDetail = { [hud] shift, detail in hud.shifted(shift, detail) }
+        probe.slid = { [hud] frames in hud.slid(frames) }
+        probe.held = { [hud] rows in hud.hold(rows) }
+        HomeListProbeHook.shared.probe = probe
+        label.isAccessibilityElement = true
+        label.accessibilityIdentifier = "lab.hud"
+        label.accessibilityTraits = .staticText
+        label.text = "hud"
+        label.alpha = 0.02
+        label.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        label.isUserInteractionEnabled = false
+        refresh = Task { @MainActor [hud, label, probe] in
+            while !Task.isCancelled {
+                if label.window == nil,
+                   let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first {
+                    window.addSubview(label)
+                }
+                if let memory = HomeListProbeHook.shared.memory?() {
+                    hud.inMemory = memory.inMemory
+                    hud.total = memory.total
+                }
+                label.accessibilityValue = hud.json(edge: "end", changes: changes())
+                _ = probe
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+    }
+
+    isolated deinit {
+        refresh?.cancel()
     }
 }
 #endif

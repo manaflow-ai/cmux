@@ -920,6 +920,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
 public final class HomeListProbeHook {
     public static let shared = HomeListProbeHook()
     public var probe: PagedListProbe?
+    /// Home's model's row values in memory and rows known (the HUD's MEM-CAP readout).
+    public var memory: (@MainActor () -> (inMemory: Int, total: Int))?
 
     public init() {}
 }

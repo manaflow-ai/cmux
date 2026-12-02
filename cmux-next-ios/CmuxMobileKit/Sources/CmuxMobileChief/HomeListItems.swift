@@ -427,6 +427,9 @@ final class HomeRowsList {
         self.source = source
         self.model = model
         listening = Task { await model.listen() }
+        #if DEBUG
+        HomeListProbeHook.shared.memory = { [weak model] in (model?.valuesInMemory ?? 0, model?.total ?? 0) }
+        #endif
         return model
     }
 
