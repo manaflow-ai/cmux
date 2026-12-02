@@ -3058,6 +3058,7 @@ class FastTierTriggers(unittest.TestCase):
     def test_the_cloud_app_manifests_are_cargo_inputs_and_start_the_workflow(self):
         from cargo_affected import Crate, crate_references, tree_inputs
         from cargo_test_verdict import tested_crate_inputs
+        from ci_steps import load, nightly_gate_steps, route
         from git_tree import GitTree
 
         readers = {}
@@ -3079,13 +3080,18 @@ class FastTierTriggers(unittest.TestCase):
                 name: set(tested_crate_inputs(tree, crate.dir))
                 for name, crate in readers.items()
             }
+        table = load()
+        step = "cloud-manifest-admission"
         for manifest, expected_readers in manifests.items():
             self.assertIn(manifest, inputs)
             self.assertEqual(expected_readers, references.get(manifest))
             self.assertEqual(expected_readers, {name for name, paths in tested_inputs.items() if manifest in paths})
+            self.assertIn(step, route(table, [manifest], pr_scope=True, tier="pr").get("linux", []))
+            self.assertIn(step, nightly_gate_steps(table, [manifest], ["linux"]))
             for event in ("pull_request", "push"):
                 with self.subTest(manifest=manifest, event=event):
                     self.assertTrue(any(fnmatch.fnmatch(manifest, pattern) for pattern in triggers[event]["paths"]))
+        self.assertNotIn(step, nightly_gate_steps(table, ["first-party-apps/cloud/server/package.json"], ["linux"]))
 
 
 class NightlyControlPushAdmission(unittest.TestCase):

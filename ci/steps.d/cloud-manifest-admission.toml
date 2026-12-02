@@ -1,0 +1,24 @@
+[step.cloud-manifest-admission]
+job = "linux"
+timeout = 1800
+alone = true
+land_gate = true
+title = "Cloud app manifest admits start operations"
+about = "run the Cloud client operation membership and daemon catalog admission assertions"
+needs = ["rust", "zig"]
+inputs = [
+  "first-party-apps/cloud/cmux-app.v2.json",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/first-party/cloud/cmux-app.v2.json",
+  "cmux-tui/crates/cmux-cloud-start-core/src/client_ops_catalog_tests.rs",
+  "cmux-tui/crates/cmux-tui-core/src/apps/catalog_tests.rs",
+  "scripts/ci/cargo-test-selected.sh",
+]
+run = '''
+CMUX_ZIG="$(command -v zig)"
+export CMUX_ZIG ZIG="$CMUX_ZIG"
+cd cmux-tui
+bash ../scripts/ci/cargo-test-selected.sh --locked -p cmux-cloud-start-core --lib \
+  client_ops_catalog_tests::every_op_the_cloud_start_sends_is_served_by_the_cloud_app_manifest_source -- --exact
+bash ../scripts/ci/cargo-test-selected.sh --locked -p cmux-tui-core --lib \
+  apps::catalog::tests::the_cloud_start_ops_are_admitted_by_the_real_cloud_manifests_and_catalog -- --exact
+'''
