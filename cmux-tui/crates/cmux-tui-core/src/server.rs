@@ -2013,19 +2013,18 @@ enum Command {
     },
     /// Retained notifications, newest first.
     ListNotifications {
-        #[serde(default)]
         limit: Option<usize>,
-        /// true: the reply also carries `agent_notice_stats`, how often agent
-        /// notices were read and how fast (`mux/agent_notice_stats.rs`).
+        /// true: the reply also carries `agent_notice_stats` (`mux/agent_notice_stats.rs`).
         #[serde(default)]
         stats: bool,
+        /// A reply's `version` (`notification-ledger-delta-v1`).
+        since: Option<String>,
     },
     /// The app's report of what it did with a notification's banner (shown, or
     /// suppressed and why); `list-notifications` rows carry it as `delivery`.
     RecordNotificationDelivery {
         notification: u64,
         desktop: String,
-        #[serde(default)]
         reason: Option<String>,
     },
     /// Pin or unpin a tab placement; pinned tabs sort first in their pane.

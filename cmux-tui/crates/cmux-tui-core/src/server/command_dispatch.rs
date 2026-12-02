@@ -702,8 +702,10 @@ fn dispatch_command(
             cmd_tabs::reopen_saved_tab_group(mux, actor, saved, pane, transaction)
         }
         Command::AckTabNotifications { surface } => cmd_tabs::ack_tab_notifications(mux, surface),
-        Command::ListNotifications { limit, stats } => {
-            cmd_frontend::list_notifications(mux, limit, stats)
+        Command::ListNotifications { limit, stats, since } => {
+            // A remote device's reply leaves hidden rows out (prune_reply): never versioned.
+            let whole = incognito_remote::for_client(mux, client).is_none();
+            cmd_frontend::list_notifications(mux, limit, stats, since.filter(|_| whole), whole)
         }
         Command::RecordNotificationDelivery { notification, desktop, reason } => {
             cmd_frontend::record_notification_delivery(mux, notification, desktop, reason)

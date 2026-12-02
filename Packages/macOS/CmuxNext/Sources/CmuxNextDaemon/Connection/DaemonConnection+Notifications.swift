@@ -3,6 +3,13 @@ import Foundation
 /// Notification ledger mutations that only the resource API has
 /// (`notification.clear`, resource API v2).
 extension DaemonConnection {
+    /// The whole ledger with its `version`, or with `since` (a reply's `version`) only the rows changed since it
+    /// (`notification-ledger-delta-v1`); a daemon without it answers the whole ledger.
+    public func notificationLedger(since version: String?) async throws -> ListNotificationsRequest.Response {
+        let since = identity?.supports(DaemonCapability.notificationLedgerDelta.rawValue) == true ? version : nil
+        return try await requestNew(ListNotificationsRequest(since: since))
+    }
+
     /// `notification.clear` result: the ids that left the ledger.
     public struct ClearedNotifications: Decodable, Sendable, Equatable {
         public var cleared: [String]

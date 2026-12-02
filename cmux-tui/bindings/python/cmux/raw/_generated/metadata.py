@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = 'b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a'
+IR_SHA256 = '6abca79b2a90d9cc4294d6806d36943b348fc417e5008d08012cc2e12363a285'
 
 
 @dataclass(frozen=True)
@@ -1936,6 +1936,7 @@ COMMANDS = {
         None,
         {
             'limit': CommandFieldMetadata(None, None),
+            'since': CommandFieldMetadata(12, 'notification-ledger-delta-v1'),
             'stats': CommandFieldMetadata(None, None),
         },
     ),

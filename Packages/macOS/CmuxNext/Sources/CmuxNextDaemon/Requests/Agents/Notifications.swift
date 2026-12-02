@@ -54,6 +54,18 @@ extension ListNotificationsRequest {
         }
     }
     public struct Response: Decodable, Sendable, Equatable {
+        /// The whole ledger, or with `delta` only the rows new or changed since `since`.
         public var notifications: [Entry]
+        /// The ledger's version (`notification-ledger-delta-v1`): send it back as `since`. Nil on older daemons,
+        /// and on a reply that is not the whole ledger.
+        public var version: String?
+        /// True when `notifications` and `removed` are the changes since the request's `since`.
+        public var delta: Bool?
+        /// With `delta`: ids of rows that left (cleared or evicted).
+        public var removed: [String]?
+
+        public init(notifications: [Entry], version: String? = nil, delta: Bool? = nil, removed: [String]? = nil) {
+            (self.notifications, self.version, self.delta, self.removed) = (notifications, version, delta, removed)
+        }
     }
 }
