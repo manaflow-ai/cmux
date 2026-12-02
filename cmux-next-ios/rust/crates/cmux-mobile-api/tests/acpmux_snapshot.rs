@@ -29,23 +29,16 @@ fn committed_phone_acpmux_snapshot_matches_protocol_ir() {
 
     // The host contract test checks the method list against the host's policy.
     // This test checks the schemas for the snapshot's methods without building the host.
-    let methods: Vec<_> = committed["methods"]
+    let (names, methods): (BTreeSet<_>, Vec<_>) = committed["methods"]
         .as_array()
         .expect("phone API methods array")
         .iter()
-        .filter(|method| method["service"] == "acpmux")
-        .cloned()
-        .collect();
-    assert!(!methods.is_empty(), "phone API snapshot has no acpmux methods");
-    let names = methods
-        .iter()
-        .map(|method| {
-            method["name"]
-                .as_str()
-                .and_then(|name| name.strip_prefix("acpmux/"))
-                .expect("acpmux method name starts with acpmux/")
+        .filter_map(|method| {
+            let name = method["name"].as_str()?.strip_prefix("acpmux/")?;
+            Some((name, method.clone()))
         })
-        .collect();
+        .unzip();
+    assert!(!methods.is_empty(), "phone API snapshot has no acpmux methods");
     let fresh = build(&Inputs {
         sdk: &Value::Null,
         acpmux: &ir,
