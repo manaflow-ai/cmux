@@ -362,8 +362,10 @@ public final class WorkspaceSync {
         if let error = transportError {
             lastError = LinkController.reason(error)
             identity = nil
-            await closeFailedClient(client)
-            onChannelLost?(owner)
+            // Said in the turn the line goes, before its close is awaited (`channelClosed`).
+            let ours = letGo(client)
+            if ours { onChannelLost?(owner) }
+            await client.close()
             return
         }
         do {
@@ -585,8 +587,13 @@ public final class WorkspaceSync {
         guard client === closed else { return }
         log.error("daemon channel closed under the workspaces list")
         if tree != nil { isStale = true }
-        await closeFailedClient(closed)
+        // The loss is said in the turn the line goes, before the close is awaited (review L3 of #71359,
+        // round 3): said after it, the list read live with no line while the close waited on the
+        // link, and a bind deadline that ended then said "cmux isn't answering" over a list that was
+        // only binding again.
+        letGo(closed)
         onChannelLost?(owner)
+        await closed.close()
     }
 
     /// The chats' asks the line handed on as it went: mapped on the projection it left and their rows
@@ -634,11 +641,16 @@ public final class WorkspaceSync {
     /// current owner before awaiting close so a retry cannot inherit the
     /// failed reader or its queued events.
     private func closeFailedClient(_ candidate: DaemonClient) async {
-        if self.client === candidate {
-            self.client = nil
-            stopUpdates()
-        }
+        letGo(candidate)
         await candidate.close()
+    }
+
+    /// Clears `candidate` as the current owner, at once (no suspension). Whether it was the owner.
+    @discardableResult private func letGo(_ candidate: DaemonClient) -> Bool {
+        guard self.client === candidate else { return false }
+        self.client = nil
+        stopUpdates()
+        return true
     }
 
     private func receive(_ event: DaemonEvent, sequence: UInt64, from client: DaemonClient) {

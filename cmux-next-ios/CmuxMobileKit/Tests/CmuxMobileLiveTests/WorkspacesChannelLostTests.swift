@@ -958,7 +958,8 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         }
         for channel in rig.dialer.channels(on: standby) { channel.closeFromMac() }
         try await eventually("the standby's line to go") { rig.session.workspaces.daemon == nil }
-        #expect(rig.phase == .live, "the list no longer read live once its line went")
+        // Last-known at once: no list reads live with no line (review L2 of #71359, round 3).
+        #expect(rig.phase != .live, "the list read live with no line under it")
         #expect(rig.failure == nil)
 
         rig.dialer.releaseHeld()
