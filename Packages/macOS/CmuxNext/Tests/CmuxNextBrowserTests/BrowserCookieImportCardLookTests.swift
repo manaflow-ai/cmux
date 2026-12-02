@@ -102,6 +102,12 @@ import WebKit
                 #expect(glass.frame.contains(frame))
                 #expect(frame.width >= button.fittingSize.width - 0.5, "\(button.accessibilityLabel() ?? "") cut at \(width) pt (\(language))")
             }
+            // The primary answer ends at the trailing edge, as a dialog's does (it sat at the leading edge in the
+            // 2026-12-02 capture: the row stretched to the card's width).
+            let primary = try #require(Self.button(offer.importTitle, in: card))
+            let edge = card.bounds.maxX - BrowserCookieImportCard.padding
+            #expect(abs(primary.convert(primary.bounds, to: card).maxX - edge) <= 1,
+                    "\(offer.importTitle) at the trailing edge at \(width) pt (\(language))")
         }
     }
 
@@ -121,14 +127,22 @@ import WebKit
     }
 
     /// Leo, 2026-11-24: "oh yeah the import from chrome popup/toast is there too...with yet another kind of
-    /// \"glass\"". The card draws the window toasts' glass, made where they make theirs.
-    @Test func theCardIsTheWindowToastsGlass() throws {
+    /// \"glass\"". The card draws the window toasts' surface, made where they make theirs. Lawrence, 2026-12-02,
+    /// with the card beside the terminal's dark selection hint: it drew clear glass there, because the shared
+    /// helper missed the toasts' solid hover surface (``HoverSurfaceLook``, the default).
+    @Test func theCardIsTheWindowToastsSurface() throws {
         let transparency = ReduceTransparency(system: { false }, changes: NotificationCenter())
         let center = CmuxToastCenter(host: CmuxToastOverlayHost(reduceTransparency: transparency))
         let card = BrowserCookieImportCard(offer: Self.offer, toastCenter: center, reduceTransparency: transparency)
         let glass = try #require(card.glass)
-        let toast = try #require(CmuxToastView(toast: CmuxToast(id: "saved", message: "Saved"), reduceTransparency: transparency,
-                                               tuning: center.tuning, style: center.style).surface)
+        let toastView = CmuxToastView(toast: CmuxToast(id: "saved", message: "Saved"), reduceTransparency: transparency,
+                                      tuning: center.tuning, style: center.style)
+        let toast = try #require(toastView.surface)
+        #expect(toastView.hoverLook != nil, "the window toasts draw the shared hover surface by default")
+        #expect(glass.edgeWidth == toast.edgeWidth, "the hover surface's edge")
+        let line = try #require(card.titleLabel.themeColor?())
+        #expect(line == Palette.toastText(.primary, reduceTransparency: toastView.reduceTransparency),
+                "the line's color fits the ground the toasts' text fits")
         #expect(glass.tone == toast.tone, "the window toasts' tone")
         #expect(glass.glassVariant == toast.glassVariant, "the window toasts' glass (Debug Settings > Toasts)")
         #expect(glass.material == toast.material, "the window toasts' material on this Mac")
