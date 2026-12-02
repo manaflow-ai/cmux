@@ -8,8 +8,8 @@ import Testing
 /// ``LinkMachine``, the same file Rust checks its events against (tests/connection_contract.rs).
 ///
 /// A `link` step is a Rust `LinkEvent`. It reaches the machine as the app maps it: FFIMacLink's
-/// StateObserver turns it into a ``LinkState`` and LinkController.adopt into a machine event
-/// (or, for Suspect, its quick probe). Keep `deliver` in step with those two. A step or event
+/// StateObserver turns it into a ``LinkState`` and LinkController.adopt into a machine event.
+/// Keep `deliver` in step with those two. A step or event
 /// this file does not know fails the suite: a new Rust event, or an old one in a new place, is
 /// not handled on iOS until this passes.
 @Suite struct ConnectionContractScenarioTests {
@@ -102,7 +102,6 @@ import Testing
         case "Disconnected":
             current = nil
             return .disconnected(reason: step["reason"] as? String ?? "")
-        case "Suspect": return .suspect(silentMillis: (step["silent_millis"] as? NSNumber)?.uint32Value ?? 0)
         default:
             Issue.record("\(at): a LinkEvent iOS does not map")
             return nil
@@ -120,9 +119,6 @@ import Testing
             return effects + machine.handle(.linkUpdated(generation: generation, path: path, rttMillis: rtt))
         case .media(let media): return machine.handle(.mediaUpdated(generation: generation, media))
         case .disconnected(let reason): return machine.handle(.linkDropped(generation: generation, reason: reason))
-        case .suspect:
-            // LinkController.suspect: a quick probe of a connected link.
-            return machine.phase.isConnected ? [.quickProbe(generation: machine.generation)] : []
         case .idle, .connecting: return []
         }
     }

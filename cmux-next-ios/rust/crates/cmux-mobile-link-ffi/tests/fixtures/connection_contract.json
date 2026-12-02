@@ -1,6 +1,6 @@
 {
   "about": "The phone's connection contract at the FFI boundary (cmux-next-ios/contract/README.md). Rust reads it in cmux-mobile-link-ffi/tests/connection_contract.rs; Swift reads the same file in CmuxMobileLinkFFILinuxTests/ConnectionContractTests.swift (through the real binding), CmuxMobileLiveTests/ConnectionContractScenarioTests.swift (LinkMachine) and CmuxMobileModelTests/ConnectionContractCopyTests.swift (the Mac view's words). A Rust change to an event, a resolution or a protocol version fails the Rust test until this file says what changed; the file's change then fails the Swift tests until iOS handles it.",
-  "link_event_variants": ["Connecting", "Connected", "PathChanged", "Rtt", "Media", "Disconnected", "Suspect"],
+  "link_event_variants": ["Connecting", "Connected", "PathChanged", "Rtt", "Media", "Disconnected"],
   "media_state_variants": ["Off", "Connecting", "Up", "Failed"],
   "reachability_kinds": ["Connected", "Connecting", "NotConnected", "Slow", "Offline", "NoAnswer", "ServiceDown", "AuthRequired", "NotAllowed", "PhoneOffline"],
   "reachability": [
@@ -96,27 +96,16 @@
       ]
     },
     {
-      "name": "Mac silent while listed online: suspect, standby beside the redial",
+      "name": "Mac silent while listed online: a failed probe keeps a standby beside the redial",
       "behaviour": "mac-asleep-offline",
       "steps": [
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
-        {"do": "link", "event": "Suspect", "silent_millis": 5000, "phase": "connected", "effects": ["quickProbe"]},
         {"do": "probe_failed", "phase": "connecting", "effects": ["keepStandby", "dial"]},
         {"do": "dial_failed", "phase": "connecting", "effects": ["dial"]},
         {"do": "dial_failed", "phase": "waiting", "effects": ["scheduleRetry"]},
         {"do": "mac_signaled", "phase": "connecting", "effects": ["dial"]},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": ["closeStandby"]}
-      ]
-    },
-    {
-      "name": "a blackout the link survives: suspect, then a pong",
-      "behaviour": "drop+reconnect",
-      "steps": [
-        {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
-        {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
-        {"do": "link", "event": "Suspect", "silent_millis": 3000, "phase": "connected", "effects": ["quickProbe"]},
-        {"do": "link", "event": "Rtt", "millis": 25, "phase": "connected", "effects": []}
       ]
     },
     {

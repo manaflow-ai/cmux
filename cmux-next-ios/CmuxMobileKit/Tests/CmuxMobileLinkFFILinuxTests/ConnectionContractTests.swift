@@ -27,7 +27,6 @@ private func name(_ event: LinkEvent) -> String {
     case .rtt: "Rtt"
     case .media: "Media"
     case .disconnected: "Disconnected"
-    case .suspect: "Suspect"
     }
 }
 
@@ -62,7 +61,7 @@ private func name(_ kind: MacReachabilityKind) -> String {
         let events: [LinkEvent] = [
             .connecting(transport: .wireGuard), .connected(transport: .wireGuard, path: .direct),
             .pathChanged(path: .turn), .rtt(millis: 1), .media(state: .off),
-            .disconnected(reason: ""), .suspect(silentMillis: 1),
+            .disconnected(reason: ""),
         ]
         let media: [MediaState] = [.off, .connecting, .up(path: .direct, rttMillis: nil), .failed(reason: "", retryInMillis: 0)]
         #expect(events.map(name) == (contract["link_event_variants"] as? [String]))

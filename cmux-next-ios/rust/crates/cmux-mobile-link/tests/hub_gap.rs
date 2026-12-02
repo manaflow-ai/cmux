@@ -13,9 +13,7 @@
 //! the stream on the controller's own path: the link controller's state
 //! machine (`reconnect::Machine`), its heartbeat (a probe after a quiet
 //! [`timings::HEARTBEAT`], bounded by [`timings::PROBE_TIMEOUT`] plus
-//! [`timings::PROBE_GRACE`]) and the link's suspect signal (the quick probe,
-//! [`timings::PRESENCE_PROBE_TIMEOUT`]), as `LinkController.swift` runs
-//! them. The Mac's tunnel goes dark (`simulate_blackout`) and it stops
+//! [`timings::PROBE_GRACE`]), as `LinkController.swift` runs it. The Mac's tunnel goes dark (`simulate_blackout`) and it stops
 //! writing. When the probe fails the machine asks for a redial; the runner
 //! dials the AutoCloud VM, which holds the same log, and resumes from the
 //! last event. Today's app redials the sleeping Mac and waits for it, so
@@ -232,28 +230,18 @@ async fn before(seed: u64) -> (Run, Duration, Duration) {
         });
     }
 
-    // The controller's heartbeat and suspect probes, as LinkController.swift runs them.
+    // The controller's heartbeat probes, as LinkController.swift runs them.
     let link = connected.link.clone();
-    let mut suspect = link.suspect_state();
     let mut wait = timings::HEARTBEAT;
     let failure = loop {
-        let timeout = tokio::select! {
-            _ = tokio::time::sleep(wait) => {
-                let quiet = link.received_ago();
-                if quiet < timings::HEARTBEAT {
-                    wait = timings::HEARTBEAT - quiet;
-                    continue;
-                }
-                wait = timings::HEARTBEAT;
-                timings::PROBE_TIMEOUT
-            }
-            changed = suspect.changed() => {
-                if changed.is_err() || !*suspect.borrow_and_update() {
-                    continue;
-                }
-                timings::PRESENCE_PROBE_TIMEOUT
-            }
-        };
+        tokio::time::sleep(wait).await;
+        let quiet = link.received_ago();
+        if quiet < timings::HEARTBEAT {
+            wait = timings::HEARTBEAT - quiet;
+            continue;
+        }
+        wait = timings::HEARTBEAT;
+        let timeout = timings::PROBE_TIMEOUT;
         match tokio::time::timeout(timeout + timings::PROBE_GRACE, link.probe(timeout)).await {
             Ok(Ok(_)) => {}
             Ok(Err(error)) => break error.to_string(),

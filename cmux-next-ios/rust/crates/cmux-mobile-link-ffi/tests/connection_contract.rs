@@ -40,7 +40,6 @@ fn link_event_name(e: &LinkEvent) -> &'static str {
         LinkEvent::Rtt { .. } => "Rtt",
         LinkEvent::Media { .. } => "Media",
         LinkEvent::Disconnected { .. } => "Disconnected",
-        LinkEvent::Suspect { .. } => "Suspect",
     }
 }
 
@@ -110,7 +109,6 @@ fn link_event(step: &Value) -> LinkEvent {
         "Disconnected" => {
             LinkEvent::Disconnected { reason: step["reason"].as_str().unwrap_or("").to_string() }
         }
-        "Suspect" => LinkEvent::Suspect { silent_millis: u32_of(&step["silent_millis"]) },
         other => panic!("unknown link event {other}"),
     }
 }
@@ -140,7 +138,7 @@ fn every_link_event_and_media_variant_is_in_the_contract_and_a_scenario() {
 #[test]
 fn every_scenario_follows_the_documented_link_event_order() {
     // Connecting, then Connected (or Disconnected when the dial fails), then any number of
-    // PathChanged, Rtt, Media and Suspect, then one Disconnected. A dial_failed, a drop or a
+    // PathChanged, Rtt and Media, then one Disconnected. A dial_failed, a drop or a
     // fresh dial ends the link the machine knew; stale steps belong to a dead link.
     #[derive(PartialEq, Debug, Clone, Copy)]
     enum L {
@@ -167,10 +165,7 @@ fn every_scenario_follows_the_documented_link_event_order() {
                         (L::Dialing | L::Up, LinkEvent::Disconnected { .. }) => L::None,
                         (
                             L::Up,
-                            LinkEvent::PathChanged { .. }
-                            | LinkEvent::Rtt { .. }
-                            | LinkEvent::Media { .. }
-                            | LinkEvent::Suspect { .. },
+                            LinkEvent::PathChanged { .. } | LinkEvent::Rtt { .. } | LinkEvent::Media { .. },
                         ) => L::Up,
                         (state, e) => panic!("{at}: {} after {state:?}", link_event_name(e)),
                     };
