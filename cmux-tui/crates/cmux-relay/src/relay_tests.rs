@@ -771,7 +771,7 @@ async fn a_pausing_ping_holds_off_the_idle_close() {
     send_control(&mut daemon, RelayControl::Ping { nonce: 4, pausing: true }).await;
     assert!(matches!(receive_control(&mut daemon).await, RelayControl::Pong { nonce: 4 }));
     // Silent for 6x the idle deadline: no close.
-    let quiet = tokio::time::timeout(Duration::from_millis(300), daemon.next()).await;
+    let quiet = timeout(Duration::from_millis(300), daemon.next()).await;
     assert!(quiet.is_err(), "the relay wrote to a paused daemon: {quiet:?}");
     // Back from the pause: a plain Ping restores the idle deadline.
     send_control(&mut daemon, RelayControl::Ping { nonce: 5, pausing: false }).await;
