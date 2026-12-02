@@ -131,7 +131,7 @@ async fn chat_move(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value,
             if to == Place::Cloud
                 && asker == Asker::Person
                 && answer.as_ref().is_err_and(no_machine)
-                && let Some(maker) = hub.auto_machine_maker.get()
+                && let Some(maker) = crate::auto_session::laptop::machine_maker()
             {
                 let machine = maker.make().await.map_err(|why| {
                     RpcError::new(-32000, format!("This chat was not moved to the Cloud: {why}."))

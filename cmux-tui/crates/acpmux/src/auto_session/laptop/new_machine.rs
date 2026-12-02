@@ -34,6 +34,20 @@ const CREATE_TRIES: u32 = 4;
 /// How long a machine made here stands for the next move with no machine.
 const REUSE_FOR: Duration = Duration::from_secs(15 * 60);
 
+/// The laptop daemon's maker, set once when its Auto loop starts (`laptop::start`). A process
+/// runs one laptop daemon, so it is kept here rather than on the hub.
+static MAKER: std::sync::OnceLock<MachineMaker> = std::sync::OnceLock::new();
+
+/// Keeps `maker` as this daemon's; a second call is ignored.
+pub(super) fn install(maker: MachineMaker) {
+    let _ = MAKER.set(maker);
+}
+
+/// This daemon's maker: None on a Cloud machine, or before Auto started.
+pub fn machine_maker() -> Option<&'static MachineMaker> {
+    MAKER.get()
+}
+
 /// What was made or is being made.
 #[derive(Default)]
 struct Made {
