@@ -476,8 +476,12 @@ import UIKit
         let n = 150
         await Self.withRig(rows: n, "ax-walk-shown") { rig in
             let before = rig.list.shownCellCount
-            for row in 0 ..< n { _ = Self.accessibilityCell(rig.table, IndexPath(row: row, section: 1)) }
-            await Self.frames(rig.window, 10)
+            // Three walks without a scroll (a snapshot per UI query): each prepares new copies of the same rows, and the
+            // record stays bounded by the rows near the screen, not by the number of walks.
+            for _ in 0 ..< 3 {
+                for row in 0 ..< n { _ = Self.accessibilityCell(rig.table, IndexPath(row: row, section: 1)) }
+                await Self.frames(rig.window, 10)
+            }
             let onScreen = Self.onScreenCells(rig.table).count
             // The list records cells of rows on the screen or within a screen of it (an update takes rows in there):
             // the table's own and, for those rows, the walk's copies, at most two a row. Not the other rows' copies.

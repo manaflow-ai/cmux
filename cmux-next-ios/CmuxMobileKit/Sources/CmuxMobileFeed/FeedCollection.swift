@@ -2230,7 +2230,17 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // record kept them all (#72334: a 5,000-row snapshot timed out). The row's rect is geometry and ends nothing.
         if let row = cell as? FeedRowCell {
             let near = Self.nearScreen(tableView)
-            if near.intersects(tableView.rectForRow(at: indexPath)) { shownCells[ObjectIdentifier(row)] = row }
+            let rect = tableView.rectForRow(at: indexPath)
+            if near.intersects(rect) {
+                // At most two cells a row: this one and one other, the one at the row's rect when there is one. A
+                // walk repeated over the same rows (each snapshot prepares new copies) never grows the record.
+                if let id = row.layout?.key.item.id {
+                    let others = shownCells.filter { $0.value !== row && $0.value.layout?.key.item.id == id }
+                    let keep = others.first { abs($0.value.frame.minY - rect.minY) < 0.5 }?.key ?? others.first?.key
+                    for key in others.keys where key != keep { shownCells[key] = nil }
+                }
+                shownCells[ObjectIdentifier(row)] = row
+            }
             // A walk's copy of a row on screen is recorded too: it goes when its row leaves the screen's reach.
             shownCells = shownCells.filter { _, cell in
                 guard let id = cell.layout?.key.item.id, let path = dataSource?.indexPath(for: id) else { return true }
