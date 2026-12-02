@@ -91,7 +91,12 @@ struct RemoteTmuxPaneTextReader {
         // cancelled read's text, so return nothing and let its bytes go back.
         guard !Task.isCancelled else { return nil }
         let lines = newestFirst.reversed().flatMap { $0 } + screenRows
-        return RemoteTmuxPaneText(lines: lines, paneWidth: shape.paneWidth, isTruncated: plan.isTruncated || isCut || outgrewPlan)
+        return RemoteTmuxPaneText(
+            lines: lines,
+            paneWidth: shape.paneWidth,
+            isTruncated: plan.isTruncated || isCut || outgrewPlan,
+            screenLineCount: screenRows.count
+        )
     }
 
     private static func byteCount(of rows: [String]) -> Int {

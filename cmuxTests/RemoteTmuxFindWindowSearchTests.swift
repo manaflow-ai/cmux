@@ -294,6 +294,23 @@ import Testing
         #expect(hit.isBeyondAttachSeed)
     }
 
+    @Test(arguments: [(4_999, false), (5_000, true)])
+    func aMatchIsPastTheAttachSeedOnlyAboveItsHistoryRows(historyRowsBelow: Int, beyond: Bool) throws {
+        // The attach seed paints the screen and the 5,000 history rows above it. With 24
+        // screen lines, a match 4,999 history rows above the screen is the seed's oldest
+        // row; one more row up is past it.
+        let text = RemoteTmuxPaneText(
+            lines: ["needle"] + Array(repeating: "history", count: historyRowsBelow)
+                + Array(repeating: "screen", count: 24),
+            paneWidth: 80,
+            isTruncated: false,
+            screenLineCount: 24
+        )
+        let hit = try #require(Self.firstContentHit("needle", in: text))
+        #expect(hit.rowsFromBottom == historyRowsBelow + 24)
+        #expect(hit.isBeyondAttachSeed == beyond)
+    }
+
     @Test func aWideCharacterTakesTwoColumns() throws {
         // 3,000 wide characters are 6,000 columns: six rows at 1,000 columns.
         let text = RemoteTmuxPaneText(

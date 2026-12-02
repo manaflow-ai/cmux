@@ -19,15 +19,20 @@ public struct RemoteTmuxPaneText: Equatable, Sendable {
     /// Whether history was left out: tmux held more rows than one read takes, or the
     /// oldest rows did not fit the find-window text budget.
     public let isTruncated: Bool
+    /// How many of the last ``lines`` are the pane's screen rather than its history.
+    public let screenLineCount: Int
 
     /// Creates a pane's text.
     /// - Parameter lines: History rows followed by screen rows, oldest first.
     /// - Parameter paneWidth: The pane's width in columns; values below 1 are stored as 1.
     /// - Parameter isTruncated: Whether the oldest history was left out.
-    public init(lines: [String], paneWidth: Int, isTruncated: Bool) {
+    /// - Parameter screenLineCount: How many of the last `lines` are the screen; clamped to
+    ///   `0...lines.count`. 0 treats every line as history.
+    public init(lines: [String], paneWidth: Int, isTruncated: Bool, screenLineCount: Int = 0) {
         self.lines = lines
         self.paneWidth = max(1, paneWidth)
         self.isTruncated = isTruncated
+        self.screenLineCount = min(max(0, screenLineCount), lines.count)
     }
 
     /// The most terminal rows `line` can take at ``paneWidth`` columns. Each Unicode

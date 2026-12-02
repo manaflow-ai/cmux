@@ -34,6 +34,7 @@ import Testing
         #expect(far.mostInFlight == 1)
         // Blank rows under the prompt are dropped so the bottom line is real text.
         #expect(text.lines == ["old-1", "old-2", "recent", "$ grep needle"])
+        #expect(text.screenLineCount == 1)
         #expect(!text.isTruncated)
     }
 
