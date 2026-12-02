@@ -115,8 +115,10 @@ import Testing
         window.contentView?.addSubview(host)
         let page = NSView()
         let calls = CEFInTreeCalls(setInTreeHosting: { _, container in container == nil ? nil : page }, contentView: { _ in page })
+        var turn: [@MainActor @Sendable () -> Void] = []
+        host.inTree.schedule = { turn.append($0) }
         host.inTree.pageWindowCreated(browser: 5, calls: calls)
-        CFRunLoopRunInMode(.defaultMode, 0.01, false)  // the request runs at the end of the turn
+        for block in turn { block() }  // the end of the turn: the page's in-tree request runs
         #expect(host.inTree.isInTree)
         let posts = CEFHostView.trackerStats.geometryPosts
         host.frame.origin.x = 30  // a motion frame moved it

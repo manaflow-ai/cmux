@@ -179,7 +179,9 @@ final class CEFInTreeHosting {
     private(set) var fellBack = false
     /// Requests the fork refused (`debug.cef` `tracker.in_tree_refused`).
     private(set) var refusals = 0
-    private let schedule: CEFLayerHosting.Scheduler
+    /// Runs a block at the end of this run-loop turn (`CEFLayerHosting.atEndOfTurn`); a test sets its own on a host
+    /// view's hosting (`CEFHostView.inTree`) before the page window is created, and runs the blocks when it chooses.
+    var schedule: CEFLayerHosting.Scheduler
     private let resizeFences: CEFResizeFences
     /// The page goes back to layer hosting after a second refusal.
     var fallBack: (() -> Void)?
