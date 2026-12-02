@@ -19824,8 +19824,6 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-tab-switch.yml",
             # The scale fixture gate (#63279): a display Mac times main-thread blocks at 1,100 workspaces (advisory).
             "cmux-next-scale-fixture.yml",
-            # iPhone DEV built ahead (#51721): an advisory fleet build per PR head; never a required check.
-            "cmux-next-ios-try-ahead.yml",
             # PagedList stress (cmux#45778): an iOS simulator run over product code, never a guard.
             "cmux-next-ios-pagedlist-stress.yml",
             # cmux ios verify per iOS PR head (ask-292c9fdd30): dispatches the protected-branch run that posts the
