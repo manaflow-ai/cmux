@@ -1,7 +1,10 @@
 """Read GitHub job output without the runner's echo of each step's source."""
 from __future__ import annotations
 
-from failed_steps_log import ANSI, STAMP
+import re
+
+TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 SCRIPT_ECHO = "\x1b[36;1m"
 
@@ -18,11 +21,11 @@ def log_sections(text: str) -> list[tuple[str, bool, list[str]]]:
     in_header = False
     in_settings = False
     for index, raw in enumerate(raw_lines):
-        raw_text = STAMP.sub("", raw.lstrip("\ufeff"))
+        raw_text = TIMESTAMP.sub("", raw.lstrip("\ufeff"))
         line = ANSI.sub("", raw_text)
         if line.startswith("##[group]Run "):
             following = raw_lines[index + 1] if index + 1 < len(raw_lines) else ""
-            following_text = STAMP.sub("", following.lstrip("\ufeff"))
+            following_text = TIMESTAMP.sub("", following.lstrip("\ufeff"))
             if following_text.startswith(SCRIPT_ECHO) or following_text == "with:":
                 steps.append((line.removeprefix("##[group]Run ").strip(), False, []))
                 in_header = True
