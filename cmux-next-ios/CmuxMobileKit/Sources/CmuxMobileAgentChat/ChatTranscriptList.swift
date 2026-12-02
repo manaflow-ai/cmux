@@ -1953,3 +1953,10 @@ struct ChatRowTop: Layout {
     }
 }
 #endif
+
+/// A reader's place in a transcript: the row at the top of the visible part and how far past
+/// its top, carried across a reconnect (`ChatTranscriptList.keepsPlaceAcrossReconnect`).
+struct ChatReadingAnchor: Equatable, Sendable {
+    var row: String
+    var offset: Double
+}
