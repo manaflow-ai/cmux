@@ -8,9 +8,24 @@ nonisolated enum Strings {
     static var forward: String { String(localized: "browser.toolbar.forward", defaultValue: "Forward", bundle: .localizedModule) }
     // retry-prompt-ok: the toolbar's Reload command, not a retry prompt
     static var reload: String { String(localized: "browser.toolbar.reload", defaultValue: "Reload This Page", bundle: .localizedModule) }
-    /// The Reload button's right-click menu (cx-2lm4).
-    static var menuReload: String { String(localized: "browser.toolbar.menu.reload", defaultValue: "Reload Page", bundle: .localizedModule) }
-    static var menuHardReload: String { String(localized: "browser.toolbar.menu.hardReload", defaultValue: "Hard Reload Page", bundle: .localizedModule) }
+    /// The Reload button's menu while DevTools is open, Chrome's rows (IDS_RELOAD_MENU_*).
+    static var menuNormalReload: String { String(localized: "browser.toolbar.reloadMenu.normalReload", defaultValue: "Normal Reload", bundle: .localizedModule) }
+    static var menuHardReload: String { String(localized: "browser.toolbar.reloadMenu.hardReload", defaultValue: "Hard Reload", bundle: .localizedModule) }
+    static var menuEmptyCacheAndHardReload: String {
+        String(localized: "browser.toolbar.reloadMenu.emptyCacheAndHardReload", defaultValue: "Empty Cache and Hard Reload", bundle: .localizedModule)
+    }
+    /// The last row of the Back and Forward menus (IDS_HISTORY_SHOWFULLHISTORY_LINK, sentence case as Chrome draws it).
+    static var showFullHistory: String { String(localized: "browser.toolbar.backForwardMenu.showFullHistory", defaultValue: "Show full history", bundle: .localizedModule) }
+    /// Chrome's tooltips on Back, Forward, Reload and Stop (IDS_TOOLTIP_*).
+    static var toolTipBack: String { String(localized: "browser.toolbar.tooltip.back", defaultValue: "Click to go back, hold to see history", bundle: .localizedModule) }
+    static var toolTipForward: String { String(localized: "browser.toolbar.tooltip.forward", defaultValue: "Click to go forward, hold to see history", bundle: .localizedModule) }
+    // retry-prompt-ok: the Reload button's tooltip, not a retry prompt
+    static var toolTipReload: String { String(localized: "browser.toolbar.tooltip.reload", defaultValue: "Reload this page", bundle: .localizedModule) }
+    // retry-prompt-ok: the Reload button's tooltip while DevTools is open, not a retry prompt
+    static var toolTipReloadWithMenu: String {
+        String(localized: "browser.toolbar.tooltip.reloadWithMenu", defaultValue: "Reload this page, hold to see more options", bundle: .localizedModule)
+    }
+    static var toolTipStop: String { String(localized: "browser.toolbar.tooltip.stop", defaultValue: "Stop loading this page", bundle: .localizedModule) }
     static var stop: String { String(localized: "browser.toolbar.stop", defaultValue: "Stop Loading", bundle: .localizedModule) }
     static var bookmarkAdd: String { String(localized: "browser.bookmark.add", defaultValue: "Bookmark This Page", bundle: .localizedModule) }
     static var bookmarkEdit: String { String(localized: "browser.bookmark.edit", defaultValue: "Edit Bookmark", bundle: .localizedModule) }

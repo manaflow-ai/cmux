@@ -117,8 +117,8 @@ import CmuxNextTestSupport
         tab.delegate = host
         let chrome = BrowserChromeView(tab: tab)
         let menu = try #require(chrome.backForwardMenu(forward: false))
-        #expect(menu.items.map(\.title) == ["https://b.example", "A"])
-        let row = try #require(menu.items.last)
+        #expect(menu.items.map(\.title) == ["https://b.example", "A", "", "Show full history"])
+        let row = menu.items[1]
         _ = try #require(row.target as? NSObject).perform(try #require(row.action), with: row)
         #expect(host.offsets == [-2], "the Back menu's row did not ask its host for Go Back or Forward to…")
         #expect(!tab.commands.contains(.goToEntry(-2)), "the row went there itself instead of through the action")
