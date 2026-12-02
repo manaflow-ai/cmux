@@ -233,6 +233,24 @@ class PendingPopups {
     return false;
   }
 
+  // The one live popup of `opener` (not a link open), for a tab whose URL is
+  // still unknown when it is inserted (a window.open: the opener's renderer
+  // starts the load later). False when it has none or more than one: two
+  // cannot be told apart without a URL.
+  bool TakeOnly(int opener, int64_t now_ms, PendingPopup* out) {
+    Expire(now_ms);
+    size_t found = entries_.size();
+    for (size_t i = 0; i < entries_.size(); ++i) {
+      if (entries_[i].opener != opener || entries_[i].popup.popup_id == kLinkOpen) continue;
+      if (found != entries_.size()) return false;
+      found = i;
+    }
+    if (found == entries_.size()) return false;
+    *out = std::move(entries_[found].popup);
+    entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(found));
+    return true;
+  }
+
   // The opener closed.
   void Forget(int opener) {
     for (size_t i = 0; i < entries_.size();) {
@@ -272,15 +290,22 @@ class PendingPopups {
 // opener is known). It gets its popup or link open when Chromium inserts it
 // into a window, where its URL is known: AFTER_CREATED's packing, with the
 // popup's features and URL, for the popup of `opener` (or, with no opener,
-// the link open of any page) whose URL is `visible`; else 0 (nothing to
-// change). Only a tab noted at its creation (`unmatched`, which it leaves) is
-// matched, and only once. Not yet for a tab with an opener.
+// the link open of any page) whose URL is `visible`, or with no URL yet the
+// only popup of `opener`, its gesture dropped; else 0 (nothing to change). Only a tab noted at its creation (`unmatched`, which it leaves) is
+// matched, and only once.
 inline int64_t TakeInsertedCreatedBy(PendingPopups& popups, std::set<int>& unmatched, int browser, int opener,
                                      const std::string& visible, int64_t now_ms, std::string* features,
                                      std::string* url) {
   if (unmatched.erase(browser) == 0) return 0;
   PendingPopup popup;
-  const bool found = opener > 0 ? false : popups.TakeLinkOpen(visible, now_ms, &opener, &popup);
+  bool found = opener > 0 ? popups.Take(opener, visible, now_ms, &popup)
+                           : popups.TakeLinkOpen(visible, now_ms, &opener, &popup);
+  // No URL yet (a window.open): the page's only popup, without its gesture,
+  // since nothing but the page ties the two.
+  if (!found && opener > 0 && visible.empty() && popups.TakeOnly(opener, now_ms, &popup)) {
+    found = true;
+    popup.user_gesture = false;
+  }
   if (!found) return 0;
   *features = popup.features;
   *url = popup.url;

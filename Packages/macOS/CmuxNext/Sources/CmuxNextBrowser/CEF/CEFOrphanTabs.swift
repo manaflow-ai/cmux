@@ -73,11 +73,11 @@ final class CEFOrphanTabs {
         }
     }
 
-    /// A tab waiting for the fork's insertion (`unplaced`) that Chromium made with no opener is a Command-click's
-    /// (or middle click's) tab: the shim matched it to the link by its URL as the fork inserts it. It opens as the
-    /// click asked (`placeUnplaced`), not as an unknown tab, which opens selected.
+    /// A tab waiting for the fork's insertion (`unplaced`) that took no popup at its creation (no URL yet: a
+    /// Command-click's or middle click's tab, or a window.open it ran): the shim matched it by its URL as the fork
+    /// inserts it. It opens as the click asked (`placeUnplaced`), not as an unknown tab, which opens selected.
     func linkOpened(browser: Int32, created: CEFCreatedBy) {
-        guard let waiting = unplaced[browser], waiting.opener == 0 else { return }
+        guard let waiting = unplaced[browser], waiting.disposition == .unknown else { return }
         unplaced[browser] = created
     }
 

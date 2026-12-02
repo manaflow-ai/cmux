@@ -39,6 +39,25 @@ import Testing
         #expect(intents.adopted == [.backgroundTab], "a Command-click's tab opened as \(intents.adopted), not as Chrome's background tab")
     }
 
+    /// A Command-click on an element whose handler calls window.open (Gmail's rows): the tab has its opener but no
+    /// popup yet at its creation; the shim's match at the insertion makes it a background tab too.
+    @Test func aCommandClicksWindowOpenTabOpensInTheBackground() async throws {
+        let (runtime, root) = try CEFAdoptedTabLoadingTests.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let host = try CEFAdoptedTabLoadingTests.liveHost(runtime)
+        let intents = Intents()
+        try #require(host.visibleTab).delegate = intents
+
+        runtime.handle(.afterCreated(browser: Self.child, request: 0, window: 0,
+                                     created: CEFCreatedBy(opener: CEFAdoptedTabLoadingTests.opener, disposition: .unknown, features: nil)))
+        let packed = Int64(CEFAdoptedTabLoadingTests.opener) << 32 | 1 << 16 | Int64(CEFDisposition.newBackgroundTab.rawValue)
+        runtime.handle(CEFShimEvent(kind: 17, browser: Self.child, request: -1, a: 1, b: packed, s1: Self.link, s2: ""))
+        runtime.handle(CEFShimEvent(kind: 16, browser: Self.child, request: CEFForkTabEvent.inserted.rawValue, a: 1, b: 0, s1: "", s2: ""))
+        _ = try await CEFAdoptedTabLoadingTests.adopted(Self.child, runtime)
+
+        #expect(intents.adopted == [.backgroundTab], "a Command-click's window.open tab opened as \(intents.adopted)")
+    }
+
     /// A tab with no opener that no link open matched (an extension's `chrome.tabs.create`) opens as before.
     @Test func aTabNoLinkMadeOpensAsBefore() async throws {
         let (runtime, root) = try CEFAdoptedTabLoadingTests.runtime()
