@@ -343,7 +343,7 @@ export type PaneBodyDeps = NewTabShown &
     setReplaying: React.Dispatch<React.SetStateAction<string | undefined>>;
     folds: Folds;
     minimapVisible: boolean;
-    columnEndReserve: 0 | 204;
+    columnEndReserve: number;
     noDismissRegistry: {
       recap: React.NamedExoticComponent<RowProps>;
       memoryOffer: React.NamedExoticComponent<RowProps>;
@@ -794,6 +794,11 @@ export function drawPaneBody({
             app={newTabApp}
             {...(newTab.cwd ? { cwd: newTab.cwd } : {})}
             onUnavailable={() => setNewTabAppGone(newTabAdoptions)}
+            onOpen={(target) =>
+              "chat" in target
+                ? void callNative("chats.open", { key: target.chat }).catch(() => undefined)
+                : void callNative("tab.jump", { target: "closed", id: target.closed }).catch(() => undefined)
+            }
           />
         )}
       </>
@@ -1638,9 +1643,6 @@ export function drawPaneBody({
                   )}
                   onMove={held("computerUse.move", (_session: string, move: ComputerUsePreviewMove) =>
                     ignoreFailure(callNative("chat.computerUsePreview", { action: "place", ...move })),
-                  )}
-                  onShow={held("computerUse.show", () =>
-                    ignoreFailure(callNative("chat.computerUsePreview", { action: "show" })),
                   )}
                 />
                 {environmentCardNode}
