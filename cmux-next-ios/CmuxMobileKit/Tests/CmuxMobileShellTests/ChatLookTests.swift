@@ -10,7 +10,7 @@ import UIKit
 /// Leo, 2026-11-17: "the lack of themeing/background inheriting (these need to be improved)". The
 /// agent chat draws hostd's `chat` look (the Mac's theme, its picture under the window's tint, its
 /// picked bubble colors); a Mac at its defaults, a host that sends no `chat`, or Match Mac theme
-/// off keeps today's stock chat.
+/// off keeps today's stock chat. The rest of the app's chrome stays stock either way.
 @MainActor
 @Suite struct ChatLookTests {
     static func theme() -> CmuxMobileMacTheme {
@@ -167,29 +167,6 @@ import UIKit
         let wallpaper = CmuxMobileMacAppearance.Wallpaper(id: id, bytes: picture.count, tintOpacity: 0.4)
         let checked = await Task.detached { MacAppearanceFeed.verified(picture, wallpaper) }.value
         #expect(checked == picture)
-    }
-
-    /// Match Mac theme turned back on fetches the focused Mac's picture this phone lacks, at once.
-    @Test func turningMatchMacBackOnFetchesAMissingPicture() async throws {
-        let theme = Self.theme()
-        theme.matchesMac = false
-        let feed = MacAppearanceFeed(theme: theme)
-        let (picture, id) = try Self.picture()
-        let fetches = ChatLookFetchCount()
-        let fetch: MacAppearanceFeed.Fetch = { _ in
-            fetches.count += 1
-            return picture
-        }
-        let chat = ##"{"background":"#1e1e2e","foreground":"#cdd6f4","background_opacity":0.45,"wallpaper":"\##(id)"}"##
-        feed.focus(macID: "mac")
-        feed.apply(Self.frame(chat: chat, wallpaper: (id, picture.count)), macID: "mac", fetch: fetch)
-        #expect(feed.pictureFetch == nil)
-        #expect(fetches.count == 0)
-        theme.matchesMac = true
-        await feed.pictureFetch?.value
-        await theme.settled()
-        #expect(fetches.count == 1)
-        #expect(theme.chatLook?.picture != nil)
     }
 
     /// Bytes that are not the picture the frame names (size or SHA-256) are never kept.

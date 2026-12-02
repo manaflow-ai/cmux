@@ -15,6 +15,8 @@ source "$SCRIPT_DIR/lib/cmux-dev-shim-install"
 source "$SCRIPT_DIR/lib/swiftpm-seed.sh"
 # shellcheck source=scripts/lib/dev-sign-identity.sh
 source "$SCRIPT_DIR/lib/dev-sign-identity.sh"
+# shellcheck source=scripts/lib/reload-log-path.sh
+source "$SCRIPT_DIR/lib/reload-log-path.sh"
 
 APP_NAME="cmux DEV"
 BUNDLE_ID="com.cmuxterm.app.debug"
@@ -1633,10 +1635,11 @@ fi
 
 # Quiet logging: capture all noisy build output (xcodebuild, zig, codesign,
 # plistbuddy, etc.) to a single log file. On success we print only a one-line
-# summary plus the App/CLI paths. On failure we dump the log.
-RELOAD_LOG="/tmp/cmux-reload-${TAG_SLUG}.log"
+# summary plus the App/CLI paths. On failure we dump the log. The log is in a folder of this account's own
+# (scripts/lib/reload-log-path.sh, which readers ask for the path): another account's log at a shared name used to end
+# the reload here, before it built.
+RELOAD_LOG="$(cmux_reload_log_open "$TAG_SLUG")" || { echo "error: reload.sh could not open a log for tag $TAG_SLUG" >&2; exit 1; }
 RELOAD_START_TIME="$(date +%s)"
-: > "$RELOAD_LOG"
 
 BUILD_PRODUCTS_DEBUG_DIR=""
 XCODEBUILD_SOURCE_APP_NAME="$APP_NAME"
