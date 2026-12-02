@@ -22,6 +22,9 @@
     "apps/web": {
       "name": "@cloud-ts/web",
     },
+    "packages/client": {
+      "name": "@cloud-ts/client",
+    },
     "packages/protocol": {
       "name": "@cloud-ts/protocol",
     },
@@ -55,6 +58,8 @@
     "@anthropic-ai/sdk": ["@anthropic-ai/sdk@1.16.0", "", { "dependencies": { "@opentelemetry/api": "^1.4.1", "json-schema-to-ts": "^3.1.1", "standardwebhooks": "^1.0.0" }, "peerDependencies": { "zod": "^3.25.0 || ^4.0.0" }, "optionalPeers": ["zod"], "bin": { "anthropic-ai-sdk": "bin/cli" } }, "sha512-cznGnPGLEixzaTsH7h06/k2Bq3ZwE8KqP5j/bZrQ4fYv13SQUqu/dAEuGaK233sW1JPIzmWLr7zE51U0WNhIHQ=="],
 
     "@babel/runtime": ["@babel/runtime@7.29.16", "", {}, "sha512-LKBjGopxrQE0aFucNL69OyyyF143MOWUULEOftU3oCgyD35Sy84UUpVnt/sNvTb7ZmCyALSt7om+fojlW35zYQ=="],
+
+    "@cloud-ts/client": ["@cloud-ts/client@workspace:packages/client"],
 
     "@cloud-ts/control": ["@cloud-ts/control@workspace:server/control"],
 
