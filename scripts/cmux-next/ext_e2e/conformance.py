@@ -1,8 +1,9 @@
 """API conformance run: install the test extensions, run their automatic
 phase, drive the UI-only checks through the cmux socket and CDP, and collect
 the matrix. The popup window check and the command key need Chromium child
-windows, which exist only with in-tree pages off (on by default): with the app
-in another mode those two checks fail and say so (in_tree_mode.py)."""
+windows, which exist only with in-tree pages off (on by default): the tagged app
+launches with CMUX_IN_TREE_PAGES=0 (app.py), and if it reports another mode those
+two checks fail and say so (in_tree_mode.py)."""
 import json
 import os
 import shutil
@@ -271,11 +272,11 @@ class Run:
 
     def launch(self, extensions):
         self.context = None
-        self.app = TaggedApp(self.tag, extensions=extensions, log_dir=self.run_dir).launch()
-        self.log(f"app pid {self.app.process.pid}, collector {self.collector.url}, cdp {self.app.cdp_port}")
         # The popup window check (debug.popups child_windows) and the command key (debug.key target page) need the
-        # page's child windows, which exist only with in-tree pages off, and they are on by default. TaggedApp builds
-        # the launch environment, so this run can only check the mode; those two checks give the reason when it is off.
+        # page's child windows, which exist only with in-tree pages off, and they are on by default.
+        self.app = TaggedApp(self.tag, extensions=extensions, log_dir=self.run_dir, in_tree="off").launch()
+        self.log(f"app pid {self.app.process.pid}, collector {self.collector.url}, cdp {self.app.cdp_port}")
+        # If the app reports another mode, those two checks give the reason.
         problem = in_tree_mode.mismatch("off", in_tree_mode.read(lambda method: self.app.call(method).get("result")))
         self.in_tree_problem = problem and f"{problem}: the app must start with CMUX_IN_TREE_PAGES=0 (ext_e2e/app.py)"
         if self.in_tree_problem:

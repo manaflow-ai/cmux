@@ -47,10 +47,12 @@ def read(rpc):
 
 
 def mismatch(choice, status):
-    """Why a run asked for `choice` does not have it (None when it does, or when the harness kept the build's mode)."""
+    """Why a run asked for `choice` does not have it (None when it does, or when the harness kept the build's mode).
+    An engine without the in-tree calls (`unsupported_fork: ...`: an engine before fork API 39, x86_64) keeps child-window
+    pages, which is what `off` asks for."""
     if choice == "on" and status != "on":
         return f"asked for in-tree pages, the app reports in_tree={status!r}"
-    if choice == "off" and status not in ("off", None):
+    if choice == "off" and status not in ("off", None) and not str(status).startswith("unsupported_fork"):
         return f"asked for in-tree pages off, the app reports in_tree={status!r}"
     return None
 
