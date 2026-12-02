@@ -47,5 +47,8 @@ export function createFrameEntryStore(sourcePath?: string): EntryStore {
 if (import.meta.hot)
   (import.meta.hot as unknown as ViteHotContext).on(
     "cmux-gallery:entry",
-    (data: { files: string[]; timestamp: number }) => getEntryStore().reload(data.files, data.timestamp),
+    (data: { files: string[]; timestamp: number; hot?: boolean }) => {
+      // `hot`: Fast Refresh already swapped the module; the entry itself did not change.
+      if (!data.hot) getEntryStore().reload(data.files, data.timestamp);
+    },
   );
