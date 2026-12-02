@@ -272,8 +272,5 @@ extension PaneTabRowSharing where Self: AgentPaneView {
     public func sharer(paneSize: CGSize, imageSize: CGSize?) -> PaneTabRowSharing? {
         guard let imageSize, abs(imageSize.width - paneSize.width) <= 2, abs(imageSize.height - paneSize.height) <= 2 else { return nil }
         return self
-    }    /// The engine page draws no row tools, so its view lays out below the strip and its kept frames are smaller than
-    /// the pane: only a whole-pane frame an older build kept still takes the row, once, after an update.
-    public func sharer(paneSize: CGSize, imageSize: CGSize?) -> PaneTabRowSharing? {
-        guard let imageSize
+    }
 }
