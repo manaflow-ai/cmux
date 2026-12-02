@@ -65,7 +65,7 @@
         "Cleanup keychain": {"nightly_only": "deletes the signing keychain"},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"}},
       "runner-preflight": {
-        "Validate Xcode 27.2 verification inputs": {"nightly_only": "runs only on attempt 1 of a NIGHTLY NEXT build-only workflow_dispatch with verify_xcode_27_2 (#69631), and refuses any other mode with it; a pull request has no dispatch inputs. tests/test_nightly_build_runner.py runs the step on each input set"},
+        "Validate Xcode 27.2 verification inputs": {"nightly_only": "runs only on a workflow_dispatch with verify_xcode_27_2 (#69631), and fails it unless it is attempt 1 of a NIGHTLY NEXT build-only dispatch with no other mode set; a pull request has no dispatch inputs. tests/test_nightly_build_runner.py runs the step on each input set"},
         "Read the preflight without a git fetch": {"plumbing": true},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Every routing label has an online runner": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly runner preflight fails a run whose routing label has no online runner", "note": "tests/test_nightly_runner_preflight.py runs scripts/ci/nightly_runner_preflight.py on the 2026-11-10 census and variables"}},
