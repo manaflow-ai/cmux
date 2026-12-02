@@ -1410,7 +1410,13 @@ public final class AgentChatStore {
             subagents[index].items.apply(update)
             if case .toolCall(let call) = update { subagents[index].action = call.title }
             if case .toolCallUpdate(let call) = update, let title = call.title { subagents[index].action = title }
-            if subagentOverWindow(id) { trimSubagentWindow(id) }
+            // Past the window, the oldest rows go to disk. A trim that could not cut (a reader holds
+            // the window, a running call near the top) is tried again a page of items later, not
+            // per token: each try reads the rows.
+            if let limit = subagentWindowLimit, subagents[index].items.count > max(limit, subagentNextTrim[id] ?? 0) {
+                let count = subagents[index].items.count
+                subagentNextTrim[id] = trimSubagentWindow(id) > 0 ? nil : count + SubagentWindow.pageRows
+            }
         }
     }
 
@@ -1463,6 +1469,9 @@ public final class AgentChatStore {
         guard let limit = subagentWindowLimit, let agent = subagent(id) else { return false }
         return agent.items.count > limit
     }
+
+    /// The item count at which a subagent's next streamed trim is tried, after one that cut nothing.
+    @ObservationIgnored private var subagentNextTrim: [String: Int] = [:]
 
     /// Each subagent's older items on disk, made on its first trim.
     @ObservationIgnored private var subagentSpills: [String: SubagentSpill] = [:]
