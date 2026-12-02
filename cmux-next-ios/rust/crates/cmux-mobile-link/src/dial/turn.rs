@@ -466,17 +466,8 @@ impl TurnCarrier {
     /// Allocate on the servers `options` offer: UDP first (unless UDP is
     /// blocked), then, if UDP gives nothing, a stream (TLS on 443 first).
     /// `None` when there is no server or every allocation failed in time.
-    #[cfg(test)]
     pub async fn allocate(options: &DialOptions) -> Option<Self> {
-        Self::allocate_with(options, None, false, None).await.carrier
-    }
-
-    /// [`Self::allocate`], keeping in `late` each attempt that ran past its
-    /// bound: it still runs, and a grant it lands later is this side's
-    /// allocation after all ([`LateTurn::landed`]) instead of being
-    /// released. The bounds, and what this returns, are `allocate`'s.
-    pub(crate) async fn allocate_keeping(options: &DialOptions, late: &LateTurn) -> Option<Self> {
-        Self::allocate_with(options, None, false, Some(late)).await.carrier
+        Self::allocate_with(options, None, false).await.carrier
     }
 
     /// [`Self::allocate`], told by the STUN wait running beside it whether
@@ -487,16 +478,13 @@ impl TurnCarrier {
     /// every dial on a network that drops UDP (a hotel, a guest network)
     /// about 1.5 s before TURN over TLS. `stream_now` (a dial): the stream
     /// allocation starts at once, beside UDP, instead of after its stagger.
-    /// Each attempt that runs past its bound is kept in `late` (when given)
-    /// instead of dropping its answer.
     pub(crate) async fn allocate_with(
         options: &DialOptions,
         udp_silent: Option<watch::Receiver<bool>>,
         stream_now: bool,
-        late: Option<&LateTurn>,
     ) -> Allocated {
         let refusal = std::sync::Mutex::new(None);
-        let carrier = Self::allocate_noting(options, udp_silent, stream_now, late, &refusal).await;
+        let carrier = Self::allocate_noting(options, udp_silent, stream_now, &refusal).await;
         let refusal = refusal.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
         Allocated { refusal: if carrier.is_some() { None } else { refusal }, carrier }
     }
@@ -505,7 +493,6 @@ impl TurnCarrier {
         options: &DialOptions,
         udp_silent: Option<watch::Receiver<bool>>,
         stream_now: bool,
-        late: Option<&LateTurn>,
         refusal: &std::sync::Mutex<Option<crate::egress::EgressError>>,
     ) -> Option<Self> {
         let silent_now = || udp_silent.as_ref().is_some_and(|silent| *silent.borrow());
@@ -520,7 +507,7 @@ impl TurnCarrier {
             if stream.is_some() { UDP_WAIT } else { NO_STREAM_UDP_WAIT.min(options.timeout.max(UDP_WAIT)) };
         let udp = async {
             match udp {
-                Some(server) => bounded(udp_wait, Self::spawn_on(server, options), late).await.ok(),
+                Some(server) => bounded(udp_wait, Self::spawn_on(server, options)).await.ok(),
                 None => None,
             }
         };
@@ -550,7 +537,7 @@ impl TurnCarrier {
                 let (hops, ()) = tokio::join!(hops, wait);
                 let proxied = hops.first().is_some_and(|hop| *hop != crate::egress::Hop::Direct);
                 let limit = if proxied { PROXIED_STREAM_WAIT } else { STREAM_WAIT };
-                match bounded(limit, Self::spawn_on(server, options), late).await {
+                match bounded(limit, Self::spawn_on(server, options)).await {
                     Ok(carrier) => Some((carrier, proxied)),
                     Err(AllocFailure::Proxy(error)) => {
                         tracing::warn!(%error, "the proxy refused TURN over TLS");
@@ -622,7 +609,7 @@ impl TurnCarrier {
             // Unwanted by now: dropping the carrier releases the allocation.
             let _ = tx.send(result);
         });
-        rx
+        rx.await.map_err(|_| "the TURN allocation task ended".to_owned())?
     }
 
     /// The TCP leg to `server`: through the system's proxy for it when the
@@ -1340,14 +1327,9 @@ async fn until_silent(silent: Option<watch::Receiver<bool>>) {
 type Attempt = tokio::sync::oneshot::Receiver<Result<TurnCarrier, AllocFailure>>;
 
 /// `attempt`'s carrier, or why there is none: its own failure (a proxy's
-/// refusal among them), the task's end, or `limit` passing. Past `limit` the
-/// attempt goes on: kept in `late` (when given) its grant can still be
-/// taken; otherwise its answer is dropped and it releases what it opens.
-async fn bounded(
-    limit: Duration,
-    mut attempt: Attempt,
-    late: Option<&LateTurn>,
-) -> Result<TurnCarrier, AllocFailure> {
+/// refusal among them), the task's end, or `limit` passing. Past `limit` its
+/// answer is dropped and the task releases what it opens.
+async fn bounded(limit: Duration, mut attempt: Attempt) -> Result<TurnCarrier, AllocFailure> {
     match tokio::time::timeout(limit, &mut attempt).await {
         Ok(Ok(Ok(carrier))) => Ok(carrier),
         Ok(Ok(Err(error))) => {
@@ -1359,66 +1341,9 @@ async fn bounded(
             Err(AllocFailure::Other("the TURN allocation task ended".to_owned()))
         }
         Err(_) => {
-            tracing::debug!(kept = late.is_some(), "TURN allocation timed out");
-            if let Some(late) = late {
-                late.keep(attempt);
-            }
+            tracing::debug!("TURN allocation timed out");
             Err(AllocFailure::Other("TURN allocation timed out".to_owned()))
         }
-    }
-}
-
-/// Allocation attempts that ran past their bound and still run (a slow
-/// network's first seconds: the server granted, its answer is on the way).
-/// The first that lands is taken ([`Self::landed`]) instead of asking the
-/// server again: a roam that missed TURN in its wait has a relay as soon as
-/// the grant arrives, not after a new allocation's round trips. Dropped, it
-/// drops their answers, and each attempt releases what it opens.
-#[derive(Default)]
-pub(crate) struct LateTurn(Mutex<Late>);
-
-#[derive(Default)]
-struct Late {
-    attempts: Vec<Attempt>,
-    /// The task waiting in [`LateTurn::landed`], woken when an attempt joins.
-    waiting: Option<std::task::Waker>,
-}
-
-impl LateTurn {
-    fn keep(&self, attempt: Attempt) {
-        let mut late = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        late.attempts.push(attempt);
-        if let Some(waker) = late.waiting.take() {
-            waker.wake();
-        }
-    }
-
-    /// The first late attempt to land a carrier, or `None` once every one
-    /// failed (at once when there is none). Cancel-safe: the attempts stay
-    /// here while it waits, and one kept meanwhile is waited for too.
-    pub(crate) async fn landed(&self) -> Option<TurnCarrier> {
-        std::future::poll_fn(|cx| {
-            let mut late = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            let mut index = 0;
-            while index < late.attempts.len() {
-                match std::future::Future::poll(std::pin::Pin::new(&mut late.attempts[index]), cx) {
-                    std::task::Poll::Ready(Ok(Ok(carrier))) => {
-                        late.attempts.swap_remove(index);
-                        return std::task::Poll::Ready(Some(carrier));
-                    }
-                    std::task::Poll::Ready(_) => {
-                        late.attempts.swap_remove(index);
-                    }
-                    std::task::Poll::Pending => index += 1,
-                }
-            }
-            if late.attempts.is_empty() {
-                return std::task::Poll::Ready(None);
-            }
-            late.waiting = Some(cx.waker().clone());
-            std::task::Poll::Pending
-        })
-        .await
     }
 }
 
