@@ -1,4 +1,5 @@
 import AppKit
+import CmuxAgentCursor
 import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAgentCursor
@@ -213,16 +214,27 @@ extension AppServices {
         return RemoteDesktopWatchFeed(name: name, transport: transport, agentActs: agentActs)
     }
 
-    /// Draws the branded agent cursor over a Chief's screen: a Linux screen capture does not include it.
+    /// Draws the shared agent cursor over a Chief's screen (a Linux screen capture does not include
+    /// it): it glides from point to point as Computer Use's cursor does.
     @MainActor
     func chiefComputerPointerPainter(chief: @escaping () -> String) -> (CALayer) -> (CGPoint?) -> Void {
         { layer in
             let session = "chief-computer"
-            let host = AgentCursorLayerHost(hostLayer: layer, color: AgentCursorStack.sessionColor, label: { _ in chief() })
+            let host = AgentCursorLayerHost(hostLayer: layer, label: { _ in chief() })
+            var last: CGPoint?
             return { point in
-                guard let point else { return host.apply(.remove(session: session)) }
+                guard let point else {
+                    last = nil
+                    return host.apply(.remove(session: session))
+                }
                 host.apply(.confine(session: session, bounds: layer.bounds))
-                host.apply(.place(session: session, point: point))
+                if let from = last, from != point {
+                    host.apply(.glide(session: session, plan: GlideMotion().codexPlan(
+                        fromX: from.x, fromY: from.y, toX: point.x, toY: point.y, endHeading: 0)))
+                } else {
+                    host.apply(.place(session: session, point: point))
+                }
+                last = point
             }
         }
     }
