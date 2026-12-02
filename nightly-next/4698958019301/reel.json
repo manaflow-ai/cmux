@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "build": "4698958019301",
+  "notes": "notes/4698958019301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 73097,
+      "title": "base red: ios-live says when GitHub does not answer for a pair's tip (from #72221)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72542,
+      "title": "cmux-next iOS: remove the welcome screen's tagline",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73103,
+      "title": "base red: hover-preload test repo carries arm-derived-data.sh (from #71494)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73100,
+      "title": "base red: clippy-base-seed resolves its target without GNU realpath -m (from #70481)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73077,
+      "title": "base red: the storm worker reads its clock through one uptime() that Linux has (from e744dfe4ee14, e37a01411bbf)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73102,
+      "title": "base red: held-new-tab test fakes _readable, not select.select (from #41473)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73101,
+      "title": "base red: launch-reboot test drops the stale duplicate default-root check (from #71401, #47407)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73096,
+      "title": "base red: the acpmux features test names Windows' hub carrier (from #67782)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73088,
+      "title": "base red: Rust notices generate sets up the pinned Rust (no toolchain step since e674a953)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73095,
+      "title": "base red: the Chief benchmark route test follows its one build-for-testing (from #68522)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73087,
+      "title": "base red: lower the spawn-owner rows #66007's test-module reading left high",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73083,
+      "title": "base red: cmux-design-core's ported error copy carries its Swift twins' retry-prompt marks (from #57633, #57665)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73069,
+      "title": "base red: check-bridge-on-main does not follow a call to the caller's own closure parameter (from #70798)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73073,
+      "title": "cmux-next: pin CEF cef-157.0.0-cmux.60 (no flash on a repeat tab switch in tree, fork API 39)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73072,
+      "title": "fix(ci): each elastic slot gets its own CARGO_HOME (sibling job deleted ~/.cargo/registry/src mid-build)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73074,
+      "title": "hooks: refresh the installed checks on feature-branch pushes too",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73075,
+      "title": "base red: test_ghosttykit_repin's check-repo skip names why it is still red and moves to 2026-12-16 (from #65567)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73058,
+      "title": "cmux vm run: say the VM has no internet; --public-egress and --egress-allow",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73054,
+      "title": "clone-keeps-promisor: a checkout with no promisor key is a no-op under pipefail (the NIGHTLY live code variant died silently)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73047,
+      "title": "base red: in_tree_mode adds its option through add_arguments(parser) (from #47146)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73044,
+      "title": "base red: rust-daemon-miss-builds' fixture has an init-submodule stub (from #69122)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73041,
+      "title": "base red: check-switch-fetches lists turnEndFold.ts's hide listener (from #71704)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73025,
+      "title": "Page screen shares: a display consent shares that display or none; errors name their request",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73051,
+      "title": "cmux-action-catalog: agent.triage.answer's title fits the label budget (step A, UI text budget base red)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73051/hv-b8f6e08aacdf-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
