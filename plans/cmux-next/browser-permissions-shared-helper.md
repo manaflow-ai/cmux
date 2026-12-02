@@ -274,8 +274,17 @@ new UI, and a new indicator design gets two variants for review before it ships.
   this design ships with the next fork engine and app build. It adds to the helper: the Info.plist usage strings
   (camera, microphone, location, screen capture) and the hardened runtime entitlements
   `com.apple.security.device.camera`, `com.apple.security.device.audio-input` and
-  `com.apple.security.personal-information.location` (`bundle-screen-sharing-helper.sh`, `sign-cmux-bundle.sh`
-  step 2b), and the notices entry stays `rust-cmux-cli`.
+  `com.apple.security.personal-information.location`, and the notices entry stays `rust-cmux-cli`.
+  - Slice 2 (location) adds the location usage strings to every helper (`bundle-screen-sharing-helper.sh`: English in
+    its Info.plist, every other language from `Resources/ScreenSharingHelper/InfoPlist.xcstrings` in
+    `<lang>.lproj/InfoPlist.strings`) and `scripts/cmux-next/screen-sharing-helper.entitlements` (location only),
+    which a build signed with a real identity applies with the hardened runtime. Camera and microphone join both in
+    slice 3.
+  - The PR that moves the engine pin to API 42 also has release signing apply that file: `sign-cmux-bundle.sh` step 2,
+    the Linux release signer (`scripts/ci/release-signer/sign-app.sh`, the helper's executable in `ent`), and the
+    team-signed helper `cmux app try` swaps in (`cmux-tui-team-signed.yml`, `screen_sharing_helper_release.py`). Until
+    then a shipped helper never runs CoreLocation (it has no `browser-capture`), so it needs no entitlement, and
+    release signing stays as it is.
 - **A build with no helper** (a local build with no cached helper binary) or **a fork below API 42** keeps today's
   path: capture in cmux, `BrowserSystemCaptureGate`, cmux's own grants and its restart text.
 - **The helper's `browser-capture` feature is turned on with the engine.** Slice 1 lands the worker, the shim and

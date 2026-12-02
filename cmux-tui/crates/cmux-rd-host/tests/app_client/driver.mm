@@ -4,6 +4,8 @@
 // device with the frames). tests/browser_capture_app_client.rs compiles and runs it.
 //
 // Usage: driver <path to cmux-rd>. Prints one line per check; exits 0 when every check passed.
+// The worker runs with the synthetic location (CMUX_RD_SYNTHETIC_LOCATION=1, bench builds) in
+// place of CoreLocation, which needs a Location Services grant no test runner holds.
 
 #include <spawn.h>
 #include <sys/wait.h>
@@ -13,6 +15,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -98,6 +101,7 @@ int main(int argc, char** argv) {
     gone = true;
     changed.notify_all();
   };
+  setenv("CMUX_RD_SYNTHETIC_LOCATION", "1", 1);
   std::string error;
   std::unique_ptr<cmux_capture::Client> client = cmux_capture::Client::Prepare(std::move(delegate), &error);
   if (!client) {
@@ -154,6 +158,34 @@ int main(int argc, char** argv) {
 
   client->Stop(kStream);
   Check(WaitLine("\"stopped\"").find("\"id\":7") != std::string::npos, "stop ends the capture");
+
+  // Location: Chromium's watch with no page the person allowed is denied.
+  client->WatchLocation(true);
+  Check(WaitLine("\"location_error\"").find("\"code\":1") != std::string::npos,
+        "no position without a page's location session");
+  // A location consent never starts a screen capture.
+  cmux_capture::Consent place = client->Mint("location", "location", 3, "https://maps.example");
+  client->Start(9, place, 30, 640);
+  Check(WaitLine("\"error\"").find("bad_request") != std::string::npos, "a location consent starts no capture");
+  // The person allowed the page: its session opens with the helper's status, and positions follow.
+  client->OpenLocation(10, client->Mint("location", "location", 3, "https://maps.example"));
+  Check(WaitLine("\"location\"").find("\"status\":2") != std::string::npos,
+        "the page's session opens with the helper's status");
+  client->WatchLocation(true);
+  const std::string fix = WaitLine("\"position\"");
+  Check(fix.find("\"latitude\":59.3293") != std::string::npos && fix.find("\"accuracy\":5.0") != std::string::npos,
+        "a high-accuracy watch gets the helper's position");
+  client->UnwatchLocation();
+  // A consent for another tab does not open this one's, and a used one never again.
+  cmux_capture::Consent other_tab = client->Mint("location", "location", 3, "https://maps.example");
+  other_tab.browser = 4;
+  client->OpenLocation(11, other_tab);
+  Check(WaitLine("\"location_refused\"").find("\"id\":11") != std::string::npos,
+        "a location consent does not carry over to another tab");
+  client->CloseLocation(3);
+  client->WatchLocation(false);
+  Check(WaitLine("\"location_error\"").find("\"code\":1") != std::string::npos,
+        "the last page's close ends positions");
 
   // The app closes the channel: the worker exits cleanly.
   client.reset();

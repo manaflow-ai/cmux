@@ -21,6 +21,7 @@
 namespace cmux_shim {
 
 struct ForkExternalCaptureHandler;
+struct ForkGeolocationHandler;
 
 // Fork C API resolved with dlsym (include/cef_cmux.h in the artifact).
 struct ForkApi {
@@ -147,6 +148,11 @@ struct ForkApi {
   int (*external_capture_frame)(uint64_t, void*, double, double, double, double, double, int64_t) = nullptr;
   void (*external_capture_error)(uint64_t, const char*) = nullptr;
   void (*browser_stop_capture)(int, int) = nullptr;
+  // API 42 location (shim_location.mm): the helper's worker is Chromium's location source.
+  void (*set_geolocation_handler)(const ForkGeolocationHandler*, void*) = nullptr;
+  void (*geolocation_permission)(int) = nullptr;
+  void (*geolocation_position)(double, double, double, double, double, double, double, double) = nullptr;
+  void (*geolocation_error)(int, const char*) = nullptr;
 };
 
 // cef_cmux.h's cmux_external_capture_handler_t: the fork calls start on a Chromium device thread for
@@ -155,6 +161,16 @@ struct ForkApi {
 struct ForkExternalCaptureHandler {
   void (*start)(void* ctx, uint64_t device, const char* grant, int kind, int width, int height, double frame_rate);
   void (*stop)(void* ctx, uint64_t device);
+};
+
+// cef_cmux.h's cmux_geolocation_handler_t, every call on the UI thread: Chromium asks for the system
+// permission (its status is not determined), starts watching (again when the accuracy changes) or
+// stops; open_settings may be NULL.
+struct ForkGeolocationHandler {
+  void (*request_permission)(void* ctx);
+  void (*start)(void* ctx, int high_accuracy);
+  void (*stop)(void* ctx);
+  void (*open_settings)(void* ctx);
 };
 
 struct Host {
@@ -379,6 +395,26 @@ bool ContinueDisplayCapture(int token, uint32_t grant);
 // turns the handler and every later fork call of the shim's into a no-op.
 void InstallExternalCapture();
 void ForgetCaptures();
+
+// The capture worker, for the location module (shim_capture.mm; any thread): sends one line, or mints a
+// location consent for `browser` and `origin` and sends that session's location_open. False when no
+// worker is attached or its channel closed. CaptureShuttingDown: ForgetCaptures ran.
+bool SendToCaptureWorker(const std::string& line);
+bool OpenLocationInCaptureWorker(int browser_id, const std::string& origin);
+bool CaptureShuttingDown();
+
+// Pages' location in the helper's worker (shim_location.mm), UI thread. InstallExternalLocation: before
+// CefInitialize, when the host asked (cmux_shim_capture_use_helper_location) and the fork has the API;
+// LocationInHelper: it did. AllowPageLocation: the person allowed `origin` in `browser` (false: no
+// worker, so the request must be denied). LocationLine and LocationWorkerGone: the worker's lines and
+// its end (from shim_capture.mm). ForgetPageLocation: the tab closed. ForgetLocation: shutdown.
+void InstallExternalLocation();
+bool LocationInHelper();
+bool AllowPageLocation(int browser_id, const std::string& origin);
+void LocationLine(CefRefPtr<CefDictionaryValue> line);
+void LocationWorkerGone();
+void ForgetPageLocation(int browser_id);
+void ForgetLocation();
 
 // Before CefShutdown: page requests waiting for their frame's URL (DeferredPageResource) stop
 // polling and are judged at once.

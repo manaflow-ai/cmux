@@ -630,6 +630,7 @@ class Client : public CefClient,
     ForgetOwnBackground(id);
     ForgetDevTools(id);
     ForgetPopups(id);
+    ForgetPageLocation(id);
     Emit(CMUX_SHIM_BEFORE_CLOSE, id);
   }
 

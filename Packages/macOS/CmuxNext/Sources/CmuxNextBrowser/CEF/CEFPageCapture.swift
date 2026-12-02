@@ -46,12 +46,36 @@ import os
     /// This build's helper, looked up once (off the main actor), then kept.
     func foundHelper() async -> BrowserCaptureHelper? {
         if let helper { return helper }
-        guard let lookup else { return nil }
-        // task-owner: the one lookup of the helper's bundle; it ends on its own and later callers await its value
-        let found = self.found ?? Task { await lookup() }
-        self.found = found
+        guard let found = lookUpHelper() else { return nil }
         helper = await found.value
         return helper
+    }
+
+    /// Starts the one lookup of the helper now, when it has not begun (`CEFRuntime.start` begins it before Chromium
+    /// starts, beside the library's load, so ``useHelperLocation()`` knows the answer); nil with no lookup.
+    @discardableResult
+    func lookUpHelper() -> Task<BrowserCaptureHelper?, Never>? {
+        guard let lookup else { return nil }
+        if let found { return found }
+        // task-owner: the one lookup of the helper's bundle; it ends on its own and later callers await its value
+        let found = Task { await lookup() }
+        self.found = found
+        return found
+    }
+
+    /// Whether pages' location comes from the helper's worker (``useHelperLocation()``), for this app run.
+    private(set) var servesLocation = false
+    /// Pages cmux allowed their location while the worker had not yet said whether the helper can read it
+    /// (CEFPageCapture+Location.swift).
+    var locationAllowances: [PageLocationAllowance] = []
+
+    /// Before Chromium starts (`CEFRuntime.initialize`, after ``foundHelper()``): pages' location comes from the
+    /// helper's worker, under the helper's own Location Services grant (§7.2), when this build has a helper and the
+    /// engine the external location API. Otherwise Chromium's own location source runs in cmux, as before.
+    func useHelperLocation() {
+        guard helper != nil, let use = shim?.useHelperLocation else { return }
+        servesLocation = use() == 1
+        if servesLocation { logger.notice("pages' location comes from the Screen Sharing helper") }
     }
 
     private enum Worker {
@@ -134,6 +158,8 @@ import os
         worker = .none
         workerGeneration += 1
         workerSawGrantOff = false
+        // Pages' location sessions ended with it (the shim tells Chromium); a page asks again for a new one.
+        locationAllowances.removeAll()
         if case .starting(let waiters) = previous { waiters.forEach { $0.resume(returning: false) } }
         let grants = grantWaiters
         grantWaiters.removeAll()
@@ -188,8 +214,14 @@ import os
                 // The grant could not be read.
                 grantWaiters.removeFirst().resume(returning: nil)
             }
+        case "location":
+            // The helper's Location Services status, on a session's open and on every change (the shim tells Chromium).
+            locationStatus(status: (body["status"] as? NSNumber)?.intValue ?? 0, services: body["services"] as? Bool ?? true)
+        case "location_refused":
+            // Only a refused session open carries the line's id; a watch with no session is the page's own denial.
+            if body["id"] != nil { locationRefused() }
         default:
-            // started, stopped, ended: the shim ends Chromium's devices itself.
+            // started, stopped, ended, position, location_error: the shim ends Chromium's devices and hands it fixes itself.
             break
         }
     }
