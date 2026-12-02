@@ -32650,6 +32650,792 @@
         }
       }
     },
+    "browser.devices.helperCameraDenied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your camera: Camera access is off for %2$@. Turn on %3$@ in System Settings › Privacy & Security › Camera."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام الكاميرا: الوصول إلى الكاميرا متوقف لـ %2$@. شغّل %3$@ في إعدادات النظام › الخصوصية والأمن › الكاميرا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vašu kameru: pristup kameri je isključen za %2$@. Uključite %3$@ u Postavke sistema › Privatnost i sigurnost › Kamera."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge dit kamera: Kameraadgang er slået fra for %2$@. Slå %3$@ til i Systemindstillinger › Anonymitet og sikkerhed › Kamera."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deine Kamera nicht verwenden: Der Kamerazugriff ist für %2$@ deaktiviert. Aktiviere %3$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Kamera."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu cámara: el acceso a la cámara está desactivado para %2$@. Activa %3$@ en Ajustes del Sistema › Privacidad y seguridad › Cámara."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre caméra : l’accès à la caméra est désactivé pour %2$@. Activez %3$@ dans Réglages Système › Confidentialité et sécurité › Caméra."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare la fotocamera: l’accesso alla fotocamera è disattivato per %2$@. Attiva %3$@ in Impostazioni di Sistema › Privacy e sicurezza › Fotocamera."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はカメラを使用できません: %2$@ のカメラへのアクセスがオフになっています。システム設定 › プライバシーとセキュリティ › カメラ で %3$@ をオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើកាមេរ៉ារបស់អ្នកបានទេ៖ ការចូលប្រើកាមេរ៉ាត្រូវបានបិទសម្រាប់ %2$@។ បើក %3$@ នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › កាមេរ៉ា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 카메라를 사용할 수 없습니다: %2$@의 카메라 접근이 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안 › 카메라에서 %3$@을(를) 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke kameraet ditt: Kameratilgang er slått av for %2$@. Slå på %3$@ i Systeminnstillinger › Personvern og sikkerhet › Kamera."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć kamery: dostęp do kamery jest wyłączony dla %2$@. Włącz %3$@ w Ustawieniach systemowych › Prywatność i ochrona › Kamera."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar sua câmera: o acesso à câmera está desativado para %2$@. Ative %3$@ em Ajustes do Sistema › Privacidade e Segurança › Câmera."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать камеру: доступ к камере для %2$@ выключен. Включите %3$@ в Системных настройках › Конфиденциальность и безопасность › Камера."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้กล้องของคุณไม่ได้: การเข้าถึงกล้องปิดอยู่สำหรับ %2$@ เปิด %3$@ ในการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › กล้อง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kameranızı kullanamıyor: %2$@ için kamera erişimi kapalı. Sistem Ayarları › Gizlilik ve Güvenlik › Kamera bölümünde %3$@ seçeneğini açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати камеру: доступ до камери для %2$@ вимкнено. Увімкніть %3$@ у Системних параметрах › Приватність і безпека › Камера."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng camera của bạn: Quyền truy cập camera đang tắt cho %2$@. Bật %3$@ trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Camera."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的摄像头：%2$@ 的摄像头访问权限已关闭。请在“系统设置 › 隐私与安全性 › 摄像头”中打开 %3$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的相機：%2$@ 的相機取用權限已關閉。請在「系統設定 › 隱私權與安全性 › 相機」中開啟 %3$@。"
+          }
+        }
+      }
+    },
+    "browser.devices.helperMicrophoneDenied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your microphone: Microphone access is off for %2$@. Turn on %3$@ in System Settings › Privacy & Security › Microphone."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام الميكروفون: الوصول إلى الميكروفون متوقف لـ %2$@. شغّل %3$@ في إعدادات النظام › الخصوصية والأمن › الميكروفون."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vaš mikrofon: pristup mikrofonu je isključen za %2$@. Uključite %3$@ u Postavke sistema › Privatnost i sigurnost › Mikrofon."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge din mikrofon: Mikrofonadgang er slået fra for %2$@. Slå %3$@ til i Systemindstillinger › Anonymitet og sikkerhed › Mikrofon."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann dein Mikrofon nicht verwenden: Der Mikrofonzugriff ist für %2$@ deaktiviert. Aktiviere %3$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Mikrofon."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu micrófono: el acceso al micrófono está desactivado para %2$@. Activa %3$@ en Ajustes del Sistema › Privacidad y seguridad › Micrófono."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre micro : l’accès au micro est désactivé pour %2$@. Activez %3$@ dans Réglages Système › Confidentialité et sécurité › Micro."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare il microfono: l’accesso al microfono è disattivato per %2$@. Attiva %3$@ in Impostazioni di Sistema › Privacy e sicurezza › Microfono."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はマイクを使用できません: %2$@ のマイクへのアクセスがオフになっています。システム設定 › プライバシーとセキュリティ › マイク で %3$@ をオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើមីក្រូហ្វូនរបស់អ្នកបានទេ៖ ការចូលប្រើមីក្រូហ្វូនត្រូវបានបិទសម្រាប់ %2$@។ បើក %3$@ នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › មីក្រូហ្វូន។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 마이크를 사용할 수 없습니다: %2$@의 마이크 접근이 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 %3$@을(를) 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke mikrofonen din: Mikrofontilgang er slått av for %2$@. Slå på %3$@ i Systeminnstillinger › Personvern og sikkerhet › Mikrofon."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć mikrofonu: dostęp do mikrofonu jest wyłączony dla %2$@. Włącz %3$@ w Ustawieniach systemowych › Prywatność i ochrona › Mikrofon."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar seu microfone: o acesso ao microfone está desativado para %2$@. Ative %3$@ em Ajustes do Sistema › Privacidade e Segurança › Microfone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать микрофон: доступ к микрофону для %2$@ выключен. Включите %3$@ в Системных настройках › Конфиденциальность и безопасность › Микрофон."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้ไมโครโฟนของคุณไม่ได้: การเข้าถึงไมโครโฟนปิดอยู่สำหรับ %2$@ เปิด %3$@ ในการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › ไมโครโฟน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ mikrofonunuzu kullanamıyor: %2$@ için mikrofon erişimi kapalı. Sistem Ayarları › Gizlilik ve Güvenlik › Mikrofon bölümünde %3$@ seçeneğini açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати мікрофон: доступ до мікрофона для %2$@ вимкнено. Увімкніть %3$@ у Системних параметрах › Приватність і безпека › Мікрофон."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng micrô của bạn: Quyền truy cập micrô đang tắt cho %2$@. Bật %3$@ trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Micrô."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的麦克风：%2$@ 的麦克风访问权限已关闭。请在“系统设置 › 隐私与安全性 › 麦克风”中打开 %3$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的麥克風：%2$@ 的麥克風取用權限已關閉。請在「系統設定 › 隱私權與安全性 › 麥克風」中開啟 %3$@。"
+          }
+        }
+      }
+    },
+    "browser.devices.helperCameraAndMicrophoneDenied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your camera and microphone: Camera and Microphone access are off for %2$@. Turn on %3$@ under Camera and under Microphone in System Settings › Privacy & Security."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام الكاميرا والميكروفون: الوصول إلى الكاميرا والميكروفون متوقف لـ %2$@. شغّل %3$@ ضمن الكاميرا وضمن الميكروفون في إعدادات النظام › الخصوصية والأمن."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vašu kameru i mikrofon: pristup kameri i mikrofonu je isključen za %2$@. Uključite %3$@ pod Kamera i pod Mikrofon u Postavke sistema › Privatnost i sigurnost."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge dit kamera og din mikrofon: Kamera- og mikrofonadgang er slået fra for %2$@. Slå %3$@ til under Kamera og under Mikrofon i Systemindstillinger › Anonymitet og sikkerhed."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deine Kamera und dein Mikrofon nicht verwenden: Der Kamera- und Mikrofonzugriff ist für %2$@ deaktiviert. Aktiviere %3$@ unter „Kamera“ und unter „Mikrofon“ in Systemeinstellungen › Datenschutz & Sicherheit."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu cámara ni tu micrófono: el acceso a la cámara y al micrófono está desactivado para %2$@. Activa %3$@ en Cámara y en Micrófono, en Ajustes del Sistema › Privacidad y seguridad."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre caméra et votre micro : l’accès à la caméra et au micro est désactivé pour %2$@. Activez %3$@ sous Caméra et sous Micro, dans Réglages Système › Confidentialité et sécurité."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare la fotocamera e il microfono: l’accesso alla fotocamera e al microfono è disattivato per %2$@. Attiva %3$@ in Fotocamera e in Microfono, in Impostazioni di Sistema › Privacy e sicurezza."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はカメラとマイクを使用できません: %2$@ のカメラとマイクへのアクセスがオフになっています。システム設定 › プライバシーとセキュリティ の「カメラ」と「マイク」で %3$@ をオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើកាមេរ៉ា និងមីក្រូហ្វូនរបស់អ្នកបានទេ៖ ការចូលប្រើកាមេរ៉ា និងមីក្រូហ្វូនត្រូវបានបិទសម្រាប់ %2$@។ បើក %3$@ នៅក្រោម កាមេរ៉ា និងនៅក្រោម មីក្រូហ្វូន ក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 카메라와 마이크를 사용할 수 없습니다: %2$@의 카메라 및 마이크 접근이 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안의 카메라와 마이크에서 %3$@을(를) 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke kameraet og mikrofonen din: Kamera- og mikrofontilgang er slått av for %2$@. Slå på %3$@ under Kamera og under Mikrofon i Systeminnstillinger › Personvern og sikkerhet."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć kamery ani mikrofonu: dostęp do kamery i mikrofonu jest wyłączony dla %2$@. Włącz %3$@ w sekcjach Kamera i Mikrofon w Ustawieniach systemowych › Prywatność i ochrona."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar sua câmera e seu microfone: o acesso à câmera e ao microfone está desativado para %2$@. Ative %3$@ em Câmera e em Microfone, em Ajustes do Sistema › Privacidade e Segurança."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать камеру и микрофон: доступ к камере и микрофону для %2$@ выключен. Включите %3$@ в разделах «Камера» и «Микрофон» в Системных настройках › Конфиденциальность и безопасность."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้กล้องและไมโครโฟนของคุณไม่ได้: การเข้าถึงกล้องและไมโครโฟนปิดอยู่สำหรับ %2$@ เปิด %3$@ ในส่วนกล้องและส่วนไมโครโฟนของการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kameranızı ve mikrofonunuzu kullanamıyor: %2$@ için kamera ve mikrofon erişimi kapalı. Sistem Ayarları › Gizlilik ve Güvenlik altındaki Kamera ve Mikrofon bölümlerinde %3$@ seçeneğini açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати камеру й мікрофон: доступ до камери й мікрофона для %2$@ вимкнено. Увімкніть %3$@ у розділах «Камера» і «Мікрофон» у Системних параметрах › Приватність і безпека."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng camera và micrô của bạn: Quyền truy cập camera và micrô đang tắt cho %2$@. Bật %3$@ trong mục Camera và mục Micrô của Cài đặt hệ thống › Quyền riêng tư & Bảo mật."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的摄像头和麦克风：%2$@ 的摄像头和麦克风访问权限已关闭。请在“系统设置 › 隐私与安全性”的“摄像头”和“麦克风”中打开 %3$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的相機和麥克風：%2$@ 的相機和麥克風取用權限已關閉。請在「系統設定 › 隱私權與安全性」的「相機」和「麥克風」中開啟 %3$@。"
+          }
+        }
+      }
+    },
+    "browser.devices.helperCameraNotRunning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your camera: %2$@ didn’t start."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام الكاميرا: لم يبدأ %2$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vašu kameru: %2$@ se nije pokrenuo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge dit kamera: %2$@ startede ikke."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deine Kamera nicht verwenden: %2$@ wurde nicht gestartet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu cámara: %2$@ no se inició."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre caméra : %2$@ n’a pas démarré."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare la fotocamera: %2$@ non si è avviato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はカメラを使用できません：%2$@ が起動しませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើកាមេរ៉ារបស់អ្នកបានទេ៖ %2$@ មិនបានចាប់ផ្ដើម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 카메라를 사용할 수 없습니다. %2$@이(가) 시작되지 않았습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke kameraet ditt: %2$@ startet ikke."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć kamery: %2$@ nie uruchomił się."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar sua câmera: o %2$@ não iniciou."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать камеру: %2$@ не запустился."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้กล้องของคุณไม่ได้: %2$@ ไม่ได้เริ่มทำงาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kameranızı kullanamıyor: %2$@ başlamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати камеру: %2$@ не запустився."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng camera của bạn: %2$@ chưa khởi động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的摄像头：%2$@ 未能启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的相機：%2$@ 未能啟動。"
+          }
+        }
+      }
+    },
+    "browser.devices.helperMicrophoneNotRunning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your microphone: %2$@ didn’t start."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام الميكروفون: لم يبدأ %2$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vaš mikrofon: %2$@ se nije pokrenuo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge din mikrofon: %2$@ startede ikke."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann dein Mikrofon nicht verwenden: %2$@ wurde nicht gestartet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu micrófono: %2$@ no se inició."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre micro : %2$@ n’a pas démarré."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare il microfono: %2$@ non si è avviato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はマイクを使用できません：%2$@ が起動しませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើមីក្រូហ្វូនរបស់អ្នកបានទេ៖ %2$@ មិនបានចាប់ផ្ដើម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 마이크를 사용할 수 없습니다. %2$@이(가) 시작되지 않았습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke mikrofonen din: %2$@ startet ikke."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć mikrofonu: %2$@ nie uruchomił się."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar seu microfone: o %2$@ não iniciou."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать микрофон: %2$@ не запустился."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้ไมโครโฟนของคุณไม่ได้: %2$@ ไม่ได้เริ่มทำงาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ mikrofonunuzu kullanamıyor: %2$@ başlamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати мікрофон: %2$@ не запустився."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng micrô của bạn: %2$@ chưa khởi động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的麦克风：%2$@ 未能启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的麥克風：%2$@ 未能啟動。"
+          }
+        }
+      }
+    },
+    "browser.devices.helperCameraAndMicrophoneNotRunning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your camera and microphone: %2$@ didn’t start."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام الكاميرا والميكروفون: لم يبدأ %2$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vašu kameru i mikrofon: %2$@ se nije pokrenuo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge dit kamera og din mikrofon: %2$@ startede ikke."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deine Kamera und dein Mikrofon nicht verwenden: %2$@ wurde nicht gestartet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu cámara ni tu micrófono: %2$@ no se inició."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre caméra et votre micro : %2$@ n’a pas démarré."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare la fotocamera e il microfono: %2$@ non si è avviato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はカメラとマイクを使用できません：%2$@ が起動しませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើកាមេរ៉ា និងមីក្រូហ្វូនរបស់អ្នកបានទេ៖ %2$@ មិនបានចាប់ផ្ដើម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 카메라와 마이크를 사용할 수 없습니다. %2$@이(가) 시작되지 않았습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke kameraet og mikrofonen din: %2$@ startet ikke."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć kamery ani mikrofonu: %2$@ nie uruchomił się."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar sua câmera e seu microfone: o %2$@ não iniciou."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать камеру и микрофон: %2$@ не запустился."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้กล้องและไมโครโฟนของคุณไม่ได้: %2$@ ไม่ได้เริ่มทำงาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kameranızı ve mikrofonunuzu kullanamıyor: %2$@ başlamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати камеру й мікрофон: %2$@ не запустився."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng camera và micrô của bạn: %2$@ chưa khởi động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的摄像头和麦克风：%2$@ 未能启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的相機和麥克風：%2$@ 未能啟動。"
+          }
+        }
+      }
+    },
     "browser.zoomBubble.zoomIn": {
       "comment": "Zoom bubble under the omnibox: the button that zooms the page in (Chrome's zoom bubble).",
       "extractionState": "manual",

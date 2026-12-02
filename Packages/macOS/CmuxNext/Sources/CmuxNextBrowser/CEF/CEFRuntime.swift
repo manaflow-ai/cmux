@@ -447,7 +447,7 @@ final class CEFRuntime {
         CEFStartSteps.shared.point("keychain_done")
         let read = await prep.value
         CEFStartSteps.shared.point("launch_prep_read")
-        _ = await stores.pageCapture.foundHelper()  // the Screen Sharing helper, for `useHelperLocation` in `initialize`
+        _ = await stores.pageCapture.foundHelper()  // the Screen Sharing helper, for `useHelper` in `initialize`
         if await Self.waitForInitializeGate(initializeAfter) { CEFStartSteps.shared.point("first_frame_waited") }
         // Another awaiter finished first, or the app began to quit.
         if let error = startError() { throw error }
@@ -742,7 +742,7 @@ final class CEFRuntime {
         let locale = library.locale
         logger.info("CEF locale \(locale.locale, privacy: .public), accept-languages \(locale.acceptLanguages, privacy: .public)")
         let context = Unmanaged.passUnretained(self).toOpaque()
-        stores.pageCapture.useHelperLocation()
+        stores.pageCapture.useHelper()
         // Chromium never opens a window (fork API 8) nor focuses a page of its own.
         shim.setWindowRequestHandler(cefWindowRequestCallback)
         shim.setFocusRequestHandler(cefFocusRequestCallback)

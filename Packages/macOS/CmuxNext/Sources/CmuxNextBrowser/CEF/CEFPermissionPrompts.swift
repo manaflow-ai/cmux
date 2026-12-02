@@ -121,6 +121,15 @@ struct CEFPermissionPrompts {
                 }
                 return
             }
+            // The Screen Sharing helper opens the camera and microphone, under its own access: its worker runs before
+            // Chromium hears the Allow (CEFPageCapture+Devices.swift), and cmux never asks macOS for its own.
+            if let device = BrowserHelperDevice(kind), runtime.stores.pageCapture.servesDevices {
+                runtime.stores.pageCapture.allowDevices(device, site: site, tab: tab) {
+                    guard Self.waiting.remove(token) != nil else { return false }
+                    return runtime.permissionContinue(token, .grant)
+                }
+                return
+            }
             // A camera or microphone the site may use still needs macOS's grant for cmux.
             gate.prepareDevices(for: kind, pending: { [weak tab] in tab?.pendingPrompts ?? [] }, notify: notify) {
                 Self.waiting.remove(token)

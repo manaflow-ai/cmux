@@ -57,7 +57,7 @@ final class BrowserPromptDialogs {
         let identifier = "browser.dialog.javascript"
         switch prompt.kind {
         case .permission, .openExternalApp, .noAppForScheme, .systemCaptureOff, .screenShareSources, .helperCaptureOff, .helperLocationOff,
-             .savePassword, .verificationOffer:
+             .helperDeviceOff, .savePassword, .verificationOffer:
             return nil
         case .credentials(let host, let realm):
             return BrowserHTTPAuth.spec(host: host, realm: realm, isSecure: true, failedBefore: false, user: nil)
