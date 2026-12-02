@@ -236,6 +236,12 @@ struct DemoDriver {
                 await pause(0.2)
                 shell.store.handleMacData(.received(count: 0), macID: "mac-studio")
             }
+        case "home-pull-refresh":
+            // Home's pull to refresh (the user, 2026-11-23): a live list of eight Chiefs.
+            MacHomeFeed.shared.seedStressRows(count: 8, macID: "mac-studio")
+            shell.store.tracksMacData = true
+            shell.store.macConnection["mac-studio"] = .connected
+            shell.tab = .home
         case "retry-terminal":
             shell.terminalTabs.mockDataEnabled = false
             shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
