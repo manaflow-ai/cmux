@@ -155,11 +155,15 @@ impl Hub {
                             relieve.relieve_store_pressure(&store)
                         })
                         .await;
-                        if let Err(e) = &report {
-                            tracing::warn!("store pressure pass: {e}");
-                        }
-                        let report = report.ok().flatten();
-                        pressure.measured(std::time::Instant::now(), report.as_ref());
+                        let still_over = match &report {
+                            Ok(Some(report)) => report["stillOver"] == json!(true),
+                            Ok(None) => false,
+                            Err(e) => {
+                                tracing::warn!("store pressure pass: {e}");
+                                true
+                            }
+                        };
+                        pressure.measured(std::time::Instant::now(), still_over);
                         false
                     } else {
                         true

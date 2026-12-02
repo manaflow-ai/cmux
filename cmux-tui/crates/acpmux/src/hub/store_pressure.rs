@@ -29,7 +29,7 @@ use super::*;
 /// How often the worker measures the store when nothing woke it.
 pub(super) const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// The least time between two measurements a wake (a chat closed) asks for.
-pub(super) const WAKE_GAP: std::time::Duration = std::time::Duration::from_secs(30);
+pub(super) const WAKE_GAP: std::time::Duration = std::time::Duration::from_secs(60);
 /// A pass ends once the store is under this fraction of its cap (numerator over 10).
 const RELIEF: u64 = 9;
 /// A pass ends once the disk has this many percent more free than the floor.
@@ -108,10 +108,11 @@ impl PressureClock {
         self.last.is_none_or(|at| now.saturating_duration_since(at) >= self.gap())
     }
 
-    /// A measurement ran at `now`; `report` is its pass's (None: there was no pressure).
-    pub(super) fn measured(&mut self, now: std::time::Instant, report: Option<&Value>) {
+    /// A measurement ran at `now`; `still_over` when its pass left the store over, or the pass
+    /// failed (a panic): either way, another pass before [`CHECK_EVERY`] would only walk again.
+    pub(super) fn measured(&mut self, now: std::time::Instant, still_over: bool) {
         self.last = Some(now);
-        self.still_over = report.is_some_and(|r| r["stillOver"] == json!(true));
+        self.still_over = still_over;
     }
 
     /// How long the worker waits for a wake: until the next measurement is due when a wake

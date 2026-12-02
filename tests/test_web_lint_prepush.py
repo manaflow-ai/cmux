@@ -1020,6 +1020,12 @@ class WebLintPrePushTests(unittest.TestCase):
         self.assertIn("web lint runs remotely on this host (CMUX_WEB_LINT_REMOTE=1)", result.stderr)
         self.assertEqual(trees(), [])
         self.assertNotIn("web lint skipped", result.stderr)
+        # A leftover short skip reason does not refuse it; CMUX_WEB_LINT_STRICT=1 still lints here and refuses.
+        result = self.push(CMUX_WEB_LINT_REMOTE="1", CMUX_WEB_LINT_SKIP_REASON="red")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        strict = self.push(CMUX_WEB_LINT_REMOTE="1", CMUX_WEB_LINT_STRICT="1")
+        self.assertNotEqual(strict.returncode, 0, strict.stderr)
+        self.assertNotIn("web lint runs remotely", strict.stderr)
 
     def lint_range(self, *extra):
         """web_lint_prepush.py on HEAD~1..HEAD, as the fast gates run it on a pull request merged with its base."""

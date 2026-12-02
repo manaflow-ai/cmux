@@ -31,15 +31,17 @@ fn wakes_measure_at_most_once_a_wake_gap_while_the_store_is_not_stuck() {
     use super::store_pressure::{CHECK_EVERY, PressureClock, WAKE_GAP};
     let at = std::time::Instant::now();
     let mut clock = PressureClock::default();
-    // No pressure (no report), or a pass that relieved it: a wake measures again after WAKE_GAP.
-    for report in [None, Some(json!({"stillOver": false}))] {
-        clock.measured(at, report.as_ref());
-        assert!(!clock.due(at + WAKE_GAP / 2));
-        assert!(clock.due(at + WAKE_GAP));
-        // A wake that came too soon waits for the rest of the gap; with none, CHECK_EVERY.
-        assert_eq!(clock.wait(at + WAKE_GAP / 2, true), WAKE_GAP / 2);
-        assert_eq!(clock.wait(at + WAKE_GAP / 2, false), CHECK_EVERY);
-    }
+    // No pressure, or a pass that relieved it: a wake measures again after WAKE_GAP.
+    clock.measured(at, false);
+    assert!(!clock.due(at + WAKE_GAP / 2));
+    assert!(clock.due(at + WAKE_GAP));
+    // A wake that came too soon waits for the rest of the gap; with none, CHECK_EVERY.
+    assert_eq!(clock.wait(at + WAKE_GAP / 2, true), WAKE_GAP / 2);
+    assert_eq!(clock.wait(at + WAKE_GAP / 2, false), CHECK_EVERY);
+    // A pass that failed (a panic) backs off as a stuck one does.
+    clock.measured(at, true);
+    assert!(!clock.due(at + WAKE_GAP));
+    assert!(clock.due(at + CHECK_EVERY));
 }
 
 #[test]
@@ -111,7 +113,7 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
     let at = std::time::Instant::now();
     let mut clock = super::store_pressure::PressureClock::default();
     assert!(clock.due(at), "the first wake measures at once");
-    clock.measured(at, Some(&report));
+    clock.measured(at, report["stillOver"] == json!(true));
     assert!(!clock.due(at + super::store_pressure::WAKE_GAP));
     assert!(!clock.due(at + super::store_pressure::CHECK_EVERY / 2));
     assert!(clock.due(at + super::store_pressure::CHECK_EVERY));

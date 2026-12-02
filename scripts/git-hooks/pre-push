@@ -18,7 +18,7 @@
 #    find; the push goes on, and CI's `web lint` job checks it (lint never stops a push). CMUX_WEB_LINT_STRICT=1
 #    refuses on a finding, as `scripts/web-lint.sh` by hand always does. Skip once with
 #    CMUX_WEB_LINT_SKIP_REASON="<the failing check and the base SHA where it also fails>".
-#    CMUX_WEB_LINT_REMOTE=1 leaves it to CI's remote web lint jobs and runs nothing here (a laptop's agents).
+#    CMUX_WEB_LINT_REMOTE=1 leaves it to CI's remote web lint jobs and runs nothing here, unless STRICT=1.
 # 2. cmux-next checks (always): scripts/cmux-next/prepush-gate.py runs the static
 #    checks of the "cmux-next checks" CI job, ast-grep, SwiftFormat and SwiftLint
 #    on what the push changes and refuses a push that adds a violation. Skip once with
