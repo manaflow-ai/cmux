@@ -557,3 +557,23 @@ fn a_young_outage_keeps_a_wanted_peer_on_the_fast_cap() {
     let wait = Backoff::wanted_after(Backoff::CAP, 0.999_999, Backoff::outage_failures(9, young));
     assert!(wait <= Backoff::WANTED_CAP, "{wait:?}");
 }
+
+/// A machine that logs in but runs no daemon is retried ever less often: doubling from a minute
+/// to half an hour, jittered but never past the cap, and never shorter than 80% of its step.
+#[test]
+fn no_daemon_listening_backs_off_hard_up_to_half_an_hour() {
+    let low: Vec<_> = (1..=8).map(|n| Backoff::no_daemon(n, 0.0)).collect();
+    let high: Vec<_> = (1..=8).map(|n| Backoff::no_daemon(n, 1.0)).collect();
+    assert_eq!(low[0], Duration::from_secs(48));
+    assert_eq!(high[0], Backoff::NO_DAEMON_BASE);
+    assert_eq!(high[1], Backoff::NO_DAEMON_BASE * 2);
+    assert_eq!(high[4], Backoff::NO_DAEMON_BASE * 16);
+    for pair in low.windows(2) {
+        assert!(pair[1] >= pair[0], "never shorter than the one before");
+    }
+    assert_eq!(high[5], Backoff::NO_DAEMON_CAP, "capped at 30 minutes");
+    assert_eq!(high[7], Backoff::NO_DAEMON_CAP);
+    assert_eq!(Backoff::no_daemon(u32::MAX, 1.0), Backoff::NO_DAEMON_CAP);
+    assert_eq!(Backoff::no_daemon(0, 0.5), Backoff::no_daemon(1, 0.5), "never zero");
+    assert!(low[7] >= Backoff::NO_DAEMON_CAP.mul_f64(0.8));
+}

@@ -478,6 +478,11 @@ pub struct Peer {
     /// `vmBoundary`, `hub/vm_boundary.rs`): each `session/new` it forwards
     /// says `vmBoundary: true`.
     vm_boundary: AtomicBool,
+    /// `paused` in its config: never dialed, and a link that is up closes (`peer_demand.rs`).
+    paused: AtomicBool,
+    /// The last connect attempt reached the machine but found no acpmux daemon at the forwarded
+    /// port: the next attempts wait hard (`Backoff::no_daemon`), and no ask cuts the wait.
+    forward_refused: AtomicBool,
     /// `PeerConfig` `group`: the person's own placing of this machine (`own` or `agent`).
     group_override: StdMutex<Option<String>>,
     /// The daemon's `peerWake` command, shared by every peer and swapped on a config reload

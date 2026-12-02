@@ -224,6 +224,7 @@ impl Hub {
             peer.set_wireguard_learner(transport.clone());
         }
         peer.set_vm_boundary(pc.vm_boundary);
+        peer.set_paused(pc.paused);
         peer.set_group_override(pc.group.clone());
         peer.set_wake_hook(self.peer_wake.clone());
         peer.set_github_broker(pc.github_broker);
@@ -337,6 +338,7 @@ impl Hub {
                 vm_boundary,
                 github_broker,
                 group: same.and_then(|old| old.group.clone()),
+                paused: same.is_some_and(|old| old.paused),
             };
             cfg.peers.insert(name.to_owned(), pc.clone());
             if let Err(e) = cfg.save() {
@@ -436,11 +438,13 @@ impl Hub {
             pc.vm_boundary = same.is_some_and(|n| n.vm_boundary);
             pc.github_broker = same.is_some_and(|n| n.github_broker);
             pc.group = same.and_then(|n| n.group.clone());
+            pc.paused = same.is_some_and(|n| n.paused);
             if !leases.contains_key(name)
                 && let Some(peer) = peers.get(name)
                 && peer.url == pc.url
             {
                 peer.set_vm_boundary(pc.vm_boundary);
+                peer.set_paused(pc.paused);
                 peer.set_github_broker(pc.github_broker);
                 peer.set_group_override(pc.group.clone());
             }

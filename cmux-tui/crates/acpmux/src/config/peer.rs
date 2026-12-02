@@ -34,6 +34,12 @@ pub struct PeerConfig {
     /// machine; a plain `peer_add` and a Cloud lease never do.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub github_broker: bool,
+    /// `paused`: the person is not maintaining this machine for now (its lanes are on a break).
+    /// The peer stays saved, with its chats' last-known rows, but this daemon never dials it and
+    /// closes a link that is up: no use wakes it, only clearing the flag (a config reload, no
+    /// restart). Unlike an unused peer, which dials when something asks, a paused one does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
     /// `group`: `"own"` or `"agent"`, where the person put this machine in their machine
     /// pickers. Wins over what acpmux derives (`hub/agent_vm.rs` `group_of`); unset, nothing
     /// is overridden. Edit config.json, or `acpmux machine group NAME own|agent`.

@@ -278,7 +278,9 @@ impl Peer {
     /// attempts wait their own backoff, which no ask cuts.
     fn ssh_refused(&self) -> bool {
         use std::sync::atomic::Ordering::SeqCst;
-        self.login_refused.load(SeqCst) || self.host_key_refused.load(SeqCst)
+        self.login_refused.load(SeqCst)
+            || self.host_key_refused.load(SeqCst)
+            || self.forward_refused.load(SeqCst)
     }
 
     /// Waits out one backoff delay, or its `Backoff::wanted` bound while the peer is wanted

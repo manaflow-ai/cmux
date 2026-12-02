@@ -92,6 +92,8 @@ impl Peer {
             person_instance: StdMutex::new(None),
             trust_gate: AtomicBool::new(false),
             vm_boundary: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            forward_refused: AtomicBool::new(false),
             group_override: StdMutex::new(None),
             wake_hook: std::sync::OnceLock::new(),
             github_broker: AtomicBool::new(false),
@@ -520,6 +522,9 @@ impl Peer {
         if reason == Some(ssh_errors::BANNER_TIMEOUT) {
             self.slow_banner.store(true, Ordering::SeqCst);
         }
+        if reason == Some(ssh_errors::FORWARD_REFUSED) {
+            self.forward_refused.store(true, Ordering::SeqCst);
+        }
         if ssh_errors::host_key_refused(reason) {
             self.host_key_refused.store(true, Ordering::SeqCst);
         } else if ssh_errors::login_refused(reason) {
@@ -760,6 +765,16 @@ impl Peer {
     pub fn set_vm_boundary(&self, on: bool) {
         self.vm_boundary.store(on, Ordering::SeqCst);
         self.demand_changed();
+    }
+
+    /// From its config (`Hub::spawn_peer`, a reload): `paused` peers are not dialed.
+    pub fn set_paused(&self, on: bool) {
+        self.paused.store(on, Ordering::SeqCst);
+        self.demand_changed();
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
     }
 
     /// From its config (`Hub::spawn_peer`, a reload): the person's own `group` for this machine.
