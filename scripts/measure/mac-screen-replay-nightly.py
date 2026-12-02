@@ -140,7 +140,16 @@ def replay_once(cli: str, cli_env: dict, tab: str | None, movie: Path, frames: s
         report = json.loads(proc.stdout)
     except ValueError:
         report = None
-    return (report if isinstance(report, dict) else {"ok": False, "error": tail(proc)}), proc
+    if isinstance(report, dict):
+        return report, proc
+    report = {"ok": False, "error": tail(proc)}
+    try:
+        error = json.loads(proc.stderr)
+    except ValueError:
+        error = None
+    if isinstance(error, dict) and isinstance(error.get("code"), str):
+        report["error_code"] = error["code"]
+    return report, proc
 
 
 def retry_tabs(report: dict) -> list[str]:
@@ -154,6 +163,25 @@ def retry_tabs(report: dict) -> list[str]:
         return []
     ids = [str(report[k]) for k in ("store_tab", "tab") if report.get(k)]
     return list(dict.fromkeys(ids))
+
+
+def state_retry_tabs(stdout: str, tab: str | None) -> list[str]:
+    """A fresh state read can identify the tab when a replay timeout returned no ids."""
+    try:
+        state = json.loads(stdout)
+    except ValueError:
+        return []
+    if not isinstance(state, dict) or state.get("pending"):
+        return []
+    rows = state.get("tabs")
+    if not isinstance(rows, list):
+        return []
+    candidates = [
+        row for row in rows if isinstance(row, dict)
+        and (tab is None or tab in (row.get("tab"), row.get("store_tab")))
+    ]
+    # With no id from the open, only a single candidate in this private app is unambiguous.
+    return retry_tabs(candidates[0]) if len(candidates) == 1 else []
 
 
 def window_tab(stdout: str) -> str | None:
@@ -281,16 +309,22 @@ def main() -> int:
             time.sleep(2)  # the zoom animates; replay once the window holds its new frame
         report, replay = replay_once(cli, cli_env, tab_id, movie, args.get("frames", "120"))
         again = retry_tabs(report)
-        if again:
-            # An automation open never selects its tab, so nothing drew its pane and no frame reached glass
-            # (screen-share-replay.sh, cmuxs, cmux13s and cmux11s Macs, 2026-11-29). Wake the display, select the
-            # tab by its store id, and replay into a tab that has a window; with none, open a window of its own
-            # and a fresh Screen Sharing tab in it (screen-share-replay.sh's retry, which this script lacked).
+        if again or report.get("error_code") == "app_unreachable":
             def cli_run(*argv):
                 return subprocess.run([cli, *argv], env=cli_env, capture_output=True, text=True, timeout=30)
-            first = {k: report.get(k) for k in ("error", "frames_presented", "window_on_primary_display")}
+
             screens = cli_run("app", "mac-screens", "--json")
+            first = {k: report.get(k) for k in ("error", "error_code", "frames_presented", "window_on_primary_display")}
             first["tabs"] = diag(screens.stdout)
+            first["state_exit"] = screens.returncode
+            if not again and screens.returncode == 0:
+                again = state_retry_tabs(screens.stdout, tab_id)
+            if not again:
+                report["viewer_state_after_error"] = first
+        if again:
+            # An automation open can leave the tab unselected. Wake the display, select the store tab
+            # and replay into a tab with a window. The fresh state read above also covers an unreachable
+            # replay response that carried no tab ids.
             subprocess.Popen(["caffeinate", "-u", "-t", "5"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             focus = {}
             for tab_ref in again:

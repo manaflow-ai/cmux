@@ -108,6 +108,25 @@ class TabReadTest(unittest.TestCase):
                                  "frames_presented": 0})
         self.assertEqual(got, ["tab_10df", "local-page:mac-screen:e98f"])
 
+    def test_timeout_keeps_the_structured_error_code(self) -> None:
+        proc = subprocess.CompletedProcess([], 3, "", '{"code":"app_unreachable","message":"no reply"}')
+        with mock.patch.object(replay.subprocess, "run", return_value=proc):
+            report, _ = replay.replay_once("cmux", {}, None, Path("/m.mp4"), "120")
+        self.assertEqual(report["error_code"], "app_unreachable")
+        self.assertFalse(report["ok"])
+
+    def test_state_recovers_tab_ids_from_a_fresh_reply_after_timeout(self) -> None:
+        tab = {"store_tab": "tab_10df", "tab": "local-page:mac-screen:e98f", "window_id": None}
+        state = {"pending": None, "tabs": [tab]}
+        self.assertEqual(replay.state_retry_tabs(json.dumps(state), None), ["tab_10df", tab["tab"]])
+        self.assertEqual(replay.state_retry_tabs(json.dumps(state), tab["tab"]), ["tab_10df", tab["tab"]])
+        self.assertEqual(replay.state_retry_tabs(json.dumps(state), "tab_other"), [])
+        state["tabs"].append({"store_tab": "tab_other", "tab": "existing"})
+        self.assertEqual(replay.state_retry_tabs(json.dumps(state), None), [])
+        self.assertEqual(replay.state_retry_tabs(json.dumps(state), "tab_10df"), ["tab_10df", tab["tab"]])
+        state["pending"] = "main_actor"
+        self.assertEqual(replay.state_retry_tabs(json.dumps(state), "tab_10df"), [])
+
     def test_window_tab_picks_a_tab_with_a_window(self) -> None:
         rows = {"tabs": [{"tab": "a", "window_id": None}, {"tab": "b", "window_id": 41}]}
         self.assertEqual(replay.window_tab(json.dumps(rows)), "b")
