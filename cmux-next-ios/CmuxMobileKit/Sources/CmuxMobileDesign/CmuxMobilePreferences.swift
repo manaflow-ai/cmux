@@ -76,6 +76,11 @@ public enum CmuxMobilePreferences {
         /// Settings → Advanced → Site Monograms on Tab Cards (taste prototype, off by default): a
         /// browser card with no picture yet shows its site's letter on the site's hue, not the globe.
         public static let tabCardMonograms = "cmuxMobile.settings.tabCardMonograms"
+        /// Settings → Advanced → Keep Sends While Offline (off by default until tested on a real
+        /// phone): a chat send made with the Mac out of reach is kept on this phone, across an
+        /// app kill, and goes once, in order, when any link is back, instead of coming back to the
+        /// composer after 30 s (Leo, 2026-12-01: "you can just type and you can just send").
+        public static let keepSendsOffline = "cmuxMobile.settings.keepSendsOffline"
         /// Settings → Needs You Look (the Mac's `notifications.attention.mark`, the same values):
         /// `badge` (default) or `glow`, a waiting workspace row that glows until it is opened.
         public static let attentionMark = "cmuxMobile.settings.attentionMark"
@@ -105,6 +110,7 @@ public enum CmuxMobilePreferences {
     public static let defaultTerminalHistoryFind = false
     public static let defaultDismissKeyboardAfterSend = true
     public static let defaultTabCardMonograms = false
+    public static let defaultKeepSendsOffline = false
     /// Off until Leo picks it up (2026-11-24: "don't unilaterally MERGE ui stuff yet ... having people be able to
     /// easily toggle" it).
     public static let defaultSwipeDownCollapsesComposer = false
@@ -235,6 +241,11 @@ public enum CmuxMobilePreferences {
     public static func tabCardMonograms(_ defaults: UserDefaults = .standard) -> Bool {
         // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string.
         defaults.object(forKey: Key.tabCardMonograms) == nil ? defaultTabCardMonograms : defaults.bool(forKey: Key.tabCardMonograms)
+    }
+
+    /// Whether chat sends are kept while the Mac is out of reach (off by default).
+    public static func keepSendsOffline(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: Key.keepSendsOffline) == nil ? defaultKeepSendsOffline : defaults.bool(forKey: Key.keepSendsOffline)
     }
 
     public static func compactWorkspaceList(_ defaults: UserDefaults = .standard) -> Bool {

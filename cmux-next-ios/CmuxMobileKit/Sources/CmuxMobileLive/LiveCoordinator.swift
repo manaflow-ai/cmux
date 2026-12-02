@@ -1632,7 +1632,13 @@ final class PendingAgentSource: AgentSessionSource {
     #if canImport(CmuxMobileLinkFFI)
     /// The prompts sent before the chat loaded (Rust, `cmux_composer_send::chat`, its link never
     /// up): their order, their hold, and the ones given back past it.
-    private let outbox = ChatPromptOutbox(holdMs: chatPromptDefaultHoldMs(), seed: 0)
+    /// With "Keep Sends While Offline" on, a send made while the chat loads waits for its real
+    /// source however long that takes.
+    private let outbox: ChatPromptOutbox = {
+        let outbox = ChatPromptOutbox(holdMs: chatPromptDefaultHoldMs(), seed: 0)
+        outbox.setWaitOffline(on: CmuxMobilePreferences.keepSendsOffline())
+        return outbox
+    }()
     private var wake: Task<Void, Never>?
 
     /// Prompts sent before the chat loaded, oldest first, with when each was sent.
