@@ -509,9 +509,7 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         clipsToBounds = true
         isUserInteractionEnabled = false
         addSubview(webView)
-        if let directory = WebMarkdownRenderer.resourceDirectory {
-            webView.loadFileURL(directory.appendingPathComponent("template.html"), allowingReadAccessTo: directory)
-        }
+        loadTemplate()
         Self.alive.add(1, ordering: .relaxed)
         #if DEBUG
         Self.made.add(1, ordering: .relaxed)
@@ -672,6 +670,24 @@ final class PooledWebView: UIView, WKNavigationDelegate {
     /// What the view shows: content, style and the text size it laid out at.
     static func key(markdown: String, style: WebMarkdownRenderer.Style) -> String {
         "\(style.rawValue)\u{0}\(WebMarkdownRenderer.textSizeKey)\u{0}\(markdown)"
+    }
+
+    #if DEBUG
+    /// Tests: the next web views made load a page that is not there first (a template load that fails).
+    static var failingTemplateLoads = 0
+    #endif
+
+    /// Loads the page template. Until it posts `ready`, renders wait (`pending`).
+    private func loadTemplate() {
+        guard let directory = WebMarkdownRenderer.resourceDirectory else { return }
+        var page = directory.appendingPathComponent("template.html")
+        #if DEBUG
+        if Self.failingTemplateLoads > 0 {
+            Self.failingTemplateLoads -= 1
+            page = directory.appendingPathComponent("no-such-template.html")
+        }
+        #endif
+        webView.loadFileURL(page, allowingReadAccessTo: directory)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
