@@ -9,7 +9,15 @@ export class Store {
   private pendingEvents: { threadId: string; e: StoredEvent }[] = [];
   private flushScheduled = false;
 
-  constructor(readonly sql: SqlDb) {
+  /**
+   * `syncAppend`: write each event before `appendEvent` returns, so an event is in the log
+   * before any client sees it. For a runtime that can drop memory between two events (edge),
+   * where the per-tick batch could be lost after its events were already sent.
+   */
+  constructor(
+    readonly sql: SqlDb,
+    private readonly o: { syncAppend?: boolean } = {},
+  ) {
     sql.exec(`
       CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, json TEXT NOT NULL);
@@ -28,15 +36,28 @@ export class Store {
   putThread(t: ThreadInfo) {
     this.sql.run("INSERT OR REPLACE INTO threads (id, created_at, json) VALUES (?, ?, ?)", t.id, t.createdAt, JSON.stringify(t));
   }
+  /**
+   * The event log is the source of truth for `lastSeq`: appends do not rewrite the thread row,
+   * so after a restart the row can be behind the log, and reusing a seq would overwrite events.
+   */
   threads(limit = 200): ThreadInfo[] {
+    this.flush();
     return this.sql
-      .all<{ json: string }>("SELECT json FROM threads ORDER BY created_at DESC LIMIT ?", limit)
-      .map((r) => JSON.parse(r.json) as ThreadInfo);
+      .all<{ json: string; last: number | null }>(
+        "SELECT json, (SELECT MAX(seq) FROM events WHERE thread_id = threads.id) AS last FROM threads ORDER BY created_at DESC LIMIT ?",
+        limit,
+      )
+      .map((r) => {
+        const t = JSON.parse(r.json) as ThreadInfo;
+        if (r.last != null && r.last > t.lastSeq) t.lastSeq = r.last;
+        return t;
+      });
   }
 
   /** Appends are batched into one transaction per tick: a token stream is many tiny writes. */
   appendEvent(threadId: string, e: StoredEvent) {
     this.pendingEvents.push({ threadId, e });
+    if (this.o.syncAppend) return this.flush();
     if (!this.flushScheduled) {
       this.flushScheduled = true;
       queueMicrotask(() => setTimeout(() => this.flush(), 0));

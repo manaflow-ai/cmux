@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import type { MachineSize } from "@cloud-ts/protocol";
+import { parsePool } from "./config.ts";
 import { Control } from "./control.ts";
 import { Store } from "./db.ts";
 import { LocalDriver } from "./drivers/local.ts";
@@ -10,6 +11,8 @@ import { FEATURES } from "./features/index.ts";
 import type { Feature } from "./features/types.ts";
 import { serve } from "./server.ts";
 import { BunSql } from "./sql.ts";
+
+export { parsePool };
 
 export type StartOptions = {
   port?: number;
@@ -59,15 +62,6 @@ export async function start(o: StartOptions = {}) {
     server.stop(true);
   };
   return { control, server, driver, store, sql, stop, url: `http://127.0.0.1:${server.port}` };
-}
-
-export function parsePool(s: string): Partial<Record<MachineSize, number>> {
-  const out: Partial<Record<MachineSize, number>> = {};
-  for (const p of s.split(",").filter(Boolean)) {
-    const [k, n] = p.split(":");
-    out[k as MachineSize] = Number(n ?? 1);
-  }
-  return out;
 }
 
 if (import.meta.main) {
