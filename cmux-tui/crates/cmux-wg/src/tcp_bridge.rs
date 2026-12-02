@@ -322,7 +322,6 @@ impl TcpStack {
                             if let Some(local) = socket.local_endpoint() {
                                 crate::stall_trace::tcp_write(local.port, &socket.state(), written);
                             }
-                            conn.send.moved(written);
                             pending.advance(written);
                             progressed |= written > 0;
                             if pending.is_empty() {

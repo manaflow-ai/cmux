@@ -31,13 +31,12 @@ use tokio_util::sync::PollSender;
 use crate::config::InterfaceAddress;
 use crate::device::VirtualDevice;
 use crate::error::WgError;
-use crate::send_gate::{SendGate, SendPacer};
 use crate::stream::{Outbound, WgStream};
 use crate::wire::{ip_address, socket_addr};
 
 /// Per-socket receive and transmit buffers. Terminal traffic is small; the
 /// bulk lane (screen replay) benefits from a full window.
-pub(crate) const SOCKET_BUFFER_BYTES: usize = 256 * 1024;
+const SOCKET_BUFFER_BYTES: usize = 256 * 1024;
 /// Set to `1` (or `on`, `true`) to carry data on tunnel TCP SYNs: a connect
 /// holds its SYN up to [`SYN_DATA_HOLD`] for the first write, which rides
 /// on it, and a listener reads a SYN's data and replies once its SYN|ACK is
@@ -151,9 +150,6 @@ pub(crate) struct Conn {
     /// as an error (its peer was removed, or the socket was reset or timed
     /// out before the peer's FIN).
     pub(crate) reset: Arc<AtomicBool>,
-    /// Measures the delivery rate and holds the stream's writes at the
-    /// low-water mark of unsent bytes ([`crate::send_gate`]).
-    pub(crate) send: SendPacer,
 }
 
 pub(crate) struct Listener {
@@ -390,20 +386,7 @@ impl TcpStack {
         self.process_listeners();
         let progressed = self.process_conns();
         self.poll();
-        self.update_send_gates();
         progressed
-    }
-
-    /// Tell each stream how many of its bytes TCP has not sent yet and its
-    /// low-water mark, after the poll that sent what the window allowed;
-    /// a writer held at the mark is woken once there is room.
-    fn update_send_gates(&mut self) {
-        let now = Instant::now();
-        for conn in &mut self.conns {
-            let socket = self.sockets.get::<tcp::Socket>(conn.handle);
-            let srtt = socket.smoothed_rtt().map(|srtt| Duration::from_micros(srtt.total_micros()));
-            conn.send.update(now, socket.send_queue(), socket.unsent_queue(), srtt);
-        }
     }
 
     /// Queue a decrypted packet for the next poll. In tagged mode `origin` is
@@ -556,7 +539,6 @@ impl TcpStack {
         let (inbound_tx, inbound_rx) = mpsc::channel(STREAM_CHANNEL_DEPTH);
         let (outbound_tx, outbound_rx) = mpsc::channel(STREAM_CHANNEL_DEPTH);
         let reset = Arc::new(AtomicBool::new(false));
-        let gate = Arc::new(SendGate::default());
         let stream = WgStream {
             local,
             remote,
@@ -566,7 +548,6 @@ impl TcpStack {
             wake: Arc::clone(&self.wake),
             shutdown_sent: false,
             reset: Arc::clone(&reset),
-            gate: Arc::clone(&gate),
         };
         let conn = Conn {
             handle,
@@ -580,7 +561,6 @@ impl TcpStack {
             remote_fin: false,
             drained: VecDeque::new(),
             reset,
-            send: SendPacer::new(gate),
         };
         (conn, stream)
     }
