@@ -1012,20 +1012,19 @@ class WebLintPrePushTests(unittest.TestCase):
         # 2026-12-02: the laptop's agents skipped a 5-minute lint with a reason or --no-verify; CI runs it anyway.
         self.write("webviews/src/app.ts", "export const app = BAD_LANE;\n")
         self.commit("bad")
+        # CMUX_WEB_LINT_STRICT=1 still lints here and refuses.
+        strict = self.push(CMUX_WEB_LINT_REMOTE="1", CMUX_WEB_LINT_STRICT="1")
+        self.assertNotEqual(strict.returncode, 0, strict.stderr)
+        self.assertNotIn("web lint runs remotely", strict.stderr)
+        # A leftover short skip reason does not refuse it; nothing runs, not even a lint tree.
         env, trees = self.logged_trees()
 
-        result = self.push(CMUX_WEB_LINT_REMOTE="1", **env)
+        result = self.push(CMUX_WEB_LINT_REMOTE="1", CMUX_WEB_LINT_SKIP_REASON="red", **HOOK_DEFAULT, **env)
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("web lint runs remotely on this host (CMUX_WEB_LINT_REMOTE=1)", result.stderr)
         self.assertEqual(trees(), [])
         self.assertNotIn("web lint skipped", result.stderr)
-        # A leftover short skip reason does not refuse it; CMUX_WEB_LINT_STRICT=1 still lints here and refuses.
-        result = self.push(CMUX_WEB_LINT_REMOTE="1", CMUX_WEB_LINT_SKIP_REASON="red")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        strict = self.push(CMUX_WEB_LINT_REMOTE="1", CMUX_WEB_LINT_STRICT="1")
-        self.assertNotEqual(strict.returncode, 0, strict.stderr)
-        self.assertNotIn("web lint runs remotely", strict.stderr)
 
     def lint_range(self, *extra):
         """web_lint_prepush.py on HEAD~1..HEAD, as the fast gates run it on a pull request merged with its base."""
