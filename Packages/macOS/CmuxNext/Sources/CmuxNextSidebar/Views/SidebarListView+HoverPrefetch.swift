@@ -27,9 +27,11 @@ extension SidebarListView {
     /// is the likely next one (a held arrow key reads ahead of itself). Not the pointer's row, so it
     /// leaves `hoverTabSent` alone.
     func forwardStepAhead(_ delta: Int, in order: [WorkspaceID]) {
-        guard let onHoverTab, let active = model.activeWorkspaceID, let at = order.firstIndex(of: active) else { return }
+        guard let active = model.activeWorkspaceID, let at = order.firstIndex(of: active) else { return }
         let next = at + delta
-        onHoverTab(order.indices.contains(next) ? workspaces[order[next]]?.focusedTab : nil)
+        let ahead = order.indices.contains(next) ? order[next] : nil
+        if let ahead { onHoverWorkspace?(ahead) } // the row it heads for warms as a resting pointer's does (workspace-prewarm-DESIGN.md)
+        onHoverTab?(ahead.flatMap { workspaces[$0]?.focusedTab })
     }
 }
 
@@ -39,6 +41,10 @@ extension SidebarViewComponents {
         get { list.onHoverWorkspace }
         set { list.onHoverWorkspace = newValue }
     }
+
+    /// The listed workspaces in the order the sidebar shows them (pinned first). O(rows): read it once per warm-up
+    /// intent, never per pointer move.
+    public var workspaceListOrder: [WorkspaceID] { list.selectionOrder }
 
     /// The tab of the row the person is likely to open next (``SidebarListView/onHoverTab``).
     public var onHoverTab: ((TabID?) -> Void)? {

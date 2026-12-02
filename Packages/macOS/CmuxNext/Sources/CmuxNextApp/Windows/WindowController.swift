@@ -4,6 +4,7 @@ import CmuxNextAgentPane
 import CmuxNextActions
 import CmuxNextCompat
 import CmuxNextDaemonRecovery
+import CmuxNextHibernation
 import CmuxNextHistory
 import CmuxNextBridge
 import CmuxNextBrowser
@@ -51,6 +52,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         }
     },
        teardown: { $0.teardown() }, workspace: { $0.workspace }, isReserved: { [weak self] in self?.services.daemon.store.reserves($0) ?? false })
+    /// What this window is likely to show next, warmed ahead within a memory budget (plans/cmux-next/workspace-prewarm-DESIGN.md).
+    private(set) lazy var prewarm = WorkspacePrewarmer<WorkspaceContentController>(owner: "WorkspacePrewarm", on: services.mainWork, hooks: prewarmHooks)
     /// Workspaces Toggle Left/Right/Top/Bottom Dock created for an empty edge, docked there once the daemon reports
     /// them (`arrangeOnScreen`). In memory only.
     var pendingDocks: [String: DockEdge] = [:]
@@ -191,6 +194,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         content?.teardown()
         content = nil
         reservedContent.drop()
+        prewarm.dropAll()
         parked.values.forEach { $0.teardown() }
         parked.removeAll()
         topPages.teardown()
@@ -277,6 +281,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
             parked[id] = nil
             controller.teardown()
         }
+        prewarm.prune { id, controller in !unlisted.contains(id) && machines.workspace(id: id)?.0 === controller.workspace }
         if state.page.map(showTopPage) == true || showCreation() { return arrangeOnScreen() }
         if let requested, let (workspace, daemon) = machines.workspace(id: requested) { return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
         if requested != nil, state.machineID != MachineRegistry.localID, isWaiting(for: state.machineID) || showPausedMachine(state.machineID) { return }
@@ -318,7 +323,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         if let current = content { park(current, leaving: workspace.id) }
         DebugWorkspaceSwitch.mark(self, "park")
         let reserved = parked[workspace.id] == nil ? reservedContent.take { $0.workspace === workspace } : nil // Cmd-N's, built before the key
-        let controller: WorkspaceContentController, kept = parked.removeValue(forKey: workspace.id) ?? reserved
+        let warmed = parked[workspace.id] == nil && reserved == nil ? prewarm.take(workspace.id, fits: { prewarmFits($0, workspace, daemon) }) : nil // a hover's, built before the click
+        let controller: WorkspaceContentController, kept = parked.removeValue(forKey: workspace.id) ?? reserved ?? warmed
         if let kept, kept.workspace === workspace, kept.daemon === daemon {
             controller = kept
             controller.unpark()
@@ -331,7 +337,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         controller.layoutView.onFramePlaced = { [weak self] in self?.shortcutHints?.scrollDidChange() }
         // One synchronous swap: the old view leaves (its panes stay mounted, paused) and the new
         // one draws in the same frame, its sidebar row already listed (a listed one pays no walk of every row) and selected.
-        DebugWorkspaceSwitch.kind(self, controller === reserved ? "reserved" : controller === kept ? "warm" : "cold")
+        DebugWorkspaceSwitch.kind(self, controller === reserved ? "reserved" : controller === warmed ? "prewarmed" : controller === kept ? "warm" : "cold")
         DebugWorkspaceSwitch.mark(self, "content")
         sidebar.sameTurn.syncNow(rows: sidebar.sameTurn.listsAnotherSpace(than: state.profileID.rawValue) || ((controller !== kept || controller === reserved) && !sidebar.model.lists(SidebarWorkspaceID(workspace.id))))
         DebugWorkspaceSwitch.mark(self, "sidebar")
