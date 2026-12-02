@@ -343,7 +343,16 @@ class App:
         return [int(p) for p in run("pgrep", "-f", os.path.join(self.path, "Contents/MacOS/")).stdout.split()]
 
     def wait_ready(self):
-        return wait(lambda: os.path.exists(SOCKET) and self.rpc("updates.status").get("build"), 90)
+        started = time.time()
+        ready = wait(lambda: os.path.exists(SOCKET) and self.rpc("updates.status").get("build"), 90)
+        print(f"wait_ready: {'up' if ready else 'NOT up'} after {time.time() - started:.1f} s (load {os.getloadavg()[0]:.1f}, cpus {os.cpu_count()})", flush=True)
+        if not ready:
+            # Why the app did not come up, in the log: a crash report, the process list and the app's own log.
+            print("=== wait_ready diagnostics")
+            print("socket exists:", os.path.exists(SOCKET), SOCKET)
+            print(run("bash", "-c", "ls -la ~/Library/Logs/DiagnosticReports 2>&1 | tail -15; for f in ~/Library/Logs/DiagnosticReports/cmux*.ips; do echo == $f; head -c 1500 \"$f\"; done 2>&1 | head -60; pgrep -fl 'Contents/MacOS/cmux' 2>&1; echo ---app.log; tail -40 \"$APPLOG\" 2>&1", env={**os.environ, "APPLOG": os.path.join(os.path.dirname(self.config), "app.log")}).stdout)
+            print(run("bash", "-c", "ps -axww -o pid=,etime=,%cpu=,command= | grep -i -E 'cmux|acpmux|Autoupdate|Sparkle|open ' | grep -v grep | cut -c1-240; uptime").stdout)
+        return ready
 
     def status(self):
         return self.rpc("updates.status")
@@ -643,6 +652,10 @@ def new_tab_send(work):
            f"{time.time() - started:.1f} s; session {session}, streamed {acp.text(session) if session else None!r}")
 
 
+class SetupFailed(Exception):
+    """The older build never started: the run has nothing to check, so it ends red at once."""
+
+
 class StableDone(Exception):
     """The stable run is finished (its one leg is the click path); skip the nightly-only legs."""
 
@@ -689,7 +702,12 @@ def main():
         record("installed the older build", bundle_build(path) == from_item["build"], bundle_build(path))
 
         app = App(path, config)
-        record("older build launched, control socket answers", bool(app.launch(log)))
+        launched = bool(app.launch(log))
+        record("older build launched, control socket answers", launched)
+        if not launched:
+            # Nothing after this can say anything about the update: every later step would wait out its own
+            # timeout (27 min in run 46852854854). Stop here, red, with the diagnostics above.
+            raise SetupFailed()
         if opts.channel == "stable":
             stable_click_leg(app, path, to_item)
         note_sessions(work)
@@ -818,6 +836,8 @@ def main():
 
         record("rollback refused when the store schema is newer", "PENDING", "cmux update rollback is not built yet")
     except StableDone:
+        pass
+    except SetupFailed:
         pass
     finally:
         try:
