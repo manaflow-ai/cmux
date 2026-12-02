@@ -4,14 +4,14 @@
 // (the host's animations-off setting forces every delay to 0): it fires once, or is cleared when the
 // page draws and this leaves. The status is announced all along; only the spinner waits.
 import { useEffect, useState } from "react";
+import { PANE_MARK_DELAY_MS as LATE_MS } from "./paneLoadingTiming";
 import { Spinner } from "./conversation/icons";
-import { PANE_MARK_DELAY_MS } from "./paneLoadingTiming";
 
 export function PaneLoadingMark({ label }: { label: string }) {
   const [late, setLate] = useState(false);
   useEffect(() => {
     // timeout: a page that draws within the host's beat shows no spinner; cleared when it leaves.
-    const timer = setTimeout(() => setLate(true), PANE_MARK_DELAY_MS);
+    const timer = setTimeout(() => setLate(true), LATE_MS);
     return () => clearTimeout(timer);
   }, []);
   return (
