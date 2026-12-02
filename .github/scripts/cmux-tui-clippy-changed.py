@@ -744,7 +744,8 @@ def main(argv: list[str] | None = None) -> int:
                                      only=ratchet_reach(repo, selected))
             return panic_ratchet(repo, packages, any(name in libs for name in selected), ", ".join(selected),
                                  args.panic_ratchet, compare, libs)
-        command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, excluded, HACK in workspace.values()), *args_for_lint]
+        package_args = packages if args.size_out else seeded_scope(packages, excluded, HACK in workspace.values())
+        command = ["cargo", "clippy", "--locked", "--keep-going", *package_args, *args_for_lint]
         scope = ", ".join(selected)
         touched_members = changed
     if args.size_out:
@@ -790,8 +791,6 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(f"::warning title=cmux-tui clippy::cargo exited {result.rc} on lints only for {scope}; "
               f"lints never fail this check, so it passes (fix them forward)")
-        if own_lints == 0 and not excluded:
-            record_reusable_compile()
         return 0
     rc, red_files = result.rc, result.red_files
     if rc and (oops := load_isolate(repo)):
