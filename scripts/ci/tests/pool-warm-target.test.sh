@@ -100,11 +100,14 @@ rm -f "$slot/.cmux-testbox-source-mtimes.tsv"; checkout_again; restore
 grep -q "has no recorded build" "$TMP/restore.log" && [[ ! -e "$slot" ]] || fail "a tree without a manifest is moved out"
 rm -rf "$repo/ws/target"
 
-# An empty pool tree with the R2 fallback on: not linked, so the R2 cargo restore runs.
-rm -rf "$TMP/home/.cache"; : > "$TMP/out"; TARGET=""
+# An empty pool tree (a VM nothing is kept for yet): not linked, so the R2 cargo restore runs, and
+# record keeps this job's tree. (restore_pool prints the miss; the pool runner never takes the
+# sticky-disk branch that once printed "R2 cargo build restores instead".)
+rm -rf "$TMP/home/.cache"; : > "$TMP/out"; : > "$TMP/env"; TARGET=""
 CMUX_POOL_WARM_TARGET_MISS_R2=1 pool restore > "$TMP/restore.log"
-grep -q "R2 cargo build restores instead" "$TMP/restore.log" || fail "an empty pool tree defers to R2"
-[[ ! -s "$TMP/env" && ! -s "$TMP/out" ]] || fail "a deferred miss links nothing"
+grep -q "nothing kept for this VM yet); R2 restore" "$TMP/restore.log" || fail "an empty pool tree defers to R2"
+! grep -q 'linked=true' "$TMP/out" && [[ ! -s "$TMP/env" ]] || fail "a deferred miss links nothing"
+grep -qx "keep=true" "$TMP/out" || fail "a deferred miss still keeps this job's tree"
 
 # Anywhere else: nothing linked, nothing recorded.
 : > "$TMP/out"
