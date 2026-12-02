@@ -12,13 +12,13 @@ selects (`--selected-out`: the changed workspace members and every member that d
 dependency and the files its sources name (scripts/ci/cargo_test_verdict.py tested_crate_inputs, the reader
 affected_jobs.py routes by), the workspace files (affected-jobs.json `workspace_inputs`: manifest, lock, toolchain,
 cargo and clippy config), every submodule's commit, cargo-hakari's workspace-hack member (named beside the selection over a seeded target),
-and the job's own scripts and workflow. Both the merged-tree and selected-input keys also hash the base-to-merge
-delta in cmux-tui/. The compile selects and splits targets using that delta, and its changed-line lint verdict
-depends on which lines the merge adds or edits, even when the resulting source is identical.
+and the job's own scripts and workflow. Both keys also hash the base-to-merge delta in cmux-tui/ and whether the
+restored workspace seed changes Cargo's scope. The delta decides which targets and changed lines the job checks,
+even when the resulting source is identical.
 
 An unread comparison or input prints no key. Only a pull request reuses (.github/actions/tree-result).
 
-    compile_rust_inputs_key.py --base REV (--whole-tree | --names FILE) [--repo ROOT] [--rev HEAD]
+    compile_rust_inputs_key.py --base REV (--whole-tree | --names FILE) [--seed-dir DIR] [--repo ROOT] [--rev HEAD]
 
 Tests: tests/test_ci_compile_rust_inputs_key.py.
 """
@@ -40,7 +40,8 @@ import git_tree  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = "cmux-tui"
-KEY_VERSION = "compile-rust-verdict-2"
+KEY_VERSION = "compile-rust-verdict-3"
+SEED_MARKER = ".cmux-clippy-workspace-seed"
 # cargo-hakari's member: the compile names it beside the selection when the target holds the base seed
 # (cmux-tui-clippy-changed.py seeded_scope), so its manifest is always an input.
 HACK = "cmux-workspace-hack"
@@ -51,6 +52,7 @@ JOB_FILES = (
     ".github/actions/setup-cmux-tui-rust/",
     ".github/scripts/cmux-tui-clippy-changed.py",
     ".github/scripts/cmux-tui-fmt-changed.py",
+    "scripts/install-zig-ci.sh",
     "scripts/cmux-next/rust_panic_ratchet.py",
     "scripts/ci/compile_rust_inputs_key.py",
     "scripts/ci/cargo_test_verdict.py",
@@ -73,9 +75,11 @@ def package_dirs(tree: git_tree.GitTree) -> dict[str, str]:
     return found
 
 
-def inputs(tree: git_tree.GitTree, names: list[str], workspace_inputs: list[str]) -> list[str]:
-    """Every path the compile of NAMES reads at TREE. Raises KeyError for a name no package has."""
+def inputs(tree: git_tree.GitTree, names: list[str], workspace_inputs: list[str], seeded: bool) -> list[str]:
+    """Every path the compile of NAMES reads at TREE."""
     dirs = package_dirs(tree)
+    if seeded and HACK not in dirs:
+        raise ValueError("the workspace seed expands the compile beyond the selected packages")
     found = set(workspace_inputs) | set(JOB_FILES)
     # Every submodule's commit: a build script that reads one (ghostty-vt-sys, ghostty-next) reads files the tree
     # lists only as the gitlink, so a bump of any submodule is a new key.
@@ -90,18 +94,18 @@ def comparison(tree: git_tree.GitTree, base: str) -> bytes:
     return tree.git("diff", "--raw", "-z", "--no-abbrev", "--no-renames", base, tree.ref, "--", WORKSPACE)
 
 
-def whole_tree_key(tree: git_tree.GitTree, base: str) -> str:
-    digest = hashlib.sha256(f"{KEY_VERSION}\0tree\0".encode())
+def whole_tree_key(tree: git_tree.GitTree, base: str, *, seeded: bool = False) -> str:
+    digest = hashlib.sha256(f"{KEY_VERSION}\0tree\0{seeded}\0".encode())
     digest.update(tree.git("rev-parse", f"{tree.ref}^{{tree}}"))
     digest.update(comparison(tree, base))
     return digest.hexdigest()
 
 
-def key(tree: git_tree.GitTree, base: str, names: list[str], workspace_inputs: list[str]) -> str:
+def key(tree: git_tree.GitTree, base: str, names: list[str], workspace_inputs: list[str], *, seeded: bool = False) -> str:
     entries = tree.entries()
     names = sorted(set(names))
-    digest = hashlib.sha256(f"{KEY_VERSION}\0{','.join(names)}\0".encode())
-    for entry in inputs(tree, names, workspace_inputs):
+    digest = hashlib.sha256(f"{KEY_VERSION}\0inputs\0{seeded}\0{','.join(names)}\0".encode())
+    for entry in inputs(tree, names, workspace_inputs, seeded):
         path = entry.rstrip("/")
         found = entries.get(path)
         if found is not None and found[0] == git_tree.SYMLINK:
@@ -118,20 +122,23 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--whole-tree", action="store_true")
     mode.add_argument("--names", type=Path, help="cmux-tui-clippy-changed.py --selected-out's file")
+    parser.add_argument("--seed-dir", default="", help="the target directory restored by the Clippy seed step")
     parser.add_argument("--repo", type=Path, default=ROOT)
     parser.add_argument("--rev", default="HEAD")
     args = parser.parse_args(argv)
     try:
+        target = args.seed_dir or os.environ.get("CARGO_TARGET_DIR")
+        seeded = bool(target and (Path(target) / SEED_MARKER).is_file())
         with git_tree.GitTree(args.repo, args.rev) as tree:
             if args.whole_tree:
-                value = whole_tree_key(tree, args.base)
+                value = whole_tree_key(tree, args.base, seeded=seeded)
             else:
                 names = args.names.read_text(encoding="utf-8").split()
                 if not names:
                     raise ValueError("no selected packages")
                 workspace_inputs = json.loads(
                     (args.repo / "scripts/ci/affected-jobs.json").read_text(encoding="utf-8"))["workspace_inputs"]
-                value = key(tree, args.base, names, workspace_inputs)
+                value = key(tree, args.base, names, workspace_inputs, seeded=seeded)
     except (OSError, ValueError, KeyError, git_tree.Unreadable) as why:  # TOMLDecodeError is a ValueError
         print(f"compile_rust_inputs_key: no key ({type(why).__name__}: {why}); the job compiles", file=sys.stderr)
         return 0

@@ -790,8 +790,6 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(f"::warning title=cmux-tui clippy::cargo exited {result.rc} on lints only for {scope}; "
               f"lints never fail this check, so it passes (fix them forward)")
-        if own_lints == 0 and not excluded:
-            record_reusable_compile()
         return 0
     rc, red_files = result.rc, result.red_files
     if rc and (oops := load_isolate(repo)):
