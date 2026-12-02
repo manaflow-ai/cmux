@@ -140,7 +140,9 @@ final class AgentCallsCaptureUITests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_DEV_AGENT_CALL"] = scenario
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", page]
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", page,
+                                // The app's own Appearance setting wins over the device's: draw the mode asked for.
+                                "-cmuxMobile.settings.appearance", XCUIDevice.shared.appearance == .dark ? "dark" : "light"]
         app.launch()
         let allow = springboard.alerts.buttons["Allow"].firstMatch
         if allow.waitForExistence(timeout: 3) { allow.tap() }

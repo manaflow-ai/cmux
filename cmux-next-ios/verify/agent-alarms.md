@@ -122,7 +122,9 @@ calls"), so it rings with cmux closed, swiped away, the phone locked, or with no
   extension's own chain, alarm step included, on a push given at launch. That is the cold-start
   stand-in for "cmux was not running". The DEBUG hooks `CMUX_MOBILE_DEV_AGENT_ALARM_FEED`,
   `_CLOSE` and `_MAC_OFFLINE` (`AgentAlarmDebug.swift`) drive the Feed and Mac watch paths
-  without a Mac.
+  without a Mac. `CMUX_MOBILE_DEV_AGENT_ALARM_AUTH=denied` (`AgentAlarmRinger.swift`) reads
+  AlarmKit as denied, for the denied page on a simulator that already allowed alarms. The
+  iOS 26.5 simulator asks and allows; the iOS 27.2 simulator denies AlarmKit without asking.
 - Phone: with Agent Alarms on, swipe cmux away, lock the phone, and have an agent on the Mac
   ask for permission. The phone rings within seconds. A second ask within 30 s shows only its
   notification.

@@ -164,7 +164,9 @@ final class AgentAlarmsCaptureUITests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         for (key, value) in environment { app.launchEnvironment[key] = value }
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", tab]
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", tab,
+                                // The app's own Appearance setting wins over the device's: draw the mode asked for.
+                                "-cmuxMobile.settings.appearance", XCUIDevice.shared.appearance == .dark ? "dark" : "light"]
         if let page { app.launchArguments += ["-cmux-mobile-settings-page", page] }
         app.launch()
         // The push stand-in asks for notification permission once.

@@ -110,7 +110,19 @@ public struct AgentAlarmRinger: AgentAlarmRinging {
 
     public init() {}
 
+    /// DEBUG only: `CMUX_MOBILE_DEV_AGENT_ALARM_AUTH=denied` reads AlarmKit as denied, so a
+    /// simulator that already allowed alarms can still show the denied page. Release builds
+    /// always ask AlarmKit.
+    static var devDenied: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["CMUX_MOBILE_DEV_AGENT_ALARM_AUTH"] == "denied"
+        #else
+        false
+        #endif
+    }
+
     public func authorization() -> AgentAlarmAuthorization {
+        if Self.devDenied { return .denied }
         switch AlarmManager.shared.authorizationState {
         case .authorized: .authorized
         case .denied: .denied
@@ -120,6 +132,7 @@ public struct AgentAlarmRinger: AgentAlarmRinging {
     }
 
     public func requestAuthorization() async -> AgentAlarmAuthorization {
+        if Self.devDenied { return .denied }
         do {
             switch try await AlarmManager.shared.requestAuthorization() {
             case .authorized: return .authorized
