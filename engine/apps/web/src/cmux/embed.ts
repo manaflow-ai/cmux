@@ -32,7 +32,9 @@ export const CMUX_THREAD_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 let state: EmbedState | null = null;
 
 function readState(): EmbedState {
-  if (typeof window === "undefined") return { embedded: false, showSidebar: true, bootThread: null };
+  if (typeof window === "undefined") {
+    return { embedded: false, showSidebar: true, bootThread: null };
+  }
   const params = new URLSearchParams(window.location.search);
   const embedded = params.get("embed") === "cmux" || isCmuxEngineBridgeAvailable();
   const thread = params.get("thread");
