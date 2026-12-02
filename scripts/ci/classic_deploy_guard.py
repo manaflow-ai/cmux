@@ -20,11 +20,25 @@ judges the commit that is about to ship.
 
 The range is everything since the last deploy this guard passed (this workflow's last green push run), not only
 the push: a refused commit stays on main after its deployment is cancelled, so the next push would ship it too.
-It stays refused until its pull request gets the label: a later revert does not clear it, because a path's
-name alone cannot show its content is gone (a rename carries it on under another name). Before the first green
-run the baseline is `deploy_guard.seed_baseline` (the commit this guard landed in), so refusals can never move
-it forward. A push that does not contain the baseline (a history rewrite) is refused, since its commits cannot
-all be listed.
+It stays refused until its pull request gets the label, or until production serves it: a later revert does not
+clear it, because a path's name alone cannot show its content is gone (a rename carries it on under another name).
+Before the first green run the baseline is `deploy_guard.seed_baseline` (the commit this guard landed in), so
+refusals can never move it forward.
+
+A commit production already serves has shipped, so the baseline moves up to the live production deployment's
+commit when that commit is on main strictly between the green baseline and the push (2026-12-02, run 46811508130:
+refused commits that were already live on cmux.com cancelled every later push, an approved teammate merge
+included). The live commit is read from Vercel (`deploy_guard.production_domain`); when it cannot be read, is not
+READY, was deployed from an edited tree, belongs to another Vercel project, is not older than the push, or is not
+newer than the green baseline, the green baseline stays. Only the push run reads it: the docs caller passes no
+Vercel token, since a commit live on cmux.com has not shipped to the docs projects, and judges from its own last
+green docs-channels run (`--baseline-workflow`), which the push run's live skip cannot move. Anyone who can set it
+can deploy production directly, so trusting it grants nothing new; it also means a hand deploy of a main commit
+approves every commit up to it. While the live commit's own push run has not finished (it may still refuse it),
+the green baseline stays. Accepted trade-off: a refused commit whose deploy went live before the cancel step
+reached it passes the next push unless production is rolled back first (the cancel step's failure says so).
+
+A push that does not contain the baseline (a history rewrite) is refused, since its commits cannot all be listed.
 
 Leo, 2026-11-04: "apparently the api if we change it it'll auto deploy so we wanna make extra sure we dont change
 it for clasisc".
@@ -218,8 +232,9 @@ class GitHub:
     def __init__(self, repo: str, token: str | None, request: Callable[..., object] | None = None):
         self.repo, self.token, self.request = repo, token, request
 
-    def get(self, path: str) -> object:
-        return (self.request or _request)(f"{GITHUB_API}/repos/{self.repo}/{path}", self.token)
+    def get(self, path: str, sleep: Callable[[float], None] | None = None) -> object:
+        return (self.request or _request)(f"{GITHUB_API}/repos/{self.repo}/{path}", self.token,
+                                          **({"sleep": sleep} if sleep else {}))
 
     def baseline(self, workflow: str, branch: str) -> str | None:
         """The commit of WORKFLOW's last green push run on BRANCH: the last deploy the guard let through. Every
@@ -229,6 +244,17 @@ class GitHub:
             raise Unreadable(f"{workflow}'s runs returned no object")
         listed = runs.get("workflow_runs") or []
         return listed[0].get("head_sha") if listed else None
+
+    def precedes(self, older: str, newer: str, wait: bool = True) -> bool:
+        """OLDER is a strict ancestor of NEWER (compare OLDER...NEWER is ahead). WAIT=False: give up on a rate limit."""
+        compare = self.get(f"compare/{older}...{newer}?per_page=1", sleep=None if wait else _no_wait)
+        return isinstance(compare, dict) and compare.get("status") == "ahead"
+
+    def run_going(self, workflow: str, sha: str) -> bool:
+        """A push run of WORKFLOW for SHA has not finished, or none is listed yet (it may still refuse SHA)."""
+        runs = self.get(f"actions/workflows/{workflow}/runs?head_sha={sha}&event=push", sleep=_no_wait)
+        listed = runs.get("workflow_runs") if isinstance(runs, dict) else None
+        return not listed or any(run.get("status") != "completed" for run in listed)  # none listed: not yet
 
     def commits(self, before: str, after: str) -> list[str]:
         """The commits from BEFORE to AFTER, oldest first, all of them (compare pages past its 250-commit answer).
@@ -335,6 +361,54 @@ class GitFiles:
         return [line for line in out.splitlines() if line]
 
 
+def live_production_sha(config: dict, token: str, team: str,
+                        request: Callable[..., object] | None = None) -> str | None:
+    """The commit the production domain serves now (its READY production deployment), or None."""
+    domain = config["deploy_guard"]["production_domain"]
+    url = f"{VERCEL_API}/v13/deployments/{domain}?{urllib.parse.urlencode({'teamId': team})}"
+    if request:
+        live = request(url, token, accept="application/json")
+    else:  # no rate-limit wait: the green baseline is the answer at once, and the cancel step must not be delayed
+        live = _request(url, token, accept="application/json", timeout=10, sleep=_no_wait)
+    if not isinstance(live, dict) or live.get("target") != "production":
+        return None
+    if live.get("name") != config["deploy_guard"]["vercel_project"]:
+        return None  # the domain moved to another project: its commit says nothing about classic's deploys
+    if (live.get("readyState") or live.get("state")) != "READY":
+        return None
+    meta = live.get("meta") or {}
+    if any(str(meta.get(key, "")).lower() in ("1", "true") for key in ("gitDirty", "githubCommitDirty")):
+        return None  # deployed from an edited tree: it does not serve the commit it names
+    sha = str(meta.get("githubCommitSha") or "")
+    return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
+
+
+def _no_wait(seconds: float) -> None:
+    raise Unreadable(f"rate limited for {seconds:.0f} s")
+
+
+def live_baseline(config: dict, github: "GitHub", base: str, after: str) -> tuple[str, str | None]:
+    """BASE, or the live production commit when it is later than BASE and earlier than AFTER. (base, notice)
+
+    Never AFTER itself: a push whose own deploy went live before this read is still judged."""
+    token, team = os.environ.get("VERCEL_TOKEN"), os.environ.get("VERCEL_ORG_ID")
+    if not token or not team:
+        return base, None
+    try:
+        live = live_production_sha(config, token, team)
+        if not live or live == base:
+            return base, None
+        if github.precedes(base, live, wait=False) and github.precedes(live, after, wait=False):
+            if github.run_going(WORKFLOW, live):
+                return base, (f"production serves {live[:12]}, whose own guard run has not finished; "
+                              f"judging from {base[:12]}")
+            return live, (f"{live[:12]} is live in production ({config['deploy_guard']['production_domain']}), "
+                          f"after {base[:12]}: its commits have shipped and are not judged again")
+        return base, f"production serves {live[:12]}, which is not between {base[:12]} and {after[:12]} on main"
+    except Exception as exc:  # noqa: BLE001  (the green baseline is the stricter answer)
+        return base, f"the live production commit could not be read ({exc}); judging from {base[:12]}"
+
+
 def cancel_deploy(config: dict, sha: str, token: str, team: str, wait_s: float, step_s: float = 15,
                   request: Callable[..., object] | None = None, sleep: Callable[[float], None] = time.sleep,
                   clock: Callable[[], float] = time.monotonic) -> tuple[int, list[str]]:
@@ -361,7 +435,8 @@ def cancel_deploy(config: dict, sha: str, token: str, team: str, wait_s: float, 
             out.append(f"::notice::Cancelled Vercel production deployment {d.get('url') or d['uid']} of {sha[:12]}")
         if live:
             out.append(f"::error::{sha[:12]} went live on Vercel ({live[0].get('url')}) before the guard could "
-                       "cancel it; roll it back by hand (Vercel Instant Rollback)")
+                       "cancel it; roll it back by hand (Vercel Instant Rollback) now: once a later push run "
+                       "passes while production serves it, the guard does not judge it again")
             return 1, out
         if pending:
             return 0, out
@@ -385,6 +460,10 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--before", default="")
     check.add_argument("--after", required=True)
     check.add_argument("--branch", default="main")
+    check.add_argument("--baseline-workflow", default=WORKFLOW,
+                       help="whose last green push run is the baseline: this workflow for the push run, "
+                            "docs-channels.yml for the docs role (a push run green through the live skip has not "
+                            "shipped those commits to the docs projects)")
     check.add_argument("--baseline", choices=("auto", "before"), default="auto",
                        help="auto: judge every commit since this workflow's last green push run (else the seed "
                             "baseline); before: a dry run of --after alone")
@@ -399,10 +478,18 @@ def main(argv: list[str] | None = None) -> int:
         base = args.before
         try:
             if args.baseline == "auto":
-                approved = github.baseline(WORKFLOW, args.branch)
-                base = approved or config["deploy_guard"]["seed_baseline"]
-                print(f"::notice::Judging every commit since {base[:12]}, "
-                      + ("the last deploy this guard passed" if approved else "the seed baseline (no green run yet)"))
+                seed = config["deploy_guard"]["seed_baseline"]
+                approved = github.baseline(args.baseline_workflow, args.branch)
+                if approved and args.baseline_workflow != WORKFLOW and approved != seed \
+                        and not github.precedes(seed, approved):
+                    approved = None  # a green docs run from before this guard judged nothing
+                base = approved or seed
+                print(f"::notice::The last deploy this guard passed is {base[:12]}"
+                      + ("" if approved else " (the seed baseline: no green run yet)"))
+                base, note = live_baseline(config, github, base, args.after)
+                if note:
+                    print(f"::notice::{note}")
+                print(f"::notice::Judging every commit since {base[:12]}")
                 commits = github.commits(base, args.after)
             else:
                 commits = [args.after]  # a dry run of one commit

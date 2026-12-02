@@ -13,6 +13,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
+import urllib.error
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -112,7 +114,8 @@ class FakeApi:
     def __init__(self, routes: dict[str, object]):
         self.routes, self.calls = routes, []
 
-    def __call__(self, url: str, token: str | None, method: str = "GET", accept: str = "", timeout: float = 30):
+    def __call__(self, url: str, token: str | None, method: str = "GET", accept: str = "", timeout: float = 30,
+                 sleep: object = None):
         self.calls.append((method, url))
         for key, value in self.routes.items():
             if re.search(key, url) and (method == "GET" or key.startswith(method)):
@@ -187,6 +190,7 @@ class GitHubReaderTests(unittest.TestCase):
 
 NO_RUNS = {"workflow_runs": []}
 BASE, A, R, B = "0" * 39 + "1", "1" * 40, "2" * 40, "3" * 40
+SEED = CFG["deploy_guard"]["seed_baseline"]
 API, PAGE = "web/app/api/vm/route.ts", "web/app/(site)/pricing/page.tsx"
 
 
@@ -347,6 +351,201 @@ class BaselineTests(unittest.TestCase):
         api = push_api("f" * 40, {}, {B: [PAGE]}, {B: [pr(2, user=MATE, sha=B)]})
         self.assertEqual(run_check(api, "--before", "", "--after", B, "--baseline", "before")[0], 0)
         self.assertFalse([url for _m, url in api.calls if "actions/workflows" in url])
+
+
+def live_api(live: object, compares: dict[str, str], commits: list[str]) -> "FakeApi":
+    """BASE is the last green run; production serves LIVE; the push lands B. COMPARES maps "X...Y" to a status."""
+    routes: dict[str, object] = {
+        "actions/workflows/classic-deploy-guard.yml/runs\\?branch=main&event=push&status=success":
+            {"workflow_runs": [{"head_sha": BASE}]},
+        r"api\.vercel\.com/v13/deployments/cmux\.com\?": live,
+        r"actions/workflows/classic-deploy-guard\.yml/runs\?head_sha=": {"workflow_runs": [{"status": "completed"}]},
+    }
+    for pair, status in compares.items():
+        routes[rf"compare/{re.escape(pair)}\?per_page=1$"] = {"status": status, "total_commits": 1, "commits": []}
+    files = {A: [API], B: [PAGE]}
+    pulls = {A: [pr(1, sha=A)], B: [pr(2, user=MATE, sha=B)]}
+    for sha in commits:
+        routes[rf"commits/{sha}\?"] = {"files": [{"filename": p} for p in files[sha]]}
+        routes[rf"commits/{sha}/pulls"] = pulls[sha]
+    routes[rf"compare/{BASE}\.\.\.{B}\?per_page=100"] = {
+        "status": "ahead", "total_commits": 2, "commits": [{"sha": A}, {"sha": B}]}
+    routes[rf"compare/{A}\.\.\.{B}\?per_page=100"] = {"status": "ahead", "total_commits": 1, "commits": [{"sha": B}]}
+    return FakeApi(routes)
+
+
+def production(sha: str, state: str = "READY", name: str = "cmux") -> dict:
+    return {"name": name, "target": "production", "readyState": state, "meta": {"githubCommitSha": sha}}
+
+
+class LiveProductionBaselineTests(unittest.TestCase):
+    """2026-12-02 (run 46811508130): main's guard stayed red on refused commits that were already live on cmux.com,
+    so every later push was cancelled, an approved teammate merge included, and production needed a hand deploy.
+    A commit production already serves has shipped; refusing it again only blocks what comes after it.
+
+    Accepted trade-off (Lawrence, 2026-12-02: "check only commits since the live deploy sha"): a refused commit
+    whose deploy went live before the cancel step reached it (the cancel step fails "went live ... roll it back")
+    is not refused again by the next push unless production is rolled back first."""
+
+    def run_live(self, api: "FakeApi", env: dict[str, str] | None = None,
+                 extra: tuple[str, ...] = ()) -> tuple[int, str]:
+        env = {"VERCEL_TOKEN": "t", "VERCEL_ORG_ID": "team_x"} if env is None else env
+        with unittest.mock.patch.dict(os.environ, env, clear=False):
+            for key in ("VERCEL_TOKEN", "VERCEL_ORG_ID"):
+                if key not in env:
+                    os.environ.pop(key, None)
+            return run_check(api, "--before", A, "--after", B, *extra)
+
+    def test_a_refused_commit_already_live_is_not_judged_again(self) -> None:
+        api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [B])
+        code, out = self.run_live(api)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"compare/{A}...{B}?per_page=100", " ".join(url for _m, url in api.calls))
+        self.assertIn("production", out)
+
+    def test_a_refused_commit_that_went_live_before_its_cancel_passes_the_next_push(self) -> None:
+        # A is a non-teammate PR without the label (refused); its deploy reached READY before the cancel.
+        api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [B])
+        self.assertEqual(self.run_live(api)[0], 0)
+        self.assertFalse([url for _m, url in api.calls if f"commits/{A}" in url])
+
+    def test_the_pushs_own_live_deploy_does_not_pass_it(self) -> None:
+        # Review of #72548: B's refused deploy is READY before the check reads Vercel. B is still judged.
+        api = live_api(production(B), {f"{BASE}...{B}": "ahead", f"{B}...{B}": "identical"}, [A, B])
+        api.routes[rf"commits/{B}/pulls"] = [pr(2, sha=B)]
+        api.routes[rf"commits/{B}\?"] = {"files": [{"filename": API}]}
+        api.routes[rf"compare/{B}\.\.\.{B}\?per_page=100"] = {"status": "identical", "total_commits": 0, "commits": []}
+        code, out = self.run_live(api)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"commits/{B}/pulls", " ".join(url for _m, url in api.calls))
+
+    def test_a_live_commit_whose_own_guard_run_is_still_going_is_not_a_baseline(self) -> None:
+        # Review of #72548: overlapping pushes. A's deploy is READY before A's run cancels it; B's run must not
+        # skip A while A's run can still refuse it.
+        api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [A, B])
+        api.routes[r"actions/workflows/classic-deploy-guard\.yml/runs\?head_sha="] = {
+            "workflow_runs": [{"status": "in_progress"}]}
+        code, out = self.run_live(api)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"head_sha={A}", " ".join(url for _m, url in api.calls))
+
+    def test_a_live_commit_with_no_guard_run_listed_yet_is_not_a_baseline(self) -> None:
+        api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [A, B])
+        api.routes[r"actions/workflows/classic-deploy-guard\.yml/runs\?head_sha="] = {"workflow_runs": []}
+        self.assertEqual(self.run_live(api)[0], 1)
+
+    def test_the_docs_seed_check_waits_out_a_rate_limit(self) -> None:
+        # Review of #72548: only the best-effort live read gives up at once; the docs seed check waits like the rest.
+        waited: list[str] = []
+        api = live_api(production(A), {}, [A, B])
+        api.routes["actions/workflows/docs-channels.yml/runs\\?branch=main&event=push&status=success"] = {
+            "workflow_runs": [{"head_sha": BASE}]}
+
+        def compare(url: str, token: object, method: str = "GET", accept: str = "", timeout: float = 30,
+                    sleep: object = None) -> object:
+            if f"compare/{SEED}...{BASE}?per_page=1" in url:
+                waited.append("no-wait" if sleep is guard._no_wait else "waits")
+                return {"status": "ahead"}
+            return api(url, token, method, accept, timeout, sleep)
+
+        original = guard._request
+        guard._request = compare
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                guard.main(["check", "--repo", "o/r", "--before", A, "--after", B,
+                            "--baseline-workflow", "docs-channels.yml"])
+        finally:
+            guard._request = original
+        self.assertEqual(waited, ["waits"])
+
+    def test_a_live_deploy_of_another_vercel_project_keeps_the_green_baseline(self) -> None:
+        api = live_api(production(A, name="cmux-next-site"), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"},
+                       [A, B])
+        self.assertEqual(self.run_live(api)[0], 1)
+
+    def test_a_live_deploy_off_mains_history_keeps_the_green_baseline(self) -> None:
+        api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "diverged"}, [A, B])
+        code, out = self.run_live(api)
+        self.assertEqual(code, 1, out)
+        self.assertIn(A[:12], out)
+
+    def test_a_live_deploy_older_than_the_green_baseline_keeps_it(self) -> None:
+        api = live_api(production(A), {f"{BASE}...{A}": "behind", f"{A}...{B}": "ahead"}, [A, B])
+        self.assertEqual(self.run_live(api)[0], 1)
+
+    def test_a_production_deploy_that_is_not_ready_is_not_a_baseline(self) -> None:
+        api = live_api(production(A, "BUILDING"), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [A, B])
+        self.assertEqual(self.run_live(api)[0], 1)
+
+    def test_an_unreadable_production_deploy_keeps_the_green_baseline(self) -> None:
+        api = live_api(lambda _url: (_ for _ in ()).throw(guard.Unreadable("vercel down")),
+                       {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [A, B])
+        code, out = self.run_live(api)
+        self.assertEqual(code, 1, out)
+        self.assertIn("vercel down", out)
+
+    def test_without_vercel_credentials_the_green_baseline_stays(self) -> None:
+        api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [A, B])
+        self.assertEqual(self.run_live(api, env={})[0], 1)
+        self.assertFalse([url for _m, url in api.calls if "vercel" in url])
+
+    def test_the_check_step_gets_the_vercel_read_credentials(self) -> None:
+        text = WORKFLOW.read_text()
+        check = text[text.index("Judge the commits"):text.index("Cancel the refused")]
+        # Not on workflow_dispatch: a dry run of one commit never reads the live deploy.
+        self.assertIn("VERCEL_TOKEN: ${{ github.event_name != 'workflow_dispatch' && secrets.VERCEL_TOKEN || '' }}",
+                      check)
+        self.assertIn("VERCEL_ORG_ID: ${{ github.event_name != 'workflow_dispatch' && secrets.VERCEL_ORG_ID || '' }}",
+                      check)
+        self.assertEqual(CFG["deploy_guard"]["production_domain"], "cmux.com")
+
+    def test_the_docs_caller_stays_on_the_green_baseline(self) -> None:
+        # Review of #72548: live on cmux.com does not mean the docs projects shipped it; docs refuses past a refusal.
+        text = DOCS.read_text()
+        guard_job = text[text.index("  guard:"):text.index("  nightly:")]
+        self.assertNotIn("VERCEL_TOKEN", guard_job)
+        self.assertNotIn("VERCEL_ORG_ID", guard_job)
+
+    def test_the_docs_role_judges_from_its_own_last_green_docs_run(self) -> None:
+        # Review of #72548: a push run green through the live skip must not move the docs projects' baseline.
+        api = live_api(production(A), {f"{SEED}...{BASE}": "ahead"}, [A, B])
+        api.routes["actions/workflows/docs-channels.yml/runs\\?branch=main&event=push&status=success"] = {
+            "workflow_runs": [{"head_sha": BASE}]}
+        api.routes["actions/workflows/classic-deploy-guard.yml/runs"] = {"workflow_runs": [{"head_sha": A}]}
+        code, out = self.run_live(api, env={}, extra=("--baseline-workflow", "docs-channels.yml"))
+        self.assertEqual(code, 1, out)
+        self.assertFalse([url for _m, url in api.calls if "classic-deploy-guard.yml/runs" in url])
+
+    def test_a_docs_run_older_than_the_seed_is_not_a_baseline(self) -> None:
+        api = live_api(production(A), {f"{SEED}...{BASE}": "behind"}, [A, B])
+        api.routes["actions/workflows/docs-channels.yml/runs\\?branch=main&event=push&status=success"] = {
+            "workflow_runs": [{"head_sha": BASE}]}
+        api.routes[rf"compare/{SEED}\.\.\.{B}\?per_page=100"] = {
+            "status": "ahead", "total_commits": 2, "commits": [{"sha": A}, {"sha": B}]}
+        code, out = self.run_live(api, env={}, extra=("--baseline-workflow", "docs-channels.yml"))
+        self.assertIn(f"compare/{SEED}...{B}?per_page=100", " ".join(url for _m, url in api.calls), out)
+        self.assertEqual(code, 1, out)  # A (a non-teammate API change since the seed) is refused
+
+    def test_the_check_step_names_the_docs_baseline_for_the_docs_role(self) -> None:
+        text = WORKFLOW.read_text()
+        check = text[text.index("Judge the commits"):text.index("Cancel the refused")]
+        self.assertIn("inputs.role == 'docs' && 'docs-channels.yml' || 'classic-deploy-guard.yml'", check)
+        self.assertIn('--baseline-workflow "$BASELINE_WORKFLOW"', check)
+
+    def test_the_live_read_does_not_wait_out_a_rate_limit(self) -> None:
+        url = "https://api.vercel.com/v13/deployments/cmux.com"
+        limited = urllib.error.HTTPError(url, 429, "Too Many Requests", {"retry-after": "60"}, io.BytesIO(b"{}"))
+        with unittest.mock.patch.object(guard.urllib.request, "urlopen", side_effect=limited):
+            with self.assertRaisesRegex(guard.Unreadable, "rate limited for 60 s"):
+                guard.live_production_sha(CFG, "t", "team_x")
+
+    def test_a_dirty_cli_deploy_is_not_a_baseline(self) -> None:
+        # Review of #72548: a hand deploy from an edited tree does not serve the commit it names.
+        for key in ("gitDirty", "githubCommitDirty"):
+            live = production(A)
+            live["meta"][key] = "1"
+            api = live_api(live, {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [A, B])
+            self.assertEqual(self.run_live(api)[0], 1, key)
 
 
 class CancelTests(unittest.TestCase):
