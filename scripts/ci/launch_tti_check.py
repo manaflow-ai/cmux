@@ -40,7 +40,8 @@ Every number is ms since the app's own process start (sysctl p_starttime), the c
 first_frame_ms (`first_window_frame_committed`), main_ms (`main_start`), input_ms (the front took a key: the
 interaction), split at `main` into premain_ms (the system's part: a new copy's policy check, dyld) and ours_ms (main
 to the key taken), accepted_ms (terminal: the first key the app wrote toward the pty), and spawn_to_start_ms (the harness's
-exec to the process start; a Dock click's own delta is not measured here). Keys are paced KEY_EVERY_S apart, so
+launch request to the process start). Each cold round also reports launch_to_input_ms and copy_to_input_ms. The
+latter includes the copy and any prewarm, excluding the harness's load wait. Keys are paced KEY_EVERY_S apart, so
 a chat input_ms is late by at most that; the terminal's is the echo of the key that reached the pty, each key on its own clock. Each round also carries `stages`: the launch's startup stages from its marks
 (premain, did_finish_launching, daemon_connected, first_window_shown, first_frame, webview_ready, first_chat_paint,
 first_interaction; launch_stages.py), and the run's `stages` is each stage's median per front.
@@ -127,8 +128,9 @@ import launch_stages  # noqa: E402  (the per-stage startup spans the app's launc
 
 KEY_EVERY_S = 0.04
 KEY_X = 7  # kVK_ANSI_X
-KINDS = ("cold_install", "cold_after_update", "warm", "warm60")
 PKG_KIND = "cold_after_pkg"
+DEFAULT_KINDS = ("cold_install", "cold_after_update", "warm", "warm60")
+KINDS = (*DEFAULT_KINDS, PKG_KIND)
 FRONTS = ("chat", "terminal", "browser")
 DEFAULT_FRONTS = ("chat", "terminal")  # the default plan's fronts; `browser` runs when a plan names it
 DEFAULT_PLAN = ("cold_install:chat,cold_install:terminal,cold_after_update:chat,cold_after_update:terminal,"
@@ -535,7 +537,7 @@ def percentiles(rounds: list[dict], bound: float, min_quiet: int) -> dict:
     rounds left out for load (over_load) and the load they ran at. A cell with fewer than min_quiet quiet measured
     rounds is `refused` (its p50/p95 None): a number from a loaded Mac is not posted."""
     out: dict = {}
-    for kind in (*KINDS, PKG_KIND):
+    for kind in KINDS:
         for which in FRONTS:
             mine = [r for r in rounds if r.get("kind") == kind and r.get("front") == which]
             if not mine:
@@ -797,7 +799,7 @@ def pkg_prewarm(app: Path, home: Path, out: Path, n: int) -> dict:
     with (app / "Contents" / "Info.plist").open("rb") as handle:
         info = plistlib.load(handle)
     marker = home / "Library" / "Application Support" / info["CFBundleIdentifier"] / "launch-prewarm"
-    if marker.exists():
+    if marker.exists() or marker.is_symlink():
         raise RuntimeError("the fixture already has a launch-prewarm marker")
     tag = f"tti-{n}"
     log_path = out / f"pkg-prewarm-{n}.log"
@@ -809,10 +811,14 @@ def pkg_prewarm(app: Path, home: Path, out: Path, n: int) -> dict:
                        stdout=log_file, stderr=subprocess.STDOUT, check=True, timeout=60)
     lines = log_path.read_text(errors="replace").splitlines()
     prefix = f'cmux pkg pre-warm: {info["CFBundleExecutable"]}'
+    framework_logs = (app / "Contents" / "Frameworks").is_dir()
     if (sum(line.startswith(prefix + " --cmux-prewarm-launch exit 0 ") for line in lines) != 2
             or not any(line.startswith(prefix + " --cmux-prewarm-chromium exit 0 ") for line in lines)
             or not any(line.startswith("cmux pkg pre-warm: clone link gone ") for line in lines)
-            or "cmux pkg pre-warm: done" not in lines
+            or (framework_logs and not any(line.startswith("cmux pkg pre-warm: Frameworks read exit 0 ")
+                                           for line in lines))
+            or any(" stopped at " in line or line.startswith("cmux pkg pre-warm: stopping what") for line in lines)
+            or not any(line.startswith("cmux pkg pre-warm: done in ") for line in lines)
             or not marker.is_file() or marker.read_text().strip() != str(info["CFBundleVersion"])):
         raise RuntimeError(f"the full package prewarm did not finish ({log_path.name})")
     return {"ms": round((time.monotonic() - started) * 1000, 1), "log": log_path.name}
@@ -995,6 +1001,14 @@ def round_has_marks(which: str, args) -> dict:
     return {"paint": True, "input": True}
 
 
+def cold_input_intervals(row: dict, copy_to_launch_ms: float | None) -> dict:
+    if copy_to_launch_ms is None or row.get("input_ms") is None or row.get("spawn_to_start_ms") is None:
+        return {}
+    launch_to_input_ms = row["spawn_to_start_ms"] + row["input_ms"]
+    return {"launch_to_input_ms": round(launch_to_input_ms, 1),
+            "copy_to_input_ms": round(copy_to_launch_ms + launch_to_input_ms, 1)}
+
+
 def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: Path, pristine: Path, env: dict,
                made: dict, keys: Keys, args, out: Path):
     """One quit and measured launch; returns (row, the new process, the app it ran: a cold round's is a new copy)."""
@@ -1041,11 +1055,15 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     # The old process's end to this launch (a cold round's copy and prewarm sit in it, a warm round's is ~0), and the
     # Mac's 1-minute load at the launch: a stage median mixes rounds, and both decide whether rounds compare.
     row["quit_to_launch_ms"] = round((time.monotonic() - quit_end) * 1000, 1)
+    waiting = time.monotonic()
     row["load_per_core"], row["load_wait_s"] = wait_for_quiet(args.max_load_per_core, getattr(args, "round_wait", args.load_wait))
+    load_wait_ms = (time.monotonic() - waiting) * 1000
     row["load_1m"], row["cpus"] = load_1m(), os.cpu_count()
     # --load busy starts after the quiet wait: started before it, the round would wait out --load-wait on its own load.
     args.load_runner.start()
-    copy_to_launch_ms = (time.monotonic() - copy_started) * 1000 if copy_started is not None else None
+    copy_to_launch_ms = (
+        (time.monotonic() - copy_started) * 1000 - load_wait_ms if copy_started is not None else None
+    )
     spawned = uptime_ns()
     launched_wall = time.time()
     try:
@@ -1146,10 +1164,7 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
             row["no_mark"] = True  # this build has no browser pane marks
     else:
         row.update(term)
-    if copy_to_launch_ms is not None and row.get("input_ms") is not None and row["spawn_to_start_ms"] is not None:
-        open_to_input_ms = row["spawn_to_start_ms"] + row["input_ms"]
-        row["open_to_input_ms"] = round(open_to_input_ms, 1)
-        row["copy_to_input_ms"] = round(copy_to_launch_ms + open_to_input_ms, 1)
+    row.update(cold_input_intervals(row, copy_to_launch_ms))
     if row.get("first_paint_ms") is None:
         failures.append(f"the {which} never painted within {args.settle:.0f} s ({PAINT_MARK[which]})")
     row.update(split(row.get("input_ms"), row["main_ms"]))
@@ -1315,7 +1330,9 @@ def check(args) -> int:
                 failures.append(f"deadline: {n - 1} of {len(args.plan)} rounds in {args.deadline_s:.0f} s")
                 break
             round_began = time.monotonic()
-            clear_pkg_marker = kind == PKG_KIND and pkg_marker is not None and not pkg_marker.exists()
+            clear_pkg_marker = (
+                kind == PKG_KIND and pkg_marker is not None and not (pkg_marker.exists() or pkg_marker.is_symlink())
+            )
             try:
                 row, process, app = round_once(n, kind, which, process, inst, app, pristine, env, made, keys, args, out)
             finally:
@@ -1367,7 +1384,7 @@ def check(args) -> int:
         args.load_runner.stop()
     fronts = [f for f in FRONTS if f in DEFAULT_FRONTS or any(w == f for _, w in args.plan)]
     summary = {}
-    kinds = (*KINDS, PKG_KIND) if any(kind == PKG_KIND for kind, _ in args.plan) else KINDS
+    kinds = KINDS if any(kind == PKG_KIND for kind, _ in args.plan) else DEFAULT_KINDS
     for kind in kinds:
         for which in fronts:
             got = [r["input_ms"] for r in result["rounds"] if r.get("kind") == kind and r.get("front") == which
@@ -1411,7 +1428,7 @@ def parse_plan(text: str) -> list[tuple[str, str]]:
         # KIND:FRONT*N repeats a round N times in a row (cold_install:terminal*20: twenty cold launches)
         head, star, count = item.partition("*")
         kind, _, which = head.partition(":")
-        if kind not in (*KINDS, PKG_KIND) or which not in FRONTS:
+        if kind not in KINDS or which not in FRONTS:
             raise ValueError(f"{item!r}: KIND is one of {', '.join(KINDS)}, FRONT one of {', '.join(FRONTS)}")
         if star and not (count.isdigit() and 1 <= int(count) <= 100):
             raise ValueError(f"{item!r}: *N takes 1-100 rounds")
