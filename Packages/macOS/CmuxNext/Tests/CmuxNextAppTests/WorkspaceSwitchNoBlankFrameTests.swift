@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextAgentPane
 @testable import CmuxNextApp
+import CmuxNextDesign
 import CmuxNextTestSupport
 import Testing
 import CmuxNextWakeupsTestSupport
@@ -276,11 +277,37 @@ import CmuxNextWakeupsTestSupport
         let old = WorkspaceSwitchRedrawHoldTests.workspace(NSView())
         WorkspaceSwitchRedrawHoldTests.show(old, in: root)
         let reserved = WorkspaceSwitchRedrawHoldTests.workspace(UnpaintedPage())
+        // As `WindowController.reservedContent` mounts it: laid out ahead at the window's size.
         reserved.setParked(true)
-        reserved.alphaValue = 0
-        root.contentHost.addSubview(reserved)
+        root.contentHost.addPrewarmedSubview(reserved)
         root.show(reserved)
         #expect(reserved.alphaValue == 1, "Cmd-N's pre-rendered view waited for its page")
+        #expect(old.isHidden)
+    }
+
+    /// Cmd-N's reserved view holding an older size (`LiveResizeHoldingView`: a live resize's hold whose end has not
+    /// come) was not pre-rendered at the size it shows at: the key keeps the outgoing workspace until its drawn page
+    /// drew at the new size, as for any workspace shown at another size than it was parked at. `show` reads the hold
+    /// before it sizes the view.
+    @Test func cmdNsReservedViewHoldingAnOlderSizeWaitsForItsPage() throws {
+        let (window, root) = WorkspaceSwitchRedrawHoldTests.root()
+        defer { window.close() }
+        let old = WorkspaceSwitchRedrawHoldTests.workspace(NSView())
+        WorkspaceSwitchRedrawHoldTests.show(old, in: root)
+        let page = WorkspaceSwitchRedrawHoldTests.DrawnPage()
+        let reserved = WorkspaceSwitchRedrawHoldTests.workspace(page)
+        reserved.setParked(true)
+        root.contentHost.addPrewarmedSubview(reserved)
+        try #require(page.frame.width > 0, "SETUP: the reserved page was not laid out: \(page.frame)")
+        // The size a hold kept: the window grew by 100 points in a drag that has not ended.
+        let host = root.contentHost.bounds.size
+        reserved.setFrameSize(NSSize(width: host.width - 100, height: host.height))
+        root.show(reserved)
+        #expect(page.asked == 1, "the reserved page was not asked to draw at the size it shows at")
+        #expect(reserved.alphaValue == 0, "the held reserved view showed with its page drawn at the older size")
+        #expect(!old.isHidden, "the outgoing workspace left before the reserved page drew at the new size")
+        page.redraw()
+        #expect(reserved.alphaValue == 1)
         #expect(old.isHidden)
     }
 
