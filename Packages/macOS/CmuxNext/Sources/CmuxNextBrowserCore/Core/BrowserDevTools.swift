@@ -40,7 +40,8 @@ public nonisolated struct BrowserDevToolsState: Hashable, Sendable {
     public var isOpen: Bool
     public var dock: BrowserDevToolsDock
 
-    public init(isOpen: Bool = false, dock: BrowserDevToolsDock = .bottom) {
+    /// Chrome's first dock side is the right.
+    public init(isOpen: Bool = false, dock: BrowserDevToolsDock = .right) {
         self.isOpen = isOpen
         self.dock = dock
     }

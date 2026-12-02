@@ -2,8 +2,12 @@ public import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
 
-/// Turns an engine's context menu model into an `NSMenu` and shows it. The
-/// host may put its own items (cmux actions) before and after the engine's.
+/// Turns an engine's context menu model into an `NSMenu` and shows it, as
+/// Chrome 156 on macOS shows its page menu: Chrome's rows in Chrome's order
+/// with Chrome's titles, separators and enabled states and no icons (lane R
+/// `C-page.png`, `C-link.png`, `C-image.png`, `C-selection.png`), then the
+/// host's own rows, then the rows macOS adds to a context menu (Services,
+/// Writing Tools).
 public final class BrowserContextMenuBuilder {
     /// The process-wide presenter used by default browser hosts and diagnostics.
     public static let shared = BrowserContextMenuBuilder()
@@ -21,10 +25,34 @@ public final class BrowserContextMenuBuilder {
     /// Menu items for `request.items`; choosing one completes the request
     /// with its id.
     public func items(for request: BrowserContextMenuRequest) -> [NSMenuItem] {
-        request.items.map { item(for: $0, request: request) }
+        var hits: [NSMenuItem] = []
+        return items(for: request, hits: &hits)
     }
 
-    /// Shows `leading`, the engine's items and `extra` at the request's location in
+    /// Menu items for `request.items`. A row with a ``BrowserContextMenuItem/replacement``
+    /// takes the host's row for that action out of `hits` (its catalog action runs) and shows
+    /// it as Chrome's row: Chrome's title (``BrowserContextMenuItem/keepsCmuxTitle`` aside),
+    /// enabled state and no icon. Without that host row, Chromium's command runs.
+    private func items(for request: BrowserContextMenuRequest, hits: inout [NSMenuItem]) -> [NSMenuItem] {
+        request.items.map { model in
+            guard let action = model.replacement,
+                  let index = hits.firstIndex(where: { $0.identifier?.rawValue == Self.actionIdentifier(action) }) else {
+                return item(for: model, request: request)
+            }
+            let row = hits.remove(at: index)
+            if !BrowserContextMenuItem.keepsCmuxTitle.contains(action) { row.title = model.title }
+            row.image = nil
+            row.isEnabled = row.isEnabled && model.isEnabled
+            return row
+        }
+    }
+
+    /// The identifier the action registry gives the menu row of a catalog action.
+    static func actionIdentifier(_ action: String) -> String { "cmux.action.\(action)" }
+
+    /// Shows the engine's items, then `leading` (the host's link, image and selection rows that
+    /// no Chrome row stands for: a row whose action a Chrome row runs shows in that Chrome row's
+    /// place) and `extra`, at the request's location in
     /// `view` (the tab's content view) on the next run-loop turn, and
     /// returns at once: the engine asks from inside its own work (a CEF
     /// pump pass), and a menu's tracking loop there would stop all of
@@ -45,17 +73,22 @@ public final class BrowserContextMenuBuilder {
     private func show(_ request: BrowserContextMenuRequest, in view: NSView, leading: [NSMenuItem], extra: [NSMenuItem]) {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for item in leading { menu.addItem(item) }
-        let engine = items(for: request)
-        if !leading.isEmpty, !engine.isEmpty { menu.addItem(.separator()) }
-        for item in engine { menu.addItem(item) }
-        if !extra.isEmpty {
-            if menu.numberOfItems > 0 { menu.addItem(.separator()) }
-            for item in extra { menu.addItem(item) }
+        var hits = leading
+        for item in items(for: request, hits: &hits) { menu.addItem(item) }
+        // The host's rows no Chrome row stands for go after Chrome's rows, never between them.
+        for group in [Self.withoutStraySeparators(hits), extra] where group.contains(where: { !$0.isSeparatorItem }) {
+            if menu.numberOfItems > 0, menu.items.last?.isSeparatorItem == false, group.first?.isSeparatorItem == false {
+                menu.addItem(.separator())
+            }
+            for item in group { menu.addItem(item) }
         }
         let point = view.isFlipped ? request.location : CGPoint(x: request.location.x, y: view.bounds.height - request.location.y)
         // A standard macOS menu in the tab's light or dark look, as every cmux right-click menu is.
         menu.themeRows(in: view.themeScope.fullStrength)
+        // Chrome's page menu is AppKit's context menu: macOS adds its own rows to it (Services, Summarize, Show Writing
+        // Tools on Chrome 156, lane R `C-link.png`). cmux's other right-click menus keep them off (`themeRows`).
+        menu.allowsContextMenuPlugIns = true
+        if #available(macOS 15.2, *) { menu.automaticallyInsertsWritingToolsItems = true }
         presentedMenu = menu
         menu.popUpAtPointer(point, in: view)
         presentedMenu = nil
@@ -82,6 +115,19 @@ public final class BrowserContextMenuBuilder {
             item.representedObject = target
         }
         return item
+    }
+}
+
+extension BrowserContextMenuBuilder {
+    /// Pure: `items` with no leading, trailing or doubled separator.
+    static func withoutStraySeparators(_ items: [NSMenuItem]) -> [NSMenuItem] {
+        var result: [NSMenuItem] = []
+        for item in items {
+            if item.isSeparatorItem, result.last?.isSeparatorItem ?? true { continue }
+            result.append(item)
+        }
+        if result.last?.isSeparatorItem == true { result.removeLast() }
+        return result
     }
 }
 

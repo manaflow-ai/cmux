@@ -47,13 +47,21 @@ enum DebugExtensions {
         // The page menu, else the device menu (Emulate Device…).
         guard let menu = presenter?.presentedMenu ?? BrowserDeviceHandlers.presentedMenu else { return .object(["open": .bool(false)]) }
         let titles = menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
+        // Rows as drawn: which show an icon, which are disabled, and the system rows AppKit may add.
+        let rows = menu.items.filter { !$0.isSeparatorItem && !$0.isHidden }
+        let shape: [String: JSONValue] = [
+            "with_icon": .array(rows.filter { $0.image != nil }.map { .string($0.title) }),
+            "disabled": .array(rows.filter { !$0.isEnabled }.map { .string($0.title) }),
+            "submenus": .array(rows.filter { $0.submenu != nil }.map { .string($0.title) }),
+            "allows_plugins": .bool(menu.allowsContextMenuPlugIns),
+        ]
         if let choose = params["choose"]?.stringValue, let index = menu.items.firstIndex(where: { $0.title == choose }) {
             menu.cancelTracking()
             menu.performActionForItem(at: index)
-            return .object(["open": .bool(true), "items": .array(titles.map { .string($0) }), "chose": .string(choose)])
+            return .object(["open": .bool(true), "items": .array(titles.map { .string($0) }), "chose": .string(choose)].merging(shape) { a, _ in a })
         }
         if params["dismiss"]?.boolValue == true { menu.cancelTracking() }
-        return .object(["open": .bool(true), "items": .array(titles.map { .string($0) })])
+        return .object(["open": .bool(true), "items": .array(titles.map { .string($0) })].merging(shape) { a, _ in a })
     }
 }
 #endif

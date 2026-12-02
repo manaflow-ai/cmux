@@ -234,8 +234,8 @@ try:
         return after
 
 
-    def fraction(now):
-        return now["right_fraction" if now.get("dock") in ("left", "right") else "bottom_fraction"]
+    def stored_size(now):
+        return now["side_width" if now.get("dock") in ("left", "right") else "bottom_height"]
 
 
     # 1. A drag on the divider.
@@ -248,8 +248,8 @@ try:
             check(abs(extent(other) - extent(moved)) <= 2, f"a new tab's DevTools starts at the last size ({extent(other)})")
             resized = drag(other, -DRAG, "a drag in the second tab")
             kept = (rpc("debug.cef.devtools_layout", {"tab": first}) or {})
-            check(resized and abs(fraction(kept) - fraction(moved)) < 0.005,
-                  f"the first tab keeps its own size ({fraction(moved):.3f} -> {fraction(kept):.3f})")
+            check(resized and abs(stored_size(kept) - stored_size(moved)) < 1,
+                  f"the first tab keeps its own size ({stored_size(moved):.0f} -> {stored_size(kept):.0f} pt)")
             rpc("action.run", {"action": "closeTab", "origin": "script"})
             wait_for(lambda: (layout().get("grab") and layout()), "the first tab shows again", 20)
         # 3. The size stays with the tab when DevTools reopens.

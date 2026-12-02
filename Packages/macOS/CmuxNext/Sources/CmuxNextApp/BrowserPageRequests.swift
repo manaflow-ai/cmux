@@ -196,12 +196,16 @@ final class BrowserPageRequests: BrowserTabDelegate {
         case .activate:
             services.paneController(for: pane)?.select(StripTabID(key), source: .intent)
         case .contextMenu(let request):
+            // The link, image and selection rows: in Chromium each runs behind the Chrome row it replaces, in that row's
+            // place (`BrowserContextMenuBuilder`); the rest follow Chrome's rows.
             let leading = hitItems(for: request.target, tab: key)
             // WebKit shows its own menu: the rows go into it.
             if let insert = request.insertLeading { return insert(leading) }
             let target = ActionTargetRef(kind: .tab, id: key)
+            // Chrome's rows come first, as Chrome shows them; a cmux row that repeats one of them (Print…) is left out.
+            let repeated = Set(BrowserContextMenuItem.cmuxActionsChromeShows(in: request.items).map(ActionID.init(rawValue:)))
             let host = services.registry.makeContextMenu(for: .browserPage, target: target,
-                                                         entries: services.registry.browserPageAfterEngineMenu,
+                                                         entries: ContextMenuCatalog.removing(repeated, from: services.registry.browserPageAfterEngineMenu),
                                                          implied: .browserFocused)
             let extra = BrowserProfileLinkMenu.items(for: request.target.linkURL, target: ActionTargetRef(kind: .pane, id: pane.id), machineID: services.daemon(for: pane).machineID,
                                                      services: services) + host.items + PageShareMenu.items(for: page.state.url)

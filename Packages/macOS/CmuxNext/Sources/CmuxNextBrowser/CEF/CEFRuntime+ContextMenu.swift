@@ -2,11 +2,12 @@ import AppKit
 import Foundation
 
 extension CEFRuntime {
-    /// Chromium's page menu. A tab with a host gets the model without the
-    /// link, image and selection rows (the host shows the cmux rows for
-    /// them, the same in both engines) and with the link's text, which
-    /// Chromium does not report. A tab without a host shows Chromium's own
-    /// model.
+    /// Chromium's page menu, as Chrome shows it. A tab with a host gets the
+    /// model with its link, image and selection rows marked with the cmux
+    /// action that runs for them (``BrowserContextMenuItem/withHitActions(_:for:)``;
+    /// the host shows Chrome's row and runs that action, the same in both
+    /// engines) and with the link's text, which Chromium does not report.
+    /// A tab without a host shows Chromium's own model.
     func showContextMenu(browser: Int32, token: Int32, x: Int, y: Int, itemsJSON: String, paramsJSON: String) {
         guard let tab = tabsByBrowser[browser] else {
             shim?.contextMenuDone(token, -1, 0)
@@ -23,7 +24,7 @@ extension CEFRuntime {
         let emit: (BrowserContextMenuTarget) -> Void = { [weak tab] target in
             guard let tab else { return done(nil) }
             tab.emit(.contextMenu(BrowserContextMenuRequest(
-                items: BrowserContextMenuItem.withoutHitItems(all, for: target), target: target, location: location,
+                items: BrowserContextMenuItem.withHitActions(all, for: target), target: target, location: location,
                 completion: done
             )))
         }
