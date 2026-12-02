@@ -182,6 +182,13 @@ class CompileErrorFailureTests(unittest.TestCase):
         jobs = [job(1, "build-linux / build x86_64-unknown-linux-musl", "failure", "Build")]
         self.assertTrue(self.compile_error(jobs, {1: text}))
 
+    def test_runner_failure_can_interrupt_a_step_header(self):
+        text = (E0062 + "##[group]Run cargo build\n"
+                "\x1b[36;1mcargo build\x1b[0m\n"
+                "##[error]The runner has received a shutdown signal\n")
+        jobs = [job(1, "build-linux / build x86_64-unknown-linux-musl", "failure", "Build")]
+        self.assertFalse(self.compile_error(jobs, {1: text}))
+
     def test_a_killed_or_starved_rustc_is_the_runners(self):
         for fault in ("process didn't exit successfully: `rustc` (signal: 9, SIGKILL: kill)",
                       "No space left on device (os error 28)", "memory allocation of 4096 bytes failed"):
