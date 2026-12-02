@@ -109,14 +109,9 @@ public final class LiveCoordinator {
     /// The focused Mac's theme and wallpaper for the chrome (ask-87d30da8e5).
     @ObservationIgnored let appearance = MacAppearanceFeed()
     #if canImport(CmuxMobileLinkFFI)
-    /// Other devices waiting for a linked Mac's Allow, answered from this phone (ask-45c37458ea).
-    public let pairRequests = MacPairRequests()
     /// Each Mac's one-request catch-up cursors (`LiveCoordinator+CatchUp.swift`, off by default).
     @ObservationIgnored let catchUps = MacCatchUps()
     #endif
-    /// Every linked Mac's tabs as its `tabs` service pushes them: what the grid's cards show
-    /// of tabs this phone never opened. The shell sets its sink (the phone's card store).
-    @ObservationIgnored public let tabs = MacTabsFeed()
     /// The focused Mac's Feed source.
     public var feed: LiveFeed { focused.feed }
     /// The focused Mac's terminal agents' events in the Feed.
@@ -143,10 +138,6 @@ public final class LiveCoordinator {
     @ObservationIgnored private var isBackgrounded = false
     /// The network-return watch while a link is down in front (``updateNetworkReturnWatch()``).
     @ObservationIgnored private var networkReturnTask: Task<Void, Never>?
-    /// UIKit's `willEnterForeground` already resumed the links for this return
-    /// (`followForegroundNotification`): the scene's `.active` a frame or more later is a repeat.
-    @ObservationIgnored private var foregroundedEarly = false
-    @ObservationIgnored private var foregroundObserver: NSObjectProtocol?
     /// Pre-wakes the focused Mac's link as the keyboard comes up (``followKeyboard()``).
     @ObservationIgnored private var keyboardObserver: NSObjectProtocol?
     /// The Mac whose link a call (a Chief call, voice mode) uses (`setCallMac`).
@@ -160,10 +151,6 @@ public final class LiveCoordinator {
     @ObservationIgnored let incidents: ConnectivityIncidentReporter
     @ObservationIgnored private var teamTask: Task<Void, Never>?
     @ObservationIgnored var bannerTask: Task<Void, Never>?
-    /// The banner's slot: quiet link states wait out their bound before they show (`phaseChanged`).
-    @ObservationIgnored lazy var bannerHold = HeldNotice<ConnectionBannerState>(clock: clock) { [weak self] in
-        self?.banner = $0
-    }
     @ObservationIgnored var everConnected = false
     /// Macs a link was connected to: a failed redial to one says
     /// "Reconnecting", not "Can't reach" (the link keeps retrying).
@@ -371,16 +358,10 @@ public final class LiveCoordinator {
                     self?.chatSessionChanged(id: summary.id, macID: summary.macID)
                 }
             }
-            // A tab this phone just bound opens on its chat before the tree lists the bind (which then changes nothing).
-            let listed = owner?.tree?.agentTabs[summary.id]?.session
-            if listed != nil { self.boundHere[key] = nil }
-            let session = listed ?? self.boundHere[key]
+            let session = owner?.tree?.agentTabs[summary.id]?.session
             self.sourcedSessions[key] = (tabID: summary.id, macID: summary.macID, session: session, provisional: false)
             guard let owner, let session else {
-                // The first send starts the chat in this tab, on the tab's own Mac.
-                let macName: String? = owner?.name ?? self.link.target?.name
-                let start: UnboundAgentSource.Start? = owner.map { self.unboundStart($0, summary: summary, key: key) }
-                return UnboundAgentSource(summary: summary, macName: macName, start: start)
+                return UnboundAgentSource(summary: summary, macName: owner?.name ?? self.link.target?.name)
             }
             return self.agentSource(owner, session: session, summary: scoped)
         }
@@ -393,29 +374,6 @@ public final class LiveCoordinator {
         // Which chat each terminal agent shows, read now: an offline relaunch opens on its kept turns.
         if let kept = transcriptCache?.terminalChats { Task { await kept.load() } }
         watchNetwork()
-    }
-
-    /// A tab this phone just bound to the chat it started (its first send), until the Mac's tree
-    /// lists the bind: its chat opens on that session meanwhile. Gone with the tab's store.
-    @ObservationIgnored var boundHere: [String: String] = [:]
-
-    /// The first message of a chat this phone just started in tab `summary`: the tab's chat is
-    /// rebuilt on `session` now (its store reads the session's source), and the message goes as
-    /// that chat's own Send, so a failure to send it hands the draft back in the chat on screen.
-    private func unboundStart(_ owner: MacSession, summary: AgentSessionSummary, key: String) -> UnboundAgentSource.Start {
-        { [weak self, weak owner] (text: String, attachments: [AgentAttachment]) async throws in
-            guard let self, let owner else { throw WorkspaceCreationError("Not connected", isForPerson: true) }
-            let session = try await owner.creation.startUnboundChat(tabID: summary.id, harness: summary.harness)
-            self.sendFirst(text, attachments: attachments, session: session, summary: summary, key: key)
-        }
-    }
-
-    private func sendFirst(_ text: String, attachments: [AgentAttachment], session: String,
-                           summary: AgentSessionSummary, key: String) {
-        boundHere[key] = session
-        sourcedSessions[key] = nil
-        AgentSessionDirectory.shared.invalidate(id: summary.id, macID: summary.macID)
-        AgentSessionDirectory.shared.store(for: summary).send(prompt: text, attachments: attachments)
     }
 
     /// A tab's new chat source: a loading one keeps the earlier loading source's held prompts; a
@@ -955,7 +913,7 @@ public final class LiveCoordinator {
             guard !Task.isCancelled else { return true }
             log.error("team start failed: \(String(describing: error), privacy: .public)")
             // Failed either way: a warm start's cached rows stay on screen
-            // (WorkspacesLaunchState keeps them, with no connection text);
+            // (WorkspacesLaunchState keeps them and says they are the last known);
             // the retry below catches up.
             store.teamDataState = .failed
             // Tried again on its own, bounded (`startTeam`); the list's Retry also works.
@@ -1038,8 +996,6 @@ public final class LiveCoordinator {
         // Its link closes first, and its phase change must not write data for it back.
         closeSession(id)
         parkedTerminals[id] = nil
-        // Its tab cards go too: a Mac added again under this id starts from a whole manifest.
-        tabs.forget(macID: id)
         feedStore.forgetOpenTabs(macID: id)
         // Its banner, pairing prompt and Chief go with it (retarget may focus another Mac).
         if focusedMacID == id { setFocus(nil) }
@@ -1215,7 +1171,7 @@ public final class LiveCoordinator {
         // of the account may be written back after sign-out deleted it.
         if stopped { session.acpmux.transcriptCache = nil }
         Task {
-            await session.workspaces.bind(nil, macID: "")
+            await session.workspaces.unbind()
             await session.acpmux.bind(nil)
         }
     }
@@ -1453,7 +1409,6 @@ public final class LiveCoordinator {
     /// Keep background work usable, but do not trust these links after suspension.
     public func background() {
         isBackgrounded = true
-        foregroundedEarly = false
         backgroundedAt = ContinuousClock.now
         incidents.appActive(false)
         // A call's link may have been opened since the call started.
@@ -1462,9 +1417,6 @@ public final class LiveCoordinator {
         updateNetworkReturnWatch()
         discovery.pause()
         presence?.backgrounded = true
-        #if canImport(CmuxMobileLinkFFI)
-        pairRequests.background()
-        #endif
         // The cache's writes are spaced out (`LiveSnapshotStore.minimumWriteInterval`); the
         // app may be suspended or killed from here, so what the phone shows now goes to disk now.
         if snapshotSavePending {
@@ -1479,7 +1431,6 @@ public final class LiveCoordinator {
     public func followApplicationState() {
         incidents.followApplicationState()
         LinkController.useApplicationBackgroundTasks()
-        followForegroundNotification()
         followKeyboard()
     }
 
@@ -1506,29 +1457,6 @@ public final class LiveCoordinator {
         return focused.link
     }
 
-    /// The return to the app starts the reconnect at UIKit's `willEnterForeground`, before
-    /// the first frame is drawn, not at SwiftUI's `scenePhase == .active` after it. Leo,
-    /// 2026-11-24, back from another app: "The like multi-second long reattach where like the
-    /// entire thing is somehow grayed out and I can't interact with anything at all."
-    func followForegroundNotification() {
-        #if canImport(UIKit)
-        guard foregroundObserver == nil else { return }
-        foregroundObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.willEnterForeground() }
-        }
-        #endif
-    }
-
-    /// Back from the background: the links resume now; the scene's `.active` that follows is
-    /// then a repeat (``foreground()``).
-    func willEnterForeground() {
-        guard isBackgrounded else { return }
-        foreground()
-        foregroundedEarly = true
-    }
-
     /// Before sign-out, while the token works: open connectivity incidents end and are sent.
     public func endIncidentsBeforeSignOut() async {
         await incidents.signOut()
@@ -1545,11 +1473,6 @@ public final class LiveCoordinator {
 
     /// App foreground: keep the links a short suspend left alive, replace stale ones, refresh presence.
     public func foreground() {
-        // `willEnterForeground` already resumed this return.
-        if foregroundedEarly {
-            foregroundedEarly = false
-            return
-        }
         let away = backgroundedAt.map { ContinuousClock.now - $0 }
         backgroundedAt = nil
         foreground(after: away)
@@ -1574,7 +1497,6 @@ public final class LiveCoordinator {
         // How long iOS kept the app away decides whether the links are kept (LinkMachine.shortSuspend).
         for session in sessions.values { session.link.send(away.map { .resumed(after: $0) } ?? .resume) }
         #if canImport(CmuxMobileLinkFFI)
-        pairRequests.foreground()
         catchUpOnForeground()
         #endif
     }
@@ -1747,64 +1669,43 @@ final class PendingAgentSource: AgentSessionSource {
 }
 
 /// An agent tab with no acpmux session yet: a new chat on the Mac that has
-/// not had its first message. It shows as a new chat, and its first send starts
-/// the chat from the phone, in this tab (``LiveWorkspaceCreationBackend/startUnboundChat``;
-/// Leo, 2026-11-18: "you should be able to just start the chat right there");
-/// once the tab is bound the coordinator rebuilds the store live on its session.
+/// not had its first message. The Mac starts a chat's session from its own
+/// first send (the daemon starts only `registry:` tabs), so the phone says so;
+/// once the Mac binds the session the coordinator rebuilds the store live.
 @MainActor
 final class UnboundAgentSource: AgentSessionSource {
-    /// Starts the tab's chat and sends it the first message (through the bound chat, which then shows);
-    /// nil when the phone cannot (no link to the tab's Mac). Throws, with nothing sent, when the chat did not start.
-    typealias Start = @MainActor (_ text: String, _ attachments: [AgentAttachment]) async throws -> Void
-
     let summary: AgentSessionSummary
     let macName: String
-    private let start: Start?
-    /// A start is running: a second send waits for it rather than starting another chat.
-    private var starting = false
 
-    init(summary: AgentSessionSummary, macName: String?, start: Start? = nil) {
+    init(summary: AgentSessionSummary, macName: String?) {
         self.summary = summary
         self.macName = macName ?? summary.macName
-        self.start = start
     }
 
-    /// Why a send could not start the chat, with no link to the tab's Mac.
-    static func notConnected(mac: String) -> String {
-        "Connect to \(mac) to start this chat."
+    static func notStarted(agent: String, mac: String) -> String {
+        "\(agent) hasn't started in this tab. Send the first message from cmux on \(mac); the chat continues here."
     }
 
     private var continuations: [AsyncStream<AgentSessionEvent>.Continuation] = []
 
     func events() -> AsyncStream<AgentSessionEvent> {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream()
+        continuation.yield(.clientError(Self.notStarted(agent: summary.agentName, mac: macName)))
         continuations.append(continuation)
         return stream
     }
 
-    /// The first message starts the chat; a start that fails hands the draft back here with why
-    /// (once bound, the chat on screen is the session's, which hands back a failed send itself).
+    /// A prompt can't start the chat from the phone: say why again, and give the prompt back to
+    /// the composer (one held while the chat loaded comes here once the tree says it is unbound).
     func send(_ intent: AgentClientIntent) {
-        guard case .prompt(let text, let attachments, _, let promptID, _) = intent else { return }
-        let notSent = { [weak self] (reason: String) in
-            for continuation in self?.continuations ?? [] {
-                continuation.yield(.promptNotSent(text: text, attachments: attachments, promptID: promptID, reason: reason))
-            }
+        let message = Self.notStarted(agent: summary.agentName, mac: macName)
+        let event: AgentSessionEvent
+        if case .prompt(let text, let attachments, _, let promptID, _) = intent {
+            event = .promptNotSent(text: text, attachments: attachments, promptID: promptID, reason: message)
+        } else {
+            event = .clientError(message)
         }
-        guard let start else { return notSent(Self.notConnected(mac: macName)) }
-        guard !starting else { return notSent("\(summary.agentName) is still starting. Send again in a moment.") }
-        starting = true
-        for continuation in continuations { continuation.yield(.historyLoading(true)) }
-        // task-owner: one start; the bound chat replaces this one on screen
-        Task { [weak self] in
-            do {
-                try await start(text, attachments)
-            } catch {
-                notSent((error as? WorkspaceCreationError)?.message ?? String(describing: error))
-                for continuation in self?.continuations ?? [] { continuation.yield(.historyLoading(false)) }
-            }
-            self?.starting = false
-        }
+        for continuation in continuations { continuation.yield(event) }
     }
 
     var artifactSource: any ArtifactSource {

@@ -2001,13 +2001,18 @@ def upload_leg(simctl, udid, bundle_id, phone_env, root, mac_name, size=UPLOAD_B
                         f"{result.get('footprintBefore', 0) >> 20} MiB before, +{grew >> 20} MiB at its peak")
 
 
+# A run's own tag: cmux-next-ios-sim.sh's step (`iospair-<sha8>-<pid>`, its PID in it) or an always-on pair's
+# (scripts/ios-live host.sh pair_tag, `livepair-<host>-<n>`: one per pair, built and held under that pair's drive lock).
+OWN_TAG = re.compile(r"iospair-[0-9a-f]+-\d+|livepair-[a-z0-9-]+-\d+")
+
+
 def step_tag(app):
-    """(bundle id, tag, LSEnvironment) of cmux-next-ios-sim.sh's own tagged Mac app. Its tag holds the
-    step's PID (`iospair-<sha8>-<pid>`), so every path named by the tag or bundle id is this run's."""
+    """(bundle id, tag, LSEnvironment) of the run's own tagged Mac app (OWN_TAG), so every path named by the tag or
+    bundle id is this run's."""
     info = plistlib.load(open(os.path.join(app, "Contents/Info.plist"), "rb"))
     ls_env = {k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()}
     bundle, tag = info.get("CFBundleIdentifier", ""), ls_env.get("CMUX_TAG", "")
-    if not re.fullmatch(r"iospair-[0-9a-f]+-\d+", tag) or not bundle.startswith("com.cmuxterm.app.debug."):
+    if not OWN_TAG.fullmatch(tag) or not bundle.startswith("com.cmuxterm.app.debug."):
         raise SystemExit(f"the Mac app is not this step's tagged build ({bundle!r}, CMUX_TAG {tag!r})")
     return bundle, tag, ls_env
 
@@ -2040,12 +2045,22 @@ def forget_tag(app):
         _forget_tag_files(app, bundle, tag, ls_env)
 
 
+def _reload_log_path(tag):
+    """reload.sh's log for TAG, as scripts/lib/reload-log-path.sh names it (a folder of this account's own). The
+    helper only prints a path (id, tr, sed), so it takes no time limit."""
+    try:
+        return subprocess.run([os.path.join(ROOT, "scripts/lib/reload-log-path.sh"), tag], capture_output=True,
+                              text=True, check=True, stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""  # nothing to remove: the folder is this run's account's, and the next reload empties the log
+
+
 def _forget_tag_files(app, bundle, tag, ls_env):
     """forget_tag's files, folders and defaults domain (see there)."""
     slug = re.sub(r"[^a-z0-9]+", "-", bundle[len("com.cmuxterm.app.debug."):].lower()).strip("-")
     safe = re.sub(r"[^A-Za-z0-9.-]", "_", bundle)  # CrashReportWriter.safe
     homes = {os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir}
-    dirs, files = [], [f"/tmp/cmux-reload-{tag}.log", f"/tmp/cmux-debug-{tag}.sock", f"/tmp/cmux-debug-{tag}.log",
+    dirs, files = [], [_reload_log_path(tag), f"/tmp/cmux-debug-{tag}.sock", f"/tmp/cmux-debug-{tag}.log",
                        f"/tmp/cmux-next-irx-journal-{tag}.jsonl", f"/tmp/cmux-dev-{slug}-last-socket-path"]
     sock = ls_env.get("CMUX_SOCKET_PATH", "")
     if tag in os.path.basename(sock):
