@@ -52,9 +52,11 @@ import Testing
         #expect(tab.state.url?.absoluteString == Self.target + "?r=1")
     }
 
-    /// window.open: the new tab is adopted before its opener's renderer starts the load. The
-    /// address shows from the load's start (Chromium's visible entry), not only at commit.
-    @Test func aWindowOpenLoadShowsItsAddressFromItsStart() async throws {
+    /// window.open: the new tab is adopted before its opener's renderer starts the load. It shows where
+    /// it goes, loading, from its adoption (the shim matched its request's URL), so the app never makes
+    /// its tab as a blank page (Lawrence 2026-12-02: a background tab flipped to "New Tab"); Chromium's
+    /// load start keeps that address and load.
+    @Test func aWindowOpenLoadShowsItsAddressFromItsAdoption() async throws {
         let (runtime, root) = try Self.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         _ = try Self.liveHost(runtime)
@@ -64,7 +66,8 @@ import Testing
         // Created in the pane's live window: adopted at once.
         runtime.handle(.afterCreated(browser: Self.child, request: 0, window: 1, created: created))
         let tab = try #require(runtime.tabsByBrowser[Self.child])
-        #expect(!tab.state.isLoading)
+        #expect(tab.state.isLoading, "the adopted tab loads from its adoption")
+        #expect(tab.state.url?.absoluteString == Self.target, "the request's address, before Chromium reports its load")
 
         runtime.handle(Self.loadingStarted(Self.child, visible: Self.target))
         #expect(tab.state.isLoading)
