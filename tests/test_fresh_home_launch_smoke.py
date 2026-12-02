@@ -350,6 +350,21 @@ def gate_verdicts():
     return importlib.import_module("nightly_next_launch_smoke")
 
 
+class CopyAppTest(unittest.TestCase):
+    def test_ditto_does_not_copy_installed_bundle_metadata(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "source.app"
+            source.mkdir()
+            scratch = root / "scratch"
+            scratch.mkdir()
+            with mock.patch.object(smoke.shutil, "which", return_value="/usr/bin/ditto"), \
+                    mock.patch.object(smoke.subprocess, "run") as run:
+                copied = smoke.copy_app(source, scratch)
+        self.assertEqual(copied, root / "scratch" / "app" / "source.app")
+        run.assert_called_once_with(["ditto", "--norsrc", str(source), str(copied)], check=True, timeout=600)
+
+
 class FreshHomeLaunchSmokeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

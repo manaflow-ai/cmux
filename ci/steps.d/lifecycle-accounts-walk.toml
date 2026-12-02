@@ -5,6 +5,7 @@
 # its inputs are only the walk itself, so no other change routes it.
 [step.lifecycle-accounts-walk]
 job = "mac"
+class = "named"
 timeout = 1800
 alone = true
 title = "Accounts lifecycle walk (NIGHTLY, fresh and existing profile)"
