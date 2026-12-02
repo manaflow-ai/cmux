@@ -28,8 +28,12 @@ nonisolated struct CEFDevToolsLayout: Hashable, Sendable {
     /// How far past the line, into page and DevTools, the divider still
     /// takes the mouse.
     static let grabOutset: CGFloat = 3
-    static let minDevTools: CGFloat = 120
-    static let minPage: CGFloat = 80
+    /// Chrome's minimums (DevTools frontend: `InspectedPagePlaceholder` 150 x 150, `InspectorView`
+    /// MIN_INSPECTOR_WIDTH_HORIZONTAL_DRAWER 250 and MIN_INSPECTOR_HEIGHT 72), applied as its
+    /// `SplitWidget` applies them (``devToolsExtent(wanted:extent:minDevTools:)``).
+    static let minPage: CGFloat = 150
+    static let minSideDevTools: CGFloat = 250
+    static let minBottomDevTools: CGFloat = 72
 
     struct Frames: Hashable, Sendable {
         var page: CGRect
@@ -51,19 +55,19 @@ nonisolated struct CEFDevToolsLayout: Hashable, Sendable {
         let outset = Self.grabOutset
         switch dock {
         case .right:
-            let size = Self.devToolsExtent(wanted: sideWidth, extent: bounds.width)
+            let size = Self.devToolsExtent(wanted: sideWidth, extent: bounds.width, minDevTools: Self.minSideDevTools)
             let devTools = CGRect(x: bounds.maxX - size, y: bounds.minY, width: size, height: bounds.height)
             let lineRect = CGRect(x: devTools.minX - line, y: bounds.minY, width: line, height: bounds.height)
             let page = CGRect(x: bounds.minX, y: bounds.minY, width: max(lineRect.minX - bounds.minX, 0), height: bounds.height)
             return Frames(page: page, devTools: devTools, line: lineRect, grab: lineRect.insetBy(dx: -outset, dy: 0))
         case .left:
-            let size = Self.devToolsExtent(wanted: sideWidth, extent: bounds.width)
+            let size = Self.devToolsExtent(wanted: sideWidth, extent: bounds.width, minDevTools: Self.minSideDevTools)
             let devTools = CGRect(x: bounds.minX, y: bounds.minY, width: size, height: bounds.height)
             let lineRect = CGRect(x: devTools.maxX, y: bounds.minY, width: line, height: bounds.height)
             let page = CGRect(x: lineRect.maxX, y: bounds.minY, width: max(bounds.maxX - lineRect.maxX, 0), height: bounds.height)
             return Frames(page: page, devTools: devTools, line: lineRect, grab: lineRect.insetBy(dx: -outset, dy: 0))
         case .bottom, .window:
-            let size = Self.devToolsExtent(wanted: bottomHeight, extent: bounds.height)
+            let size = Self.devToolsExtent(wanted: bottomHeight, extent: bounds.height, minDevTools: Self.minBottomDevTools)
             let devTools = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: size)
             let lineRect = CGRect(x: bounds.minX, y: devTools.maxY, width: bounds.width, height: line)
             let page = CGRect(x: bounds.minX, y: lineRect.maxY, width: bounds.width, height: max(bounds.maxY - lineRect.maxY, 0))
@@ -71,12 +75,16 @@ nonisolated struct CEFDevToolsLayout: Hashable, Sendable {
         }
     }
 
-    /// DevTools size along the dock axis: `wanted` points, kept between the
-    /// DevTools and page minimums when the pane is big enough.
-    static func devToolsExtent(wanted: Double, extent: CGFloat) -> CGFloat {
+    /// DevTools size along the dock axis, as Chrome's DevTools split sizes it
+    /// (devtools-frontend `SplitWidget.#applyConstraints`): `wanted` points
+    /// between DevTools' minimum and the room the page's minimum leaves; in a
+    /// pane too small for both, the page keeps its minimum and DevTools gets
+    /// the rest (Chrome's narrow window). A wanted size is kept, so a wider
+    /// pane gives it back.
+    static func devToolsExtent(wanted: Double, extent: CGFloat, minDevTools: CGFloat) -> CGFloat {
         let available = max(extent - lineThickness, 0)
-        guard available >= minDevTools + minPage else { return (available * 0.5).rounded() }
-        return min(max(CGFloat(wanted).rounded(), minDevTools), available - minPage)
+        guard minDevTools + minPage <= available else { return max(available - minPage, 0).rounded() }
+        return min(max(CGFloat(wanted), minDevTools), available - minPage).rounded()
     }
 
     /// Moves the divider line to `point` (a drag), updating the size of the
@@ -84,11 +92,11 @@ nonisolated struct CEFDevToolsLayout: Hashable, Sendable {
     mutating func dragDivider(to point: CGPoint, in bounds: CGRect) {
         switch dock {
         case .right:
-            sideWidth = Double(Self.devToolsExtent(wanted: Double(bounds.maxX - point.x), extent: bounds.width))
+            sideWidth = Double(Self.devToolsExtent(wanted: Double(bounds.maxX - point.x), extent: bounds.width, minDevTools: Self.minSideDevTools))
         case .left:
-            sideWidth = Double(Self.devToolsExtent(wanted: Double(point.x - bounds.minX), extent: bounds.width))
+            sideWidth = Double(Self.devToolsExtent(wanted: Double(point.x - bounds.minX), extent: bounds.width, minDevTools: Self.minSideDevTools))
         case .bottom, .window:
-            bottomHeight = Double(Self.devToolsExtent(wanted: Double(point.y - bounds.minY), extent: bounds.height))
+            bottomHeight = Double(Self.devToolsExtent(wanted: Double(point.y - bounds.minY), extent: bounds.height, minDevTools: Self.minBottomDevTools))
         }
     }
 }
@@ -113,8 +121,8 @@ extension CEFDevToolsLayout {
         var layout = CEFDevToolsLayout()
         guard let stored = defaults.dictionary(forKey: defaultsKey) else { return layout }
         if let dock = (stored["dock"] as? String).flatMap(BrowserDevToolsDock.init(rawValue:)) { layout.dock = dock }
-        if let height = stored["height"] as? Double, (Double(Self.minDevTools)...10_000).contains(height) { layout.bottomHeight = height }
-        if let side = stored["side"] as? Double, (Double(Self.minDevTools)...10_000).contains(side) { layout.sideWidth = side }
+        if let height = stored["height"] as? Double, (Double(Self.minBottomDevTools)...10_000).contains(height) { layout.bottomHeight = height }
+        if let side = stored["side"] as? Double, (Double(Self.minSideDevTools)...10_000).contains(side) { layout.sideWidth = side }
         return layout
     }
 }
