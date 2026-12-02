@@ -35,7 +35,8 @@ struct ScreensPage: View {
                 set: { shown in if !shown { source.renamingScreen = nil } }
             ), presenting: source.renamingScreen) { screen in
                 TextField(source.screenTitle(screen), text: $screenName)
-                    // Names are code-like: no capitals (full verify D5); autocorrect stays on, as on every GUI field (Leo, 2026-11-23).
+                    // Names are code-like: no autocorrect, no capitals (full verify D5).
+                    .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityIdentifier("screens.rename.field")
                 Button("Cancel", role: .cancel) {}
