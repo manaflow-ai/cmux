@@ -824,8 +824,12 @@ fn the_prompt_index_reads_the_logs_copies_of_its_prompts() {
         all.iter().map(|r| r.seq).collect::<Vec<_>>()
     );
     assert_eq!(read[0].msg["text"], "prompt 0");
-    // `before` still bounds it.
-    let older = hub.prompt_index("c", Some(all[10].seq), 5000, None).unwrap().events;
+    // `before` still bounds it. Read by a fresh store: the page above also read the blanked
+    // segments raw for its replies and noted that they hold no prompt (`store/segment_kinds.rs`),
+    // which only a test that blanks a segment under its copy can make untrue.
+    drop(hub);
+    let reopened = self::hub(Box::new(LocalStore::new(root.clone(), 16 << 10).unwrap()));
+    let older = reopened.prompt_index("c", Some(all[10].seq), 5000, None).unwrap().events;
     assert_eq!(older.len(), 10);
     let _ = std::fs::remove_dir_all(&root);
 }
