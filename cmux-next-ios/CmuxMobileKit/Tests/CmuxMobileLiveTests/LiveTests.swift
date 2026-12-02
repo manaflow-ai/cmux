@@ -93,7 +93,7 @@ import Testing
             }
             return out
         }
-        let steps = [1, 2, 2, 3, 3] + Array(repeating: 5, count: 13) + [10, 15, 30]
+        let steps = [1, 2, 4, 8, 15, 30]
         let foreground = waits(seed: 7, background: false)
         #expect(foreground.count == 30)
         for (index, wait) in foreground.enumerated() {

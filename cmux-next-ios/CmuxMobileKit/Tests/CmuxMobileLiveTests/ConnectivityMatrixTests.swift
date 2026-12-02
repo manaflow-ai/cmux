@@ -95,11 +95,6 @@ private struct Timeline {
     }
 
     private mutating func apply(_ event: LinkMachine.Event, world: World) {
-        var event = event
-        // A drop scripted before its link existed (`network_flaps`): the link up now.
-        if case .linkDropped(Self.currentLink, let reason) = event {
-            event = .linkDropped(generation: machine.generation, reason: reason)
-        }
         let wasConnected = machine.phase.isConnected
         let effects = machine.handle(event)
         phases.append((now, machine.phase))
@@ -143,9 +138,6 @@ private struct Timeline {
         }
         return (min(limit, closes), .standbyLost(generation: generation))
     }
-
-    /// A `linkDropped` generation meaning whichever link is up when it arrives.
-    static let currentLink = -1
 
     /// When the machine was first connected at or after `t`.
     func connected(after t: Duration) -> Duration? {
@@ -268,12 +260,10 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
     /// back for 2 to 3 min. Half the returns bring a path change (Wi-Fi rejoined), half
     /// none (cellular stayed "satisfied" through the outage). While down, 30% of dials
     /// and presence attempts hang to their timeout (25 s, 10 s), the rest fail fast.
-    /// Presence notices the outage 0 to 20 s in (ping interval plus timeout) and retries
-    /// on ``PresenceTiming/retryDelay(afterFailures:)``; its hello after the outage
-    /// redials the links (`LiveCoordinator.presenceReturned`).
     ///
-    /// `before`: the old backoff (1, 2, 4, 8, 15, 30) and no presence redial. `after`:
-    /// today's. Reports reconnect after the network is back, p50/p95/max per return kind.
+    /// `base`: the link backoff (1, 2, 4, 8, 15, 30). `fgcap`: the same, capped at 5 s in
+    /// the foreground and jittered (`fastForegroundRetry`, off by default). Reports reconnect
+    /// after the network is back, p50/p95/max per return kind.
     @MainActor @Test func cellNetworkFlaps() {
         let seed = TickRandom.seed(default: 0x464C_4150) // "FLAP"
         var random = TickRandom(seed: seed)
@@ -297,39 +287,18 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
             guard down(t) != nil else { return (true, dialTime, "") }
             return hangs(t, 1) ? (false, .seconds(25), timeoutReason) : (false, .milliseconds(100), "network unreachable")
         }
-        let helloTime: Duration = .milliseconds(300)
-
-        /// When presence's hello comes back after `flap`, and whether presence went down at all.
-        func presenceBack(_ flap: (lost: Duration, back: Duration, path: Bool, detect: Duration)) -> Duration? {
-            let noticed = flap.lost + flap.detect
-            guard noticed < flap.back else { return nil } // never noticed: never down
-            var failures = 1
-            var at = noticed + PresenceTiming.retryDelay(afterFailures: failures)
-            while at < flap.back {
-                at += hangs(at, 2) ? PresenceTiming.helloTimeout : .milliseconds(100)
-                failures += 1
-                at += PresenceTiming.retryDelay(afterFailures: failures)
-            }
-            let hello = at + helloTime
-            return hello - noticed >= PresenceTiming.outageMin ? hello : nil
-        }
-
         var summary: [String: [String: Double]] = [:]
-        // before: the old backoff, no presence signal; after: today's backoff and presence's
-        // return; fgcap: today's backoff capped in the foreground (fastForegroundRetry).
-        for variant in ["before", "after", "fgcap"] {
+        // base: the link backoff; fgcap: the same capped in the foreground (fastForegroundRetry).
+        for variant in ["base", "fgcap"] {
             var external: [(Duration, LinkMachine.Event)] = [(.zero, .target(studio))]
             for flap in flaps {
                 external.append((flap.lost, .linkDropped(generation: Timeline.currentLink, reason: "network lost")))
                 if flap.path {
                     external.append((flap.back + LinkController.networkSettle, .networkChanged))
-                } else if variant != "before", let hello = presenceBack(flap) {
-                    external.append((hello, .networkChanged))
                 }
             }
             var timeline = Timeline()
-            if variant == "before" { timeline.machine.backoff = [1, 2, 4, 8, 15, 30] }
-            // fgcap: today's backoff capped at 5 s in the foreground, jittered +-20%.
+            // fgcap: the backoff capped at 5 s in the foreground, jittered +-20%.
             if variant == "fgcap" { timeline.machine.useFastForegroundRetry(seed: UInt64(seed)) }
             timeline.run(world: world, external: external, until: end)
             var samples: [Bool: [Double]] = [true: [], false: []]
@@ -354,18 +323,15 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
             // Retries stay bounded over the whole run (about 23 h of virtual time).
             #expect(Double(timeline.dials) <= end.seconds / 15 + 10 * Double(flaps.count), "\(variant): \(timeline.dials) dials")
         }
-        let before = summary["before_no_path"] ?? [:], after = summary["after_no_path"] ?? [:]
-        let path = summary["after_path"] ?? [:]
+        let base = summary["base_no_path"] ?? [:]
+        let path = summary["base_path"] ?? [:]
         #expect((path["max_ms"] ?? .infinity) <= 2000, "a path change reconnects within 2 s: \(path)")
-        #expect((after["p50_ms"] ?? .infinity) < (before["p50_ms"] ?? 0), "no path change, p50: after \(after) vs before \(before)")
-        #expect((after["p95_ms"] ?? .infinity) < (before["p95_ms"] ?? 0), "no path change, p95: after \(after) vs before \(before)")
-        #expect((after["max_ms"] ?? .infinity) <= 30_000, "no path change, worst: \(after)")
         // The foreground cap: no path change and no return signal, the long tail shrinks.
         let fgcap = summary["fgcap_no_path"] ?? [:]
-        #expect((fgcap["p95_ms"] ?? .infinity) <= (after["p95_ms"] ?? 0), "fgcap p95: \(fgcap) vs \(after)")
+        #expect((fgcap["p95_ms"] ?? .infinity) <= (base["p95_ms"] ?? 0), "fgcap p95: \(fgcap) vs \(base)")
         // The worst return is a dial hung to its 25 s timeout; the cap can't shorten that and the
-        // jitter moves where it lands, so the worst case is after's bound plus one jitter step.
-        #expect((fgcap["max_ms"] ?? .infinity) <= 30_000 + 5 * 0.2 * 1000, "fgcap worst: \(fgcap) vs \(after)")
+        // jitter moves where it lands, so the worst case is that plus one capped, jittered step.
+        #expect((fgcap["max_ms"] ?? .infinity) <= 30_000 + 5 * 0.2 * 1000, "fgcap worst: \(fgcap) vs \(base)")
     }
 
     /// Wi-Fi to cellular: the link drops when the old path dies; one redial

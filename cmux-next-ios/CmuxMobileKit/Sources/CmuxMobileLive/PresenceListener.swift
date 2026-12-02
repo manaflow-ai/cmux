@@ -54,9 +54,6 @@ public final class PresenceListener {
     static let pingInterval: Duration = .seconds(15)
     static let pingTimeout: Duration = .seconds(5)
     static let helloTimeout = PresenceTiming.helloTimeout
-    /// Presence down at least this long before its return redials the links
-    /// (`LiveCoordinator.presenceOutageMin`; ``PresenceTiming/outageMin``).
-    static let outageMin = PresenceTiming.outageMin
 
     /// The socket's retry after `failures` failures in a row (``PresenceTiming/retryDelay(afterFailures:)``).
     static func retryDelay(afterFailures failures: Int) -> Duration {
@@ -229,7 +226,7 @@ public final class PresenceListener {
         onUpdate(.connected(false))
         guard isCurrent(recoveryGeneration) else { return }
         failures += 1
-        let delay = Self.retryDelay(afterFailures: failures)
+        let delay: Duration = failures < 4 ? .seconds(1 << failures) : Self.pollInterval
         if backgrounded {
             task = timer(after: delay, generation: recoveryGeneration) { listener in
                 listener.connect()
