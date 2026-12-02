@@ -132,6 +132,11 @@ restore_pool() {
     [[ -e "$slot" ]] && discard "$slot"
     return 0
   fi
+  # An empty pool tree holds no third-party crates: keep and linked stay unset so the R2 cargo restore runs.
+  if [[ "${CMUX_POOL_WARM_TARGET_MISS_R2:-}" == 1 && ! -e "$here" ]] && { [[ ! -e "$slot" ]] || [[ -z "$(ls -A "$slot")" ]]; }; then
+    echo "pool warm target: the tree is empty; not linked, the R2 cargo build restores instead"
+    return 0
+  fi
   echo "keep=true" >> "${GITHUB_OUTPUT:-/dev/null}"
   local manifest="$slot/$manifest_name"
   if [[ -d "$slot" && ! -L "$slot" && -f "$manifest" && ! -L "$manifest" && ! -e "$here" ]] && ! too_big "$slot" \
