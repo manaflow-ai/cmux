@@ -2,6 +2,7 @@
 # Run the cmux-next webviews and a private acpmux daemon in a normal browser.
 # This script never builds Rust locally. A missing SHA cache is built by cmux-ci
 # and downloaded into ~/.cache/cmux-web-dev/acpmux/<sha>/.
+# bash32-parse: skip ({fd}> needs bash 4.1; a developer runs it with a bash 4+ first on PATH)
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
