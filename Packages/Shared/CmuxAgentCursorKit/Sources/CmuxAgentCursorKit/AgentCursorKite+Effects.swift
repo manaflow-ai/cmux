@@ -7,9 +7,11 @@ import QuartzCore
 /// rects are in the host's coordinates. Each effect layer removes itself after its display time.
 extension AgentCursorKite {
     /// One ripple per click, 90 ms apart (each later one wider, so a still frame shows how many);
-    /// a right click's ring is dashed, a middle click's small. The pointer presses.
+    /// a right click's ring is dashed, a middle click's small. The pointer presses. Mid-glide, both
+    /// wait until the pointer lands (``timeToArrival``).
     public func ripple(button: String = "left", count: Int = 1, animated: Bool, speed: Double) {
         guard let center = tip else { return }
+        let landing = animated ? timeToArrival : 0
         let radius: CGFloat = button == "middle" ? 10 : 15
         for n in 0..<max(1, min(count, 3)) {
             let ring = effect(CAShapeLayer())
@@ -21,7 +23,7 @@ extension AgentCursorKite {
             ring.lineWidth = 2
             if button == "right" { ring.lineDashPattern = [4, 3] }
             let lifetime = 0.45 / max(speed, 0.25)
-            let delay = Double(n) * 0.09 / max(speed, 0.25)
+            let delay = landing + Double(n) * 0.09 / max(speed, 0.25)
             if animated {
                 // motion: allow gated by the host's switches and Reduce Motion (`animated`), speed from the app's animation speed.
                 let grow = CABasicAnimation(keyPath: "transform.scale")
@@ -43,11 +45,11 @@ extension AgentCursorKite {
             }
             remove([ring], after: animated ? lifetime + delay : 0.35)
         }
-        press(animated: animated, speed: speed)
+        press(animated: animated, speed: speed, after: landing)
     }
 
     /// The pointer dips as it presses (a click or a key): a happy squish around the tip.
-    public func press(animated: Bool, speed: Double) {
+    public func press(animated: Bool, speed: Double, after delay: CFTimeInterval = 0) {
         guard animated else { return }
         // motion: allow called only from gated, animated motion (the host's switches, Reduce Motion, animation speed).
         let squash = CAKeyframeAnimation(keyPath: "transform")
@@ -55,6 +57,7 @@ extension AgentCursorKite {
                          CATransform3DIdentity].map { NSValue(caTransform3D: $0) }
         squash.keyTimes = [0, 0.3, 0.65, 1]
         squash.duration = 0.3 / max(speed, 0.25)
+        if delay > 0 { squash.beginTime = CACurrentMediaTime() + delay }
         figure.add(squash, forKey: "squish")
     }
 
@@ -164,9 +167,9 @@ extension AgentCursorKite {
     }
 
     /// A drag: a dotted trail from `start` to `end` with dots at both ends, and the pointer
-    /// moving along it.
+    /// moving along it once it reaches `start` (a glide there plays first).
     public func drag(from start: CGPoint, to end: CGPoint, animated: Bool, speed: Double) {
-        glide(to: start, animated: animated, speed: speed)
+        let wait = glide(to: start, animated: animated, speed: speed)
         let trail = effect(CAShapeLayer())
         let path = CGMutablePath()
         path.move(to: start)
@@ -186,24 +189,38 @@ extension AgentCursorKite {
         ends.strokeColor = NSColor.white.cgColor
         ends.lineWidth = 1.5
         let lifetime = 1.1 / max(speed, 0.25)
-        place(at: end)
-        if animated {
-            // motion: allow gated by `animated` (the host's switches, Reduce Motion), speed from the app's animation speed.
-            let draw = CABasicAnimation(keyPath: "strokeEnd")
-            draw.fromValue = 0
-            draw.toValue = 1
-            draw.duration = 0.35 / max(speed, 0.25)
-            trail.add(draw, forKey: "draw")
-            // motion: allow the same gated drag: the pointer follows the trail.
-            let along = CABasicAnimation(keyPath: "position")
-            along.fromValue = NSValue(point: start)
-            along.toValue = NSValue(point: end)
-            along.duration = draw.duration
-            along.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            body.add(along, forKey: "glide")
-            Self.fadeOut([trail, ends], after: lifetime * 0.6, duration: lifetime * 0.4)
+        guard animated else {
+            place(at: end)
+            remove([trail, ends], after: 0.6)
+            return
         }
-        remove([trail, ends], after: animated ? lifetime : 0.6)
+        // The pointer ends at `end`. Setting the model position leaves a glide to `start` playing;
+        // the drag's own move begins when that glide lands.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        body.position = end
+        CATransaction.commit()
+        moveTip(to: end)
+        let begin = CACurrentMediaTime() + wait
+        // motion: allow gated by `animated` (the host's switches, Reduce Motion), speed from the app's animation speed.
+        let draw = CABasicAnimation(keyPath: "strokeEnd")
+        draw.fromValue = 0
+        draw.toValue = 1
+        draw.duration = 0.35 / max(speed, 0.25)
+        draw.beginTime = begin
+        draw.fillMode = .backwards
+        trail.add(draw, forKey: "draw")
+        // motion: allow the same gated drag: the pointer follows the trail.
+        let along = CABasicAnimation(keyPath: "position")
+        along.fromValue = NSValue(point: start)
+        along.toValue = NSValue(point: end)
+        along.duration = draw.duration
+        along.beginTime = begin
+        along.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        body.add(along, forKey: "drag")
+        landAt(begin + along.duration)
+        Self.fadeOut([trail, ends], after: wait + lifetime * 0.6, duration: lifetime * 0.4)
+        remove([trail, ends], after: wait + lifetime)
     }
 
     /// Rings spread from the tip three times and the pointer squishes: "here I am".

@@ -6,8 +6,8 @@ public import QuartzCore
 /// Draws agent cursors inside one host layer: the window's `OverlayPlane` layer (y-down,
 /// layout-root coordinates, kept above Chromium pages by `WindowOverlayLayer`). Each cursor is the
 /// shared agent cursor (`AgentCursorKite`), so browser use and Computer Use look and move the
-/// same. Travel is one keyframe animation per action on the render server; there is no timer and
-/// no per-frame work here, and nothing runs while no agent acts.
+/// same. Travel is one keyframe animation per action on the render server, with no per-frame
+/// work; the kite's one-shot timers end its chips and effects, and nothing runs while no agent acts.
 public final class AgentCursorLayerHost: AgentCursorLayerHosting {
     /// The name tag text per session (``AgentCursorSessionLabel``); nil or
     /// empty shows no tag.
@@ -61,9 +61,13 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
             show(cursor, indicates: false)
             guard let last = plan.samples.last else { return }
             let end = CGPoint(x: last.x, y: last.y)
-            // The tag rides with the pointer, laid out for where the glide ends.
-            let speed = self.speed
-            let played = cursor.kite.play(plan, from: cursor.shownTip, animated: speed != nil, speed: speed ?? 1)
+            // The tag rides with the pointer, laid out for where the glide ends. A streamed human
+            // path (one short segment per sample) keeps its pace and draws no comet.
+            let realTime = plan.duration <= AgentCursorOverlayModel.maxFollowSeconds
+            let speed = Motion.cursor.agentCursorGlideSpeed(plan.duration, realTime: realTime,
+                                                            in: Motion.window(showing: hostLayer))
+            let played = cursor.kite.play(plan, from: cursor.shownTip, animated: speed != nil, speed: speed ?? 1,
+                                          trail: !realTime)
             cursor.lastGlideDuration = played
             cursor.layOutTag(tip: end)
             cursor.armIdleHide(after: played + Self.idleHideDelay)
