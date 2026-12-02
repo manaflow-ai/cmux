@@ -767,10 +767,15 @@ impl Ask {
 
     /// A microphone start: 48 kHz with `channels` channels.
     fn microphone_line(&self, token: &str, channels: u32) -> Value {
+        self.microphone_line_at(token, 48_000, channels)
+    }
+
+    /// A microphone start at `rate` Hz: the device's rate, which the page's stream runs at.
+    fn microphone_line_at(&self, token: &str, rate: u32, channels: u32) -> Value {
         json!({ "start": {
             "id": self.id, "kind": self.kind, "source": self.source, "grant": self.grant,
             "browser": self.browser, "origin": self.origin, "not_after_ms": self.not_after_ms,
-            "token": token, "rate": 48_000, "channels": channels,
+            "token": token, "rate": rate, "channels": channels,
         } })
     }
 }
@@ -886,17 +891,19 @@ fn browser_camera_sends_each_frame_as_a_surface_from_the_worker_and_stops_on_sto
     assert!(app.frames.receive(Duration::from_millis(500)).is_none(), "no frame after stop");
 }
 
+/// At exactly the rate and channels the start asked (the device's rate: 48 kHz mostly, 44.1 kHz
+/// on some), never another.
 #[test]
 fn browser_microphone_sends_each_10_ms_quantum_on_the_audio_port_in_sequence() {
-    for channels in [1u32, 2] {
+    for (rate, channels) in [(48_000u32, 1u32), (48_000, 2), (44_100, 2)] {
         let mut app = with_devices();
         let pid = app.hello();
         let ask = Ask::microphone(51, "microphone:synthetic");
-        app.send(&ask.microphone_line(&ask.token(&app.key), channels));
+        app.send(&ask.microphone_line_at(&ask.token(&app.key), rate, channels));
         let started = app.answer();
         assert_eq!(
             started["started"],
-            json!({ "id": 51, "rate": 48_000, "channels": channels }),
+            json!({ "id": 51, "rate": rate, "channels": channels }),
             "{started}"
         );
         let audio = app.audio.as_ref().unwrap();
@@ -907,7 +914,7 @@ fn browser_microphone_sends_each_10_ms_quantum_on_the_audio_port_in_sequence() {
             let quantum = message.quantum();
             assert_eq!(
                 (quantum.stream, quantum.frames, quantum.channels, quantum.rate),
-                (51, 480, channels, 48_000),
+                (51, rate / 100, channels, rate),
                 "one 10 ms quantum of the started stream"
             );
             assert!(quantum.timestamp_us > 0, "a capture time");
