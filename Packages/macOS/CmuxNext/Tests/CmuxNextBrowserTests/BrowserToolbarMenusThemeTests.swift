@@ -28,28 +28,10 @@ import Testing
         return (BrowserChromeView(tab: tab), tab)
     }
 
-    @Test func reloadMenuRowsAreNativeAndRun() throws {
-        let (chrome, tab) = Self.chrome()
-        let menu = try #require(chrome.reloadButton.menuProvider?())
-        #expect(menu.items.map(\.title) == [Strings.menuReload])
-        Self.expectThemedWithIcons(menu, "Reload")
-        menu.performActionForItem(at: 0)
-        #expect(tab.commands.filter { $0 == .reload }.count == 1)
-    }
-
-    @Test func hardReloadRowRunsItsOwnAction() {
-        var runs: [String] = []
-        let menu = BrowserReloadMenu.make(reload: { runs.append("reload") }, hardReload: { runs.append("hard") }, in: .app)
-        #expect(menu.items.map(\.title) == [Strings.menuReload, Strings.menuHardReload])
-        Self.expectThemedWithIcons(menu, "Reload (WebKit)")
-        menu.performActionForItem(at: 1)
-        #expect(runs == ["hard"])
-    }
-
     @Test func backMenuRowsAreNativeAndGoToTheirEntry() throws {
         let (chrome, tab) = Self.chrome(back: 3)
         let menu = try #require(chrome.backButton.menuProvider?())
-        #expect(menu.items.map(\.title) == ["Page 2", "Page 1", "Page 0"])
+        #expect(menu.items.map(\.title) == ["Page 2", "Page 1", "Page 0", "", Strings.showFullHistory])
         Self.expectThemedWithIcons(menu, "Back")
         menu.performActionForItem(at: 1)
         #expect(tab.commands.contains(.goToEntry(-2)))

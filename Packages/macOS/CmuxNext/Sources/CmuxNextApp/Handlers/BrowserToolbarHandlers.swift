@@ -159,7 +159,7 @@ enum BrowserToolbarHandlers {
 /// themselves so the menu and
 /// the palette run one handler:
 /// - `browser.goToHistoryEntry` (`entry`: the offset from the current page): a row of the Back and
-///   Forward buttons' entry menus (`BrowserChromeView.goToBackForwardEntry`, through
+///   Forward buttons' entry menus (`BrowserNavigationButtons.goToEntry`, through
 ///   `BrowserTabIntent.goToHistoryEntry`); the palette lists the focused tab's entries
 ///   (`browserBackForwardEntries`).
 /// - `browser.download.*` (`download`: the download's id): the rows of a download's menu in the
