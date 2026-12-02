@@ -16,7 +16,8 @@ import { opensProcessTerminal } from "../../processTerminal";
 import type { StartedSession } from "../../started/startedSessions";
 import { useNow } from "../../subagents/subagentGroupModel";
 import type { Subagent } from "../../subagents/subagentFold";
-import { useResumeRuns, type ResumeActions } from "../../subagents/ResumeControl";
+import type { ResumeActions } from "../../subagents/ResumeControl";
+import { useResumeRuns } from "../../subagents/useResume";
 import { resumeVersion } from "../../subagents/resumeState";
 import type { WorkflowAgent, WorkflowSummary } from "../../summary/workflow";
 import type { Artifact } from "../../conversation/artifactPreview";
@@ -63,7 +64,14 @@ import { copyText } from "../../conversation/clipboard";
 import { useSubagentLimitController } from "../subagentLimitStepperModel";
 import { useIMessage } from "../imessage";
 import { orderSections } from "./nativeSessionInfoModel";
+import { useSessionInfoHiddenSections } from "../../chatDisplay";
 import { useLiveSummary } from "../../liveSummary";
+import { useMachineCard, useMachineName } from "../../useMachineCard";
+import { useHeaderState } from "../../header/headerState";
+import { offloadReasonsOf } from "../../environments";
+import { machineChipActions } from "../../machine/machineChipActions";
+import { machineWhere } from "../../machine/machineChipModel";
+import { machineMenuEntries, offloadsOf, sessionMachineMoves } from "../../machine/sessionMachineMoves";
 
 const NO_SCHEDULED: readonly SummaryWakeup[] = [];
 
@@ -271,6 +279,8 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const { phases, onPhase } = useNativeWorkflowPhases(shown && state.sections.tasks ? props.workflows : []);
   // Order follows a drag in any pane.
   useSectionOrder();
+  // The sections the person turned off in Settings (shownSections.ts).
+  const hiddenSections = useSessionInfoHiddenSections();
   useEffect(() => {
     if (shown) onShowUsage?.();
   }, [shown, onShowUsage]);
@@ -336,6 +346,57 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
       }),
     [onReconnectMcp],
   );
+  // A Cloud chat's machine card, the composer chip's own (useMachineCard), drawn as native rows (environment.ts).
+  const machineNow = chatMachine(summary, props.machineName, props.peerKinds, props.place);
+  const cardComputer = useMemo(
+    () =>
+      machineNow.kind === "cloud" && machineNow.name
+        ? { id: machineNow.name, label: machineNow.name, kind: "cloud" }
+        : undefined,
+    [machineNow.kind, machineNow.name],
+  );
+  const machineCard = useMachineCard(cardComputer, cardComputer !== undefined);
+  // The machine row's menu: the composer chip's (MachineChip.tsx), from the same `pane.tabState` state and actions.
+  const header = useHeaderState();
+  const machineTitle = useMachineName(machineNow.kind, machineNow.name).name;
+  const sessionForMenu = summary?.sessionId;
+  const machineMenu = useMemo(() => {
+    if (!sessionForMenu) return undefined;
+    const place =
+      header.place && (!header.place.move?.session || header.place.move.session === sessionForMenu)
+        ? header.place
+        : undefined;
+    const offloads = offloadsOf(header.moves);
+    const cloud = props.cloud;
+    // A refused move, Cancel or Retry is said in the pane, as the web row's (MachineRowMenu.tsx), never dropped.
+    const say = cloud?.say ? (text: string) => cloud.say?.(text) : undefined;
+    const moves = sessionMachineMoves(sessionForMenu, say);
+    const where = machineWhere(place, { kind: machineNow.kind, ...(machineNow.name ? { name: machineNow.name } : {}) });
+    return machineMenuEntries(
+      {
+        onCloud: where.kind === "cloud",
+        place,
+        offloads,
+        offloadReasons: offloadReasonsOf(offloads, header.moveReasons),
+        actions: machineChipActions(sessionForMenu, moves.move, moves.moveTo, say),
+        ...(props.machineName ? { localName: props.machineName } : {}),
+        ...(cloud?.modes?.length
+          ? { choices: { modes: cloud.modes, pin: cloud.view.pin, blocked: cloud.blocked, setPin: cloud.setPin } }
+          : {}),
+      },
+      t,
+    );
+  }, [
+    sessionForMenu,
+    header.place,
+    header.moves,
+    header.moveReasons,
+    props.cloud,
+    machineNow.kind,
+    machineNow.name,
+    props.machineName,
+    t,
+  ]);
   const actions = new NativeInfoActions();
   const sections: (NativeInfoSection | undefined)[] = [];
   if (shown) {
@@ -351,6 +412,11 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           grants: props.grants,
           remoteControl: props.remoteControl,
           cloud: props.cloud,
+          ...(machineMenu ? { machineMenu } : {}),
+          ...(machineTitle ? { machineTitle } : {}),
+          ...(machineCard.model
+            ? { machineCard: { model: machineCard.model, ...(machineCard.wake ? { wake: machineCard.wake } : {}) } }
+            : {}),
           cloudRepositoryAvailable: props.cloudRepositoryAvailable,
           onAddCloudRepository: cloud.open,
           onOpenCloudEnvironment: () => openCloudEnvironment({ section: "overview" }),
@@ -557,7 +623,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     ...(props.title ? { title: props.title } : {}),
     ...(props.onBack ? { back: actions.add("scope.back", props.onBack), backLabel: props.backLabel } : {}),
     ...((props.revealed ?? localReveal) ? { reveal: props.revealed ?? localReveal } : {}),
-    sections: orderSections(sections, t),
+    sections: orderSections(sections, t, hiddenSections),
   };
   // The page's popups over the App's panel: it steps behind them (overlays.ts).
   useNativeOverlayReport(info.open);

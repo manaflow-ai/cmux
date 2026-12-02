@@ -8,17 +8,17 @@
   flex-direction: column;
   box-sizing: border-box;
   min-width: 0;
-  padding: 4px;
+  padding: var(--ds-space-fixed-1);
 }
 .acpmux-question-row,
 .acpmux-question-row-sizer {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
   width: 100%;
   min-height: calc(var(--ds-control-primary, 32px) + var(--ds-space-1, 4px));
   box-sizing: border-box;
-  padding: 8px;
+  padding: var(--ds-space-fixed-2);
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -83,15 +83,15 @@
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  gap: 8px;
-  padding: 4px 12px 12px;
+  gap: var(--ds-space-fixed-2);
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-3) var(--ds-space-fixed-3);
 }
 /* A yes-or-no ask (model.ts consentChoice), as ChatGPT's consent card draws it: the question with
    one muted line of what Allow does under it, then its two buttons, Allow filled (esc and Return
    still answer; the card draws no keycaps). */
 .acpmux-question-scope {
   display: block;
-  padding-top: 4px;
+  padding-top: var(--ds-space-fixed-1);
   color: var(--agent-muted);
   font-size: var(--text-detail);
   font-weight: normal;
@@ -99,13 +99,13 @@
   letter-spacing: var(--text-detail--letter-spacing);
 }
 .acpmux-question[data-consent] .acpmux-question-actions {
-  padding-top: 12px;
+  padding-top: var(--ds-space-fixed-3);
   box-shadow: none;
 }
 .acpmux-question-skip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
 }
 
 /* Every pending ask is one card (Lucas, 2026-11-24; lab outputs/2026-11-23-needs-input). It draws on
@@ -199,8 +199,10 @@
   gap: var(--ds-space-2);
 }
 .acpmux-question-ask .acpmux-question-body[data-preview] { padding-right: 0; }
+/* 4 px between option rows (Lucas, 2026-11-27: 2 px ran the rows' text and fills together; 6 px was a
+   little too much). */
 .acpmux-question-ask .acpmux-question-rows {
-  gap: var(--grid-half-step);
+  gap: var(--ds-space-1);
   padding: 0;
 }
 /* A row: the mark and the tail on its centre line, the label and its detail tight under each other. */
@@ -298,12 +300,17 @@
   border-radius: 0;
   color: var(--agent-muted);
 }
-.acpmux-question-footer > .acpmux-question-other-room { flex: 1 1 180px; }
+.acpmux-question-footer > .acpmux-question-other-room { visibility: hidden; }
 .acpmux-question-footer > .acpmux-question-row:is(:hover, [data-highlighted], :focus-visible) { background: transparent; }
 .acpmux-question-footer > .acpmux-question-row:is([data-highlighted], :focus-visible) { color: var(--agent-text); }
+/* The field is one line tall, as the "Type your answer" button it replaces, so the words stay on the
+   row's centre line on click. The base 24 px least height drew them 3 px higher: a textarea puts its
+   text at the top of its box, and the row centres the box. 2 px of side padding, taken back by the
+   margin, gives the caret room: at padding 0 the field's own clip cut the caret in half at the start. */
 .acpmux-question-footer .acpmux-question-other :is(input, textarea) {
-  margin: 0;
-  padding: 0;
+  min-height: 0;
+  margin: 0 calc(-1 * var(--grid-half-step));
+  padding: 0 var(--grid-half-step);
   background: transparent;
   box-shadow: none;
   font-size: var(--text-body);

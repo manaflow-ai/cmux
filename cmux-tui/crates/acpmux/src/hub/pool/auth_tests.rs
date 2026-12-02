@@ -226,7 +226,11 @@ fn pool_auth_codex_and_opencode_refresh_switch_and_logout_use_file_identity() {
 fn every_harness_login_has_an_owner_family() {
     let owned: Vec<_> =
         crate::agent::foreign_login::LOGIN_ENV_OWNERS.iter().map(|login| login.key).collect();
-    for key in AUTH_ENV.iter().filter(|k| **k != "XDG_DATA_HOME") {
+    // `XDG_DATA_HOME` is not one harness's. `GEMINI_HOME` and `PI_CODING_AGENT_DIR` move a store
+    // the pool must see, but the scrub keeps them: `agy` is no leaf family there (an owned key
+    // would be taken from it), and a pi under another name would lose its folder.
+    let not_scrubbed = ["XDG_DATA_HOME", "GEMINI_HOME", "PI_CODING_AGENT_DIR"];
+    for key in AUTH_ENV.iter().filter(|k| !not_scrubbed.contains(k)) {
         // A provider key (`GOOGLE_API_KEY`, `XAI_API_KEY`) is owned through the login shell's
         // allow-list instead (`foreign_login::provider_key_owner`).
         assert!(
@@ -400,4 +404,157 @@ fn pool_auth_endpoint_env_and_pins_change_the_key() {
             "{family}: {name} must count"
         );
     }
+}
+
+/// The image launcher runs an agent on the team's route unless `/etc/cmux/vm-kind` reads `owner`,
+/// and a cloned machine boots with `team` there until the sync says `owner`: a session warmed
+/// before the flip must not serve a chat after it (run 45952559474's stub chat got the team
+/// route's "No cmux inference gateway is online").
+#[test]
+fn pool_auth_machine_kind_changes_the_key() {
+    for family in ["claude", "codex", "gemini", "grok"] {
+        let files = LoginFiles::new(&format!("kind-{family}"));
+        let root = files.0.join("root");
+        let kind = root.join(KIND_FILE);
+        std::fs::create_dir_all(kind.parent().unwrap()).unwrap();
+        let cache = AuthCache::default();
+        let at = |cache: &AuthCache| cache.fingerprint_in(family, &|_| None, &files.0, &root);
+        let unread = at(&cache);
+        std::fs::write(&kind, "team\n").unwrap();
+        let team = at(&cache);
+        assert_ne!(unread, team, "{family}: a kind appearing must count");
+        std::fs::write(&kind, "owner\n").unwrap();
+        let owner = at(&cache);
+        assert_ne!(
+            team, owner,
+            "{family}: a session warmed on a team machine must not match owner"
+        );
+        std::fs::write(&kind, "owner").unwrap();
+        assert_eq!(owner, at(&cache), "{family}: whitespace is no new kind");
+        assert_eq!(owner.1, team.1, "{family}: a kind names no account");
+    }
+}
+
+/// cloud-journey-prod's Codex stub leg (run 45907662413): a pooled Codex warmed on the image's
+/// `cmux` provider was served after `config.toml` pointed Codex at the stub, and its turn failed on
+/// "Missing environment variable: `OPENAI_API_KEY`.". A provider switch must not match; a model
+/// pick or an unrelated setting keeps the session.
+#[test]
+fn pool_auth_codex_config_provider_change_changes_the_key_not_the_account() {
+    let files = LoginFiles::new("codex-config");
+    let cache = AuthCache::default();
+    let write = |text: &str| {
+        let path = files.0.join(".codex/config.toml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    files.write(".codex/auth.json", json!({"tokens": {"account_id": "acct-a"}}));
+    write(
+        "model_provider = \"cmux\"\n[model_providers.cmux]\nbase_url = \"https://edge/v1\"\nenv_key = \"OPENAI_API_KEY\"\n",
+    );
+    let team = files.fingerprint(&cache, "codex");
+    write(
+        "model = \"gpt-5\"\nmodel_provider = \"cmux\"\n[model_providers.cmux]\nbase_url = \"https://edge/v1\"\nenv_key = \"OPENAI_API_KEY\"\n[history]\npersistence = \"none\"\n",
+    );
+    assert_eq!(team, files.fingerprint(&cache, "codex"), "a model pick keeps the pooled session");
+    write(
+        "model_provider = \"journeystub\"\n[model_providers.journeystub]\nbase_url = \"http://127.0.0.1:1/v1\"\nrequires_openai_auth = true\n",
+    );
+    let stub = files.fingerprint(&cache, "codex");
+    assert_ne!(team.0, stub.0, "a Codex warmed on another provider must not match");
+    assert_eq!(team.1, stub.1, "the provider is a route, not the account");
+    write(
+        "model_provider = \"journeystub\"\n[model_providers.journeystub]\nbase_url = \"http://127.0.0.1:2/v1\"\nrequires_openai_auth = true\n",
+    );
+    assert_ne!(
+        stub,
+        files.fingerprint(&cache, "codex"),
+        "a moved provider endpoint must not match"
+    );
+    write(
+        "profile = \"p\"\nmodel_provider = \"journeystub\"\n[model_providers.journeystub]\nbase_url = \"http://127.0.0.1:2/v1\"\nrequires_openai_auth = true\n[profiles.p]\nmodel_provider = \"openai\"\n",
+    );
+    assert_ne!(stub, files.fingerprint(&cache, "codex"), "a profile's provider must not match");
+}
+
+#[test]
+fn pool_auth_claude_carried_instructions_change_the_key_not_the_account() {
+    // A spare warms Claude before the agent-home pull lands the person's CLAUDE.md and skills;
+    // the pulled files must move the key so the claim starts a harness that read them.
+    let files = LoginFiles::new("claude-instructions");
+    let cache = AuthCache::default();
+    files.write(".claude.json", json!({"oauthAccount": {"accountUuid": "fixture-account"}}));
+    let warm = files.fingerprint(&cache, "claude");
+    let text = |path: &str, body: &str| {
+        let path = files.0.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    };
+    text(".claude/CLAUDE.md", "# Rules\n- one\n");
+    let pulled = files.fingerprint(&cache, "claude");
+    assert_ne!(warm.0, pulled.0, "a Claude warmed before CLAUDE.md landed must not match");
+    assert_eq!(warm.1, pulled.1, "CLAUDE.md is not the account");
+    text(".claude/CLAUDE.md", "# Rules\n- two\n");
+    let edited = files.fingerprint(&cache, "claude");
+    assert_ne!(pulled.0, edited.0, "a same-size CLAUDE.md edit must not match");
+    text(".claude/skills/review/SKILL.md", "---\nname: review\n---\n");
+    let skill = files.fingerprint(&cache, "claude");
+    assert_ne!(edited.0, skill.0, "a Claude warmed before a skill landed must not match");
+    assert_eq!(edited.1, skill.1, "a skill is not the account");
+    text(".claude/commands/ship.md", "ship it\n");
+    assert_ne!(skill.0, files.fingerprint(&cache, "claude").0, "a new command must not match");
+    let again = files.fingerprint(&cache, "claude");
+    assert_eq!(again, files.fingerprint(&cache, "claude"), "an unchanged home keeps the warm one");
+}
+
+#[test]
+fn pool_auth_codex_agents_md_changes_the_key() {
+    let files = LoginFiles::new("codex-instructions");
+    let cache = AuthCache::default();
+    files.write(".codex/auth.json", json!({"OPENAI_API_KEY": "fixture-key"}));
+    let warm = files.fingerprint(&cache, "codex");
+    let path = files.0.join(".codex/AGENTS.md");
+    std::fs::write(&path, "be brief\n").unwrap();
+    let pulled = files.fingerprint(&cache, "codex");
+    assert_ne!(warm.0, pulled.0, "a Codex warmed before AGENTS.md landed must not match");
+    assert_eq!(warm.1, pulled.1, "AGENTS.md is not the account");
+}
+
+/// Leo, 2026-11-30: "there's prob a lot more lifecycle flows we need to audit and just have down
+/// pat for everybody". A moved Antigravity or pi store, and a login made in it, is another login:
+/// the pool never serves the session warmed on the old one.
+#[test]
+fn pool_auth_antigravity_and_pi_homes_and_logins_change_the_key() {
+    let home = LoginFiles::new("antigravity-pi-env");
+    let cache = AuthCache::default();
+    for (family, home_key, login) in [
+        ("antigravity", "GEMINI_HOME", "antigravity-acp/acp_token.json"),
+        ("pi", "PI_CODING_AGENT_DIR", "auth.json"),
+    ] {
+        let with =
+            |name: &'static str, value: String| move |k: &str| (k == name).then(|| value.clone());
+        let unset = cache.fingerprint_with(family, &|_| None, &home.0);
+        let a = home.0.join(format!("{family}-a")).to_string_lossy().into_owned();
+        let b = home.0.join(format!("{family}-b")).to_string_lossy().into_owned();
+        let in_a = cache.fingerprint_with(family, &with(home_key, a.clone()), &home.0);
+        let in_b = cache.fingerprint_with(family, &with(home_key, b.clone()), &home.0);
+        assert_ne!(unset, in_a, "{family}: setting {home_key}");
+        assert_ne!(in_a, in_b, "{family}: moving {home_key}");
+        // A sign-in in the store counts; a token refresh (same file, new bytes) does not.
+        home.write(&format!("{family}-a/{login}"), json!({"token": "fixture-a"}));
+        let signed_in = cache.fingerprint_with(family, &with(home_key, a.clone()), &home.0);
+        assert_ne!(in_a, signed_in, "{family}: a login under {home_key}");
+        home.write(&format!("{family}-a/{login}"), json!({"token": "fixture-refreshed"}));
+        assert_eq!(
+            signed_in,
+            cache.fingerprint_with(family, &with(home_key, a.clone()), &home.0),
+            "{family}: a token refresh keeps the session"
+        );
+    }
+    // Antigravity's CLI token under `~/.gemini` counts even with `GEMINI_HOME` set elsewhere.
+    let elsewhere = home.0.join("agy-store").to_string_lossy().into_owned();
+    let env = move |k: &str| (k == "GEMINI_HOME").then(|| elsewhere.clone());
+    let before = cache.fingerprint_with("antigravity", &env, &home.0);
+    home.write(".gemini/antigravity-cli/antigravity-oauth-token", json!({"token": "fixture"}));
+    assert_ne!(before, cache.fingerprint_with("antigravity", &env, &home.0), "agy CLI login");
 }

@@ -50,10 +50,15 @@ pub(crate) struct Shared {
     pub app: Mutex<AppNotes>,
     /// The hub's devices: id -> platform.
     devices: Mutex<HashMap<String, String>>,
-    /// The hub's other devices as screens, from the last `GET /v1/devices`; None before a read.
-    screens: Mutex<Option<Vec<HubScreen>>>,
+    /// The hub's other devices as screens, from the last `GET /v1/devices`, the best record of
+    /// each name by its [`host_key`]; None before a read. Keyed once per list: `peers` asks of
+    /// every row, and re-keying every record per row was most of `_acpmux/status`'s CPU on a
+    /// Mac with a large fleet (2026-11-29).
+    screens: Mutex<Option<HashMap<String, HubScreen>>>,
     /// The share approval nonces this daemon took (`approval.rs`): each tap admits once.
     seen_approvals: Mutex<HashSet<String>>,
+    /// The device-list reads: one at a time, the newest list wins (`hub_read::DeviceReads`).
+    device_reads: Mutex<super::hub_read::DeviceReads>,
 }
 
 /// One of the device hub's records other than this device's: a machine's screen host.
@@ -67,13 +72,50 @@ struct HubScreen {
     /// The hub's `macScreenShared`: the screen host turned sharing on (a Linux one does as it
     /// joins).
     shared: bool,
+    /// The hub's `lastSeenAt`, else `createdAt`: which of two equal records is newer.
+    seen: Option<f64>,
 }
 
-/// The name a hub record and a mesh host have in common: the first DNS label, lowercased (the
-/// mesh lists `pairing::machine_name`, the host label; a screen host registers the join's name or
-/// the kernel host name).
+impl HubScreen {
+    /// Whether `self` is the better record of one machine: the app's own rule
+    /// (`cmux_cloud_config::device_list`'s `better`): online, then sharing, then seen last. So
+    /// `peers` and `macScreen.open --device <name>` name the same record.
+    fn better(&self, other: &Self) -> bool {
+        let rank = |s: &Self| (s.online, s.shared);
+        if rank(self) != rank(other) {
+            return rank(self) > rank(other);
+        }
+        self.seen.unwrap_or(f64::MIN) > other.seen.unwrap_or(f64::MIN)
+    }
+}
+
+/// The name a hub record and a mesh host have in common: the first DNS label, lowercased, each run
+/// of anything but a letter or digit one `-` (the mesh lists `pairing::machine_name`, the host
+/// label; a screen host registers the join's name, the kernel host name, or a Mac's computer
+/// name). A Mac's screen host registered as "Studio One" while the mesh lists it as `studio-one`,
+/// so the viewer read it as `no-screen-host` with its share host online and sharing (2026-11-27).
 fn host_key(name: &str) -> String {
-    name.trim().split('.').next().unwrap_or_default().to_ascii_lowercase()
+    #[cfg(test)]
+    HOST_KEYS.with(|n| n.set(n.get() + 1));
+    let label = name.trim().split('.').next().unwrap_or_default().to_ascii_lowercase();
+    let mut key = String::with_capacity(label.len());
+    for c in label.chars() {
+        if c.is_alphanumeric() {
+            key.push(c);
+        } else if !key.is_empty() && !key.ends_with('-') {
+            key.push('-');
+        }
+    }
+    while key.ends_with('-') {
+        key.pop();
+    }
+    key
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the names this thread keyed (`host_key`).
+    pub(super) static HOST_KEYS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -107,6 +149,7 @@ impl Shared {
             devices: Mutex::new(HashMap::new()),
             screens: Mutex::new(None),
             seen_approvals: Mutex::new(HashSet::new()),
+            device_reads: Mutex::new(super::hub_read::DeviceReads::default()),
         })
     }
 
@@ -119,6 +162,14 @@ impl Shared {
 
     pub(crate) fn hub(&self) -> Arc<Hub> {
         lock(&self.hub).clone()
+    }
+
+    /// Runs `f` on the device-list reads' state.
+    pub(crate) fn with_device_reads<T>(
+        &self,
+        f: impl FnOnce(&mut super::hub_read::DeviceReads) -> T,
+    ) -> T {
+        f(&mut lock(&self.device_reads))
     }
 
     /// A new hub client: the device registered as new after the hub refused the old one.
@@ -184,7 +235,7 @@ impl Shared {
 
     pub(crate) fn set_devices(&self, devices: &Value) {
         let mut map = HashMap::new();
-        let mut screens = Vec::new();
+        let mut screens = HashMap::<String, HubScreen>::new();
         let own = self.hub().device.id.clone();
         for device in devices.get("devices").and_then(Value::as_array).into_iter().flatten() {
             let field = |k: &str| device.get(k).and_then(Value::as_str).map(str::to_owned);
@@ -194,13 +245,20 @@ impl Shared {
                     let shared = flag("macScreenShared");
                     self.update_link(|link| link.sharing = shared.or(link.sharing));
                 } else if let Some(name) = field("name").filter(|n| !n.trim().is_empty()) {
-                    screens.push(HubScreen {
+                    let screen = HubScreen {
                         id: id.clone(),
                         name,
                         platform: platform.clone(),
                         online: flag("online").unwrap_or(false),
                         shared: flag("macScreenShared").unwrap_or(false),
-                    });
+                        seen: ["lastSeenAt", "createdAt"]
+                            .iter()
+                            .find_map(|k| device.get(*k).and_then(Value::as_f64)),
+                    };
+                    let key = host_key(&screen.name);
+                    if !key.is_empty() && screens.get(&key).is_none_or(|b| screen.better(b)) {
+                        screens.insert(key, screen);
+                    }
                 }
                 map.insert(id, platform);
             }
@@ -211,17 +269,11 @@ impl Shared {
 
     /// What the device hub says of the screen of machine `host` (a mesh host, `peers`'
     /// `deviceHub`): `{"listed": false}` when no record has its name, else the platform and
-    /// whether its screen host shares (a record online first, then one sharing). None before
-    /// the hub's device list was read: nothing is known.
+    /// whether its screen host shares (a record online first, then one sharing, then the one
+    /// seen last, as the app picks). None before the hub's device list was read: nothing is known.
     pub(crate) fn device_hub_of(&self, host: &str) -> Option<Value> {
         let screens = lock(&self.screens);
-        let key = host_key(host);
-        let best = screens
-            .as_ref()?
-            .iter()
-            .filter(|s| !key.is_empty() && host_key(&s.name) == key)
-            .max_by_key(|s| (s.online, s.shared));
-        Some(match best {
+        Some(match screens.as_ref()?.get(&host_key(host)) {
             Some(s) => json!({"listed": true, "id": s.id, "platform": s.platform,
                 "online": s.online, "screenShared": s.shared}),
             None => json!({"listed": false}),
@@ -287,15 +339,49 @@ pub(crate) fn device_hub_of(host: &str) -> Option<Value> {
 }
 
 /// `share-host status` in this daemon: the running host's, or why it does not run.
+/// A status that says the join keeps the host from running is read against the join now: when the
+/// machine has joined since, the daemon's check runs at once and the answer says it starts.
 pub(crate) fn status_now() -> Value {
     if let Some(shared) = RUNNING.get() {
         return shared.status_json();
     }
-    if let Some(status) = lock(&LINUX).clone() {
+    let status = match lock(&LINUX).clone() {
+        Some(status) => status,
+        None => {
+            let why = lock(&NOT_RUNNING).clone();
+            not_running_json(why.as_ref(), cfg!(any(target_os = "macos", target_os = "linux")))
+        }
+    };
+    let mut status = refreshed(status, || super::joined().is_ok());
+    // The helper's own grant reading holds whether or not this machine joined yet, so `cmux
+    // remote-host grants` reads the helper's grants, not the app's, before the host runs.
+    if let Some(fields) = status.as_object_mut() {
+        fields
+            .entry("helper")
+            .or_insert_with(|| super::helper::status_json(&crate::config::home()));
+    }
+    status
+}
+
+/// `status`, or, when it says the host does not run for want of a join and the machine is joined
+/// now (`joined_now`, asked only then), that the host starts: the join check is woken
+/// ([`super::recheck`]) so it does.
+pub(crate) fn refreshed(status: Value, joined_now: impl FnOnce() -> bool) -> Value {
+    let state = status.get("state").and_then(Value::as_str).unwrap_or_default();
+    let running = status.get("running").and_then(Value::as_bool).unwrap_or(false);
+    if !super::joined_since(state, running, joined_now) {
         return status;
     }
-    let why = lock(&NOT_RUNNING).clone();
-    not_running_json(why.as_ref(), cfg!(any(target_os = "macos", target_os = "linux")))
+    super::recheck();
+    let mut status = status;
+    if let Some(fields) = status.as_object_mut() {
+        fields.insert("state".into(), json!("starting"));
+        fields.insert(
+            "detail".into(),
+            json!("this machine joined since the daemon last looked; the share host starts now"),
+        );
+    }
+    status
 }
 
 /// The status of a share host that does not run, and why. `supported`: this daemon's system has

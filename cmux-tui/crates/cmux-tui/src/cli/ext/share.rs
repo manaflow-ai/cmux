@@ -133,6 +133,7 @@ pub(super) fn run_add(
         // A folder of your own builds as `ext dev` builds it; a fetched one never builds.
         bun: if local { dev::find_bun() } else { None },
         every_size: false,
+        headless: false,
     };
     let mut outcome = dev::once(global, &dev_options, true);
     if let (true, Some(folder), Some(origin)) = (outcome.ok(), &outcome.folder, &origin)
@@ -312,7 +313,9 @@ pub(super) fn check_share(dir: &Path) -> Result<ShareCheck, Vec<dev::Problem>> {
             "add the topic {TOPIC} to the GitHub repository so cmux ext search lists it"
         ));
     }
-    if let (Some(repo), Some(commit)) = (&repo, &commit) {
+    // A link only once nothing blocks: one to an unpushed commit or an unbuilt script fails for
+    // whoever adds it, so a refusal prints the reasons and no link.
+    if let (Some(repo), Some(commit), true) = (&repo, &commit, check.blocking.is_empty()) {
         check.link = Some(share_link(repo, commit, subdir.as_deref()));
     }
     Ok(check)
@@ -405,12 +408,24 @@ pub(super) fn search_client() -> Result<reqwest::Client, String> {
 }
 
 async fn search(query: Option<&str>) -> Result<Value, String> {
-    let client = search_client()?;
-    let mut request = client.get(search_url(query)).header("Accept", "application/vnd.github+json");
     // A token raises GitHub's search limit (10 a minute without one); never required.
     let token = ["GH_TOKEN", "GITHUB_TOKEN"]
         .iter()
         .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()));
+    search_as(query, token.as_deref()).await
+}
+
+/// The search request, with the person's GitHub token when they have one.
+async fn search_as(query: Option<&str>, token: Option<&str>) -> Result<Value, String> {
+    let client = search_client()?;
+    let mut request = client.get(search_url(query)).header("Accept", "application/vnd.github+json");
+    search_with(query, token.as_deref()).await
+}
+
+/// The search with `token` (when there is one) in `Authorization`.
+pub(super) async fn search_with(query: Option<&str>, token: Option<&str>) -> Result<Value, String> {
+    let client = search_client()?;
+    let mut request = client.get(search_url(query)).header("Accept", "application/vnd.github+json");
     if let Some(token) = token {
         request = request.bearer_auth(token);
     }
@@ -477,3 +492,7 @@ pub(super) fn search_table(rows: &[Value]) -> String {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "share_seeded_tests.rs"]
+mod seeded_tests;

@@ -2,129 +2,36 @@
 //! spawns with: its profile, its preset's env, args and system prompt file.
 
 use super::*;
+use crate::claude_cloud_auth::cloud_without_route as no_route;
+
+mod legacy_harness_state;
 
 use crate::config::check_preset_args;
 use cmux_json::JsonSet as _;
 
-fn pi_session_for(root: &Path, agent_id: &str) -> std::io::Result<Option<PathBuf>> {
-    let Ok(entries) = std::fs::read_dir(root) else { return Ok(None) };
-    for entry in entries {
-        let entry = entry?;
-        let path = entry.path();
-        let meta = std::fs::symlink_metadata(&path)?;
-        if !meta.file_type().is_file() || path.extension().and_then(|e| e.to_str()) != Some("jsonl")
-        {
-            continue;
-        }
-        let bytes = std::fs::read(&path)?;
-        let first = bytes.splitn(2, |b| *b == 10).next().unwrap_or_default();
-        let Ok(header) = serde_json::from_slice::<Value>(first) else { continue };
-        if header.get("type").and_then(Value::as_str) == Some("session")
-            && header.get("id").and_then(Value::as_str) == Some(agent_id)
-            && header.get("cwd").and_then(Value::as_str).is_some()
-        {
-            return Ok(Some(path));
-        }
-    }
-    Ok(None)
+pub(super) fn launch_requires_claude_machine_login(meta: &SessionMeta) -> bool {
+    !launch_requires_claude_team(meta)
+        && (super::credentials::uses_claude_machine_login(meta)
+            || meta.session_env.get("CMUX_CLAUDE_AUTH").is_some_and(|auth| auth == "own"))
 }
 
-fn copy_legacy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
-    let meta = std::fs::symlink_metadata(src)?;
-    if meta.file_type().is_symlink() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "legacy durable state is symlinked",
-        ));
-    }
-    if meta.file_type().is_dir() {
-        crate::home_fs::create_dirs(dst)?;
-        for entry in std::fs::read_dir(src)? {
-            let entry = entry?;
-            copy_legacy_tree(&entry.path(), &dst.join(entry.file_name()))?;
-        }
-        std::fs::File::open(dst)?.sync_all()?;
-    } else if meta.file_type().is_file() {
-        if std::fs::symlink_metadata(dst).is_ok() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                "new durable state is occupied",
-            ));
-        }
-        crate::home_fs::copy(src, dst)?;
-        std::fs::File::open(dst)?.sync_all()?;
-    } else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "legacy durable state is not a file or directory",
-        ));
-    }
-    Ok(())
+pub(super) fn launch_requires_claude_team(meta: &SessionMeta) -> bool {
+    meta.session_env.contains_key(crate::claude_cloud_auth::REQUIRED_TEAM)
 }
 
-fn copy_legacy_atomic(src: &Path, dst: &Path) -> std::io::Result<()> {
-    if std::fs::symlink_metadata(dst).is_ok() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "migration destination is occupied",
-        ));
-    }
-    let name = dst.file_name().and_then(|n| n.to_str()).unwrap_or("state");
-    let tmp = dst.with_file_name(format!(".{name}.migrating"));
-    if let Ok(meta) = std::fs::symlink_metadata(&tmp) {
-        if meta.file_type().is_dir() {
-            crate::home_fs::remove_dir_all(&tmp)?;
-        } else {
-            crate::home_fs::remove_file(&tmp)?;
-        }
-    }
-    copy_legacy_tree(src, &tmp)?;
-    if let Some(parent) = dst.parent() {
-        std::fs::File::open(parent)?.sync_all()?;
-    }
-    crate::home_fs::rename(&tmp, dst)?;
-    if let Some(parent) = dst.parent() {
-        std::fs::File::open(parent)?.sync_all()?;
-    }
-    Ok(())
+/// `gate`: which check refused, so a failed start names it; every site once shared the bare
+/// `route.unavailable` (production probe, 2026-11-29 00:52Z, could not say which).
+pub(super) fn claude_route_unavailable(gate: &'static str) -> RpcError {
+    RpcError::invalid_params("The selected Claude model route is unavailable.")
+        .with_data(json!({"reason": "route.unavailable", "gate": gate}))
 }
 
-fn migrate_legacy_harness_state(
-    new_root: &Path,
-    agent_id: &str,
-    home: &Path,
-) -> std::io::Result<()> {
-    let legacy_root = home.join(".cmux-harness").join("sessions");
-    let legacy_store = home.join(".cmux-harness").join("durable").join(agent_id);
-    if new_root == legacy_root {
-        return Ok(());
-    }
-    if pi_session_for(new_root, agent_id)?.is_none()
-        && let Some(old_pi) = pi_session_for(&legacy_root, agent_id)?
-    {
-        crate::home_fs::create_dirs(new_root)?;
-        let target = new_root.join(old_pi.file_name().ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, "legacy Pi filename missing")
-        })?);
-        copy_legacy_atomic(&old_pi, &target)?;
-    }
-    let new_store = new_root.join(agent_id);
-    if std::fs::symlink_metadata(&new_store).is_err()
-        && std::fs::symlink_metadata(&legacy_store).is_ok()
-    {
-        copy_legacy_atomic(&legacy_store, &new_store)?;
-    }
-    let legacy_events = home.join(".cmux-harness").join("events");
-    let new_events = new_root.parent().unwrap_or(new_root).join("events");
-    for suffix in ["continuity.jsonl", "events.jsonl"] {
-        let source = legacy_events.join(format!("{agent_id}.{suffix}"));
-        if std::fs::symlink_metadata(&source).is_ok() {
-            crate::home_fs::create_dirs(&new_events)?;
-            let target = new_events.join(format!("{agent_id}.{suffix}"));
-            if std::fs::symlink_metadata(&target).is_err() {
-                copy_legacy_atomic(&source, &target)?;
-            }
-        }
+fn require_launch_credential(
+    meta: &SessionMeta,
+    credential: Option<&crate::agent_credentials::AgentCredential>,
+) -> Result<(), RpcError> {
+    if meta.credential_withdrawn || (meta.credential_connection.is_some() && credential.is_none()) {
+        return Err(super::credentials::credential_needed());
     }
     Ok(())
 }
@@ -147,8 +54,10 @@ impl Hub {
         answer: &crate::agent_tools::CodexAnswer,
         init: &Value,
     ) -> Value {
-        let all =
-            crate::agent_tools::lists_all_tools(&meta.harness, profile, &profile.env, &meta.cwd);
+        // Read from the session's manifest when one holds for its folder (`session_manifest.rs`).
+        let all = crate::session_manifest::all_tools(meta.manifest.as_ref(), &meta.cwd, || {
+            crate::agent_tools::lists_all_tools(&meta.harness, profile, &profile.env, &meta.cwd)
+        });
         // A fork through this child asks for the same list (`fork.rs`).
         child.all_tools.store(all, std::sync::atomic::Ordering::Relaxed);
         // Codex's answer for the person's own `cmux` entry, asked once for this start (its tool
@@ -215,14 +124,41 @@ impl Hub {
     ) -> Result<Spawn, RpcError> {
         // A fork resumes its parent's conversation: it runs in the parent's folder.
         let forking = session.fork_from.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        self.refresh_card(session).await;
         let meta = session.meta();
         let opencode = super::policy_mode::is_opencode(&meta, profile);
         // The owner's Cloud credential, held for this session only (`agent_credentials.rs`).
         let credential = session.credential.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        require_launch_credential(&meta, credential.as_ref())?;
         let (profile, preset_digest, account_home) = self
             .spawn_profile_read(&meta, forking, profile, defaults_env, credential.as_ref())
             .await?;
         Ok(Spawn { profile, preset_digest, account_home, opencode, launch_digest })
+    }
+
+    /// The "where you are" card ([`crate::agent_card`]) with this machine's numbers now: a
+    /// resize or a move to another machine changed them since the chat was made. Before the
+    /// launch reads the rules, so its arguments and the recorded context agree.
+    async fn refresh_card(&self, session: &Session) {
+        let Some((harness, cwd, auto)) = session.read_meta(|m| {
+            let has = m
+                .cmux_context
+                .as_deref()
+                .is_some_and(|parts| parts.iter().any(|p| p.source == crate::agent_card::SOURCE));
+            (has && !m.remote_origin).then(|| {
+                (m.harness.clone(), m.cwd.clone(), m.auto_session.as_ref().is_some_and(|a| a.auto))
+            })
+        }) else {
+            return;
+        };
+        let env = {
+            let cfg = self.config.read().await;
+            cfg.harnesses.get(&harness).map(|p| p.env.clone()).unwrap_or_default()
+        };
+        let Some(mut parts) = session.read_meta(|m| m.cmux_context.clone()) else { return };
+        if crate::agent_card::refresh(&mut parts, &env, std::path::Path::new(&cwd), auto) {
+            session.meta.lock().unwrap_or_else(|e| e.into_inner()).cmux_context = Some(parts);
+        }
     }
 
     /// `spawn_profile` for a session's meta, also before the session exists
@@ -233,7 +169,29 @@ impl Hub {
         profile: &HarnessProfile,
         defaults_env: &std::collections::BTreeMap<String, String>,
     ) -> Result<HarnessProfile, RpcError> {
-        self.spawn_profile_with(meta, profile, defaults_env, None).await
+        self.spawn_profile_read(meta, false, profile, defaults_env, None).await.map(|(p, ..)| p)
+    }
+
+    /// The env `meta`'s agent runs with, as its spawn builds it ([`Self::spawn_profile_for`]:
+    /// the family defaults, the cmux Settings home, the preset, the chat store, the machine
+    /// sign-in's `HOME`/`CLAUDE_CONFIG_DIR`, the route), and whether it runs Claude Code. A reader
+    /// of the agent's own files (its transcript's usage, its subagents' transcripts) looks where
+    /// the agent writes only with this env: one rebuilt apart from the spawn drifted from it (the
+    /// usage pass left out the Settings home, the machine sign-in and the defaults, so such a chat
+    /// read as unmeasured, NOW `no_counters`, 2026-11-28). `None` when its spawn would refuse now.
+    pub(super) async fn launch_env(
+        &self,
+        meta: &SessionMeta,
+    ) -> Option<(bool, std::collections::BTreeMap<String, String>)> {
+        let (profile, defaults) = {
+            let cfg = self.config.read().await;
+            let profile =
+                super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+                    .ok()?;
+            (profile, cfg.defaults_for(&meta.harness))
+        };
+        let p = self.spawn_profile_for(meta, &profile, &defaults.env).await.ok()?;
+        Some((p.kind == crate::config::HarnessKind::ClaudeStdio, p.env))
     }
 
     /// `spawn_profile_for` on the owner's Cloud credential a chat launches with (the session
@@ -245,6 +203,7 @@ impl Hub {
         defaults_env: &std::collections::BTreeMap<String, String>,
         credential: Option<&crate::agent_credentials::AgentCredential>,
     ) -> Result<HarnessProfile, RpcError> {
+        require_launch_credential(meta, credential)?;
         self.spawn_profile_read(meta, false, profile, defaults_env, credential)
             .await
             .map(|(p, ..)| p)
@@ -260,6 +219,8 @@ impl Hub {
         defaults_env: &std::collections::BTreeMap<String, String>,
         credential: Option<&crate::agent_credentials::AgentCredential>,
     ) -> Result<(HarnessProfile, Option<String>, Option<std::path::PathBuf>), RpcError> {
+        // Lockdown mode's allowlists hold at every start, the session pool's included.
+        crate::lockdown::check_start(&meta.harness, meta.model_request.as_deref())?;
         let mut p = profile.clone();
         let mut digest = None;
         for (k, v) in defaults_env {
@@ -268,6 +229,16 @@ impl Hub {
         let mut prompt_file = None;
         {
             let cfg = self.config.read().await;
+            // The built-in Claude Code's or Codex's program, home, args and env from cmux
+            // Settings (`agents.providers.*`, provider_settings.rs), read at each start; a
+            // person's own profile keeps its own. Before the preset and the remote checks, so
+            // both see the launch as it will run.
+            if let Some(provider) = crate::provider_settings::Provider::of_builtin(
+                profile,
+                cfg.discovered.contains(&meta.harness),
+            ) {
+                crate::provider_settings::Launch::current(provider).apply(&mut p, provider);
+            }
             if let Some(name) = &meta.preset
                 && let Some(preset) = cfg.presets.get(name)
             {
@@ -326,7 +297,11 @@ impl Hub {
         meta.apply_chat_store(&mut p.env);
         // The session's own env last, over the preset, never expanded: its
         // values were checked as given (session_env.rs).
+        let requested_claude_team = launch_requires_claude_team(meta);
         for (k, v) in &meta.session_env {
+            if requested_claude_team && k == "CMUX_CLAUDE_AUTH" {
+                continue;
+            }
             p.env.insert(k.clone(), v.clone());
         }
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
@@ -373,9 +348,10 @@ impl Hub {
             {
                 let root = dir.to_string_lossy().into_owned();
                 if let Some(agent_id) = meta.agent_session_id.as_deref() {
-                    migrate_legacy_harness_state(&dir, agent_id, &home).map_err(|e| {
-                        RpcError::internal(format!("cmux-harness state migration: {e}"))
-                    })?;
+                    legacy_harness_state::migrate_legacy_harness_state(&dir, agent_id, &home)
+                        .map_err(|e| {
+                            RpcError::internal(format!("cmux-harness state migration: {e}"))
+                        })?;
                 }
                 // Keep Pi's ACP JSONL and cmux-harness's durable journal in the
                 // same transferable root. The harness session id is learned from
@@ -387,25 +363,101 @@ impl Hub {
         // The workspace picks the computer use display (agent_displays.rs);
         // `agent/command.rs` removes the key before the harness starts.
         crate::agent_displays::mark(&mut p.env, meta.workspace_id.as_deref());
-        // The bound route last: it owns the provider variables (routes.rs).
-        let account_home = self.apply_route(meta, forking, profile, &mut p.env).await?;
         p.argv = self.resolved_launcher_argv(p.argv);
+        p.env.remove(crate::chatgpt::LOCAL_EXPIRY_ENV);
+        p.env.remove(crate::subscriptions::LOCAL_KIMI_EXPIRY);
+        p.env.remove(crate::subscriptions::LOCAL_SUBSCRIPTION_ROUTE);
+        p.env.remove(crate::agent_credentials::LOCAL_REDACTION);
+        #[cfg(unix)]
+        for key in
+            [crate::agent::copilot_auth::ROUTE_ENV, crate::agent::copilot_auth::ROUTE_HOME_ENV]
+        {
+            p.env.remove(key);
+        }
         // Only `apply` marks an agent as launched on the owner's credential: a marker a profile,
         // preset or request env set would have its own login read back after a restart as one.
-        p.env.remove(crate::agent_credentials::MARKER);
+        for marker in [crate::agent_credentials::MARKER, crate::agent_credentials::ENDPOINT_MARKER]
+        {
+            p.env.remove(marker);
+        }
+        p.env.remove(crate::agent::REMOTE_ENV_POLICY_KEY);
+        if meta.remote_origin {
+            p.env.insert(crate::agent::REMOTE_ENV_POLICY_KEY.into(), "1".into());
+        }
+        // Claude wrappers select their own provider. Keep their launch environment and
+        // route even when Cloud readiness found a team key for plain Claude.
+        let claude_wrapper = crate::config::derive_family(&meta.harness, &p) == "claude"
+            && !crate::claude_cloud_auth::launches_claude_itself(&p.argv);
+        let requires_claude_team = requested_claude_team && !claude_wrapper;
+        // Claude applies managed provider settings (a Cloud image's gateway login) over every
+        // launch env, so neither the machine's Claude login nor a delivered Anthropic key can
+        // take effect. Such a chat starts on that managed route instead of being refused.
+        let managed_route = crate::config::derive_family(&meta.harness, &p) == "claude"
+            && crate::claude_cloud_auth::managed_provider_override(&self.vm_marker_root());
+        let asked_claude_login = launch_requires_claude_machine_login(meta);
+        let requires_claude_login = asked_claude_login && !managed_route;
+        if asked_claude_login && managed_route {
+            tracing::warn!(session = %meta.id, code = "credentials.managed_route", "managed provider settings outrank the machine's Claude login: the agent keeps this machine's route");
+        }
+        p.env.remove(crate::claude_cloud_auth::REQUIRED_TEAM);
+        if requires_claude_team {
+            p.env.insert("CMUX_CLAUDE_AUTH".into(), "team".into());
+        } else if requires_claude_login {
+            if crate::config::derive_family(&meta.harness, &p) != "claude"
+                || !crate::claude_cloud_auth::launches_claude_itself(&p.argv)
+            {
+                return Err(claude_route_unavailable("claude.login.not_claude_launch"));
+            }
+            let account = crate::server::claude_machine_login_env(&*self.config.read().await)
+                .ok_or_else(|| claude_route_unavailable("claude.login.no_machine_login"))?;
+            let settings = meta.stop_condition.as_deref().map(super::stop_condition::settings);
+            if !crate::claude_cloud_auth::apply_machine_login(
+                &mut p.env,
+                &mut p.argv,
+                account,
+                settings.as_ref().and_then(Value::as_object),
+            ) {
+                return Err(claude_route_unavailable("claude.login.not_applied"));
+            }
+        }
         // The owner's Cloud credential: straight to the provider, no coderouter route
         // (`agent_credentials.rs`). Its names only are logged, never a value.
-        let direct = credential.is_some_and(|c| {
+        let direct = if let Some(c) =
+            credential.filter(|_| !requested_claude_team && !requires_claude_login)
+        {
+            c.check_launch_destination()?;
             let family = crate::config::derive_family(&meta.harness, &p);
-            let applied = crate::agent_credentials::apply(c, &family, &mut p.argv, &mut p.env);
             let names: Vec<&str> = c.names().collect();
-            if applied {
+            let outranked = c.uses_direct_anthropic_credential() && managed_route;
+            let applied =
+                !outranked && crate::agent_credentials::apply(c, &family, &mut p.argv, &mut p.env);
+            if outranked {
+                tracing::warn!(session = %meta.id, ?names, code = "credentials.managed_route", "managed provider settings outrank the delivered credential: the agent keeps this machine's route");
+            } else if applied {
                 tracing::info!(session = %meta.id, ?names, "agent launches on the owner's credential");
+            } else if meta.credential_connection.is_some() {
+                return Err(RpcError::invalid_params(
+                    "This model connection does not serve the chat's agent.",
+                )
+                .with_data(serde_json::json!({"reason": "credentials.family"})));
             } else {
                 tracing::warn!(session = %meta.id, %family, ?names, "a credential of another family: the agent keeps this machine's route");
             }
             applied
-        });
+        } else {
+            if credential.is_none() && !requires_claude_team && !requires_claude_login {
+                // A start with no delivered login (a restart's sleeping chat lost its memory-only
+                // one): the line the carrier chaos probe reads to tell that start apart.
+                tracing::info!(session = %meta.id, "agent launches with no delivered credential: it keeps this machine's route");
+            }
+            false
+        };
+        // An explicit Cloud Claude auth choice takes precedence over a saved route binding.
+        let account_home = if direct || requires_claude_team || requires_claude_login {
+            None
+        } else {
+            self.apply_route(meta, forking, profile, &mut p.env).await?
+        };
         // Codex on a cmux Cloud machine: the image's own-or-team rule, as its launcher applies it
         // (codex_cloud_auth.rs). A bound route or the owner's credential owns the provider instead.
         if !direct
@@ -469,15 +521,13 @@ impl Hub {
                     if crate::codex_signed_out::says_not_logged_in(program, &probe_env).await {
                         let host = crate::hand::pair::hostname();
                         tracing::warn!(session = %meta.id, %host, code = "codex.no_sign_in", "codex has no sign-in, key or provider on this machine");
-                        return Err(RpcError::invalid_params(crate::codex_signed_out::refusal(
-                            &host,
-                            &meta.harness,
-                        )));
+                        let on = (root.as_path(), home.as_path());
+                        return Err(crate::codex_signed_out::refused(&host, meta, on));
                     }
                 }
                 match crate::codex_cloud_auth::own_reason(
                     &inputs,
-                    crate::codex_cloud_auth::host_resolves,
+                    crate::cloud_model_plane::start_host_resolves,
                 )
                 .await
                 {
@@ -518,13 +568,22 @@ impl Hub {
         // opted-in launch that keeps own on purpose (a launcher of its own, a pair it sets) logs
         // why and keeps it.
         let claude_family = !direct
+            && !requires_claude_login
             && crate::config::derive_family(&meta.harness, &p) == "claude"
             && !p.env.contains_key(crate::routes::NAME_KEY);
         let claude_launch =
             claude_family && crate::claude_cloud_auth::launches_claude_itself(&p.argv);
+        if requires_claude_team && !claude_launch {
+            return Err(claude_route_unavailable("claude.team.not_claude_launch"));
+        }
+        // A remote-origin chain the caller put at the VM boundary (`vm_boundary.rs`) runs with no
+        // outer sandbox, as a local start does, so it reaches this daemon's loopback egress proxy
+        // and takes the hub's route like one; only a sandboxed remote chain cannot.
+        let sandboxed_remote =
+            sandboxed_remote_chain(meta.remote_origin, self.vm_boundary_unsandboxed(meta).await);
         if claude_family
             && !claude_launch
-            && !meta.remote_origin
+            && !sandboxed_remote
             && crate::joined_model_plane::may_opt_in(&p.env, "CMUX_CLAUDE_AUTH", "claude")
             && !crate::codex_cloud_auth::owner_cloud_image_at(&self.vm_marker_root())
             && crate::joined_model_plane::now().is_some()
@@ -536,9 +595,10 @@ impl Hub {
             );
             tracing::warn!(session = %meta.id, agent = "claude", why = %why, code = "joined_model_plane.keeps_own", "a launch that chose the team's model route keeps its own on this joined machine");
         }
-        let claude_on_cloud =
-            claude_launch && crate::codex_cloud_auth::owner_cloud_image_at(&self.vm_marker_root());
-        let claude_here = claude_launch && !claude_on_cloud && !meta.remote_origin;
+        let claude_on_cloud = requires_claude_team
+            || (claude_launch
+                && crate::codex_cloud_auth::owner_cloud_image_at(&self.vm_marker_root()));
+        let claude_here = claude_launch && !claude_on_cloud && !sandboxed_remote;
         let claude_opted = claude_here
             && crate::joined_model_plane::may_opt_in(&p.env, "CMUX_CLAUDE_AUTH", "claude");
         let claude_joined = match claude_here.then(crate::joined_model_plane::state) {
@@ -550,10 +610,25 @@ impl Hub {
         };
         let claude_unchosen = claude_joined.is_some() && !claude_opted;
         let claude_join = claude_joined.filter(|_| claude_opted);
-        let resolved = match (claude_on_cloud || claude_join.is_some() || claude_unchosen)
+        // A sandboxed remote-origin Claude on a joined machine: the hub's route is never its route (above),
+        // so one with no sign-in of its own fails here with the way out, rather than start Direct
+        // and answer "Not logged in" every turn (2026-11-28: `acpmux new --machine HOST -m
+        // claude/opus` from a peer). Keychain sign-ins are never read, so not on macOS.
+        let claude_remote_joined = claude_launch
+            && !claude_on_cloud
+            && sandboxed_remote
+            && !cfg!(target_os = "macos")
+            && crate::joined_model_plane::now().is_some();
+        let resolved = match (claude_on_cloud
+            || claude_join.is_some()
+            || claude_unchosen
+            || claude_remote_joined)
             .then(|| crate::agent::resolved_profile_env(&p))
         {
             Some(Ok(env)) => Some(env),
+            Some(Err(_)) if requires_claude_team => {
+                return Err(claude_route_unavailable("claude.team.profile_env"));
+            }
             Some(Err(error)) if claude_join.is_some() => {
                 let why = format!("its profile env does not resolve: {error}");
                 return Err(joined_declined(&meta.id, "claude", "profile_env", &why));
@@ -579,7 +654,24 @@ impl Hub {
             let cwd = std::path::Path::new(&meta.cwd);
             // The launch's own `--settings`, which Claude applies over every settings file; one
             // it cannot read keeps own.
-            let flag = crate::claude_cloud_auth::flag_settings(p.argv.get(1..).unwrap_or(&[]), cwd);
+            let args = p.argv.get(1..).unwrap_or(&[]);
+            let team_settings_file =
+                requires_claude_team && crate::claude_cloud_auth::has_file_flag_settings(args);
+            if team_settings_file && meta.remote_origin {
+                return Err(claude_route_unavailable("claude.team.remote_settings_file"));
+            }
+            let flag = crate::claude_cloud_auth::flag_settings(args, cwd);
+            if team_settings_file {
+                let settings = flag
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_ref)
+                    .ok_or_else(|| claude_route_unavailable("claude.team.settings_unread"))?;
+                if crate::claude_cloud_auth::team_settings_would_copy_secret(settings) {
+                    return Err(claude_route_unavailable("claude.team.settings_secret")
+                        .with_data(json!({"reason": "route.settings_secret"})));
+                }
+            }
             if let Err(error) = &flag
                 && claude_join.is_some()
             {
@@ -601,14 +693,40 @@ impl Hub {
                 tracing::warn!(session = %meta.id, code = "joined_model_plane.no_sign_in", "claude on this joined machine has no sign-in and no choice");
                 return Err(RpcError::invalid_params(crate::joined_model_plane::no_sign_in()));
             }
+            let mut team_gate = "claude.team.settings_flag";
+            if claude_remote_joined
+                && let Ok(flag) = &flag
+                && crate::claude_cloud_auth::remote_joined_without_sign_in(
+                    &inputs,
+                    &env,
+                    flag.as_ref(),
+                    cwd,
+                )
+            {
+                tracing::warn!(session = %meta.id, code = "joined_model_plane.remote_no_sign_in", "a remote-origin claude on this joined machine has no sign-in of its own");
+                // Tagged as the host's own chain refusing: an automatic start goes on to the next
+                // machine and the daemon puts this one last (`cli/place.rs` `try_next`), as for a
+                // peer whose health does not say `signIn` yet (`placement::claude_signin_refusal`).
+                return Err(RpcError::invalid_params(
+                    crate::joined_model_plane::remote_no_sign_in(),
+                )
+                .with_data(json!({"reason": crate::start_refusals::REASON})));
+            }
             let pair = match &flag {
+                Ok(_) if requires_claude_team => crate::claude_cloud_auth::required_team_pair(
+                    &inputs,
+                    crate::cloud_model_plane::start_host_resolves,
+                )
+                .await
+                .map_err(|gate| team_gate = gate)
+                .ok(),
                 Ok(flag) if claude_on_cloud => {
                     crate::claude_cloud_auth::team_pair(
                         &inputs,
                         &env,
                         flag.as_ref(),
                         cwd,
-                        crate::codex_cloud_auth::host_resolves,
+                        crate::cloud_model_plane::start_host_resolves,
                     )
                     .await
                 }
@@ -619,7 +737,7 @@ impl Hub {
                         flag.as_ref(),
                         cwd,
                         claude_join.as_ref(),
-                        crate::codex_cloud_auth::host_resolves,
+                        crate::cloud_model_plane::start_host_resolves,
                     )
                     .await
                 }
@@ -628,6 +746,14 @@ impl Hub {
                     None
                 }
             };
+            if requires_claude_team && pair.is_none() {
+                return Err(claude_route_unavailable(team_gate));
+            }
+            // A Cloud Claude with no pair and no sign-in of its own has no model route (2026-11-29).
+            let no_pair = claude_on_cloud && pair.is_none();
+            if no_pair && no_route(&inputs, &env, &flag, cwd, &meta.id) {
+                return Err(claude_route_unavailable("claude.cloud.no_route"));
+            }
             if pair.is_none()
                 && let (Some(join), Ok(flag)) = (&claude_join, &flag)
             {
@@ -657,6 +783,14 @@ impl Hub {
                 _ => None,
             };
             let pair = pair.filter(|_| !matches!(joined, Some(None)));
+            // Own mode on a Cloud machine: the machine plane's fill must not route it.
+            if claude_on_cloud && pair.is_none() {
+                crate::claude_cloud_auth::drop_plane_pair(
+                    &mut p.env,
+                    &env,
+                    &crate::cloud_model_plane::image_plane(),
+                );
+            }
             if let (Some(pair), Ok(flag)) = (pair, &flag) {
                 let headers = match &joined {
                     Some(Some((proxy, headers))) => {
@@ -693,7 +827,8 @@ impl Hub {
             &crate::config::derive_family(&meta.harness, &p),
         )
         .filter(|provider| {
-            !p.env.contains_key(crate::routes::NAME_KEY)
+            !direct
+                && !p.env.contains_key(crate::routes::NAME_KEY)
                 && crate::provider_cloud_auth::launches_itself(*provider, &p.argv)
                 && crate::codex_cloud_auth::owner_cloud_image_at(&root)
         });
@@ -736,7 +871,6 @@ impl Hub {
         crate::acp_key_auth::fill_key_from_gemini_dotenv(&mut p.env, &family, |k| {
             std::env::var(k).ok()
         });
-        p.env.remove(crate::agent::REMOTE_ENV_POLICY_KEY);
         if meta.remote_origin {
             // Validate every executable after expansion and launcher
             // substitution. The Codex bridge replaces argv0 with CODEX_PATH
@@ -753,7 +887,6 @@ impl Hub {
                 super::resolve::fix_remote_executable(&mut p)?;
                 super::resolve::refuse_remote_cwd_executable(&p.argv[0], &meta.cwd)?;
             }
-            p.env.insert(crate::agent::REMOTE_ENV_POLICY_KEY.into(), "1".into());
         }
         // After expansion: the path is acpmux's own, never expanded.
         if let Some(file) = prompt_file {
@@ -797,7 +930,8 @@ impl Hub {
         // Claude Code keeps the prompt cache one hour only on a Claude
         // subscription, five minutes on an API key or any other endpoint:
         // acpmux starts it on the cache `agents.promptCache` names (one
-        // hour by default, prompt_cache_env.rs). A profile's own value wins.
+        // hour by default, prompt_cache_env.rs; a trusted project's
+        // `.cmux/cmux-next.json` over the user's). A profile's own value wins.
         // The login shell's values are applied after this env (agent/command.rs), so one it
         // sets counts as set; a remote-origin chat gets no login env.
         if crate::agent_tools::is_claude_code(&meta.harness, profile) {
@@ -809,12 +943,33 @@ impl Hub {
             };
             crate::prompt_cache_env::apply(
                 &mut p.env,
-                crate::prompt_cache_env::PromptCache::current(),
+                crate::prompt_cache_env::PromptCache::for_cwd(std::path::Path::new(&meta.cwd)),
                 &login,
             );
             // Per-turn context in the user turn, not a trailing system message the
             // next turn cannot read from the cache (prompt_cache_env.rs).
             crate::prompt_cache_env::keep_turn_context_in_user_turn(&mut p.env, &login);
+        }
+        // The person's `agents.env` and `agents.envExclude` (agent_env.rs), every harness: a
+        // value already set here or by the login shell wins; the exclude list goes to the
+        // command build, which removes those names last. A remote-origin chat gets no values.
+        {
+            let family = crate::config::derive_family(&meta.harness, profile);
+            let remote = meta.remote_origin;
+            let login = |key: &str| {
+                crate::login_env::var(key)
+                    .filter(|v| !remote && crate::login_env::allowed(key, v, Some(&family)))
+            };
+            crate::agent_env::AgentEnv::current().apply(&mut p.env, remote, &login);
+        }
+        // `agents.sandbox.mode` `workspaceWrite` (agent_sandbox.rs): Claude Code starts with its
+        // sandbox on. A remote chain refuses a profile `--settings` and keeps its own sandbox.
+        if profile.kind == crate::config::HarnessKind::ClaudeStdio && !meta.remote_origin {
+            crate::agent_sandbox::claude_argv(
+                crate::agent_sandbox::Sandbox::current(),
+                &mut p.argv,
+                Path::new(&meta.cwd),
+            );
         }
         // The MCP servers this chat turned off (`tools.rs`): Claude Code never calls their tools.
         if profile.kind == crate::config::HarnessKind::ClaudeStdio {
@@ -828,6 +983,9 @@ impl Hub {
                 p.env.insert(crate::agent_tools::OFF_ENV.to_owned(), off.join(","));
             }
         }
+        // The session's recorded tool listing, read by Claude Code's command build instead of
+        // the settings files (`session_manifest.rs`); no marker while off or for another folder.
+        crate::session_manifest::mark(&mut p.env, meta.manifest.as_ref(), Path::new(&meta.cwd));
         // OpenCode asked to ask (`opencode_ask.rs`, `policy_mode.rs`), never by a profile's own marker.
         p.env.remove(crate::opencode_ask::MARKER);
         let default_policy = self.config.read().await.permission_policy;
@@ -868,6 +1026,15 @@ impl Hub {
 const NO_PROXY: &str = "the egress proxy cannot fill the machine credential for this launch (it \
 did not start, or the launch names an HTTPS proxy of its own)";
 
+/// Whether a launch is a remote chain inside the platform sandbox: remote-origin and not
+/// unsandboxed at the VM boundary its caller asked for (`vm_boundary.rs`). Only such a chain
+/// reaches no loopback port, so only it is kept off the joined machine's hub route, whose egress
+/// proxy listens on loopback (`joined_model_plane.rs`). One at the boundary starts as a local
+/// launch does and takes the route by the same rules.
+pub(super) fn sandboxed_remote_chain(remote_origin: bool, vm_boundary_unsandboxed: bool) -> bool {
+    remote_origin && !vm_boundary_unsandboxed
+}
+
 /// The launch error of a launch that opted in to the joined model plane but whose `gate`
 /// declined it, with `why` (joined_model_plane.rs): one WARN with a stable code, then the error
 /// the caller (`acpmux run`) prints.
@@ -906,14 +1073,18 @@ impl std::ops::Deref for Spawn {
 
 pub use crate::config::expand_env_value;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "spawn_claude_cloud_tests.rs"]
 mod claude_cloud_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "spawn_codex_cloud_tests.rs"]
 mod codex_cloud_tests;
 
-#[cfg(all(test, unix, not(target_os = "macos")))]
+#[cfg(all(test, acpmux_tests_hub, unix, not(target_os = "macos")))]
 #[path = "spawn_codex_signed_out_tests.rs"]
 mod codex_signed_out_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "spawn_route_tests.rs"]
+mod route_tests;

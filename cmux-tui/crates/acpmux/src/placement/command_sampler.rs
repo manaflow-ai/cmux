@@ -358,6 +358,14 @@ fn open_append(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     crate::home_fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path)
 }
 
+/// What the rows file predicts for `script` in `repo` now, read fresh: for a process that is not
+/// the daemon (`acpmux run-vm`, RFD 0144 piece 8's sizing).
+pub fn predict_from_file(path: &std::path::Path, repo: &str, script: &str) -> shadow::Predicted {
+    let mut table = Table::default();
+    reload(path, &mut table);
+    table.predict(repo, &shadow::class_of(script), script, false)
+}
+
 /// Refills the prediction table from the rows file's newest [`RELOAD_BYTES`].
 fn reload(path: &std::path::Path, table: &mut Table) {
     use std::io::{Read, Seek, SeekFrom};
@@ -601,6 +609,7 @@ fn boot_ticks_now() -> Option<u64> {
 
 /// One `/proc/<pid>/stat` line read: the fields after the command name (which may hold spaces
 /// and parentheses, so the last `)` ends it).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn parse_stat(text: &str, page: u64) -> Option<Proc> {
     let rest = text.get(text.rfind(')')? + 1..)?;
     let f: Vec<&str> = rest.split_whitespace().collect();
@@ -611,6 +620,7 @@ pub fn parse_stat(text: &str, page: u64) -> Option<Proc> {
 }
 
 /// Listening TCP sockets in a `/proc/net/tcp` or `tcp6` table: inode to local port.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn parse_listening(text: &str, into: &mut HashMap<u64, u16>) {
     for line in text.lines().skip(1) {
         let f: Vec<&str> = line.split_whitespace().collect();
@@ -672,6 +682,30 @@ fn read_procs(roots: &[u32]) -> Option<Procs> {
     }
 }
 
+/// The TCP ports the processes under `roots` listen on, with the pid holding each: the same
+/// bounded walk down from held roots as the sampler's, never a process listing. None elsewhere
+/// than Linux. What a move would interrupt reads it (`hub/move_interrupts.rs`, RFD 0063 item 6).
+pub fn listening_under(roots: &[u32]) -> Option<Vec<(u16, u32)>> {
+    let procs = read_procs(roots)?;
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut out = Vec::new();
+    #[cfg(target_os = "linux")]
+    if !procs.listening.is_empty() {
+        let mut pids: Vec<u32> = procs.rows.keys().copied().collect();
+        pids.sort_unstable();
+        for pid in pids {
+            for inode in sockets_of(pid) {
+                if let Some(port) = procs.listening.get(&inode) {
+                    out.push((*port, pid));
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = procs;
+    Some(out)
+}
+
 /// The socket inodes `pid` holds (`/proc/<pid>/fd`).
 #[cfg(target_os = "linux")]
 fn sockets_of(pid: u32) -> Vec<u64> {
@@ -696,6 +730,7 @@ impl Shadow {
                 let owned = inner.flights.values().flat_map(|f| f.procs.keys().copied());
                 agents.chain(owned).collect::<BTreeSet<_>>().into_iter().collect()
             };
+            #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
             let mut procs = read_procs(&roots)?;
             #[cfg(target_os = "linux")]
             if !procs.listening.is_empty() {
@@ -715,6 +750,6 @@ impl Shadow {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "command_sampler_tests.rs"]
 mod tests;

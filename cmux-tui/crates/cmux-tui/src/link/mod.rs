@@ -2,6 +2,7 @@
 //! endpoint (plans/cmux-next/transport.md 3 and 12a). Slice 1: direct paths
 //! to paired peers only, no relay.
 
+use cmux_tui_core::server::agent_transfer::MuxAgentTransferExt;
 mod access_cli;
 mod acpmux;
 mod agent_cli;
@@ -28,6 +29,7 @@ mod machine_pin;
 pub(crate) mod machine_update;
 mod mesh;
 mod paired_streams;
+mod phone_chat;
 mod process_exit;
 // `cmux link seed plan`; `cmux link seed push|clone|pull|move` is [`seed_cli`].
 #[cfg_attr(not(test), allow(dead_code))]
@@ -49,6 +51,19 @@ pub(crate) fn seed_repo(socket: &Path, local: &Path, remote: &str) -> serde_json
         Err(error) => seed_cli::failure(&error),
     }
 }
+/// Whether `error` is a socket timeout: SO_RCVTIMEO and SO_SNDTIMEO end a blocking read or write
+/// with EAGAIN (`WouldBlock`; os error 35 on macOS, 11 on Linux), and some platforms answer
+/// `TimedOut`. Shown as is it reads "Resource temporarily unavailable (os error 11)", which says
+/// nothing of what stalled: every pump words it as the silence it is.
+pub(crate) fn socket_timed_out(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+}
+
+/// Stops the live two-way sync of chat `chat` (`cmux link live`, sync_cli/live.rs). Whether one ran.
+pub(crate) fn live_stop_chat(chat: &str) -> anyhow::Result<bool> {
+    sync_cli::live::stop_chat(chat)
+}
+
 mod spans;
 mod start_chat_cli;
 mod state;
@@ -158,6 +173,10 @@ pub(crate) fn run(args: &[String]) -> i32 {
     // `project`: a big folder projected onto a Cloud machine (sync_cli/project.rs).
     if args.first().map(String::as_str) == Some("project") {
         return sync_cli::project::run(args.get(1..).unwrap_or_default());
+    }
+    // `live`: an AutoCloud chat's folder synced both ways, live (sync_cli/live.rs).
+    if args.first().map(String::as_str) == Some("live") {
+        return sync_cli::live::run(args.get(1..).unwrap_or_default());
     }
     // `offload`: one local command run on a machine over this folder's view, its writes
     // published back (sync_cli/offload.rs, RFD 0007 step 7).

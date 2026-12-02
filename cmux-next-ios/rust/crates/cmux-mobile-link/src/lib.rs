@@ -16,7 +16,10 @@
 //! - [`names`]: the link's capability names, declared once (PROTOCOL.md "Capabilities").
 //! - [`local`], [`local_hub`]: nearby links with no internet (mDNS ad policy, the Mac's local hub).
 //! - [`route_literals`]: the IP literals each dialed host last resolved to (a dial needs no DNS).
+//! - [`zstd_stream`]: `zstd-stream-v1`, one zstd stream per acpmux channel on the link.
 //! - [`reconnect`]: the reconnect decision as one pure step (a port of `LinkMachine.swift`).
+//! - [`surface_freshness`]: per-surface versions (derived from each store's own sequence), pushed
+//!   on change and on the heartbeat, and the phone's live / catching up / saved / unreachable state.
 //! - [`viewport`]: viewport state sync's VT rendering and the phone's datagram receiver.
 
 // A test function that lost its `#[test]` in a merge is dead code: fail the
@@ -26,6 +29,7 @@
 pub mod api;
 pub mod build_space;
 pub mod bundle_link;
+pub mod chat_open;
 pub mod class_queue;
 pub mod classes;
 pub mod dial;
@@ -47,19 +51,26 @@ pub mod local_hub;
 pub mod mailbox_client;
 pub mod media;
 pub mod names;
+pub mod net_return;
+pub mod netcheck;
+pub mod outbox_wait;
 pub mod path_report;
+pub mod peer_relay;
 pub mod reconnect;
 pub mod relay_cache;
 pub mod relay_hold;
+pub mod relay_tail;
 pub mod reliable;
 pub mod route_literals;
 mod send_queue;
 pub mod signal_dial;
 pub mod signaling;
+pub mod surface_freshness;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod timing;
 pub mod viewport;
+pub mod zstd_stream;
 
 pub use build_space::BuildSpace;
 pub use dial::{Connected, DialError, DialOptions, LinkPath, Overlay, TransportKind, UltraSetting};

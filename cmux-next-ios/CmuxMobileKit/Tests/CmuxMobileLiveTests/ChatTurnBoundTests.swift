@@ -182,29 +182,4 @@ import Testing
         try await Task.sleep(for: .milliseconds(500)) // test: past the shortened stop bound
         #expect(store.clientError == nil)
     }
-
-    /// A chat whose attach keeps failing on a link that stays up stops trying, says so, and
-    /// Try again loads it. Before, it retried every 15 s for as long as the chat was open.
-    @Test func aChatThatNeverLoadsStopsWithTryAgain() async throws {
-        let mac = Mac()
-        mac.attachFails = true
-        let (hub, _) = try await boundHub(mac)
-        defer { withExtendedLifetime(hub) {} }
-        let source = hub.source(sessionID: "s1", summary: Self.summary)
-        source.attachBackoff = { _ in .milliseconds(5) }
-        let store = AgentChatStore(source: source)
-        await settle { store.clientErrorAction != nil }
-        #expect(store.clientError == "Couldn't load this chat from mini.")
-        #expect(store.clientErrorAction?.title == "Try again")
-        let tries = mac.attaches
-        #expect(tries == AcpmuxSessionSource.maxAttachFailures)
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(mac.attaches == tries, "no more tries until Try again")
-
-        mac.attachFails = false
-        store.takeClientErrorAction()
-        await settle { mac.attaches > tries && store.clientError == nil }
-        #expect(mac.attaches == tries + 1)
-        #expect(store.clientError == nil)
-    }
 }

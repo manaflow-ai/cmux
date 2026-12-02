@@ -51,6 +51,7 @@ pub mod config;
 pub mod daemon_spec;
 #[cfg(unix)]
 pub mod github_cli;
+pub mod github_own_login;
 /// How to connect GitHub, on every platform (`github_cli` is unix-only; acpmux's errors use it
 /// everywhere).
 pub mod github_connect {
@@ -61,6 +62,9 @@ or the command palette), or run `cmux accounts github-connect` on your Mac";
 }
 #[cfg(target_os = "linux")]
 pub mod git_cache;
+/// `cmux github credential`: git's credential helper on a Cloud machine.
+#[cfg(unix)]
+pub mod github_cli_credential;
 #[cfg(unix)]
 pub mod github_cli_identity;
 /// `cmux github` on a joined (non-Cloud) machine: the hub's machine token route.
@@ -69,6 +73,9 @@ pub mod github_cli_joined;
 /// `cmux github` on a machine a Mac lends GitHub to: the ask goes to its acpmux daemon.
 #[cfg(unix)]
 pub mod github_cli_lane;
+/// The machine's GitHub state, checked with the create (`cmux github check`), for its agents.
+#[cfg(unix)]
+pub mod github_machine_state;
 /// The Mac app's GitHub calls as data: what acpmux's `_acpmux/github_rest` runs with an App token.
 pub mod github_rest;
 #[cfg(unix)]
@@ -81,6 +88,8 @@ mod json;
 pub mod linux;
 pub mod machine;
 pub mod metadata;
+#[cfg(target_os = "linux")]
+pub mod package_upgrade;
 pub mod proc_roles;
 pub mod remote_entry;
 pub mod retry;

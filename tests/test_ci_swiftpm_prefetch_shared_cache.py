@@ -143,7 +143,39 @@ class EveryOwnedMacKeepStepSeeds(unittest.TestCase):
                               "artifact cache too (python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py "
                               "--package-path Packages/macOS/CmuxNext), or two runner slots fail with "
                               "\"already exists in file system\"")
-        self.assertGreaterEqual(found, 6)
+        # Five today, all in cmux-next.yml: #57689 deleted test-ios.yml's Mac mobile-core-package job (and its
+        # keep step) because those packages test on Linux only (tests/test_ios_mobile_core_linux_only.py).
+        # test-ios.yml stays in SEEDING_WORKFLOWS so a keep step added there must seed too.
+        self.assertGreaterEqual(found, 5)
+
+
+class DownloadsThroughTheControllerWhileGitHubRefuses(unittest.TestCase):
+    """GitHub answered every release download from the office Macs 403 (2026-11-26), so SwiftPM ended
+    "binary target 'CCmuxAppFFI' could not be mapped"; the worker then names the controller's release proxy."""
+
+    PROXY = {"CMUX_CI_GITHUB_RELEASE_PROXY": "http://ctl:18765/v1/github-release/"}
+
+    def test_a_release_url_maps_onto_the_proxy(self) -> None:
+        self.assertEqual(PREFETCH.release_proxy_url(URL, self.PROXY),
+                         "http://ctl:18765/v1/github-release/getsentry/sentry-cocoa/9.28.0/Sentry.xcframework.zip")
+        self.assertIsNone(PREFETCH.release_proxy_url(URL, {}))
+        self.assertIsNone(PREFETCH.release_proxy_url("https://example.com/a.zip", self.PROXY))
+
+    def test_the_proxy_goes_first_and_github_is_the_fallback(self) -> None:
+        seen = []
+
+        def run(args, **kwargs):
+            seen.append(args[-1])
+            raise PREFETCH.subprocess.CalledProcessError(22, args)
+
+        def github(url, destination, environ, run):
+            seen.append(url)
+
+        PREFETCH.curl_download(URL, Path("/nonexistent"), environ=self.PROXY, run=run, fetch=github)
+        self.assertEqual(seen, [PREFETCH.release_proxy_url(URL, self.PROXY), URL])
+        seen.clear()
+        PREFETCH.curl_download(URL, Path("/nonexistent"), environ={}, run=run, fetch=github)
+        self.assertEqual(seen, [URL])
 
 
 class ReloadSeedsBeforeXcodebuild(unittest.TestCase):
