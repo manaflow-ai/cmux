@@ -3,7 +3,8 @@
 
 Run through cmux-ci on a Mac with Nightly installed. It opens two synthetic
 chats, then the composer and four peer tabs, with no renderer setting overrides.
-Prints one JSON receipt and never writes a performance sensor value.
+Prints one JSON receipt, exits nonzero unless both phases prove isolation, and
+never writes a performance sensor value.
 """
 
 import importlib.util
@@ -146,6 +147,10 @@ def main():
         if refusal:
             raise RuntimeError(refusal)
         run(fleet, receipt)
+        failed = [phase for phase in ("pair", "all_tabs")
+                  if receipt.get(phase, {}).get("pair_exclusive") is not True]
+        if failed:
+            raise RuntimeError("renderer isolation not proven in: " + ", ".join(failed))
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
         receipt["error"] = str(exc)
     print(json.dumps(receipt), flush=True)

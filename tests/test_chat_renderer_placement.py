@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 import importlib.util
+import io
+import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/measure/chat-renderer-placement.py"
 SPEC = importlib.util.spec_from_file_location("chat_renderer_placement", SCRIPT)
@@ -56,6 +59,34 @@ class PlacementTests(unittest.TestCase):
         self.assertFalse(result["pair_exclusive"])
         self.assertEqual(result["unattributed_browsers"], [3])
         self.assertEqual(result["tabs"]["short"]["state"], "unproven")
+
+
+class PlacementExitTests(unittest.TestCase):
+    def test_only_two_exclusive_phases_pass_and_all_diagnostics_are_printed(self):
+        exclusive = {"pair_exclusive": True, "tabs": {"long": {"state": "exclusive"}}}
+        cohosted = {"pair_exclusive": False, "tabs": {"long": {"state": "cohosted"}}}
+        unproven = {"pair_exclusive": False, "tabs": {"long": {"state": "unproven"}}}
+        for phases, failed in (
+            ({"pair": exclusive, "all_tabs": exclusive}, []),
+            ({"pair": cohosted, "all_tabs": exclusive}, ["pair"]),
+            ({"pair": exclusive, "all_tabs": unproven}, ["all_tabs"]),
+            ({"pair": cohosted, "all_tabs": unproven}, ["pair", "all_tabs"]),
+            ({"pair": exclusive}, ["all_tabs"]),
+        ):
+            with self.subTest(phases=phases), patch.object(PROBE.sys, "platform", "darwin"), \
+                    patch.object(PROBE.importlib.util, "module_from_spec") as loader, \
+                    patch.object(PROBE.importlib.util, "spec_from_file_location"), \
+                    patch.object(PROBE, "run", side_effect=lambda _fleet, receipt: receipt.update(phases)), \
+                    patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                loader.return_value.fleet_refusal.return_value = None
+                self.assertEqual(PROBE.main(), int(bool(failed)))
+                receipt = json.loads(stdout.getvalue())
+                for phase, diagnostic in phases.items():
+                    self.assertEqual(receipt[phase], diagnostic)
+                if failed:
+                    self.assertEqual(receipt["error"], "renderer isolation not proven in: " + ", ".join(failed))
+                else:
+                    self.assertNotIn("error", receipt)
 
 
 if __name__ == "__main__":
