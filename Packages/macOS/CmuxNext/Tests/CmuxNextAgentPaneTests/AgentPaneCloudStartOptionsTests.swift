@@ -57,7 +57,8 @@ struct AgentPaneCloudStartOptionsTests {
         #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: ["size": "2xl"])?.size == .xxl)
         #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: ["size": "huge"]) == nil)
         #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: ["size": "sm", "extra": 1]) == nil)
-        #expect(AgentPaneRequest(method: "cloud.spare.warm", params: ["size": "md"]) == .cloudSpareWarm(.init(size: .md)))
+        let warm = AgentPaneRequest(body: ["method": "cloud.spare.warm", "params": ["size": "md"]])
+        #expect(warm == .cloudSpareWarm(.init(size: .md)))
     }
 
     @Test func malformedOptionsRefuseTheStart() {
