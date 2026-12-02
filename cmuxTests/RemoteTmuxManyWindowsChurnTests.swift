@@ -226,6 +226,47 @@ import Testing
         #expect(listWindowsCount(connection) == 1)
     }
 
+    /// On a first attach, window 1's rects reply has landed and it waits in the initial batch for
+    /// window 2. Window 2 then goes away without a `%window-close` reaching cmux, so its fetch
+    /// fails and a later window list reports only window 1. Window 1's layout is already current,
+    /// so nothing is fetched, and the batch must still publish window 1 rather than wait forever
+    /// for a reply that no fetch will send.
+    @Test func windowListThatDropsTheLastAwaitingWindowStillPublishesTheInitialBatch() {
+        let (connection, writer, pipe) = attachedConnection()
+        defer { writer.close(); try? pipe.fileHandleForReading.close() }
+
+        reply(connection, lines: [windowLine(1), windowLine(2)])
+        answerUntilPaneRectsAtHead(connection)
+        guard case let .paneRects(first, _)? = connection.pendingCommandKindsForTesting.first else {
+            Issue.record("the window list queued no rects fetch")
+            return
+        }
+        let kept = first
+        let gone = kept == 1 ? 2 : 1
+        reply(connection, lines: [rectsLine(kept)])
+        #expect(connection.windowsByID.isEmpty)
+        #expect(connection.initialBatchAwaiting == [gone])
+
+        connection.requestWindows()
+        // tmux cannot find the vanished window, so its fetch fails, and the retry queues behind
+        // the window list.
+        failHeadPaneRects(connection)
+        while let kind = connection.pendingCommandKindsForTesting.first {
+            if case .listWindows = kind {
+                reply(connection, lines: [windowLine(kept)])
+                break
+            }
+            reply(connection, lines: [])
+        }
+
+        #expect(connection.windowsByID[kept] != nil, "the initial batch never published")
+        #expect(connection.initialBatchAwaiting == nil)
+        #expect(connection.windowOrder == [kept])
+        // The retry for the vanished window fails too; nothing changes.
+        failHeadPaneRects(connection)
+        #expect(connection.windowsByID.keys.sorted() == [kept])
+    }
+
     // MARK: - Re-lists with unchanged layouts
 
     /// A re-list (here for one new window) reports every other window with the layout cmux
