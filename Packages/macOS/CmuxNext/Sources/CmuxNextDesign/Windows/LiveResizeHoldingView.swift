@@ -31,6 +31,9 @@ open class LiveResizeHoldingView: NSView {
         didSet { heldMask = nil }
     }
 
+    // Not isolated, so a subclass's `nonisolated deinit` (WorkspaceContentView, cx-t7hu) overrides the same isolation.
+    nonisolated deinit {}
+
     override open func resize(withOldSuperviewSize oldSize: NSSize) {
         guard holdsSizeInLiveResize else {
             dropHold()
