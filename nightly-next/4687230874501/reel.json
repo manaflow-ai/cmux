@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "build": "4687230874501",
+  "notes": "notes/4687230874501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 72826,
+      "title": "iOS subagent footer: \"Mac offline\" waits the chat's quiet bound (connection-notices base red)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72819,
+      "title": "ci: ios-runner never runs on a pull request, as the ios job it places (#72470)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72708,
+      "title": "In-tree page sync: fix 2's hold empties the reserved view's autoresizing mask, and its no-wait test runs in the window root",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72708/hv-bb98ebe7d9f9-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 72825,
+      "title": "iOS: the iPhone app compiles again (#66923's stale .openLink case and DemoDriver's dropped quote)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
