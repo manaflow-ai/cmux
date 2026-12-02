@@ -454,17 +454,19 @@ class Client : public CefClient,
 
   // MARK: Context menu
 
-  // Link items that open a Chromium window (a new window, another profile's
-  // window, an app window, a split view in the hidden tab strip) are
-  // removed. "Open Link in New Tab" stays: it opens a cmux tab. "Open Link
-  // in Incognito Window" stays: its OFF_THE_RECORD request reaches the
-  // window request handler, and cmux opens a cmux incognito window.
+  // Link items that open a Chromium window (another profile's window, an app
+  // window, an isolated window) are removed. "Open Link in New Tab" stays: it
+  // opens a cmux tab. "Open Link in Incognito Window" stays: its
+  // OFF_THE_RECORD request reaches the window request handler, and cmux opens
+  // a cmux incognito window. "Open Link in New Window" and "Open Link in Split
+  // View" stay in Chrome's place for the host, which runs cmux's action behind
+  // them and drops them where it has none (Swift
+  // BrowserContextMenuItem.withHitActions, BrowserContextMenuBuilder): Chromium
+  // never runs them.
   void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams>,
                            CefRefPtr<CefMenuModel> model) override {
-    for (int command : {50101 /* IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW */,
-                        50108 /* IDC_CONTENT_CONTEXT_OPENLINKINPROFILE */,
+    for (int command : {50108 /* IDC_CONTENT_CONTEXT_OPENLINKINPROFILE */,
                         50109 /* IDC_CONTENT_CONTEXT_OPENLINKBOOKMARKAPP */,
-                        50111 /* IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW */,
                         50113 /* IDC_CONTENT_CONTEXT_OPENLINK_ISOLATED */}) {
       while (model->Remove(command)) {
       }

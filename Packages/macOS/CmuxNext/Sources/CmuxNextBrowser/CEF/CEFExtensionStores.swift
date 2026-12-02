@@ -78,16 +78,17 @@ final class CEFExtensionStores {
         loadUnpacked(folders, into: profile)
     }
 
-    /// A tab of `profile`'s page menu `items` with the icons Chrome draws and
-    /// CEF's model drops: each extension row its extension's icon
+    /// A tab of `profile`'s page menu `items` with the icons CEF's model
+    /// drops: each extension row its extension's icon
     /// (``BrowserExtensionMenuIcons``, from the profile's mirror; a menu
-    /// without extension rows costs nothing), Translate and Cast theirs.
+    /// without extension rows costs nothing). Chrome's own rows have no icon
+    /// on macOS (Chrome 156), so they get none.
     func withRowIcons(_ items: [BrowserContextMenuItem], profile: BrowserProfileID) -> [BrowserContextMenuItem] {
-        guard BrowserExtensionMenuIcons.hasExtensionRows(items) else { return BrowserContextMenuItem.withChromeIcons(items) }
+        guard BrowserExtensionMenuIcons.hasExtensionRows(items) else { return items }
         let store = store(for: profile)
         if store.extensions.isEmpty { store.refresh() }
         let sources = store.extensions.filter { $0.isEnabled && !$0.isTerminated }.map(menuSource)
-        return BrowserContextMenuItem.withChromeIcons(BrowserExtensionMenuIcons(sources: sources).annotate(items))
+        return BrowserExtensionMenuIcons(sources: sources).annotate(items)
     }
 
     /// True when an enabled Manifest V3 extension of `profile` can run its scripts in the web page at
