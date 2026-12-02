@@ -447,7 +447,8 @@ final class CEFRuntime {
         CEFStartSteps.shared.point("keychain_done")
         let read = await prep.value
         CEFStartSteps.shared.point("launch_prep_read")
-        _ = await stores.pageCapture.foundHelper()  // the Screen Sharing helper, for `useHelperLocation` in `initialize`
+        // The Screen Sharing helper, for `useHelperLocation` in `initialize`: only for an engine that takes captures from it.
+        if case .success(let library) = loaded, library.shim.capture.isSupported { _ = await stores.pageCapture.foundHelper() }
         if await Self.waitForInitializeGate(initializeAfter) { CEFStartSteps.shared.point("first_frame_waited") }
         // Another awaiter finished first, or the app began to quit.
         if let error = startError() { throw error }
