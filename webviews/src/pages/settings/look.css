@@ -818,28 +818,29 @@
 
 :root[data-settings-look="refined"] .settings .sidebar-section-title {
   font-size: var(--page-text-size-11-5);
-  font-weight: var(--look-weight-medium);
-  color: var(--polish-placeholder);
+  font-weight: 400;
+  color: var(--polish-muted);
   letter-spacing: 0.005em;
 }
 
+/* Match the main Workspaces sidebar ink (ThemeTokens.sidebarTitle: primary text softened 12% toward the surface). */
 :root[data-settings-look="refined"] .settings .section-link {
-  color: var(--polish-muted);
+  color: color-mix(in srgb, var(--polish-ink) 88%, var(--cmux-surface-solid, Canvas));
   font-weight: 400;
   transition: color var(--cmux-motion-micro) var(--look-ease);
 }
 
 :root[data-settings-look="refined"] .settings .section-link .section-icon {
   color: var(--polish-muted);
-  opacity: 0.78;
+  opacity: 1;
 }
 
 :root[data-settings-look="refined"] .settings .section-link:hover {
-  color: var(--polish-ink);
+  color: color-mix(in srgb, var(--polish-ink) 88%, var(--cmux-surface-solid, Canvas));
 }
 
 :root[data-settings-look="refined"] .settings .section-link[aria-current] {
-  color: var(--polish-ink);
+  color: color-mix(in srgb, var(--polish-ink) 88%, var(--cmux-surface-solid, Canvas));
 }
 
 :root[data-settings-look="refined"] .settings .section-link[aria-current] .section-name {
@@ -847,7 +848,7 @@
 }
 
 :root[data-settings-look="refined"] .settings .section-link[aria-current] .section-icon {
-  color: var(--polish-ink);
+  color: color-mix(in srgb, var(--polish-ink) 88%, var(--cmux-surface-solid, Canvas));
   opacity: 1;
 }
 
