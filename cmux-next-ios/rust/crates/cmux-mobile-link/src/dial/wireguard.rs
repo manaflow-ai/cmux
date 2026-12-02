@@ -2326,10 +2326,6 @@ impl Underlay for HybridUnderlay {
         }
     }
 
-    fn hold_routine_probes(&mut self, floor: Option<Instant>) {
-        self.paths.hold_routine(floor);
-    }
-
     fn poll_probes(&mut self, now: Instant) -> DueProbes {
         self.drain_control();
         self.paths.poll(now)
@@ -2629,27 +2625,14 @@ fn start_tunnel(
         ultra: ultra_for_dial(options.ultra),
     };
     let peer = underlay.peer.subscribe();
-    let net = Arc::new(WgNet::start_with_underlay(config, underlay).map_err(transport_error)?);
-    if options.idle_air_gap.is_some() || options.air_floor.is_some() {
-        let net = Arc::clone(&net);
-        // The floor keeps the phone's radio awake: the Mac's has none to keep.
-        let (gap, floor) = (options.idle_air_gap, options.air_floor.filter(|_| spec.dialer));
-        tokio::spawn(async move {
-            if let Err(error) = net.set_idle_air_gap(gap).await {
-                tracing::debug!(%error, "idle air gap not set");
-            }
-            if let Err(error) = net.set_air_floor(floor).await {
-                tracing::debug!(%error, "air floor not set");
-            }
-        });
-    }
+    let net = WgNet::start_with_underlay(config, underlay).map_err(transport_error)?;
     let session = Session::register(roam::SessionParts {
         session_id: spec.session_id.to_owned(),
         peer: spec.peer_device.to_owned(),
         dialer: spec.dialer,
         peer_ip: spec.peer_ip,
         signaling: current,
-        net: Arc::new(Mutex::new(Some(net))),
+        net: Arc::new(Mutex::new(Some(Arc::new(net)))),
         control: control_tx,
         reach: reach_rx,
         options: options.clone(),

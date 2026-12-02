@@ -31,22 +31,3 @@ fn other_traffic_holds_it_and_the_gap_never_passes_the_interval() {
     assert!(!keepalive.due(tx, start + TICK * 68));
     assert!(keepalive.due(tx, start + TICK * 69));
 }
-
-#[test]
-fn an_air_floor_shortens_the_gap_from_the_last_send() {
-    const FLOOR: Duration = Duration::from_secs(4);
-    let start = Instant::now();
-    let mut keepalive = QuietKeepalive::new(EVERY, start);
-    assert!(!keepalive.due(0, start + TICK * 3));
-    keepalive.set_every(FLOOR);
-    assert!(!keepalive.due(0, start + FLOOR - TICK));
-    assert!(keepalive.due(0, start + FLOOR));
-    keepalive.sent(start + FLOOR);
-    assert!(!keepalive.due(0, start + FLOOR * 2 - TICK));
-    assert!(keepalive.due(0, start + FLOOR * 2));
-    // Back to the persistent interval.
-    keepalive.sent(start + FLOOR * 2);
-    keepalive.set_every(EVERY);
-    assert!(!keepalive.due(0, start + FLOOR * 2 + EVERY - TICK));
-    assert!(keepalive.due(0, start + FLOOR * 2 + EVERY));
-}
