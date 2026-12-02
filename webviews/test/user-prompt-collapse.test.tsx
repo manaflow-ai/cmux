@@ -63,8 +63,7 @@ const { UserBubble } = await import("../src/chat/transcript/conversation/UserBub
 const { PromptText } = await import("../src/chat/transcript/conversation/PromptText");
 const { foldMotion } = await import("../src/chat/transcript/conversation/fold");
 const { FindReveal } = await import("../src/chat/transcript/conversation/chatFind");
-const { resetTranscriptDisclosure } =
-  await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
+const { resetTranscriptDisclosure } = await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
 const { pasteRanges, COLLAPSED_PROMPT_LINES } = await import("../src/chat/transcript/conversation/promptCollapse");
 const { paintFindHighlights } = await import("../src/chat/transcript/conversation/chatFind");
 const { translate } = await import("../src/chat/transcript/i18n");

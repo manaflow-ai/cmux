@@ -24,10 +24,7 @@ test("the Harnesses row spinner is the shared Spinner, not a CSS ring of its own
   const rule = css.match(/\.acpmux-harness-row \.acpmux-harness-spinner\{([^}]*)\}/)?.[1] ?? "";
   expect(rule).not.toBe("");
   expect(rule).not.toMatch(/border|animation/);
-  const screen = readFileSync(
-    join(import.meta.dir, "../src/chat/transcript/harnesses/HarnessesScreen.tsx"),
-    "utf8",
-  );
+  const screen = readFileSync(join(import.meta.dir, "../src/chat/transcript/harnesses/HarnessesScreen.tsx"), "utf8");
   // Since #57699 the row draws WaitSpinner: the same shared Spinner, shown only past the wait delay.
   expect(screen).toMatch(/<(?:Wait)?Spinner[^>]*className="acpmux-harness-spinner"/);
 });

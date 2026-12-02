@@ -54,8 +54,7 @@ const { AcpmuxSendLine } = await import("../src/chat/transcript/conversation/Sen
 const { configureSentLook } = await import("../src/chat/transcript/conversation/sentMessageLineModel");
 const { acpmuxSendCall } = await import("../src/chat/transcript/conversation/acpmuxSends");
 const { FindReveal, activityText, foldFind } = await import("../src/chat/transcript/conversation/chatFind");
-const { resetTranscriptDisclosure } =
-  await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
+const { resetTranscriptDisclosure } = await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
 const { SubsessionContext, SubsessionStore } = await import("../src/chat/transcript/subagents/subsessions");
 
 beforeEach(() => resetTranscriptDisclosure());

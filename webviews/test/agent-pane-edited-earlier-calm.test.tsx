@@ -37,10 +37,7 @@ let host: HTMLElement;
 let window: JSDOM["window"];
 setDefaultTimeout(30_000);
 
-const css = fs.readFileSync(
-  path.join(import.meta.dir, "../src/chat/transcript/turnChanges/turnChanges.css"),
-  "utf8",
-);
+const css = fs.readFileSync(path.join(import.meta.dir, "../src/chat/transcript/turnChanges/turnChanges.css"), "utf8");
 
 beforeAll(() => {
   ({ window } = new JSDOM("<!doctype html><div id=root></div>", { pretendToBeVisual: true }));
@@ -85,8 +82,7 @@ afterEach(async () => {
   act(() => root?.unmount());
   root = undefined;
   // An opened inline diff is a transcript disclosure, kept by row id and path across renders.
-  const { resetTranscriptDisclosure } =
-    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
+  const { resetTranscriptDisclosure } = await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
 });
 

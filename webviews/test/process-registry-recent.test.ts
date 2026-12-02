@@ -3,11 +3,7 @@
 // only the newest ended ones (session-info/processes.ts `recentProcesses`, acpmux `recent`): a god chat
 // ran 56,000 shells, and the page held all of them for a tray of a few (2026-11-16).
 import { expect, test } from "bun:test";
-import {
-  mergeProcess,
-  recentProcesses,
-  type SessionInfoProcess,
-} from "../src/chat/transcript/session-info/processes";
+import { mergeProcess, recentProcesses, type SessionInfoProcess } from "../src/chat/transcript/session-info/processes";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000e5";
 const row = (n: number, state = n % 1_000 === 3 ? "running" : "exited") =>

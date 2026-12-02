@@ -6,10 +6,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-const css = readFileSync(
-  path.resolve(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
-  "utf8",
-);
+const css = readFileSync(path.resolve(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"), "utf8");
 const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
   selectors: match[1]!
     .split(/,(?![^()]*\))/)

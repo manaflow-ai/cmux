@@ -18,11 +18,7 @@ await requireBrowserLane("agent-pane-turn-tokens-muted-browser.test.tsx", async 
     return;
   }
   const src = path.resolve(import.meta.dir, "../src");
-  const css = [
-    "chat/shared/styles.css",
-    "chat/transcript/styles.css",
-    "chat/transcript/conversation/conversation.css",
-  ]
+  const css = ["chat/shared/styles.css", "chat/transcript/styles.css", "chat/transcript/conversation/conversation.css"]
     .map((file) => readFileSync(path.join(src, file), "utf8"))
     .join("\n");
   // The host's theme (AgentPaneTheme.swift: mutedText is textSecondary, softText textTertiary).

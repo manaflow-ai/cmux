@@ -23,9 +23,7 @@ const { RowShimmer, ShimmerText } = await importWithDom(
 const { ShimmerEnabledContext } = await importWithDom(
   () => import("../src/chat/transcript/conversation/shimmerEnabledContext"),
 );
-const { startShimmerCadence } = await importWithDom(
-  () => import("../src/chat/transcript/conversation/shimmerCadence"),
-);
+const { startShimmerCadence } = await importWithDom(() => import("../src/chat/transcript/conversation/shimmerCadence"));
 
 let dom: JSDOM;
 let root: Root | undefined;

@@ -2,11 +2,7 @@
 // which chats can, which calls of the running turn it moves, and which keys count. The real pane's
 // keys are covered by agent-pane-ctrl-b-background.test.ts.
 import { describe, expect, test } from "bun:test";
-import {
-  backgroundsWork,
-  foregroundCalls,
-  isBackgroundKey,
-} from "../src/chat/transcript/conversation/runInBackground";
+import { backgroundsWork, foregroundCalls, isBackgroundKey } from "../src/chat/transcript/conversation/runInBackground";
 import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const row = (

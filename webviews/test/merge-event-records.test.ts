@@ -3,11 +3,7 @@
 // Correctness: the old Map-and-sort (mergeEventRecordsBySort) is the oracle on random batches, ordered or not, with
 // ties inside and across batches. Speed: old against new on one 100k log, interleaved in one process, and new at 10x.
 import { describe, expect, test } from "bun:test";
-import {
-  type EventRecord,
-  mergeEventRecords,
-  mergeEventRecordsBySort,
-} from "../src/chat/transcript/direct/records";
+import { type EventRecord, mergeEventRecords, mergeEventRecordsBySort } from "../src/chat/transcript/direct/records";
 import { expectGrowth, expectSpeedup, forSeeds, type Gen } from "./support/dsaBench";
 
 const record = (seq: number, tag = ""): EventRecord => ({ seq, at: seq, dir: "in", kind: "x", msg: { tag } });

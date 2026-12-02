@@ -2,12 +2,7 @@
 // Builders for the agent pane's real data structures (model.ts AcpmuxRow, AcpmuxSnapshot,
 // sessionList.ts AcpmuxSessionEntry), placed on the gallery clock (clock.ts) so relative times
 // are stable. Pure data: gallery files and tests import these without a DOM.
-import type {
-  AcpmuxActivity,
-  AcpmuxContextBreakdown,
-  AcpmuxRow,
-  AcpmuxSnapshot,
-} from "../../chat/transcript/model";
+import type { AcpmuxActivity, AcpmuxContextBreakdown, AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
 import type { AcpmuxSessionEntry } from "../../chat/transcript/sessionList";
 import { minutesAgo } from "../clock";
 

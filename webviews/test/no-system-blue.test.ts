@@ -16,11 +16,7 @@ await requireBrowserLane("no-system-blue.test.ts", async () => {
   const source = path.resolve(import.meta.dir, "../src");
   const read = (files: string[]) => files.map((file) => fs.readFileSync(path.join(source, file), "utf8")).join("\n");
   const pageCss = read(["pages/shared/desktop.css"]);
-  const paneCss = read([
-    "pages/shared/desktop.css",
-    "chat/shared/styles.css",
-    "chat/transcript/styles.css",
-  ]);
+  const paneCss = read(["pages/shared/desktop.css", "chat/shared/styles.css", "chat/transcript/styles.css"]);
   // Send in a composer, with every sheet that styles it (iMessage's blue sheet included, which the
   // composer still loads for other surfaces).
   const sendCss = read([

@@ -9,9 +9,7 @@ import { importWithDom } from "./support/importWithDom";
 const { fieldGrowth, growthHoldsText } = await importWithDom(
   () => import("../src/chat/transcript/composer/fieldGrowth"),
 );
-const { FIELD_GROWTH_EVENT } = await importWithDom(
-  () => import("../src/chat/transcript/composer/fieldGrowthEvent"),
-);
+const { FIELD_GROWTH_EVENT } = await importWithDom(() => import("../src/chat/transcript/composer/fieldGrowthEvent"));
 
 test("one line grows and shrinks in CSS pixels at every composer zoom", async () => {
   const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });

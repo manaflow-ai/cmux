@@ -6,11 +6,7 @@ import type { SupportedLanguages } from "@pierre/diffs";
 // Vite's `?worker` suffix gives a Worker constructor as the default export (vite/client types).
 // oxlint-disable-next-line import/default
 import PierreWorker from "@pierre/diffs/worker/worker.js?worker";
-import {
-  AGENT_DIFF_THEME,
-  AGENT_DIFF_THEME_LIGHT,
-  registerAgentDiffTheme,
-} from "../../src/chat/transcript/diffTheme";
+import { AGENT_DIFF_THEME, AGENT_DIFF_THEME_LIGHT, registerAgentDiffTheme } from "../../src/chat/transcript/diffTheme";
 import { MAX_TOKENIZED_LINE } from "../../src/chat/transcript/conversation/highlightLimits";
 import {
   HIGHLIGHT_CACHE_ENTRIES,

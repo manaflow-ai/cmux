@@ -9,13 +9,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { findRowIndex, rowHolds } from "../src/chat/transcript/conversation/chatFind";
-import {
-  AFTER_SEND,
-  LIVE_THINKING,
-  SUPERSEDED,
-  THINKING,
-  turnView,
-} from "../src/chat/transcript/conversation/turns";
+import { AFTER_SEND, LIVE_THINKING, SUPERSEDED, THINKING, turnView } from "../src/chat/transcript/conversation/turns";
 
 // These pin how a running turn's calls draw in sight, the `open` live arm they were written for;
 // the shipped `folded` keeps them under a closed "Working for" (#50987, live-turn-folds-to-line.test.ts).

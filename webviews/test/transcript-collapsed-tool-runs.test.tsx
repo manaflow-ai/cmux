@@ -16,9 +16,7 @@ import { importWithDom } from "./support/importWithDom";
 
 const { layoutConversation } = await importWithDom(() => import("../src/chat/transcript/model"));
 const { ToolRows } = await importWithDom(() => import("../src/chat/transcript/conversation/TurnRows"));
-const { mainToolRunCategory } = await importWithDom(
-  () => import("../src/chat/transcript/conversation/toolRunSummary"),
-);
+const { mainToolRunCategory } = await importWithDom(() => import("../src/chat/transcript/conversation/toolRunSummary"));
 const { turnView } = await importWithDom(() => import("../src/chat/transcript/conversation/turns"));
 const { configureToolRunLook } = await importWithDom(() => import("../src/chat/transcript/toolRunLook"));
 const { isEditRow } = await importWithDom(() => import("../src/chat/transcript/turnChanges/sessionRows"));
@@ -135,8 +133,7 @@ test("the line's glyph is the run's main kind of work", () => {
 
 test("opened, the line shows the rows it holds as they draw on their own", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { resetTranscriptDisclosure } =
-    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
+  const { resetTranscriptDisclosure } = await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   const work = shaped(mixed).find((entry) => entry.id === "work")!;
   const root: Root = createRoot(host);
@@ -260,10 +257,8 @@ test("the gallery's quieter versions dim the line", () => {
 
 test("Find highlights an edit step's original full path without changing its normal heading or counts", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { FindReveal, findMatches, paintFindHighlights } =
-    await import("../src/chat/transcript/conversation/chatFind");
-  const { resetTranscriptDisclosure } =
-    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
+  const { FindReveal, findMatches, paintFindHighlights } = await import("../src/chat/transcript/conversation/chatFind");
+  const { resetTranscriptDisclosure } = await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   const work = row("find-edit-path", "activity", { foldRun: true, items: [edit("src/client.ts"), command("pwd")] });
   const view = (

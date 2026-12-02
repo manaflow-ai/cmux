@@ -65,9 +65,7 @@ test("Reduce Motion's zero move duration marks the root, so the fold's chevron s
   expect(root.dataset.agentMove).toBeUndefined();
   applyAgentTheme(theme as never);
   expect(root.dataset.agentMove).toBeUndefined();
-  const css = await Bun.file(
-    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
-  ).text();
+  const css = await Bun.file(new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url)).text();
   expect(css).toMatch(
     /:root:is\(\s*\[data-agent-move="instant"\],\s*\[data-agent-motion="off"\][^)]*\)\s*\.cv-rotor \{\s*transition: none;/,
   );

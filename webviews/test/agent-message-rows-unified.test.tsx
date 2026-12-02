@@ -21,29 +21,19 @@ import { importWithDom } from "./support/importWithDom";
 const { IncomingMessageLine } = await importWithDom(
   () => import("../src/chat/transcript/conversation/IncomingMessageCard"),
 );
-const { InboxNoticeCard } = await importWithDom(
-  () => import("../src/chat/transcript/conversation/InboxNoticeCard"),
-);
+const { InboxNoticeCard } = await importWithDom(() => import("../src/chat/transcript/conversation/InboxNoticeCard"));
 const { inboxNotice } = await importWithDom(() => import("../src/chat/transcript/conversation/inboxNotice"));
-const { incomingPrompt } = await importWithDom(
-  () => import("../src/chat/transcript/conversation/incomingMessage"),
-);
+const { incomingPrompt } = await importWithDom(() => import("../src/chat/transcript/conversation/incomingMessage"));
 const { relayEnvelope, withoutRelayHead } = await importWithDom(
   () => import("../src/chat/transcript/conversation/relayEnvelope"),
 );
-const { AcpmuxSendLine } = await importWithDom(
-  () => import("../src/chat/transcript/conversation/SentMessageLine"),
-);
+const { AcpmuxSendLine } = await importWithDom(() => import("../src/chat/transcript/conversation/SentMessageLine"));
 const { acpmuxSendCall } = await importWithDom(() => import("../src/chat/transcript/conversation/acpmuxSends"));
-const { SubagentDoneLine } = await importWithDom(
-  () => import("../src/chat/transcript/subagents/SubagentDoneLine"),
-);
+const { SubagentDoneLine } = await importWithDom(() => import("../src/chat/transcript/subagents/SubagentDoneLine"));
 const { DoneReportLookContext } = await importWithDom(
   () => import("../src/chat/transcript/subagents/subagentDoneLineModel"),
 );
-const { SubagentNavContext } = await importWithDom(
-  () => import("../src/chat/transcript/subagents/subagentGroupModel"),
-);
+const { SubagentNavContext } = await importWithDom(() => import("../src/chat/transcript/subagents/subagentGroupModel"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

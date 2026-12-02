@@ -16,12 +16,7 @@
  *   bun bench/height-index.bench.ts
  *   ROWS=9000 PASSES=300 bun bench/height-index.bench.ts
  */
-import {
-  placeRows,
-  placeRowsIndexed,
-  type ConversationLayout,
-  type PlacedLayout,
-} from "../src/chat/transcript/model";
+import { placeRows, placeRowsIndexed, type ConversationLayout, type PlacedLayout } from "../src/chat/transcript/model";
 import { MARK_MESSAGE, MARK_PROMPT, MARK_STEP, MARK_FOOTER_ROW } from "../src/chat/transcript/transcriptGrid";
 
 const rows = Number(process.env.ROWS ?? 9_000);

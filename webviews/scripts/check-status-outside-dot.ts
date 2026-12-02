@@ -34,9 +34,7 @@ const CATALOG = join(SRC, "chat/transcript/Localizable.xcstrings.d");
 const MODEL = join(SRC, "chat/transcript/composerStatusModel.ts");
 
 /** The dot's own files: the only places a `status.<StatusKind>.*` key is named. */
-export const DOT_FILES: ReadonlySet<string> = new Set([
-  "chat/transcript/composerStatusModel.ts",
-]);
+export const DOT_FILES: ReadonlySet<string> = new Set(["chat/transcript/composerStatusModel.ts"]);
 
 /** file -> catalog key -> why these words there are not a second status row. */
 export const ALLOWED: Readonly<Record<string, Readonly<Record<string, string>>>> = {

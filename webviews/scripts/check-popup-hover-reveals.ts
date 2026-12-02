@@ -94,10 +94,7 @@ const NON_POPUP_REVEALS = new Map<string, string>([
   ],
   // Suggestion rows sit in .nt-popover, which the New Tab page's ContextMenu ignores: no menu opens from them.
   ["chat/transcript/newtab/screen.css|.nt-row:hover .nt-row-action", "suggestion row hint"],
-  [
-    "chat/transcript/composerAttachments.css|.acpmux-attachment:hover .acpmux-attachment-remove",
-    "remove affordance",
-  ],
+  ["chat/transcript/composerAttachments.css|.acpmux-attachment:hover .acpmux-attachment-remove", "remove affordance"],
   // An inline attachment chip's ×, Retry and Expand are plain buttons (composer/inlineAttachments.tsx).
   ["chat/transcript/markdownField.css|.acpmux-md-inline-chip:hover .acpmux-md-inline-remove", "remove affordance"],
   ["pages/changelog/updateSurfaces.css|.wn-card:is(:hover, :has(:focus-visible)) .wn-card-close", "close affordance"],
@@ -116,10 +113,7 @@ const NON_POPUP_REVEALS = new Map<string, string>([
   ["chat/transcript/newtab/screen.css|.nt-all-row:hover .nt-all-glyph", "state glyph"],
   ["chat/transcript/changes/changes.css|.acpmux-file-header:hover .acpmux-fh-chevron", "disclosure chevron"],
   ["chat/transcript/chips/chips.css|.cv-media:hover .cv-media__actions", "media controls"],
-  [
-    "chat/transcript/subagents/subagents.css|.cv-subagent-done-row:hover .cv-subagent-done__actions",
-    "copy affordance",
-  ],
+  ["chat/transcript/subagents/subagents.css|.cv-subagent-done-row:hover .cv-subagent-done__actions", "copy affordance"],
   ["pages/settings/styles.css|.backdrop-pending:hover .backdrop-thumb", "pending wallpaper brightness"],
   ["pages/settings/styles.css|.backdrop-own:hover .backdrop-remove:not(:disabled)", "remove affordance"],
   ["gallery/fixtures/VisualMediaBoard.css|.cmux-gallery-media-stage:hover img", "gallery preview brightness"],
@@ -155,10 +149,7 @@ const NON_POPUP_REVEALS = new Map<string, string>([
     "chat/transcript/session-info/sessionInfo.css|.acpmux-session-info-section .ui-disclosure-trigger:hover > .acpmux-session-info-section__fold",
     "disclosure chevron",
   ],
-  [
-    "chat/transcript/subagents/DisclosureRow.css|.cv-disclosure__line:hover .cv-disclosure__open",
-    "open affordance",
-  ],
+  ["chat/transcript/subagents/DisclosureRow.css|.cv-disclosure__line:hover .cv-disclosure__open", "open affordance"],
 ]);
 
 function withoutComments(source: string): string {

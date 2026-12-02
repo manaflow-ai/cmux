@@ -3,8 +3,7 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 
 const css = readFileSync(
-  process.env.TRANSCRIPT_HOVER_CSS ??
-    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
+  process.env.TRANSCRIPT_HOVER_CSS ?? new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
   "utf8",
 );
 const dom = new JSDOM("<!doctype html>");

@@ -68,7 +68,9 @@ const mcpItem = (id: string, title: string, input: Record<string, unknown>, outp
 
 test("cmux_exec calling cu.click renders the Computer Use tile icon and step name", async () => {
   const container = await render(
-    <McpCallRow item={mcpItem("cu-1", "mcp__cmux__cmux_exec", { script: 'await cu.click({ window_id: "Chrome" });' })} />,
+    <McpCallRow
+      item={mcpItem("cu-1", "mcp__cmux__cmux_exec", { script: 'await cu.click({ window_id: "Chrome" });' })}
+    />,
   );
   const img = container.querySelector(".cv-tool__icon img") as HTMLImageElement | null;
   expect(img?.getAttribute("src")).toBe(COMPUTER_USE_TILE);

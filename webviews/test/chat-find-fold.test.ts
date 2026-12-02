@@ -20,8 +20,7 @@ afterAll(async () => {
   await teardownDom(saved, { scope });
 });
 
-const { findMatches, foldFind, paintFindHighlights } =
-  await import("../src/chat/transcript/conversation/chatFind");
+const { findMatches, foldFind, paintFindHighlights } = await import("../src/chat/transcript/conversation/chatFind");
 
 test("folding keeps every character's place", () => {
   const text = "İstanbul, ISTANBUL, ǅ, ß, Σ";

@@ -85,8 +85,7 @@ async function render(node: React.ReactNode) {
   const { createRoot } = await import("react-dom/client");
   // Each mount starts from no reader choices: a call's open state is kept by its id past an unmount
   // (transcriptDisclosureModel.ts useRowDisclosure), and these fixtures reuse their call ids.
-  const { resetTranscriptDisclosure } =
-    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
+  const { resetTranscriptDisclosure } = await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   root = createRoot(host);
   await act(async () => root!.render(node));
@@ -610,10 +609,7 @@ test("a Pierre host removed from a block takes its shadow root's watching with i
 });
 
 test("the cuts are fades, a wrapped line hangs, and Pierre's rows get both", async () => {
-  const css = readFileSync(
-    path.join(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
-    "utf8",
-  );
+  const css = readFileSync(path.join(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"), "utf8");
   // Every declaration block of the rules whose selector has `selector`.
   const rule = (selector: RegExp) =>
     [...css.matchAll(new RegExp(`${selector.source}[^{]*\\{([^}]*)\\}`, "g"))].map((match) => match[1]).join("\n");

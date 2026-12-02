@@ -5,10 +5,7 @@ import { join } from "node:path";
 const acpmux = readFileSync(join(import.meta.dir, "../src/chat/transcript/composerStates.css"), "utf8");
 const location = readFileSync(join(import.meta.dir, "../src/chat/transcript/composerLocation.css"), "utf8");
 const desktop = readFileSync(join(import.meta.dir, "../src/pages/shared/desktop.css"), "utf8");
-const transcript = readFileSync(
-  join(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
-  "utf8",
-);
+const transcript = readFileSync(join(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"), "utf8");
 
 test("composer focus rims are modality-aware", () => {
   // ComposerBox writes `data-focused` from `:focus-visible` within it (focusVisibleMark.ts).

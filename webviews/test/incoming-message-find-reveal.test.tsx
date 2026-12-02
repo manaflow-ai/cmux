@@ -45,8 +45,7 @@ let root: Root | undefined;
 
 const { createRoot } = await import("react-dom/client");
 const { IncomingMessageLine } = await import("../src/chat/transcript/conversation/IncomingMessageCard");
-const { FindReveal, findMatches, paintFindHighlights } =
-  await import("../src/chat/transcript/conversation/chatFind");
+const { FindReveal, findMatches, paintFindHighlights } = await import("../src/chat/transcript/conversation/chatFind");
 
 afterEach(() => {
   act(() => root?.unmount());

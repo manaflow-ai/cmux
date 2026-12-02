@@ -68,8 +68,7 @@ const settledRow = (items: AcpmuxActivity[]): AcpmuxRow => ({
 async function render(row: AcpmuxRow) {
   const { createRoot } = await import("react-dom/client");
   const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
-  const { resetTranscriptDisclosure } =
-    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
+  const { resetTranscriptDisclosure } = await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   act(() => root?.unmount());
   root = createRoot(host);

@@ -55,9 +55,7 @@ test("the line while the agent starts is Thinking, with no Cancel", () => {
 });
 
 test("no dots loop on the running line; only the word Thinking shimmers, in the theme foreground", async () => {
-  const css = await Bun.file(
-    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
-  ).text();
+  const css = await Bun.file(new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url)).text();
   expect(css).not.toContain("cv-thinking-sweep");
   expect(css).not.toMatch(/cv-working-mark|cv-working-dot|cv-activity__dots|cv-activity-dot/);
   // The base layers rest outside the mask; a cadence class starts each compositor-only sweep.
