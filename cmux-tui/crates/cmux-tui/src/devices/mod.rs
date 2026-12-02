@@ -340,6 +340,35 @@ pub(crate) const CREDENTIAL_ENV: &[&str] = &[
     // Automation secrets' example names (cli/automation_secret.rs): a value under them is a secret.
     "CMUX_PRO_KEY",
     "MODELS_CATALOG_TOKEN",
+    // Server secrets: the webhook signer, the projection store's keys and token files, the
+    // holder's and the surface eval's tokens, the forum and braid network keys, the feed passkey.
+    // Their own processes read them; a device verb, an agent or a shell never needs one.
+    "CMUX_WEBHOOK_SECRET",
+    "CMUX_PROJECTION_CACHE_TOKEN_FILE",
+    "CMUX_PROJECTION_R2_ACCESS_KEY_ID",
+    "CMUX_PROJECTION_R2_SECRET_ACCESS_KEY",
+    "CMUX_PROJECTION_S3_ACCESS_KEY_ID",
+    "CMUX_PROJECTION_S3_SECRET_ACCESS_KEY",
+    "CMUX_PROJECTION_S3_SESSION_TOKEN",
+    "CMUX_PROJECTION_SEED_TOKEN_FILE",
+    "CMUX_HOLDER_TOKEN_FILE",
+    "CMUX_RD_SURFACE_EVAL_TOKEN",
+    "CMUX_FORUM_KEY",
+    "CMUX_BRAID_NETWORK_KEY",
+    "CMUX_BRAID_KEY_ROTATION",
+    "FEED_PASSKEY",
+    "SECRET_KEY",
+    // The Cloud agent home's pull token and the UI tests' sign-in tokens: one process each.
+    "CMUX_AGENT_HOME_TOKEN",
+    "CMUX_UITEST_STACK_ACCESS_TOKEN",
+    "CMUX_UITEST_STACK_REFRESH_TOKEN",
+    "CMUX_NEXT_VNC_DEBUG_CREDENTIALS_FILE",
+    // Agent plan logins the session server reads when it starts an agent itself; a device verb
+    // starts no agent, so it gets none.
+    "CMUX_COPILOT_GITHUB_TOKEN",
+    "CMUX_GROK_PLAN_ACCESS_TOKEN",
+    // A compaction threshold that matches the pattern; removing it from a device verb is harmless.
+    "ACPMUX_CACHE_COMPACT_MIN_CONTEXT_TOKENS",
 ];
 
 /// This program as `cmux` (argv[0]), so the `host` verbs, which exist only on the `cmux`
