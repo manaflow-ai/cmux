@@ -88,10 +88,13 @@ import Testing
         }
         #expect(rig.phase == .live, "the standby's rows no longer read live")
 
-        // The bind's deadline passes while the Mac asks: it waits for the answer.
-        rig.clock.advance(by: Self.deadline)
-        try await lost.letWokenTasksRun()
+        // The bind's deadline passes while the Mac asks, and ends: it waits for the answer. Its task is
+        // done before the Allow, so a deadline after it is one the Allow started.
+        let waited = try #require(rig.session.workspacesTimeout)
+        try await lost.nextTry(rig, in: Self.deadline, "the new link's bind deadline")
+        await waited.value
         #expect(rig.failure == nil)
+        #expect(rig.session.pairingState.isWaiting)
 
         dialer.allow()
         try await lost.eventually("the pairing") { rig.session.pairingState == .paired }
