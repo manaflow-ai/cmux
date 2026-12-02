@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
 
-fn machine_b() -> Arc<Hub> {
+pub(super) fn machine_b() -> Arc<Hub> {
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", FAKE]}},
         "defaultHarness": "fake",
@@ -25,7 +25,7 @@ fn machine_b() -> Arc<Hub> {
 }
 
 /// A local client of machine B, to make its session and run a turn.
-async fn call(hub: &Arc<Hub>, m: &str, params: Value) -> Value {
+pub(super) async fn call(hub: &Arc<Hub>, m: &str, params: Value) -> Value {
     call_as(hub, Origin::Local, m, params).await
 }
 
@@ -47,7 +47,7 @@ async fn call_as(hub: &Arc<Hub>, origin: Origin, m: &str, params: Value) -> Valu
 
 /// The hub as both machines see it: a send is leased to B at once, under the person the hub
 /// stamps (`user`), and B's ack is the receipt A reads.
-struct Loopback {
+pub(super) struct Loopback {
     b: Arc<Hub>,
     hook: super::super::MeshControlHook,
     user: &'static str,
@@ -60,7 +60,7 @@ struct Loopback {
 }
 
 impl Loopback {
-    fn new(b: &Arc<Hub>, dir: &std::path::Path, user: &'static str) -> Self {
+    pub(super) fn new(b: &Arc<Hub>, dir: &std::path::Path, user: &'static str) -> Self {
         let hook = super::super::MeshControlHook::new(
             vec![MeshControlFrom::same_user()],
             Some(dir.join("mesh-controls.json")),
@@ -2345,41 +2345,4 @@ async fn a_wait_on_a_chat_only_the_hub_reaches_is_held_there_in_bounded_slices()
     assert_eq!(params["timeoutMs"], json!(hub_wait::SLICE.as_millis()));
     assert_eq!(params["sessions"], json!([session]));
     assert_eq!(params["afterSeq"], json!({session.as_str(): 4}));
-}
-
-#[tokio::test]
-async fn a_forward_event_read_can_wait_for_a_new_holder_record() {
-    let holder = machine_b();
-    let made = call(
-        &holder,
-        method::SESSION_NEW,
-        json!({"cwd": std::env::temp_dir(), "mcpServers": [],
-            "_meta": {"acpmux": {"harness": "fake", "name": "wait-event"}}}),
-    )
-    .await;
-    let id = made["sessionId"].as_str().unwrap();
-    let session = holder.resolve(id).unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let mesh = Loopback::new(&holder, dir.path(), "person-1");
-    let snapshot =
-        read(&mesh, "machine-b", id, method::MUX_ATTACH, &json!({"afterSeq": 0})).await.unwrap();
-    let after = snapshot["pageThrough"].as_u64().unwrap();
-
-    let ask = json!({"afterSeq": after, "waitAfterSeqMs": 5000});
-    let page = read(&mesh, "machine-b", id, method::MUX_EVENTS, &ask);
-    tokio::pin!(page);
-    assert!(futures::poll!(&mut page).is_pending(), "snapshot already returned");
-
-    let event = holder.append(
-        &session,
-        "in",
-        "session_update",
-        json!({"method": "session/update", "params": {"sessionId": id,
-            "update": {"sessionUpdate": "agent_message_chunk",
-                "content": {"type": "text", "text": "after snapshot"}}}}),
-    );
-    let page = tokio::time::timeout(Duration::from_secs(2), page).await.unwrap().unwrap();
-    assert_eq!(page["waitedForEvents"], true, "{page}");
-    assert_eq!(page["events"][0]["seq"], event.seq, "{page}");
-    assert_eq!(page["pageThrough"], event.seq, "{page}");
 }
