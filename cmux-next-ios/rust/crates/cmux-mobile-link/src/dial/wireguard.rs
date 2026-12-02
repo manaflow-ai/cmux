@@ -99,11 +99,6 @@ fn screen_offered() -> bool {
     classes_offered() && std::env::var("CMUX_LINK_SCREEN").map_or(true, |value| value != "off")
 }
 
-/// This side's class lanes, as both dial sides offer and agree them.
-fn class_offer() -> crate::classes::ClassLanes {
-    crate::classes::ClassLanes::offer(classes_offered(), screen_offered())
-}
-
 /// Bind the liveness port and carry its datagrams to and from the link:
 /// to `peer_ip` only, in the tunnel's interactive class (ahead of the
 /// link's TCP), and only datagrams from `peer_ip` back. `None` when the
@@ -2896,7 +2891,12 @@ pub(super) fn dial_wireguard<'a>(
                         let mut lanes =
                             super::offered_lanes(options, options.video_lane, options.webrtc_media);
                         lanes.push(crate::link::LIVENESS_LANE.to_owned());
-                        lanes.extend(class_offer().lanes());
+                        if classes_offered() {
+                            lanes.push(crate::classes::CLASSES_LANE.to_owned());
+                            if screen_offered() {
+                                lanes.push(crate::classes::SCREEN_LANE.to_owned());
+                            }
+                        }
                         lanes
                     },
                     relayed,
@@ -2941,9 +2941,10 @@ pub(super) fn dial_wireguard<'a>(
                         agreed = super::input_lane_agreed(options, &lanes);
                         liveness_agreed = lanes.iter().any(|lane| lane == crate::link::LIVENESS_LANE);
                         reliable = super::reliable_agreed(options, &lanes);
-                        let class_lanes = class_offer().agreed(&lanes);
-                        classes_agreed = class_lanes.classes;
-                        screen_agreed = class_lanes.screen;
+                        classes_agreed = classes_offered()
+                            && lanes.iter().any(|lane| lane == crate::classes::CLASSES_LANE);
+                        screen_agreed =
+                            screen_offered() && lanes.iter().any(|lane| lane == crate::classes::SCREEN_LANE);
                         video_agreed = options.video_lane && super::video_lane_listed(&lanes);
                         webrtc_media_agreed =
                             video_agreed && options.webrtc_media && super::webrtc_media_listed(&lanes);
@@ -3257,8 +3258,11 @@ impl Dialer for WireGuardDialer {
             let mut listener = net.listen(LINK_PORT).await.map_err(transport_error)?;
             // Listed back only once bound. The phone binds its end after this
             // answer, so this side's pings switch over on its first datagram.
-            let class_lanes = class_offer().agreed(&lanes);
-            let (classes_wanted, screen_wanted) = (class_lanes.classes, class_lanes.screen);
+            let classes_wanted =
+                classes_offered() && lanes.iter().any(|lane| lane == crate::classes::CLASSES_LANE);
+            let screen_wanted = classes_wanted
+                && screen_offered()
+                && lanes.iter().any(|lane| lane == crate::classes::SCREEN_LANE);
             let liveness = if lanes.iter().any(|lane| lane == crate::link::LIVENESS_LANE) {
                 open_liveness(&net, peer_ip, false, classes_wanted, screen_wanted).await
             } else {
@@ -3306,7 +3310,12 @@ impl Dialer for WireGuardDialer {
                                 super::offered_lanes(options, media.is_some(), webrtc_media_wanted);
                             if liveness.is_some() {
                                 lanes.push(crate::link::LIVENESS_LANE.to_owned());
-                                lanes.extend(class_lanes.lanes());
+                                if classes_wanted {
+                                    lanes.push(crate::classes::CLASSES_LANE.to_owned());
+                                    if screen_wanted {
+                                        lanes.push(crate::classes::SCREEN_LANE.to_owned());
+                                    }
+                                }
                             }
                             lanes
                         },
