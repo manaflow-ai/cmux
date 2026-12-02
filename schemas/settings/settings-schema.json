@@ -113339,7 +113339,6 @@
       ],
       "default" : [
         "media",
-        "zoom",
         "downloads",
         "profile"
       ],
