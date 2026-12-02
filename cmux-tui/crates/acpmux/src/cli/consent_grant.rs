@@ -124,6 +124,7 @@ pub(crate) enum EnrollmentWindowSource {
     SignInEnroll,
     TrustRefresh,
     CliJoin,
+    #[cfg(test)]
     Test,
 }
 
@@ -133,6 +134,7 @@ impl EnrollmentWindowSource {
             Self::SignInEnroll => "sign-in-enroll",
             Self::TrustRefresh => "trust-refresh",
             Self::CliJoin => "cli-join",
+            #[cfg(test)]
             Self::Test => "test",
         }
     }
