@@ -68,7 +68,7 @@ import { SHA256_HEX } from "./snapshots.ts"
  *   POST /v1/auto-sessions/:id/keep             owner, holder machine {keepInCloud} -> {session}
  *   POST /v1/auto-sessions/:id/move             owner, holder machine {to: cloud|local, device?: "device:<id>"} -> {session}: the wish in `session.move`, and
  *                                                        `keepInCloud` set with it; a parked chat goes at once. 409 auto.off, auto.no_machine,
- *                                                        auto.no_laptop, auto.not_copied (a parked chat with no snapshot, to the Cloud)
+ *                                                        auto.no_laptop, auto.not_copied (a parked chat with no snapshot, to the Cloud); 503 auto.machines_unread (the owner's machines could not be read)
  *   POST /v1/auto-sessions/:id/give             holder   {holder, epoch} -> {session}: the chat with the Auto machine (a `takeover`) or the
  *                                                        laptop; 409 auto.no_move, auto.not_copied until a snapshot covers the last event
  *   POST /v1/auto-sessions/:id/assignment/ack   machine  {holder, epoch} -> {session}

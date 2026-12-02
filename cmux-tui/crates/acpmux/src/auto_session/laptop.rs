@@ -17,7 +17,10 @@
 
 mod device;
 mod live;
+mod new_machine;
 mod sign_in;
+
+pub use new_machine::MachineMaker;
 
 use std::sync::Arc;
 
@@ -64,6 +67,8 @@ pub fn start(hub: Arc<Hub>) -> Option<HolderHandle> {
     };
     let asks = hub.scope.child("auto-session sign-in");
     let sign_in = sign_in::AppSignIn::from_env(asks);
+    // A move to the Cloud with no Cloud machine makes one (`new_machine.rs`).
+    let _ = hub.auto_machine_maker.set(Arc::new(MachineMaker::new(sign_in.clone())));
     let live = live::CliLive::new(
         crate::login_env::cmux_cli(),
         sign_in.clone(),

@@ -67,6 +67,8 @@ export class AutoSessionIndexDO extends DurableObject<Env> {
   /** Per team: when its machines were last read, and the read that is under way (a second caller joins it). */
   private readonly looked = new Map<string, number>()
   private readonly looking = new Map<string, Promise<AutoMachine | null>>()
+  /** The teams whose last look could not read the owner's machines (the Cloud did not answer): "none" is not known there. */
+  private readonly unread = new Set<string>()
   /** Alarm runs in order, one at a time; a test waits on it. */
   alarmIdle: Promise<void> = Promise.resolve()
 
@@ -161,6 +163,15 @@ export class AutoSessionIndexDO extends DurableObject<Env> {
     return this.look(owner, where)
   }
 
+  /**
+   * Whether "no machine" for a chat of `team` is not known but unread: the last look could not read the owner's
+   * machines there, and none is named or kept. A move then says the Cloud did not answer, not that there is no machine.
+   */
+  async machineUnread(owner: string, team: string | null): Promise<boolean> {
+    const where = team ?? personalTeamIdFor(owner)
+    return this.unread.has(where) && !namedMachine(this.sql) && !pickedMachine(this.sql, where)
+  }
+
   /** One read of the owner's machines in `team`, whatever the last one said; a read under way is joined. */
   private look(owner: string, team: string): Promise<AutoMachine | null> {
     const under = this.looking.get(team)
@@ -185,6 +196,8 @@ export class AutoSessionIndexDO extends DurableObject<Env> {
     } catch (e) {
       console.warn(JSON.stringify({ msg: "auto_sessions.machine_look_failed", error: String(e).slice(0, 200) }))
     }
+    if (found === undefined) this.unread.add(team)
+    else this.unread.delete(team)
     // The owner named a machine while this one read: that stands, and no pick is kept beside it.
     const named = namedMachine(this.sql)
     if (named) return named

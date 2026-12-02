@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers"
 import { beforeAll, describe, expect, it } from "vitest"
 import { MOVE_MS } from "../src/auto-sessions/model.ts"
-import { advance, as, call, chatStub, copied, fakeClock, fakeCloud, get, indexStub, lapse, LAPTOP, lease, M, M2, open, person, post, runIn, setMachine, starts, takenOver, VM, vmBearer, type Person } from "./auto-sessions-support.ts"
+import { advance, as, call, chatStub, copied, fakeClock, fakeCloud, get, indexStub, lapse, LAPTOP, lease, lookAgain, M, M2, open, person, post, runIn, setMachine, starts, takenOver, VM, vmBearer, type Person } from "./auto-sessions-support.ts"
 import { fireAlarm } from "./setup/alarm.ts"
 
 /**
@@ -22,6 +22,20 @@ const refused = (r: { status: number; body: { error?: { code?: string } } }) => 
 
 describe("auto sessions: moving a chat by hand", { timeout: 60_000 }, () => {
   beforeAll(fakeClock)
+
+  it("a move whose look could not read the owner's machines says so, not that there is no machine", async () => {
+    const a = await person("move-unread")
+    const m = await fakeCloud(a.user)
+    await open(a.installToken, "chat")
+    m.failRead = true
+    const unread = await move(a.installToken, "chat", { to: "cloud" })
+    expect(refused(unread)).toEqual([503, "auto.machines_unread"])
+    expect(await session(a, "chat")).toMatchObject({ holder: LAPTOP, epoch: 1, keepInCloud: false })
+    // Read again, the Cloud answers that there is none: that is no_machine.
+    m.failRead = false
+    lookAgain()
+    expect(refused(await move(a.installToken, "chat", { to: "cloud" }))).toEqual([409, "auto.no_machine"])
+  })
 
   it("a move is refused for a chat that is not Auto, with no machine to go to, and with no laptop standing by", async () => {
     const a = await person("move-refused")

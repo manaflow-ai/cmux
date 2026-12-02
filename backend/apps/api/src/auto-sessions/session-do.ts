@@ -28,6 +28,7 @@ const COPY_TABLES = [EVENTS_TABLE, CHUNKS_TABLE, SNAPSHOTS_TABLE, INBOX_TABLE]
 
 const ok = <T>(value: T): AutoResult<T> => ({ ok: true, value })
 const NOT_FOUND: AutoRefusal = { ok: false, code: "not_found", message: "Auto chat not found" }
+const MACHINES_UNREAD: AutoRefusal = { ok: false, code: "auto.machines_unread", message: "the Cloud could not read the owner's Cloud machines; try again" }
 const TOO_LARGE: Refuse = { fail: "auto.too_large", message: "the chat is too large to keep a Cloud copy" }
 
 const indexEntry = (r: AutoRecord, now: number): AutoIndexEntry => ({
@@ -84,6 +85,12 @@ export class AutoSessionDO extends DurableObject<Env> {
   private autoMachine(of: { readonly owner: string; readonly team: string | null }): Promise<AutoMachine | null> {
     const ns = this.env.AUTO_SESSION_INDEX_DO!
     return ns.get(ns.idFromName(of.owner)).autoMachine(of.owner, of.team)
+  }
+
+  /** Whether the owner's index could not read their machines for a chat of `of.team` the last time it looked. */
+  private machineUnread(of: { readonly owner: string; readonly team: string | null }): Promise<boolean> {
+    const ns = this.env.AUTO_SESSION_INDEX_DO!
+    return ns.get(ns.idFromName(of.owner)).machineUnread(of.owner, of.team).catch(() => false)
   }
 
   /**
@@ -318,6 +325,8 @@ export class AutoSessionDO extends DurableObject<Env> {
     const chat = this.mover(by)
     if (!chat) return NOT_FOUND
     const machine = to === "cloud" && chat.auto ? await this.autoMachine(chat) : null
+    // A look that could not read the owner's machines is not "no machine": say the Cloud did not answer.
+    if (to === "cloud" && chat.auto && !machine && (await this.machineUnread(chat))) return MACHINES_UNREAD
     const r = await this.apply((current, now) => move(current, to, device, machine, now))
     return r.ok ? ok(r.value.session) : r
   }

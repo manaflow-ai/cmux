@@ -1358,6 +1358,10 @@ pub struct Hub {
     /// Auto mode's holder loop, once this daemon started one (`auto_session::spawn_holder`):
     /// what the Auto methods and a prompt to a chat another holder runs reach it through.
     pub(crate) auto_holder: std::sync::OnceLock<crate::auto_session::HolderHandle>,
+    /// What makes the person's Cloud machine when they move a chat there and have none
+    /// (`auto_session/laptop/new_machine.rs`); a laptop's daemon only.
+    pub(crate) auto_machine_maker:
+        std::sync::OnceLock<Arc<crate::auto_session::laptop::MachineMaker>>,
     /// Whose turn it is to run git in an Auto chat's folder (`auto_session/turns.rs`).
     pub(crate) auto_turns: crate::auto_session::turns::Turns,
     /// Each peer session's events as this daemon saw them, kept on disk
@@ -1995,6 +1999,7 @@ impl Hub {
             channels: Default::default(),
             github_app: Default::default(),
             auto_holder: std::sync::OnceLock::new(),
+            auto_machine_maker: std::sync::OnceLock::new(),
             auto_turns: Default::default(),
             peer_snapshots,
             peer_notices,
