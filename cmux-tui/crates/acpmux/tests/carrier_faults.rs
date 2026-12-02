@@ -655,12 +655,13 @@ struct Row {
     reshow_required: bool,
     /// A short outage: the carrier is restored this long after the cut, whatever the link has
     /// noticed by then. The link must be connected again inside `BLIP_BOUND` of the cut and never
-    /// read `reconnecting` (the app shows no Reconnecting under its 10 s bound).
+    /// read `reconnecting` (the app's reconnecting chip follows that state).
     blip: Option<Duration>,
 }
 
-/// The app's bound (webviews `HostError.tsx`, `ChatUnavailableState.tsx`): an outage healed inside
-/// it shows the person nothing.
+/// A blip heals inside this. The app's reconnecting chip follows the link's state, so a blip must
+/// also never read `reconnecting`; the pane's own deadlines are longer (`hostRetry.ts`
+/// `HOST_ERROR_DEADLINE_MS` 25 s, `hostLine.ts` `PEER_LINK_DEADLINE_MS` 120 s).
 const BLIP_BOUND: Duration = Duration::from_secs(10);
 
 /// A row's times: the cut noticed, the link ready again after it left `connected`, and the
