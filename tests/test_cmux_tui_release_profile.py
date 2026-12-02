@@ -69,7 +69,8 @@ MACHINE_PREFIX = "machine-channel-"
 SEED_PREFIX = "machine-channel-seed-"
 SEED_WORKFLOW = "cmux-machine-channel-cargo-seed.yml"
 PROFILES_PATH = ROOT / "scripts/cmux-next/cmux-tui-build-profiles.json"
-PROFILE_REF = re.compile(r"fromJSON\(needs\.tree-preflight\.outputs\.build_profiles\)\.([a-z_]+)\.([a-z0-9_]+)")
+PROFILE_REF = re.compile(r"fromJSON\((?:needs\.tree-preflight|steps\.darwin-builder)\.outputs\.build_profiles\)\.([a-z_]+)\.([a-z0-9_]+)")
+SHIPPED_RELEASE_PROFILE = "${{ needs.tree-preflight.outputs.release_profile }}"
 # The build-package inputs that decide what a tree build makes.
 BUILD_DEFINING = ("lto", "release_profile", "target_set", "artifact_prefix", "include_windows", "windows_acpmux",
                   "build_cmux_rd")
@@ -263,12 +264,13 @@ class NightlyReleaseProfileTest(unittest.TestCase):
         self.assertEqual(shipped["release_profile_main"], "release")
         self.assertEqual(shipped["release_profile"], "nightly")
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
-        for name in ("build", "build-linux", "build-darwin-fallback"):
+        value = jobs["tree-preflight"]["outputs"]["release_profile"]
+        self.assertEqual(PROFILE_REF.findall(value),
+                         [("shipped", "release_profile_main"), ("shipped", "release_profile")])
+        self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && "), value)
+        for name in ("build", "build-linux", "build-darwin-fallback", "build-linux-retry"):
             with self.subTest(job=name):
-                value = jobs[name]["with"]["release_profile"]
-                self.assertEqual(PROFILE_REF.findall(value),
-                                 [("shipped", "release_profile_main"), ("shipped", "release_profile")])
-                self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && "), value)
+                self.assertEqual(jobs[name]["with"]["release_profile"], SHIPPED_RELEASE_PROFILE)
         inputs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")[True]["workflow_call"]["inputs"]
         self.assertEqual(inputs["release_profile"]["default"], "release")
 
@@ -293,7 +295,7 @@ class BuildProfileSourceTest(unittest.TestCase):
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
         calls = {name: job.get("with") or {} for name, job in jobs.items()
                  if isinstance(job, dict) and job.get("uses") == BUILD_PACKAGE}
-        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-windows"])
+        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-linux-retry", "build-windows"])
         keyed = profiles()
         for name, inputs in calls.items():
             for key in BUILD_DEFINING:
@@ -305,6 +307,11 @@ class BuildProfileSourceTest(unittest.TestCase):
                         # The targets `build` left unbuilt, under the same profile.
                         self.assertEqual(value, "${{ needs.darwin-fallback-plan.outputs.target_set }}")
                         continue
+                    if name == "build-linux-retry" and key == "target_set":
+                        self.assertEqual(value, "${{ needs.linux-retry-plan.outputs.target_set }}")
+                        continue
+                    if key == "release_profile" and value == SHIPPED_RELEASE_PROFILE:
+                        value = jobs["tree-preflight"]["outputs"]["release_profile"]
                     if key == "include_windows" and inputs[key] is False:
                         continue  # no Windows leg: those are build-windows' own call
                     refs = PROFILE_REF.findall(value)
