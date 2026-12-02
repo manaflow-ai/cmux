@@ -139,49 +139,6 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan.issues, [1])
 
 
-class GateTests(unittest.TestCase):
-    """--gate: the warm-pool answer that keeps a merge naming no issue off a one-job secret JIT VM."""
-
-    def gate(self, ev):
-        with tempfile.NamedTemporaryFile("r", suffix=".out") as out:
-            old = os.environ.get("GITHUB_OUTPUT")
-            os.environ["GITHUB_OUTPUT"] = out.name
-            try:
-                rc = CLOSES.gate(CLOSES.plan(ev, REPO))
-            finally:
-                if old is None:
-                    os.environ.pop("GITHUB_OUTPUT", None)
-                else:
-                    os.environ["GITHUB_OUTPUT"] = old
-            return rc, out.read()
-
-    def test_a_merge_naming_an_issue_needs_the_close(self):
-        self.assertEqual(self.gate(event(body="Fixes #48434")), (0, "need=true\n"))
-
-    def test_a_merge_naming_none_skips_it(self):
-        for ev in (event(title="ci: faster", body="See #48434 for context; fixes the flake"),
-                   event(body="<!-- Fixes #1 -->"), event(body="Fixes #48464"),  # a comment, itself
-                   event(merged=False, body="Fixes #2"), event(head={"repo": {"full_name": "x/cmux"}}, body="Fixes #2")):
-            self.assertEqual(self.gate(ev), (0, "need=false\n"), ev["pull_request"].get("body"))
-
-    def test_the_gate_agrees_with_the_plan_main_runs(self):
-        for body in ("Fixes #7", "fixes: manaflow-ai/cmux#9", "Resolves https://github.com/manaflow-ai/cmux/issues/3",
-                     "Closes other/repo#4", "no refs", "`Fixes #5`"):
-            plan = CLOSES.plan(event(body=body), REPO)
-            self.assertEqual(self.gate(event(body=body))[1] == "need=true\n", bool(plan.issues) and not plan.skip, body)
-
-    def test_workflow_gates_close_on_the_warm_pool(self):
-        text = WORKFLOW.read_text()
-        gate = text.split("\n  gate:\n", 1)[1].split("\n  close:\n", 1)[0]
-        self.assertIn("'cmux-linux'", gate)
-        code = "\n".join(line for line in gate.splitlines() if not line.lstrip().startswith("#"))
-        self.assertNotIn("write", code)  # no write token on a persistent runner
-        self.assertIn("next_closes_issues.py --gate", gate)
-        close = text.split("\n  close:\n", 1)[1]
-        self.assertIn("needs: gate", close)
-        self.assertIn("needs.gate.outputs.need != 'false'", close)
-
-
 class FakeGitHub:
     def __init__(self, items):
         self.items = items

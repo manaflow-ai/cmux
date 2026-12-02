@@ -18,8 +18,6 @@
 //! - [`modes`]: a chat set to Cloud or to this machine only, and a move the Cloud refuses.
 //! - [`native`]: the agent's own session file going with the copy, both ways.
 //! - [`taking`]: a chat moved while its holder is in the middle of taking the Cloud's inbox.
-//! - [`live`]: the chat's folder synced live while the machine holds it, stopped before the
-//!   handback's import.
 //! - [`chat_move`]: the same moves through `_acpmux/chat_move`, the request `cmux chat move`
 //!   and the agent's `move_chat` send.
 #![cfg(unix)]
@@ -35,8 +33,6 @@ mod asked;
 mod chat_move;
 #[path = "auto_journey/journey.rs"]
 mod journey;
-#[path = "auto_journey/live.rs"]
-mod live;
 #[path = "auto_journey/logs.rs"]
 mod logs;
 #[path = "auto_journey/modes.rs"]

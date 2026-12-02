@@ -30,14 +30,11 @@ public nonisolated struct CloudSavedChat {
     @MainActor public static func reader(machine: String, auth: CloudAuth) -> @Sendable (String) async -> Data? {
         let transport = InstallHTTPTransport(baseURL: auth.configuration.ownerAPIBaseURL(environment: ProcessInfo.processInfo.environment),
                                              buildSpace: auth.configuration.buildSpace, machineIO: auth.machineIO)
-        return { session in
-            guard let bearer = try? await auth.tokens().access else { return nil }
-            let post: Post = { path, body in
-                let reply = try await transport.send(path, json: body, bearer: bearer, headers: [:], attempt: 10)
-                return (reply.status, reply.body)
-            }
-            return await tail(machine: machine, session: session, post: post)
+        let post: Post = { path, body in
+            let reply = try await transport.send(path, json: body, bearer: try await auth.tokens().access, headers: [:], attempt: 10)
+            return (reply.status, reply.body)
         }
+        return { await tail(machine: machine, session: $0, post: post) }
     }
 
     /// The chat pane's tail of chat `session` on machine `machine` (`tailCache.ts` `tailFromHost`'s shape), or nil

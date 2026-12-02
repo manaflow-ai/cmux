@@ -6,7 +6,6 @@
 //! the old one (user requirement 2026-10-02).
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 struct Wire {
     mux: Arc<Mux>,

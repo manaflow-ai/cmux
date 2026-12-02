@@ -499,12 +499,6 @@ jobs:
           tags: tag:ci
           # The macOS install dominated this step (44 s); reuse it across runs.
           use-cache: "true"
-          # Keep the runner's own DNS: with MagicDNS as the system resolver a
-          # hosted macos-26 image resolves no public name, and the app build's
-          # libtailscale fetch failed on "Could not resolve host: github.com"
-          # (run 46603788832, 2026-12-01). Peers are reached by `tailscale ip`
-          # (backend-env.sh hosts, the release below), never by MagicDNS.
-          args: --accept-dns=false
 
       - name: Point the apps at this run's backend
         run: |
@@ -685,10 +679,8 @@ jobs:
         # its own bounded wait. The /etc/hosts line goes too.
         if: always()
         run: |
-          # The join keeps the runner's DNS (--accept-dns=false): address the peer by its tailnet IP.
-          backend_ip="$(tailscale ip -4 "$CMUX_E2E_BACKEND_TAILNET_HOSTNAME" 2>/dev/null || true)"
           ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
-            "runner@${backend_ip:-$CMUX_E2E_BACKEND_TAILNET_HOSTNAME}" "touch '${CMUX_E2E_BACKEND_DONE_FILE}'" \
+            "runner@${CMUX_E2E_BACKEND_TAILNET_HOSTNAME}" "touch '${CMUX_E2E_BACKEND_DONE_FILE}'" \
             || echo "::warning::[infra-preflight] could not release ${CMUX_E2E_BACKEND_TAILNET_HOSTNAME}; its hold expires at its own bound"
           ./scripts/e2e/backend-env.sh unhosts
 

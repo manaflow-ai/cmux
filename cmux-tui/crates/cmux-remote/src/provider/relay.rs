@@ -1424,7 +1424,6 @@ async fn send_connect(
             generation,
             // `read_until_allocation` reads past `Parked` to the answer.
             accepts_parked: true,
-            wake: false,
             grant: grant.as_deref().map(ToOwned::to_owned),
             inline: standby::inline_wanted(),
         },

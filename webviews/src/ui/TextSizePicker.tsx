@@ -9,7 +9,7 @@ import {
   checkedStep,
   samplePoints,
   textSizeChoices,
-  type AllPickerDensity,
+  type PickerDensity,
   type TextSizeStep,
 } from "./textSize";
 import "./textSizePicker.css";
@@ -17,16 +17,12 @@ import "./textSizePicker.css";
 export interface TextSizePickerLabels {
   /** The size group's name ("Text size"). */
   size: string;
-  /** Optional inline helper text beside the size group's name. */
-  sizeHelp?: string;
   /** The density group's name ("Density"). */
   density: string;
-  /** Optional inline helper text beside the density group's name. */
-  densityHelp?: string;
   /** Each step's name. */
   steps: Record<TextSizeStep, string>;
   /** Each density's name. */
-  densities: Partial<Record<AllPickerDensity, string>>;
+  densities: Record<PickerDensity, string>;
 }
 
 export interface TextSizePickerProps {
@@ -37,11 +33,9 @@ export interface TextSizePickerProps {
   density: string;
   /** The density's chrome body text in points: the steps are whole points over it. */
   body: number;
-  /** Which densities to show (defaults to the 3 compact/default/comfortable presets). */
-  densities?: readonly AllPickerDensity[];
   /** A step was picked: its points, or null for Default (remove the key). */
   onSize(points: number | null): void;
-  onDensity(id: AllPickerDensity): void;
+  onDensity(id: PickerDensity): void;
   /** Names the radio groups apart when two pickers share a page. */
   name?: string;
   className?: string;
@@ -52,7 +46,6 @@ export function TextSizePicker({
   value,
   density,
   body,
-  densities = PICKER_DENSITIES,
   onSize,
   onDensity,
   name = "text-size",
@@ -62,10 +55,7 @@ export function TextSizePicker({
   return (
     <div className={cx("ui-text-size", className)}>
       <fieldset className="ui-text-size__group" aria-label={labels.size}>
-        <legend className="ui-text-size__legend">
-          <span className="ui-text-size__legend-title">{labels.size}</span>
-          {labels.sizeHelp && <span className="ui-text-size__legend-sub">{labels.sizeHelp}</span>}
-        </legend>
+        <legend className="ui-text-size__legend">{labels.size}</legend>
         <div className="ui-text-size__tiles" data-kind="size">
           {textSizeChoices(body).map((choice) => (
             <label key={choice.step} className="ui-text-size__tile" data-on={checked === choice.step ? "" : undefined}>
@@ -92,12 +82,9 @@ export function TextSizePicker({
         </div>
       </fieldset>
       <fieldset className="ui-text-size__group" aria-label={labels.density}>
-        <legend className="ui-text-size__legend">
-          <span className="ui-text-size__legend-title">{labels.density}</span>
-          {labels.densityHelp && <span className="ui-text-size__legend-sub">{labels.densityHelp}</span>}
-        </legend>
-        <div className="ui-text-size__tiles" data-kind="density" data-cols={densities.length}>
-          {densities.map((id) => (
+        <legend className="ui-text-size__legend">{labels.density}</legend>
+        <div className="ui-text-size__tiles" data-kind="density">
+          {PICKER_DENSITIES.map((id) => (
             <label key={id} className="ui-text-size__tile" data-on={density === id ? "" : undefined}>
               <input
                 type="radio"
@@ -105,7 +92,7 @@ export function TextSizePicker({
                 name={`${name}-density`}
                 value={id}
                 data-density-choice={id}
-                aria-label={labels.densities[id] ?? id}
+                aria-label={labels.densities[id]}
                 checked={density === id}
                 onChange={() => onDensity(id)}
               />
@@ -114,7 +101,7 @@ export function TextSizePicker({
                 <span />
                 <span />
               </span>
-              <span className="ui-text-size__name">{labels.densities[id] ?? id}</span>
+              <span className="ui-text-size__name">{labels.densities[id]}</span>
             </label>
           ))}
         </div>

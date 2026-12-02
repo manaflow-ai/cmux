@@ -117,25 +117,10 @@ await_tree() {
 # one older-tree-for-tip.sh (the nightly-next tick's promotion) and resolve-tree-pending.sh ask. Exit 0 fits;
 # 1 the tree lacks a capability this app needs; 2 could not tell (kept, as the resolver keeps it); 3 this app
 # fails check-app-capability-references.py, which check-daemon-capabilities.sh runs first, so no tree passes.
-# The app-to-client contract (scripts/ci/app_client_contract.py): a tree of another commit is bundled only when
-# its client serves every `cmux` subcommand this app spawns. NIGHTLY 4633054079301's older tree passed the
-# capability check and lacked `cmux carrier supervise-hub`. contract_covers answers from git before a download
-# (1: the client's source commit lacks a command or has no list; anything else: go on to the binary's answer);
-# client_contract asks the installed binary itself (`cmux --contract`).
-contract_covers() {
-  [[ "$1" != HEAD && -f scripts/ci/app_client_contract.py ]] || return 0
-  local rc=0
-  python3 -I scripts/ci/app_client_contract.py covers --repo . --client-commit "$1" >/dev/null || rc=$?
-  (( rc != 1 ))
-}
-client_contract() {
-  [[ -f scripts/ci/app_client_contract.py ]] || { echo "::warning title=cmux-tui client::this commit has no scripts/ci/app_client_contract.py; no other commit's tree can be shown to serve it" >&2; return 1; }
-  python3 -I scripts/ci/app_client_contract.py serves --repo . --binary "$app/Contents/Resources/bin/cmux-tui" >/dev/null
-}
 fits() {
   local out
   out="$(python3 -I scripts/ci/nightly_fallback_covers.py --repo . --app-commit "$1" --client-commit "$2" \
-    --app-references . 2>&1 >/dev/null)" && { contract_covers "$2"; return $?; }
+    --app-references . 2>&1 >/dev/null)" && return 0
   local rc=$?
   echo "$(tail -n 1 <<<"$out")" >&2
   return "$rc"
@@ -296,14 +281,14 @@ static_capabilities() {
 # the tick, the resolver and this step ask, so a promoted commit's fallback passes here.
 rejected_wait="${CMUX_TUI_TREE_REJECTED_FALLBACK_WAIT_SECONDS:-240}"
 [[ "$rejected_wait" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_REJECTED_FALLBACK_WAIT_SECONDS must be whole seconds" >&2; exit 2; }
-if [[ "$tree_used" == fallback ]] && ! { install_client && static_capabilities && client_contract; }; then
+if [[ "$tree_used" == fallback ]] && ! { install_client && static_capabilities; }; then
   # A fallback tree the installer refuses (an older tree without a required capability), or one
   # missing a capability this app needs.
   rejected_keys+=" $client_key"
   fail_if_no_tree_fits
   echo "::warning title=cmux-tui client::the fallback tree $client_key did not install or lacks a needed capability; taking the next installable tree, else the build commit's tree $CMUX_TUI_CLIENT_KEY within ${rejected_wait} s"
   if next_fitting_tree "the fallback tree $client_key was refused" \
-    && cmux_tui_commit="$fallback_commit" client_key="$fallback_key" && install_client && static_capabilities && client_contract; then
+    && cmux_tui_commit="$fallback_commit" client_key="$fallback_key" && install_client && static_capabilities; then
     echo "::warning title=cmux-tui client::bundling the next installable tree $client_key (published by $cmux_tui_commit) instead"
   else
     cmux_tui_commit="$(unreadable_checks=0 await_tree "$rejected_wait")" || { echo "::error title=cmux-tui client::no installable cmux-tui tree: the fallback was refused, no other tree fits, and the build commit's tree $CMUX_TUI_CLIENT_KEY was not published within ${rejected_wait} s" >&2; exit 1; }
@@ -320,25 +305,12 @@ fi
 ./scripts/strip-release-bundle.sh "$app"
 ./scripts/cmux-next/write-cmux-tui-version.sh "$app" "$cmux_tui_commit" "$client_key"
 static_capabilities
-contract_note=""
-if [[ "$tree_used" == fallback ]]; then
-  # The proof require-app-cmux-tui-tree.sh reads at publish: this binary answered --contract with every
-  # command of this commit's list (the digest names the list it was held to).
-  client_contract
-  contract_digest="$(python3 -I scripts/ci/app_client_contract.py digest --repo .)"
-  [[ "$contract_digest" =~ ^[0-9a-f]{64}$ ]] || { echo "::error title=cmux-tui client::app_client_contract.py digest printed no digest" >&2; exit 1; }
-  # No bin folder: nothing was installed (a stubbed install); the publish gate then finds no proof and refuses.
-  [[ ! -d "$app/Contents/Resources/bin" ]] || printf 'contract_serves=%s\n' "$contract_digest" >> "$app/Contents/Resources/bin/cmux-tui.version"
-  contract_note="an older tree, bundled because its client serves every cmux subcommand this app spawns (cmux --contract, list ${contract_digest:0:12})"
-  echo "::notice title=cmux-tui client::$contract_note"
-fi
 # Which tree shipped: the marker gate (await-tree-marker.sh) reads key= to accept a fallback tree.
 echo "cmux-tui client: $tree_used tree $client_key from $cmux_tui_commit (build commit's tree: ${CMUX_TUI_CLIENT_KEY:-none})"
 {
   echo "### cmux-tui client bundled"
   echo "- $tree_used tree \`$client_key\`, client of \`$cmux_tui_commit\`"
   [[ "$tree_used" != fallback ]] || echo "- the build commit's tree \`$CMUX_TUI_CLIENT_KEY\` was not published yet"
-  [[ -z "$contract_note" ]] || echo "- $contract_note"
 } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 {
   echo "commit=$cmux_tui_commit"

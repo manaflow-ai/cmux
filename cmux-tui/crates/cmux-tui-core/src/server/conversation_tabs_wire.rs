@@ -38,8 +38,6 @@ use crate::state::conversation_tabs_store::{
 };
 use crate::workspace_registry::WorkspaceMutation;
 
-#[cfg(unix)]
-use crate::server::agent_transfer::landed::MuxLandedExt;
 pub(crate) use crate::tab_projection::TabProjection;
 
 /// `new-conversation-tab`: a tab showing `conversation` of the `local` or
@@ -657,7 +655,7 @@ pub(super) fn set_resource_capabilities(
 #[path = "conversation_tabs_tests.rs"]
 mod tests;
 
-#[cfg(all(test, unix))] // agent_session_attach is unix-only
+#[cfg(test)]
 #[path = "agent_session_tabs_tests.rs"]
 mod agent_session_tests;
 

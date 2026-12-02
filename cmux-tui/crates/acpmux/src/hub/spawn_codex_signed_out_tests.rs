@@ -73,20 +73,6 @@ async fn a_codex_with_no_login_on_a_lane_vm_is_refused_with_the_host_and_fix() {
     assert!(text.contains("`codex` harness"), "names the harness: {text}");
     assert!(text.contains("codex login"), "names the fix: {text}");
     assert!(text.contains("-m claude"), "names the other harness: {text}");
-    // Typed as a sign-in the chat's card can start, never a bare refusal.
-    let data = err.data.clone().unwrap_or_default();
-    assert_eq!(data["errorKind"], "auth.signed_out", "{err:?}");
-    assert_eq!(data["reason"], "agent.sign_in_required", "{err:?}");
-    assert_eq!(data["signIn"]["kind"], "device_code", "{err:?}");
-    assert_eq!(data["signIn"]["method"], "_acpmux/agent_login/start", "{err:?}");
-    assert_eq!(data["signIn"]["params"]["sessionId"], "spawn-codex-signed-out", "{err:?}");
-    // A team machine takes no own sign-in: the same words, and nothing offered.
-    std::fs::create_dir_all(root.join("etc/cmux")).unwrap();
-    std::fs::write(root.join("etc/cmux/vm-kind"), "team\n").unwrap();
-    let team = hub.spawn_profile_for(&meta, &profile(&[]), &none).await.unwrap_err();
-    assert!(team.message.contains("codex login"), "{team:?}");
-    assert!(team.data.is_none(), "a team machine was offered a sign-in: {team:?}");
-    std::fs::remove_dir_all(root.join("etc")).unwrap();
 
     // A key of its own: it starts.
     let keyed = profile(&[("CODEX_API_KEY", "sk-own")]);

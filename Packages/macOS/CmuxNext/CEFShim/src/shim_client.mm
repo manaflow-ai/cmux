@@ -16,7 +16,6 @@
 #include "external_url.h"
 #include "local_file_handoff.h"
 #include "local_file_scope.h"
-#include "page_call.h"
 #include "page_scheme_registration.h"
 #include "shim_internal.h"
 
@@ -744,18 +743,6 @@ class Client : public CefClient,
                               size_t result_size) override {
     std::string json(static_cast<const char*>(result), result_size);
     Emit(CMUX_SHIM_DEVTOOLS_RESULT, browser->GetIdentifier(), message_id, success ? 1 : 0, 0, json);
-  }
-
-  // A page call's done message (cmux_shim_page_call, page_call.h): answered as its id's DEVTOOLS_RESULT.
-  bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, CefProcessId source,
-                                CefRefPtr<CefProcessMessage> message) override {
-    if (source != PID_RENDERER || message->GetName() != kPageCallDoneMessage) return false;
-    CefRefPtr<CefListValue> args = message->GetArgumentList();
-    if (args->GetSize() < 2) return true;
-    const bool ran = args->GetBool(1);
-    Emit(CMUX_SHIM_DEVTOOLS_RESULT, browser->GetIdentifier(), args->GetInt(0), ran ? 1 : 0, 0,
-         ran ? std::string("{}") : std::string("{\"error\":\"page call did not run\"}"));
-    return true;
   }
 
  private:

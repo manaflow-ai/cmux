@@ -9,8 +9,7 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, click, renderCard, renderPage, rowElement } = await import("./testing");
-const { ThemeStudio } = await import("./components/ThemeStudio");
+const { changeValue, click, renderPage, rowElement } = await import("./testing");
 
 const ROW = 20;
 const VIEW = 60;
@@ -83,7 +82,7 @@ afterEach(() => {
 
 const themeList = () => document.querySelector<HTMLElement>(".theme-popover .ui-combobox-list")!;
 const openTerminalTheme = async (theme?: string) => {
-  page = await renderCard(<ThemeStudio />, { mock: theme ? { values: { "appearance.theme": theme } } : {} });
+  page = await renderPage({ path: "/settings/theme", mock: theme ? { values: { "appearance.theme": theme } } : {} });
   await click(page.container.querySelector<HTMLElement>('[data-theme-row="single"] [data-theme-picker]')!);
   return themeList();
 };

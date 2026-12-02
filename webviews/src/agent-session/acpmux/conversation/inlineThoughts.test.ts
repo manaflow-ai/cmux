@@ -104,13 +104,9 @@ for (const family of ["claude", "codex", "gemini", "antigravity", "opencode", un
     expect(answer?.text).toBe("The fold is fixed.\n\nIt works.");
     expect(view.some((row) => row.kind === WORKED)).toBe(true);
     // Opened, the reasoning reads as thoughts in the work.
-    const open = turnView(
-      withoutQuietThoughts(replay(turn(true))),
-      new Set([`${WORKED}-${view.find((row) => row.kind === "user")!.id}`]),
-      {
-        agentFamily: family,
-      },
-    );
+    const open = turnView(withoutQuietThoughts(replay(turn(true))), new Set([`${WORKED}-${view.find((row) => row.kind === "user")!.id}`]), {
+      agentFamily: family,
+    });
     const thoughts = open.flatMap((row) => (row.items ?? []).filter((item) => item.kind === "thought"));
     expect(thoughts.map((item) => item.text)).toContain(THOUGHT);
   });
@@ -156,14 +152,7 @@ test("nested tags close at their own end, and the reply keeps its indentation", 
 });
 
 test("the streaming fast path never pastes reasoning in as the reply", () => {
-  const row: AcpmuxRow = {
-    id: "assistant-1",
-    version: 1,
-    at: 1,
-    kind: "assistant",
-    text: "The user wants a fix.",
-    streaming: true,
-  };
+  const row: AcpmuxRow = { id: "assistant-1", version: 1, at: 1, kind: "assistant", text: "The user wants a fix.", streaming: true };
   const grown = { ...row, version: 2, text: `${row.text}\n</think>\n\nFixed it.` };
   const plain = { ...row, version: 2, text: `${row.text} More.` };
   const snapshot = (rows: AcpmuxRow[]) => ({ rows }) as unknown as AcpmuxSnapshot;

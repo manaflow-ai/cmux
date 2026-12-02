@@ -28,15 +28,6 @@ SOURCE = Path(__file__).resolve().parents[1]
 SCRIPT = SOURCE / "scripts/cmux-next/cargo-locks.py"
 
 
-# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
-import importlib.util as _process_gone_importlib  # noqa: E402
-from os import path as _process_gone_path  # noqa: E402
-_process_gone_spec = _process_gone_importlib.spec_from_file_location(
-    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
-process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
-_process_gone_spec.loader.exec_module(process_gone)
-
-
 @unittest.skipIf(shutil.which("cargo") is None, "no cargo on this host")
 class CargoLocksTests(unittest.TestCase):
     def setUp(self):
@@ -700,6 +691,18 @@ class CargoStopsItsWholeGroupTests(unittest.TestCase):
             except (ProcessLookupError, PermissionError):
                 pass
 
+    def alive(self, pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().split()[2] != "Z"
+        except (OSError, IndexError):
+            return True
+
     def test_a_child_that_ignores_sigterm_and_closes_stderr_is_killed(self):
         env = {**os.environ, "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "STUBBORN_PID": str(self.pid_file)}
 
@@ -707,7 +710,7 @@ class CargoStopsItsWholeGroupTests(unittest.TestCase):
 
         self.assertEqual(code, 124)
         self.assertTrue(self.child(), "the fake cargo's child never started")
-        self.assertTrue(process_gone.died(self.child()), "cargo's child ignored SIGTERM and outlived the timeout")
+        self.assertFalse(self.alive(self.child()), "cargo's child ignored SIGTERM and outlived the timeout")
 
 
 def gate_lock_check_timeout() -> float:

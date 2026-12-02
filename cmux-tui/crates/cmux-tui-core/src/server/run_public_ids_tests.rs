@@ -7,7 +7,6 @@
 //! released SDKs reject unknown fields in these results.
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 /// A strict SDK's view of a result type: the fields it decodes. A field
 /// gated by `terminal-public-ids-v1` is one an SDK built before it lacks.

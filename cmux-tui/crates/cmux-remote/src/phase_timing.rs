@@ -43,5 +43,9 @@ pub fn mark_with(phase: &str, detail: impl FnOnce() -> String) {
 }
 
 #[cfg(test)]
-#[path = "phase_timing_tests.rs"]
-mod tests;
+mod tests {
+    #[test]
+    fn a_mark_line_names_its_phase_and_offset() {
+        assert_eq!(super::line("pipe-open", 12.345), "cmux-remote-timing pipe-open +12.3ms");
+    }
+}
