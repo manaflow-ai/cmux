@@ -442,25 +442,21 @@ public final class TerminalComputerUsePreview: NSView {
             // `cursor.anchorPoint` sits at the kite's tip, so `position` lands the tip directly on the target.
             let target = CGPoint(x: pointer.x * bounds.width, y: (1 - pointer.y) * bounds.height)
             let from = cursor.presentation()?.position ?? cursor.position
-            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            if animateCursor, cursorPositioned, !reduceMotion, from != target {
-                let glide = CABasicAnimation(keyPath: "position")
-                glide.fromValue = NSValue(point: from)
-                glide.toValue = NSValue(point: target)
-                glide.duration = Self.cursorGlideDuration
-                glide.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                cursor.add(glide, forKey: "glide")
+            // The cursor gate glides it, or moves it at once (Reduce Motion, the agent cursor's animations off).
+            var glide: CAAnimation?
+            if animateCursor, cursorPositioned, from != target {
+                glide = Motion.cursor.agentCursorGlide(cursor, to: target, from: from, over: Self.cursorGlideDuration)
             } else if !animateCursor {
-                cursor.removeAnimation(forKey: "glide")
+                cursor.removeAnimation(forKey: "position")
             }
             cursor.position = target
             cursorPositioned = true
-            if clicked, !reduceMotion { playClickRipple(at: target, delayed: animateCursor && from != target) }
+            if clicked { playClickRipple(at: target, after: glide?.duration ?? 0) }
         } else {
             cursor.isHidden = true
             cursorPositioned = false
-            cursor.removeAnimation(forKey: "glide")
-            ripple.removeAnimation(forKey: "click")
+            cursor.removeAnimation(forKey: "position")
+            ripple.removeAllAnimations()
         }
         CATransaction.commit()
         closeButton.frame = CGRect(x: 6, y: bounds.height - 24, width: 18, height: 18)
@@ -472,22 +468,19 @@ public final class TerminalComputerUsePreview: NSView {
         }
     }
 
-    private func playClickRipple(at point: CGPoint, delayed: Bool) {
+    /// The click ripple grows and fades at `point` on the cursor gate's click pulse, `delay` seconds
+    /// from now (once the glide lands), small there while it waits, as in the chat's preview
+    /// (`computerUsePreview.css`). None when movement does not animate (Reduce Motion, the agent
+    /// cursor's animations off), as there.
+    private func playClickRipple(at point: CGPoint, after delay: CFTimeInterval) {
         ripple.position = point
-        ripple.removeAnimation(forKey: "click")
-        let opacity = CABasicAnimation(keyPath: "opacity")
-        opacity.fromValue = 0.9
-        opacity.toValue = 0.0
-        let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 0.4
-        scale.toValue = 1.6
-        let group = CAAnimationGroup()
-        group.animations = [opacity, scale]
-        group.duration = 0.24
-        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        if delayed { group.beginTime = CACurrentMediaTime() + Self.cursorGlideDuration }
-        group.fillMode = .backwards
-        ripple.add(group, forKey: "click")
+        ripple.removeAllAnimations()
+        guard Motion.cursor.animatesMovement(in: window) else { return }
+        for (key, keyPath, from, to) in [("click", "opacity", 0.9, 0.0), ("click.scale", "transform.scale", 0.4, 1.6)] {
+            let pulse = Motion.cursor.scheduledFade(.clickPulse, keyPath, from: from, to: to, after: delay, on: ripple)
+            pulse.fillMode = .both
+            ripple.add(pulse, forKey: key)
+        }
     }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

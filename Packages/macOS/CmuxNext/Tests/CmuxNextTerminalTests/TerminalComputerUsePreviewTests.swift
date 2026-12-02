@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 @testable import CmuxNextTerminal
 import ImageIO
 import Testing
@@ -211,8 +212,8 @@ struct TerminalComputerUsePreviewTests {
         moved.clicks = 3
         card.show(moved)
         #expect(card.cursor.position == CGPoint(x: 150, y: 50))
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            #expect(card.cursor.animation(forKey: "glide") != nil)
+        if Motion.cursor.animatesMovement(in: card.window) {
+            #expect(card.cursor.animation(forKey: "position") != nil)
             #expect(card.ripple.animation(forKey: "click") != nil)
         }
     }

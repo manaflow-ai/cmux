@@ -54,6 +54,7 @@ GATE_MEMBERS = "|".join([
     "springAnimation", "scheduledFade", "spinAnimation", "stepAnimation", "framesAnimation", "pulseAnimation",
     "flashAnimation", "passOverAnimation", "crossfadeInPlace", "animation", "attentionAnimation",
     "revealLaunchMark", "concealLaunchMark", "marqueeAnimation", "policy", "sweepAnimation", "agentCursorGlideDuration",
+    "agentCursorGlide",
 ])
 
 RULES = [
