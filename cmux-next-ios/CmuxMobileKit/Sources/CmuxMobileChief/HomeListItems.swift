@@ -155,10 +155,12 @@ final class HomeListItems {
             }
             activity.append(row.isPinned ? .distantFuture : row.activityAt)
         }
+        // Before the first unpinned row of the Mac's list older than it, as base placed them: a row
+        // placed here is never a place for the next (it counts as pinned).
         func place(_ item: HomeListItem, at date: Date) {
             let index = activity.firstIndex { $0 < date } ?? items.endIndex
             items.insert(item, at: index)
-            activity.insert(date, at: index)
+            activity.insert(.distantFuture, at: index)
         }
         if let mac = extras.macChief { place(mac, at: extras.macChiefAt) }
         if let cloud = extras.cloud { place(cloud, at: extras.cloudAt) }
