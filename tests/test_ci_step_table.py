@@ -2048,6 +2048,11 @@ class SetupTest(unittest.TestCase):
 class PipelineTest(unittest.TestCase):
     """pr-pipeline.yml runs the table's linux job through ci/run; pr-router.yml starts it from the table."""
 
+    def test_wire_lockstep_peer_tests_provision_ghostty_zig(self) -> None:
+        step = ci_steps.load().steps["wire-lockstep-peers"]
+        self.assertIn("zig", step.needs)
+        self.assertIn("ghostty-next", step.inputs)
+
     def test_a_change_to_the_pipeline_routes_every_step(self) -> None:
         t = table('[step.a]\njob = "linux"\ninputs = ["web/**"]\nrun = "true"')
         for path in ci_steps.PIPELINE_PATHS:
