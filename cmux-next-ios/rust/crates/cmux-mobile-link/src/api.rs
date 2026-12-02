@@ -332,22 +332,6 @@ pub struct MyDevice {
     pub created_at: Option<String>,
 }
 
-/// The API's names resolve as a dial's do: DNS, or the literals they last resolved to when DNS
-/// is down ([`crate::route_literals`]). TLS still names and verifies the host.
-struct RouteResolve;
-
-impl reqwest::dns::Resolve for RouteResolve {
-    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-        let host = name.as_str().to_owned();
-        Box::pin(async move {
-            let found = crate::route_literals::RouteLiterals::shared().resolve_host(&host).await?;
-            let addrs: reqwest::dns::Addrs =
-                Box::new(found.into_iter().map(|ip| std::net::SocketAddr::new(ip, 0)));
-            Ok(addrs)
-        })
-    }
-}
-
 /// `GET /v1/ice` results kept while their credentials have plenty of life
 /// left, so a dial does not wait on an HTTP round trip (PROTOCOL.md: the
 /// response carries `ttl`, the TURN credentials' lifetime in seconds).

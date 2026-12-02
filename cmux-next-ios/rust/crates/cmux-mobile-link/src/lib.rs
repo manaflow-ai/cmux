@@ -15,7 +15,6 @@
 //! - [`path_report`]: one log line per path change and per 10 s (path, srtt).
 //! - [`names`]: the link's capability names, declared once (PROTOCOL.md "Capabilities").
 //! - [`local`], [`local_hub`]: nearby links with no internet (mDNS ad policy, the Mac's local hub).
-//! - [`route_literals`]: the IP literals each dialed host last resolved to (a dial needs no DNS).
 //! - [`zstd_stream`]: `zstd-stream-v1`, one zstd stream per acpmux channel on the link.
 //! - [`reconnect`]: the reconnect decision as one pure step (a port of `LinkMachine.swift`).
 //! - [`surface_freshness`]: per-surface versions (derived from each store's own sequence), pushed
@@ -58,7 +57,6 @@ pub mod relay_cache;
 pub mod relay_hold;
 pub mod relay_tail;
 pub mod reliable;
-pub mod route_literals;
 mod send_queue;
 pub mod signal_dial;
 pub mod signaling;
