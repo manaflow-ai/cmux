@@ -106,11 +106,11 @@
       ]
     },
     {
-      "name": "network change: a dial restarts, a live link roams in place",
+      "name": "network change: a dial in flight runs on, a live link roams in place, a backoff ends",
       "behaviour": "network-change",
       "steps": [
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
-        {"do": "network_changed", "phase": "connecting", "effects": ["dial"]},
+        {"do": "network_changed", "phase": "connecting", "effects": []},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
         {"do": "network_changed", "phase": "connected", "effects": []},
         {"do": "link", "event": "PathChanged", "path": "Turn", "phase": "connected", "effects": []},

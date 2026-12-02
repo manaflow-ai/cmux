@@ -71,11 +71,10 @@ public struct LinkMachine: Sendable {
         /// (again): its host may have restarted under a live link, whose
         /// peer is then gone. Probe now, not at the next heartbeat.
         case macSignaled
-        /// The phone's network changed or came back (the path monitor). A
-        /// dial in flight started on the old path, and its offer may have
-        /// gone out on a socket that died with it: start it again on the new
-        /// one, as for `macSignaled`. A live link roams in place (the dialer's
-        /// `networkChanged`), so it is left alone.
+        /// The phone's network changed or came back (the path monitor): a
+        /// link waiting out its backoff dials now, as on `foreground`. A dial
+        /// in flight runs to its end, and a live link roams in place (the
+        /// dialer's `networkChanged`), so both are left alone.
         case networkChanged
         /// The dial of `generation` failed because the account's session was
         /// revoked (``Phase/signedOut``).
@@ -239,14 +238,8 @@ public struct LinkMachine: Sendable {
             default: return []
             }
         case .networkChanged:
-            switch phase {
-            case .waiting(_, let attempt, _, _): return dial(attempt: attempt + 1, closing: false)
-            // Without this a retry dial on the dead path waited out its whole
-            // dial timeout (25 s) and then a backoff step after the network
-            // was back (iOS reliability matrix, network_back_during_inflight_dial).
-            case .connecting(_, let attempt): return dial(attempt: attempt, closing: false)
-            default: return []
-            }
+            guard case .waiting(_, let attempt, _, _) = phase else { return [] }
+            return dial(attempt: attempt + 1, closing: false)
         case .retryDue(let gen):
             guard gen == generation, case .waiting(_, let attempt, _, _) = phase else { return [] }
             return dial(attempt: attempt + 1, closing: false)

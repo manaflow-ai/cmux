@@ -33,7 +33,7 @@ A version bump that leaves the fixture behind fails `every_protocol_version_matc
 | attach during reconnect | a redial an attach stops or restarts while it is in flight or waits (row 1) | scenarios `a surface opened…` (both) |
 | Mac asleep / offline | presence "offline" closes a live link without a failed probe; a Mac listed offline is dialed | scenario `Mac asleep…`; reachability cases `Mac asleep…`; ConnectivityMatrixTests |
 | Mac silent, listed online | a probe failure that waits for the next probe instead of closing and redialing | scenario `Mac silent while listed online…`; reachability `listed online, the dial got no answer` |
-| network change | a live link redialed instead of roamed (row 11), a dial left on a dead path | scenario `network change…`; LiveTests `networkChangeRoamsWithoutRedialing`, `changesDuringARoamWaitForItAndRoamOnceMore`; NetworkPathFilterTests |
+| network change | a live link redialed instead of roamed (row 11), a backoff not ended by the change | scenario `network change…`; LiveTests `networkChangeRoamsWithoutRedialing`, `changesDuringARoamWaitForItAndRoamOnceMore`; NetworkPathFilterTests |
 | background / foreground | a return that keeps a link left across suspension, or a dial in flight not restarted | scenarios `background…` (two) |
 | media | a `MediaState` iOS does not map, media left on after a drop | scenarios `browser media…`, `a dead link's late events…` |
 | status words | Rust resolves a kind the view cannot show, or the words change | ConnectionContractCopyTests |

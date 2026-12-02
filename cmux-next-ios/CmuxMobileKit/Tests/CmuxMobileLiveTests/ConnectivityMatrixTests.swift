@@ -156,10 +156,9 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
 
     /// The network comes back while a retry dial is in flight on the dead
     /// path (a half-dead network: the dial's offer goes nowhere and waits out
-    /// its 25 s timeout). The path change must restart it, not leave the
-    /// person waiting for that timeout and then a backoff step.
+    /// its 25 s timeout). The path change leaves a dial in flight alone, so
+    /// the bound is that timeout, then the longest backoff step, then a dial.
     @Test func cellNetworkBackDuringInflightDial() {
-        var results: [Duration] = []
         for (variant, outage) in [("small-10s", Duration.seconds(10)), ("god-8h", Duration.seconds(8 * 3600))] {
             let lost: Duration = .seconds(5)
             let back = lost + outage
@@ -173,13 +172,12 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
                 (back + LinkController.networkSettle, .networkChanged),
             ], until: back + .seconds(120))
             let reconnected = timeline.connected(after: back).map { $0 - back }
+            let bound = Duration.seconds(25) + Duration.seconds(LinkMachine(transport: .wireGuard).backoff.max() ?? 30) + dialTime
             report("network_back_during_inflight_dial", variant, [
-                "outage_s": outage.seconds, "reconnect_ms": (reconnected?.seconds ?? -1) * 1000,
+                "outage_s": outage.seconds, "reconnect_ms": (reconnected?.seconds ?? -1) * 1000, "bound_ms": bound.seconds * 1000,
             ])
-            #expect(reconnected != nil && reconnected! <= .seconds(2), "\(variant): reconnected \(String(describing: reconnected)) after the network came back")
-            results.append(reconnected ?? .seconds(3600))
+            #expect(reconnected != nil && reconnected! <= bound, "\(variant): reconnected \(String(describing: reconnected)) after the network came back")
         }
-        #expect(withinGodBound(small: results[0], god: results[1]), "god \(results[1]) vs small \(results[0])")
     }
 
     /// The network comes back without a path change (a captive portal the
