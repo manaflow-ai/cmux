@@ -81,7 +81,9 @@
 #   CMUX_MOBILE_BUILDS_ROOT     output root (default ~/cmux-mobile-builds)
 #   CMUX_MOBILE_SPM_CACHE       Swift package clones, kept between builds (default <root>/.cache/spm)
 #   CMUX_MOBILE_COMPILATION_CACHE=1  Xcode's compilation cache for the archive: the managed fleet CAS on a
-#                       fleet Mac (scripts/ci/fleet-compilation-cache.sh), else <root>/.cache/compilation-cache
+#                       fleet Mac (scripts/ci/fleet-compilation-cache.sh), else CMUX_MOBILE_COMPILATION_CACHE_DIR
+#   CMUX_MOBILE_COMPILATION_CACHE_DIR  the local compilation cache, kept between builds (default
+#                       <root>/.cache/compilation-cache; Xcode caps it at COMPILATION_CACHE_LIMIT_SIZE, 3 GiB)
 #   CMUX_MOBILE_XCFRAMEWORK     use this CmuxMobileLinkFFI.xcframework instead of the cache or a build
 #
 #   CMUX_MOBILE_CI_ASC=1        CI only (.github/workflows/ios-internal-nightly.yml): App Store
@@ -679,9 +681,11 @@ args+=(-disableAutomaticPackageResolution)
 # turns the cache on: content-addressed, so a hit is the output of the same inputs, never a stale incremental state.
 # On a fleet Mac scripts/ci/fleet-compilation-cache.sh hands out the managed fleet CAS (the macOS nightly's Release
 # build reads the same one), with prefix mapping so another checkout root still hits; elsewhere the cache is
-# $cache/compilation-cache. A build that fails on the fleet cache runs once more on the local one
+# CMUX_MOBILE_COMPILATION_CACHE_DIR (INTERNAL keeps it under ~/Library/Caches, since its root is the job's temp).
+# A build that fails on the fleet cache runs once more on the local one
 # (lib/fleet-cache-fallback.sh, the nightly's rule).
 fleet_cache_lib="$repo/scripts/ci/lib/fleet-cache-fallback.sh"
+local_compilation_cache=${CMUX_MOBILE_COMPILATION_CACHE_DIR:-$cache/compilation-cache}
 compilation_cache=0
 if [[ ${CMUX_MOBILE_COMPILATION_CACHE:-0} == 1 && -f "$fleet_cache_lib" && -f "$repo/scripts/ci/fleet-compilation-cache.sh" ]]; then
   compilation_cache=1
@@ -693,22 +697,52 @@ archive_build() {
   if [[ $compilation_cache == 1 ]]; then
     settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
     while IFS= read -r setting; do settings+=("$setting"); done < <(bash "$repo/scripts/ci/fleet-compilation-cache.sh")
-    [[ " ${settings[*]} " == *" COMPILATION_CACHE_CAS_PATH="* ]] || settings+=(COMPILATION_CACHE_CAS_PATH="$cache/compilation-cache")
+    [[ " ${settings[*]} " == *" COMPILATION_CACHE_CAS_PATH="* ]] || settings+=(COMPILATION_CACHE_CAS_PATH="$local_compilation_cache")
   fi
   xcodebuild archive "${args[@]}" ${settings[@]+"${settings[@]}"}
 }
+# Bounded, like the xcframework build above (2026-12-01, Leo: "TestFlight should be 8 minutes if it isn't it means
+# our optimizations haven't landed"). "xcodebuild archive" takes 3-6 min, but in run 46581962749 it sat 35 min on
+# a fleet Mac with no output until the step's 40 min limit, and the builder's one-run concurrency group held the next
+# dispatch (46585916372) 13.3 min before any of its jobs started. Past the bound the archive is stopped (its own
+# process group, so xcodebuild's compilers die with it) and fails with status 124: on the fleet cache that is a
+# failure lib/fleet-cache-fallback.sh retries once on the local cache, so a hung fleet CAS still ships.
+archive_minutes=${CMUX_MOBILE_ARCHIVE_MINUTES:-15}
+archive_bound_seconds=$((archive_minutes * 60))
+# >>> bounded_archive_build (tests/test_ios_testflight_archive_bound.py runs this block)
+bounded_archive_build() {
+  local pid started=$SECONDS status=0
+  set -m
+  archive_build &
+  pid=$!
+  set +m
+  while kill -0 "$pid" 2>/dev/null; do
+    if (( SECONDS - started >= archive_bound_seconds )); then
+      kill -TERM -- "-$pid" 2>/dev/null || true
+      sleep 5
+      kill -KILL -- "-$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      echo "error: xcodebuild archive passed its ${archive_minutes} min bound on $(hostname -s) (it takes 3-6 min; CMUX_MOBILE_ARCHIVE_MINUTES raises it)"
+      return 124
+    fi
+    sleep "${CMUX_MOBILE_ARCHIVE_POLL:-5}"
+  done
+  wait "$pid" || status=$?
+  return "$status"
+}
+# <<< bounded_archive_build
 log "xcodebuild archive"
 archive_started=$SECONDS
 if [[ $compilation_cache == 1 ]]; then
-  cmux_fleet_cache_in_use "$repo/scripts/ci" && echo "compilation cache: managed fleet CAS" || echo "compilation cache: local ($cache/compilation-cache)"
-  cmux_fleet_cache_build "$repo/scripts/ci" "$out/logs/archive.log" archive_build > /dev/null \
+  cmux_fleet_cache_in_use "$repo/scripts/ci" && echo "compilation cache: managed fleet CAS" || echo "compilation cache: local ($local_compilation_cache)"
+  cmux_fleet_cache_build "$repo/scripts/ci" "$out/logs/archive.log" bounded_archive_build > /dev/null \
     || { grep -hE "error:|ARCHIVE FAILED" "$out/logs/archive.log"* | sort -u | head -20; die "archive failed (logs/archive.log)"; }
   # Xcode's own tally ("N hits / M cacheable tasks"; release-build-summary.sh reads the same line).
   last_log="$out/logs/archive.log"; [[ ! -f "$last_log.retry" ]] || last_log="$last_log.retry"
   tally=$(grep -oE '[0-9]+ *(hits? *)?/ *[0-9]+ +cacheable tasks?' "$last_log" | tail -n 1 || true)
   echo "compilation cache: ${tally:-no hits line}; archive $((SECONDS - archive_started)) s"
 else
-  archive_build > "$out/logs/archive.log" 2>&1 \
+  bounded_archive_build > "$out/logs/archive.log" 2>&1 \
     || { grep -E "error:|ARCHIVE FAILED" "$out/logs/archive.log" | sort -u | head -20; die "archive failed (logs/archive.log)"; }
   echo "compilation cache: off; archive $((SECONDS - archive_started)) s"
 fi
@@ -1021,6 +1055,27 @@ fi
 | Apple validation | $validated |
 | Uploaded | $([[ $upload == 1 ]] && echo yes || echo "no (upload with --upload)") |
 EOF
+  # What an update downloads: the IPA (once signed) and the app's largest files, as built and
+  # deflated (the IPA's compression), so a build that grows or churns a file shows here.
+  printf '\n## Size\n\n'
+  [[ -z "$ipa" ]] || printf 'IPA: %s bytes\n\n' "$(stat -f %z "$ipa")"
+  if python3 -I - "$archived_app" <<'PY'
+import os, sys, zlib
+app, rows = sys.argv[1], []
+for d, _, files in os.walk(app):
+    for f in files:
+        p = os.path.join(d, f)
+        if os.path.islink(p):
+            continue
+        b = open(p, "rb").read()
+        z = zlib.compressobj(6, zlib.DEFLATED, -15)
+        rows.append((len(b), len(z.compress(b)) + len(z.flush()), os.path.relpath(p, os.path.dirname(app))))
+print(f"App: {sum(r[0] for r in rows)} bytes in {len(rows)} files, {sum(r[1] for r in rows)} deflated\n")
+print("| Bytes | Deflated | File |\n| ---: | ---: | --- |")
+for size, deflated, path in sorted(rows, reverse=True)[:20]:
+    print(f"| {size} | {deflated} | `{path}` |")
+PY
+  then :; else echo "(the size table failed; the build is unaffected)"; fi
   [[ ${#notes[@]} == 0 ]] || printf '\n## Notes\n\n'
   for n in "${notes[@]+"${notes[@]}"}"; do echo "- $n"; done
 } > "$out/MANIFEST.md"
