@@ -1364,6 +1364,20 @@ class PaneSurfaceResult:
 
 
 @dataclass(frozen=True)
+class PersonalGroup:
+    __cmux_schema_path__: ClassVar[str] = 'types/PersonalGroup'
+    collapsed: bool
+    color: Union[str, None]
+    icon: Union[str, None]
+    id: str
+    index: int
+    name: str
+    pinned: bool
+    profile: str
+    top_index: Union[int, None]
+
+
+@dataclass(frozen=True)
 class PhoneLinkOfferResult:
     __cmux_schema_path__: ClassVar[str] = 'types/PhoneLinkOfferResult'
     offered: bool
@@ -7190,6 +7204,7 @@ __all__ = [
     'NotifyResult',
     'PaneNeighborResult',
     'PaneSurfaceResult',
+    'PersonalGroup',
     'PhoneLinkOfferResult',
     'PingResult',
     'ProcessInfoResult',

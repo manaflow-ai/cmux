@@ -12,22 +12,22 @@
     },
     {
       "path": "generated_metadata.go",
-      "sha256": "380b9bcabb1182cd24f731b1ae55c9a048930ce9c14eba5513ecb131032c6158",
+      "sha256": "e7947f65010d0a4cbe94fdc5900fce33a7caa66d6be17beb1ca9b0cd48ec4ad3",
       "size": 141022
     },
     {
       "path": "generated_presence_test.go",
-      "sha256": "03c57f2cf692508cd847b85c45a35507354ba572210683e4e3389c09b310f12d",
-      "size": 3200650
+      "sha256": "95aba7394786546d43b175416f18d648e3826eb3ab243433619aaec15828792c",
+      "size": 3209813
     },
     {
       "path": "generated_types.go",
-      "sha256": "308d448f4c09968ca264c4ef98c126449d301f987ec6a4b23afadde055515705",
-      "size": 691774
+      "sha256": "34c93931825772c485eb9193052b74bc67342ec7ab4ef7e3cbc8e7a9b99bb4f7",
+      "size": 696172
     }
   ],
   "format": 1,
-  "ir_sha256": "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a",
+  "ir_sha256": "8c7fd8b1e3d545d7784d34026e6a00257ea0793387b30b85b3cfa1bd109ecb93",
   "language": "go",
   "mux_protocol": 12,
   "schema_version": 2
