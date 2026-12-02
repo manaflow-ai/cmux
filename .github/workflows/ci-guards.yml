@@ -3627,6 +3627,12 @@ jobs:
           python3 scripts/check-test-determinism.py --self-test
           python3 scripts/check-test-determinism.py --strict --guard-checks
 
+      # The stress-test Codex (scripts/cmux-next/codex-emulator): its app-server and ACP wires,
+      # the hooks its terminal fires, and setup that writes only a tagged build's acpmux home.
+      - name: Validate the Codex emulator's wires, terminal hooks and stress setup
+        if: ${{ !cancelled() && matrix.group == 'quality-determinism' }}
+        run: python3 tests/test_codex_emulator.py
+
   workflow-guard-history:
     if: ${{ inputs.linux_guard_history == 'true' }}
     # The lockfile policy compares the candidate with the exact base parent of

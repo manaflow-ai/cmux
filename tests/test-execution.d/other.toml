@@ -244,6 +244,10 @@ lane = "manual"
 reason = "Run by the lane that changes cli-swap.py (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_cli_swap.py; needs only python3."
 
 [[test]]
+path = "tests/test_codex_emulator.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_compile_string_catalogs.py"
 lane = "linux-guard"
 

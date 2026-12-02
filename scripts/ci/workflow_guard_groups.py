@@ -51,6 +51,9 @@ GROUPS = (
 # imports, a working-directory, a submodule). Paths a step runs directly are
 # derived from ci-guards.yml by direct_path_owners() and need no entry here.
 PATH_OWNERS = {
+    # tests/test_codex_emulator.py runs the emulator by its entry point and its `codex` link.
+    "scripts/cmux-next/codex-emulator/codex-emulator": frozenset(("quality-determinism",)),
+    "scripts/cmux-next/codex-emulator/bin/codex": frozenset(("quality-determinism",)),
     # The What's New and release-notes tests in release-notary import or run these.
     "scripts/whats-new/digest.py": frozenset(("release-notary",)),
     "scripts/whats-new/validate.py": frozenset(("release-notary",)),
