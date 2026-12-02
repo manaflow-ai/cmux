@@ -192,7 +192,7 @@ spawns the worker (`SignedHelperLaunch`, the same staging and disclaim) and hand
 | To Chromium | new fork class `CmuxExternalCaptureDevice : IOSurfaceCaptureDeviceBase` (`content/browser/media/capture/io_surface_capture_device_base_mac.h:37` `OnReceivedIOSurfaceFromStream`, as `screen_capture_kit_device_mac.mm:450-539` does). `CreatePlatformDependentVideoCaptureDevice` (`in_process_video_capture_device_launcher.cc:176`) creates it for a `cmux-external:` id before the ScreenCaptureKit branch at `:196`. The device asks the embedder to start (`cmux_external_capture_start`), the shim sends `start` with the token, and each IOSurface the shim receives goes to `cmux_external_capture_frame(device, IOSurfaceRef, content rect, scale, timestamp)`, which posts it to the device thread |
 | Source choice | cmux's own question lists the worker's displays and windows (`sources` answer, names and small thumbnails, read only after the person clicked Share); the person's pick is the grant. Without Screen Recording the bar shows "Allow cmux DEV Helper to record the screen" first. Complement (not a substitute): the worker can show macOS's `SCContentSharingPicker` instead, which needs no Screen Recording grant at all (`media_switches.cc:1541` `kUseSCContentSharingPicker` is Chromium's own flag for it, off; it would run the picker in cmux, so cmux does not turn it on) |
 | Latency, CPU | one Mach message per frame (~20 us), no pixel copy: the same IOSurface ScreenCaptureKit wrote is wrapped as a GpuMemoryBuffer, as today. Worker CPU equals today's in-process ScreenCaptureKit cost (frame callbacks only). Start: worker spawn plus staging check, about 60 ms the first time in an app run (warm afterwards); `SCShareableContent` 30-150 ms, as today |
-| Failure, fallback | worker cannot start or is refused: the page's request fails with NotAllowedError and the bar says why (named helper, Open System Settings). Screen Recording off: the request waits (the callback is held) while the bar shows the helper's grant notice; when the app becomes active again it probes the helper (`cmux-screen-sharing permissions`) and, granted, starts the capture and resolves the page's promise. Worker dies mid-share: the device reports an error and the track ends; the indicator clears. A build with no helper, or a fork without API N: today's path (in cmux, `BrowserSystemCaptureGate`, cmux's own grant), unchanged |
+| Failure, fallback | worker cannot start or is refused: the page's request fails with NotAllowedError and the bar says why (named helper, Open System Settings). Screen Recording off: the request waits (the callback is held) while the bar shows the helper's grant notice; when the app becomes active again it probes the helper (`cmux-screen-sharing permissions`) and, granted, starts the capture and resolves the page's promise. Worker dies mid-share: the device reports an error and the track ends; the indicator clears. A build with no helper, or a fork below API 42: today's path (in cmux, `BrowserSystemCaptureGate`, cmux's own grant), unchanged |
 | macOS prompt | "“cmux NIGHTLY Helper” would like to record this computer's screen and audio." (macOS's text, the helper's `NSScreenCaptureUsageDescription`). System Settings then offers "Quit & Reopen" for the helper, not cmux |
 | cmux's question | "example.com wants to share your screen." with the source list, Share and Don't Allow; grant notice: "To share your screen, allow cmux NIGHTLY Helper in System Settings › Privacy & Security › Screen & System Audio Recording. cmux doesn't need to restart." |
 
@@ -276,7 +276,7 @@ new UI, and a new indicator design gets two variants for review before it ships.
   `com.apple.security.device.camera`, `com.apple.security.device.audio-input` and
   `com.apple.security.personal-information.location` (`bundle-screen-sharing-helper.sh`, `sign-cmux-bundle.sh`
   step 2b), and the notices entry stays `rust-cmux-cli`.
-- **A build with no helper** (a local build with no cached helper binary) or **a fork without API N** keeps today's
+- **A build with no helper** (a local build with no cached helper binary) or **a fork below API 42** keeps today's
   path: capture in cmux, `BrowserSystemCaptureGate`, cmux's own grants and its restart text.
 - **cmux Remote in Release** needs, before `CMUX_NEXT_EMBED_CMUX_REMOTE_IN_RELEASE=1` can be set: its third-party
   notices section (WebRTC, the Computer Use engine), the load-command check (`verify-bundle-load-commands.sh`) run
@@ -286,11 +286,11 @@ new UI, and a new indicator design gets two variants for review before it ships.
 - **F2:** the capture service in cmux Remote (`libcmux_browser_capture.dylib`, `worker browser-capture`), for
   builds that opt in to cmux Remote. About 3 days after slice 3.
 
-## 12. Fork changes (the next fork API number, assigned when it lands)
+## 12. Fork changes (API 42)
 
 | Change | Files (157) | Slice |
 | --- | --- | --- |
-| `cef_cmux.h` API N: `cmux_set_external_capture_handler(start, stop, ctx)`, `cmux_external_capture_frame`, `cmux_external_capture_error`, `cmux_media_access_continue_external` (display capture with a grant id), `cmux_browser_stop_capture` | `include/cef_cmux.h`, `libcef/browser/cmux_api.cc` | 1 |
+| `cef_cmux.h` API 42: `cmux_set_external_capture_handler(start, stop, ctx)`, `cmux_browser_set_display_capture_source` (display capture with a grant id), `cmux_external_capture_frame`, `cmux_external_capture_error`, `cmux_browser_stop_capture` | `include/cef_cmux.h`, `libcef/browser/cmux_api.cc` | 1 |
 | `CmuxExternalCaptureDevice` and its creation for `cmux-external:` ids | new `libcef/browser/media/cmux_external_capture_device_mac.{h,mm}`; patch `content/browser/renderer_host/media/in_process_video_capture_device_launcher.cc` | 1 |
 | display capture device id from the grant | `libcef/browser/media_access_query.cc:206-218` | 1 |
 | `CmuxGeolocationSource` and its install | new `libcef/browser/geolocation/cmux_geolocation_source.{h,mm}`; `libcef/browser/chrome/chrome_browser_main_extra_parts_cef.cc` | 2 |
@@ -298,10 +298,19 @@ new UI, and a new indicator design gets two variants for review before it ships.
 | camera through the in-process launcher, enumeration from the embedder | patch `video_capture_provider_switcher.cc:33,75` | 3 |
 | `CmuxExternalAudioInputStream` | patch `content/browser/media/audio_input_stream_broker.cc:124`; new `libcef/browser/media/cmux_external_audio_input_stream.{h,cc}` | 3 |
 
-The fork changes go to the page-sync lane, which batches fork work for the next engine build (the one CEF builder
-is held by another lane). Mainline already uses API 37 (feat-cmux-next pins cef-157.0.0-cmux.55) and cef#55 claims 38; the in-tree landing
-lane is renumbering in-tree's API, so this change takes the number the page-sync and landing lanes give it (`N`
-below). The cmux side checks `cmux_cef_api_version() >= N` once at start and keeps today's path below it.
+The fork changes are manaflow-ai/cef#59 (draft, branch `cmux/in-tree-external-capture`, on `cmux/8103-cmux48` at
+API 39). The landing lane, which owns the Chromium 157 line's numbers, gave it 42 (40 and 41 are page-sync's). The
+cmux shim binds the calls only when `cmux_cef_api_version() >= 42` (a symbol alone is not the contract) and keeps
+today's path below it. Shutdown: the fork keeps its handler through `CefShutdown` (it ignores a change after
+`CefInitialize`), so the shim sets its own flag in `ForgetCaptures`, before `CefShutdown`, and its handler, frames
+and calls do nothing from then on; the fork drops the embedder's frame, error and location calls once its main
+message loop has ended (`PostMainMessageLoopRun`).
+
+The app's side (slice 4) as built: the shim delivers the worker's lines through a callback passed to
+`cmux_shim_capture_prepare` (a small adapter hops to the main actor), not a shim event; the capture controller
+(`CEFPageCapture`) is one instance the App's `BrowserSharedStores` builds with the helper's lookup
+(`MacScreenHelper.pageCaptureHelper`), never a static; and the grant probe runs once per activation from the App's
+one `didBecomeActive` loop, with no observer of its own.
 
 ## 13. Slices and proof
 
