@@ -2243,7 +2243,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             }
             // A walk's copy of a row on screen is recorded too: it goes when its row leaves the screen's reach.
             shownCells = shownCells.filter { _, cell in
-                guard let id = cell.layout?.key.item.id, let path = dataSource?.indexPath(for: id) else { return true }
+                // A cell whose row is gone (deleted, or never configured) stays only while it animates out; a walk's
+                // copy of a deleted row gets no didEndDisplaying and would be kept for good.
+                guard let id = cell.layout?.key.item.id, let path = dataSource?.indexPath(for: id) else {
+                    return Self.animatesOut(cell, in: tableView)
+                }
                 return near.intersects(tableView.rectForRow(at: path))
             }
         }
