@@ -22,6 +22,16 @@
 //! credential-shaped files (`.env`, keys, `.npmrc`, ...) never sync, and the
 //! local environment is never sent: no credential reaches the VM.
 //!
+//! The network: the API makes a VM private unless its create asks for egress
+//! (`initialNetwork`), and asking needs `vm:network`, which an agent key (a
+//! `token create` key) never holds. A private VM has no DNS and no route out,
+//! so `git clone`, a package install or a download fails with "Could not
+//! resolve host". The "created" line says which network the VM has, so that
+//! failure is explained before the command's own output; `--public-egress` and
+//! `--egress-allow` ask for one, and a key without `vm:network` is refused
+//! before any VM exists. A create that does not confirm the asked network
+//! runs nothing and ends its VM.
+//!
 //! The exit status is the command's; 124 when `--timeout` killed it and 130
 //! when the run was interrupted. The last stderr line names the VM and what
 //! happened to it (`deleted` or `paused`).
@@ -147,6 +157,19 @@ pub struct RunArgs {
     /// Minimum memory in MiB
     #[arg(long, value_name = "MIB")]
     memory_mib: Option<u32>,
+    /// Give the VM the public internet (DNS included). Without it or --egress-allow the VM's
+    /// network is private: no DNS, no internet, so `git clone`, package installs and downloads
+    /// fail. Needs a key that holds vm:network; a `token create` key never does
+    #[arg(long)]
+    public_egress: bool,
+    /// Let the VM reach only these HTTPS names: a preset (github, npm, pypi, rust, anthropic,
+    /// openai, openrouter, opencode) or an exact host name; repeatable. Needs vm:network
+    #[arg(
+        long = "egress-allow",
+        value_name = "PRESET|HOST",
+        conflicts_with = "public_egress"
+    )]
+    egress_allow: Vec<String>,
     /// The command. One word is a shell command line (`'bun test && bun run build'`);
     /// several are quoted one by one (`bun test foo.test.ts`)
     #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
@@ -243,20 +266,26 @@ pub async fn run(
     let mut interrupted = false;
     let created = create(client, &args, &local);
     tokio::pin!(created);
-    let vm = loop {
+    let (vm, network) = loop {
         tokio::select! {
             result = &mut created => break result?,
             () = &mut signal, if !interrupted => interrupted = true,
         }
     };
     let vm_id = vm.payload().clone();
-    note(stderr, &format!("vm {vm_id} created"));
+    note(stderr, &format!("vm {vm_id} created{}", network.describe()));
     // Set once an archive may be on the guest, so every exit path below
     // (a failure or an interrupt included) removes it.
     let staged = AtomicBool::new(false);
     // From here every exit path ends the VM: a boot failure or timeout too.
     let wait = if interrupted {
         None
+    } else if network == Network::Unconfirmed {
+        // The command may need the network it asked for: never run it
+        // on a VM whose network the API did not confirm.
+        Some(Err(CliError::unexpected(
+            "the cmux VM API did not confirm the network --public-egress or --egress-allow asked for, so the command did not run; update cmux and retry",
+        )))
     } else {
         tokio::select! {
             result = wait_running(client, &vm) => Some(result),
@@ -336,7 +365,100 @@ fn idle_seconds(text: &str) -> Result<i64, String> {
     }
 }
 
-async fn create(client: &Client, args: &RunArgs, local: &Path) -> Result<ProvisioningVm, CliError> {
+/// The network a run's VM was made with, as its create answered it.
+#[derive(Debug, PartialEq, Eq)]
+enum Network {
+    /// No `initialNetwork` asked: the API's private default, no DNS and no
+    /// route out.
+    Private,
+    /// `--public-egress`, confirmed.
+    Public,
+    /// `--egress-allow`, confirmed: the exact HTTPS names the VM reaches.
+    Allowlist(Vec<String>),
+    /// Asked for, and the answer did not confirm it (an API that ignores the
+    /// field, or a create recovered by its key, whose answer was lost).
+    Unconfirmed,
+}
+
+impl Network {
+    /// What follows "vm ID created" on stderr.
+    fn describe(&self) -> String {
+        match self {
+            Self::Private => format!(
+                " on a private network: no DNS, no internet (see --public-egress in `{} run --help`)",
+                crate::error::program()
+            ),
+            Self::Public => " with public internet access".to_owned(),
+            Self::Allowlist(names) => {
+                let mut shown = names.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+                if names.len() > 5 {
+                    shown.push_str(&format!(" and {} more", names.len() - 5));
+                }
+                format!(" reaching only {} HTTPS names: {shown}", names.len())
+            }
+            Self::Unconfirmed => {
+                " without the network it asked for confirmed; the command will not run".to_owned()
+            }
+        }
+    }
+}
+
+fn network_requested(args: &RunArgs) -> bool {
+    args.public_egress || !args.egress_allow.is_empty()
+}
+
+/// The network a create's answer confirms for what `args` asked.
+fn confirmed_network(args: &RunArgs, created: &Value) -> Network {
+    if !network_requested(args) {
+        return Network::Private;
+    }
+    if args.public_egress {
+        return match created
+            .pointer("/initialNetwork/publicEgress")
+            .and_then(Value::as_bool)
+        {
+            Some(true) => Network::Public,
+            _ => Network::Unconfirmed,
+        };
+    }
+    let names: Vec<String> = created
+        .pointer("/initialNetwork/allowedDomains")
+        .and_then(Value::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    if names.is_empty() {
+        Network::Unconfirmed
+    } else {
+        Network::Allowlist(names)
+    }
+}
+
+/// A create refused because the key cannot ask for a network: says which keys
+/// can, since the stored token never can.
+fn explain_network_refusal(error: CliError, args: &RunArgs) -> CliError {
+    if network_requested(args)
+        && error.status() == Some(403)
+        && error.message().contains("vm:network")
+    {
+        let p = crate::error::program();
+        error.with_recovery(&format!(
+            "--public-egress and --egress-allow need a key that holds vm:network, and a `{p} token create` key never does (it holds vm:read, vm:write and vm:exec); no VM was created. Run without them (the VM then has no internet), or set CMUX_VM_API_KEY to a key that holds vm:network"
+        ))
+    } else {
+        error
+    }
+}
+
+async fn create(
+    client: &Client,
+    args: &RunArgs,
+    local: &Path,
+) -> Result<(ProvisioningVm, Network), CliError> {
     let name = local
         .file_name()
         .and_then(|name| name.to_str())
@@ -352,10 +474,16 @@ async fn create(client: &Client, args: &RunArgs, local: &Path) -> Result<Provisi
         // then, unless kept, deletes it) on its own.
         "maxRunSeconds": max_run_seconds(args.timeout),
         "resources": resources.map(drop_nulls),
+        "initialNetwork": crate::initial_network(args.public_egress, &args.egress_allow),
         "labels": { "cmux.run": "1" },
     }))?;
     let key_text = new_idempotency_key();
     let key = parse_key::<types::VmsCreateVmIdempotencyKey>(&key_text)?;
+    // A VM read back by its key carries no create answer, so no receipt.
+    let recovered = |id: String| {
+        let network = confirmed_network(args, &Value::Null);
+        (provisioning_vm(id), network)
+    };
     let created =
         match retrying(|| fetch_body(client.vms_create_vm(Some(&key), None, None, None, &body)))
             .await
@@ -365,24 +493,25 @@ async fn create(client: &Client, args: &RunArgs, local: &Path) -> Result<Provisi
                 return match recover_creation(client, &key_text).await {
                     // The create committed and only its answer was lost: run on
                     // that VM, which every exit path below then ends.
-                    Recovered::Vm(id) => Ok(provisioning_vm(id)),
+                    Recovered::Vm(id) => Ok(recovered(id)),
                     Recovered::Settled(what) => Err(error.with_recovery(what)),
                     Recovered::Open(what) => Err(error.with_recovery(&what)),
                 };
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(explain_network_refusal(error, args)),
         };
-    let id = serde_json::from_slice::<Value>(&created)
-        .ok()
-        .and_then(|vm| vm["id"].as_str().map(str::to_owned));
-    match id {
-        Some(id) => Ok(provisioning_vm(id)),
+    let answer = serde_json::from_slice::<Value>(&created).unwrap_or(Value::Null);
+    match answer["id"].as_str() {
+        Some(id) => Ok((
+            provisioning_vm(id.to_owned()),
+            confirmed_network(args, &answer),
+        )),
         // A 2xx whose body names no VM may still have allocated one: read it
         // back by its key, as for a lost answer.
         None => {
             let error = CliError::unexpected("the create response named no VM");
             match recover_creation(client, &key_text).await {
-                Recovered::Vm(id) => Ok(provisioning_vm(id)),
+                Recovered::Vm(id) => Ok(recovered(id)),
                 Recovered::Settled(what) => Err(error.with_recovery(what)),
                 Recovered::Open(what) => Err(error.with_recovery(&what)),
             }
