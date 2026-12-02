@@ -211,6 +211,9 @@ type Intent = {
   /// (AgentPaneUserGestures `consume`), so a second remembered setting often has none: it is then
   /// not sent, and a refusal of one is never said ("Click the choice again" names no choice here).
   carried: Set<string>;
+  /// Carried picks whose ticket the host refused for want of a gesture (`transport.gesture_required`):
+  /// only these are not sent. A host with no ticket op (browser, guest) gates nothing, so they go.
+  unpaid: Set<string>;
   /// The port a run is in flight on; a reconnect runs again on the new one.
   running?: SwitchPort;
   /// A start again after connection loss on a port no reconnect has replaced yet (`retryAfterLoss`);
@@ -485,6 +488,7 @@ export class HarnessSwitch {
       },
       tickets: previous?.harness === harness ? previous.tickets : new Map(),
       carried: new Set(previous?.harness === harness ? previous.carried : []),
+      unpaid: new Set(previous?.harness === harness ? previous.unpaid : []),
       done,
     };
     // The restored or carried mode takes its gesture ticket now, in the pick's handler.
@@ -505,14 +509,15 @@ export class HarnessSwitch {
       (isFastModeOption({ id: configId }) && existingKeys.some((id) => isFastModeOption({ id })));
     // Remembered picks take a ticket only after every pick made for this start: one gesture pays for
     // one, and a remembered mode taking it left a typed combo's effort refused.
-    if (startMode && rememberedMode && !intent.tickets.has("mode")) {
-      intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: startMode } }));
-      intent.carried.add("mode");
-    }
+    if (startMode && rememberedMode && !intent.tickets.has("mode"))
+      this.holdCarried(intent, "mode", { method: "session/set_mode", params: { modeId: startMode } });
     for (const [configId, value] of Object.entries(options.defaultOptions ?? {})) {
       if (hasOptionKind(configId)) continue;
-      this.holdConfig(intent, configId, value);
-      intent.carried.add(`config:${configId}`);
+      intent.config = { ...intent.config, options: { ...intent.config.options, [configId]: value } };
+      this.holdCarried(intent, `config:${configId}`, {
+        method: "session/set_config_option",
+        params: { configId, value },
+      });
     }
     if (shown && shownSession && !previous) {
       this.left = shownSession.empty ? { sessionId: shownSession.sessionId, harness: shownSession.harness } : undefined;
@@ -646,6 +651,7 @@ export class HarnessSwitch {
     this.intent.config = { ...this.intent.config, mode };
     this.intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: mode } }));
     this.intent.carried.delete("mode");
+    this.intent.unpaid.delete("mode");
     this.changed();
     return true;
   }
@@ -686,6 +692,25 @@ export class HarnessSwitch {
       this.takeTicket({ method: "session/set_config_option", params: { configId, value } }),
     );
     intent.carried.delete(`config:${configId}`);
+    intent.unpaid.delete(`config:${configId}`);
+  }
+
+  /// A remembered pick's ticket: a host refusal for want of a gesture marks it unpaid (not sent).
+  private holdCarried(intent: Intent, key: string, gesture: GestureIntent): void {
+    const take = this.handlers.gesture;
+    intent.carried.add(key);
+    intent.unpaid.delete(key);
+    intent.tickets.set(
+      key,
+      take
+        ? Promise.resolve()
+            .then(() => take(gesture))
+            .catch((error: unknown) => {
+              if ((error as { code?: unknown } | null)?.code === "transport.gesture_required") intent.unpaid.add(key);
+              return undefined;
+            })
+        : Promise.resolve(undefined),
+    );
   }
 
   private takeTicket(intent: GestureIntent): Promise<string | undefined> {
@@ -975,9 +1000,9 @@ export class HarnessSwitch {
       if (isHostRefusal(error)) this.handlers.notice?.(errorMessage(error));
     };
     const ticket = (key: string) => intent.tickets.get(key) ?? Promise.resolve(undefined);
-    // A remembered pick with no ticket under the gesture rule would only be refused: not sent.
-    const gated = this.handlers.gesture !== undefined;
-    const unpaid = (key: string, t: string | undefined) => gated && t === undefined && intent.carried.has(key);
+    // A remembered pick the host would not pay for would only be refused: not sent.
+    const unpaid = (key: string, t: string | undefined) =>
+      t === undefined && intent.carried.has(key) && intent.unpaid.has(key);
     // A pick held before the session named its options (a New Tab combo's effort or Fast) goes under
     // the opened session's own option id and value; with no such option or value, or an empty list,
     // it is not sent. If the attach carried no list at all (older acpmux, port that can't read it),
@@ -991,7 +1016,9 @@ export class HarnessSwitch {
         ticket("mode").then((t) =>
           unpaid("mode", t)
             ? undefined
-            : port.setMode(mode, t).then(
+            : Promise.resolve()
+                .then(() => port.setMode(mode, t))
+                .then(
                 () => {
                   settled.mode = { ...(live?.modeId !== undefined && { from: live.modeId }), value: mode };
                 },
@@ -1017,7 +1044,9 @@ export class HarnessSwitch {
         ticket(key).then((t) =>
           unpaid(key, t)
             ? undefined
-            : port.setConfig(pick.configId, pick.value, t).then(
+            : Promise.resolve()
+                .then(() => port.setConfig(pick.configId, pick.value, t))
+                .then(
                 () => {
                   settled.options.push({
                     configId: pick.configId,

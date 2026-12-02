@@ -529,8 +529,9 @@ function oneGestureHost(calls: string[]) {
       calls.push(`config ${configId}=${value}`);
     },
   };
+  // The native host refuses a ticket it cannot pay for (AgentPaneTransportReply `reserveGesture`).
   const gesture = async () => {
-    if (paid) return undefined;
+    if (paid) throw refusal();
     paid = true;
     return "ticket";
   };
@@ -588,4 +589,26 @@ test("a remembered level still goes where no gesture rule applies", async () => 
   await started;
   await sent;
   expect(calls).toEqual(["config effort=low", "send fix the tests"]);
+});
+
+test("a host with no ticket op still gets a new chat's remembered mode and level", async () => {
+  // A browser or guest host refuses `transport.gesture` as unsupported and gates nothing: the
+  // carry-over goes as it did before tickets were asked for it.
+  const calls: string[] = [];
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.setHandlers({
+    gesture: async () => {
+      throw new Error("This browser does not support transport.gesture.");
+    },
+  });
+  harnessSwitch.connect(openedPort(calls));
+  const started = harnessSwitch.switchTo("claude", "/work", {
+    defaultMode: "bypassPermissions",
+    defaultOptions: { effort: "low" },
+  });
+  const sent = harnessSwitch.send("fix the tests");
+  await started;
+  await sent;
+  expect(calls.slice(0, 2).sort()).toEqual(["config effort=low", "mode bypassPermissions"]);
+  expect(calls[2]).toBe("send fix the tests");
 });
