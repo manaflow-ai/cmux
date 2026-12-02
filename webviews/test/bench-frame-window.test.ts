@@ -23,7 +23,7 @@ test("a closed frame window cannot add frames or work to the next window", () =>
     performance: { now: () => clock },
   });
   // Match page.evaluate, which sends the function source without its surrounding module.
-  const evaluate = <T>(callback: () => T): T => runInContext(`(${callback})()`, context);
+  const evaluate = <T>(callback: () => T): T => runInContext(`(${callback.toString()})()`, context);
   const fireFrame = (time: number) => {
     const callbacks = [...frames.values()];
     frames.clear();
