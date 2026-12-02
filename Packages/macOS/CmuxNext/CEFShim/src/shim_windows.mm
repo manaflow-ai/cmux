@@ -109,16 +109,18 @@ void NoteUnmatchedTab(int browser) {
   unmatched_tabs().insert(browser);
 }
 
-int64_t TakeInsertedLinkOpen(int browser_id, std::string* url) {
+int64_t TakeInsertedCreatedBy(int browser_id, std::string* features, std::string* url) {
   if (!unmatched_tabs().count(browser_id)) return 0;
   std::string visible;
+  int opener = 0;
   auto it = browsers().find(browser_id);
   if (it != browsers().end() && it->second) {
+    opener = it->second->GetHost()->GetOpenerIdentifier();
     if (CefRefPtr<CefNavigationEntry> entry = it->second->GetHost()->GetVisibleNavigationEntry()) {
       visible = entry->GetURL().ToString();
     }
   }
-  return TakeInsertedLinkOpen(pending_popups(), unmatched_tabs(), browser_id, visible, NowMs(), url);
+  return TakeInsertedCreatedBy(pending_popups(), unmatched_tabs(), browser_id, opener, visible, NowMs(), features, url);
 }
 
 bool IsWindowCommand(int command_id) {

@@ -266,18 +266,23 @@ class PendingPopups {
   std::vector<Entry> entries_;
 };
 
-// A tab Chromium made with no opener and no URL yet at its AFTER_CREATED (a
-// Command-click's tab: Chromium starts its navigation only after it made the
-// tab) gets its link open when Chromium inserts it into a window, where its
-// URL is known: AFTER_CREATED's packing for the link open whose URL is
-// `visible`, else 0 (nothing to change). Only a tab noted at its creation
-// (`unmatched`, which it leaves) is matched, and only once.
-inline int64_t TakeInsertedLinkOpen(PendingPopups& popups, std::set<int>& unmatched, int browser,
-                                    const std::string& visible, int64_t now_ms, std::string* url) {
+// A tab Chromium made with no URL yet at its AFTER_CREATED takes no popup
+// there: a Command-click's tab (no opener; Chromium starts its navigation
+// only after it made the tab) and a window.open's from a Command-click (its
+// opener is known). It gets its popup or link open when Chromium inserts it
+// into a window, where its URL is known: AFTER_CREATED's packing, with the
+// popup's features and URL, for the popup of `opener` (or, with no opener,
+// the link open of any page) whose URL is `visible`; else 0 (nothing to
+// change). Only a tab noted at its creation (`unmatched`, which it leaves) is
+// matched, and only once. Not yet for a tab with an opener.
+inline int64_t TakeInsertedCreatedBy(PendingPopups& popups, std::set<int>& unmatched, int browser, int opener,
+                                     const std::string& visible, int64_t now_ms, std::string* features,
+                                     std::string* url) {
   if (unmatched.erase(browser) == 0) return 0;
-  int opener = 0;
   PendingPopup popup;
-  if (!popups.TakeLinkOpen(visible, now_ms, &opener, &popup)) return 0;
+  const bool found = opener > 0 ? false : popups.TakeLinkOpen(visible, now_ms, &opener, &popup);
+  if (!found) return 0;
+  *features = popup.features;
   *url = popup.url;
   const int disposition = (popup.disposition & 0xffff) | (popup.user_gesture ? 1 << 16 : 0);
   return (static_cast<int64_t>(opener) << 32) | static_cast<uint32_t>(disposition);

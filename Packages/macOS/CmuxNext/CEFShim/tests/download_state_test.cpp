@@ -12,7 +12,7 @@ using cmux_shim::IsDownloadableUrl;
 using cmux_shim::PendingPopup;
 using cmux_shim::PendingPopups;
 using cmux_shim::TakeCreatedBy;
-using cmux_shim::TakeInsertedLinkOpen;
+using cmux_shim::TakeInsertedCreatedBy;
 
 static int failures = 0;
 static int cases = 0;
@@ -238,7 +238,7 @@ static void ACommandClicksTabTakesItsLinkOpenAtItsInsertion() {
   std::string features, url;
   Check(TakeCreatedBy(popups, 0, "", 1010, &features, &url) == 0, "no URL at its creation: nothing yet");
   unmatched.insert(8);
-  const int64_t packed = TakeInsertedLinkOpen(popups, unmatched, 8, "https://mail.example/2", 1050, &url);
+  const int64_t packed = TakeInsertedCreatedBy(popups, unmatched, 8, 0, "https://mail.example/2", 1050, &features, &url);
   Check(packed >> 32 == 5 && (packed & 0xffff) == 4 && ((packed >> 16) & 1) == 1,
         "inserted, it names its page, the background-tab disposition and the gesture");
   Check(url == "https://mail.example/2", "with the link's URL");
@@ -250,15 +250,49 @@ static void OnlyANotedTabTakesALinkOpenAtItsInsertion() {
   PendingPopups popups;
   std::set<int> unmatched;
   popups.Remember(5, Popup(PendingPopups::kLinkOpen, "https://mail.example/3", 4, true, 0));
-  std::string url;
-  Check(TakeInsertedLinkOpen(popups, unmatched, 9, "https://mail.example/3", 10, &url) == 0,
+  std::string features, url;
+  Check(TakeInsertedCreatedBy(popups, unmatched, 9, 0, "https://mail.example/3", 10, &features, &url) == 0,
         "a tab not noted at its creation takes nothing");
   unmatched.insert(9);
-  Check(TakeInsertedLinkOpen(popups, unmatched, 9, "https://other.example/", 10, &url) == 0, "another URL takes nothing");
-  Check(TakeInsertedLinkOpen(popups, unmatched, 9, "https://mail.example/3", 10, &url) == 0, "only its first insertion counts");
+  Check(TakeInsertedCreatedBy(popups, unmatched, 9, 0, "https://other.example/", 10, &features, &url) == 0, "another URL takes nothing");
+  Check(TakeInsertedCreatedBy(popups, unmatched, 9, 0, "https://mail.example/3", 10, &features, &url) == 0, "only its first insertion counts");
   unmatched.insert(10);
-  Check(TakeInsertedLinkOpen(popups, unmatched, 10, "https://mail.example/3", 10, &url) >> 32 == 5,
+  Check(TakeInsertedCreatedBy(popups, unmatched, 10, 0, "https://mail.example/3", 10, &features, &url) >> 32 == 5,
         "the link open is still there for its own tab");
+}
+
+// Measured on cmux-lawrence-2 (2026-12-02): a Command-click on an element whose handler calls window.open
+// (Gmail's rows) makes a tab with its opener but no URL, at its AFTER_CREATED and still at its insertion (the
+// opener's renderer starts its load later), so it took no popup and opened selected. At its insertion it takes its
+// page's only live popup: the click's disposition, never its gesture (the match is not by URL).
+static void ACommandClicksWindowOpenTakesItsPopupAtItsInsertion() {
+  PendingPopups popups;
+  std::set<int> unmatched;
+  popups.Remember(5, Popup(3, "https://mail.example/js", 4, true, 1000));
+  std::string features, url;
+  const int64_t created = TakeCreatedBy(popups, 5, "", 1010, &features, &url);
+  Check(created >> 32 == 5 && (created & 0xffff) == 0, "no URL at its creation: its opener, no popup yet");
+  unmatched.insert(8);
+  Check(TakeInsertedCreatedBy(popups, unmatched, 8, 6, "", 1050, &features, &url) == 0, "another page's tab never takes it");
+  unmatched.insert(8);
+  const int64_t packed = TakeInsertedCreatedBy(popups, unmatched, 8, 5, "", 1050, &features, &url);
+  Check(packed >> 32 == 5 && (packed & 0xffff) == 4, "inserted with no URL, its page's tab takes the popup's disposition");
+  Check(((packed >> 16) & 1) == 0, "but not its gesture");
+  Check(url == "https://mail.example/js", "with the popup's URL");
+}
+
+// With two live popups of the page and no URL to tell them apart, the tab takes neither; a URL still picks one.
+static void TwoPopupsAndNoURLTakeNothing() {
+  PendingPopups popups;
+  std::set<int> unmatched;
+  popups.Remember(5, Popup(3, "https://a.example/", 4, true, 0));
+  popups.Remember(5, Popup(4, "https://b.example/", 3, true, 0));
+  std::string features, url;
+  unmatched.insert(8);
+  Check(TakeInsertedCreatedBy(popups, unmatched, 8, 5, "", 10, &features, &url) == 0, "no URL and two popups: none");
+  unmatched.insert(9);
+  const int64_t packed = TakeInsertedCreatedBy(popups, unmatched, 9, 5, "https://b.example/", 10, &features, &url);
+  Check(packed >> 32 == 5 && (packed & 0xffff) == 3 && ((packed >> 16) & 1) == 1, "its URL picks its popup, gesture kept");
 }
 
 int main() {
@@ -278,6 +312,8 @@ int main() {
   ALinkOpenTakesNoOtherTab();
   ACommandClicksTabTakesItsLinkOpenAtItsInsertion();
   OnlyANotedTabTakesALinkOpenAtItsInsertion();
+  ACommandClicksWindowOpenTakesItsPopupAtItsInsertion();
+  TwoPopupsAndNoURLTakeNothing();
   std::printf("%d/%d cases passed\n", cases - failures, cases);
   return failures == 0 ? 0 : 1;
 }
