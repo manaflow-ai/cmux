@@ -53,7 +53,8 @@ extension WindowOverlayHost {
         }
     }
 
-    /// The window backend went off (an engine without the in-tree calls): the root goes back into the panel.
+    /// The window backend is off (the mode is off, the engine lacks the calls, or a page window shows): the root goes
+    /// back into the panel.
     func returnRootToPanel() {
         let root = panel.root
         guard root.inWindow else { return }

@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextDesign
 import CmuxNextTestSupport
+import CmuxNextWakeups
 import Testing
 
 /// In-tree pages' overlay backend (plans/cmux-next/in-tree-pages.md, Overlays): with the mode on, a window's overlays
@@ -182,6 +183,42 @@ import Testing
             if host.fadingOut == 0 { #expect(!host.isRootInWindow, "the overlay root stays on the window with no overlay") }
             #expect(Self.visiblePanels(of: window).isEmpty)
         }
+    }
+
+    /// With the switch on, a window's overlays stay on its panel until Chromium reports an engine with the in-tree
+    /// calls, then move onto the window: the dialog keeps the keyboard, the panel leaves, and the root still follows the
+    /// window's resizes after the panel's detach (the panel's window observers stay with it).
+    @Test func theOverlaysMoveOntoTheWindowWhenTheEngineReportsTheCalls() async throws {
+        InTreePages.shared.setForTesting(requested: true, engine: .unknown)
+        defer { InTreePages.shared.setForTesting(requested: nil) }
+        let window = Self.window()
+        defer { window.close() }
+        let center = CmuxDialogCenter(host: CmuxDialogOverlayHost(activate: {}, isAppActive: { true }))
+        let id = center.present(Self.spec, in: .window(window)) { _ in }
+        defer { center.dismiss(id) }
+        let card = try #require(center.dialog(id)?.view)
+        let host = try #require(WindowOverlayHost.existingHost(for: window))
+        #expect(card.window is OverlayHostPanel, "the overlays went onto the window before the engine reported the calls")
+        #expect(!host.isRootInWindow)
+
+        InTreePages.shared.engineResolved(.supported)
+
+        #expect(card.window === window, "the card stayed in the panel once the engine had the calls")
+        #expect(window.contentView?.subviews.last === host.panel.root)
+        let responder = window.firstResponder as? NSView
+        #expect(responder.map { $0.isDescendant(of: host.panel.root) } == true,
+                "the dialog lost the keyboard in the move: \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
+        for _ in 0..<2 { await Self.afterFrameCommit() }
+        #expect(Self.visiblePanels(of: window).isEmpty, "the panel stayed after the move")
+        window.setFrame(NSRect(x: 200, y: 200, width: 700, height: 500), display: false)
+        await Self.afterFrameCommit()
+        #expect(host.panel.root.frame.size == window.frame.size,
+                "the overlays stopped following the window once the panel left: \(host.panel.root.frame.size)")
+    }
+
+    /// Waits for the main run loop's next frame commit and the work queued after it (`AfterFrameCommit`).
+    private static func afterFrameCommit() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in AfterFrameCommit().run { done.resume() } }
     }
 
     /// With the mode off the dialog shows in the overlay panel, as today.

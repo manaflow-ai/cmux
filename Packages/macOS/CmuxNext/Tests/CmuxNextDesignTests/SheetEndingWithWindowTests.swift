@@ -65,7 +65,7 @@ import Testing
         #expect(panel.shownOver === window)
         #expect(caller.answers.isEmpty, "the chooser was answered before anyone chose")
 
-        window.close()
+        withExtendedLifetime(panel) { window.close() }
 
         #expect(caller.answers == [.cancel], "the chooser of a window that closed was not answered once with cancel")
         #expect(caller.stuck == 0, "a panel whose Cancel ended the sheet was reported stuck")
@@ -75,9 +75,11 @@ import Testing
 
     @Test func aSheetOnlyTheWindowCanEndIsEndedByIt() {
         let window = Self.window()
-        let caller = Self.begin(Panel(endsOnCancel: false, endsOnEndSheet: true), on: window)
+        let panel = Panel(endsOnCancel: false, endsOnEndSheet: true)
+        let caller = Self.begin(panel, on: window)
 
-        window.close()
+        // AppKit keeps a shown sheet alive; the stand-in is kept alive here (the helper holds it weakly).
+        withExtendedLifetime(panel) { window.close() }
 
         #expect(caller.answers == [.cancel])
         #expect(caller.stuck == 0)
@@ -85,9 +87,10 @@ import Testing
 
     @Test func aSheetNothingEndsIsAnsweredAndReportedStuck() {
         let window = Self.window()
-        let caller = Self.begin(Panel(endsOnCancel: false), on: window)
+        let panel = Panel(endsOnCancel: false)
+        let caller = Self.begin(panel, on: window)
 
-        window.close()
+        withExtendedLifetime(panel) { window.close() }
 
         // The caller (`MadeAheadOpenPanel`) then never hands the panel out again: its next chooser gets a new one.
         #expect(caller.answers == [.cancel], "a chooser whose sheet could not end was never answered")
