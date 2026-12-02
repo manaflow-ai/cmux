@@ -605,7 +605,7 @@ const agentPaneActions: LatencyAction[] = [
         w.__pasteShot = new File([blob], "image.png", { type: "image/png" });
       });
       await page.focus(editor);
-      return `document.querySelector(".acpmux-attachments .acpmux-attachment") !== null`;
+      return `document.querySelector(".acpmux-md-inline-chip, .acpmux-attachments .acpmux-attachment") !== null`;
     },
     async input(page) {
       await page.evaluate(() => {
@@ -618,10 +618,10 @@ const agentPaneActions: LatencyAction[] = [
       });
     },
     async settle(page) {
-      // The read chip, then none: the next run starts from an empty strip.
+      // The read chip, then none: the next run starts from an empty prompt.
       await page.waitForFunction(
         () =>
-          !document.querySelector(".acpmux-attachment[aria-busy='true']") &&
+          !document.querySelector(".acpmux-attachment[aria-busy='true'], .acpmux-md-inline-chip[aria-busy='true']") &&
           !!document.querySelector(".acpmux-attachment-remove"),
         undefined,
         { timeout: 15_000 },
@@ -629,7 +629,7 @@ const agentPaneActions: LatencyAction[] = [
       await page.evaluate(() => {
         for (const remove of document.querySelectorAll<HTMLButtonElement>(".acpmux-attachment-remove")) remove.click();
       });
-      await page.waitForFunction(() => document.querySelector(".acpmux-attachment") === null);
+      await page.waitForFunction(() => document.querySelector(".acpmux-attachment, .acpmux-md-inline-chip") === null);
       await quiet(page);
     },
   },
@@ -768,7 +768,8 @@ async function seedDraft(page: Page, chars: number): Promise<void> {
     composerEditor,
   );
   if (length < chars * 0.9) throw new Error(`draft fixture laid ${length} of ${chars} characters inline`);
-  if (await page.$(".acpmux-attachments .acpmux-attachment")) throw new Error("draft fixture became a paste chip");
+  if (await page.$(".acpmux-attachments .acpmux-attachment, .acpmux-md-inline-chip"))
+    throw new Error("draft fixture became a paste chip");
   await page.evaluate((chars) => ((window as unknown as { __latencyDraft?: number }).__latencyDraft = chars), chars);
 }
 

@@ -82,6 +82,8 @@ await requireBrowserLane("thread-minimap-jump-attachments.test.ts", async () => 
       await page.waitForFunction(() => "__showRows" in window);
       await page.evaluate((shown) => {
         const probe = window as unknown as Record<string, unknown>;
+        // This regression tests jumping to a row whose images sit in a band above the bubble (strip view).
+        (probe.cmuxAcpmuxComposer as ((value: unknown) => void) | undefined)?.({ attachmentView: "strip" });
         probe.__imageUrl = (id: string) => `${location.origin}/late-image/${id}.svg`;
         (probe.__showRows as (rows: unknown) => void)(shown);
       }, rows);

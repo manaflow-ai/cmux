@@ -25,7 +25,7 @@ const rows = [
 ];
 const snapshot = { canFork: false, isWorking: false, connection: "connected", rows } as unknown as AcpmuxSnapshot;
 
-afterEach(() => setComposerSettings({ attachmentView: "strip" }));
+afterEach(() => setComposerSettings({ attachmentView: "inline" }));
 
 test("a prompt with attachments reports the view in use", () => {
   setComposerSettings({ attachmentView: "strip" });

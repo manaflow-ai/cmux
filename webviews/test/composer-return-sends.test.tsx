@@ -106,7 +106,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  setComposerSettings({ attachmentView: "strip" });
+  setComposerSettings({ attachmentView: "inline" });
   await teardownDom(saved, { window: dom.window, scope });
 });
 
