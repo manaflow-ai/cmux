@@ -207,8 +207,8 @@ class CliOpenJourney(FakeFileJourney):
 
 
 class CliOpenStepTests(unittest.TestCase):
-    """cli_open: the CLI's "opened" is not enough; the file's tab must show in this app (2026-12-02: it opened in
-    another copy of the build, whose socket the CLI found by default)."""
+    """cli_open: the CLI's "opened" is not enough; the file's tab must show in this app, selected (2026-12-02: it opened
+    in another copy of the build, whose socket the CLI found by default; then, without focus, as an unselected tab)."""
 
     def setUp(self):
         self._timeout = ui.VIEWER_TIMEOUT
@@ -226,7 +226,7 @@ class CliOpenStepTests(unittest.TestCase):
         journey = CliOpenJourney((0, "opened"), shows="stable-journey-cli.md")
         journey.cli_open_step(Path("/tmp/stable-journey-cli.md"))
         self.assertTrue(journey.steps[-1]["ok"], journey.steps[-1])
-        self.assertEqual(journey.argv[-1][:3], ("--app-socket", "/nonexistent", "open"))
+        self.assertEqual(journey.argv[-1][:5], ("--app-socket", "/nonexistent", "open", "--focus", "true"))
 
     def test_cli_error_fails(self):
         journey = CliOpenJourney((3, "no cmux app is running"), shows="stable-journey-cli.md")

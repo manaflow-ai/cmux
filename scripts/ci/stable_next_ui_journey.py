@@ -249,13 +249,16 @@ class Journey:
         return self.call("action.run", params, timeout=STEP_TIMEOUT)
 
     def cli_open_step(self, path: Path) -> None:
-        """`cmux open FILE` with the bundled CLI, as a person types it: the file's tab must show, selected.
+        """`cmux open --focus true FILE` with the bundled CLI, as a person types it: the file's tab must show, selected.
 
+        `--focus true`: the CLI sends focus for a person in a terminal and none for an agent or a script (no terminal),
+        and this subprocess has none; without focus the app keeps the view and the tab opens unselected, which the
+        reply's `background` says (cmux-lawrence-2, 2026-12-02: "opened", and nothing on screen).
         `--app-socket`: the CLI reads the app's socket from its bundle (or CMUX_SOCKET_PATH, which the app sets in its
         own terminals), never from CMUX_NEXT_SOCKET_PATH, the variable the smoke launches the app with. Without it the
         CLI asked the build's default socket, and on a host where another copy of the build ran there it answered
         "opened" for that copy while this app showed nothing (cmux-lawrence-2, 2026-12-02)."""
-        code, text = self.cmux("--app-socket", str(self.socket_path), "open", str(path))
+        code, text = self.cmux("--app-socket", str(self.socket_path), "open", "--focus", "true", str(path))
         tab = self.wait(lambda: next((t for t in self.selected_tabs() if str(t.get("title") or "") == path.name), None),
                         VIEWER_TIMEOUT) if code == 0 else None
         self.step("cli_open", bool(tab), {"status": code, "reply": text[-400:], "tab": tab,
