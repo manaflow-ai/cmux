@@ -242,7 +242,6 @@ cmux-tui/crates/cmux-tui/src/cli/mcp/open_tool.rs	2
 cmux-tui/crates/cmux-tui/src/cli/mcp/v2_tools.rs	1
 cmux-tui/crates/cmux-tui/src/cli/mcp_servers.rs	3
 cmux-tui/crates/cmux-tui/src/cli/migrate.rs	1
-cmux-tui/crates/cmux-tui/src/cli/mobile_pair_requests.rs	2
 cmux-tui/crates/cmux-tui/src/cli/share_requests.rs	1
 cmux-tui/crates/cmux-tui/src/link/mod.rs	1
 cmux-tui/crates/cmux-tui/src/localization/app_control.rs	1
