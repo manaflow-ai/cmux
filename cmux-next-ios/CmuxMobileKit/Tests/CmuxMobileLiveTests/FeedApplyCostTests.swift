@@ -18,7 +18,16 @@ import UIKit
 /// the time from the store's update until the commit (the table has the rows: the off-main layouts
 /// are waited for here, never by the main thread), the rows laid out, the layout passes and the cells
 /// the table made.
-@MainActor @Suite(.serialized) struct FeedApplyCostTests {
+///
+/// Opt-in (`CMUX_FEED_APPLY_COST=1`): its 240 lists take 4 to 6.5 minutes of main-thread work, and in the
+/// kit's full run that work landed in FeedWebEngineBoundTests' scroll-in frames, which count all of the main
+/// thread's CPU against 16.7 ms (21 and 33 frames over, ios-fast 46651974696 and 46651671611). Run it alone:
+/// `scripts/ci/cmux-next-ios-sim.sh test only=CmuxMobileLiveTests/FeedApplyCostTests` (the filter sets the
+/// flag; `ios-live test` and `scripts/ci/ios-sim-run` take the same arguments), or by hand
+/// `TEST_RUNNER_CMUX_FEED_APPLY_COST=1 xcodebuild test-without-building ... -only-testing:CmuxMobileLiveTests/FeedApplyCostTests`.
+@MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["CMUX_FEED_APPLY_COST"] == "1",
+                                        "runs alone: CMUX_FEED_APPLY_COST=1"))
+struct FeedApplyCostTests {
     static let runs = 20
 
     struct Cost {
