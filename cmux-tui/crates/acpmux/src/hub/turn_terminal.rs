@@ -155,14 +155,13 @@ impl OpenTurns {
                 self.seeded = true;
             }
             // Back to the queue, refused or removed before it started: the queue settles it.
-            "queued" | "queue_removed" | "prompt_refused" => {
+            "queued" | "queue_removed" | "prompt_refused"
                 if self
                     .open
                     .as_ref()
-                    .is_some_and(|o| Some(o.turn_id.as_str()) == text(msg, "turnId"))
-                {
-                    self.open = None;
-                }
+                    .is_some_and(|o| Some(o.turn_id.as_str()) == text(msg, "turnId")) =>
+            {
+                self.open = None;
             }
             "host_adopted" | "host_started" => {
                 if let Some(o) = self.open.as_mut() {
@@ -231,9 +230,7 @@ impl Hub {
         at: Option<u64>,
         notify: bool,
     ) -> Option<Value> {
-        if opens(kind, msg).is_none() {
-            return None;
-        }
+        opens(kind, msg)?;
         let needs_seed =
             session.open_turns.lock().unwrap_or_else(|e| e.into_inner()).needs_seed(kind, msg);
         if needs_seed {
