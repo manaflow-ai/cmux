@@ -1714,9 +1714,8 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # modified since the module file ... (size changed from expected 307661 to 307670)", step 7e3195c5 on aws-m4pro-7
   # slot-3; 306641 to 307670 in step 5c6e1116 on cmux29 slot-1; 2026-11-30) and the suite died at compile time with
   # no test run. No test runs inside this loop (test-without-building runs after it), so a stale-module line in its
-  # log is the build's own. A clear the helper refuses keeps the first build as the verdict, and the second build is
-  # the last, whatever it says. Any other failure is the verdict. Tested by tests/test_ios_sim_warm_dd.py
-  # (ci-guards.yml).
+  # log is the build's own. A clear the helper refuses leaves no clean retry, and the second build is the last,
+  # whatever it says. Any other failure is the verdict. Tested by tests/test_ios_sim_warm_dd.py (ci-guards.yml).
   kit_xcb=(-scheme CmuxMobileKit-Package -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO
     -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"})
   kit_build_t0=$SECONDS
@@ -1728,29 +1727,22 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
       break
     fi
     if ! bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-test"; then
-      note "- stale precompiled modules in $dd_root/dd-test: the clear was refused, so the first build is the verdict"
+      note "- stale precompiled modules in $dd_root/dd-test: the clear was refused; no clean retry"
       break
     fi
     note "- stale precompiled modules in $dd_root/dd-test: cleared, built again"
   done
   compile_close
-  # Still stopped by stale modules (stale again after the clear, or the clear refused): no test ran. The line goes to
-  # the step log, where the controller's stale_modules signature (hq build-fleet/cmd/controller/fleet_alerts.go) reads
-  # it, so the step is a host fault, not a red test result that stops the ref's other simulator steps. The tail of
-  # test.log printed below carries the stale line only when it is in the last 60 lines.
-  # A build that also stopped on an error of its own (FILE:LINE:COL: error:, other than a module the stale state
-  # broke) says nothing: that error is the commit's red, and a host fault would hide it. If the stale line is in the
-  # printed tail as well, the controller still reads a host fault: rare (dd-test still stale on the last build, or
-  # the clear refused), and a run on a cleared dd-test then shows the error.
-  kit_stale_signs="has been modified since the (module|precompiled) file '|Failed to query serialized dependencies at '|fatal error: module file '[^']+' not found"
-  if [[ $test_status -ne 0 ]] && "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/test.log"; then
-    kit_own_errors="$(grep -E '\.(swift|mm?|cc?|cpp|hh?|hpp):[0-9]+:[0-9]+: error: ' "$work/test.log" \
-      | grep -vE "$kit_stale_signs|could not build (Objective-C )?module" || true)"
-    if [[ -z "$kit_own_errors" ]]; then
-      note "- kit tests did not run (stale precompiled modules in $dd_root/dd-test): $(grep -m1 -E "$kit_stale_signs" "$work/test.log")"
-    else
-      note "- stale precompiled modules in $dd_root/dd-test, beside a compile error of the build's own: that error is the verdict"
-    fi
+  # A last build still stopped by stale modules (stale again after the clear, or the clear refused) has no verdict:
+  # any error in it may be the stale state's. In step 5c6e1116 the stale header also failed the FFI bindings that
+  # import it ("CmuxMobileLinkFFI.swift:29738:9: error: cannot find 'uniffi_..._checksum_func_harness_tuck' in
+  # scope"), and the same step's dd built once cleared. So no test ran, and a run on a cleared dd-test gives the
+  # verdict. The note quotes the line the helper matched and goes to the step log, where the controller's
+  # stale_modules signature (hq build-fleet/cmd/controller/fleet_alerts.go) reads it: the step is a host fault, not a
+  # red test result that stops the ref's other simulator steps. The tail printed below may not carry the line: in
+  # step 7e3195c5 it sat about 100 lines above the log's end.
+  if [[ $test_status -ne 0 ]] && kit_stale_line="$("$root/scripts/cmux-next/stale-pcm-retry-needed.sh" --print "$work/test.log")"; then
+    note "- kit tests did not run (stale precompiled modules in $dd_root/dd-test): $kit_stale_line"
   fi
   kit_build_s=$((SECONDS - kit_build_t0))
   kit_test_s=0
