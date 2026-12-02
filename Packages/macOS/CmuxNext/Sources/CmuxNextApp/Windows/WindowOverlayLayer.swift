@@ -329,8 +329,9 @@ final class WindowOverlayLayer {
     private func showPanel() {
         guard !isTornDown else { return }
         host.onBlockingChange = { [weak self] in self?.syncCatchers() }
-        // A page window on screen: the host's overlays go back to its panel above it, also with in-tree pages on.
-        host.servesPageWindows = true
+        // A page window on screen: the host's overlays go back to its panel above it, also with in-tree pages on. Only
+        // then: with the mode off the panel serves every page anyway, and the flag's own panel sync would run twice.
+        if InTreePages.shared.isActive { host.servesPageWindows = true }
         host.setPlanesWantPanel(true)
     }
 

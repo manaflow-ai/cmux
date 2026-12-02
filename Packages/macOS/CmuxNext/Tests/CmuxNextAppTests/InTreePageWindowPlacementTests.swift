@@ -163,5 +163,7 @@ import Testing
         #expect(window.overlayLayer.placement == .overlayWindow)
         #expect(InTreePages.shared.guards.dividerCatchers == before)
         #expect(window.overlayLayer.retiredPageWindowSightings.isEmpty)
+        // The in-tree flag stays down: its didSet syncs the panel, so each placement flip synced it twice.
+        #expect(!WindowOverlayHost.host(for: window).servesPageWindows, "the mode off set the in-tree page-window flag")
     }
 }
