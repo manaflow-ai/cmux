@@ -214,8 +214,11 @@ impl SessionGate for ConfiguredSessionGate {
         // the book a few seconds rather than refuse the dialer.
         // A miss asks for a fresh read rather than waiting for the timed one, then waits for a
         // dialer a read dropped a moment ago (`Hub::mesh_book_find_settled`).
-        let listed =
-            hub.mesh_book_find_settled(from, false, BOOK_WAIT).await.map(|(_, host)| host).ok_or(());
+        let listed = hub
+            .mesh_book_find_settled(from, false, BOOK_WAIT)
+            .await
+            .map(|(_, host)| host)
+            .ok_or(());
         let Ok(host) = listed else {
             return Err(ServiceRefusal::new(
                 "machine.unlisted",
