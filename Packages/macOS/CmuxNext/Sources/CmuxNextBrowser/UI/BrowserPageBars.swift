@@ -60,7 +60,7 @@ final class BrowserPageBars {
     }
 
     /// The zoom bubble, made hidden on first use, in Chrome's place: as the find bar's, under the omnibox's
-    /// trailing end (measured on Chrome 156: the same right edge, the same top). It draws above the find bar.
+    /// trailing end (measured on Chrome 156: the same right edge, the same top).
     var zoomBubble: ZoomBubbleView {
         if let zoomBubbleIfMade { return zoomBubbleIfMade }
         let bubble = ZoomBubbleView()
@@ -83,7 +83,17 @@ final class BrowserPageBars {
         if omnibox === page {
             install(top: bar.topAnchor.constraint(equalTo: page.topAnchor), bottom: bar.bottomAnchor.constraint(equalTo: page.bottomAnchor))
         } else {
-            install(top: bar.topAnchor.constraint(equalTo: omnibox.bottomAnchor), bottom: bar.bottomAnchor.constraint(equalTo: omnibox.topAnchor))
+            // On the omnibox, but never inside the page past its edge nor outside the chrome: with the toolbar hidden
+            // (content fullscreen, Toggle Omnibar) the bar sits at the page's edge, as Chrome's does.
+            let onTop = bar.topAnchor.constraint(equalTo: omnibox.bottomAnchor)
+            let onBottom = bar.bottomAnchor.constraint(equalTo: omnibox.topAnchor)
+            onTop.priority = .defaultHigh
+            onBottom.priority = .defaultHigh
+            install(top: onTop, bottom: onBottom)
+            install(top: bar.topAnchor.constraint(lessThanOrEqualTo: page.topAnchor),
+                    bottom: bar.bottomAnchor.constraint(greaterThanOrEqualTo: page.bottomAnchor))
+            install(top: bar.topAnchor.constraint(greaterThanOrEqualTo: parent.topAnchor),
+                    bottom: bar.bottomAnchor.constraint(lessThanOrEqualTo: parent.bottomAnchor))
         }
         NSLayoutConstraint.activate([
             besideOmnibox,

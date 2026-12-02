@@ -32,8 +32,6 @@ enum BrowserMetrics {
     /// in: the button corner plus that padding (Lawrence 2026-11-15: "all dialogs needs concentric padding with
     /// buttons inside").
     static var promptCornerRadius: CGFloat { Metrics.buttonContainer(padding: overlayPadding).outerRadius }
-    /// The find bar's height: Chrome's toast (``FindBarView/Chrome``).
-    static var findBarHeight: CGFloat { FindBarView.Chrome.height }
     static var promptMinWidth: CGFloat { Metrics.paletteWidth / 2 }
     static var promptMaxWidth: CGFloat { Metrics.paletteWidth * 3 / 4 }
 

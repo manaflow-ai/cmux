@@ -84,14 +84,18 @@ final class ZoomBubbleView: NSView {
             addSubview(button)
         }
         resetButton.setAccessibilityIdentifier("cmux.browser.zoomBubble.reset")
-        NSLayoutConstraint.activate([heightAnchor.constraint(equalToConstant: Chrome.height)])
-        widthConstraint.isActive = true
+        // Chrome's width, grown by a longer Reset title. Below the page's bounds (BrowserPageBars): a pane narrower
+        // than the bubble narrows it instead of breaking a constraint.
+        let width = widthAnchor.constraint(equalToConstant: Chrome.width + resetWidth - Chrome.resetWidth)
+        width.priority = NSLayoutConstraint.Priority(740)
+        NSLayoutConstraint.activate([heightAnchor.constraint(equalToConstant: Chrome.height), width])
     }
+
+    /// Reset's width: Chrome's measured 66, or its title plus 16 a side when the title is longer.
+    private var resetWidth: CGFloat { max(Chrome.resetWidth, ceil(resetButton.titleWidth) + Chrome.resetPadding * 2) }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    private lazy var widthConstraint = widthAnchor.constraint(equalToConstant: Chrome.width)
 
     override var isFlipped: Bool { true }
 
@@ -124,13 +128,15 @@ final class ZoomBubbleView: NSView {
         }
     }
 
-    /// Chrome's level text (`IDS_ZOOM_PERCENT`, "$1%").
+    /// Chrome's level text (`IDS_ZOOM_PERCENT`, "$1%" in English): the locale's percent format ("110 %" in French).
     static func percentText(_ zoom: Double) -> String {
-        "\(BrowserZoom.percent(zoom).formatted())%"
+        (Double(BrowserZoom.percent(zoom)) / 100).formatted(.percent.precision(.fractionLength(0)))
     }
 
     /// Stops the timer and the click watch (the chrome hides the bubble).
     func stop() {
+        // A hidden bubble gets no mouseExited: the next show starts with the pointer off it.
+        hovering = false
         zoomLoop?.cancel()
         zoomLoop = nil
         autoClose.cancel()
@@ -198,10 +204,7 @@ final class ZoomBubbleView: NSView {
         surface.frame = bounds
         let midY = bounds.midY
         let right = bounds.maxX
-        let resetWidth = max(Chrome.resetWidth, ceil(resetButton.titleWidth) + Chrome.resetPadding * 2)
-        if widthConstraint.constant != Chrome.width + resetWidth - Chrome.resetWidth {
-            widthConstraint.constant = Chrome.width + resetWidth - Chrome.resetWidth
-        }
+        let resetWidth = resetWidth
         resetButton.frame = CGRect(x: right - Chrome.resetTrailing - resetWidth, y: midY - Chrome.resetHeight / 2,
                                    width: resetWidth, height: Chrome.resetHeight)
         let shift = resetWidth - Chrome.resetWidth
@@ -225,7 +228,9 @@ final class ZoomBubbleView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyColors()
-        if window == nil { stop() }
+        // Taken out of its window (a reparent, the pane closing): it closes, so it never comes back shown with no
+        // timer and no outside-click close.
+        if window == nil, !isHidden { close() }
     }
 
     private func applyColors() {

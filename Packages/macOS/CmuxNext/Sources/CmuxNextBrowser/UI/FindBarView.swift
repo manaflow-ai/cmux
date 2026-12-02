@@ -114,7 +114,7 @@ final class FindBarView: NSView, FindFieldOwner {
 
     /// Gives the field the keyboard with its text selected (Chrome selects a recovered query), then finds it again.
     func focus() {
-        window?.makeFirstResponder(field)
+        if let window { FocusRoute(.person, "the find bar opened (Cmd-F)").moveKeyboard(in: window, to: field) }
         field.currentEditor()?.selectAll(nil)
         if !query.isEmpty { run(.forward) }
     }
