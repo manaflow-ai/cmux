@@ -236,6 +236,8 @@ export async function applyWant(set: Setter, st: AcpState, harness: Harness, wan
       const o = toOptions(st, harness);
       const cfgs = configOptions(st);
       const target = resolveMode(want.mode!, o, cfgs, harness);
+      // "default" on a harness with no modes at all is what it already does: a client's picker default must not fail the thread.
+      if (!target && !o.modes && want.mode === "default") return;
       if (!target) throw new Error(o.modes ? `not one of ${names(o.modes)}` : "this harness has no modes");
       // Leaving a config-backed mode (Codex plan): switch that setting back first.
       for (const a of configAliases(harness)) {

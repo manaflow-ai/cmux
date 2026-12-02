@@ -5,7 +5,7 @@ import type { ChatEvent, StoredEvent } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import { AcpHost } from "../apps/machine/src/agents/acp.ts";
 import { UpdateMapper, questionFields, toAcpPrompt } from "../apps/machine/src/agents/map.ts";
-import { pick, toOptions } from "../apps/machine/src/agents/options.ts";
+import { applyWant, pick, stateFrom, toOptions } from "../apps/machine/src/agents/options.ts";
 import { ACP_KINDS, HARNESSES, harnessCommand } from "../apps/machine/src/agents/registry.ts";
 import type { StartOpts } from "../apps/machine/src/agents/types.ts";
 import { compact } from "../server/control/src/db.ts";
@@ -573,4 +573,12 @@ test("compaction merges deltas of one message only, and replaces superseded stat
     { t: "plan", entries: [{ content: "x", status: "completed" }] },
     { t: "tool", id: "e1", title: "Edit a", status: "done", output: "ok" },
   ]);
+});
+
+test("the default mode on a harness with no modes is nothing to do; any other mode still fails", async () => {
+  const calls: string[] = [];
+  const set = { sessionId: "s", request: async (m: string) => (calls.push(m), {}) as never };
+  expect(await applyWant(set, stateFrom({}), HARNESSES.gemini, { mode: "default" })).toEqual([]);
+  expect(await applyWant(set, stateFrom({}), HARNESSES.gemini, { mode: "plan" })).toEqual(["Gemini CLI: could not set mode plan: this harness has no modes"]);
+  expect(calls).toEqual([]);
 });
