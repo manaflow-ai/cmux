@@ -136,8 +136,8 @@ struct ForkApi {
   int (*browser_set_draw_on_input)(int, int) = nullptr;
   // API version 35: frames that mode drew for a key, so a bench can prove it is live, not inert.
   int (*draw_on_input_key_frames)(int) = nullptr;
-  // API N (external capture; bound by name until its number is assigned): page capture fed by the
-  // Screen Sharing helper (shim_capture.mm).
+  // API 42 (external capture; used only at version >= 42, shim_capture.mm Supported): page capture
+  // fed by the Screen Sharing helper.
   void (*set_external_capture_handler)(const ForkExternalCaptureHandler*, void*) = nullptr;
   int (*browser_set_display_capture_source)(int, int, const char*, const char*) = nullptr;
   int (*external_capture_frame)(uint64_t, void*, double, double, double, double, double, int64_t) = nullptr;
@@ -349,7 +349,8 @@ bool PeekDisplayCapture(int token, int* browser_id, std::string* origin);
 bool ContinueDisplayCapture(int token, uint32_t grant);
 
 // Page capture in the Screen Sharing helper (shim_capture.mm): the fork's handler, installed before
-// CefInitialize when the fork has the API; ForgetCaptures ends the worker before CefShutdown.
+// CefInitialize when the fork has the API; ForgetCaptures, before CefShutdown, ends the worker and
+// turns the handler and every later fork call of the shim's into a no-op.
 void InstallExternalCapture();
 void ForgetCaptures();
 

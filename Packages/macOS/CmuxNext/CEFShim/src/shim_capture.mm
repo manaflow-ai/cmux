@@ -1,7 +1,7 @@
 // Page capture in the Screen Sharing helper (plans/cmux-next/browser-permissions-shared-helper.md).
 // Chromium runs in cmux's process, so a capture it makes itself is charged to cmux: macOS asks
 // for cmux's Screen Recording grant and makes cmux quit and reopen to apply it. With a fork that
-// has the external capture API (include/cef_cmux.h, API N) and a host that runs the helper, a
+// has the external capture API (include/cef_cmux.h, API 42) and a host that runs the helper, a
 // getDisplayMedia() the person allowed is captured by the helper's worker instead
 // (capture_client.h): the shim mints that capture's single-use consent, registers its grant as the
 // request's capture source, and feeds the device Chromium opens for it with the worker's
@@ -12,9 +12,9 @@
 // thread, which passes them to the host's line callback. `state()` is guarded by `lock()`.
 
 #include <Foundation/Foundation.h>
-#include <dispatch/dispatch.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -63,18 +63,34 @@ ExternalCapture& state() {
   return *value;
 }
 
-bool Supported() {
-  const ForkApi& api = fork_api();
-  return api.set_external_capture_handler && api.external_capture_frame && api.external_capture_error &&
-         api.browser_set_display_capture_source;
+// The fork's API version with external capture (CMUX-API.md): an engine below it never binds these
+// calls, whatever symbols it exports.
+constexpr int kExternalCaptureApi = 42;
+
+// Set on the UI thread by ForgetCaptures, before CefShutdown: from then on the handler does
+// nothing and the shim makes no capture call into the fork (CEF's state may be going away).
+std::atomic<bool> g_shutting_down{false};
+
+bool ShuttingDown() {
+  return g_shutting_down.load(std::memory_order_acquire);
 }
 
-// Ends a device with `reason`, never from inside the fork's own start or stop call.
+bool Supported() {
+  const ForkApi& api = fork_api();
+  return api.version >= kExternalCaptureApi && api.set_external_capture_handler && api.external_capture_frame &&
+         api.external_capture_error && api.browser_set_display_capture_source;
+}
+
+// UI thread: a device's end, unless shutdown began.
+void FailDeviceNow(uint64_t device, std::string reason) {
+  if (!ShuttingDown()) fork_api().external_capture_error(device, reason.c_str());
+}
+
+// Ends a device with `reason` on a later UI-thread turn, never from inside the fork's own start or
+// stop call. CEF runs no task posted after its shutdown, and the flag drops one that was queued.
 void FailDevice(uint64_t device, const std::string& reason) {
-  std::string text = reason;
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-    if (fork_api().external_capture_error) fork_api().external_capture_error(device, text.c_str());
-  });
+  if (ShuttingDown()) return;
+  CefPostTask(TID_UI, base::BindOnce(&FailDeviceNow, device, reason));
 }
 
 // Takes the client and its live devices out of the state (lock held), so the caller ends them
@@ -110,6 +126,8 @@ void ReleaseSink(LineSink sink) {
 
 // A Chromium device thread: the device the fork made for a consented capture starts.
 void StartDevice(void*, uint64_t device, const char* grant, int kind, int width, int, double frame_rate) {
+  // Shutdown began: the device is never fed, and Chromium stops it with the rest.
+  if (ShuttingDown()) return;
   std::string reason;
   {
     std::lock_guard<std::mutex> hold(lock());
@@ -141,6 +159,7 @@ void StartDevice(void*, uint64_t device, const char* grant, int kind, int width,
 }
 
 void StopDevice(void*, uint64_t device) {
+  if (ShuttingDown()) return;
   std::lock_guard<std::mutex> hold(lock());
   ExternalCapture& s = state();
   if (s.devices.erase(device) && s.client) s.client->Stop(device);
@@ -205,6 +224,10 @@ void InstallExternalCapture() {
 }
 
 void ForgetCaptures() {
+  // The fork keeps the handler installed through CefShutdown (it ignores a change after
+  // CefInitialize), so the shim's own flag makes the handler a no-op from here, and no capture
+  // call reaches the fork again.
+  g_shutting_down.store(true, std::memory_order_release);
   std::set<uint64_t> devices;
   std::unique_ptr<cmux_capture::Client> client;
   LineSink sink;
@@ -215,8 +238,8 @@ void ForgetCaptures() {
     sink = std::exchange(state().sink, LineSink());
   }
   // Chromium stops its devices itself at shutdown; the worker sees its channel close and exits.
+  // Destroying the client joins its threads, so no frame reaches the fork after this.
   client.reset();
-  if (fork_api().set_external_capture_handler) fork_api().set_external_capture_handler(nullptr, nullptr);
   // UI thread (cmux_shim_shutdown), with the client's threads joined: no line of it follows.
   ReleaseSink(sink);
 }
@@ -232,7 +255,7 @@ int cmux_shim_capture_supported(void) {
 }
 
 int cmux_shim_capture_prepare(cmux_shim_capture_line_fn on_line, void* context) {
-  if (!Supported() || !on_line) return -1;
+  if (!Supported() || ShuttingDown() || !on_line) return -1;
   // The new worker's generation; the running one keeps its own until the new one replaces it
   // below (a failed prepare changes nothing). Only the UI thread changes it.
   uint64_t generation;
@@ -244,6 +267,7 @@ int cmux_shim_capture_prepare(cmux_shim_capture_line_fn on_line, void* context) 
   delegate.frame = [](IOSurfaceRef surface, const cmux_capture::FrameInfo& info) {
     // The fork retains the surface and takes its own use count while Chromium reads it; a frame of
     // a stopped device is refused there.
+    if (ShuttingDown()) return;
     fork_api().external_capture_frame(info.stream, surface, info.x, info.y, info.width, info.height, info.scale,
                                       info.timestamp_us);
   };
@@ -306,7 +330,7 @@ int cmux_shim_display_capture_allow(int prompt_token, const char* source, const 
   const std::string kind = cmux_capture::SourceKind(picked);
   int browser_id = 0;
   std::string origin;
-  if (kind.empty() || !Supported() || !PeekDisplayCapture(prompt_token, &browser_id, &origin)) return 0;
+  if (kind.empty() || !Supported() || ShuttingDown() || !PeekDisplayCapture(prompt_token, &browser_id, &origin)) return 0;
   cmux_capture::Consent consent;
   {
     std::lock_guard<std::mutex> hold(lock());
@@ -332,7 +356,7 @@ int cmux_shim_display_capture_allow(int prompt_token, const char* source, const 
 }
 
 void cmux_shim_browser_stop_capture(int browser_id) {
-  if (fork_api().browser_stop_capture) fork_api().browser_stop_capture(browser_id, 1);
+  if (Supported() && !ShuttingDown() && fork_api().browser_stop_capture) fork_api().browser_stop_capture(browser_id, 1);
 }
 
 }  // extern "C"

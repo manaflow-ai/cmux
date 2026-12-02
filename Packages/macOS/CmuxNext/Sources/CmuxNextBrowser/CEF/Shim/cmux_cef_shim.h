@@ -708,7 +708,8 @@ CMUX_SHIM_EXPORT int cmux_shim_download_control(int download_id, int command);
 CMUX_SHIM_EXPORT int cmux_shim_permission_continue(int prompt_token, int result);
 // Page capture in the Screen Sharing helper (plans/cmux-next/browser-permissions-shared-helper.md;
 // CEFShim/src/shim_capture.mm). 1 when the engine takes captures from the host (the fork's external
-// capture API); without it every call below does nothing and screen sharing stays in cmux.
+// capture API, fork version >= 42); without it every call below does nothing and screen sharing
+// stays in cmux. From cmux_shim_shutdown on, every call below does nothing too.
 CMUX_SHIM_EXPORT int cmux_shim_capture_supported(void);
 // The worker's lines, on the CEF UI (main) thread: each JSON line it sends ({"ready":..},
 // {"permissions":..}, {"sources":..}, {"error":..}, {"ended":..}, ...;
