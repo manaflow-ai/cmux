@@ -317,8 +317,14 @@ try:
         same_document(before, read_a(tab_a), what)
         with open(os.path.join(opts.out, f"round{index + 1}-journal.json"), "w") as f:
             json.dump(rpc("debug.journal", {"last": 800}), f, indent=1)
+        pages = rpc("debug.cef_pages")
         with open(os.path.join(opts.out, f"round{index + 1}-pages.json"), "w") as f:
-            json.dump(rpc("debug.cef_pages"), f, indent=1)
+            json.dump(pages, f, indent=1)
+        # The closed tab's page must be gone: a page B left in Chromium is the active tab of the pane's window,
+        # so the pane shows it in page A's place (A's own page reads as kept, hidden behind it).
+        site = url_a.rsplit("/", 1)[0]  # A and B share it: one page of it (A) must be left
+        left = [p for p in (pages or {}).get("pages") or [] if str(p.get("origin", "")).rstrip("/") == site]
+        check(len(left) == 1, f"{what}: the closed tab's page B is gone ({len(left)} pages of the site: {json.dumps(left)[:300]})")
         if shots:
             shots.check(close_sent)
     with open(os.path.join(opts.out, "crashes.json"), "w") as f:
