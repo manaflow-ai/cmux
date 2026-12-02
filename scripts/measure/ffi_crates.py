@@ -4,7 +4,9 @@
 Reads `nm -S --defined-only` lines on stdin and sums text symbols by the crate that
 names them: legacy (_ZN) and v0 (_R) mangling, an impl's self type for `<T as X>`
 paths. A generic is charged to the crate that defines it (core, alloc, serde), not
-the one that instantiates it. Prints `ffi-crate MB NAME`, largest first.
+the one that instantiates it. Aliases with identical address and size count
+once, using the strong symbol if there is one. Prints `ffi-crate MB NAME`,
+largest first.
 """
 import collections
 import re
@@ -55,17 +57,26 @@ def main() -> int:
     top = int(sys.argv[1]) if len(sys.argv) > 1 else 60
     out: collections.Counter = collections.Counter()
     sub: collections.Counter = collections.Counter()
+    ranges: dict[tuple[int, int], tuple[bool, str]] = {}
+    for line in sys.stdin:
+        fields = line.split()
+        if len(fields) < 4 or fields[2] not in ("t", "T", "w", "W"):
+            continue
+        address, size = (int(field, 16) for field in fields[:2])
+        if not size:
+            continue
+        span = (address, size)
+        candidate = (fields[2].lower() == "w", fields[3])
+        if span not in ranges or candidate < ranges[span]:
+            ranges[span] = candidate
+
     syms: list[tuple[int, str]] = []
     total = 0
-    for line in sys.stdin:
-        p = line.split()
-        if len(p) < 4 or p[2] not in ("t", "T", "w", "W"):
-            continue
-        n = int(p[1], 16)
-        total += n
-        out[crate(p[3])] += n
-        sub[path(p[3], 2)] += n
-        syms.append((n, p[3]))
+    for (_, size), (_, name) in ranges.items():
+        total += size
+        out[crate(name)] += size
+        sub[path(name, 2)] += size
+        syms.append((size, name))
     print(f"ffi-crate-total {total / 1e6:.3f} MB in sized text symbols")
     for k, v in out.most_common(top):
         print(f"ffi-crate {v / 1e6:8.3f} {k}")

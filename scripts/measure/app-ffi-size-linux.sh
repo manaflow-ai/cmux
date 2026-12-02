@@ -6,7 +6,7 @@
 # per-package opt-level pins in cmux-app-ffi/Cargo.toml still apply.
 # --crates (first argument) also ranks the unstripped .so's code by Rust crate
 # (scripts/measure/ffi_crates.py) and lists crates linked at two versions:
-#   cmux-ci test --worktree --setup rust -- bash scripts/measure/app-ffi-size-linux.sh --crates z
+#   cmux-ci test --setup rust -- bash scripts/measure/app-ffi-size-linux.sh --crates z
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 out="$(mktemp -d "${TMPDIR:-/tmp}/app-ffi-size-linux.XXXXXX")"
@@ -36,5 +36,5 @@ for opt in "${opts[@]}"; do
 done
 if ((crates)); then
   echo "ffi-duplicate-crates (cargo tree -d, normal edges):"
-  cargo tree -p cmux-app-ffi -e normal -d --depth 0 2>/dev/null | grep -E '^[a-z]' | sort -u || true
+  cargo tree --locked -p cmux-app-ffi -e normal -d --depth 0 | awk '/^[a-z]/' | sort -u
 fi
