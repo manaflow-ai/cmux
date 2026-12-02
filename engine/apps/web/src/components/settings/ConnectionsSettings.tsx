@@ -109,6 +109,7 @@ import {
   desktopNetworkAccessStateAtom,
   refreshDesktopNetworkAccessState,
 } from "~/state/desktopNetworkAccess";
+import { getNetworkAccessBridge } from "~/cmux/networkAccessBridge";
 import { desktopWslAccessStateAtom, refreshDesktopWslState } from "~/state/desktopWslState";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
 import {
@@ -274,6 +275,8 @@ function ConnectionsSettingsContent({
   const gt = useGT();
   const m = useMessages();
   const desktopBridge = window.desktopBridge;
+  // Network access: the desktop bridge, or the cmux app's (cmux/networkAccessBridge.ts).
+  const networkBridge = getNetworkAccessBridge();
   const { environments } = useEnvironments();
   const primaryEnvironment = usePrimaryEnvironment();
   const peerLinkHosts = usePeerLinkHosts();
@@ -290,7 +293,7 @@ function ConnectionsSettingsContent({
   const currentSessionScopes = accessSessionState.data?.authenticated
     ? (accessSessionState.data.permissions ?? accessSessionState.data.scopes ?? null)
     : null;
-  const currentAuthPolicy = desktopBridge ? null : (accessSessionState.data?.auth.policy ?? null);
+  const currentAuthPolicy = networkBridge ? null : (accessSessionState.data?.auth.policy ?? null);
   const savedEnvironments = environments.filter(
     (environment) => environment.entry.target._tag !== "PrimaryConnectionTarget",
   );
@@ -456,7 +459,7 @@ function ConnectionsSettingsContent({
     reportFailure: false,
   });
   const desktopNetworkAccess = useEnvironmentQuery(
-    showsAccess && canManageLocalBackend && desktopBridge ? desktopNetworkAccessStateAtom : null,
+    showsAccess && canManageLocalBackend && networkBridge ? desktopNetworkAccessStateAtom : null,
     m,
   );
   const desktopWsl = useEnvironmentQuery(
@@ -493,7 +496,7 @@ function ConnectionsSettingsContent({
       ),
     );
   })();
-  const isLocalBackendNetworkAccessible = desktopBridge
+  const isLocalBackendNetworkAccessible = networkBridge
     ? desktopServerExposureState?.mode === "network-accessible"
     : isServerNetworkAccessible({
         authPolicy: currentAuthPolicy,
@@ -515,7 +518,7 @@ function ConnectionsSettingsContent({
 
   const handleDesktopServerExposureChange = async (checked: boolean) => {
     if (
-      !desktopBridge ||
+      !networkBridge ||
       primaryEnvironmentId === null ||
       !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
     )
@@ -523,7 +526,7 @@ function ConnectionsSettingsContent({
     setIsUpdatingDesktopServerExposure(true);
     setDesktopServerExposureMutationError(null);
     try {
-      await desktopBridge.setServerExposureMode(checked ? "network-accessible" : "local-only");
+      await networkBridge.setServerExposureMode(checked ? "network-accessible" : "local-only");
       refreshDesktopNetworkAccessState();
       setPendingDesktopServerExposureMode(null);
       setIsUpdatingDesktopServerExposure(false);
@@ -553,7 +556,7 @@ function ConnectionsSettingsContent({
 
   const handleConfirmTailscaleServeSetup = async () => {
     if (
-      !desktopBridge ||
+      !networkBridge ||
       primaryEnvironmentId === null ||
       !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
     )
@@ -562,7 +565,7 @@ function ConnectionsSettingsContent({
     setIsUpdatingTailscaleServe(true);
     setDesktopServerExposureMutationError(null);
     const settled = await settlePromise(async () => {
-      await desktopBridge.setTailscaleServeEnabled({
+      await networkBridge.setTailscaleServeEnabled({
         enabled: true,
         port: parsedTailscaleServePort,
       });
@@ -596,7 +599,7 @@ function ConnectionsSettingsContent({
 
   const handleConfirmTailscaleServeDisable = async () => {
     if (
-      !desktopBridge ||
+      !networkBridge ||
       primaryEnvironmentId === null ||
       !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
     )
@@ -604,7 +607,7 @@ function ConnectionsSettingsContent({
     setIsUpdatingTailscaleServe(true);
     setDesktopServerExposureMutationError(null);
     const settled = await settlePromise(async () => {
-      await desktopBridge.setTailscaleServeEnabled({
+      await networkBridge.setTailscaleServeEnabled({
         enabled: false,
         port: desktopServerExposureState?.tailscaleServePort ?? DEFAULT_TAILSCALE_SERVE_PORT,
       });
@@ -1245,7 +1248,7 @@ function ConnectionsSettingsContent({
     <SettingsRow
       title={searchableSetting("network-access").title}
       description={
-        desktopBridge
+        networkBridge
           ? gt("This connection cannot view or change network exposure.")
           : isLocalBackendNetworkAccessible
             ? gt(
@@ -1258,7 +1261,7 @@ function ConnectionsSettingsContent({
               : gt("Network exposure information is unavailable.")
       }
       control={
-        !desktopBridge &&
+        !networkBridge &&
         (currentAuthPolicy === "remote-reachable" || currentAuthPolicy === "loopback-browser") ? (
           <SharedTooltipTrigger
             render={
@@ -1300,7 +1303,7 @@ function ConnectionsSettingsContent({
             {...searchableSetting("connections-environment")}
             title={
               accessEnvironment?.label ??
-              (desktopBridge ? gt("This machine") : gt("Primary environment"))
+              (networkBridge ? gt("This machine") : gt("Primary environment"))
             }
             icon={
               <EnvironmentMachineIcon
@@ -1388,7 +1391,7 @@ function ConnectionsSettingsContent({
                 }
               />
             ) : null}
-            {canManageLocalBackend && desktopBridge ? (
+            {canManageLocalBackend && networkBridge ? (
               <>
                 {renderNetworkAccessRow()}
                 {renderEndpointRows()}

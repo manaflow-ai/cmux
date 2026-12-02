@@ -15,6 +15,8 @@ nonisolated private let logger = Logger(subsystem: "com.cmuxterm.app.next", cate
 ///   `{type:"close", id, code?, reason?}`, `{type:"http", id, method, path, headers, body?, bodyEncoding?}`
 /// - host to page: `{type:"open", id}`, `{type:"message", id, data}`, `{type:"close", id, code, reason}`,
 ///   `{type:"error", id, message?}`, `{type:"http", id, status, headers, body?, bodyEncoding?}`
+/// - `{type:"host", id, method, params?}` is answered by this app itself, never sent to the engine:
+///   `{type:"host", id, ok, value?, message?}` (network access, ``EngineNetworkAccess``).
 ///
 /// Only the main frame of the engine page (``pageScheme``://``pageHost``) is served. Paths are
 /// relative to the engine (`/ws?...`, `/api/...`); bodies, sockets and frames have caps. The
@@ -48,6 +50,7 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
     }
 
     private let source: any EngineConnectionSource
+    private let networkAccess: EngineNetworkAccess?
     private let limits: Limits
     private weak var webView: WKWebView?
     private var session: URLSession?
@@ -56,6 +59,7 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
     /// Opens waiting for the engine or a bearer; a close before the connection drops the id here.
     private var pendingOpens: Set<String> = []
     private var requests: [String: Task<Void, Never>] = [:]
+    private var hostCalls: [String: Task<Void, Never>] = [:]
 
     private final class Socket {
         let task: URLSessionWebSocketTask
@@ -71,8 +75,14 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
         }
     }
 
-    public init(source: any EngineConnectionSource, limits: Limits = Limits()) {
+    /// - Parameters:
+    ///   - source: The engine connection.
+    ///   - networkAccess: Answers the page's network access calls; the app's engine's by default,
+    ///     none (the calls are refused) for another source.
+    ///   - limits: Caps on what one page may ask for.
+    public init(source: any EngineConnectionSource, networkAccess: EngineNetworkAccess? = nil, limits: Limits = Limits()) {
         self.source = source
+        self.networkAccess = networkAccess ?? (source as? EngineService)?.networkAccess
         self.limits = limits
     }
 
@@ -105,6 +115,8 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
         pendingOpens.removeAll()
         for request in requests.values { request.cancel() }
         requests.removeAll()
+        for call in hostCalls.values { call.cancel() }
+        hostCalls.removeAll()
         session?.invalidateAndCancel()
         session = nil
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: Self.handlerName, contentWorld: .page)
@@ -129,6 +141,7 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
         case "send": send(id: id, data: body["data"] as? String)
         case "close": close(id: id, code: (body["code"] as? NSNumber)?.intValue, reason: body["reason"] as? String)
         case "http": http(id: id, body: body)
+        case "host": hostCall(id: id, method: body["method"] as? String, params: body["params"] as? [String: Any])
         default: deliver(["type": "error", "id": id, "message": "unknown message type"])
         }
     }
@@ -382,6 +395,33 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
             if let body { message["body"] = body }
             if base64 { message["bodyEncoding"] = "base64" }
             return message
+        }
+    }
+
+    // MARK: - Host calls
+
+    /// A call the app answers itself (``EngineNetworkAccess``). One call per id; at most 8 at once.
+    private func hostCall(id: String, method: String?, params: [String: Any]?) {
+        guard hostCalls[id] == nil, hostCalls.count < 8 else {
+            return deliver(["type": "host", "id": id, "ok": false, "message": "Too many requests."])
+        }
+        guard let method, let networkAccess, method.hasPrefix("networkAccess.") else {
+            return deliver(["type": "host", "id": id, "ok": false, "message": "Not available in this build."])
+        }
+        // The params cross to the actor as JSON (a dictionary of Any is not Sendable).
+        let encoded = params.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+        // task-owner: kept in `hostCalls` and cancelled by uninstall()
+        hostCalls[id] = Task { [weak self] in
+            let answer: [String: Any]
+            do {
+                let data = try await networkAccess.call(method: method, params: encoded)
+                let value = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+                answer = ["type": "host", "id": id, "ok": true, "value": value]
+            } catch {
+                answer = ["type": "host", "id": id, "ok": false, "message": error.localizedDescription]
+            }
+            guard let self, self.hostCalls.removeValue(forKey: id) != nil else { return }
+            self.deliver(answer)
         }
     }
 

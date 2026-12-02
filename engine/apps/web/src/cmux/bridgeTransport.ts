@@ -12,12 +12,14 @@
  *     { type: "send",  id, data }                       data = one text frame
  *     { type: "close", id, code?, reason? }
  *     { type: "http",  id, method, path, headers, body?, bodyEncoding? }
+ *     { type: "host",  id, method, params? }            a call the host answers itself (networkAccessBridge.ts)
  *   host -> page  window.__cmuxEngineBridge.receive(message)
  *     { type: "open",    id }
  *     { type: "message", id, data }
  *     { type: "close",   id, code, reason }
  *     { type: "error",   id, message? }
  *     { type: "http",    id, status, headers, body?, bodyEncoding? }
+ *     { type: "host",    id, ok, value?, message? }
  *
  * `bodyEncoding: "base64"` marks a binary body (uploads, downloads); without it the body is text.
  *
@@ -48,6 +50,12 @@ type BridgeOutgoing =
       readonly headers: Record<string, string>;
       readonly body?: string;
       readonly bodyEncoding?: "base64";
+    }
+  | {
+      readonly type: "host";
+      readonly id: string;
+      readonly method: string;
+      readonly params?: unknown;
     };
 
 export type BridgeIncoming =
@@ -62,6 +70,13 @@ export type BridgeIncoming =
       readonly headers?: Record<string, string>;
       readonly body?: string;
       readonly bodyEncoding?: "base64";
+    }
+  | {
+      readonly type: "host";
+      readonly id: string;
+      readonly ok: boolean;
+      readonly value?: unknown;
+      readonly message?: string;
     };
 
 interface MessageHandler {
@@ -100,7 +115,37 @@ const pendingHttp = new Map<
   { resolve: (response: Response) => void; reject: (error: unknown) => void; signal?: AbortSignal }
 >();
 
+const pendingHost = new Map<
+  string,
+  { resolve: (value: unknown) => void; reject: (error: unknown) => void }
+>();
+
+/**
+ * Asks the host to run `method` itself (never forwarded to the engine), for the few settings only
+ * the app owns, such as network access. Rejects with the host's message when it refuses.
+ */
+export function callCmuxHost(method: string, params?: unknown): Promise<unknown> {
+  const id = newId("host");
+  return new Promise<unknown>((resolve, reject) => {
+    pendingHost.set(id, { resolve, reject });
+    try {
+      post({ type: "host", id, method, ...(params === undefined ? {} : { params }) });
+    } catch (error) {
+      pendingHost.delete(id);
+      reject(error);
+    }
+  });
+}
+
 function receive(message: BridgeIncoming): void {
+  if (message.type === "host") {
+    const pending = pendingHost.get(message.id);
+    if (pending === undefined) return;
+    pendingHost.delete(message.id);
+    if (message.ok) pending.resolve(message.value);
+    else pending.reject(new Error(message.message ?? "The cmux app refused the request."));
+    return;
+  }
   if (message.type === "http") {
     const pending = pendingHttp.get(message.id);
     if (pending === undefined) return;
@@ -210,7 +255,7 @@ export class CmuxBridgeWebSocket extends EventTarget {
   }
 
   /** Called by `window.__cmuxEngineBridge.receive` for this socket's id. */
-  receiveFromHost(message: Exclude<BridgeIncoming, { type: "http" }>): void {
+  receiveFromHost(message: Exclude<BridgeIncoming, { type: "http" } | { type: "host" }>): void {
     switch (message.type) {
       case "open": {
         if (this.readyState !== 0) return;

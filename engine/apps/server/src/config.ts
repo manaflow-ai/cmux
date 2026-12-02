@@ -112,6 +112,8 @@ export class ServerConfig extends Context.Service<
     readonly logWebSocketEvents: boolean;
     readonly tailscaleServeEnabled: boolean;
     readonly tailscaleServePort: number;
+    /** cmux network access: the port of the private-network listeners (cmux/networkListeners.ts). */
+    readonly networkListenPort?: number | undefined;
   }
 >()("cmux-engine/config/ServerConfig") {
   static readonly layerTest = (

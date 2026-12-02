@@ -23,6 +23,10 @@ export const DesktopBackendBootstrap = Schema.Struct({
   shellEnvironmentPrepared: Schema.optionalKey(Schema.Boolean),
   tailscaleServeEnabled: Schema.Boolean,
   tailscaleServePort: PortSchema,
+  // cmux: network access. When set, the server also listens on this port on each private address
+  // of this machine (RFC 1918 LAN addresses and the tailnet address; never a public one) and
+  // re-reads the addresses on SIGHUP. Absent: loopback only.
+  networkListenPort: Schema.optionalKey(PortSchema),
   otlpTracesUrl: Schema.optional(Schema.String),
   otlpMetricsUrl: Schema.optional(Schema.String),
   otlpLogsUrl: Schema.optional(Schema.String),

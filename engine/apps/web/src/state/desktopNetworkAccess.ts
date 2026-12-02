@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { getNetworkAccessBridge } from "~/cmux/networkAccessBridge";
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
@@ -51,8 +52,9 @@ class DesktopAdvertisedEndpointsLoadError extends Schema.TaggedError<DesktopAdve
   }
 }
 
+// The upstream desktop bridge, or the cmux app's network access bridge (cmux/networkAccessBridge.ts).
 function getDesktopNetworkAccessBridge(): DesktopNetworkAccessBridge | undefined {
-  return typeof window === "undefined" ? undefined : window.desktopBridge;
+  return getNetworkAccessBridge();
 }
 
 function createDesktopNetworkAccessStateAtom(
