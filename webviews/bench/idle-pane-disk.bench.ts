@@ -16,8 +16,13 @@ import { chromium } from "playwright";
 const SETTLE_S = Number(process.argv[2] ?? 60);
 const MEASURE_S = Number(process.argv[3] ?? 600);
 const OUT = path.resolve(process.env.OUT ?? "/tmp/idle-pane-disk");
-const urls = fs.readFileSync(process.env.URLS_FILE ?? path.join(OUT, "urls.txt"), "utf8").split("\n").filter(Boolean);
-const REAL = process.env.CHROME_BIN ?? path.join(process.env.HOME ?? "", ".cache/ms-playwright/chromium-1234/chrome-linux64/chrome");
+const urls = fs
+  .readFileSync(process.env.URLS_FILE ?? path.join(OUT, "urls.txt"), "utf8")
+  .split("\n")
+  .filter(Boolean);
+const REAL =
+  process.env.CHROME_BIN ??
+  path.join(process.env.HOME ?? "", ".cache/ms-playwright/chromium-1234/chrome-linux64/chrome");
 fs.mkdirSync(OUT, { recursive: true });
 const profile = path.join(OUT, "profile");
 fs.mkdirSync(profile, { recursive: true });
@@ -75,10 +80,17 @@ function readIo(pids: number[]): Map<number, ProcIo> {
   for (const pid of pids) {
     try {
       const io = Object.fromEntries(
-        fs.readFileSync(`/proc/${pid}/io`, "utf8").trim().split("\n").map((l) => l.split(": ")).map(([k, v]) => [k, Number(v)]),
+        fs
+          .readFileSync(`/proc/${pid}/io`, "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => l.split(": "))
+          .map(([k, v]) => [k, Number(v)]),
       );
       const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
-      const comm = (/--type=(\S+)/.exec(cmd)?.[1] ?? "browser") + (/--utility-sub-type=(\S+)/.exec(cmd)?.[1] ? `:${/--utility-sub-type=(\S+)/.exec(cmd)?.[1]}` : "");
+      const comm =
+        (/--type=(\S+)/.exec(cmd)?.[1] ?? "browser") +
+        (/--utility-sub-type=(\S+)/.exec(cmd)?.[1] ? `:${/--utility-sub-type=(\S+)/.exec(cmd)?.[1]}` : "");
       m.set(pid, { write_bytes: io.write_bytes, wchar: io.wchar, comm });
     } catch {}
   }
@@ -102,7 +114,12 @@ function sizes(dir: string): Map<string, number> {
 // A short TMPDIR: Chromium's singleton socket path must fit a sockaddr_un.
 const tmp = path.join(OUT, "tmp");
 fs.mkdirSync(tmp, { recursive: true });
-const context = await chromium.launchPersistentContext(profile, { headless: true, executablePath: wrapper, env: { ...process.env, TMPDIR: tmp }, viewport: { width: 1000, height: 800 } });
+const context = await chromium.launchPersistentContext(profile, {
+  headless: true,
+  executablePath: wrapper,
+  env: { ...process.env, TMPDIR: tmp },
+  viewport: { width: 1000, height: 800 },
+});
 await context.addInitScript(initScript);
 const frames: Record<string, number>[] = [];
 const pages = [];
@@ -146,7 +163,8 @@ const rootPid = stracePid;
 console.error(`strace root pid ${rootPid}; settling ${SETTLE_S}s`);
 await Bun.sleep(SETTLE_S * 1000);
 
-const snap = async () => Promise.all(pages.map((p) => p.evaluate(() => JSON.parse(JSON.stringify((window as any).__setItemStats ?? {})))));
+const snap = async () =>
+  Promise.all(pages.map((p) => p.evaluate(() => JSON.parse(JSON.stringify((window as any).__setItemStats ?? {})))));
 const frames0 = frames.map((f) => ({ ...f }));
 const st0 = await snap();
 const io0 = readIo(chromeTree());
@@ -159,7 +177,9 @@ const io1 = readIo(chromeTree());
 const st1 = await snap();
 const sz1 = sizes(profile);
 const idb = await Promise.all(pages.map((p) => p.evaluate(() => (window as any).__idbOpens)));
-const cacheKeys = await pages[0]?.evaluate(() => (typeof caches === "undefined" ? "n/a" : caches.keys().catch(() => [])));
+const cacheKeys = await pages[0]?.evaluate(() =>
+  typeof caches === "undefined" ? "n/a" : caches.keys().catch(() => []),
+);
 await context.close();
 
 const hours = (t1 - t0) / 3600;
@@ -179,7 +199,8 @@ for (const [pid, a] of io1) {
 const lines: string[] = [];
 lines.push(`window ${(t1 - t0).toFixed(0)}s, ${pages.length} pages, ${io1.size} procs (started-before-window only)`);
 lines.push(`proc io: write_bytes ${mbh(wb)} MB/h, wchar ${mbh(wc)} MB/h`);
-for (const [t, d] of Object.entries(byType)) lines.push(`  ${t}: write_bytes ${mbh(d.wb)} MB/h wchar ${mbh(d.wc)} MB/h`);
+for (const [t, d] of Object.entries(byType))
+  lines.push(`  ${t}: write_bytes ${mbh(d.wb)} MB/h wchar ${mbh(d.wc)} MB/h`);
 
 // strace: bytes per file in the window (return value of each write).
 const perFile = new Map<string, { bytes: number; calls: number }>();
@@ -196,14 +217,24 @@ for (const l of straceLines()) {
   perFile.set(f, e);
 }
 const files = [...perFile].sort((a, b) => b[1].bytes - a[1].bytes);
-lines.push(`strace writes, profile files: ${mbh(files.filter(([f]) => f.startsWith("profile/")).reduce((s, [, e]) => s + e.bytes, 0))} MB/h`);
-for (const [f, e] of files.filter(([f]) => f.startsWith("profile/")).slice(0, 15)) lines.push(`  ${f}: ${e.bytes} B, ${e.calls} writes`);
+lines.push(
+  `strace writes, profile files: ${mbh(files.filter(([f]) => f.startsWith("profile/")).reduce((s, [, e]) => s + e.bytes, 0))} MB/h`,
+);
+for (const [f, e] of files.filter(([f]) => f.startsWith("profile/")).slice(0, 15))
+  lines.push(`  ${f}: ${e.bytes} B, ${e.calls} writes`);
 lines.push(`strace writes, non-profile fds (pipes/sockets/other), top 8:`);
-for (const [f, e] of files.filter(([f]) => !f.startsWith("profile/")).slice(0, 8)) lines.push(`  ${f}: ${e.bytes} B, ${e.calls} writes`);
+for (const [f, e] of files.filter(([f]) => !f.startsWith("profile/")).slice(0, 8))
+  lines.push(`  ${f}: ${e.bytes} B, ${e.calls} writes`);
 
 lines.push(`profile size deltas (top 10):`);
-const deltas = [...new Set([...sz0.keys(), ...sz1.keys()])].map((k) => [k, (sz1.get(k) ?? 0) - (sz0.get(k) ?? 0)] as const);
-for (const [k, d] of deltas.filter(([, d]) => d !== 0).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 10)) lines.push(`  ${k}: ${d} B`);
+const deltas = [...new Set([...sz0.keys(), ...sz1.keys()])].map(
+  (k) => [k, (sz1.get(k) ?? 0) - (sz0.get(k) ?? 0)] as const,
+);
+for (const [k, d] of deltas
+  .filter(([, d]) => d !== 0)
+  .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+  .slice(0, 10))
+  lines.push(`  ${k}: ${d} B`);
 
 const keyAgg = new Map<string, { calls: number; bytes: number; changed: number }>();
 st1.forEach((s, i) => {
@@ -229,7 +260,9 @@ const mins = (t1 - t0) / 60;
 lines.push(`ws frames received per minute per page:`);
 for (const [k, v] of Object.entries(methodAgg).sort((a, b) => b[1] - a[1]))
   if (v) lines.push(`  ${k}: ${(v / mins / pages.length).toFixed(2)}`);
-lines.push(`indexedDB.open names: ${JSON.stringify([...new Set(idb.flat())])}; cache keys: ${JSON.stringify(cacheKeys)}`);
+lines.push(
+  `indexedDB.open names: ${JSON.stringify([...new Set(idb.flat())])}; cache keys: ${JSON.stringify(cacheKeys)}`,
+);
 const report = lines.join("\n");
 fs.writeFileSync(path.join(OUT, "report.txt"), report + "\n");
 console.log(report);

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Setup for bench/idle-pane-disk.bench.ts (goal idle-gpu-disk): a scratch acpmux daemon with N idle chats on the test
-# fake agent, the webviews Vite dev server, then the bench over one pane page per chat. Stops what it started on exit.
+# fake agent, a build of the agent pane on a static server, then the bench over one pane page per chat. Stops what it started on exit.
 #   bash bench/idle-pane-disk.sh [chats=10] [settleS=60] [measureS=600]
 # ACPMUX_BIN overrides the daemon binary (default: cmux-tui/target/debug/acpmux). OUT (default /tmp/idle-pane-disk) holds
 # the scratch home, profile, strace log and report.txt.
@@ -32,13 +32,17 @@ trap cleanup EXIT
 export ACPMUX_HOME="$home" ACPMUX_SOCKET="$home/acpmux.sock"
 setsid bash -c 'cd "$0" && exec "$@"' "$cwd" "$bin" daemon run --listen "127.0.0.1:$port" --token "$token" --allow-dev-origin "$origin" --dev \
   </dev/null >"$out/daemon.log" 2>&1 & pids+=($!)
-CMUX_WEBVIEWS_DEV_PORT="$vport" CMUX_WEBVIEWS_DEV_STATE_DIR="$home" setsid bash -c 'cd "$0" && exec bun run dev' "$webviews" \
-  </dev/null >"$out/vite.log" 2>&1 & pids+=($!)
+# The shipped pane is a build (scripts/cmux-next/build-agent-pane-web.sh), not a dev server: no HMR socket or file
+# watcher (a whole-repo `bun run dev` also runs out of inotify instances on shared hosts).
+(cd "$webviews" && bun run protocol:codegen >/dev/null && bunx vp build --config vite.config.acpmux-pane.mjs \
+  --outDir "$out/pane" --emptyOutDir --logLevel error) >"$out/vite.log" 2>&1
+setsid python3 -m http.server "$vport" --bind 127.0.0.1 --directory "$out/pane" </dev/null >>"$out/vite.log" 2>&1 & pids+=($!)
 for _ in $(seq 120); do [ -S "$ACPMUX_SOCKET" ] && curl -s -o /dev/null "$origin/" && break; sleep 1; done
+[ -S "$ACPMUX_SOCKET" ] && curl -sf -o /dev/null "$origin/" || { echo "daemon or pane server did not start; see $out" >&2; exit 1; }
 : >"$out/urls.txt"
 for i in $(seq "$chats"); do
   sid="$(cd "$cwd" && "$bin" new acp --json -d -m fake "idle disk chat $i" | python3 -c 'import json,sys;print(json.load(sys.stdin)["sessionId"])')"
-  echo "$origin/agent-pane/#endpoint=ws://127.0.0.1:$port/&token=$token&cwd=$cwd&editor=$origin&session=$sid" >>"$out/urls.txt"
+  echo "$origin/#endpoint=ws://127.0.0.1:$port/&token=$token&cwd=$cwd&editor=$origin&session=$sid" >>"$out/urls.txt"
 done
 echo "chats: $(wc -l <"$out/urls.txt")" >&2
 cd "$webviews" && OUT="$out" URLS_FILE="$out/urls.txt" bun bench/idle-pane-disk.bench.ts "$settle" "$measure"
