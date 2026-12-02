@@ -199,7 +199,8 @@ fn main() -> std::process::ExitCode {
                 Paths::new(&home).tools_socket
             });
             let subagent = flags.value("role") == Some("subagent");
-            match optchat_chief::mcp::run(&socket, subagent) {
+            let named_home = flags.value("mux-home").map(PathBuf::from);
+            match optchat_chief::mcp::run(&socket, subagent, named_home.as_deref()) {
                 Ok(()) => 0,
                 Err(e) => {
                     eprintln!("optchat-chief mcp: {e}");

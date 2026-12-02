@@ -47,7 +47,7 @@ const WAIT_REMIND: Duration = Duration::from_secs(300);
 pub fn wait_for_catalog(source: &Source, log: &dyn Fn(&str)) -> serde_json::Value {
     let started = Instant::now();
     let mut wait = WAIT_FIRST;
-    let mut said: Option<(bool, Instant)> = None;
+    let mut said: Option<(String, Instant)> = None;
     loop {
         let missing = source.file_missing().map(std::path::Path::to_path_buf);
         let tried = match &missing {
@@ -69,11 +69,12 @@ pub fn wait_for_catalog(source: &Source, log: &dyn Fn(&str)) -> serde_json::Valu
                 return answer;
             }
             Err(why) => {
-                let kind = missing.is_some();
-                let repeat = said.is_some_and(|(k, at)| k == kind && at.elapsed() < WAIT_REMIND);
+                let repeat = said
+                    .as_ref()
+                    .is_some_and(|(said, at)| *said == why && at.elapsed() < WAIT_REMIND);
                 if !repeat {
                     log(&why);
-                    said = Some((kind, Instant::now()));
+                    said = Some((why, Instant::now()));
                 }
             }
         }

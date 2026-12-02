@@ -198,3 +198,32 @@ fn a_chat_whose_lock_path_is_longer_than_sun_path_still_locks() {
     let second = open(&long, 128_000, instant(200));
     assert_eq!(second.append(Kind::User, "now yours").unwrap(), 1);
 }
+
+/// A host from before the alias bound `<dir>/lock` by a short spelling of a
+/// directory whose canonical path is long: a new opener by that spelling
+/// must see it as the holder, not bind the alias beside it.
+#[test]
+fn a_live_plain_lock_of_an_older_host_holds_a_long_chat() {
+    let root = tempfile::tempdir().unwrap();
+    let long = root
+        .path()
+        .join("a-very-long-capture-lease-home-0123456789abcdef")
+        .join(".cmux/chief/isolated/a-long-build-tag-and-bundle-id-capslot1")
+        .join("optchat/chat");
+    std::fs::create_dir_all(&long).unwrap();
+    let link = root.path().join("l");
+    std::os::unix::fs::symlink(&long, &link).unwrap();
+    // The older host: a live socket at the short spelling.
+    let older = UnixListener::bind(link.join("lock")).unwrap();
+    let r = OptChat::open_with(
+        &link,
+        config(128_000).0,
+        instant(200),
+        std::sync::Arc::new(SystemClock),
+    );
+    assert!(matches!(r, Err(Error::Locked)));
+    // Once it is gone (its socket refuses), the chat opens.
+    drop(older);
+    let chat = open(&link, 128_000, instant(200));
+    assert_eq!(chat.append(Kind::User, "mine").unwrap(), 0);
+}

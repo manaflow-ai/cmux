@@ -80,6 +80,12 @@ impl ChatLock {
         let path = socket_path(dir);
         crate::short_socket::prepare(&path).map_err(LockError::Io)?;
         if crate::short_socket::is_alias(&path) {
+            // A host from before the alias binds `<dir>/lock` by the spelling
+            // it was given, when that fits: a live one there holds the chat.
+            let plain = dir.join("lock");
+            if crate::short_socket::fits(&plain) && UnixStream::connect(&plain).is_ok() {
+                return Err(LockError::Held);
+            }
             // Best effort: only a person reads it.
             let _ = fs::write(dir.join("lock.alias"), format!("{}\n", path.display()));
         }

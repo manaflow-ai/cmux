@@ -884,7 +884,13 @@ pub fn chief_mcp_servers(paths: &Paths, exe: &str, cmux_cli: Option<&Path>) -> V
     let mut servers = vec![json!({
         "name": "optchat",
         "command": exe,
-        "args": ["mcp", "--socket", paths.tools_socket.display().to_string()],
+        "args": [
+            "mcp",
+            "--socket",
+            paths.tools_socket.display().to_string(),
+            "--mux-home",
+            paths.home.display().to_string(),
+        ],
         "env": {},
     })];
     if let Some(cli) = cmux_cli {

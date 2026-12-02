@@ -67,11 +67,16 @@ impl Source {
     }
 
     /// The source a host of Chief home `home` waits on: the configured one
-    /// ([`Source::from_env`]), else the home's own endpoint file, which the
-    /// app writes once its engine is ready.
+    /// ([`Source::from_env`]), else the endpoint file the app writes once its
+    /// engine is ready: under `$CMUX_CHIEF_HOME` when set (a brain the daemon
+    /// starts runs in a home below it, `<chief home>/c/<id>`), else `home`'s.
     pub fn for_home(home: &Path) -> Source {
-        Source::from_env()
-            .unwrap_or_else(|| Source::File(home.join("state").join(ENDPOINT_FILE_NAME)))
+        Source::from_env().unwrap_or_else(|| {
+            let root = std::env::var_os("CMUX_CHIEF_HOME")
+                .filter(|v| !v.is_empty())
+                .map_or_else(|| home.to_owned(), PathBuf::from);
+            Source::File(root.join("state").join(ENDPOINT_FILE_NAME))
+        })
     }
 
     /// The endpoint file this source names when it is missing (None: present,
