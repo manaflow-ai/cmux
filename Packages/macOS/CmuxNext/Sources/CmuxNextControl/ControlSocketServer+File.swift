@@ -214,10 +214,20 @@ extension ControlSocketServer {
                 socketFileLog.notice("socket owner lock not made at \(lockPath, privacy: .public): \(reason, privacy: .public)")
                 return nil
             }
-            guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-                let code = errno
+            var owner = stat()
+            guard fstat(descriptor, &owner) == 0, owner.st_uid == getuid(), owner.st_mode & S_IFMT == S_IFREG else {
+                // Another user's file (a shared folder): no lock, as before there was one; it never keeps this server off.
                 close(descriptor)
-                if code == EWOULDBLOCK { throw StartError.addressInUse(path) }
+                socketFileLog.notice("socket owner lock not taken at \(lockPath, privacy: .public): not this user's file")
+                return nil
+            }
+            switch lockExclusively(descriptor) {
+            case .taken: break
+            case .held:
+                close(descriptor)
+                throw StartError.addressInUse(path)
+            case .failed(let code):
+                close(descriptor)
                 let reason = String(cString: strerror(code))
                 socketFileLog.notice("socket owner lock not taken at \(lockPath, privacy: .public): \(reason, privacy: .public)")
                 return nil
@@ -241,11 +251,31 @@ extension ControlSocketServer {
         close(descriptor)
     }
 
+    enum ExclusiveLock: Equatable { case taken, held, failed(Int32) }
+
+    /// `flock(LOCK_EX)` without waiting on an owner. Another server holds the lock exclusively for its whole life;
+    /// ``isOwnerLockHeld(for:)`` probes hold it shared for a few microseconds. A refused exclusive lock that a
+    /// shared one then gets was only probes: try again (bounded), rather than read a probe as a live owner.
+    static func lockExclusively(_ descriptor: Int32) -> ExclusiveLock {
+        for _ in 0..<1_000 {
+            if flock(descriptor, LOCK_EX | LOCK_NB) == 0 { return .taken }
+            guard errno == EWOULDBLOCK else { return .failed(errno) }
+            guard flock(descriptor, LOCK_SH | LOCK_NB) == 0 else {
+                return errno == EWOULDBLOCK ? .held : .failed(errno)
+            }
+            flock(descriptor, LOCK_UN)
+        }
+        return .held
+    }
+
     /// Whether another server (another process, or another server in this one) holds the owner lock of `path`.
+    /// Another user's lock file never counts.
     static func isOwnerLockHeld(for path: String) -> Bool {
         let descriptor = open(ownerLockPath(for: path), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard descriptor >= 0 else { return false }
         defer { close(descriptor) }
+        var owner = stat()
+        guard fstat(descriptor, &owner) == 0, owner.st_uid == getuid() else { return false }
         guard flock(descriptor, LOCK_SH | LOCK_NB) == 0 else { return errno == EWOULDBLOCK }
         flock(descriptor, LOCK_UN)
         return false
