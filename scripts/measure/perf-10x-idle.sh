@@ -104,7 +104,8 @@ axes="" items="1,10,100" visible_items="1,4,10" settled=90
 settings_json="" adblock_off="" print_settings=""
 published_app="" reload_config=() purge=() release=() attribute=() crash_env=() vmmap=() settings=()
 gpu=() agent_report=() snapshot=() runs=""
-suite=""
+suite="" app_sha="" producer_job=""
+actual_tool_sha=""
 for arg in "$@"; do
   case "$arg" in
     --config=*) reload_config=(--config "${arg#--config=}") ;;
@@ -138,6 +139,8 @@ for arg in "$@"; do
     snapshot=1) snapshot=(1) ;;
     runs=*) runs="${arg#runs=}" ;;
     suite=*) suite="${arg#suite=}" ;;
+    app_sha=*) app_sha="${arg#app_sha=}" ;;
+    producer_job=*) producer_job="${arg#producer_job=}" ;;
     *) echo "perf-10x-idle.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
@@ -156,10 +159,20 @@ rm -rf "$work"
 mkdir -p "$work"
 echo "PERF-IDLE-MACHINE host=$(scutil --get ComputerName 2>/dev/null || hostname) sha=$(git rev-parse HEAD) cores=$(sysctl -n hw.ncpu) ram_gb=$(( $(sysctl -n hw.memsize) / 1073741824 )) macos=$(sw_vers -productVersion) load=\"$(uptime | sed 's/.*load averages*: //')\""
 if [[ -n "${CMUX_CI_TOOL_APPZIP:-}" ]]; then
+  app_sha="${app_sha:-${CMUX_CI_TOOL_APPZIP_SOURCE_SHA:-}}"
+  producer_job="${producer_job:-${CMUX_CI_TOOL_APPZIP_PRODUCER_JOB:-}}"
+  [[ -n "$app_sha" ]] || { echo "perf-10x-idle: prebuilt app has no app_sha= producer identity" >&2; exit 3; }
+  [[ -n "$producer_job" ]] || { echo "perf-10x-idle: prebuilt app has no producer_job= producer identity" >&2; exit 3; }
   mkdir -p "$work/prebuilt"
   ditto -x -k "$CMUX_CI_TOOL_APPZIP" "$work/prebuilt"
   app="$(ls -d "$work"/prebuilt/*.app "$work"/prebuilt/*/*.app 2>/dev/null | head -n 1 || true)"
   [[ -n "$app" && -d "$app" ]] || { echo "perf-10x-idle: app zip had no .app bundle" >&2; exit 3; }
+  expected_tool_sha="${CMUX_CI_TOOL_APPZIP_SHA256#sha256:}"
+  actual_tool_sha="$(shasum -a 256 "$CMUX_CI_TOOL_APPZIP" | awk '{print $1}')"
+  [[ -n "$expected_tool_sha" && "$actual_tool_sha" == "$expected_tool_sha" ]] || {
+    echo "perf-10x-idle: app zip digest mismatch expected=${expected_tool_sha:-unset} actual=$actual_tool_sha" >&2
+    exit 3
+  }
   echo "PERF-IDLE-APP prebuilt-tool ${app##*/}"
 elif [[ -n "$published_app" ]]; then
   if [[ "$published_app" == nightly ]]; then
@@ -197,6 +210,8 @@ app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$work/reload.log" | tail -n 1)"
 fi
 tui="$app/Contents/Resources/bin/cmux-tui"
 [ -x "$tui" ] || { echo "perf-10x-idle: no bundled cmux-tui at $tui" >&2; exit 1; }
+app_sha="${app_sha:-$(git rev-parse HEAD)}"
+producer_job="${producer_job:-${CMUX_CI_JOB_ID:-local-build}}"
 status=0
 
 # Runs "$@" with its output in the log file $1, printing one line every 5 min while it runs. The controller stops
@@ -216,12 +231,37 @@ logged() {
 
 if [[ "$suite" == memory-agents ]]; then
   [[ -n "$agents" ]] || agents=10
+  if [[ -n "${CMUX_CI_TOOL_APPZIP:-}" ]]; then
+    "$root/scripts/cmux-next/check-no-bench-hooks.sh" --expect "$app" > "$work/bench-hooks.txt" || {
+      cat "$work/bench-hooks.txt" >&2 || true
+      exit 3
+    }
+  fi
   logged "$work/memory-agents.log" python3 scripts/cmux-next/memory-agents-cron.py \
-    --app "$app" --json "$work/memory-agents.json" --out "$work" \
+    --app "$app" --json "$work/report.json" --out "$work" \
     --agents "$agents" --measure "$measure" --settled-at "$settled" --no-app-vm \
     || status=$?
-  [[ -f "$work/memory-agents.json" ]] || { echo "perf-10x-idle: memory-agents wrote no report" >&2; exit "${status:-1}"; }
-  cat "$work/memory-agents.json"
+  [[ -f "$work/report.json" ]] || { echo "perf-10x-idle: memory-agents wrote no report" >&2; exit "${status:-1}"; }
+  python3 - "$work/report.json" "$app_sha" "$producer_job" "$actual_tool_sha" "$(git rev-parse HEAD)" <<'PY'
+import json
+import os
+import sys
+
+path, app_sha, producer_job, app_zip_sha, harness_sha = sys.argv[1:]
+with open(path, encoding="utf-8") as handle:
+    report = json.load(handle)
+report["provenance"] = {
+    "app_sha": app_sha or None,
+    "producer_job": producer_job or None,
+    "app_zip_sha256": app_zip_sha or None,
+    "harness_sha": harness_sha,
+    "bench_hooks": os.path.exists(os.path.join(os.path.dirname(path), "bench-hooks.txt")),
+}
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(report, handle, indent=1)
+    handle.write("\n")
+PY
+  cat "$work/report.json"
   exit "$status"
 fi
 
