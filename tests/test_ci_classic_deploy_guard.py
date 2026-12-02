@@ -456,11 +456,20 @@ class LiveProductionBaselineTests(unittest.TestCase):
                       check)
         self.assertEqual(CFG["deploy_guard"]["production_domain"], "cmux.com")
 
-    def test_the_docs_caller_judges_from_the_same_live_deploy(self) -> None:
+    def test_the_docs_caller_stays_on_the_green_baseline(self) -> None:
+        # Review of #72548: live on cmux.com does not mean the docs projects shipped it; docs refuses past a refusal.
         text = DOCS.read_text()
         guard_job = text[text.index("  guard:"):text.index("  nightly:")]
-        self.assertIn("VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}", guard_job)
-        self.assertIn("VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}", guard_job)
+        self.assertNotIn("VERCEL_TOKEN", guard_job)
+        self.assertNotIn("VERCEL_ORG_ID", guard_job)
+
+    def test_a_dirty_cli_deploy_is_not_a_baseline(self) -> None:
+        # Review of #72548: a hand deploy from an edited tree does not serve the commit it names.
+        for key in ("gitDirty", "githubCommitDirty"):
+            live = production(A)
+            live["meta"][key] = "1"
+            api = live_api(live, {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [A, B])
+            self.assertEqual(self.run_live(api)[0], 1, key)
 
 
 class CancelTests(unittest.TestCase):
