@@ -3,9 +3,12 @@
 //! port's bootstrap name, starts the real binary on the socket, signs consent tokens with the key
 //! it gave, and receives frames as Mach messages with the kernel's audit trailer, reading each
 //! IOSurface back. The synthetic source (bench builds) stands in for ScreenCaptureKit, which needs
-//! a Screen Recording grant no test runner holds, and the synthetic location
+//! a Screen Recording grant no test runner holds, the synthetic location
 //! (`CMUX_RD_SYNTHETIC_LOCATION=1`, bench builds) for CoreLocation, which needs a Location Services
-//! grant; everything else is the shipping path.
+//! grant, and the synthetic camera and microphone (`camera:synthetic`, `microphone:synthetic`,
+//! bench builds) for AVFoundation's devices, which fleet Macs lack, as they lack their grants. The
+//! microphone's audio arrives on a second port the test checks in, as the app does; everything else
+//! is the shipping path.
 //!
 //! Run: `cargo test --features bench,browser-capture --test browser_capture` (macOS).
 
@@ -25,6 +28,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const HELLO_ID: i32 = 0x636d_7800;
 const FRAME_ID: i32 = 0x636d_7801;
+/// `CmuxCaptureAudio`'s message id ('caud'): one 10 ms quantum of a page's microphone.
+const AUDIO_ID: i32 = 0x6361_7564;
+/// The audio port's queue limit: 200 ms of quanta (the app's receiver contract).
+const AUDIO_QUEUE: i32 = 20;
 const MACH_RCV_MSG: i32 = 0x0000_0002;
 const MACH_RCV_TIMEOUT: i32 = 0x0000_0100;
 /// `MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT)`: the sender's audit token in the trailer.
@@ -78,7 +85,8 @@ unsafe extern "C" {
     fn CFRelease(object: *const c_void);
 }
 
-/// The app's frame port: a receive right checked in under a fresh name, destroyed on drop.
+/// The app's frame port (or its audio port): a receive right checked in under a fresh name,
+/// destroyed on drop.
 struct FramePort {
     port: u32,
     name: String,
@@ -86,6 +94,11 @@ struct FramePort {
 
 impl FramePort {
     fn check_in() -> Self {
+        Self::check_in_with(1)
+    }
+
+    /// A port whose queue holds at most `limit` messages.
+    fn check_in_with(limit: i32) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let name = format!(
@@ -98,7 +111,6 @@ impl FramePort {
         // SAFETY: the process's bootstrap port, a NUL-terminated name, a valid out-pointer.
         let result = unsafe { bootstrap_check_in(bootstrap_port, text.as_ptr(), &raw mut port) };
         assert_eq!(result, 0, "bootstrap_check_in {name}");
-        let limit = 1i32;
         // SAFETY: our own receive right; one mach_port_limits_t (its queue limit).
         let result = unsafe {
             mach_port_set_attributes(
@@ -109,7 +121,7 @@ impl FramePort {
                 1,
             )
         };
-        assert_eq!(result, 0, "queue limit 1");
+        assert_eq!(result, 0, "queue limit {limit}");
         Self { port, name }
     }
 
@@ -117,8 +129,8 @@ impl FramePort {
     /// the trailer).
     fn receive(&self, timeout: Duration) -> Option<Received> {
         #[repr(C, align(8))]
-        struct Buffer([u8; 512]);
-        let mut buffer = Buffer([0; 512]);
+        struct Buffer([u8; 8192]);
+        let mut buffer = Buffer([0; 8192]);
         // SAFETY: a receive into our own buffer of the size given, from our own receive right.
         let result = unsafe {
             mach_msg(
@@ -204,6 +216,43 @@ impl Received {
         };
         Frame { stream: u64_at(40), sequence: u64_at(48), size, marker }
     }
+
+    fn quantum(&self) -> Quantum {
+        assert_eq!(self.id, AUDIO_ID, "an audio message");
+        let bits = u32::from_le_bytes(self.body[0..4].try_into().unwrap());
+        assert_eq!(bits & 0x8000_0000, 0, "not complex: the samples are inline");
+        let u32_at = |at: usize| u32::from_le_bytes(self.body[at..at + 4].try_into().unwrap());
+        let u64_at = |at: usize| u64::from_le_bytes(self.body[at..at + 8].try_into().unwrap());
+        let (frames, channels) = (u32_at(40), u32_at(44));
+        assert_eq!(u32_at(52), 0, "reserved");
+        let samples: Vec<f32> = self.body[64..]
+            .chunks_exact(4)
+            .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+            .collect();
+        assert_eq!(samples.len(), (frames * channels) as usize, "frames x channels samples");
+        Quantum {
+            stream: u64_at(24),
+            sequence: u64_at(32),
+            frames,
+            channels,
+            rate: u32_at(48),
+            timestamp_us: u64_at(56) as i64,
+            samples,
+        }
+    }
+}
+
+/// One received audio message (`CmuxCaptureAudio`, src/mac/frame_port.rs): a 24-byte header, then
+/// stream, sequence, frames, channels, rate, reserved and timestamp_us, then the samples.
+#[derive(Debug)]
+struct Quantum {
+    stream: u64,
+    sequence: u64,
+    frames: u32,
+    channels: u32,
+    rate: u32,
+    timestamp_us: i64,
+    samples: Vec<f32>,
 }
 
 /// The worker as the app runs it, and the app's ends of both channels.
@@ -212,6 +261,8 @@ struct App {
     lines: BufReader<UnixStream>,
     control: UnixStream,
     frames: FramePort,
+    /// The audio port, when the app named one in hello (its pages' microphones).
+    audio: Option<FramePort>,
     key: [u8; 32],
 }
 
@@ -240,7 +291,13 @@ impl App {
             .unwrap();
         let lines = BufReader::new(control.try_clone().unwrap());
         let key: [u8; 32] = std::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(11));
-        Self { child, lines, control, frames: FramePort::check_in(), key }
+        Self { child, lines, control, frames: FramePort::check_in(), audio: None, key }
+    }
+
+    /// The app checks in an audio port too, and names it in hello.
+    fn with_audio(mut self) -> Self {
+        self.audio = Some(FramePort::check_in_with(AUDIO_QUEUE));
+        self
     }
 
     fn send(&mut self, line: &Value) {
@@ -269,13 +326,22 @@ impl App {
     fn hello(&mut self) -> u32 {
         let key = hex(&self.key);
         let name = self.frames.name.clone();
-        self.send(&json!({ "hello": { "version": 1, "key": key, "frames": name } }));
+        let mut hello = json!({ "version": 1, "key": key, "frames": name });
+        if let Some(audio) = &self.audio {
+            hello["audio"] = json!(audio.name);
+        }
+        self.send(&json!({ "hello": hello }));
         let ready = self.answer();
         let pid = ready["ready"]["pid"].as_u64().unwrap_or_else(|| panic!("ready: {ready}")) as u32;
         assert_eq!(pid, self.child.id(), "ready names the worker");
         let hello = self.frames.receive(ANSWER).expect("the frame port's hello");
         assert_eq!(hello.id, HELLO_ID);
         assert_eq!(hello.pid, pid, "the kernel's audit trailer names the worker");
+        // The audio port's first message is the same hello, so the app pins each port's sender.
+        if let Some(audio) = &self.audio {
+            let hello = audio.receive(ANSWER).expect("the audio port's hello");
+            assert_eq!((hello.id, hello.pid), (HELLO_ID, pid), "the audio port's hello");
+        }
         pid
     }
 
@@ -311,6 +377,7 @@ fn grant() -> String {
 }
 
 /// What the app signs for one start, and the start line itself.
+#[derive(Clone)]
 struct Ask {
     id: u64,
     kind: &'static str,
@@ -397,7 +464,7 @@ fn browser_capture_errors_name_the_request_they_answer() {
         ("consent_refused", &json!(1), &json!("start")),
         "{line}"
     );
-    app.send(&json!({ "request_permission": { "id": 1, "kind": "camera" } }));
+    app.send(&json!({ "request_permission": { "id": 1, "kind": "contacts" } }));
     let line = app.answer();
     assert_eq!(
         (&line["error"]["id"], &line["error"]["of"]),
@@ -668,4 +735,308 @@ fn browser_location_reaches_pages_only_while_one_the_person_allowed_is_open() {
     assert_eq!(open_location(&mut app, 3, 9)["location"]["status"], 2);
     app.control.shutdown(std::net::Shutdown::Both).unwrap();
     assert_eq!(app.exit_code(), Some(0));
+}
+
+impl Ask {
+    /// A page's camera: kind `camera`, source `camera:<Chromium's device id>`.
+    fn camera(id: u64, source: &'static str) -> Self {
+        Self {
+            id,
+            kind: "camera",
+            source,
+            grant: grant(),
+            browser: 7,
+            origin: "https://meet.example",
+            not_after_ms: now_ms() + 60_000,
+        }
+    }
+
+    /// A page's microphone: kind `microphone`, source `microphone:<CoreAudio UID or default>`.
+    fn microphone(id: u64, source: &'static str) -> Self {
+        Self { kind: "microphone", ..Self::camera(id, source) }
+    }
+
+    /// A camera start: the page asked for at most 640x480 at 30 fps.
+    fn camera_line(&self, token: &str) -> Value {
+        json!({ "start": {
+            "id": self.id, "kind": self.kind, "source": self.source, "grant": self.grant,
+            "browser": self.browser, "origin": self.origin, "not_after_ms": self.not_after_ms,
+            "token": token, "fps": 30, "max_width": 640, "max_height": 480,
+        } })
+    }
+
+    /// A microphone start: 48 kHz with `channels` channels.
+    fn microphone_line(&self, token: &str, channels: u32) -> Value {
+        json!({ "start": {
+            "id": self.id, "kind": self.kind, "source": self.source, "grant": self.grant,
+            "browser": self.browser, "origin": self.origin, "not_after_ms": self.not_after_ms,
+            "token": token, "rate": 48_000, "channels": channels,
+        } })
+    }
+}
+
+/// The worker as the app runs it for pages' cameras and microphones: hello names an audio port.
+fn with_devices() -> App {
+    App::start().with_audio()
+}
+
+/// The synthetic microphone's ramp starts each quantum at its sequence (mod 4096) / 4096.
+fn first_sample(sequence: u64) -> f32 {
+    (sequence % 4096) as f32 / 4096.0
+}
+
+#[test]
+fn browser_camera_and_microphone_start_only_with_the_apps_consent_for_that_device() {
+    let mut app = with_devices();
+    app.hello();
+    let key = app.key;
+
+    // No token at all, one that is not a token, and one made with another key.
+    let ask = Ask::camera(1, "camera:synthetic");
+    let mut tokenless = ask.camera_line("");
+    tokenless["start"].as_object_mut().unwrap().remove("token");
+    app.send(&tokenless);
+    assert_eq!(error_code(&app.answer()), "bad_request");
+    app.send(&ask.camera_line("not-a-token"));
+    assert_eq!(error_code(&app.answer()), "consent_refused");
+    app.send(&ask.camera_line(&ask.token(&[9u8; 32])));
+    assert_eq!(error_code(&app.answer()), "consent_refused");
+
+    // A screen's, a location's or the other device's token never starts a camera or a microphone.
+    let screen = Ask::synthetic(2);
+    let token = screen.token(&key);
+    let as_camera = Ask { kind: "camera", source: "camera:synthetic", ..screen.clone() };
+    app.send(&as_camera.camera_line(&token));
+    assert_eq!(error_code(&app.answer()), "consent_refused", "a screen token starts no camera");
+    let as_microphone = Ask { kind: "microphone", source: "microphone:synthetic", ..screen };
+    app.send(&as_microphone.microphone_line(&token, 1));
+    assert_eq!(error_code(&app.answer()), "consent_refused", "a screen token starts no microphone");
+    let location = Ask::location(3, 7);
+    let token = location.token(&key);
+    let as_camera = Ask { kind: "camera", source: "camera:synthetic", ..location };
+    app.send(&as_camera.camera_line(&token));
+    assert_eq!(error_code(&app.answer()), "consent_refused", "a location token starts no camera");
+    let microphone = Ask::microphone(4, "microphone:synthetic");
+    let token = microphone.token(&key);
+    let as_camera = Ask { kind: "camera", source: "camera:synthetic", ..microphone };
+    app.send(&as_camera.camera_line(&token));
+    assert_eq!(error_code(&app.answer()), "consent_refused", "a microphone token starts no camera");
+
+    // And the reverse: a camera's token starts no screen capture, location session or microphone.
+    let camera = Ask::camera(5, "camera:synthetic");
+    let token = camera.token(&key);
+    let as_screen = Ask { kind: "display", source: "synthetic", ..camera.clone() };
+    app.send(&as_screen.line(&token));
+    assert_eq!(error_code(&app.answer()), "consent_refused", "a camera token starts no screen");
+    app.send(&camera.open_line(&token));
+    assert_eq!(refused(&app.answer()), 5, "a camera token opens no location session");
+    let as_microphone =
+        Ask { kind: "microphone", source: "microphone:synthetic", ..camera.clone() };
+    app.send(&as_microphone.microphone_line(&token, 1));
+    assert_eq!(error_code(&app.answer()), "consent_refused", "a camera token starts no microphone");
+
+    // The app's own token for this camera starts it, once.
+    app.send(&camera.camera_line(&token));
+    let started = app.answer();
+    assert_eq!(started["started"]["id"], 5, "{started}");
+    let replay = Ask { id: 6, ..camera };
+    app.send(&replay.camera_line(&token));
+    assert_eq!(error_code(&app.answer()), "consent_refused", "a grant starts one camera");
+
+    // The same for a microphone.
+    let microphone = Ask::microphone(7, "microphone:synthetic");
+    let token = microphone.token(&key);
+    app.send(&microphone.microphone_line(&token, 1));
+    let started = app.answer();
+    assert_eq!(started["started"], json!({ "id": 7, "rate": 48_000, "channels": 1 }), "{started}");
+    let replay = Ask { id: 8, ..microphone };
+    app.send(&replay.microphone_line(&token, 1));
+    assert_eq!(error_code(&app.answer()), "consent_refused", "a grant starts one microphone");
+}
+
+#[test]
+fn browser_camera_sends_each_frame_as_a_surface_from_the_worker_and_stops_on_stop() {
+    let mut app = with_devices();
+    let pid = app.hello();
+    let ask = Ask::camera(41, "camera:synthetic");
+    app.send(&ask.camera_line(&ask.token(&app.key)));
+    let started = app.answer();
+    assert_eq!(started["started"], json!({ "id": 41, "width": 640, "height": 480 }), "{started}");
+
+    let mut last = 0;
+    // More frames than the worker's ring has surfaces: reused surfaces carry their own frame.
+    for _ in 0..12 {
+        let message = app.frames.receive(ANSWER).expect("a camera frame");
+        assert_eq!(message.pid, pid, "every frame's audit trailer names the worker");
+        let frame = message.frame();
+        assert_eq!(frame.stream, 41);
+        assert!(frame.sequence > last, "frames arrive in order: {frame:?} after {last}");
+        last = frame.sequence;
+        assert_eq!(frame.size, (640, 480), "at most the size the page asked for");
+        assert_eq!(
+            frame.marker,
+            Some((frame.sequence & 0xffff) as u32),
+            "the surface holds that frame's picture"
+        );
+    }
+
+    app.send(&json!({ "stop": { "id": 41 } }));
+    assert_eq!(app.answer()["stopped"]["id"], 41);
+    while app.frames.receive(Duration::ZERO).is_some() {}
+    assert!(app.frames.receive(Duration::from_millis(500)).is_none(), "no frame after stop");
+}
+
+#[test]
+fn browser_microphone_sends_each_10_ms_quantum_on_the_audio_port_in_sequence() {
+    for channels in [1u32, 2] {
+        let mut app = with_devices();
+        let pid = app.hello();
+        let ask = Ask::microphone(51, "microphone:synthetic");
+        app.send(&ask.microphone_line(&ask.token(&app.key), channels));
+        let started = app.answer();
+        assert_eq!(
+            started["started"],
+            json!({ "id": 51, "rate": 48_000, "channels": channels }),
+            "{started}"
+        );
+        let audio = app.audio.as_ref().unwrap();
+        let mut last: Option<(u64, i64)> = None;
+        for _ in 0..30 {
+            let message = audio.receive(ANSWER).expect("a quantum");
+            assert_eq!(message.pid, pid, "every quantum's audit trailer names the worker");
+            let quantum = message.quantum();
+            assert_eq!(
+                (quantum.stream, quantum.frames, quantum.channels, quantum.rate),
+                (51, 480, channels, 48_000),
+                "one 10 ms quantum of the started stream"
+            );
+            assert!(quantum.timestamp_us > 0, "a capture time");
+            assert_eq!(
+                quantum.samples[0],
+                first_sample(quantum.sequence),
+                "quantum {}'s own samples",
+                quantum.sequence
+            );
+            for frame in quantum.samples.chunks_exact(channels as usize) {
+                assert!(frame.iter().all(|&sample| sample == frame[0]), "channels match");
+            }
+            assert!(quantum.samples.last() > quantum.samples.first(), "a ramp");
+            if let Some((sequence, timestamp_us)) = last {
+                assert!(quantum.sequence > sequence, "quanta arrive in order");
+                assert_eq!(
+                    quantum.timestamp_us - timestamp_us,
+                    10_000 * (quantum.sequence - sequence) as i64,
+                    "each quantum starts 10 ms after the one before it"
+                );
+            }
+            last = Some((quantum.sequence, quantum.timestamp_us));
+        }
+
+        app.send(&json!({ "stop": { "id": 51 } }));
+        assert_eq!(app.answer()["stopped"]["id"], 51);
+        let audio = app.audio.as_ref().unwrap();
+        while audio.receive(Duration::ZERO).is_some() {}
+        assert!(audio.receive(Duration::from_millis(500)).is_none(), "no quantum after stop");
+    }
+}
+
+/// The worker never waits on the app's audio port: while its queue is full (the app busy for
+/// 500 ms, the queue 200 ms long), each quantum is dropped and counted, and the next one taken
+/// shows the gap, which the app fills with silence.
+#[test]
+fn browser_microphone_drops_quanta_while_the_apps_queue_is_full() {
+    let mut app = with_devices();
+    app.hello();
+    let ask = Ask::microphone(61, "microphone:synthetic");
+    app.send(&ask.microphone_line(&ask.token(&app.key), 1));
+    assert!(app.answer()["started"].is_object());
+    std::thread::sleep(Duration::from_millis(500));
+    let audio = app.audio.as_ref().unwrap();
+    let queued: Vec<u64> = (0..AUDIO_QUEUE)
+        .map(|_| audio.receive(ANSWER).expect("a queued quantum").quantum().sequence)
+        .collect();
+    let limit = AUDIO_QUEUE as u64;
+    assert_eq!(queued, (1..=limit).collect::<Vec<_>>(), "the first quanta waited in order");
+    let next = audio.receive(ANSWER).expect("a quantum once the app is back").quantum();
+    assert!(next.sequence > limit + 1, "a full queue's quanta were dropped: {}", next.sequence);
+}
+
+#[test]
+fn browser_microphone_needs_the_apps_audio_port() {
+    let mut app = App::start();
+    app.hello();
+    let ask = Ask::microphone(71, "microphone:synthetic");
+    app.send(&ask.microphone_line(&ask.token(&app.key), 1));
+    let line = app.answer();
+    assert_eq!(
+        (error_code(&line), &line["error"]["id"], &line["error"]["of"]),
+        ("frames_unavailable", &json!(71), &json!("start")),
+        "{line}"
+    );
+    assert_eq!(line["error"]["message"], "no audio port", "{line}");
+    // A camera needs only the frame port.
+    let camera = Ask::camera(72, "camera:synthetic");
+    app.send(&camera.camera_line(&camera.token(&app.key)));
+    assert_eq!(app.answer()["started"]["id"], 72);
+}
+
+/// A device that is not connected fails its start: the worker never opens another camera or
+/// microphone in its place.
+#[test]
+fn browser_camera_and_microphone_open_only_the_device_the_page_was_allowed() {
+    let mut app = with_devices();
+    app.hello();
+    let camera = Ask::camera(81, "camera:0x-no-such-camera");
+    app.send(&camera.camera_line(&camera.token(&app.key)));
+    let line = app.answer();
+    assert_eq!(
+        (error_code(&line), &line["error"]["id"], &line["error"]["of"]),
+        ("capture_failed", &json!(81), &json!("start")),
+        "{line}"
+    );
+    assert_eq!(line["error"]["message"], "camera 0x-no-such-camera is no longer connected");
+    let microphone = Ask::microphone(82, "microphone:no-such-microphone");
+    app.send(&microphone.microphone_line(&microphone.token(&app.key), 1));
+    let line = app.answer();
+    assert_eq!(
+        (error_code(&line), &line["error"]["id"], &line["error"]["of"]),
+        ("capture_failed", &json!(82), &json!("start")),
+        "{line}"
+    );
+    assert_eq!(line["error"]["message"], "microphone no-such-microphone is no longer connected");
+    assert!(app.frames.receive(Duration::from_millis(300)).is_none(), "no other camera's frames");
+    let audio = app.audio.as_ref().unwrap();
+    assert!(audio.receive(Duration::from_millis(300)).is_none(), "no other microphone's audio");
+}
+
+#[test]
+fn browser_camera_and_microphone_end_with_the_apps_channel() {
+    let mut app = with_devices();
+    app.hello();
+    let camera = Ask::camera(91, "camera:synthetic");
+    app.send(&camera.camera_line(&camera.token(&app.key)));
+    assert!(app.answer()["started"].is_object());
+    let microphone = Ask::microphone(92, "microphone:synthetic");
+    app.send(&microphone.microphone_line(&microphone.token(&app.key), 2));
+    assert!(app.answer()["started"].is_object());
+    assert!(app.frames.receive(ANSWER).is_some(), "the camera streams");
+    assert!(app.audio.as_ref().unwrap().receive(ANSWER).is_some(), "the microphone streams");
+    // The app ends: both of its ends of the control socket close.
+    app.control.shutdown(std::net::Shutdown::Both).unwrap();
+    assert_eq!(app.exit_code(), Some(0));
+}
+
+/// The `permissions` line names the helper's Camera and Microphone access beside Screen Recording,
+/// read from macOS without asking (no test runner holds these grants, so any answer may come).
+#[test]
+fn browser_capture_reports_the_helpers_camera_and_microphone_access() {
+    let mut app = App::start();
+    app.hello();
+    app.send(&json!({ "permissions": {} }));
+    let line = app.answer();
+    assert!(line["permissions"]["screen_recording"].is_boolean(), "{line}");
+    for kind in ["camera", "microphone"] {
+        let access = line["permissions"][kind].as_str().unwrap_or_else(|| panic!("{kind}: {line}"));
+        assert!(["granted", "denied", "not_determined"].contains(&access), "{kind}: {line}");
+    }
 }
