@@ -158,6 +158,10 @@ public final class AgentPaneView: NSView {
         let contexts: [String: AcpmuxDecisionContexts.Context]
     }
     var questionKeyBinding: QuestionKeyBinding?
+    /// Transparent pass-through anchor positioned over a clicked New Tab omnibar button for native menus.
+    var toolbarMenuAnchor: NSView?
+    /// Presents and toggles native menus for the New Tab omnibar's trailing buttons.
+    let toolbarMenuPresenter = AgentPaneNewTabToolbarPresenter()
     /// The page's menu shown past the window's edge (AgentPaneView+Popup).
     var popupHostStorage: WebPopupHost?
     var projectPaletteID: String?
@@ -343,6 +347,7 @@ public final class AgentPaneView: NSView {
             self?.invokeTabRowTool(id, menuItemID: menuItemID)
         }
         model.onCustomizationsMenuRequested = { [weak self] point in self?.popCustomizationsMenu(at: point) ?? false }
+        model.onNewTabToolbarMenuRect = { [weak self] button, rect in self?.presentNewTabToolbarMenu(button, rect: rect) ?? false }
         model.onTabRowToolMenuRequested = { [weak self] id, menuItemID in
             self?.onNativeToolMenuRequested?(id, menuItemID)
         }
@@ -639,6 +644,10 @@ public final class AgentPaneView: NSView {
         model.transport.onPeerApprovalsOff = nil
         model.onTabRowToolMenuRequested = nil
         model.onCustomizationsMenuRequested = nil
+        model.onNewTabToolbarMenuRect = nil
+        toolbarMenuPresenter.dismiss()
+        toolbarMenuAnchor?.removeFromSuperview()
+        toolbarMenuAnchor = nil
         onNativeToolMenuRequested = nil
         model.transport.onQuestionStateChanged = nil
         model.onQuestionKeySessionChange = nil
@@ -668,6 +677,7 @@ public final class AgentPaneView: NSView {
         super.viewDidHide()
         dictation.handle(.stop)
         dismissProjectPalette()
+        toolbarMenuPresenter.dismiss()
         popupHostStorage?.dismiss()
         // Hidden, itself or an ancestor (a workspace switch): toasts stop avoiding its composer.
         toastAvoidanceMoved()

@@ -27,8 +27,16 @@ public protocol PagedListSource<Item>: AnyObject {
     /// The changes to rows already served, in order, until the stream ends. A source that never
     /// changes returns a finished stream.
     func changes() -> AsyncStream<[PagedListChange<Item>]>
+    /// The first page when the source already holds it on the phone (a store, the app's state),
+    /// read once as the ``PagedListModel`` is made: the model starts loaded with it, so the list
+    /// draws its rows in its first frame (a sheet sliding up, a push) instead of a loading state.
+    /// ``PagedListModel/loadFirst()`` still reads ``page(after:)`` later, over the rows shown, as a
+    /// refresh does. Nil (the default) for a source that reads over the network: the first page
+    /// loads from the screen's `.task`.
+    func firstPageNow() -> PagedListPage<Item>?
 }
 
 extension PagedListSource {
     public func changes() -> AsyncStream<[PagedListChange<Item>]> { AsyncStream { $0.finish() } }
+    public func firstPageNow() -> PagedListPage<Item>? { nil }
 }
