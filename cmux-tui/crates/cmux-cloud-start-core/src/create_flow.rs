@@ -144,7 +144,6 @@ pub fn fallback_op(op: &str, code: &str, message: &str) -> Option<&'static str> 
     let unknown_text = [
         "has no op cloud.machine.place",
         "unknown mutation cloud.machine.place",
-        "unknown op cloud.machine.place",
         "cloud.machine.place is not a Cloud op",
         "cloud.machine.place has no handler",
     ]
