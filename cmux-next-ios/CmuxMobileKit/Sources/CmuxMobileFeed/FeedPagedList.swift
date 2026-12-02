@@ -1,0 +1,757 @@
+#if os(iOS)
+import CmuxAgentQuestion
+import CmuxMobileAgentChat
+import CmuxMobileDesign
+import CmuxMobileMarkdown
+import CmuxMobileModel
+import OSLog
+import SwiftUI
+import UIKit
+
+/// One Feed row as ``PagedList`` shows it: an event, or a stack's fold line (``FeedStacks``), with what the
+/// person did to it on this screen. A change to any part reconfigures the row; its height is its
+/// ``FeedRowLayout``'s, which leaves out the read flag and the time (those redraw in place).
+struct FeedRow: Identifiable, Equatable, Sendable {
+    var item: FeedItem
+    var state: FeedRowState
+    /// The row is its stack's newest event: its fold line follows with no divider between them.
+    var leadsStack: Bool
+    var id: String { item.id }
+    var isFold: Bool { state.fold != nil }
+}
+
+/// The Feed's list model on ``PagedList`` (verify/paged-list.md): the store's events folded into stacks,
+/// each row's own state (Show more, Reply, a question being answered, a web body's drawn height), the
+/// rows' layouts (built off the main thread before a change shows), and everything a row asks of its list
+/// (``FeedRowCellDelegate``). PagedList keeps what the reader reads in place as rows arrive, change, leave
+/// or pages land (FEED-15, SH-11), counts the arrivals above them for the "N new" pill, slides rows in at
+/// the top, and reads older events from the store's disk spill as the reader nears the end.
+@MainActor
+@Observable
+final class FeedPagedModel: NSObject, FeedRowCellDelegate {
+    let store: FeedStore
+    /// Opens an event (the screen owns the navigation path).
+    @ObservationIgnored var open: (FeedItem) -> Void = { _ in }
+    /// The rows, top to bottom.
+    private(set) var rows: [FeedRow] = []
+    /// The stacks shown open, by their newest event's id.
+    @ObservationIgnored var expandedStacks: Set<String> = []
+
+    @ObservationIgnored private var latest: [FeedItem] = []
+    @ObservationIgnored private var items: [String: FeedItem] = [:]
+    @ObservationIgnored private var states: [String: FeedRowState] = [:]
+    @ObservationIgnored private var folds: [String: FeedFold] = [:]
+    @ObservationIgnored private var stackHeads: Set<String> = []
+    @ObservationIgnored private var replyChats: [String: AgentChatStore] = [:]
+    @ObservationIgnored let layouts = FeedRowLayoutCache<FeedRowLayout>()
+    @ObservationIgnored private var publishScheduled = false
+    @ObservationIgnored private var batchInFlight = false
+    @ObservationIgnored private let queue = DispatchQueue(label: "dev.cmux.mobile.feed-layout", qos: .userInitiated)
+    /// The column's width and the text size the rows are laid out for.
+    @ObservationIgnored private(set) var width: CGFloat = 0
+    @ObservationIgnored private var textSize = UIContentSizeCategory.large.rawValue
+    @ObservationIgnored private var scale: CGFloat = 3
+    /// The live row views (each row's own, made by its host), weakly.
+    @ObservationIgnored private let cells = NSHashTable<FeedRowCell>.weakObjects()
+    /// The list's scroll view (PagedList's), found from a row view once one is in it.
+    @ObservationIgnored private(set) weak var list: UIScrollView?
+    @ObservationIgnored private var offsetWatch: NSKeyValueObservation?
+    /// The newest-rows indicator's jump (scroll to the top), as PagedList last gave it.
+    @ObservationIgnored var jumpToTop: (@MainActor () -> Void)?
+    /// The reader is moving the list (a drag, a fling's deceleration): web views wait, heights are held.
+    @ObservationIgnored private(set) var moving = false
+    /// At most this many changed rows are laid out off the main thread before a change shows; past it
+    /// (a rename re-keys every event of a workspace) the rest are laid out when they come into view.
+    static let batchLayoutLimit = 400
+    /// Rows laid out (on the main thread or off it; tests).
+    @ObservationIgnored private(set) var rowsLaidOut = 0
+    /// Row values published to the list (tests).
+    @ObservationIgnored private(set) var publishes = 0
+    @ObservationIgnored var reducesMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
+
+    init(store: FeedStore) {
+        self.store = store
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)),
+                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        followMinuteClock()
+    }
+
+    // MARK: Store updates
+
+    /// The store's events, newest first: shown on the next run-loop turn, one list update for a burst.
+    func update(_ next: [FeedItem]) {
+        var seen = Set<String>()
+        // A row id is shown once: the store's order is newest first, so the newest copy stays.
+        latest = next.filter { seen.insert($0.id).inserted }
+        // The first rows show in the list's first frame; later changes wait for the turn's end (a burst
+        // from the Mac is one list update).
+        if rows.isEmpty, !publishScheduled { return publish() }
+        schedulePublish()
+    }
+
+    private func schedulePublish() {
+        guard !publishScheduled else { return }
+        publishScheduled = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated { self?.publish() }
+        }
+    }
+
+    /// Folds the events into stacks, gives each row its state, lays out the rows that changed off the main
+    /// thread (when rows already show), then hands the rows to the list.
+    private func publish() {
+        publishScheduled = false
+        restoreQuestionStates()
+        let open = Set(states.lazy.filter { $0.value.replying || $0.value.replyFailure != nil }.map(\.key))
+        let stacks = FeedStacks(latest, expanded: &expandedStacks, open: open)
+        folds = stacks.folds
+        stackHeads = stacks.heads
+        // So is an event read back from disk at the end: never new to the reader.
+        _ = store.takeReadBack()
+        let next = stacks.rows.map { FeedRow(item: $0, state: state(for: $0.id), leadsStack: stacks.heads.contains($0.id)) }
+        if width > 0, !rows.isEmpty, !batchInFlight {
+            let shown = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var missing: [FeedRowKey] = []
+            for row in next where shown[row.id] != row {
+                let key = key(for: row)
+                if layouts.cached(key) == nil { missing.append(key) }
+                if missing.count >= Self.batchLayoutLimit { break }
+            }
+            if !missing.isEmpty { return layOutInBackground(missing) }
+        } else if batchInFlight {
+            return
+        }
+        items = Dictionary(next.map { ($0.id, $0.item) }, uniquingKeysWith: { first, _ in first })
+        if rows != next {
+            rows = next
+            publishes += 1
+        }
+        // Rows that left the list take their state with them.
+        if states.count > items.count * 2 + 64 {
+            states = states.filter { items[$0.key] != nil }
+            replyChats = replyChats.filter { items[$0.key] != nil }
+        }
+        layouts.prune(keeping: Set(items.keys))
+    }
+
+    private func layOutInBackground(_ keys: [FeedRowKey]) {
+        batchInFlight = true
+        rowsLaidOut += keys.count
+        let styles = styles, scale = scale
+        queue.async { [weak self] in
+            let built = keys.map { FeedRowLayout.make($0, styles: styles, scale: scale) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.batchInFlight = false
+                    for layout in built { self.layouts.store(layout, for: layout.key) }
+                    self.publish()
+                }
+            }
+        }
+    }
+
+    /// A pending question's card shows its saved draft; one answered or cancelled keeps no card state.
+    private func restoreQuestionStates() {
+        for item in latest {
+            guard case .question(let question) = item.kind else { continue }
+            if question.isPending {
+                if let was = states[item.id]?.question {
+                    var state = was
+                    state.update(question)
+                    if state != was { states[item.id, default: FeedRowState()].question = state }
+                } else if let draft = QuestionDraftStore.shared.draft(for: question.id) {
+                    states[item.id, default: FeedRowState()].question = draft.restore(into: question)
+                }
+            } else if states[item.id]?.question != nil {
+                states[item.id]?.question = nil
+                QuestionDraftStore.shared.clear(question.id)
+            }
+        }
+    }
+
+    private func state(for id: String) -> FeedRowState {
+        if let fold = folds[id] { return FeedRowState(fold: fold) }
+        return states[id] ?? FeedRowState()
+    }
+
+    // MARK: Layouts
+
+    private var styles: NativeTextStyles { NativeTextStyles(category: UIContentSizeCategory(rawValue: textSize)) }
+
+    /// The row's layout key: the read flag and the time are drawn, not laid out.
+    private func key(for row: FeedRow, width: CGFloat? = nil) -> FeedRowKey {
+        var laidOut = row.item
+        laidOut.isRead = false
+        laidOut.createdAt = .distantPast
+        return FeedRowKey(item: laidOut, state: row.state, width: Int((width ?? self.width).rounded()), textSize: textSize)
+    }
+
+    /// Row `row`'s layout at `width` (the cache's, else built now on the main thread).
+    func layout(for row: FeedRow, width: CGFloat) -> FeedRowLayout {
+        let key = key(for: row, width: width)
+        return layouts.value(for: key) {
+            rowsLaidOut += 1
+            return FeedRowLayout.make(key, styles: styles, scale: scale)
+        }
+    }
+
+    /// The list's column width and text size, from the list as it lays out: rows are laid out for them.
+    func noteGeometry(width newWidth: CGFloat, traits: UITraitCollection) {
+        if traits.displayScale > 0 { scale = traits.displayScale }
+        textSize = traits.preferredContentSizeCategory.rawValue
+        guard newWidth > 0, abs(newWidth - width) > 0.5 else { return }
+        width = newWidth
+    }
+
+    // MARK: Row views
+
+    /// A new row view for a host.
+    func makeCell() -> FeedRowCell {
+        let cell = FeedRowCell(style: .default, reuseIdentifier: nil)
+        cell.delegate = self
+        cells.add(cell)
+        return cell
+    }
+
+    /// Binds a row view to `row`: its layout at the list's width, or only its read dot when only that changed.
+    func configure(_ cell: FeedRowCell, _ row: FeedRow, width: CGFloat) {
+        attach(from: cell)
+        guard width > 0 else { return }
+        let layout = layout(for: row, width: width)
+        if cell.layout?.key == layout.key {
+            if cell.shownRead != row.item.isRead { cell.redraw(row.item) }
+            if CACurrentMediaTime() - cell.timeDrawnAt > 30 { cell.refreshTime() }
+        } else {
+            cell.apply(layout, item: row.item)
+        }
+        cell.leadsStack = row.leadsStack
+        syncWebBodiesSoon()
+    }
+
+    /// The list's scroll view, from the first row view placed in it: the model watches it scroll (web views,
+    /// held heights) and moves it for a reply field.
+    func attach(from view: UIView) {
+        guard list == nil || list?.window == nil else { return }
+        guard let scroll = sequence(first: view.superview, next: { $0?.superview }).compactMap({ $0 as? UICollectionView }).first else { return }
+        guard scroll !== list else { return }
+        list = scroll
+        offsetWatch = scroll.observe(\.contentOffset, options: []) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.scrolled() }
+        }
+        #if DEBUG
+        if FeedStressRig.shared.config.autoscrollPasses != nil { FeedScreenRig.scroller.attach(scroll) }
+        #endif
+    }
+
+    /// The reader started or stopped moving the list (PagedList's probe).
+    func setMoving(_ isMoving: Bool) {
+        guard moving != isMoving else { return }
+        moving = isMoving
+        syncWebBodies()
+        if !isMoving { applyHeldHeights() }
+    }
+
+    private func scrolled() {
+        syncWebBodies()
+    }
+
+    // MARK: Web bodies
+
+    @ObservationIgnored private var webSyncScheduled = false
+
+    private func syncWebBodiesSoon() {
+        guard !webSyncScheduled else { return }
+        webSyncScheduled = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.webSyncScheduled = false
+                self?.syncWebBodies()
+            }
+        }
+    }
+
+    /// The one place a Feed row is said to need a web view (each is a WebContent process), from where its view
+    /// is: on screen `visible` (it takes one only once the list is still), within a screen `near`, any other
+    /// (off screen, waiting for reuse) `none`, showing its body's text at the same height. Out of the window (a
+    /// chat pushed over the Feed, another tab) rows keep what they hold (`kept`).
+    func syncWebBodies() {
+        guard let list else { return }
+        let all = cells.allObjects
+        if list.window == nil || list.isHidden {
+            for cell in all { cell.setWebDemand(.kept, mayTake: false) }
+            return
+        }
+        let bounds = list.bounds
+        let near = bounds.insetBy(dx: 0, dy: -bounds.height)
+        let settled = !moving
+        for cell in all {
+            guard cell.window != nil, !cell.isHidden, cell.isDescendant(of: list) else {
+                cell.setWebDemand(.none, mayTake: false)
+                continue
+            }
+            let rect = cell.convert(cell.bounds, to: list)
+            if rect.intersects(bounds) {
+                cell.setWebDemand(.visible, mayTake: settled)
+            } else if rect.intersects(near) {
+                cell.setWebDemand(.near, mayTake: settled)
+            } else {
+                cell.setWebDemand(.none, mayTake: false)
+            }
+        }
+    }
+
+    // MARK: Heights held while the Feed moves
+
+    /// Web bodies' drawn heights that came in while the list moved: the rows keep the heights they have
+    /// until it is still. A row that changes height under a moving list moves what the reader is looking at.
+    @ObservationIgnored private var heldHeights: [String: (markdown: String, height: CGFloat)] = [:]
+
+    var heldHeightCount: Int { heldHeights.count }
+
+    func rowWebHeight(_ id: String, _ height: CGFloat) {
+        guard let item = items[id] else { return }
+        let row = FeedRow(item: item, state: state(for: id), leadsStack: false)
+        let current = states[id]?.webHeight.map { CGFloat($0) } ?? (width > 0 ? layout(for: row, width: width).body.fullHeight : nil)
+        guard current.map({ abs($0 - height) > 0.5 }) ?? true else {
+            heldHeights[id] = nil
+            return
+        }
+        heldHeights[id] = (item.markdown, height)
+        applyHeldHeights()
+    }
+
+    private func applyHeldHeights() {
+        guard !moving, !heldHeights.isEmpty else { return }
+        let held = heldHeights
+        heldHeights.removeAll()
+        for (id, body) in held {
+            // A row whose body changed since it drew takes the next measurement instead.
+            guard let item = items[id], item.markdown == body.markdown else { continue }
+            states[id, default: FeedRowState()].webHeight = Double(body.height)
+        }
+        schedulePublish()
+    }
+
+    var rowsSettled: Bool { !moving }
+
+    // MARK: Row state
+
+    /// Changes row `id`'s state; the list shows it on the next turn (PagedList keeps the reader's place).
+    private func mutateState(_ id: String, _ change: (inout FeedRowState) -> Void) {
+        var state = states[id] ?? FeedRowState()
+        change(&state)
+        guard states[id] != state else { return }
+        states[id] = state
+        schedulePublish()
+    }
+
+    /// A fold line was tapped: its stack's older events show under it, or fold away again.
+    func toggleStack(fold id: String) {
+        guard let head = FeedStacks.head(ofFold: id) else { return }
+        setStack(head: head, expanded: !expandedStacks.contains(head))
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
+    func setStack(head: String, expanded: Bool) {
+        guard stackHeads.contains(head), expandedStacks.contains(head) != expanded else { return }
+        if expanded { expandedStacks.insert(head) } else { expandedStacks.remove(head) }
+        schedulePublish()
+    }
+
+    // MARK: Row actions
+
+    func rowOpen(_ id: String) {
+        guard let item = items[id] else { return }
+        open(item)
+    }
+
+    func rowToggleExpanded(_ id: String) { mutateState(id) { $0.expanded.toggle() } }
+
+    func rowToggleQuote(_ id: String) { mutateState(id) { $0.quoteExpanded.toggle() } }
+
+    func rowToggleReply(_ id: String) {
+        let opening = !(states[id]?.replying ?? false)
+        replyAsk.ask(opening ? id : nil)
+        mutateState(id) { $0.replying = opening }
+        guard opening else { return }
+        replyKeyboardDocked = nil
+        // The field shows above the keyboard once the row has its new height (the next layout pass).
+        afterNextLayout { [weak self] in
+            guard let self else { return }
+            self.replyAsk.updateEnded(id)
+            self.cell(id)?.focusComposer()
+            self.withKeyboardAnimation { self.revealReply(id, "opened") }
+        }
+    }
+
+    func rowReplyDraft(_ id: String, _ text: String) {
+        guard states[id]?.replyDraft != text else { return }
+        let before = states[id]?.replyDraft ?? ""
+        states[id, default: FeedRowState()].replyDraft = text
+        guard let item = items[id] else { return }
+        var was = FeedRow(item: item, state: state(for: id), leadsStack: stackHeads.contains(id))
+        was.state.replyDraft = before
+        let old = layout(for: was, width: width)
+        let row = FeedRow(item: item, state: state(for: id), leadsStack: stackHeads.contains(id))
+        let new = layout(for: row, width: width)
+        if abs(new.height - old.height) > 0.25 || new.composer?.height != old.composer?.height {
+            // A new line: the row grows, and the field stays above the keyboard.
+            schedulePublish()
+            afterNextLayout { [weak self] in self?.revealReply(id, "new line") }
+        } else {
+            // The draft changes no height: the row keeps its value in the list until the next change.
+            cell(id)?.apply(new, item: item)
+        }
+    }
+
+    func rowSendReply(_ id: String) {
+        guard let item = items[id] else { return }
+        let text = (states[id]?.replyDraft ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        if item.opensTerminal {
+            mutateState(id) { $0.replyFailure = nil; $0.replying = false; $0.replyDraft = "" }
+            let route = FeedRouting.shared.replyToTerminal
+            store.replyToTerminal(id, text: text) { item, text in
+                guard let route else { return "Open the terminal to reply." }
+                return await route(item, text)
+            }
+            return
+        }
+        let sent = FeedRouting.shared.sendPrompt?(item, text) ?? .failed("Open this chat to reply.")
+        switch sent {
+        case .sent(let chat):
+            store.reply(id, text: text)
+            if replyChats[id] !== chat {
+                replyChats[id] = chat
+                observeReplyChat(id, chat)
+            }
+            mutateState(id) { $0.replyFailure = chat.clientError; $0.replying = false; $0.replyDraft = "" }
+        case .failed(let reason):
+            mutateState(id) { $0.replyFailure = reason; $0.replying = false; $0.replyDraft = "" }
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    /// The chat the reply went to: its refusal (the Mac's reason) shows under the reply.
+    private func observeReplyChat(_ id: String, _ chat: AgentChatStore) {
+        withObservationTracking { _ = chat.clientError } onChange: { [weak self, weak chat] in
+            Task { @MainActor in
+                guard let self, let chat, self.replyChats[id] === chat, self.items[id] != nil else { return }
+                if self.states[id]?.replyFailure != chat.clientError { self.mutateState(id) { $0.replyFailure = chat.clientError } }
+                self.observeReplyChat(id, chat)
+            }
+        }
+    }
+
+    func rowCopy(_ id: String) {
+        guard let item = items[id] else { return }
+        UIPasteboard.general.string = item.markdown
+        if states[id]?.copied != true { UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7) }
+        mutateState(id) { $0.copied = true }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            self?.mutateState(id) { $0.copied = false }
+        }
+    }
+
+    func rowCopyCommand(_ id: String) {
+        guard let item = items[id], case .permission(let request) = item.kind else { return }
+        UIPasteboard.general.string = request.toolCall.command
+        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7)
+    }
+
+    func rowShare(_ id: String, from source: UIView) {
+        guard let item = items[id], let host = (list?.window ?? source.window)?.rootViewController else { return }
+        var top = host
+        while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
+        let sheet = UIActivityViewController(activityItems: [item.markdown], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = source
+        sheet.popoverPresentationController?.sourceRect = source.bounds
+        top.present(sheet, animated: true)
+    }
+
+    func rowRespond(_ id: String, optionID: String) {
+        guard let item = items[id], case .permission(let request) = item.kind,
+              let option = request.phoneOptions.first(where: { $0.id == optionID }) else { return }
+        store.respond(id, option: option)
+    }
+
+    func rowDecline(_ id: String) { store.decline(id) }
+
+    func rowQuestion(_ id: String, _ input: AgentQuestionCardState.Input) {
+        guard let item = items[id], case .question(let question) = item.kind, question.isPending else { return }
+        var state = states[id]?.question
+            ?? QuestionDraftStore.shared.draft(for: question.id)?.restore(into: question)
+            ?? AgentQuestionCardState(question: question)
+        let effect = state.send(input)
+        QuestionDraftStore.shared.save(QuestionDraft(state), for: question.id)
+        mutateState(id) { $0.question = state }
+        switch effect {
+        case .submit(let answer):
+            store.answer(id, answer: answer)
+        case .beginOtherEditing:
+            afterNextLayout { [weak self] in self?.cell(id)?.focusQuestionOther() }
+        case .resign:
+            cell(id)?.resignQuestionOther()
+        default:
+            break
+        }
+    }
+
+    func rowCodeExpand(_ id: String) { mutateState(id) { $0.codeExpanded = true } }
+
+    func rowMenu(_ id: String) -> UIMenu {
+        guard let item = items[id] else { return UIMenu() }
+        let store = store, open = open
+        var children: [UIMenuElement] = [
+            UIAction(title: "Open Tab", image: UIImage(systemName: "arrow.up.right.square")) { _ in open(item) },
+            UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = item.markdown },
+        ]
+        // Everything the trailing swipe leaves out lives here (SPEC swipe rules).
+        children.append(item.isRead
+            ? UIAction(title: "Mark as Unread", image: UIImage(systemName: "envelope.badge")) { _ in store.markUnread(item.id) }
+            : UIAction(title: "Mark as Read", image: UIImage(systemName: "envelope.open")) { _ in store.markRead(item.id) })
+        children.append(UIAction(title: "Done", image: UIImage(systemName: "checkmark")) { _ in store.markDone(item.id) })
+        children.append(UIAction(title: "Mute This Workspace", image: UIImage(systemName: "bell.slash")) { _ in
+            _ = store.mutedWorkspaces.insert(item.workspaceID)
+        })
+        return UIMenu(title: item.createdAt.formatted(.dateTime.weekday(.wide).hour().minute()), options: .displayInline, children: children)
+    }
+
+    /// The row's trailing swipe actions (UIKit's own, through PagedList): the outermost is the full swipe.
+    /// A fold line has none.
+    func swipeActions(_ row: FeedRow) -> [PagedListAction] {
+        guard !row.isFold, let item = items[row.id] else { return [] }
+        let open = open
+        return item.swipeActions(store: store, open: { open(item) }).map { action in
+            PagedListAction(action.title, systemImage: action.systemImage, tint: action.tint, removesRow: action.removesRow,
+                            handler: action.action)
+        }
+    }
+
+    /// The demo driver's swipe: the action a full swipe would run, performed directly.
+    func performSwipe(id: String, action: String) {
+        guard let item = items[id] else { return }
+        let open = open
+        item.swipeActions(store: store, open: { open(item) }).first { $0.id == action }?.action()
+    }
+
+    // MARK: Rows on screen
+
+    /// The view showing row `id`, if one is on screen in the list.
+    func cell(_ id: String) -> FeedRowCell? {
+        cells.allObjects.first { $0.layout?.key.item.id == id && $0.window != nil && (list.map($0.isDescendant(of:)) ?? false) }
+    }
+
+    /// Runs `body` after the list's next layout pass (a row's new height is placed by then).
+    private func afterNextLayout(_ body: @escaping @MainActor () -> Void) {
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.list?.layoutIfNeeded()
+                body()
+            }
+        }
+    }
+
+    private func followMinuteClock() {
+        withObservationTracking {
+            _ = MinuteClock.shared.now
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                for cell in self.cells.allObjects where cell.window != nil { cell.refreshTime() }
+                self.followMinuteClock()
+            }
+        }
+    }
+
+    // MARK: Keyboard
+
+    @ObservationIgnored private var keyboardEnd: CGRect?
+    @ObservationIgnored private var keyboardDuration: TimeInterval = 0.25
+    @ObservationIgnored private var keyboardCurve = UIView.AnimationCurve.easeInOut.rawValue
+    /// The list's bottom inset with no keyboard: room for what floats over the list's bottom.
+    @ObservationIgnored private var bottomRoom: CGFloat = 0
+    @ObservationIgnored private var replyAsk = FeedReplyAsk()
+    @ObservationIgnored private var replyKeyboardDocked: Bool?
+
+    func setBottomRoom(_ room: CGFloat) {
+        guard abs(room - bottomRoom) > 0.25 else { return }
+        bottomRoom = room
+        applyBottomInset()
+    }
+
+    /// The keyboard rises, changes height or goes down: the list's bottom inset follows it, and a reply field
+    /// with the keyboard shows above it, both in the keyboard's own animation.
+    @objc private func keyboardWillChangeFrame(_ note: Notification) {
+        guard let info = note.userInfo, let end = (info[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+        keyboardEnd = end
+        keyboardDuration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval ?? 0.25
+        keyboardCurve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int ?? UIView.AnimationCurve.easeInOut.rawValue
+        guard let list else { return }
+        guard list.window != nil else { return applyBottomInset() }
+        let up = keyboardTop(list) != nil
+        replyKeyboardDocked = up
+        let focused = cells.allObjects.first(where: \.replyFocused)?.layout?.key.item.id
+        let updating = replyAsk.updating
+        let reply = replyAsk.keyboardFrame(docked: up, focused: focused) { states[$0]?.replying == true }
+        withKeyboardAnimation {
+            self.applyBottomInset()
+            if let reply, reply != updating { self.revealReply(reply, "keyboard") }
+        }
+    }
+
+    private func keyboardTop(_ list: UIScrollView) -> CGFloat? {
+        guard let end = keyboardEnd, let window = list.window else { return nil }
+        let frame = window.convert(end, from: window.screen.coordinateSpace)
+        guard frame.height > 0, frame.minY < window.bounds.maxY - 0.5, frame.maxY >= window.bounds.maxY - 1 else { return nil }
+        return list.convert(frame, from: window).minY
+    }
+
+    func applyBottomInset() {
+        guard let list else { return }
+        let top = keyboardTop(list)
+        let inset = FeedReplyReveal.bottomInset(keyboardUp: top != nil, covered: top.map { max(0, list.bounds.maxY - $0) } ?? 0,
+                                                systemInset: list.adjustedContentInset.bottom - list.contentInset.bottom, room: bottomRoom)
+        guard abs(list.contentInset.bottom - inset) > 0.25 else { return }
+        list.contentInset.bottom = inset
+        list.verticalScrollIndicatorInsets.bottom = inset
+    }
+
+    /// Moves the list as little as it can so row `id`'s reply field shows above the keyboard (an action the
+    /// person asked for, SH-11 c): not at all when it already does.
+    private func revealReply(_ id: String, _ why: StaticString) {
+        guard let list, let cell = cell(id), let item = items[id] else { return }
+        let row = FeedRow(item: item, state: state(for: id), leadsStack: false)
+        guard let composer = layout(for: row, width: width).composer else { return }
+        let top = keyboardTop(list)
+        let rowRect = cell.convert(cell.bounds, to: list)
+        let field = composer.offsetBy(dx: rowRect.minX, dy: rowRect.minY)
+        let inset = list.adjustedContentInset
+        guard let y = FeedReplyReveal.target(
+            field: field, offset: list.contentOffset.y, visibleTop: list.contentOffset.y + inset.top, keyboardTop: top,
+            docked: replyKeyboardDocked, focused: cell.replyFocused, listBottom: list.bounds.maxY,
+            systemInset: inset.bottom - list.contentInset.bottom, ownInset: list.contentInset.bottom,
+            minOffset: -inset.top, maxOffset: list.contentSize.height + inset.bottom - list.bounds.height
+        ) else { return }
+        list.contentOffset.y = y
+    }
+
+    private func withKeyboardAnimation(_ changes: @escaping () -> Void) {
+        guard keyboardDuration > 0, !reducesMotion() else { return changes() }
+        let curve = UIView.AnimationOptions(rawValue: UInt(max(0, keyboardCurve)) << 16)
+        UIView.animate(withDuration: keyboardDuration, delay: 0, options: [curve, .beginFromCurrentState, .allowUserInteraction]) {
+            changes()
+        }
+    }
+
+    // MARK: Scrolling for the demo driver and the screenshot rig
+
+    /// Scrolls row `id` to the top of the list (DEBUG rigs: a screenshot of one event).
+    func scrollTo(id: String, animated: Bool) {
+        guard let list, let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        // PagedList's rows follow its header's section (verify/paged-list.md, "Sections").
+        guard let collection = list as? UICollectionView, collection.numberOfSections > 1,
+              index < collection.numberOfItems(inSection: 1) else { return }
+        collection.scrollToItem(at: IndexPath(item: index, section: 1), at: .top, animated: animated && !reducesMotion())
+    }
+
+    #if DEBUG
+    func demo(_ command: DemoDirector.Command) {
+        switch command {
+        case .feedExpand(let id):
+            mutateState(id) { $0.expanded = true }
+        case .feedStack(let id, let expanded):
+            setStack(head: id, expanded: expanded)
+        case .feedReply(let id, let text):
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.mutateState(id) { $0.replying = true }
+                try? await Task.sleep(for: .milliseconds(500))
+                var typed = ""
+                for character in text {
+                    typed.append(character)
+                    self.rowReplyDraft(id, typed)
+                    try? await Task.sleep(for: .milliseconds(35))
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+                self.rowSendReply(id)
+            }
+        case .answerQuestion(let questionID, let picks):
+            guard let item = items.values.first(where: { if case .question(let q) = $0.kind { return q.id == questionID }; return false }),
+                  case .question(let question) = item.kind else { return }
+            let id = item.id
+            Task { @MainActor [weak self] in
+                for (index, ids) in picks.enumerated() where question.items.indices.contains(index) {
+                    let entry = question.items[index]
+                    try? await Task.sleep(for: .milliseconds(700))
+                    for pick in ids {
+                        if let row = entry.options.firstIndex(where: { $0.id == pick }) {
+                            self?.rowQuestion(id, .click(row: row))
+                            try? await Task.sleep(for: .milliseconds(600))
+                        }
+                    }
+                    if entry.multiSelect { self?.rowQuestion(id, index == question.items.count - 1 ? .submit : .nextItem) }
+                }
+            }
+        default:
+            break
+        }
+    }
+    #endif
+}
+
+/// A Feed row on PagedList: the row's UIKit view (``FeedRowCell``, placed at its ``FeedRowLayout``'s frames,
+/// no SwiftUI inside), at its layout's height.
+struct FeedRowHost: UIViewRepresentable {
+    let row: FeedRow
+    let model: FeedPagedModel
+
+    func makeUIView(context: Context) -> FeedRowCell {
+        model.makeCell()
+    }
+
+    func updateUIView(_ cell: FeedRowCell, context: Context) {
+        model.configure(cell, row, width: cell.bounds.width > 0 ? cell.bounds.width : model.width)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: FeedRowCell, context: Context) -> CGSize? {
+        let width = proposal.width ?? model.width
+        guard width > 0, width.isFinite else { return nil }
+        model.noteGeometry(width: width, traits: uiView.traitCollection)
+        let layout = model.layout(for: row, width: width)
+        // Laid out for this width now: the view takes it before it is placed.
+        if uiView.layout?.key != layout.key { uiView.apply(layout, item: row.item) }
+        return CGSize(width: width, height: layout.height)
+    }
+}
+
+/// A stack's fold line on PagedList: its UIKit view (``FeedFoldCell``) at its layout's height.
+struct FeedFoldHost: UIViewRepresentable {
+    let row: FeedRow
+    let model: FeedPagedModel
+
+    func makeUIView(context: Context) -> FeedFoldCell {
+        let cell = FeedFoldCell(style: .default, reuseIdentifier: nil)
+        cell.onToggle = { [weak model] id in model?.toggleStack(fold: id) }
+        return cell
+    }
+
+    func updateUIView(_ cell: FeedFoldCell, context: Context) {
+        let width = cell.bounds.width > 0 ? cell.bounds.width : model.width
+        guard width > 0 else { return }
+        cell.apply(model.layout(for: row, width: width))
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: FeedFoldCell, context: Context) -> CGSize? {
+        let width = proposal.width ?? model.width
+        guard width > 0, width.isFinite else { return nil }
+        model.noteGeometry(width: width, traits: uiView.traitCollection)
+        let layout = model.layout(for: row, width: width)
+        uiView.apply(layout)
+        return CGSize(width: width, height: layout.height)
+    }
+}
+#endif
