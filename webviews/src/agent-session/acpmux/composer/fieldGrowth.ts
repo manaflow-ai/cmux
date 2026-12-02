@@ -75,13 +75,27 @@ function tileArm(arm: FieldGrowthArm): FieldGrowthArm {
   return arm === "snap" ? "spring" : arm;
 }
 
+/** A gap between two drawn frames past which the page stalled (3 frames at 60 Hz): the motion's
+ *  clock ran on while nothing was drawn. */
+const STALL_MS = 50;
+/** How many times one move restarts after stalls, so a page that keeps stalling still lands. */
+const MAX_RESUMES = 2;
+
 type Motion = {
   /** The running animation; replaced, at the same time on the same curve, when an edit keeps its end. */
   animation: Animation;
   keyframes: Keyframe[];
   timing: KeyframeAnimationOptions;
-  /** The height it lands on (px). */
+  /** The height it starts from and lands on (px, the rects' scale). */
+  from: number;
   to: number;
+  /** Its curve's progress points (the spring arms), else a two-point ease. */
+  progress: readonly number[] | undefined;
+  /** The last drawn frame's time and the animation's time in it (`drawnHeight`). */
+  drawnAt: number;
+  drawnTime: number;
+  /** Restarts after stalls so far in this move (`MAX_RESUMES`). */
+  resumes: number;
   /** When it lands (performance.now). */
   end: number;
   /** The caret stays in view on each frame (caretInView); else the text keeps its end on the bottom edge. */
@@ -147,6 +161,21 @@ function watchMotionGate(field: HTMLElement, still: () => void): () => void {
     observer?.disconnect();
     media?.removeEventListener?.("change", check);
   };
+}
+
+/** The height `motion` drew in its last drawn frame (px, the rects' scale), from its curve: no layout read. */
+function drawnHeight(motion: Motion): number {
+  const duration = Number(motion.timing.duration) || 1;
+  const at = Math.min(1, Math.max(0, motion.drawnTime / duration));
+  const points = motion.progress;
+  let value = at;
+  if (points && points.length > 1) {
+    const index = at * (points.length - 1);
+    const below = Math.floor(index);
+    const above = Math.min(points.length - 1, below + 1);
+    value = points[below]! + (points[above]! - points[below]!) * (index - below);
+  }
+  return motion.from + (motion.to - motion.from) * value;
 }
 
 /** The motion running on each field (`.acpmux-md-field`), read by caretInView. */
@@ -303,11 +332,47 @@ export function fieldGrowth(external: () => boolean): Plugin {
         motion.release();
         motion.animation.cancel();
       };
+      // A move whose frames were not drawn (the page stalled: WebKit painted nothing for 296 ms while a
+      // pasted picture was read, composer-geometry-stable.test.ts) ran out on the clock, and the next frame
+      // drew its end: 70.8 -> 172 px at once. Its start was right; nothing showed it. It restarts from the
+      // height its last drawn frame showed, on its whole curve, and tells the transcript again, so the
+      // rows ride it from where they were drawn. Only where a timeline drives the frames (not a test DOM),
+      // never a collapse the send's clock plays, never a hidden page, at most MAX_RESUMES times.
+      const stalled = (field: HTMLElement, motion: Motion, at: number) =>
+        at - motion.drawnAt > STALL_MS &&
+        !motion.ridden &&
+        motion.resumes < MAX_RESUMES &&
+        typeof field.ownerDocument.timeline?.currentTime === "number" &&
+        field.ownerDocument.visibilityState !== "hidden";
+      const resume = (field: HTMLElement, motion: Motion) => {
+        const height = drawnHeight(motion);
+        land(field);
+        shown = height;
+        follow(undefined, motion.tile);
+        const next = moving.get(field);
+        if (next && next !== motion) next.resumes = motion.resumes + 1;
+      };
       /** Runs `motion` as `animation`, and lets the field rest when it ends. */
       const run = (field: HTMLElement, motion: Motion, animation: Animation) => {
         motion.animation = animation;
+        // Each drawn frame while it moves (a frame callback, only while the field moves): a late one
+        // means the frames between were never drawn.
+        if (typeof requestAnimationFrame === "function") {
+          const frame = (at: number) => {
+            if (moving.get(field) !== motion || motion.animation !== animation || typeof at !== "number") return;
+            if (stalled(field, motion, at)) return resume(field, motion);
+            motion.drawnAt = at;
+            const time = animation.currentTime;
+            if (typeof time === "number") motion.drawnTime = time;
+            requestAnimationFrame(frame);
+          };
+          requestAnimationFrame(frame);
+        }
         const done = () => {
           if (moving.get(field) !== motion || motion.animation !== animation) return;
+          // It finished in a stall: no frame showed it.
+          if (animation.playState === "finished" && stalled(field, motion, performance.now()))
+            return resume(field, motion);
           moving.delete(field);
           field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
           motion.observer?.disconnect();
@@ -432,7 +497,12 @@ export function fieldGrowth(external: () => boolean): Plugin {
           animation,
           keyframes,
           timing,
+          from,
           to,
+          progress,
+          drawnAt: now,
+          drawnTime: 0,
+          resumes: 0,
           end: now + duration,
           reveal,
           holdsTop,
