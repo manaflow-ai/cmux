@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import CmuxConversationCore
+import CmuxConversationGeometry
 import UIKit
 
 /// The newest-rows state of the transcript, as PagedList's `PagedListNewest` reads it: how many
