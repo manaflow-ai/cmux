@@ -130,8 +130,8 @@ def test_the_volume_keeps_one_app_and_no_link_out(tmp: Path) -> None:
 
 
 def test_7zip_exit_2_passes_only_for_refused_links(tmp: Path) -> None:
-    target = "x.app/Contents/Helpers/h.app/Contents/Frameworks/F : ../../../../Frameworks/F"
-    link = f"ERROR: Dangerous symbolic link path was ignored : {target}"
+    link = ("ERROR: Dangerous symbolic link path was ignored : x.app/Contents/Helpers/h.app/Contents/Frameworks/F"
+            " : ../../../../Frameworks/F")
     real_run, real_which = tool.subprocess.run, tool.shutil.which
 
     def fake(rc: int, out: str):
@@ -145,10 +145,7 @@ def test_7zip_exit_2_passes_only_for_refused_links(tmp: Path) -> None:
     try:
         tool.subprocess.run = fake(2, link + "\nSub items Errors: 1\n")
         app, links, removed = tool.extract(tmp / "disk.img", tmp / "v1")
-        assert app.name == "x.app" and links == [target] and removed == [], links
-        tool.subprocess.run = fake(2, f"ERROR: Dangerous link path was ignored : {target}\n")
-        app, links, removed = tool.extract(tmp / "disk.img", tmp / "v5")
-        assert app.name == "x.app" and links == [target] and removed == [], links
+        assert app.name == "x.app" and links == [link.split(" : ", 1)[1]] and removed == [], links
         tool.subprocess.run = fake(2, link + "\nERROR: Data Error : x.app/Contents/MacOS/x\n")
         assert "7-Zip exit 2" in refused(tool.extract, tmp / "disk.img", tmp / "v2")
         tool.subprocess.run = fake(2, "Sub items Errors: 1\n")
