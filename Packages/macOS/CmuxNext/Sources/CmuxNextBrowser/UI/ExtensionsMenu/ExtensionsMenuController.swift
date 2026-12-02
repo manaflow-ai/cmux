@@ -3,8 +3,9 @@ import CmuxNextCompat
 import CmuxNextDesign
 
 /// Owns one browser pane's Extensions bubble (Chrome's `ExtensionsMenuView`): the native popup
-/// below the Extensions button, its rows grouped by their access to the tab's site, the
-/// per-extension context menu and the keyboard.
+/// right under the Extensions button (its top on the button's bottom, its right edge on the button's,
+/// as Chrome 156 places it), its rows in Chrome's site-access sections, the per-extension context menu
+/// and the keyboard.
 ///
 /// Opening is cheap by design (u2229, "this extensions context menu is also extremely laggy"):
 /// - the bubble opens at once with the store's current list; the Chromium round trip that
@@ -76,9 +77,6 @@ final class ExtensionsMenuController {
         manifests.onLoad = { [weak self] in self?.render() }
         content.actions = ExtensionsMenuView.Actions(
             run: { [weak self] id in self?.run(id) },
-            // A side panel extension without a popup opens its panel from its action
-            // (`sidePanel.setPanelBehavior`); the fork has no call that opens the panel itself.
-            sidePanel: { [weak self] id in self?.closeThen { $0.perform(.run, extensionID: id) } },
             pin: { [weak self] id, pinned in self?.handler?.perform(pinned ? .pin : .unpin, extensionID: id) },
             more: { [weak self] id, view in self?.showContextMenu(for: id, at: view, source: .menuItem) },
             manage: { [weak self] in self?.closeThen { $0.perform(.manage, extensionID: nil) } },
@@ -122,8 +120,9 @@ final class ExtensionsMenuController {
             self.observedInputs = inputs
             self.render()
         }
-        anchorRect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        anchorRect = Self.anchorRect(of: anchor, in: window)
         panel.adoptThemeScope(of: anchor)
+        card.applyColors()
         guard popup.show(size: content.frame.size, anchor: anchorRect, in: window, preferred: anchor.toolbarPopupSide, trailing: true,
                          makeKey: true) != nil else { return closed() }
         panel.makeFirstResponder(card)
@@ -135,6 +134,16 @@ final class ExtensionsMenuController {
             guard let self, !Task.isCancelled, self.isShown else { return }
             self.host?.extensionStore.refresh()
         }
+    }
+
+    /// The button's frame on screen, grown by the popup host's gap on the side the bubble opens, so the
+    /// bubble touches the button as Chrome's does (no gap between the button and the bubble).
+    static func anchorRect(of anchor: NSView, in window: NSWindow) -> CGRect {
+        let frame = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        let gap: CGFloat = 4 // the gap PopupPlacement.frame(anchor:size:preferred:trailing:in:screen:) puts between them
+        return anchor.toolbarPopupSide == .above
+            ? CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: max(0, frame.height - gap))
+            : CGRect(x: frame.minX, y: frame.minY + gap, width: frame.width, height: max(0, frame.height - gap))
     }
 
     /// Builds the rows and decodes the icons ahead of a click, so an open only shows the panel
@@ -180,33 +189,18 @@ final class ExtensionsMenuController {
         manifests.load(listed)
         let before = content.frame.size
         content.update(listed.map { info in
-            let facts = manifests.facts(for: info)
-            return ExtensionsMenuView.Entry(
-                info: info, icon: icons.image(for: info, png: pngs[info.id] ?? nil), access: ExtensionSiteAccess(facts, url: url),
+            ExtensionsMenuView.Entry(
+                info: info, icon: icons.image(for: info, png: pngs[info.id] ?? nil),
+                access: ExtensionSiteAccess(manifests.facts(for: info), url: url),
                 canPin: info.hasAction && store.supportsManagement,
-                hasSidePanel: Self.opensSidePanel(info, facts: facts),
                 // The Web Store lists only uBlock Origin Lite; the full one ships inside cmux.
                 tooltip: builtInAdBlocker && info.id == CEFBuiltInExtensions.adBlockerID ? Strings.builtInAdBlocker : nil
             )
-        }, site: Self.site(of: url))
+        })
         content.layoutSubtreeIfNeeded()
         if isShown, content.frame.size != before, let window = panel.parent {
             popup.show(size: content.frame.size, anchor: anchorRect, in: window, preferred: anchorView?.toolbarPopupSide ?? .below, trailing: true)
         }
-    }
-
-    /// The site the bubble names under its title: the page's host on a web page.
-    static func site(of url: URL?) -> String? {
-        guard let url, let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
-              let host = url.host, !host.isEmpty else { return nil }
-        return host
-    }
-
-    /// Whether the row offers its side panel: the extension declares one and its action opens no
-    /// popup, so running the action is what opens the panel.
-    static func opensSidePanel(_ info: BrowserExtensionInfo, facts: ExtensionManifestFacts?) -> Bool {
-        guard info.hasAction, let facts else { return false }
-        return facts.sidePanel && !facts.actionPopup
     }
 
     func close() {
@@ -267,7 +261,6 @@ final class ExtensionsMenuController {
             menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: view, gap: 0), in: view)
             self.presentedContextMenu = nil
             (view as? ExtensionsMenuHoverButton)?.refreshHover()
-            (view.superview as? ExtensionsMenuItemView)?.refreshHover()
         }
     }
 
@@ -329,13 +322,14 @@ final class ExtensionsMenuController {
         items.append(ReportItem(title: "-", isEnabled: false, isSeparator: true))
         items.append(ReportItem(title: Strings.extensionMenuTitle(.manage), identifier: ExtensionsMenu.footerIdentifier(.manage),
                                 isEnabled: true))
-        items.append(ReportItem(title: Strings.extensionMenuGetExtensions, identifier: ExtensionsMenu.footerIdentifier(.webStore),
-                                isEnabled: true))
+        if !content.webStoreButton.isHidden {
+            items.append(ReportItem(title: Strings.extensionMenuGetExtensions, identifier: ExtensionsMenu.footerIdentifier(.webStore),
+                                    isEnabled: true))
+        }
         return items
     }
 
-    /// Chooses an item as a click would: a row control (`run`, `sidePanel`, `pin`, `unpin`,
-    /// `more`) of extension `id`, `manage`, `webStore`, `close`, or an operation of the open context
+    /// Chooses an item as a click would: a row control (`run`, `pin`, `unpin`, `more`) of extension `id`, `manage`, `webStore`, `close`, or an operation of the open context
     /// menu. False when no item matches.
     func choose(_ operation: String, extension id: String?) -> Bool {
         if let menu = presentedContextMenu, let id,
@@ -349,7 +343,6 @@ final class ExtensionsMenuController {
             switch operation {
             case "run": row.primary.onPress?(); return true
             case "more": row.moreButton.onPress?(); return true
-            case "sidePanel" where row.hasSidePanel: row.sidePanelButton.onPress?(); return true
             case "pin", "unpin":
                 if (operation == "pin") != row.isPinned { row.togglePin() }
                 return true
@@ -358,7 +351,7 @@ final class ExtensionsMenuController {
         }
         switch operation {
         case "manage": content.manageButton.onPress?(); return true
-        case "webStore": content.webStoreButton.onPress?(); return true
+        case "webStore" where !content.webStoreButton.isHidden: content.webStoreButton.onPress?(); return true
         case "close": close(); return true
         default: return false
         }

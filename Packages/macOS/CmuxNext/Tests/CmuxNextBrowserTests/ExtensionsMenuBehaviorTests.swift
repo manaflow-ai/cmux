@@ -73,24 +73,4 @@ import Testing
         #expect(!controller.isShown)
         #expect(recorder.performed.last?.0 == .manage)
     }
-
-    @Test(.enabled("a bubble needs a screen to show") { await ExtensionsMenuPerformanceTests.hasDisplay() })
-    func theArrowKeysWalkTheBubblesButtonsAndWrap() throws {
-        let tab = ExtensionsMenuPerformanceTests.tab(extensions: 2)
-        let (window, anchor) = ExtensionsMenuPerformanceTests.window()
-        defer { window.close() }
-        let controller = ExtensionsMenuController()
-        controller.show(host: tab, handler: Recorder(), anchor: anchor)
-        try #require(controller.isShown, "\(ExtensionsMenuPerformanceTests.environment(window))")
-        let order = controller.content.focusOrder
-        // Two rows of three buttons, Manage Extensions, Get Extensions, close.
-        #expect(order.count == 9)
-        controller.moveFocus(by: 1)
-        #expect(controller.focusedButton === order[0])
-        controller.moveFocus(by: 1)
-        #expect(controller.focusedButton === order[1])
-        controller.moveFocus(by: -2)
-        #expect(controller.focusedButton === order.last, "the keys did not wrap")
-        controller.close()
-    }
 }

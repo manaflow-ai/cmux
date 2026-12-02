@@ -2,12 +2,12 @@ import AppKit
 import CmuxNextDesign
 
 /// One button of the Extensions bubble, Chrome's `HoverButton` as the legacy menu configures it
-/// (`bubble_menu_item_factory.cc`): an image, an optional label with an optional second line, and
-/// a rounded gray highlight that shows at once on hover. Hovering takes the keyboard focus and
-/// leaving gives it up, so the pointer and the arrow keys move one highlight
-/// (`ExtensionsMenuHoverButton` in `extensions_menu_item_view.cc`). A release inside, Return,
-/// Space or the accessibility press runs ``onPress``. A selected button (a pinned pin) sits on
-/// the theme's accent.
+/// (`bubble_menu_item_factory.cc`, `ExtensionsMenuHoverButton` in `extensions_menu_item_view.cc`): an
+/// image, an optional label, and a square highlight over the whole button that shows at once on hover
+/// (Chrome's `HoverButton` fills its bounds; the close button's is a circle). Hovering takes the keyboard
+/// focus and leaving gives it up, so the pointer and the arrow keys move one highlight. A release inside,
+/// Return, Space or the accessibility press runs ``onPress``. A selected button (a pinned pin) draws its
+/// glyph in Chrome's pin blue (``ExtensionsMenuStyle/pinnedPin``).
 ///
 /// Laid out by frames, not constraints: the bubble's rows open and hover without an Auto Layout
 /// pass (the old `NSMenu` rows solved constraints for every row on every open).
@@ -18,13 +18,13 @@ final class ExtensionsMenuHoverButton: NSView {
     var onHover: (() -> Void)?
     /// The hover, focus or press changed (a row that draws the highlight for its button).
     var onHighlightChange: (() -> Void)?
-    /// False leaves the highlight to the superview (an extension row highlights as a whole).
+    /// False leaves the highlight to the superview.
     var drawsHighlight = true
+    /// A circle inscribed in the button instead of the square (the bubble's close button).
+    var circularHighlight = false
 
     let imageView = ThemedImageView()
     let titleLabel = ThemedLabel(labelWithString: "")
-    /// The second line under the label, when the button has one.
-    let detailLabel = ThemedLabel(labelWithString: "")
     private let style: ExtensionsMenuStyle
     /// The image's box, centered on the image (28 for an extension icon, 20 for a glyph).
     private let imageBox: CGFloat
@@ -40,11 +40,11 @@ final class ExtensionsMenuHoverButton: NSView {
         }
     }
 
-    /// Selected: the accent fill and the lit glyph (a pinned extension's pin).
+    /// Selected: the glyph in Chrome's pin blue (a pinned extension's pin).
     var isSelected = false {
         didSet {
             guard isSelected != oldValue else { return }
-            if isSelected { imageView.themeTint = { Palette.litGlyph } } else { imageView.themeTint = tint }
+            imageView.themeTint = isSelected ? { ExtensionsMenuStyle.pinnedPin } : tint
             needsDisplay = true
         }
     }
@@ -62,16 +62,16 @@ final class ExtensionsMenuHoverButton: NSView {
     ///   - imageSize: The icon's drawn size.
     ///   - imageBox: The box the icon is centered in.
     ///   - title: The label, or nil for an icon-only button.
-    ///   - detail: Whether the label has a second line under it (``detailLabel``).
     ///   - insets: The border around the image and label.
-    init(image: NSImage?, imageSize: CGFloat, imageBox: CGFloat, title: String? = nil, detail: Bool = false,
-         insets: NSEdgeInsets, imageLabelSpacing: CGFloat? = nil, style: ExtensionsMenuStyle = .standard,
-         tint: (() -> NSColor)? = { Palette.textSecondary }) {
+    ///   - imageLabelSpacing: From the image box's trailing edge to the label.
+    init(image: NSImage?, imageSize: CGFloat, imageBox: CGFloat, title: String? = nil,
+         insets: NSEdgeInsets, imageLabelSpacing: CGFloat = 0, style: ExtensionsMenuStyle = .standard,
+         tint: (() -> NSColor)? = { ExtensionsMenuStyle.icon }) {
         self.style = style
         self.tint = tint
         self.imageBox = imageBox
         self.insets = insets
-        self.imageLabelSpacing = imageLabelSpacing ?? style.imageLabelSpacing
+        self.imageLabelSpacing = imageLabelSpacing
         super.init(frame: .zero)
         focusRingType = .none
         imageView.imageScaling = .scaleProportionallyUpOrDown
@@ -81,15 +81,9 @@ final class ExtensionsMenuHoverButton: NSView {
         if let title {
             titleLabel.stringValue = title
             titleLabel.font = style.labelFont
-            titleLabel.themeColor = { Palette.textPrimary }
+            titleLabel.themeColor = { ExtensionsMenuStyle.text }
             titleLabel.lineBreakMode = .byTruncatingTail
             addSubview(titleLabel)
-        }
-        if title != nil, detail {
-            detailLabel.font = style.detailFont
-            detailLabel.themeColor = { Palette.textSecondary }
-            detailLabel.lineBreakMode = .byTruncatingTail
-            addSubview(detailLabel)
         }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -128,32 +122,25 @@ final class ExtensionsMenuHoverButton: NSView {
         let x = boxX + imageBox + imageLabelSpacing
         let width = max(0, bounds.width - x - insets.right)
         let height = ceil(titleLabel.intrinsicContentSize.height)
-        guard detailLabel.superview != nil, !detailLabel.stringValue.isEmpty else {
-            titleLabel.frame = titleLabel.frame(forAlignmentRect: NSRect(x: x, y: (bounds.height - height) / 2, width: width, height: height))
-            return
-        }
-        // Two lines centered together, the name over its access.
-        let detailHeight = ceil(detailLabel.intrinsicContentSize.height)
-        let top = (bounds.height - height - detailHeight) / 2
-        titleLabel.frame = titleLabel.frame(forAlignmentRect: NSRect(x: x, y: top, width: width, height: height))
-        detailLabel.frame = detailLabel.frame(forAlignmentRect: NSRect(x: x, y: top + height, width: width, height: detailHeight))
+        titleLabel.frame = titleLabel.frame(forAlignmentRect: NSRect(x: x, y: (bounds.height - height) / 2, width: width, height: height))
     }
 
     // MARK: Drawing
 
-    /// The highlight: hover, keyboard focus or a press, in the theme's gray; a selected button
-    /// sits on the accent, a little stronger under the pointer.
+    /// The highlight: hover, keyboard focus or a press, Chrome's hover and ripple grays over the whole
+    /// button (a circle for the close button).
     override func draw(_ dirtyRect: NSRect) {
-        // radius-allow: a menu row's highlight, concentric with the menu card (ExtensionsMenuStyle)
-        let path = NSBezierPath(roundedRect: bounds, xRadius: style.highlightRadius, yRadius: style.highlightRadius) // radius-allow: menu row
+        guard drawsHighlight, isHighlighted else { return }
+        let path: NSBezierPath
+        if circularHighlight {
+            let side = min(bounds.width, bounds.height)
+            path = NSBezierPath(ovalIn: NSRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side))
+        } else {
+            path = NSBezierPath(rect: bounds)
+        }
         performWithTheme {
-            if isSelected, isEnabled {
-                Palette.accentFill.withAlphaComponent(isHighlighted ? style.pinnedHoverFillOpacity : style.pinnedFillOpacity).setFill()
-                path.fill()
-            } else if drawsHighlight, isHighlighted {
-                (isPressed ? Palette.pressedFill : Palette.hoverFill).setFill()
-                path.fill()
-            }
+            (isPressed ? ExtensionsMenuStyle.pressed : ExtensionsMenuStyle.hover).setFill()
+            path.fill()
         }
     }
 
