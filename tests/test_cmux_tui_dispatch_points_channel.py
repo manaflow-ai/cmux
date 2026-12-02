@@ -66,6 +66,30 @@ class MarkerJobPoints(unittest.TestCase):
         self.assertIn("needs.publish-tree-tested.outputs.pointed != 'true'", cond)
 
 
+class PublishedTreePoints(unittest.TestCase):
+    def test_an_already_tested_tree_can_point_before_downstream_dispatches(self):
+        with open(WORKFLOW, encoding="utf-8") as f:
+            steps = yaml.safe_load(f)["jobs"]["publish-tree"]["steps"]
+        points = [step for step in steps if "cmux-tui-point-channel.sh feat-cmux-next" in step.get("run", "")]
+        self.assertEqual(len(points), 1, "a tested tree can reach the channel in its own publish job")
+        point = points[0]
+        names = [step.get("name") for step in steps]
+        index = steps.index(point)
+        self.assertGreater(index, names.index("Publish the acpmux update files (zstd and patch-from)"))
+        self.assertLess(index, names.index("Start the cmux-next tree jobs that waited for this tree"))
+        self.assertLess(index, names.index("Ask the nightly-next tick to promote this commit"))
+        self.assertTrue(point["continue-on-error"])
+
+        values = {"env.CMUX_TUI_PUBLISH_PASS": "unix", "github.repository": "manaflow-ai/cmux",
+                  "github.event_name": "push", "github.ref": "refs/heads/feat-cmux-next"}
+        for event in ("push", "workflow_dispatch"):
+            self.assertTrue(evaluate(point["if"], dict(values, **{"github.event_name": event})))
+        for field, value in (("env.CMUX_TUI_PUBLISH_PASS", "windows"), ("github.repository", "fork/cmux"),
+                             ("github.event_name", "pull_request"), ("github.ref", "refs/heads/main")):
+            with self.subTest(field=field, value=value):
+                self.assertFalse(evaluate(point["if"], dict(values, **{field: value})))
+
+
 class KeeperWhilePublisherRuns(unittest.TestCase):
     def setUp(self):
         with open(WORKFLOW, encoding="utf-8") as f:
