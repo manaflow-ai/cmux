@@ -162,35 +162,66 @@ import os
 
     /// One line of the worker, or `{"gone":{}}` once its channel closed (``CEFPageCaptureLines``).
     func workerSaid(_ json: String) {
-        guard let line = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], line.count == 1,
-              let first = line.first, let body = first.value as? [String: Any] else { return }
-        switch first.key {
-        case "ready":
+        guard let said = CEFPageCaptureWorkerLine(json: json) else { return }
+        switch said {
+        case .ready:
             guard case .starting(let waiters) = worker else { return }
             worker = .ready
             waiters.forEach { $0.resume(returning: true) }
-        case "gone":
+        case .gone:
             // Held requests stay held: the next probe starts a new worker.
             _ = workerEnded()
-        case "permissions":
-            guard let granted = body["screen_recording"] as? Bool else { return }
+        case .permissions(let granted):
             workerSawGrantOff = !granted
             if !grantWaiters.isEmpty { grantWaiters.removeFirst().resume(returning: granted) }
-        case "sources":
-            guard let id = (body["id"] as? NSNumber)?.int32Value, let waiter = sourceWaiters.removeValue(forKey: id) else { return }
-            waiter.resume(returning: .listed(Self.sources(body)))
-        case "error":
-            let code = body["code"] as? String
-            if let id = (body["id"] as? NSNumber)?.int32Value, let waiter = sourceWaiters.removeValue(forKey: id) {
+        case .sources(let id, let listed):
+            guard let waiter = sourceWaiters.removeValue(forKey: id) else { return }
+            waiter.resume(returning: .listed(listed))
+        case .error(let code, let id, let unaddressed):
+            if let id, let waiter = sourceWaiters.removeValue(forKey: id) {
                 if code == "needs_grant" { workerSawGrantOff = true }
                 waiter.resume(returning: code == "needs_grant" ? .needsGrant : .failed)
-            } else if body["id"] == nil, code == "capture_failed", !grantWaiters.isEmpty {
+            } else if unaddressed, code == "capture_failed", !grantWaiters.isEmpty {
                 // The grant could not be read.
                 grantWaiters.removeFirst().resume(returning: nil)
             }
-        default:
+        case .other:
             // started, stopped, ended: the shim ends Chromium's devices itself.
             break
+        }
+    }
+}
+
+/// One line of the page capture worker, read from its JSON by this nonisolated value type rather than in
+/// ``CEFPageCapture``'s main-actor code: a `sources` answer lists every display and window the helper can share.
+nonisolated enum CEFPageCaptureWorkerLine: Sendable {
+    case ready
+    case gone
+    case permissions(screenRecording: Bool)
+    /// The answer to the `sources` request `id`.
+    case sources(id: Int32, [BrowserCaptureSource])
+    /// An error. `id` names the `sources` request it answers; `unaddressed` when the line names no request at all
+    /// (a grant that could not be read), apart from one whose id is not a request number.
+    case error(code: String?, id: Int32?, unaddressed: Bool)
+    /// started, stopped, ended.
+    case other
+
+    /// The line `json` holds: one key naming what the worker said, with an object body; nil for anything else.
+    init?(json: String) {
+        guard let line = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], line.count == 1,
+              let first = line.first, let body = first.value as? [String: Any] else { return nil }
+        switch first.key {
+        case "ready": self = .ready
+        case "gone": self = .gone
+        case "permissions":
+            guard let granted = body["screen_recording"] as? Bool else { return nil }
+            self = .permissions(screenRecording: granted)
+        case "sources":
+            guard let id = (body["id"] as? NSNumber)?.int32Value else { return nil }
+            self = .sources(id: id, Self.sources(body))
+        case "error":
+            self = .error(code: body["code"] as? String, id: (body["id"] as? NSNumber)?.int32Value, unaddressed: body["id"] == nil)
+        default: self = .other
         }
     }
 
