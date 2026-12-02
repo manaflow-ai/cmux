@@ -276,3 +276,59 @@ fn workspaces_and_tabs_switch_rename_and_move_and_keep_it_across_a_relaunch() {
     }
     next.stop();
 }
+
+/// DIAG (temporary): which step loses a workspace's tabs across a relaunch.
+#[test]
+fn diag_tab_moves_across_relaunch() {
+    let dir = FaultDir::new("srm-diag");
+    let mut owner = Owner::start(&dir, "srm-diag", &[NO_MAINTENANCE], READY_BOUND);
+    let s = dir.socket();
+    let (alpha, _a1) = terminal_workspace(&s, "alpha", "d-a");
+    let (beta, _b1) = terminal_workspace(&s, "beta", "d-b");
+    let a2 = step(&s, "tab.create_terminal", json!({"workspace": alpha, "name": "two"}), "d-a2")
+        ["value"]["tab_id"].as_str().expect("tab_id").to_string();
+    let a3 = step(&s, "tab.create_terminal", json!({"workspace": alpha, "name": "three"}), "d-a3")
+        ["value"]["tab_id"]
+        .as_str()
+        .expect("tab_id")
+        .to_string();
+    fn relaunch<'a>(
+        dir: &'a FaultDir,
+        s: &Path,
+        ws: &[&String],
+        label: &str,
+        owner: Owner<'a>,
+    ) -> Owner<'a> {
+        let before: Vec<_> = ws.iter().map(|w| tabs(s, w)).collect();
+        owner.stop();
+        let next = Owner::start(dir, "srm-diag", &[NO_MAINTENANCE], READY_BOUND);
+        let after: Vec<_> = ws.iter().map(|w| tabs(s, w)).collect();
+        eprintln!(
+            "SRM-DIAG {label}: before={before:?}\nSRM-DIAG {label}: after={after:?}\nSRM-DIAG {label}: same={}",
+            before == after
+        );
+        next
+    }
+    owner = relaunch(&dir, &s, &[&alpha, &beta], "created", owner);
+    step(&s, "tab.focus", json!({"tab": a3}), "d-focus-a3");
+    owner = relaunch(&dir, &s, &[&alpha, &beta], "focused", owner);
+    let (alpha_pane, alpha_screen) = only_pane(&s, &alpha);
+    step(
+        &s,
+        "tab.move",
+        json!({"tab": a3, "destination_workspace": alpha, "destination_screen": alpha_screen,
+        "destination_pane": alpha_pane, "index": 0}),
+        "d-move-front",
+    );
+    owner = relaunch(&dir, &s, &[&alpha, &beta], "moved-within", owner);
+    let (beta_pane, beta_screen) = only_pane(&s, &beta);
+    step(
+        &s,
+        "tab.move",
+        json!({"tab": a2, "destination_workspace": beta, "destination_screen": beta_screen,
+        "destination_pane": beta_pane, "index": 1}),
+        "d-move-beta",
+    );
+    owner = relaunch(&dir, &s, &[&alpha, &beta], "moved-across", owner);
+    owner.stop();
+}
