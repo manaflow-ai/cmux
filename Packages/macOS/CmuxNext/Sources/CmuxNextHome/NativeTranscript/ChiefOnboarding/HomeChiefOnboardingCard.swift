@@ -115,6 +115,7 @@ final class HomeChiefOnboardingCard: NSView {
     /// what changed (the picked mode, a failed save).
     func apply(_ state: HomeChiefOnboardingState) {
         guard state != self.state else { return }
+        kept = nil
         let newStep = state.step != self.state?.step
         self.state = state
         progress.stringValue = HomeChiefOnboardingStrings.progress(state.index + 1, of: state.count)
@@ -151,6 +152,7 @@ final class HomeChiefOnboardingCard: NSView {
     /// Forgets what it showed (the card left); the next ``apply(_:)`` builds its step again.
     func clear() {
         state = nil
+        kept = nil
     }
 
     private func rebuildContent(for state: HomeChiefOnboardingState) {
@@ -221,6 +223,7 @@ final class HomeChiefOnboardingCard: NSView {
     func applyScale(_ scale: CGFloat) {
         guard self.scale != scale else { return }
         self.scale = scale
+        kept = nil
         for button in [skip, back, primary, openSettings, smaller, larger] + densities { button.applyScale(scale) }
         for row in features { row.applyScale(scale) }
         for row in choices { row.applyScale(scale) }
@@ -283,11 +286,25 @@ final class HomeChiefOnboardingCard: NSView {
 
     // MARK: Layout
 
+    /// The last frames, with the width and backing scale they were measured for. The card's width is capped
+    /// (``maxWidth``), so through a live window resize it holds while the Home transcript lays out on every step, and each
+    /// pass measured every label again with the text system. What the card shows changes only in ``apply(_:)``,
+    /// ``applyScale(_:)`` and ``clear()``, and each drops them; the labels measure on the window's pixels, so another
+    /// backing scale measures again.
+    private var kept: (width: CGFloat, backing: CGFloat, frames: (height: CGFloat, place: [(NSView, CGRect)]))?
     /// Times the frames were measured (tests read it).
     private(set) var framesMeasured = 0
 
     /// The frames of everything the card shows, for a card `width` wide, from its top; `height` is the card's.
     private func frames(width: CGFloat) -> (height: CGFloat, place: [(NSView, CGRect)]) {
+        let backing = window?.backingScaleFactor ?? 0
+        if let kept, kept.width == width, kept.backing == backing { return kept.frames }
+        let frames = measureFrames(width: width)
+        kept = (width, backing, frames)
+        return frames
+    }
+
+    private func measureFrames(width: CGFloat) -> (height: CGFloat, place: [(NSView, CGRect)]) {
         framesMeasured += 1
         let pad = Self.padding * scale, inner = max(0, width - 2 * pad)
         var place: [(NSView, CGRect)] = []
