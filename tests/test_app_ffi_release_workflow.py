@@ -1225,7 +1225,12 @@ class RePinPublication(unittest.TestCase):
         self.assertTrue(cells, "repin: runs-on reads a matrix value nothing resolves, or is missing")
         for runs_on in cells:
             self.assertNotIn("macos", runs_on)
-        self.assertEqual([s.get("with") for s in job["steps"]], [s.get("with") for s in release["steps"]])
+        # The release workflow also configures the host-mirror checkout with
+        # its push credential. The dispatched re-pin workflow only reads the
+        # base and has no corresponding step, so compare the shared steps.
+        release_shared_steps = [s for s in release["steps"]
+                                if s.get("name") != "Give the mirror checkout the release App's push credential"]
+        self.assertEqual([s.get("with") for s in job["steps"]], [s.get("with") for s in release_shared_steps])
         self.assertEqual(pin_step(job)["run"], pin_step(release)["run"])
         result, state = self.run_repin(workflow=REPIN_WORKFLOW, refs={})
         self.assertEqual(result.returncode, 0, result.stderr)
