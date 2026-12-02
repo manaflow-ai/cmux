@@ -58,10 +58,11 @@ extension PaneCommitMotion {
     ///
     /// - A pane whose content is held: the content is larger than the clip, which cuts it at each frame's size.
     /// - A pane that grows (a zoom's pane, a close's neighbour, a split's new pane) in a style that insets or rounds its
-    ///   clip (`borders`, `cards`): its content has its final size from the first frame, and the clip at its final frame
-    ///   is larger than the pane's moving rect, so only the pane's square edge cut the content, a padding past the outline
-    ///   that the ring draws there (the outline and the dim's hole go with the clip's rect). The content's edge, its corners
-    ///   and the outline now go together, and the pane's padding stays clear on every side in each frame.
+    ///   clip (`borders`, `cards`, a border with no padding): its content has its final size from the first frame, and
+    ///   the clip at its final frame is larger than the pane's moving rect, so only the pane's square edge cut the
+    ///   content, a padding past the outline that the ring draws there (the outline and the dim's hole go with the clip's
+    ///   rect), and its rounded corners out of sight. The content's edge, its corners and the outline now go together,
+    ///   and the pane's padding stays clear on every side in each frame.
     /// - A pane that gets smaller has content at its new size already inside the clip: no move, but for a clip that
     ///   still moves from an act before (a second key in a zoom's move), which goes on with the pane's edge.
     ///
@@ -72,7 +73,7 @@ extension PaneCommitMotion {
         let held = holds[ObjectIdentifier(host)] != nil
         let grows = change.size.width <= 0 && change.size.height <= 0
         let moving = moved.contains { $0.layer === clip }
-        guard held || moving || (grows && host.clipView.frame != host.bounds) else { return }
+        guard held || moving || (grows && (host.clipView.frame != host.bounds || clip.cornerRadius > 0)) else { return }
         let size = CGSize(width: max(change.size.width, -clip.bounds.width), height: max(change.size.height, -clip.bounds.height))
         move(clip, token, origin: .zero, size: size)
     }

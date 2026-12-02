@@ -4,14 +4,14 @@ public import AppKit
 /// that shows the change, and while the pane's clip moves over it for a tenth of a second it shows no cut and no
 /// stretched frame. A terminal's host is one: its surface is drawn at the new size for that frame.
 ///
-/// The marker is all most kinds state. A kind with no marker does not ride: a change that would move its pane shows in
+/// Most kinds state only the marker. A kind with no marker does not ride: a change that would move its pane shows in
 /// one frame, as it does with the pane animations off.
 ///
 /// A kind whose picture another process draws (a terminal: its program repaints at the new grid) hears when its pane's
-/// move begins and when it ends (``paneCommitMotionDidBegin()``, ``paneCommitMotionDidEnd()``): its program gets the new
-/// size at the begin and repaints before that size shows, and a screen the program has not repainted yet keeps its last
-/// whole picture to the end. Each begin gets one end, in the frame that ends the motion; a second act while the panes
-/// move begins nothing more.
+/// move begins and when it ends (``paneCommitMotionDidBegin()``, ``paneCommitMotionDidEnd()``). A terminal sends its
+/// program the new size at the begin, and keeps its last whole picture until the program draws one at that size or
+/// the motion ends, whichever comes first; a program slower than the motion shows its own screen at the end. Each
+/// begin gets one end, in the frame that ends the motion; a second act while the panes move begins nothing more.
 @MainActor
 public protocol PaneCommitMotionRiding: NSView {
     /// The pane's move begins in this frame: its new size shows from here, under the moving clip.

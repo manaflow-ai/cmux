@@ -24,12 +24,13 @@ extension PaneCommitMotionTests {
     /// A pane style for these rows: `borders` and `cards` pad and round their panes; `dividers` is edge to edge.
     nonisolated static let separations: [PaneSeparation] = [.borders, .cards]
 
-    static func padded(_ separation: PaneSeparation) -> (LayoutModel) -> Void {
+    /// `flush`: a border with no padding (`layout.panePadding` 0): the clip is the pane's rect, rounded.
+    static func padded(_ separation: PaneSeparation, flush: Bool = false) -> (LayoutModel) -> Void {
         { model in
             var style = LayoutStyle()
             style.paneSeparation = separation
             style.showsPaneBorder = separation == .borders
-            style.panePadding = separation == .dividers ? 0 : padding
+            style.panePadding = separation == .dividers || flush ? 0 : padding
             style.paneCornerRadius = separation == .dividers ? 0 : radius
             style.drawsLines = true
             model.followsDesignMetrics = false
@@ -133,6 +134,32 @@ extension PaneCommitMotionTests {
         #expect(Commit.near(clip.end, coming.clipView.frame), "the new pane's clip ends at \(clip.end), not at its frame \(coming.clipView.frame)")
         let shrinking = try #require(giving.clipView.layer)
         #expect(!Self.move(of: shrinking).moves, "the pane that gets smaller moves its clip: its content is already at its new size")
+    }
+
+    /// A border with no padding: the clip is the pane's rect but rounded, so its corners were at the zoom's end rect,
+    /// out of sight under the pane's square edge, until the motion ended. The clip now goes with the pane's edge, its
+    /// rounded corners with it, at the start, at each quarter and at the end of the move.
+    @Test func anUnpaddedRoundedZoomsClipGoesWithThePane() throws {
+        let harness = Commit.Harness(Zoom.screens(), focused: "p4", holds: false, configure: Self.padded(.borders, flush: true))
+        defer { harness.window.closeAfterTest() }
+        Self.movePanes(harness)
+        Commit.rest(harness)
+        let screen = try #require(harness.screen, "SETUP: the shown screen has no view")
+        try #require(harness.root.context.style.panePadding == 0, "SETUP: the screen's style has padding \(harness.root.context.style.panePadding)")
+        harness.model.apply(screens: Zoom.screens(zoomedOn: "p4"))
+        harness.root.syncWithModel()
+        _ = harness.root.advanceFrame(Self.dt)
+        let host = try #require(Self.hosts(of: screen)["p4"], "the pane that zooms does not show")
+        let layer = try #require(host.layer), clip = try #require(host.clipView.layer)
+        try #require(Commit.near(host.clipView.frame, host.bounds), "SETUP: an unpadded pane's clip is not its rect: \(host.clipView.frame)")
+        try #require(clip.cornerRadius > 0, "SETUP: the unpadded bordered pane's clip is not rounded")
+        let pane = Self.move(of: layer), inner = Self.move(of: clip)
+        try #require(pane.moves, "SETUP: the pane that zooms has no move")
+        #expect(inner.moves, "the rounded clip of an unpadded pane that grows has no move: its corners stay at the zoom's end")
+        for part in [0, 0.25, 0.5, 0.75, 1] as [CGFloat] {
+            let want = CGRect(origin: .zero, size: pane.rect(at: part).size), got = inner.rect(at: part)
+            #expect(Commit.near(got, want), "at \(part) of the move the clip is \(got), not the pane's moving rect \(want)")
+        }
     }
 
     /// Edge-to-edge panes: the clip is the pane's rect, so a zoom's pane moves its own layer and its clip gets no move.

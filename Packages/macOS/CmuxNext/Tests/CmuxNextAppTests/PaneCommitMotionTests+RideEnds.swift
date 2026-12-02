@@ -46,7 +46,7 @@ extension PaneCommitMotionTests {
     }
 
     /// A split: the pane that gives room and the pane that comes each hear one begin and one end, also when a second
-    /// split comes while they move (each begin gets its one end at the last motion's end).
+    /// act comes while they move, a close of the pane that came (each begin gets its one end at the last motion's end).
     @Test func aSplitsPanesHearOneBeginAndOneEndThroughASecondAct() throws {
         let (before, after) = Commit.layouts(of: Commit.Change(name: Self.split.name, holds: false))
         let harness = Commit.Harness(before, focused: Commit.left, holds: false)
@@ -67,12 +67,18 @@ extension PaneCommitMotionTests {
             let heard = Self.heard(harness, Commit.added)
             #expect(heard == ["begin"], "the pane that comes heard \(heard)")
         }
-        // The same layout again in the motion: no second begin.
+        // A second act in the motion: the pane that came closes, and the pane that gave room grows back.
+        harness.model.apply(screens: before)
         harness.root.syncWithModel()
         _ = harness.root.advanceFrame(Self.dt)
+        try #require(Self.inFlight(screen), "SETUP: the close in the split's motion showed in one frame")
         do {
             let heard = Self.heard(harness, Commit.left)
-            #expect(heard == ["begin"], "a frame in the motion began it again: \(heard)")
+            #expect(heard == ["begin"], "the second act began the pane that gives room again, or ended it early: \(heard)")
+        }
+        do {
+            let heard = Self.heard(harness, Commit.added)
+            #expect(heard == ["begin"], "the pane that came heard \(heard) when it closed in the motion")
         }
         _ = Self.toTheEnd(harness, screen)
         do {
