@@ -41,7 +41,7 @@ extension AgentCursorKite {
                 group.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 ring.add(group, forKey: "ripple")
             }
-            Self.remove([ring], after: animated ? lifetime + delay : 0.35)
+            remove([ring], after: animated ? lifetime + delay : 0.35)
         }
         press(animated: animated, speed: speed)
     }
@@ -123,7 +123,7 @@ extension AgentCursorKite {
                 fade.isRemovedOnCompletion = false
                 mark.add(fade, forKey: "run")
             }
-            Self.remove([mark], after: animated ? lifetime + 0.25 : 0.5)
+            remove([mark], after: animated ? lifetime + 0.25 : 0.5)
         }
     }
 
@@ -160,7 +160,7 @@ extension AgentCursorKite {
             fade.fillMode = .forwards
             brackets.add(fade, forKey: "look")
         }
-        Self.remove([brackets], after: animated ? lifetime : 0.5)
+        remove([brackets], after: animated ? lifetime : 0.5)
     }
 
     /// A drag: a dotted trail from `start` to `end` with dots at both ends, and the pointer
@@ -203,7 +203,7 @@ extension AgentCursorKite {
             body.add(along, forKey: "glide")
             Self.fadeOut([trail, ends], after: lifetime * 0.6, duration: lifetime * 0.4)
         }
-        Self.remove([trail, ends], after: animated ? lifetime : 0.6)
+        remove([trail, ends], after: animated ? lifetime : 0.6)
     }
 
     /// Rings spread from the tip three times and the pointer squishes: "here I am".
@@ -238,7 +238,7 @@ extension AgentCursorKite {
                 group.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 ring.add(group, forKey: "spotlight")
             }
-            Self.remove([ring], after: animated ? lifetime + delay : 1.2)
+            remove([ring], after: animated ? lifetime + delay : 1.2)
         }
         press(animated: animated, speed: speed)
     }
@@ -290,7 +290,7 @@ extension AgentCursorKite {
             group.isRemovedOnCompletion = false
             group.fillMode = .forwards
             trail.add(group, forKey: "comet")
-            Self.remove([trail], after: whole + 0.05)
+            remove([trail], after: whole + 0.05)
         }
     }
 
