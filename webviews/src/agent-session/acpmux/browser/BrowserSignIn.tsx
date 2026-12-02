@@ -61,7 +61,6 @@ export function BrowserSignIn({
             type="email"
             autoComplete="email"
             required
-            autoFocus
             aria-label={t("browserSignIn.email")}
             placeholder={t("browserSignIn.email")}
             value={email}
@@ -73,7 +72,6 @@ export function BrowserSignIn({
             inputMode="numeric"
             autoComplete="one-time-code"
             required
-            autoFocus
             aria-label={t("browserSignIn.code")}
             placeholder={t("browserSignIn.code")}
             value={code}
