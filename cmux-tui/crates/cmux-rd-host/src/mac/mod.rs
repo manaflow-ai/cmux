@@ -11,6 +11,8 @@ pub(crate) mod cu_host;
 #[cfg(feature = "computer-use")]
 pub(crate) mod cu_record;
 pub(crate) mod cursor;
+#[cfg(feature = "browser-capture")]
+pub(crate) mod devices;
 mod display_pick;
 #[cfg(feature = "browser-capture")]
 pub(crate) mod frame_port;

@@ -6,8 +6,12 @@
 //! next worker with no restart of cmux. Hidden: people and agents never run it. No Chromium code
 //! runs here: the worker captures and hands the app IOSurfaces, which the app gives Chromium.
 //!
+//! Pages' cameras and microphones run here too, under the helper's Camera and Microphone grants
+//! (src/browser_capture/devices.rs), and their location (src/browser_location.rs).
+//!
 //! Channels: stdin and stdout are one end of a socket pair the app made (control, JSON lines);
-//! frames go as Mach messages to a port the app checked in (src/mac/frame_port.rs).
+//! frames go as Mach messages to a port the app checked in, and microphone audio to a second one
+//! (src/mac/frame_port.rs).
 //!
 //! SECURITY:
 //! - Only the app drives it. The control socket's peer is read from the kernel
@@ -29,20 +33,31 @@
 //!   it from the menu bar, or when its window closes.
 //!
 //! Lines, app to worker (each one JSON object with one key):
-//!   {"hello":{"version":1,"key":"<64 hex>","frames":"<bootstrap name>"}}   first, once
+//!   {"hello":{"version":1,"key":"<64 hex>","frames":"<bootstrap name>","audio":"<name>"}}
+//!     first, once (`audio`, optional: the port pages' microphones send to)
 //!     -> {"ready":{"version":1,"pid":N}}
-//!   {"permissions":{}} -> {"permissions":{"screen_recording":bool}}
-//!   {"request_permission":{"kind":"screen"}} -> macOS's prompt, then the permissions line
+//!   {"permissions":{}} -> {"permissions":{"screen_recording":bool,"camera":A,"microphone":A}},
+//!     each A "granted", "denied" (or restricted) or "not_determined" (macOS never asked)
+//!   {"request_permission":{"kind":"screen"|"camera"|"microphone"}} -> macOS's prompt for the
+//!     helper (camera and microphone: only while macOS never asked), then the permissions line
 //!   {"sources":{"id":N}} -> {"sources":{"id":N,"displays":[{"id":"display:<CGDirectDisplayID>",
 //!     "width":W,"height":H,"main":bool}],"windows":[{"id":"window:<CGWindowID>","title":"..",
 //!     "width":W,"height":H}]}} (the windows a page may share: other apps', on screen, titled)
 //!   {"start":{"id":N,"kind":"display"|"window","source":"display:<n>"|"window:<n>","grant":"<32 hex>",
 //!     "browser":B,"origin":"https://..","not_after_ms":T,"token":"<64 hex>","fps":F,"max_width":W}}
 //!     -> {"started":{"id":N,"width":W,"height":H}}, then frames on the frame port
+//!   {"start":{"id":N,"kind":"camera","source":"camera:<AVCaptureDevice uniqueID>",..,"fps":F,
+//!     "max_width":W,"max_height":H}} -> {"started":{"id":N,"width":W,"height":H}}, then frames
+//!     of that size (W x H, scaled and cropped from the camera's picture) on the frame port
+//!   {"start":{"id":N,"kind":"microphone","source":"microphone:<CoreAudio UID>"|
+//!     "microphone:default",..,"rate":R,"channels":1|2}} -> {"started":{"id":N,"rate":R,
+//!     "channels":C}}, then one message per 10 ms quantum on the audio port, at exactly that rate
+//!     and channels (src/mac/frame_port.rs)
 //!   {"stop":{"id":N}} -> {"stopped":{"id":N}}
 //!   location_open, location_close, location_watch, location_unwatch and
 //!   {"request_permission":{"kind":"location"}}: pages' location (src/browser_location.rs)
-//! Worker to app, unasked: {"ended":{"id":N,"reason":".."}} (the capture ended by itself).
+//! Worker to app, unasked: {"ended":{"id":N,"reason":".."}} (the capture ended by itself: a window
+//! closed, a camera or microphone disconnected).
 //! Any refusal or failure: {"error":{"id":N,"of":"<the line's verb>" (both when the line had an
 //! id),"code":"..","message":".."}}; codes: peer_refused, hello_required, bad_request,
 //! consent_refused, needs_grant, capture_failed, frames_unavailable. A `sources` id and a `start`
@@ -50,8 +65,12 @@
 //! `sources` never reads as the end of a capture with the same number, nor a failed `start` as an
 //! answer to a `sources`.
 
+mod devices;
+
 use crate::browser_location::PageLocation;
+use crate::mac::devices::Media;
 use crate::mac::frame_port::{FrameInfo, FramePort, SendError};
+use devices::{DeviceJob, Shape, Which};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -100,8 +119,7 @@ pub fn run(args: &[String]) -> i32 {
         out.error(None, "peer_refused", &e);
         return EXIT_REFUSED;
     }
-    let mut worker =
-        Worker { out, consent: None, frames: None, streams: HashMap::new(), location };
+    let mut worker = Worker::new(out, location);
     let code = worker.serve();
     worker.stop_all();
     code
@@ -171,7 +189,8 @@ impl Consent {
 
     /// Ok once per valid token; the reason otherwise.
     pub fn check(&mut self, ask: &Ask<'_>, now_ms: u64) -> Result<(), &'static str> {
-        if !matches!(ask.kind, "display" | "window" | "location") {
+        let device = matches!(ask.kind, "camera" | "microphone");
+        if !device && !matches!(ask.kind, "display" | "window" | "location") {
             return Err("unknown capture kind");
         }
         if ask.grant.len() != 32
@@ -182,7 +201,14 @@ impl Consent {
         let plain = |text: &str, max: usize| {
             !text.is_empty() && text.len() <= max && text.bytes().all(|b| b.is_ascii_graphic())
         };
-        if !plain(ask.origin, 2048) || !plain(ask.source, 256) {
+        // A device's id is Chromium's: UTF-8 of at most 256 bytes after the `<kind>:` prefix (a
+        // CoreAudio UID may hold spaces), with no control characters.
+        let device_id = |text: &str| {
+            let id = text.split_once(':').map_or("", |(_, id)| id);
+            !id.is_empty() && id.len() <= 256 && !text.contains(char::is_control)
+        };
+        let source = if device { device_id(ask.source) } else { plain(ask.source, 256) };
+        if !plain(ask.origin, 2048) || !source {
             return Err("the origin or source is not plain text");
         }
         if ask.not_after_ms < now_ms {
@@ -237,6 +263,8 @@ struct Hello {
     version: u32,
     key: String,
     frames: String,
+    /// The audio port's bootstrap name (pages' microphones), when the app checked one in.
+    audio: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -251,6 +279,11 @@ struct Start {
     token: String,
     fps: Option<u32>,
     max_width: Option<u32>,
+    /// A camera's frame height (with `max_width`, the size the page asked for).
+    max_height: Option<u32>,
+    /// A microphone's stream: its rate in Hz and its channels.
+    rate: Option<u32>,
+    channels: Option<u32>,
 }
 
 /// What a start captures.
@@ -295,12 +328,18 @@ struct Worker {
     out: Arc<Out>,
     consent: Option<Consent>,
     frames: Option<Arc<FramePort>>,
+    /// The audio port hello named (pages' microphones).
+    audio: Option<Arc<FramePort>>,
     streams: HashMap<u64, Stream>,
     /// Pages' location sessions and the helper's CoreLocation while one is open.
     location: PageLocation,
 }
 
 impl Worker {
+    fn new(out: Arc<Out>, location: PageLocation) -> Self {
+        Self { out, consent: None, frames: None, audio: None, streams: HashMap::new(), location }
+    }
+
     /// Reads lines until EOF; the exit code.
     fn serve(&mut self) -> i32 {
         // SAFETY: fd 0 is this process's stdin, open for its whole life; ManuallyDrop keeps it open.
@@ -357,24 +396,8 @@ impl Worker {
             }
         }
         match verb.as_str() {
-            "permissions" => self.permissions(),
-            "request_permission" => {
-                if body.get("kind").and_then(Value::as_str) != Some("screen") {
-                    self.out.answer_error(
-                        verb,
-                        id,
-                        "bad_request",
-                        "kind must be screen or location",
-                    );
-                } else {
-                    if let Err(e) =
-                        crate::permissions::request(crate::permissions::Grant::ScreenRecording)
-                    {
-                        eprintln!("cmux-screen-sharing {MODE}: request-permission: {e}");
-                    }
-                    self.permissions();
-                }
-            }
+            "permissions" => permissions(&self.out),
+            "request_permission" => self.request_permission(id, body),
             "sources" => self.sources(id),
             "start" => self.start(body),
             "stop" => match id {
@@ -424,17 +447,43 @@ impl Worker {
                 return Some(1);
             }
         }
+        if let Some(name) = &hello.audio {
+            match FramePort::connect_audio(name) {
+                Ok(port) => self.audio = Some(Arc::new(port)),
+                Err(e) => {
+                    self.out.error(None, "frames_unavailable", &e);
+                    return Some(1);
+                }
+            }
+        }
         self.consent = Some(Consent::new(key));
         self.out.line(&json!({ "ready": { "version": VERSION, "pid": std::process::id() } }));
         None
     }
 
-    fn permissions(&self) {
-        match crate::permissions::screen_recording_granted() {
-            Ok(granted) => {
-                self.out.line(&json!({ "permissions": { "screen_recording": granted } }))
+    /// macOS's prompt for one of the helper's grants, then the permissions line. A camera's or a
+    /// microphone's answer comes on a queue of AVFoundation's, so this thread reads on meanwhile.
+    fn request_permission(&self, id: Option<u64>, body: &Value) {
+        let media = match body.get("kind").and_then(Value::as_str) {
+            Some("screen") => {
+                if let Err(e) =
+                    crate::permissions::request(crate::permissions::Grant::ScreenRecording)
+                {
+                    eprintln!("cmux-screen-sharing {MODE}: request-permission: {e}");
+                }
+                return permissions(&self.out);
             }
-            Err(e) => self.out.error(None, "capture_failed", &e.to_string()),
+            Some("camera") => Media::Camera,
+            Some("microphone") => Media::Microphone,
+            _ => {
+                let message = "kind must be screen, camera, microphone or location";
+                return self.out.answer_error("request_permission", id, "bad_request", message);
+            }
+        };
+        let out = self.out.clone();
+        let answered = Box::new(move |_granted: bool| permissions(&out));
+        if let Err(e) = crate::mac::devices::request_access(media, answered) {
+            self.out.answer_error("request_permission", id, "capture_failed", &e);
         }
     }
 
@@ -487,13 +536,13 @@ impl Worker {
             not_after_ms: start.not_after_ms,
             token: &start.token,
         };
-        // A location grant (src/browser_location.rs) never starts a screen capture.
-        if !matches!(ask.kind, "display" | "window") {
+        // A location grant (src/browser_location.rs) never starts a capture.
+        if !matches!(ask.kind, "display" | "window" | "camera" | "microphone") {
             return self.out.answer_error(
                 "start",
                 id,
                 "bad_request",
-                "kind must be display or window",
+                "kind must be display, window, camera or microphone",
             );
         }
         let Some(consent) = self.consent.as_mut() else {
@@ -508,6 +557,9 @@ impl Worker {
             eprintln!("cmux-screen-sharing {MODE}: start {} refused: {reason}", start.id);
             return self.out.answer_error("start", id, "consent_refused", reason);
         }
+        if let Some(media) = Media::from_word(&start.kind) {
+            return self.start_device(&start, media);
+        }
         let Some(source) = Source::parse(&start.kind, &start.source) else {
             return self.out.answer_error(
                 "start",
@@ -516,48 +568,102 @@ impl Worker {
                 "the source does not name a display or window of that kind",
             );
         };
-        self.streams.retain(|_, stream| stream.thread.as_ref().is_some_and(|t| !t.is_finished()));
-        if self.streams.contains_key(&start.id) {
-            return self.out.answer_error(
-                "start",
-                id,
-                "bad_request",
-                "a capture with that id is running",
-            );
-        }
-        if self.streams.len() >= MAX_STREAMS {
-            return self.out.answer_error(
-                "start",
-                id,
-                "capture_failed",
-                "too many captures at once",
-            );
+        if let Err((code, message)) = self.room_for(start.id) {
+            return self.out.answer_error("start", id, code, message);
         }
         let Some(frames) = self.frames.clone() else {
             return self.out.answer_error("start", id, "frames_unavailable", "no frame port");
         };
-        let (stop_read, stop_write) = match pipe() {
-            Ok(ends) => ends,
-            Err(e) => return self.out.answer_error("start", id, "capture_failed", &e.to_string()),
-        };
-        let fps = start.fps.unwrap_or(DEFAULT_FPS).clamp(*FPS_RANGE.start(), *FPS_RANGE.end());
         let job = Job {
             id: start.id,
             source,
-            fps,
+            fps: fps(start.fps),
             max_width: start.max_width,
             out: self.out.clone(),
             frames,
         };
+        self.spawn(start.id, move |stop| job.run(stop));
+    }
+
+    /// A camera or microphone start whose consent verified: the device opens on its own thread
+    /// (macOS may ask the person first), which answers `started` or the error.
+    fn start_device(&mut self, start: &Start, media: Media) {
+        let id = Some(start.id);
+        let Some(which) = Which::parse(media, &start.source) else {
+            return self.out.answer_error(
+                "start",
+                id,
+                "bad_request",
+                "the source does not name a device of that kind",
+            );
+        };
+        let shape = match media {
+            Media::Camera => {
+                let side = |asked: Option<u32>, default: u32| {
+                    asked.unwrap_or(default).clamp(2, devices::MAX_SIDE) & !1
+                };
+                let size = (side(start.max_width, 640), side(start.max_height, 480));
+                Shape::Camera { size, fps: fps(start.fps) }
+            }
+            Media::Microphone => {
+                let rate = start.rate.unwrap_or(devices::DEFAULT_RATE);
+                let channels = start.channels.unwrap_or(1);
+                if !devices::stream_ok(rate, channels) {
+                    let message = format!(
+                        "a microphone runs at 8000 to 192000 Hz in steps of 100, in 1 or 2 \
+                         channels: not {rate} Hz in {channels}"
+                    );
+                    return self.out.answer_error("start", id, "bad_request", &message);
+                }
+                let Some(port) = self.audio.clone() else {
+                    return self.out.answer_error(
+                        "start",
+                        id,
+                        "frames_unavailable",
+                        "no audio port",
+                    );
+                };
+                Shape::Microphone { rate, channels, port }
+            }
+        };
+        if let Err((code, message)) = self.room_for(start.id) {
+            return self.out.answer_error("start", id, code, message);
+        }
+        let Some(frames) = self.frames.clone() else {
+            return self.out.answer_error("start", id, "frames_unavailable", "no frame port");
+        };
+        let job = DeviceJob { id: start.id, which, shape, out: self.out.clone(), frames };
+        self.spawn(start.id, move |stop| job.run(stop));
+    }
+
+    /// Whether a capture with this id may start: none running with it, and fewer than the most.
+    fn room_for(&mut self, id: u64) -> Result<(), (&'static str, &'static str)> {
+        self.streams.retain(|_, stream| stream.thread.as_ref().is_some_and(|t| !t.is_finished()));
+        if self.streams.contains_key(&id) {
+            return Err(("bad_request", "a capture with that id is running"));
+        }
+        if self.streams.len() >= MAX_STREAMS {
+            return Err(("capture_failed", "too many captures at once"));
+        }
+        Ok(())
+    }
+
+    /// Runs one capture on its own thread until its stop pipe closes.
+    fn spawn(&mut self, id: u64, run: impl FnOnce(&OwnedFd) + Send + 'static) {
+        let (stop_read, stop_write) = match pipe() {
+            Ok(ends) => ends,
+            Err(e) => {
+                return self.out.answer_error("start", Some(id), "capture_failed", &e.to_string())
+            }
+        };
         let thread = std::thread::Builder::new()
-            .name(format!("browser-capture-{}", start.id))
-            .spawn(move || job.run(&stop_read));
+            .name(format!("browser-capture-{id}"))
+            .spawn(move || run(&stop_read));
         match thread {
             Ok(thread) => {
-                self.streams
-                    .insert(start.id, Stream { stop: Some(stop_write), thread: Some(thread) });
+                self.streams.insert(id, Stream { stop: Some(stop_write), thread: Some(thread) });
             }
-            Err(e) => self.out.answer_error("start", id, "capture_failed", &e.to_string()),
+            Err(e) => self.out.answer_error("start", Some(id), "capture_failed", &e.to_string()),
         }
     }
 
@@ -567,6 +673,28 @@ impl Worker {
         }
         self.location.end();
     }
+}
+
+/// A frame rate a page asked for, within [`FPS_RANGE`].
+fn fps(asked: Option<u32>) -> u32 {
+    asked.unwrap_or(DEFAULT_FPS).clamp(*FPS_RANGE.start(), *FPS_RANGE.end())
+}
+
+/// The permissions line: the helper's Screen Recording, Camera and Microphone access, read from
+/// macOS without asking.
+fn permissions(out: &Out) {
+    match access_now() {
+        Ok(access) => out.line(&json!({ "permissions": access })),
+        Err(e) => out.error(None, "capture_failed", &e),
+    }
+}
+
+/// The permissions line's fields.
+fn access_now() -> Result<Value, String> {
+    let screen = crate::permissions::screen_recording_granted().map_err(|e| e.to_string())?;
+    let camera = crate::mac::devices::access(Media::Camera)?.word();
+    let microphone = crate::mac::devices::access(Media::Microphone)?.word();
+    Ok(json!({ "screen_recording": screen, "camera": camera, "microphone": microphone }))
 }
 
 /// A close-on-exec pipe: (read, write).
@@ -635,14 +763,8 @@ impl Job {
         }
     }
 
-    /// Sends one frame; Some(reason) when the capture must end.
     fn send(&self, surface: *mut std::ffi::c_void, info: &FrameInfo) -> Result<bool, String> {
-        match self.frames.send_frame(surface, info) {
-            Ok(()) => Ok(true),
-            Err(SendError::Full) => Ok(false),
-            Err(SendError::Gone) => Err("the app's frame port is gone".into()),
-            Err(SendError::Failed(e)) => Err(e),
-        }
+        send_frame(&self.frames, surface, info)
     }
 
     /// Streams `capture` until stopped; Some(reason) when it ended by itself.
@@ -715,68 +837,89 @@ impl Job {
     /// the frames, at `fps`, until stopped. Exercises everything but ScreenCaptureKit.
     #[cfg(feature = "bench")]
     fn synthetic(&self, stop: &OwnedFd) -> Option<String> {
-        use crate::mac::synthetic::Surface;
         let width = self.max_width.unwrap_or(640).clamp(640, 1920) & !1;
         let height = (width * 9 / 16) & !1;
-        // Surfaces taken in turn; a busy one skips its tick, as a full queue skips a frame.
-        let surfaces: crate::Res<Vec<Surface>> =
-            (0..HELD_FRAMES + 2).map(|_| Surface::new(width, height)).collect();
-        let mut surfaces = match surfaces {
-            Ok(surfaces) => surfaces,
-            Err(e) => {
-                self.out.answer_error("start", Some(self.id), "capture_failed", &e.to_string());
-                return None;
-            }
-        };
-        let painter = crate::synthetic::Painter::new(
-            crate::synthetic::Scene::Bars,
-            width as usize,
-            height as usize,
-        );
-        self.out.line(&json!({ "started": { "id": self.id, "width": width, "height": height } }));
-        let interval_ns = 1_000_000_000 / u64::from(self.fps.max(1));
-        let content = [0.0, 0.0, f64::from(width), f64::from(height)];
-        let mut sequence = 0u64;
-        let mut slot = 0usize;
-        // The slots of the last frames sent, never painted again while listed, as `capture` holds
-        // ScreenCaptureKit's: the receiver takes its use count only after it took the message.
-        let mut held = VecDeque::with_capacity(HELD_FRAMES + 1);
-        loop {
-            sequence += 1;
-            slot = (slot + 1) % surfaces.len();
-            let surface = surfaces.get_mut(slot)?;
-            // Just sent, still waiting on the frame port (it reads in use while its Mach port is
-            // in flight), or held by the receiver: this tick is skipped.
-            if !held.contains(&slot) && !crate::mac::frame_port::in_use(surface.as_ptr()) {
-                let counter = u32::try_from(sequence & 0xffff).unwrap_or(0);
-                if let Err(e) = surface.paint(&painter, (width, height), counter, counter) {
-                    return Some(e.to_string());
-                }
-                let info = FrameInfo {
-                    stream: self.id,
-                    sequence,
-                    timestamp_us: uptime_us(),
-                    content,
-                    scale: 2.0,
-                };
-                match self.send(surface.as_ptr(), &info) {
-                    Ok(true) => {
-                        held.push_back(slot);
-                        if held.len() > HELD_FRAMES {
-                            held.pop_front();
-                        }
-                    }
-                    Ok(false) => {}
-                    Err(e) => return Some(e),
-                }
-            }
-            // The frame pace: the stop pipe's wait doubles as the frame timer.
-            if let Err(e) = crate::fdwait::wait_readable(&[stop.as_raw_fd()], Some(interval_ns)) {
+        synthetic(self.id, (width, height), self.fps, &self.out, &self.frames, stop)
+    }
+}
+
+/// Sends one frame: Ok(true) sent, Ok(false) dropped (the app's queue is full), Err(reason) when
+/// the capture must end.
+fn send_frame(
+    frames: &FramePort,
+    surface: *mut std::ffi::c_void,
+    info: &FrameInfo,
+) -> Result<bool, String> {
+    match frames.send_frame(surface, info) {
+        Ok(()) => Ok(true),
+        Err(SendError::Full) => Ok(false),
+        Err(SendError::Gone) => Err("the app's frame port is gone".into()),
+        Err(SendError::Failed(e)) => Err(e),
+    }
+}
+
+/// Bench builds: a generated `width` x `height` picture (the synthetic screen and camera) whose
+/// marker counts the frames, at `fps`, until stopped; Some(reason) when it ended by itself.
+#[cfg(feature = "bench")]
+fn synthetic(
+    id: u64,
+    (width, height): (u32, u32),
+    fps: u32,
+    out: &Out,
+    frames: &FramePort,
+    stop: &OwnedFd,
+) -> Option<String> {
+    use crate::mac::synthetic::Surface;
+    use crate::synthetic::{Painter, Scene};
+    // Surfaces taken in turn; a busy one skips its tick, as a full queue skips a frame.
+    let surfaces: crate::Res<Vec<Surface>> =
+        (0..HELD_FRAMES + 2).map(|_| Surface::new(width, height)).collect();
+    let mut surfaces = match surfaces {
+        Ok(surfaces) => surfaces,
+        Err(e) => {
+            out.answer_error("start", Some(id), "capture_failed", &e.to_string());
+            return None;
+        }
+    };
+    let painter = Painter::new(Scene::Bars, width as usize, height as usize);
+    out.line(&json!({ "started": { "id": id, "width": width, "height": height } }));
+    let interval_ns = 1_000_000_000 / u64::from(fps.max(1));
+    let content = [0.0, 0.0, f64::from(width), f64::from(height)];
+    let mut sequence = 0u64;
+    let mut slot = 0usize;
+    // The slots of the last frames sent, never painted again while listed, as `capture` holds
+    // ScreenCaptureKit's: the receiver takes its use count only after it took the message.
+    let mut held = VecDeque::with_capacity(HELD_FRAMES + 1);
+    loop {
+        sequence += 1;
+        slot = (slot + 1) % surfaces.len();
+        let surface = surfaces.get_mut(slot)?;
+        // Just sent, still waiting on the frame port (it reads in use while its Mach port is
+        // in flight), or held by the receiver: this tick is skipped.
+        if !held.contains(&slot) && !crate::mac::frame_port::in_use(surface.as_ptr()) {
+            let counter = u32::try_from(sequence & 0xffff).unwrap_or(0);
+            if let Err(e) = surface.paint(&painter, (width, height), counter, counter) {
                 return Some(e.to_string());
             }
-            if stopped(stop) {
-                return None;
+            let info =
+                FrameInfo { stream: id, sequence, timestamp_us: uptime_us(), content, scale: 2.0 };
+            match send_frame(frames, surface.as_ptr(), &info) {
+                Ok(true) => {
+                    held.push_back(slot);
+                    if held.len() > HELD_FRAMES {
+                        held.pop_front();
+                    }
+                }
+                Ok(false) => {}
+                Err(e) => return Some(e),
             }
+        }
+        // The frame pace: the stop pipe's wait doubles as the frame timer.
+        if let Err(e) = crate::fdwait::wait_readable(&[stop.as_raw_fd()], Some(interval_ns)) {
+            return Some(e.to_string());
+        }
+        if stopped(stop) {
+            return None;
         }
     }
 }

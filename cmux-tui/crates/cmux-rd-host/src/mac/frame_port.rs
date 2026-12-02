@@ -37,6 +37,30 @@
 //! src/browser_capture.rs: the one queued, the one being received, one more: ScreenCaptureKit's
 //! stay retained, the synthetic ring's slots are skipped), so no surface is written while a
 //! message naming it is on its way or before its receiver took its use count.
+//!
+//! A page's microphone (src/browser_capture/devices.rs) goes the same way to a second port, the audio
+//! port, which the app checks in and names in `hello` as `audio`, queue limit 20 (200 ms). Its
+//! first message is the same [`HELLO_ID`], then one message per 10 ms quantum, samples inline
+//! (no port, no shared memory), so the audit trailer authenticates every sample as it does each
+//! frame:
+//!
+//! ```c
+//! struct CmuxCaptureAudio {                 // msgh_id 0x63617564 ('caud'), not complex
+//!   mach_msg_header_t header;
+//!   uint64_t stream;                        // the `start` line's id
+//!   uint64_t sequence;                      // 1, 2, ... per stream; a gap is quanta dropped
+//!   uint32_t frames;                        // rate / 100: 10 ms (480 at 48 kHz, 441 at 44.1 kHz)
+//!   uint32_t channels;                      // 1 or 2, as the `start` line asked
+//!   uint32_t rate;                          // as the `start` line asked (48000 mostly)
+//!   uint32_t reserved;                      // 0
+//!   int64_t timestamp_us;                   // the first frame's capture time, CLOCK_UPTIME_RAW µs
+//!   float samples[];                        // frames x channels, interleaved
+//! };                                        // 64 bytes, then 4 per sample: 3,904 at 48 kHz
+//!                                           // stereo, 15,424 at most (192 kHz stereo)
+//! ```
+//!
+//! An audio send never blocks either: with the app's queue full the quantum is dropped and
+//! counted, and its sequence number is skipped, so the receiver fills the gap with silence.
 
 use cmux_encode::framework;
 use std::ffi::{c_char, c_void, CString};
@@ -45,8 +69,12 @@ use std::ffi::{c_char, c_void, CString};
 pub const HELLO_ID: i32 = 0x636d_7800;
 /// `CmuxCaptureFrame`'s message id ('cmx' 1).
 pub const FRAME_ID: i32 = 0x636d_7801;
+/// `CmuxCaptureAudio`'s message id ('caud').
+pub const AUDIO_ID: i32 = 0x6361_7564;
 /// The layout version `CmuxCaptureHello` carries.
 pub const VERSION: u32 = 1;
+/// The most samples one audio message carries: 10 ms at 192 kHz in two channels.
+pub const MAX_AUDIO_SAMPLES: usize = 3840;
 
 const MACH_SEND_MSG: i32 = 0x0000_0001;
 const MACH_SEND_TIMEOUT: i32 = 0x0000_0010;
@@ -121,8 +149,25 @@ struct Frame {
     scale: f64,
 }
 
+#[repr(C, packed(4))]
+struct Audio {
+    header: Header,
+    stream: u64,
+    sequence: u64,
+    frames: u32,
+    channels: u32,
+    rate: u32,
+    reserved: u32,
+    timestamp_us: i64,
+    samples: [f32; MAX_AUDIO_SAMPLES],
+}
+
+/// `CmuxCaptureAudio`'s bytes before its samples.
+const AUDIO_HEADER: usize = 64;
+
 const _: () = assert!(size_of::<Hello>() == 28);
 const _: () = assert!(size_of::<Frame>() == 104);
+const _: () = assert!(size_of::<Audio>() == AUDIO_HEADER + 4 * MAX_AUDIO_SAMPLES);
 
 /// One frame's facts besides its surface.
 #[derive(Clone, Copy, Debug)]
@@ -133,6 +178,16 @@ pub struct FrameInfo {
     /// x, y, width, height in surface pixels.
     pub content: [f64; 4],
     pub scale: f64,
+}
+
+/// One audio quantum's facts besides its samples.
+#[derive(Clone, Copy, Debug)]
+pub struct AudioInfo {
+    pub stream: u64,
+    pub sequence: u64,
+    pub rate: u32,
+    pub channels: u32,
+    pub timestamp_us: i64,
 }
 
 /// Why a frame did not go out.
@@ -163,21 +218,31 @@ pub fn plain_name(name: &str) -> bool {
 }
 
 impl FramePort {
-    /// Looks up the app's checked-in `name` and sends the hello message.
+    /// Looks up the app's checked-in frame port `name` and sends the hello message.
     pub fn connect(name: &str) -> Result<Self, String> {
+        Self::rendezvous(name, "frame")
+    }
+
+    /// Looks up the app's checked-in audio port `name` and sends the hello message.
+    pub fn connect_audio(name: &str) -> Result<Self, String> {
+        Self::rendezvous(name, "audio")
+    }
+
+    /// The app's port `name` (`what`: frame or audio), greeted with the hello message.
+    fn rendezvous(name: &str, what: &str) -> Result<Self, String> {
         if !plain_name(name) {
-            return Err("the frame port name is not a plain name".into());
+            return Err(format!("the {what} port name is not a plain name"));
         }
         mach::available()?;
         iosurface::available()?;
-        let text = CString::new(name).map_err(|_| "the frame port name holds a NUL")?;
+        let text = CString::new(name).map_err(|_| format!("the {what} port name holds a NUL"))?;
         let mut port = 0u32;
         // SAFETY: the process's bootstrap port, a NUL-terminated name and a valid out-pointer.
         let result = unsafe {
             mach::bootstrap_look_up(mach::bootstrap_port(), text.as_ptr(), &raw mut port)
         };
         if result != 0 || port == 0 {
-            return Err(format!("the app's frame port {name} was not found ({result:#x})"));
+            return Err(format!("the app's {what} port {name} was not found ({result:#x})"));
         }
         let this = Self { port };
         let mut hello = Hello {
@@ -187,7 +252,7 @@ impl FramePort {
         // SAFETY: a complete, non-complex message of the size its header states.
         match unsafe { this.send((&raw mut hello).cast(), size_of::<Hello>()) } {
             Ok(()) => Ok(this),
-            Err(e) => Err(format!("the app's frame port did not take the hello: {e:?}")),
+            Err(e) => Err(format!("the app's {what} port did not take the hello: {e:?}")),
         }
     }
 
@@ -228,6 +293,40 @@ impl FramePort {
         };
         // SAFETY: a complete complex message of the size its header states, one port descriptor.
         unsafe { self.send((&raw mut frame).cast(), size_of::<Frame>()) }
+    }
+
+    /// Sends one audio quantum: `samples` interleaved, `info.channels` to a frame, at most
+    /// [`MAX_AUDIO_SAMPLES`].
+    pub fn send_audio(&self, info: &AudioInfo, samples: &[f32]) -> Result<(), SendError> {
+        let channels = info.channels.max(1) as usize;
+        if samples.is_empty()
+            || samples.len() > MAX_AUDIO_SAMPLES
+            || !samples.len().is_multiple_of(channels)
+        {
+            return Err(SendError::Failed(format!(
+                "{} samples are not whole frames of {channels} channels",
+                samples.len()
+            )));
+        }
+        let size = AUDIO_HEADER + size_of_val(samples);
+        let mut slots = [0f32; MAX_AUDIO_SAMPLES];
+        for (slot, sample) in slots.iter_mut().zip(samples) {
+            *slot = *sample;
+        }
+        let mut message = Audio {
+            header: self.header(MACH_MSG_TYPE_COPY_SEND, 0, size, AUDIO_ID),
+            stream: info.stream,
+            sequence: info.sequence,
+            frames: u32::try_from(samples.len() / channels).unwrap_or(0),
+            channels: info.channels,
+            rate: info.rate,
+            reserved: 0,
+            timestamp_us: info.timestamp_us,
+            samples: slots,
+        };
+        // SAFETY: a complete, non-complex message whose first `size` bytes are the header, the
+        // fields and the samples taken (the header states that size).
+        unsafe { self.send((&raw mut message).cast(), size) }
     }
 
     /// Sends `message`, which moves its descriptors' rights; when it does not go, the rights it
