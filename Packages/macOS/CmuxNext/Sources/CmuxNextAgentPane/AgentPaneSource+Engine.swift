@@ -18,9 +18,11 @@ extension AgentPaneSource {
     public nonisolated static let enginePolicy = "default-src 'self'; connect-src 'none'; script-src 'self'; "
         + "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:"
 
-    /// The engine page's URL: its `index.html` under ``engineOrigin``. The query puts the client in
+    /// The engine page's URL: the root route of ``engineOrigin`` (``engineFileURL(for:root:fileExists:)``
+    /// serves `index.html` for it). Not `/index.html`: the client routes on the URL path, and
+    /// `/index.html` is no route, so the pane opened on "Page not found". The query puts the client in
     /// embedded mode even before it sees the bridge.
-    public nonisolated static let enginePageURL = URL(string: "\(engineOrigin)/index.html?embed=cmux") ?? URL(fileURLWithPath: "/dev/null")
+    public nonisolated static let enginePageURL = URL(string: "\(engineOrigin)/?embed=cmux") ?? URL(fileURLWithPath: "/dev/null")
 
     /// True when `url` is a document of the engine page: ``engineOrigin`` with no port or user. The
     /// client routes inside its origin, so any path on it is the same page.
