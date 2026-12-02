@@ -1,3 +1,4 @@
+import CmuxMobileFeed
 import Foundation
 import Testing
 @testable import CmuxMobileLive
@@ -444,6 +445,71 @@ private struct ProjectionTruth {
             #expect(tree.legacyPinned == fresh.legacyPinned, "op \(op)")
             #expect(tree.revision == fresh.revision, "op \(op)")
             if tree.workspaces != fresh.workspaces { break }
+        }
+    }
+
+    /// RFD 0227 fix 5a: a topology delta (a workspace added, closed or moved) reaches the
+    /// coordinator with the workspaces it changed (`WorkspaceSync.onTopology`), so the terminal
+    /// Feed's per-tab pass walks those workspaces' tabs, not every tab of the Mac. A second Feed
+    /// given each whole tree (the path before the fix) places every ledger row the same.
+    private static func place(_ item: FeedItem) -> [String] {
+        [item.id, item.workspaceID, item.tabID, item.workspaceTitle, item.tabTitle]
+    }
+
+    @MainActor @Test func aTopologyDeltaWalksOnlyItsChangedWorkspacesTabs() async throws {
+        let ops = 300
+        for workspaces in [200, 1_000] {
+            var truth = ProjectionTruth(workspaces: workspaces)
+            let projection = WorkspaceProjection()
+            let tree = try await projection.reset(snapshot: truth.snapshot(), macID: "m")
+            let daemon = TerminalFeedTests.FakeDaemon()
+            // Ledger rows on surfaces spread over the list: their places follow every move.
+            daemon.rows = stride(from: 1, through: workspaces, by: 50).map {
+                TerminalFeedTests.row("ntf_\($0)", "done \($0)", surface: $0, at: 1_000_000 + $0)
+            }
+            let (deltaStore, delta) = TerminalFeedTests.make(daemon)
+            let (wholeStore, whole) = TerminalFeedTests.make(daemon)
+            delta.treeChanged(tree, macID: "m", connection: 1)
+            whole.treeChanged(tree, macID: "m", connection: 1)
+            await TerminalFeedTests.settle { deltaStore.items.count == daemon.rows.count && wholeStore.items.count == daemon.rows.count }
+            let deltaBefore = delta.visitedTabs
+            let wholeBefore = whole.visitedTabs
+            var changedTabs = 0
+            let clock = ContinuousClock()
+            var deltaWall: Duration = .zero
+            var wholeWall: Duration = .zero
+            for op in 0..<ops {
+                let count = truth.rows.count
+                let index = (op &* 7_919) % count
+                let event: DaemonEvent
+                switch op % 3 {
+                case 0: event = try truth.add(at: index)
+                // Rows carrying a ledger row stay: closing one would drop its item from the Feed's places.
+                case 1: event = try truth.close(truth.rows[index].id % 50 == 1 ? (index + 1) % count : index)
+                default: event = try truth.move(index, to: (index + count / 2) % count)
+                }
+                guard let update = try await projection.apply(event, agents: AgentStates(), activity: [:]) else { continue }
+                #expect(update.topology, "op \(op)")
+                changedTabs += update.tree.workspaces.filter { update.changedWorkspaceIDs.contains($0.id) }.reduce(0) { $0 + $1.tabs.count }
+                var start = clock.now
+                delta.treeChanged(update.tree, macID: "m", connection: 1,
+                                  changedWorkspaceIDs: update.changedWorkspaceIDs, checksMarkers: true)
+                deltaWall += clock.now - start
+                start = clock.now
+                whole.treeChanged(update.tree, macID: "m", connection: 1)
+                wholeWall += clock.now - start
+            }
+            await TerminalFeedTests.drain()
+            let walked = delta.visitedTabs - deltaBefore
+            let walkedBefore = whole.visitedTabs - wholeBefore
+            func micros(_ wall: Duration) -> Int { Int(Double(wall.components.attoseconds) / 1e12 + Double(wall.components.seconds) * 1e6) / ops }
+            let line = "MATRIX cell=coordinator_topology_cost workspaces=\(workspaces) ops=\(ops) walked_tabs=\(walked) "
+                + "walked_tabs_before_fix=\(walkedBefore) wall_us_per_op=\(micros(deltaWall)) wall_us_per_op_before_fix=\(micros(wholeWall))"
+            print(line)
+            Attachment.record(line + "\n", named: "MATRIX-coordinator_topology_cost-\(workspaces).txt")
+            #expect(walked == changedTabs, "\(workspaces) workspaces: a delta walked tabs it did not change")
+            #expect(walkedBefore >= ops * workspaces / 2, "\(workspaces) workspaces: the whole tree walks every tab")
+            #expect(deltaStore.items.map(Self.place) == wholeStore.items.map(Self.place), "\(workspaces) workspaces: the Feed places its rows as a whole tree does")
         }
     }
 }

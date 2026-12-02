@@ -168,6 +168,9 @@ public final class TerminalFeed {
     var reads = StickyRead()
     /// Whether this connection's ledger has been read once (history merges, live inserts).
     private var hydrated = false
+    /// Tabs ``treeChanged(_:macID:connection:changedWorkspaceIDs:checksMarkers:)`` has walked
+    /// (RFD 0227 fix 5a's measure: a topology delta walks its changed workspaces' tabs, not all).
+    private(set) var visitedTabs = 0
     /// The rows of this connection's first read: history, wherever they land.
     private var historyIDs: Set<String> = []
     private var listing = false
@@ -206,7 +209,11 @@ public final class TerminalFeed {
     /// The Mac's tree arrived (`connection` names the daemon channel it came
     /// on): a new connection reads the ledger (history); a changed unread
     /// marker reads it again (a new notification, or a read on the Mac).
-    public func treeChanged(_ tree: DaemonTree, macID: String, connection: Int, changedWorkspaceIDs: Set<String>? = nil) {
+    /// `changedWorkspaceIDs`: only these workspaces' tabs changed (nil: any may have).
+    /// `checksMarkers`: a changed set still reads the ledger again on a changed unread marker
+    /// (a topology delta: an added or closed tab moves the markers); a metadata push does not.
+    public func treeChanged(_ tree: DaemonTree, macID: String, connection: Int, changedWorkspaceIDs: Set<String>? = nil,
+                            checksMarkers: Bool = false) {
         if macID != self.macID {
             texts = [:]
             textOrder = []
@@ -230,6 +237,7 @@ public final class TerminalFeed {
         self.tree = tree
         var resumed: Set<Int> = []
         for workspace in tree.workspaces + tree.homeWorkspaces where changedWorkspaceIDs?.contains(workspace.id) ?? true {
+            visitedTabs += workspace.tabs.count
             for tab in workspace.tabs where tab.kind == .terminal {
                 guard let surface = tree.surfaces[tab.id] else { continue }
                 if let harness = tab.harness { harnesses[surface] = harness }
@@ -242,7 +250,7 @@ public final class TerminalFeed {
                 statuses[surface] = .some(tab.agentStatus)
             }
         }
-        let changed = changedWorkspaceIDs == nil && tree.notificationMarkers != markers
+        let changed = (changedWorkspaceIDs == nil || checksMarkers) && tree.notificationMarkers != markers
         markers = tree.notificationMarkers
         // One Feed change for the whole tree, not one per item it touches.
         store.batch {

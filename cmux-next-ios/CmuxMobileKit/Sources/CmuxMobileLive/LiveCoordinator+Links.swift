@@ -119,6 +119,12 @@ extension LiveCoordinator {
             self.apply(tree, session: session)
             self.updateDiagnostics(session)
         }
+        session.workspaces.onTopology = { [weak self, weak session] tree, changed in
+            guard let self, let session else { return }
+            session.daemonError = nil
+            self.apply(tree, session: session, changed: changed)
+            self.updateDiagnostics(session)
+        }
         session.workspaces.onRows = { [weak self, weak session] tree, ids, agentChanged in
             guard let self, let session, self.sessions[session.macID] === session else { return }
             session.tree = tree
@@ -1347,7 +1353,10 @@ extension LiveCoordinator {
         updateDiagnostics(session)
     }
 
-    private func apply(_ tree: DaemonTree, session: MacSession) {
+    /// `changed`: the workspaces a topology delta changed (nil: a whole tree, so every one). The
+    /// browser listing and the terminal Feed's per-tab pass then visit those workspaces' tabs
+    /// only: a workspace the delta did not touch has the tabs they last saw (RFD 0227 fix 5a).
+    private func apply(_ tree: DaemonTree, session: MacSession, changed: Set<String>? = nil) {
         let macID = session.macID
         guard sessions[macID] === session else { return }
         session.tree = tree
@@ -1379,14 +1388,18 @@ extension LiveCoordinator {
         let liveTabs = sessions.values.reduce(into: Set<String>()) { tabs, other in tabs.formUnion(other.tree?.surfaces.keys ?? [:].keys) }
         StreamedBrowserDirectory.shared.retain(tabs: liveTabs.union(store.workspaces.flatMap { $0.tabs.map(\.id) }))
         // New browser tabs of this Mac open on the phone or stream, as the person's rule says.
-        StreamedBrowserDirectory.shared.listed(macID: macID, browserTabs: tree.workspaces.flatMap { workspace in
+        // A browser tab is placed once (`NativeBrowserTabs.place`): an unchanged workspace's were
+        // placed when they were first listed, so a delta lists its changed workspaces' only.
+        let listedWorkspaces = changed.map { ids in tree.workspaces.filter { ids.contains($0.id) } } ?? tree.workspaces
+        StreamedBrowserDirectory.shared.listed(macID: macID, browserTabs: listedWorkspaces.flatMap { workspace in
             workspace.tabs.filter { $0.kind == .browser }.map { (id: $0.id, url: $0.url) }
         })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
         scheduleSnapshotSave()
         // History items name their workspace and tab once the tree places their session.
         if session.acpmux.isReady { session.feed.hydrate(Array(session.acpmux.sessions.values)) }
-        session.terminalFeed.treeChanged(tree, macID: macID, connection: session.workspaces.connectionSerial)
+        session.terminalFeed.treeChanged(tree, macID: macID, connection: session.workspaces.connectionSerial,
+                                         changedWorkspaceIDs: changed, checksMarkers: true)
     }
 
     /// Where an acpmux session lives (acpmux session ids are unique across Macs).
