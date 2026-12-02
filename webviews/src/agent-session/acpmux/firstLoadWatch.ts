@@ -42,6 +42,8 @@ export type FirstLoadFields = {
   seenWhy: string;
   seenAt: number;
   seenPx: number;
+  seenRaw?: string;
+  rawAll?: string;
 };
 
 /// How far a shift reason's box moved: its trailing coordinate pair ("... 120.0 -> 98.5"). A row
@@ -71,6 +73,8 @@ export function firstLoadFields(frames: FrameRecord[], painted?: number): FirstL
     seenWhy: kindOf(seen[0]?.why),
     seenAt: seen[0] && painted !== undefined ? Math.round(frames[seen[0].index]!.t - painted) : -1,
     seenPx: seen[0] ? movedPx(seen[0].why) : 0,
+    seenRaw: seen.slice(0, 4).map((one) => `${Math.round(frames[one.index]!.t - (painted ?? 0))}:${one.why}`).join(' | '),
+    rawAll: metrics.shiftAt.slice(0, 6).map((one) => `${Math.round(frames[one.index]!.t)}:${frames[one.index]!.copyShown ? 'C' : 'L'}:${one.why}`).join(' | '),
     copy: frames.some((frame) => frame.copyShown),
     frames: metrics.frames,
     first: Math.round(metrics.firstContentMs),

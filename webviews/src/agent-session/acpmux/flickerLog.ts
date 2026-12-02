@@ -462,3 +462,8 @@ function install(win: Window, pageHostSend: FlickerSend | undefined): void {
 export function noteUndeclaredMove(surface: string, px: number, during: string): void {
   log?.record("layout-undeclared", { surface, px, during });
 }
+
+/// Measurement only (cmux34 copy).
+export function noteMeasure(kind: string, fields: Record<string, unknown>): void {
+  log?.record(kind as never, fields as never);
+}
