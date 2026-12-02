@@ -34,7 +34,7 @@ struct TerminalCommitMotionRepaintHoldTests {
     }
 
     /// The program's answer to a new grid: its screen cleared, its repaint still to come.
-    static let clears = Data("\u{1B}[H\u{1B}[2J".utf8)
+    nonisolated static let clears = Data("\u{1B}[H\u{1B}[2J".utf8)
 
     @Test func aZoomedTerminalWhoseProgramClearsItsScreenKeepsItsLastPictureToTheMotionsEnd() async throws {
         let rig = try await Frames.PaneScreen(announcesGrids: true) { _, _ in Self.clears }

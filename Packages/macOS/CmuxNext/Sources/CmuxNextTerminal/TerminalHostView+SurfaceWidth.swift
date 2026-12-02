@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesign
 
 extension TerminalHostView {
     /// The width a surface gets in a host `hostWidth` points wide (less the scroller's strip), for working out a
