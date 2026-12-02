@@ -5,7 +5,7 @@ import type { MachineSize } from "@cloud-ts/protocol";
 import { parsePool } from "./config.ts";
 import { Control } from "./control.ts";
 import { Store } from "./db.ts";
-import { LocalDriver } from "./drivers/local.ts";
+import { driverFromEnv } from "./drivers/index.ts";
 import type { MachineDriver } from "./drivers/types.ts";
 import { FEATURES } from "./features/index.ts";
 import type { Feature } from "./features/types.ts";
@@ -22,7 +22,7 @@ export type StartOptions = {
   idlePauseMs?: number;
   development?: boolean;
   apiToken?: string;
-  /** Default: the local driver under dataDir/machines. */
+  /** Default: the driver the environment asks for (drivers/index.ts); with nothing set, the local driver under dataDir/machines. */
   driver?: (dataDir: string) => MachineDriver;
   /** Default: FEATURES from features/index.ts. */
   features?: Feature[];
@@ -36,7 +36,7 @@ export async function start(o: StartOptions = {}) {
   mkdirSync(dataDir, { recursive: true });
   const sql = new BunSql(join(dataDir, "control.sqlite"));
   const store = new Store(sql);
-  const driver = o.driver ? o.driver(dataDir) : new LocalDriver(join(dataDir, "machines"));
+  const driver = o.driver ? o.driver(dataDir) : driverFromEnv(env, dataDir);
   let url = "";
   const control = new Control({
     store,
