@@ -36,9 +36,10 @@ extension AgentPaneModel {
         return candidates.first { !isAgentHome($0) && !isHomeOrAbove($0) }
     }
 
-    /// True while the pane belongs to no tab yet (a prewarmed spare): its folder comes with the
-    /// workspace that adopts it, so the engine page waits for that push.
-    var engineFolderPending: Bool { workspaceRoots == nil }
+    /// True when the engine page must not open a new chat on its own: the pane belongs to no tab
+    /// yet (a prewarmed spare: its folder comes with the workspace that adopts it, as a push), or it
+    /// already holds a chat or a page (``AgentPaneEngineLink`` opens that one when the page boots).
+    var engineFolderPending: Bool { workspaceRoots == nil || sessionId != nil || seed?.engineRoute != nil }
 
     /// The new tab page's project scan and open folders: roots only when the user picks one.
     func gestureRoots() -> [String] {

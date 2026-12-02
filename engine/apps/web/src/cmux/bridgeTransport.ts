@@ -121,7 +121,10 @@ export interface CmuxWorkspaceFolder {
   readonly folder: string;
   /** False when the pane has no workspace folder and `folder` is the home folder. */
   readonly fromWorkspace: boolean;
-  /** True while the pane has no workspace yet (prewarmed): its folder comes as a push later. */
+  /**
+   * True when the page must not open a new chat on its own: the pane has no workspace yet
+   * (prewarmed: its folder comes as a push later), or it holds a chat or page the host opens.
+   */
   readonly pending: boolean;
 }
 

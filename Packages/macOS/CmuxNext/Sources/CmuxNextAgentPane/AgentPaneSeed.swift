@@ -56,6 +56,9 @@ public nonisolated struct AgentPaneSeed: Sendable, Equatable {
     /// The `revealTurn` value the new page opens scrolled to (``AgentPaneModel/pendingRevealTurn``):
     /// the chats page's match in what was said. Handed out once.
     public var revealTurn: String?
+    /// The engine client's page the new pane shows instead of a chat (`/usage`, `/settings/providers`;
+    /// ``AgentPaneEngineLink``).
+    public var engineRoute: String?
 
     /// Who seeded a prompt that goes out by itself.
     public nonisolated enum PromptBy: Sendable, Equatable {
@@ -178,6 +181,8 @@ public final class AgentPaneSeedSource {
 
     /// Where the page opens scrolled to (``AgentPaneSeed/revealTurn``), when the seed is already known.
     public var revealTurn: String? { read == nil ? value?.revealTurn : nil }
+    /// The engine page the pane shows (``AgentPaneSeed/engineRoute``), when the seed is already known.
+    public var engineRoute: String? { read == nil ? value?.engineRoute : nil }
     /// The seed's folder when it is already known (no read from another tab still to come).
     public var knownCwd: String? { read == nil ? value?.cwd : nil }
     /// A read from another tab is still to come: the seed's folder is not known yet.

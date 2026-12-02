@@ -123,6 +123,8 @@ public final class AgentPaneView: NSView {
     private var gestureMonitor: Any?
     /// The engine page's `cmuxEngine` bridge (EngineBridge), installed before the engine page loads.
     private(set) var engineBridge: EngineBridge?
+    /// The engine page's own link: the chat it shows, and what the app asks it to show.
+    public let engineLink = AgentPaneEngineLink()
     /// The page host's state (`debug.agent_pane pacer`).
     public var debugPacerState: [String: Any] {
         var state: [String: Any] = [:]
@@ -325,6 +327,7 @@ public final class AgentPaneView: NSView {
                 bridge.workspaceFolder = { [weak model] in model?.engineFolder }
                 bridge.workspacePending = { [weak model] in model?.engineFolderPending ?? false }
                 bridge.install(on: webView)
+                engineLink.attach(bridge, model: model)
                 engineBridge = bridge
             }
             source.load(into: webView)
@@ -541,6 +544,7 @@ public final class AgentPaneView: NSView {
             page.close()
         } else {
             webView.configuration.userContentController.removeScriptMessageHandler(forName: AgentPaneRequest.handlerName, contentWorld: .page)
+            engineLink.detach()
             engineBridge?.uninstall()
             engineBridge = nil
             webView.navigationDelegate = nil

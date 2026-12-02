@@ -10,21 +10,15 @@ import Foundation
 public struct RemovedFeaturePlaceholders {
     public init() {}
     /// The two pane rows the launch check needs, then every row whose App handler left with the agent daemon
-    /// (agent harness registry, agent chat session verbs, Stats, chat history pins, Move Sessions from Another
-    /// Build) or the Cloud machines (team sessions, groups, machine verbs, the Chief's computer). A CLI call or
-    /// the menu then says this build does not include the feature instead of naming an unbound action.
+    /// and that the engine does not serve (chat subagent limit, secrets given to a running chat, Move Sessions
+    /// from Another Build) or with the Cloud machines (team sessions, groups, machine verbs, the Chief's
+    /// computer). A CLI call or the menu then says this build does not include the feature instead of naming an
+    /// unbound action. Rename, mute, pin, move, Stats and the agent setup rows are the engine's again
+    /// (CmuxNextApp `EngineChatHandlers`, `EnginePageHandlers`).
     public static let ids: [ActionID] = [
         "palette.openCloudPane",
         "artifacts.show",
-        "agent.harness.addFromRegistry",
-        "agent.harness.doctor",
-        "agent.harness.remove",
-        "agent.harness.restore",
-        "agent.harness.setIcon",
-        "agent.moveToMachine",
-        "agentChat.renameSession",
         "agentChat.subagentLimit",
-        "agentChat.toggleNotificationMute",
         "agentPane.deliverSecrets",
         "chief.toggleComputer",
         "cloud.chiefComputer",
@@ -42,7 +36,6 @@ public struct RemovedFeaturePlaceholders {
         "cloud.team.showSection",
         "cloud.team.unfollow",
         "debug.envSecretsPlayground",
-        "palette.addHarness",
         "palette.cloud.fork",
         "palette.cloud.handoff",
         "palette.cloud.ports",
@@ -52,8 +45,6 @@ public struct RemovedFeaturePlaceholders {
         "palette.cloud.status",
         "palette.cloud.tools",
         "session.moveFromBuild",
-        "sidebar.chat.togglePin",
-        "stats.show",
     ]
 
     public static var reason: String {
