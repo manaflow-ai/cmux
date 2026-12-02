@@ -1,42 +1,53 @@
 import AppKit
 import CmuxNextDesign
 
-/// The Reload button's right-click and long-press menu (cx-2lm4): Reload
-/// Page, and Hard Reload Page for a tab that can reload past its caches
-/// (``BrowserCacheBypassingReload``, as `browserHardReload` does). Each item keeps its target alive
-/// (menu item targets are weak). Rows carry their actions' symbols
-/// (`browserReload`, `browserHardReload`) and open as a standard macOS menu
-/// in the toolbar's light or dark look (`NSMenu.themeRows(in:)`).
+/// The Reload button's right-click and long-press menu, Chrome 156's (`ReloadButton::CreateMenuModel`): it shows only
+/// while the tab's DevTools are open (`BrowserChromeView.reloadMenu()`), with Normal Reload (⌘R), Hard Reload (⇧⌘R)
+/// and Empty Cache and Hard Reload, plain rows with no icons as Chrome's. Hard Reload reloads past the caches
+/// (``BrowserCacheBypassingReload``, as `browserHardReload` does); Empty Cache and Hard Reload runs DevTools' own
+/// action (`WebDevToolsCommand.emptyCacheAndHardReload`) through the tab's host. Each item keeps its target alive
+/// (menu item targets are weak). The menu opens as a standard macOS menu in the toolbar's light or dark look
+/// (`NSMenu.themeRows(in:)`).
 @MainActor
 final class BrowserReloadMenu: NSObject {
     private let reloadPage: @MainActor () -> Void
-    private let hardReloadPage: (@MainActor () -> Void)?
+    private let hardReloadPage: @MainActor () -> Void
+    private let emptyCacheAndHardReloadPage: @MainActor () -> Void
 
-    private init(reload: @escaping @MainActor () -> Void, hardReload: (@MainActor () -> Void)?) {
+    private init(reload: @escaping @MainActor () -> Void, hardReload: @escaping @MainActor () -> Void,
+                 emptyCacheAndHardReload: @escaping @MainActor () -> Void) {
         reloadPage = reload
         hardReloadPage = hardReload
+        emptyCacheAndHardReloadPage = emptyCacheAndHardReload
     }
 
     static func make(for tab: any BrowserTab, in scope: ThemeScope) -> NSMenu {
-        var hardReload: (@MainActor () -> Void)?
-        if let bypassing = tab as? any BrowserCacheBypassingReload { hardReload = { bypassing.reloadBypassingCache() } }
-        return make(reload: { tab.reload() }, hardReload: hardReload, in: scope)
+        let hardReload: @MainActor () -> Void = {
+            if let bypassing = tab as? any BrowserCacheBypassingReload { bypassing.reloadBypassingCache() } else { tab.reload() }
+        }
+        return make(reload: { tab.reload() }, hardReload: hardReload, emptyCacheAndHardReload: {
+            tab.delegate?.browserTab(tab, didRequest: .devTools(.emptyCacheAndHardReload))
+        }, in: scope)
     }
 
-    /// The menu for any engine: Hard Reload Page only when `hardReload` is given.
-    static func make(reload: @escaping @MainActor () -> Void, hardReload: (@MainActor () -> Void)?, in scope: ThemeScope) -> NSMenu {
-        let target = BrowserReloadMenu(reload: reload, hardReload: hardReload)
+    static func make(reload: @escaping @MainActor () -> Void, hardReload: @escaping @MainActor () -> Void,
+                     emptyCacheAndHardReload: @escaping @MainActor () -> Void, in scope: ThemeScope) -> NSMenu {
+        let target = BrowserReloadMenu(reload: reload, hardReload: hardReload, emptyCacheAndHardReload: emptyCacheAndHardReload)
         let menu = NSMenu()
-        var items = [(Strings.menuReload, "arrow.clockwise", #selector(reloadAction))]
-        if hardReload != nil { items.append((Strings.menuHardReload, "arrow.clockwise.circle", #selector(hardReloadAction))) }
-        for (title, symbol, action) in items {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+        let rows: [(String, Selector, String, NSEvent.ModifierFlags)] = [
+            (Strings.menuNormalReload, #selector(reloadAction), "r", .command),
+            (Strings.menuHardReload, #selector(hardReloadAction), "r", [.command, .shift]),
+            (Strings.menuEmptyCacheAndHardReload, #selector(emptyCacheAndHardReloadAction), "", []),
+        ]
+        for (title, action, key, modifiers) in rows {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
             (item.target, item.representedObject) = (target, target)
-            item.image = NSImage.menuSymbol(symbol)
         }
         return menu.themeRows(in: scope)
     }
 
     @objc private func reloadAction() { reloadPage() }
-    @objc private func hardReloadAction() { hardReloadPage?() }
+    @objc private func hardReloadAction() { hardReloadPage() }
+    @objc private func emptyCacheAndHardReloadAction() { emptyCacheAndHardReloadPage() }
 }

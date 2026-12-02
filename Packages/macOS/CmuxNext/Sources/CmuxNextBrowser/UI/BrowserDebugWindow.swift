@@ -66,7 +66,7 @@ public final class BrowserDebugWindow: NSObject, BrowserTabDelegate {
             tabs.append(child)
             chrome.tab = child
             observe()
-        case .unhandledEscape, .unhandledKey, .resizePopup, .verificationPageWaiting, .designMode, .protectedMediaUnavailable:
+        case .unhandledEscape, .unhandledKey, .resizePopup, .verificationPageWaiting, .designMode, .protectedMediaUnavailable, .showHistory:
             break
         case .devTools(let command):
             if let placement = command.placement { (tab as? any BrowserDevToolsHosting)?.performDevTools(placement) }
