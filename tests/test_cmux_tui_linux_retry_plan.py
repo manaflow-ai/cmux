@@ -180,12 +180,17 @@ class CompileBesideTheLegs(unittest.TestCase):
 
     def run_check(self, code: int, text: str = ""):
         with tempfile.TemporaryDirectory() as tmp:
-            stub = Path(tmp) / "head-compile.sh"
+            stub = Path(tmp) / "cmux-ci"
             (Path(tmp) / "text").write_text(text)
-            stub.write_text(f"#!/bin/bash\n[ \"$3\" = linux ] || exit 2\ncat {Path(tmp) / 'text'}\nexit {code}\n")
+            stub.write_text(
+                f"#!/bin/bash\n"
+                f"[[ \"$*\" == *'--ref {SHA} --arg tui-artifact-check --arg nightly '* ]] || exit 2\n"
+                f"cat {Path(tmp) / 'text'}\nexit {code}\n"
+            )
+            stub.chmod(0o755)
             out = Path(tmp) / "out"
-            done = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-tui-compile-beside.sh"), SHA, "a" * 40], capture_output=True, text=True,
-                                  env={**os.environ, "HEAD_COMPILE": str(stub), "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": tmp})
+            done = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-tui-compile-beside.sh"), SHA, "nightly"], capture_output=True, text=True,
+                                  env={**os.environ, "CMUX_CI_CLIENT": str(stub), "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": tmp})
             return done.returncode, out.read_text().strip(), done.stdout
 
     def test_green_delays_and_cancels_nothing(self):
@@ -194,9 +199,17 @@ class CompileBesideTheLegs(unittest.TestCase):
         self.assertNotIn("::error", log)
 
     def test_a_compile_error_is_red_and_named(self):
-        code, output, log = self.run_check(1, COMPILE_LOG)
+        receipt = "cmux-tui artifact source error (x86_64-unknown-linux-musl): error[E0308]: mismatched types"
+        code, output, log = self.run_check(1, f"{COMPILE_LOG}{receipt}\n")
         self.assertEqual((code, output), (0, "red=true"))
-        self.assertIn("::error title=cmux-tui does not compile::f0fd1fc785cb: error[E0308]: mismatched types at crates/cmux-cloud-api/src/lib.rs:240:31", log)
+        self.assertIn(f"::error title=cmux-tui does not compile::f0fd1fc785cb: {receipt}", log)
+
+    def test_non_artifact_failures_do_not_cancel(self):
+        for log in (COMPILE_LOG, "error: out of disk", "error: Cargo.lock needs to be updated"):
+            with self.subTest(log=log):
+                code, output, notice = self.run_check(1, log)
+                self.assertEqual((code, output), (0, "red=false"))
+                self.assertIn("no fast compile verdict", notice)
 
     def test_no_verdict_is_not_red(self):
         code, output, log = self.run_check(75, "fleet busy")
@@ -212,6 +225,15 @@ class CompileBesideTheLegs(unittest.TestCase):
         check = text[text.index("\n  compile-check-fleet:\n"):text.index("\n  stop-linux-legs-on-compile-red:\n")]
         self.assertIn("needs: [tree-preflight, tree-owner-wait]", check)
         self.assertIn("scripts/ci/cmux-tui-compile-beside.sh", check)
+        self.assertIn("shipped.release_profile", check)
+        self.assertIn("source ../scripts/ci/cmux-tui-linux-lead-packages.sh", PACKAGE.read_text())
+        parity = (ROOT / "scripts/ci/feat-parity-check.sh").read_text()
+        start = parity.index('if [[ "$mode" == tui-artifact-check ]]')
+        end = parity.index('if [[ "$mode" == react-doctor ]]', start)
+        artifact_check = parity[start:end]
+        self.assertIn("source ../scripts/ci/cmux-tui-linux-lead-packages.sh", artifact_check)
+        self.assertIn('cargo check --release --locked --target "$target"', artifact_check)
+        self.assertNotIn("--all-targets", artifact_check)
 
     def test_red_cancels_this_runs_linux_legs_through_their_group(self):
         text = WORKFLOW.read_text()
