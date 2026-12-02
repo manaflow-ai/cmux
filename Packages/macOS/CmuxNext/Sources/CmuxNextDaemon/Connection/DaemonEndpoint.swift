@@ -33,8 +33,6 @@ extension DaemonCapability {
         sessionIdentity.rawValue,
         conversationTabs.rawValue,
         agentSessionTabs.rawValue,
-        agentSessionStart.rawValue,
-        agentSessionAttach.rawValue,
     ]
 
     /// The wire names of the capabilities the GUI cannot work without.
@@ -80,7 +78,7 @@ extension DaemonCapability {
         !notAdvertised.contains($0)
     }
     private static let notAdvertised: Set<String> = Set(names([.terminalFrontendShellIntegration, .placementShift,
-                                                               .sharedSizing, .agentSessionPresence]))
+                                                               .sharedSizing]))
 
     private static func names(_ capabilities: [DaemonCapability]) -> [String] { capabilities.map(\.rawValue) }
     private static func names(in tier: Tier) -> [String] { names(allCases.filter { $0.tier == tier }) }

@@ -21,8 +21,7 @@ struct DaemonCapabilityExportTests {
     @Test func nativeRemoteHandshakeRequestsOnlySupportedOwnerSurface() {
         #expect(DaemonCapability.nativeRemoteRequired == [
             "workspace-registry-v1", "layout-delta-v1", "session-identity-v1",
-            "conversation-tabs-v1", "agent-session-tabs-v1", "agent-session-start-v1",
-            "agent-session-attach-v1",
+            "conversation-tabs-v1", "agent-session-tabs-v1",
         ])
         #expect(!DaemonCapability.nativeRemoteRequired.contains("viewport-splits-v1"))
         #expect(!DaemonCapability.nativeRemoteRequired.contains("view-attachment-lease-v1"))
@@ -57,7 +56,7 @@ struct DaemonCapabilityExportTests {
     }
 
     /// What the hand-written enum gave before it moved to the catalog JSON (2026-11-25): the required
-    /// list in order, and the advertised list is every listed capability but the four never echoed.
+    /// list in order, and the advertised list is every listed capability but the three never echoed.
     @Test func derivedListsKeepTheirShape() {
         #expect(DaemonCapability.required == [
             "workspace-registry-v1", "viewport-splits-v1", "viewport-column-resize-v1", "layout-undo-v1",
@@ -67,7 +66,6 @@ struct DaemonCapabilityExportTests {
             + DaemonCapability.unservedByBundledDaemon.count == DaemonCapability.allCases.count)
         let notEchoed: Set<String> = [
             "terminal-frontend-shell-integration-v1", "placement-shift-v1", "shared-sizing-v1",
-            "agent-session-presence-v1",
         ]
         #expect(Set(DaemonCapability.advertised) == Set(DaemonCapability.allCases.map(\.rawValue)).subtracting(notEchoed))
         #expect(DaemonCapability.advertised.count == DaemonCapability.allCases.count - notEchoed.count)
