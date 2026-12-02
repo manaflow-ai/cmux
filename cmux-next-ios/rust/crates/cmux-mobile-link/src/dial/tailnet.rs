@@ -349,7 +349,6 @@ fn dialed(
         lane,
         media: None,
         webrtc_media: false,
-        hold: None,
         liveness: None,
         // The tailnet's keys belong to Tailscale, not to this link.
         tunnel_keys: None,

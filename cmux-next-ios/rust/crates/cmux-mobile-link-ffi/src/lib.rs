@@ -617,26 +617,6 @@ impl LinkHandle {
         Ok(rtt.map(|rtt| u32::try_from(rtt.as_millis()).unwrap_or(u32::MAX)))
     }
 
-    /// Before the OS suspends the app: ask the Mac to hold this link for up
-    /// to `hold_ms` (at most 10 minutes) while the phone is silent, waiting
-    /// at most `timeout_ms` for the answer (PROTOCOL.md "Parked link").
-    /// `true`: parked, and nothing on the link wakes the phone until
-    /// `resume`. `false`: an older Mac, no answer in time, or a WebRTC link,
-    /// which cannot be held; the link closes on silence as before.
-    pub async fn park(&self, hold_ms: u32, timeout_ms: u32) -> Result<bool, CmuxMobileError> {
-        if self.transport != Transport::WireGuard {
-            return Ok(false);
-        }
-        let link = self.link.clone();
-        let hold = Duration::from_millis(u64::from(hold_ms));
-        let timeout = Duration::from_millis(u64::from(timeout_ms));
-        Ok(on_runtime(async move { link.park(hold, timeout).await }).await?)
-    }
-
-    /// Back from the background: the link expects the Mac again. `true` when
-    /// it was parked and its hold has not passed. The tunnel then moves onto
-    /// a fresh socket (as on a network change) and the caller probes; the
-    /// first frame back ends the park on both sides.
     /// This link's relay-held send route (RFD 0142 R8), or `None` while [`relay_hold::set_relay_hold_enabled`]
     /// is off or the link is not a WireGuard session. One per link: keep it while the link lives.
     pub fn relay_hold(&self) -> Option<Arc<relay_hold::RelayHoldRoute>> {
@@ -646,15 +626,6 @@ impl LinkHandle {
         let _runtime = runtime().enter();
         let ports = cmux_mobile_link::dial::wireguard::relay_hold_port(&self.session_id, true)?;
         Some(Arc::new(relay_hold::RelayHoldRoute::new(cmux_mobile_link::hold_route::HoldRoute::start(ports))))
-    }
-
-    pub fn resume(&self) -> bool {
-        if !self.link.resume() {
-            return false;
-        }
-        let _runtime = runtime().enter();
-        cmux_mobile_link::dial::wireguard::resume_session(&self.session_id);
-        true
     }
 
     /// How long a probe may wait for its pong on this link: `floor_ms`, or
@@ -1135,14 +1106,11 @@ async fn finish_link(
         let reason = link.closed().await;
         emit(&observer, LinkEvent::Disconnected { reason });
     });
-    // Measure once right away so the app shows an RTT immediately. Not if
-    // the app parked the link first: this task can run late (a loaded
-    // runtime), and its ping, sent after the park's open, ended the Mac's
-    // park while the phone was silent (park_resume false red, 2026-11-30).
+    // Measure once right away so the app shows an RTT immediately.
     let first_ping = connected.link.clone();
     let ping_timeline = timeline.clone();
     tokio::spawn(async move {
-        if matches!(first_ping.ping_unless_parked().await, Ok(Some(_))) {
+        if first_ping.ping().await.is_ok() {
             ping_timeline.mark("first_pong");
         }
     });

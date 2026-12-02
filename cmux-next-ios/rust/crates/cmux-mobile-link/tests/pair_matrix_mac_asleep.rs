@@ -9,7 +9,7 @@
 //! Conditions (`PAIRMATRIX_CONDITIONS`, comma separated, all by default):
 //! - `mac-asleep`: the Mac is asleep when the phone opens it cold. `ttfc_ms`: from the first dial to the first
 //!   bytes of the Mac's page; the phone redials every 250 ms while dials fail, as the app does (`attempts`).
-//! - `mac-asleep-resume`: the link is up and parked; the phone is away `PAIRMATRIX_SLEEP_S`, the Mac sleeps that
+//! - `mac-asleep-resume`: the link is up; the phone is away `PAIRMATRIX_SLEEP_S`, the Mac sleeps that
 //!   plus the wake delay. `resume_ms`: from resume to the first bytes of a fresh page, redialing if the link is
 //!   gone (`redialed`).
 //! - `mac-asleep-send`: the Mac falls asleep as the phone sends 128 bytes. `send_ms`: until the Mac's ack.
@@ -381,17 +381,9 @@ async fn mac_asleep_resume(
         o.connected.link.close("done");
         return row.emit("resume_ms", Err(e), serde_json::json!({}));
     }
-    let parked = o
-        .connected
-        .link
-        .park(away + wake + Duration::from_secs(30), Duration::from_secs(3))
-        .await
-        .unwrap_or(false);
     mac.fall_asleep(away + wake);
     tokio::time::sleep(away).await;
     let started = Instant::now();
-    o.connected.link.resume();
-    dial::wireguard::resume_session(&o.connected.session_id);
     let _ = o.connected.link.probe(Duration::from_millis(1500)).await;
     let mut redialed = false;
     let fresh = match o.content.send(Bytes::from_static(b"get")).await {
@@ -418,7 +410,7 @@ async fn mac_asleep_resume(
     row.emit(
         "resume_ms",
         result,
-        serde_json::json!({ "parked": parked, "redialed": redialed, "away_ms": away.as_millis() as u64 }),
+        serde_json::json!({ "redialed": redialed, "away_ms": away.as_millis() as u64 }),
     );
 }
 

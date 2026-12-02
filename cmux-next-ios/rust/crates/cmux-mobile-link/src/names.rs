@@ -29,8 +29,8 @@ impl Side {
 /// Keep this registry in the link crate, alongside the capability declarations. The
 /// host dispatch and lockstep manifest generator can consume the same exhaustive list,
 /// so adding a service cannot silently leave one of those surfaces behind. The
-/// private link park service (`_link.park`) is handled by the framing layer and is
-/// intentionally separate.
+/// retired link park service (`_link.park`, undone 2026-12-01) is not one: an older
+/// phone that opens it is refused `unknown_service`.
 macro_rules! host_services {
     ($(($variant:ident, $wire:literal)),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

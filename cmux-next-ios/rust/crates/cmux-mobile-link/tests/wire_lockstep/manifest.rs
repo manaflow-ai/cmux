@@ -69,7 +69,7 @@ fn schema_fields<T: DeserializeOwned>(set: &mut BTreeSet<String>, context: &str)
 pub(super) fn manifest() -> Manifest {
     let mut manifest = Manifest::new(
         "mobile-link",
-        "hostd version.capabilities; daemon identify/set-client-info; signaling offer/answer lanes and WireGuard version; _link.park encoding",
+        "hostd version.capabilities; daemon identify/set-client-info; signaling offer/answer lanes and WireGuard version",
     );
     for cap in names::ALL {
         for name in cap.wire_names {
@@ -84,9 +84,6 @@ pub(super) fn manifest() -> Manifest {
         let names = cap.wire_names.iter().map(|name| (*name).to_owned()).collect();
         assert!(manifest.capabilities.insert(cap.name.to_owned(), names).is_none());
     }
-    manifest
-        .capabilities
-        .insert(link::PARK_ENCODING.to_owned(), [FrameType::DeflatedData.wire_name().to_owned()].into());
     manifest.capabilities.insert(
         dial::tailnet::CAPABILITY.to_owned(),
         dial::tailnet::WIRE_NAMES.iter().map(|name| (*name).to_owned()).collect(),
@@ -173,13 +170,9 @@ pub(super) fn manifest() -> Manifest {
     }
     vocabulary.extend(FrameType::ALL.iter().map(|frame| frame.wire_name().to_owned()));
     vocabulary.extend(HostService::ALL.iter().map(|service| format!("service:{}", service.as_str())));
-    vocabulary.insert(format!("service:{}", link::PARK_SERVICE));
     // The phone creates the input data channel before the answer lists supported lanes.
     for label in [dial::webrtc::LABEL, dial::webrtc::INPUT_LABEL] {
         vocabulary.insert(format!("control:data-channel/{label}"));
-    }
-    for key in ["encoding", "hold_ms"] {
-        vocabulary.insert(format!("param:{}#{key}", link::PARK_SERVICE));
     }
     // The auth channel uses untagged JSON objects. Open parameters and data fields
     // have different contracts even when a key appears in both.
@@ -243,7 +236,6 @@ pub(super) fn manifest() -> Manifest {
         "not_found",
         "not_offered",
         "overflow",
-        link::PARKED,
         "phone_closed",
         "protocol",
         "rate_limited",
@@ -322,6 +314,24 @@ pub(super) fn manifest() -> Manifest {
         "field:hello#hubVersion".into(),
         "local hub undone 2026-12-01; a hello's hubVersion is ignored".into(),
     );
+    // The parked link (2026-11-23 to 2026-12-01) is undone on both ends: this phone never parks,
+    // and this Mac answers an older phone's `_link.park` with `unknown_service`, which that phone
+    // reads as a Mac that predates parking (it keeps its keepalive). No park, so no deflated data.
+    manifest.retired.insert(
+        "deflate-v1".into(),
+        "parked link undone 2026-12-01; frame 5 is never sent and stays unused".into(),
+    );
+    for name in [
+        "service:_link.park",
+        "param:_link.park#hold_ms",
+        "param:_link.park#encoding",
+        "control:close/parked",
+    ] {
+        manifest.retired.insert(
+            name.into(),
+            "parked link undone 2026-12-01; a park is refused as unknown_service".into(),
+        );
+    }
     manifest
 }
 

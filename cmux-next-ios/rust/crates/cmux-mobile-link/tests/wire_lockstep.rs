@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use cmux_mobile_link::frame::{Frame, FrameCodec, FrameError, FrameType};
-use cmux_mobile_link::link::{self, ChannelEvent, Lane, Link, LinkConfig, Role};
+use cmux_mobile_link::link::{ChannelEvent, Lane, Link, LinkConfig, Role};
 use cmux_mobile_link::names::{ALL, FILE_PREVIEW, PHONE_FRAMES, Side};
 use cmux_wire_lockstep::{Dir, OldPeer, Tap};
 use futures_util::{SinkExt, StreamExt};
@@ -143,8 +143,6 @@ impl<'a> OldWire<'a> {
                         )
                         .await;
                         "eof"
-                    } else if s == link::PARK_SERVICE {
-                        link::PARKED
                     } else {
                         assert_eq!(s, "echo", "unimplemented old fixture service");
                         continue;
@@ -180,11 +178,6 @@ async fn run_new_phone(old: OldPeer) {
         echo.send(Bytes::from_static(b"phone")).await.unwrap();
         assert!(matches!(echo.recv().await, Some(ChannelEvent::Data(data)) if data == b"phone"[..]));
         echo.close("eof", "").await;
-        assert_eq!(
-            phone.park(Duration::from_secs(60), Duration::from_secs(1)).await.unwrap(),
-            old.knows("service:_link.park")
-        );
-        phone.resume();
         phone.ping().await.unwrap();
     };
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -198,22 +191,6 @@ async fn run_new_phone(old: OldPeer) {
 #[tokio::test]
 async fn new_phone_against_base_host() {
     run_new_phone(manifest::base()).await;
-}
-
-#[tokio::test]
-#[ignore = "phone probes _link.park before learning whether the old host serves it"]
-async fn new_phone_against_pre_park_host() {
-    let mut before = manifest::base().manifest().clone();
-    for name in [
-        "service:_link.park",
-        "param:_link.park#hold_ms",
-        "param:_link.park#encoding",
-        "control:close/parked",
-    ] {
-        before.legacy.remove(name);
-    }
-    before.capabilities.remove(link::PARK_ENCODING);
-    run_new_phone(OldPeer::new(before)).await;
 }
 
 #[tokio::test]
@@ -266,20 +243,12 @@ async fn new_host_against_base_phone() {
         wire.json(3, FrameType::Open, json!({"service":"echo","args":{}})).await;
         wire.send(Frame::new(3, FrameType::Data, Bytes::from_static(b"old phone"))).await;
         assert_eq!(wire.recv().await.unwrap().payload, b"old phone"[..]);
-        if old.knows("service:_link.park") {
-            // Even a peer that decodes type 5 has not opted into it on this park.
-            wire.json(5, FrameType::Open, json!({"service":link::PARK_SERVICE,"args":{"hold_ms":60000}}))
-                .await;
-            let parked = wire.recv().await.unwrap();
-            assert_eq!((parked.kind, parked.channel), (FrameType::Close, 5));
-            assert_eq!(serde_json::from_slice::<Value>(&parked.payload).unwrap()["code"], link::PARKED);
-        }
         wire.json(3, FrameType::Close, json!({"code":"eof","reason":""})).await;
         wire.send(Frame::new(0, FrameType::Ping, [0u8; 8].to_vec())).await;
         assert_eq!(wire.recv().await.unwrap().kind, FrameType::Pong);
     };
     let server = async {
-        // The Link itself handles park and ping. Dispatch every application Open to hostd.
+        // The Link itself handles ping. Dispatch every application Open to hostd.
         for _ in 0..2 + usize::from(has_preview) + usize::from(has_clock) {
             host_service::serve(host.accept().await.unwrap()).await;
         }
@@ -290,79 +259,6 @@ async fn new_host_against_base_phone() {
     .await
     .unwrap();
     tap.assert_lockstep(&manifest::manifest(), &old);
-}
-
-// A held, compressible write is the only production sender of frame 5. Run the
-// same write with and without the per-park decoder advertisement.
-async fn parked_write(old: OldPeer, opt_in: bool) {
-    let (host, io) = pair(Role::Mac);
-    let tap = Tap::new();
-    let mut wire = OldWire::new(io, &old, &tap);
-    let (parked, wait_park) = tokio::sync::oneshot::channel();
-    let (queued, wait_write) = tokio::sync::oneshot::channel();
-    let body = Bytes::from(vec![b'A'; 4096]);
-    let phone = async {
-        wire.json(1, FrameType::Open, json!({"service":"echo","args":{}})).await;
-        let mut args = json!({"hold_ms":60000});
-        if opt_in {
-            assert!(old.lists(link::PARK_ENCODING));
-            args["encoding"] = json!(link::PARK_ENCODING);
-        }
-        wire.json(3, FrameType::Open, json!({"service":link::PARK_SERVICE,"args":args})).await;
-        let confirmation = wire.recv().await.unwrap();
-        assert_eq!((confirmation.channel, confirmation.kind), (3, FrameType::Close));
-        assert_eq!(serde_json::from_slice::<Value>(&confirmation.payload).unwrap()["code"], link::PARKED);
-        parked.send(()).unwrap();
-        wait_write.await.unwrap();
-        wire.send(Frame::new(0, FrameType::Ping, [0u8; 8].to_vec())).await;
-        let mut received = false;
-        let mut pong = false;
-        while !received || !pong {
-            let frame = wire.recv().await.unwrap();
-            match frame.kind {
-                FrameType::Pong => pong = true,
-                FrameType::Data | FrameType::DeflatedData => {
-                    assert_eq!(frame.channel, 1);
-                    if opt_in {
-                        assert_eq!(frame.kind, FrameType::DeflatedData);
-                        assert_eq!(&frame.payload[..4], &(body.len() as u32).to_be_bytes());
-                    } else {
-                        assert_eq!(frame.kind, FrameType::Data);
-                        assert_eq!(frame.payload, body);
-                    }
-                    received = true;
-                }
-                _ => panic!("unexpected parked write {frame:?}"),
-            }
-        }
-        wire.json(1, FrameType::Close, json!({"code":"eof","reason":""})).await;
-    };
-    let mac = async {
-        let mut channel = host.accept().await.unwrap().channel;
-        wait_park.await.unwrap();
-        channel.send(body.clone()).await.unwrap();
-        queued.send(()).unwrap();
-        assert!(matches!(channel.recv().await, Some(ChannelEvent::Closed(c)) if c.code == "eof"));
-    };
-    tokio::time::timeout(Duration::from_secs(5), async {
-        tokio::join!(phone, mac);
-    })
-    .await
-    .unwrap();
-    tap.assert_lockstep(&manifest::manifest(), &old);
-}
-
-#[tokio::test]
-async fn deflated_data_requires_per_park_opt_in() {
-    let old = manifest::base();
-    if old.knows("service:_link.park") {
-        if old.lists(link::PARK_ENCODING) {
-            parked_write(old.clone(), true).await;
-        }
-        let mut without_deflate = old.manifest().clone();
-        without_deflate.capabilities.remove(link::PARK_ENCODING);
-        parked_write(OldPeer::new(without_deflate), false).await;
-    }
 }
 
 #[tokio::test]

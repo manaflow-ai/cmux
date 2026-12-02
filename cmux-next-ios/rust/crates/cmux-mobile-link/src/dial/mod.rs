@@ -450,9 +450,6 @@ pub struct Dialed {
     pub media: Option<PendingMedia>,
     /// Both sides listed [`WEBRTC_MEDIA_LANE`] (WireGuard).
     pub webrtc_media: bool,
-    /// Holds the transport while the link is parked (WireGuard); `None`
-    /// when it cannot be held (WebRTC).
-    pub hold: Option<crate::link::HoldHook>,
     /// Pings and pongs as datagrams, when both sides listed
     /// [`crate::link::LIVENESS_LANE`] (WireGuard).
     pub liveness: Option<crate::link::LivenessDatagrams>,
@@ -691,9 +688,6 @@ pub async fn connect(
     let (dialed, session_id) = dial_transport(signaling, mac, kind, options).await?;
     let link_config = reliable_config(link_config, dialed.reliable, None);
     let link = Link::new(dialed.stream, Role::Phone, link_config, Some(dialed.guard));
-    if let Some(hold) = dialed.hold {
-        link.set_hold_hook(hold);
-    }
     follow_lane(&link, dialed.lane);
     if let Some(liveness) = dialed.liveness {
         link.attach_liveness_datagrams(liveness);
@@ -767,9 +761,6 @@ pub async fn resume(
     link.resume_carrier(dialed.stream, Some(dialed.guard))
         .await
         .map_err(|error| DialError::Transport(error.to_string()))?;
-    if let Some(hold) = dialed.hold {
-        link.set_hold_hook(hold);
-    }
     if let Some(liveness) = dialed.liveness {
         link.attach_liveness_datagrams(liveness);
     }
@@ -887,11 +878,6 @@ pub async fn answer(
             crate::Accepted::New(link) => (link, false),
             crate::Accepted::Resumed(link) => (link, true),
         };
-        // A resumed link's new carrier is a new transport: its hook replaces
-        // the last carrier's.
-        if let Some(hold) = dialed.hold {
-            link.set_hold_hook(hold);
-        }
         if let Some(liveness) = dialed.liveness {
             link.attach_liveness_datagrams(liveness);
         }
@@ -913,9 +899,6 @@ pub async fn answer(
     }
     let link =
         Link::new(dialed.stream, Role::Mac, reliable_config(link_config, false, None), Some(dialed.guard));
-    if let Some(hold) = dialed.hold {
-        link.set_hold_hook(hold);
-    }
     follow_lane(&link, dialed.lane);
     if let Some(liveness) = dialed.liveness {
         link.attach_liveness_datagrams(liveness);

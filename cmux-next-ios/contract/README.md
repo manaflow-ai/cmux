@@ -20,7 +20,6 @@ Why the contract sits at the protocol and the events, not the FFI ABI: the uniff
 |---|---|---|---|
 | `WG_VERSION` | 2 | relay frames (version 0); a version-3 peer keeps reach and trickle, its metered message skipped | `a_version_3_peer_keeps_reach_and_trickle_beside_version_2`, `a_version_3_peers_metered_message_is_skipped`, `wireguard_with_an_older_peer_confirms_by_its_datagrams` |
 | `WG_REACH_VERSION` | 2 | the three-second relay rule | `an_older_peer_keeps_the_three_second_relay_rule`, `an_older_phone_against_a_new_mac_keeps_the_three_second_relay_rule` |
-| park | – | an older Mac refuses: keep the link and probe it | `an_older_mac_refuses_the_park`, scenario "background a moment, an older Mac refuses the park" |
 | media lane | – | browser video stays on the channel | `wireguard_with_an_older_mac_stays_on_the_channel`, `wireguard_with_an_older_phone_stays_on_the_channel` |
 
 A version bump that leaves the fixture behind fails `every_protocol_version_matches_and_names_its_old_peer_tests`. So does renaming or deleting a guard.
@@ -35,7 +34,7 @@ A version bump that leaves the fixture behind fails `every_protocol_version_matc
 | Mac asleep / offline | presence "offline" closes a live link; an open retries forever | scenario `Mac asleep…`; reachability cases `Mac asleep…`; ConnectivityMatrixTests |
 | Mac silent, listed online | probe failure closes instead of keeping a standby | scenario `Mac silent while listed online…`; reachability `listed online, the dial got no answer` |
 | network change | a live link redialed instead of roamed (row 11), a dial left on a dead path | scenario `network change…`; LiveTests `networkChangeRoamsWithoutRedialing`, `changesDuringARoamWaitForItAndRoamOnceMore`; NetworkPathFilterTests |
-| background / foreground | park not asked, a short stay redialed, a long one closing first | scenarios `background…` (four); LinkParkTests |
+| background / foreground | a short stay redialed, a long one closing first | scenarios `background…` (three) |
 | media | a `MediaState` iOS does not map, media left on after a drop | scenarios `browser media…`, `a dead link's late events…` |
 | status words | Rust resolves a kind the view cannot show, or the words change | ConnectionContractCopyTests |
 | the whole flow on devices | anything above, end to end | FlowSuite `reconnect-after-drop` (pair_e2e), now selected by any change to the link, FFI, host, protocol or the Swift link sources |

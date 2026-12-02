@@ -57,7 +57,6 @@ import Testing
         case "retry_due": return machine.handle(.retryDue(generation: generation))
         case "open": return machine.handle(.open)
         case "background": return machine.handle(.background)
-        case "parked": return machine.handle(.parked(generation: generation))
         case "foreground": return machine.handle(.foreground)
         case "network_changed": return machine.handle(.networkChanged)
         case "mac_signaled": return machine.handle(.macSignaled)
@@ -158,8 +157,6 @@ import Testing
         case .scheduleRetry: "scheduleRetry"
         case .probe: "probe"
         case .quickProbe: "quickProbe"
-        case .park: "park"
-        case .resumeParked: "resumeParked"
         case .keepStandby: "keepStandby"
         case .promoteStandby: "promoteStandby"
         case .closeStandby: "closeStandby"
