@@ -34,9 +34,8 @@ public struct CloudMachine: Codable, Identifiable, Hashable, Sendable {
             return parts.joined(separator: " · ")
         }
 
-        /// The Mac's new-machine default (`CloudMachineCreateFlow.named`): 2 vCPU, 4 GB, 20 GB disk, the platform's
-        /// spare size (cmux-platform#1756), so a create with the default memory claims a warm spare.
-        public static let newMachine = Size(cpu: 2, memoryMB: 4096, diskMB: 20480)
+        /// The Mac's new-machine default (`CloudMachineCreateFlow.named`): 2 vCPU, 4 GB, 16 GB disk.
+        public static let newMachine = Size(cpu: 2, memoryMB: 4096, diskMB: 16384)
 
         static func gigabytes(_ mb: Int) -> String {
             mb % 1024 == 0 ? "\(mb / 1024) GB" : String(format: "%.1f GB", Double(mb) / 1024)
@@ -274,8 +273,6 @@ public final class CloudMachinesModel {
     }
 
     public var canAct: Bool { busyID == nil && account() != nil }
-    /// An account is signed in: a failed load is a read to try again (on its own), not a sign-in.
-    public var isSignedIn: Bool { account() != nil }
 
     public func machine(_ id: String) -> CloudMachine? { machines.first { $0.id == id } }
     public func snapshots(of machine: String) -> [CloudMachineSnapshot] { snapshots.filter { $0.machine == machine && $0.archiveOf == nil } }
@@ -297,8 +294,7 @@ public final class CloudMachinesModel {
             return
         }
         let before = phase
-        // A failed page stays as it is while it loads again (its screen retries on its own and
-        // shows a spinner until the quiet bound), so it never flickers to "Loading" on each try.
+        if machines.isEmpty, phase != .loaded { phase = .loading }
         do {
             async let planned = account.read("cloud.plan.get")
             async let saved = account.read("cloud.snapshot.list")
@@ -350,11 +346,11 @@ public final class CloudMachinesModel {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { params["name"] = String(trimmed.prefix(80)) }
         if let fromSnapshot { params["from_snapshot"] = fromSnapshot }
-        await act("new", startsMachine: true) { try await $0.mutate("cloud.machine.create", params: params, key: "create-\(self.newKey())") }
+        await act("new") { try await $0.mutate("cloud.machine.create", params: params, key: "create-\(self.newKey())") }
     }
 
     public func start(_ machine: CloudMachine) async {
-        await act(machine.id, startsMachine: true, optimistic: { $0.status = .starting }) {
+        await act(machine.id, optimistic: { $0.status = .starting }) {
             try await $0.mutate("cloud.machine.start", params: ["machine": machine.id], key: "start-\(machine.id)-\(self.newKey())")
         }
     }
@@ -420,7 +416,7 @@ public final class CloudMachinesModel {
 
     /// A new machine booted from a ready snapshot or archive.
     public func restore(_ snapshot: CloudMachineSnapshot) async {
-        await act(snapshot.id, startsMachine: true) { try await $0.mutate("cloud.snapshot.restore", params: ["snapshot": snapshot.id], key: "restore-\(snapshot.id)-\(self.newKey())") }
+        await act(snapshot.id) { try await $0.mutate("cloud.snapshot.restore", params: ["snapshot": snapshot.id], key: "restore-\(snapshot.id)-\(self.newKey())") }
     }
 
     public func deleteSnapshot(_ snapshot: CloudMachineSnapshot) async {
@@ -433,8 +429,7 @@ public final class CloudMachinesModel {
 
     /// Runs one op: the change shows at once (`optimistic`), the list is read again after, and a
     /// refusal puts the row back and says why. An approval the service holds is a note, not a failure.
-    /// `startsMachine`: the op starts or makes a machine, so the vault seals it its values once it lands.
-    private func act(_ id: String, startsMachine: Bool = false, optimistic: ((inout CloudMachine) -> Void)? = nil, rollback: (() -> Void)? = nil,
+    private func act(_ id: String, optimistic: ((inout CloudMachine) -> Void)? = nil, rollback: (() -> Void)? = nil,
                      _ work: @MainActor (AccountCloud) async throws -> Data) async {
         guard busyID == nil, let account = account() else {
             rollback?()
@@ -456,7 +451,6 @@ public final class CloudMachinesModel {
                 if let index = machines.firstIndex(where: { $0.id == answered.id }) { machines[index] = answered } else { machines.append(answered) }
             }
             busyID = nil
-            if startsMachine { VaultTriggers.machineStarted() }
             await load()
         } catch is CancellationError {
             restore()
