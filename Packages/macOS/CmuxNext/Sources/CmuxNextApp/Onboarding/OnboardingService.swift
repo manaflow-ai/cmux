@@ -64,9 +64,9 @@ final class OnboardingService {
     /// Computer Use Setup: the helper's grants for the palette action, Settings and the tool window.
     private(set) lazy var computerUseSetup = ComputerUseSetup.app(services: services)
 
-    /// The Agents step's sign-ins: none now (the harness reader over the agent daemon is gone),
-    /// so the step and the setup card list no agent CLIs.
-    var signInHarnesses: (any AgentSignInSource)? { nil }
+    /// The Agents step's sign-ins: the agent engine's providers, with their install, sign-in and
+    /// version; Sign In opens the engine's own providers page (``EngineAgentSignIns``).
+    private(set) lazy var signInHarnesses: (any AgentSignInSource)? = EngineAgentSignIns.make(services: services)
     /// Settings > Agents' cmux Tools card: `agents.cmuxMcp` and `cmux setup mcp`'s report.
     private(set) lazy var agentTools = AgentToolsCLISource(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, settings: { [weak services] in services?.settings })
     /// Make cmux Yours' choices over the settings owner (each pick one publish; the reload applies density's tokens); unset Opacity reads the window's.

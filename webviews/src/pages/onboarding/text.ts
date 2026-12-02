@@ -157,7 +157,8 @@ export function agentDetail(strings: Strings, row: AgentRow): string {
         : strings.t("onboarding.agents.notInstalled");
     return strings.t("onboarding.agents.notInstalled");
   }
-  return strings.t(AUTH_KEYS[row.auth] ?? AUTH_KEYS.unknown);
+  const auth = strings.t(AUTH_KEYS[row.auth] ?? AUTH_KEYS.unknown);
+  return row.version ? `${auth} · ${row.version}` : auth;
 }
 
 /** The line under the agent list, or null for none. */

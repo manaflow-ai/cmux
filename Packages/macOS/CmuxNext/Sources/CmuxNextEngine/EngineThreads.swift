@@ -70,7 +70,9 @@ public nonisolated struct EngineThreadRow: Decodable, Sendable, Equatable {
     /// The pending request is a tool approval a banner can answer (allow or deny), not a question.
     public var waitsOnApproval: Bool {
         guard let request = pendingRuntimeRequest, request.userOnly != true else { return false }
-        return ["command", "file-read", "file-change", "permission", "dynamic_tool_call"].contains(request.kind)
+        // The engine's `ProviderRequestKind`s, as its pane lists approvals (a dynamic tool call or an
+        // auth refresh is none).
+        return ["command", "file-read", "file-change", "mcp-elicitation", "permission"].contains(request.kind)
     }
 }
 

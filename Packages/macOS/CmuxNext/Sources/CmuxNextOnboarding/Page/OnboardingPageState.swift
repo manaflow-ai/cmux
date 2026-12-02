@@ -41,6 +41,8 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
         let icon: Image?
         /// An agent cmux can install that is not on this Mac; nil (absent) for an installed one.
         let install: Install?
+        /// The installed CLI's version; absent when unknown.
+        var version: String? = nil
 
         func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: Keys.self)
@@ -50,9 +52,10 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
             try c.encode(offersSignIn, forKey: .offersSignIn)
             try c.encodeNullable(icon, forKey: .icon)
             try c.encodeIfPresent(install, forKey: .install)
+            try c.encodeIfPresent(version, forKey: .version)
         }
 
-        private enum Keys: String, CodingKey { case id, name, auth, offersSignIn, icon, install }
+        private enum Keys: String, CodingKey { case id, name, auth, offersSignIn, icon, install, version }
     }
 
     /// A missing agent's Install: at rest (`idle`), running, or what went wrong, with the vendor's page.
@@ -426,7 +429,7 @@ extension OnboardingPageState {
     private static func agents(_ model: AgentsStepModel, _ images: OnboardingPageImages) -> Agents {
         let installed = model.agents.map { agent in
             AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: agent.offersSignIn,
-                     icon: images.agent(agent, source: model.source), install: nil)
+                     icon: images.agent(agent, source: model.source), install: nil, version: agent.version)
         }
         let installable = model.installable.map { agent in
             AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: false,

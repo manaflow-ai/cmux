@@ -110,12 +110,18 @@ public struct HostBudgetVerdict: Codable, Equatable, Sendable {
     }
 }
 
-/// One of acpmux's sessions in `host_pressure.top` (most background processes first).
+/// One agent session the host-pressure panel lists with a Stop: a running chat of the agent
+/// engine, or one of a daemon's sessions in `host_pressure.top` (most background processes first).
 public struct HostBudgetSession: Codable, Equatable, Sendable {
     public var sessionId: String
     public var name: String
     public var turns: Int
-    public var processes: Int
+    /// Its processes; nil when the source cannot tell them apart by session.
+    public var processes: Int?
+
+    public init(sessionId: String, name: String, turns: Int, processes: Int?) {
+        (self.sessionId, self.name, self.turns, self.processes) = (sessionId, name, turns, processes)
+    }
 
     enum CodingKeys: String, CodingKey {
         case name, turns, processes

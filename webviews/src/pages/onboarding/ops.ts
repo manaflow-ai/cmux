@@ -55,6 +55,8 @@ export interface AgentRow {
   offersSignIn: boolean;
   icon: HostImage | null;
   install?: AgentInstall;
+  /** The installed CLI's version; absent when the host does not know it. */
+  version?: string;
 }
 
 export interface AgentsState {

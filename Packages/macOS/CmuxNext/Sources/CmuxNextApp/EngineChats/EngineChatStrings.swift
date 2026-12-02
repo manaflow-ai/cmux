@@ -1,3 +1,5 @@
+import CmuxNextEngine
+import CmuxNextErrorJournal
 import Foundation
 
 /// The words of the engine chats' native actions and notifications (`EngineChats.xcstrings`).
@@ -21,8 +23,40 @@ nonisolated enum EngineChatStrings {
         case "command": text("engineChats.approval.command", "The agent wants to run a command")
         case "file-change": text("engineChats.approval.fileChange", "The agent wants to change files")
         case "file-read": text("engineChats.approval.fileRead", "The agent wants to read files")
+        case "mcp-elicitation": text("engineChats.approval.elicitation", "A tool asks for your input")
         default: text("engineChats.approval.other", "The agent wants to use a tool")
         }
+    }
+
+    /// The characters of the agent's own prompt a banner shows at most.
+    static let promptLimit = 400
+
+    /// An approval banner's body: what the agent asks (the request kind), its own words (the
+    /// command, or the files and the tool) with secrets redacted, the tool's app, why it asks, and
+    /// what Always allow covers.
+    static func approvalBody(_ detail: EngineApprovalDetail) -> String {
+        var lines = [approvalSummary(kind: detail.kind)]
+        if let prompt = detail.prompt.map(shownPrompt), !prompt.isEmpty { lines.append(prompt) }
+        if let app = detail.appName { lines.append(String(format: text("engineChats.approval.tool", "Tool: %@"), app)) }
+        if let reason = detail.reason.map(shownPrompt), !reason.isEmpty { lines.append(reason) }
+        switch detail.alwaysDecision {
+        case "acceptAlways":
+            lines.append(detail.alwaysLabel.map { String(format: text("engineChats.approval.alwaysNamed", "Always allow: %@"), $0) }
+                ?? text("engineChats.approval.always", "Always allow keeps allowing this from now on."))
+        case "acceptForSession":
+            lines.append(text("engineChats.approval.alwaysSession", "Always allow covers this chat's session only."))
+        default:
+            break
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// The agent's text with secrets redacted, on one line, cut to ``promptLimit``.
+    static func shownPrompt(_ text: String) -> String {
+        let redacted = ErrorRedactor().redact(String(text.prefix(promptLimit * 4)))
+        let oneLine = redacted.split(whereSeparator: { $0.isNewline || $0 == "\t" }).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        return oneLine.count > promptLimit ? String(oneLine.prefix(promptLimit)) + "…" : oneLine
     }
 
     static var notAChat: String { text("engineChats.notAChat", "This is not an agent chat of this Mac.") }
@@ -33,6 +67,10 @@ nonisolated enum EngineChatStrings {
 
     static var pageNeedsWindow: String {
         text("engineChats.pageNeedsWindow", "Open this from the cmux window: it shows the agent engine's page, in Settings > Providers or Usage.")
+    }
+
+    static var installOnProvidersPage: String {
+        text("engineChats.installOnProvidersPage", "Install it on the Providers page that opened in cmux.")
     }
 
     static var mute: String { text("engineChats.mute", "Mute Chat Notifications") }

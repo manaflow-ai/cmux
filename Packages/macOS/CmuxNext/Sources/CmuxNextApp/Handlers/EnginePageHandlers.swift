@@ -49,13 +49,14 @@ enum EnginePageHandlers {
                 if refresh, let chats = EngineChats.shared {
                     _ = try? await chats.call("server.refreshProviders", EngineEmptyPayload())
                 }
-                return await open(path, invocation: invocation, context: context)
+                return await openPage(path, context: context, reveal: true)
             }
         }
     }
 
-    /// Opens a new agent tab on `path` in the focused pane (a new workspace when none is open).
-    @MainActor private static func open(_ path: String, invocation: ActionInvocation, context: AppActionContext) async -> ActionWorkFailure? {
+    /// Opens a new agent tab on `path` in the focused pane (a new workspace when none is open),
+    /// shown when `reveal`. Also the first-run Agents step's Sign In (``EngineAgentSignIns``).
+    @MainActor static func openPage(_ path: String, context: AppActionContext, reveal: Bool) async -> ActionWorkFailure? {
         let services = context.services, daemon = services.machines.local
         if AgentChatPlacement.destination(on: daemon, services: services) == nil {
             _ = await services.windows.createWorkspace(on: daemon, into: context.activeWindow?.state.id)
@@ -68,7 +69,7 @@ enum EnginePageHandlers {
         do {
             let pending = try services.agentTabs.open(in: placement.pane.handle, of: daemon, seed: AgentPaneSeedSource(seed))
             let created = try await pending.value()
-            if invocation.allowsViewChange {
+            if reveal {
                 ActionRuns.reveal(created.surface, in: placement.pane, workspaceID: placement.workspace.id, context)
             }
             return nil

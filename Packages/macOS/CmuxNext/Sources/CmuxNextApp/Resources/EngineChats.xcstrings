@@ -18,6 +18,57 @@
         }
       }
     },
+    "engineChats.approval.always": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always allow keeps allowing this from now on."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "常に許可を選ぶと、今後もこれを許可します。"
+          }
+        }
+      }
+    },
+    "engineChats.approval.alwaysNamed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always allow: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "常に許可: %@"
+          }
+        }
+      }
+    },
+    "engineChats.approval.alwaysSession": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always allow covers this chat's session only."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "常に許可はこのチャットのセッションだけに適用されます。"
+          }
+        }
+      }
+    },
     "engineChats.approval.command": {
       "extractionState": "manual",
       "localizations": {
@@ -31,6 +82,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "エージェントがコマンドの実行を求めています"
+          }
+        }
+      }
+    },
+    "engineChats.approval.elicitation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A tool asks for your input"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ツールが入力を求めています"
           }
         }
       }
@@ -86,6 +154,23 @@
         }
       }
     },
+    "engineChats.approval.tool": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tool: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ツール: %@"
+          }
+        }
+      }
+    },
     "engineChats.failed": {
       "extractionState": "manual",
       "localizations": {
@@ -133,6 +218,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "完了しました"
+          }
+        }
+      }
+    },
+    "engineChats.installOnProvidersPage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install it on the Providers page that opened in cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux で開いたプロバイダページからインストールしてください。"
           }
         }
       }

@@ -15,13 +15,16 @@ public struct OnboardingAgent: Sendable, Equatable {
     /// Its CLI is on this Mac. A missing one is listed only when cmux can install it
     /// (``installPage`` is set), with an Install instead of a Sign In.
     public let installed: Bool
+    /// The installed CLI's version, when the source reads it.
+    public let version: String?
 
-    public init(id: String, name: String, brand: String?, auth: Auth, installed: Bool = true) {
+    public init(id: String, name: String, brand: String?, auth: Auth, installed: Bool = true, version: String? = nil) {
         self.id = id
         self.name = name
         self.brand = brand
         self.auth = auth
         self.installed = installed
+        self.version = version
     }
 
     /// Sign In shows for every installed agent not known to be signed in (Claude Code reports unknown).
