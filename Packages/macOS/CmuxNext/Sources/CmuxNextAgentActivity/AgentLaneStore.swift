@@ -1,5 +1,6 @@
 public import Foundation
 public import Observation
+import CmuxNextWakeups
 
 /// Every acpmux session's lane (cx-v9k2f): this Mac's and the acpmux peers' it mirrors, from the
 /// same `_acpmux/watch` as the turn states (`AgentTurnStateFeed`). The sidebar's Priority view,
@@ -103,13 +104,15 @@ public final class AgentLaneStore {
     /// working agent (Leo, 2026-11-30: "i have multi second delays on inputs").
     public static let stepNoticeDelay: Duration = .milliseconds(250)
     @ObservationIgnored private var stepNoticePending = false
+    /// The one-shot deadline for the next whole-map notice: a dispatch timer, so a store that stops streaming costs no
+    /// later wakeup (plans/cmux-next/idle-wakeups.md).
+    @ObservationIgnored private let stepNoticeTimer = DemandTimer(owner: "agentLanes.stepNotice")
 
     /// Tells whole-map readers of ``lanes`` once, ``stepNoticeDelay`` after the first step not yet told.
     private func noticeStepLater() {
         guard !stepNoticePending else { return }
         stepNoticePending = true
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.stepNoticeDelay)
+        stepNoticeTimer.schedule(after: Self.stepNoticeDelay, reason: "step notice") { @MainActor [weak self] in
             self?.noticeSteps()
         }
     }
@@ -118,6 +121,7 @@ public final class AgentLaneStore {
     public func noticeSteps() {
         guard stepNoticePending else { return }
         stepNoticePending = false
+        stepNoticeTimer.cancel()
         withMutation(keyPath: \.lanes) {}
     }
 
