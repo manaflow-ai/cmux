@@ -73,7 +73,7 @@ import Testing
             })
             hosting = CEFLayerHosting(isEnabled: { withPage }, schedule: { $0() },
                                       makePage: { CEFHostedPageView(frame: $0, makeLayerHost: { _ in CALayer() }) },
-                                      refreshIntervals: { [1.0 / 60] }, resizeFences: resizeFences)
+                                      refreshIntervals: { [1.0 / 60] }, resizeFences: resizeFences, joinsFences: false)
             hosting.view = host
             hosting.pageWindowCreated(browser: 3, fork: page.fork)
             // Ordered in (never key or main: no focus moves) so the window has a render server context.
