@@ -40,59 +40,181 @@ pub const FRONT_MARK: &str = "launch.front_chat_shown";
 /// importtnt one". They are the marks the quit-reopen harness reads (scripts/ci/quit_gamut_check.py):
 /// `agent_pane.painted`, the chat's page drawn with its recent messages, and `agent_pane.transport_open`,
 /// its stream connected; [`FRONT_MARK`] says the chat was the tab in front.
-pub const PRIOR_CHAT_MARKS: [&str; 3] = [FRONT_MARK, "agent_pane.painted", "agent_pane.transport_open"];
+pub const PRIOR_CHAT_MARKS: [&str; 3] =
+    [FRONT_MARK, "agent_pane.painted", "agent_pane.transport_open"];
 
 /// The launch marks a row keeps under `phases`, in launch order (`cmux app launch-times --phases`).
 /// Every launch mark a stage splits into is here, so a stage's regression names its step from the
 /// file alone, outside a harness's marks pipe too (startup-tti, 2026-11-21).
 pub const PHASE_MARKS: &[&str] = &[
-    "premain.first_initializer", "main.setup_done", "main.warmup_started", "main.environment",
-    "main.state_folder", "main.reads_started", "main.crash_handlers", "main.nsapp_made",
-    "main.launch_shell_made", "main.delegate.fields", "main.control.fields",
-    "main.delegate.first_frame_gate", "main.delegate.main_work", "main.delegate.control",
-    "main.delegate_made", "main.nsapp", "main.run", "app.did_finish_launching_entry",
-    "app.launch_snapshot_awaited", "app.cloud_env_awaited", "app.cloud_env_failed",
-    "app.settings_awaited", "app.daemon_prestarted", "settings_read.started", "settings_read.file",
-    "settings_read.managed_reader", "settings_read.source", "settings_read.managed",
-    "settings_read.parsed", "settings_read.merged", "settings_read.themes",
-    "settings_read.sidebar_look", "settings_read.snapshot", "settings_read.done",
-    "cloud_env.start", "cloud_env.cli_exited", "cloud_env.awaited", "app.control_start",
-    "control.first_frame_seen", "control.socket_bound", "control.errors_made",
-    "control.release_methods", "control.publisher_started", "app.control_started",
-    "app.control_methods_registered", "did_finish_launching_start", "dfl.settings_read",
-    "dfl.theme", "dfl.services", "dfl.app_actions", "dfl.bind", "dfl.settings", "dfl.menu",
-    "daemon.prepare_start", "daemon.binary_resolved", "daemon.spawned", "daemon.reused",
-    "daemon.prepare_end", "daemon.socket_connected", "daemon_connected",
-    "dfl.daemon_cloud_updater", "dfl.first_window_hooks", "dfl.home_history",
-    "launch_snapshot_applied", "launch_snapshot_shown", "window.make_start",
-    "window.sidebar_bridge_made", "window.profile_control_made", "window.sidebar_made",
-    "window.root_made", "window.shell_made", "window.content_installed", "window.backdrop_applied",
-    "window.init_done", "window.animation_set", "window.sidebar_restored",
-    "window.handoff_installed", "window.configured", "window.workspace_shown",
-    "window.present.sections_done", "window.present.background_done", "window.present.show_start",
-    "window.ordered_front", "dfl.windows", "dfl.chromium_runtime", "dfl.web_auth",
-    "dfl.opened_urls", "did_finish_launching_end", "window.restore_wait_start",
-    "window.restore_wait_end", "frame.commit_start", "window.display_done", "window.flush_done",
-    "frame.main_queue_drained_to_flush", "frame.turn_1", "frame.turn_2", "frame.turn_3",
-    "frame.turn_4", "frame.turn_5", "frame.turn_6", "frame.turn_7", "frame.turn_8", "frame.turn_9",
-    "frame.turn_10", "frame.turn_11", "frame.turn_12", "frame.turn_13", "frame.turn_14",
-    "frame.turn_15", "frame.turn_16", "frame.turn_17", "frame.turn_18", "frame.turn_19",
-    "frame.turn_20", "frame.turn_21", "frame.turn_22", "frame.turn_23", "frame.turn_24",
-    "frame.turn_25", "frame.turn_26", "frame.turn_27", "frame.turn_28", "frame.turn_29",
-    "frame.turn_30", "frame.turn_31", "frame.turn_32", "frame.loop_1", "frame.loop_2",
-    "frame.loop_3", "frame.loop_4", "after_open.menu_start", "after_open.menu_done",
-    "first_frame.open_start", "first_frame.open_done", "after_open.non_paint_services_start",
-    "after_open.non_paint_services_done", "after_open.binding_checks_start",
-    "after_open.binding_checks_done", "daemon_snapshot_loaded", "connecting_view_shown",
-    "connecting_view_left", "workspace_content_shown", "sidebar_rows_shown",
-    "first_window_flushed", "pages.deferred_until_frame", "agent_pane.launch_image_shown",
-    "first_terminal_surface_created", "first_terminal_content", "first_terminal_content_applied",
-    "first_terminal_frame", "cef.initialize_start", "chromium_page.make_start",
-    "chromium_page.browser_created", "home.page_host_made", "pages.created", "cef.ready",
-    "first_page.navigation_start", "first_page.dom_content_loaded",
-    "first_page.first_contentful_paint", "agent_pane.view_created", "agent_pane.transport_open",
-    "browser_pane.first_paint", "browser_pane.input_ready", "first_key_down",
-    "terminal_input_accepted", "terminal_echo", "reveal.sidebar", "reveal.home",
+    "premain.first_initializer",
+    "main.setup_done",
+    "main.warmup_started",
+    "main.environment",
+    "main.state_folder",
+    "main.reads_started",
+    "main.crash_handlers",
+    "main.nsapp_made",
+    "main.launch_shell_made",
+    "main.delegate.fields",
+    "main.control.fields",
+    "main.delegate.first_frame_gate",
+    "main.delegate.main_work",
+    "main.delegate.control",
+    "main.delegate_made",
+    "main.nsapp",
+    "main.run",
+    "app.did_finish_launching_entry",
+    "app.launch_snapshot_awaited",
+    "app.cloud_env_awaited",
+    "app.cloud_env_failed",
+    "app.settings_awaited",
+    "app.daemon_prestarted",
+    "settings_read.started",
+    "settings_read.file",
+    "settings_read.managed_reader",
+    "settings_read.source",
+    "settings_read.managed",
+    "settings_read.parsed",
+    "settings_read.merged",
+    "settings_read.themes",
+    "settings_read.sidebar_look",
+    "settings_read.snapshot",
+    "settings_read.done",
+    "cloud_env.start",
+    "cloud_env.cli_exited",
+    "cloud_env.awaited",
+    "app.control_start",
+    "control.first_frame_seen",
+    "control.socket_bound",
+    "control.errors_made",
+    "control.release_methods",
+    "control.publisher_started",
+    "app.control_started",
+    "app.control_methods_registered",
+    "did_finish_launching_start",
+    "dfl.settings_read",
+    "dfl.theme",
+    "dfl.services",
+    "dfl.app_actions",
+    "dfl.bind",
+    "dfl.settings",
+    "dfl.menu",
+    "daemon.prepare_start",
+    "daemon.binary_resolved",
+    "daemon.spawned",
+    "daemon.reused",
+    "daemon.prepare_end",
+    "daemon.socket_connected",
+    "daemon_connected",
+    "dfl.daemon_cloud_updater",
+    "dfl.first_window_hooks",
+    "dfl.home_history",
+    "launch_snapshot_applied",
+    "launch_snapshot_shown",
+    "window.make_start",
+    "window.sidebar_bridge_made",
+    "window.profile_control_made",
+    "window.sidebar_made",
+    "window.root_made",
+    "window.shell_made",
+    "window.content_installed",
+    "window.backdrop_applied",
+    "window.init_done",
+    "window.animation_set",
+    "window.sidebar_restored",
+    "window.handoff_installed",
+    "window.configured",
+    "window.workspace_shown",
+    "window.present.sections_done",
+    "window.present.background_done",
+    "window.present.show_start",
+    "window.ordered_front",
+    "dfl.windows",
+    "dfl.chromium_runtime",
+    "dfl.web_auth",
+    "dfl.opened_urls",
+    "did_finish_launching_end",
+    "window.restore_wait_start",
+    "window.restore_wait_end",
+    "frame.commit_start",
+    "window.display_done",
+    "window.flush_done",
+    "frame.main_queue_drained_to_flush",
+    "frame.turn_1",
+    "frame.turn_2",
+    "frame.turn_3",
+    "frame.turn_4",
+    "frame.turn_5",
+    "frame.turn_6",
+    "frame.turn_7",
+    "frame.turn_8",
+    "frame.turn_9",
+    "frame.turn_10",
+    "frame.turn_11",
+    "frame.turn_12",
+    "frame.turn_13",
+    "frame.turn_14",
+    "frame.turn_15",
+    "frame.turn_16",
+    "frame.turn_17",
+    "frame.turn_18",
+    "frame.turn_19",
+    "frame.turn_20",
+    "frame.turn_21",
+    "frame.turn_22",
+    "frame.turn_23",
+    "frame.turn_24",
+    "frame.turn_25",
+    "frame.turn_26",
+    "frame.turn_27",
+    "frame.turn_28",
+    "frame.turn_29",
+    "frame.turn_30",
+    "frame.turn_31",
+    "frame.turn_32",
+    "frame.loop_1",
+    "frame.loop_2",
+    "frame.loop_3",
+    "frame.loop_4",
+    "after_open.menu_start",
+    "after_open.menu_done",
+    "first_frame.open_start",
+    "first_frame.open_done",
+    "after_open.non_paint_services_start",
+    "after_open.non_paint_services_done",
+    "after_open.binding_checks_start",
+    "after_open.binding_checks_done",
+    "daemon_snapshot_loaded",
+    "connecting_view_shown",
+    "connecting_view_left",
+    "workspace_content_shown",
+    "sidebar_rows_shown",
+    "first_window_flushed",
+    "pages.deferred_until_frame",
+    "agent_pane.launch_image_shown",
+    "first_terminal_surface_created",
+    "first_terminal_content",
+    "first_terminal_content_applied",
+    "first_terminal_frame",
+    "cef.initialize_start",
+    "chromium_page.make_start",
+    "chromium_page.browser_created",
+    "home.page_host_made",
+    "pages.created",
+    "cef.ready",
+    "first_page.navigation_start",
+    "first_page.dom_content_loaded",
+    "first_page.first_contentful_paint",
+    "agent_pane.view_created",
+    "agent_pane.transport_open",
+    "browser_pane.first_paint",
+    "browser_pane.input_ready",
+    "first_key_down",
+    "terminal_input_accepted",
+    "terminal_echo",
+    "reveal.sidebar",
+    "reveal.home",
 ];
 
 /// The stages of a launch (startup-tti): (stage, its marks), in launch order; a stage is the
@@ -114,7 +236,15 @@ pub const STAGES: &[(&str, &[&str])] = &[
     ("first_page_navigation", &["first_page.navigation_start"]),
     ("first_page_dom_content_loaded", &["first_page.dom_content_loaded"]),
     ("first_page_contentful_paint", &["first_page.first_contentful_paint"]),
-    ("first_chat_paint", &["agent_pane.painted", "agent_pane.newtab_painted", "home.saved_page_shown", "home.first_page"]),
+    (
+        "first_chat_paint",
+        &[
+            "agent_pane.painted",
+            "agent_pane.newtab_painted",
+            "home.saved_page_shown",
+            "home.first_page",
+        ],
+    ),
     // The front Chromium tab a person opened presented its first frame (CEFLaunchMarks, CmuxNextBrowser).
     ("first_browser_paint", &["browser_pane.first_paint"]),
     // A terminal echoed a typed key, a chat composer drew one, or Home's composer has the keyboard in the key window.
@@ -282,8 +412,12 @@ impl Record {
     /// The row of `launch`. `first_launch_of_build` is true and `launch_kind` none until [`append`],
     /// which knows the launch before, sets them.
     pub fn from_launch(launch: &Launch) -> Self {
-        let marks: Marks =
-            launch.marks.iter().filter(|(_, ms)| ms.is_finite()).map(|(k, v)| (k.clone(), *v)).collect();
+        let marks: Marks = launch
+            .marks
+            .iter()
+            .filter(|(_, ms)| ms.is_finite())
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
         let mark = |name: &str| marks.get(name).copied();
         let phases: BTreeMap<String, f64> = PHASE_MARKS
             .iter()
@@ -310,10 +444,13 @@ impl Record {
                 .zip(mark("first_window_frame_committed"))
                 .map(|(main, frame)| tenth(frame - main)),
             first_window_frame_ms: mark("first_window_frame_committed").map(tenth),
-            home_first_page_ms: mark("home.saved_page_shown").or_else(|| mark("home.first_page")).map(tenth),
+            home_first_page_ms: mark("home.saved_page_shown")
+                .or_else(|| mark("home.first_page"))
+                .map(tenth),
             home_reveal_ms: mark("reveal.home").map(tenth),
             home_revealed_by: mark("reveal.home").map(|_| {
-                if marks.contains_key("reveal.home.by_deadline") { "deadline" } else { "mark" }.to_owned()
+                if marks.contains_key("reveal.home.by_deadline") { "deadline" } else { "mark" }
+                    .to_owned()
             }),
             window_usable_ms: mark("window_usable").map(tenth),
             first_shell_live_ms: mark("first_shell_live").map(tenth),
@@ -349,12 +486,14 @@ impl Record {
 fn normalized(value: Value) -> Value {
     match value {
         Value::Object(map) => {
-            let sorted: BTreeMap<String, Value> = map.into_iter().map(|(k, v)| (k, normalized(v))).collect();
+            let sorted: BTreeMap<String, Value> =
+                map.into_iter().map(|(k, v)| (k, normalized(v))).collect();
             Value::Object(sorted.into_iter().collect::<Map<String, Value>>())
         }
         Value::Array(items) => Value::Array(items.into_iter().map(normalized).collect()),
         Value::Number(number) => match number.as_f64() {
-            Some(float) if number.is_f64() && float.fract() == 0.0 && float.abs() < 9.0e15 => {
+            Some(float) if number.is_f64() && float.fract() == 0.0 && float.abs() < 9.0e15 =>
+            {
                 #[expect(clippy::cast_possible_truncation, reason = "integral and within i64")]
                 Value::from(float as i64)
             }
@@ -371,7 +510,12 @@ pub fn iso8601(seconds: f64) -> String {
     let days = whole.div_euclid(86_400);
     let rest = whole.rem_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
-    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rest / 3600, rest % 3600 / 60, rest % 60)
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
 }
 
 /// (year, month, day) of `days` since 1970-01-01 (Howard Hinnant's `civil_from_days`).
@@ -397,7 +541,11 @@ pub fn lines(path: &Path) -> Vec<String> {
     if bytes.len() as u64 > MAX_BYTES {
         return Vec::new();
     }
-    String::from_utf8_lossy(&bytes).split('\n').filter(|line| !line.is_empty()).map(str::to_owned).collect()
+    String::from_utf8_lossy(&bytes)
+        .split('\n')
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The rows in the file, oldest first; lines that do not parse are skipped.
@@ -410,7 +558,12 @@ pub fn records(path: &Path) -> Vec<Record> {
 /// line of the same launch (start, build and commit) is replaced instead, keeping the prior chat's
 /// columns and the workspaces it has and `record` lacks. Writes the file whole, atomically (a
 /// temporary file renamed over it). Returns the line written.
-pub fn append(path: &Path, record: Record, rewriting_last: bool, capacity: usize) -> std::io::Result<String> {
+pub fn append(
+    path: &Path,
+    record: Record,
+    rewriting_last: bool,
+    capacity: usize,
+) -> std::io::Result<String> {
     let mut record = record;
     let mut earlier = lines(path);
     if rewriting_last
@@ -425,11 +578,13 @@ pub fn append(path: &Path, record: Record, rewriting_last: bool, capacity: usize
         record.workspaces = record.workspaces.or(last.workspaces);
     }
     if let Some(last) = earlier.last().and_then(|line| Record::parse(line)) {
-        record.first_launch_of_build =
-            last.version != record.version || last.build != record.build || last.commit != record.commit;
+        record.first_launch_of_build = last.version != record.version
+            || last.build != record.build
+            || last.commit != record.commit;
     }
-    record.launch_kind =
-        Some(if record.first_launch_of_build && !record.prewarmed { "cold" } else { "warm" }.to_owned());
+    record.launch_kind = Some(
+        if record.first_launch_of_build && !record.prewarmed { "cold" } else { "warm" }.to_owned(),
+    );
     let line = record.line();
     let keep = capacity.max(1) - 1;
     let skip = earlier.len().saturating_sub(keep);
@@ -444,7 +599,8 @@ pub fn append(path: &Path, record: Record, rewriting_last: bool, capacity: usize
 
 /// Writes `bytes` to `path` through a temporary file beside it, renamed over it; makes the folder.
 fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let folder =
+        path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(folder)?;
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or(FILE_NAME);
     let temporary = folder.join(format!(".{name}.{}.tmp", std::process::id()));

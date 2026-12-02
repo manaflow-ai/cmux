@@ -128,6 +128,8 @@ class AppCrateLicenseGate(unittest.TestCase):
                     "cmux-daemon-launch-core",
                     # The staged-update pre-warm record (cmux-update-prewarm-core).
                     "cmux-update-prewarm-core",
+                    # The launch-times record (cmux-launch-times-core).
+                    "cmux-launch-times-core",
                     # The app health model (cmux-health-core).
                     "cmux-health-core",
                     # Each window's last frame for the launch's first frame (cmux-launch-image).

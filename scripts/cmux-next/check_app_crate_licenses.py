@@ -67,6 +67,7 @@ FIRST_PARTY_GPL = {
     "cmux-daemon-conn-core",
     "cmux-daemon-launch-core",
     "cmux-update-prewarm-core",
+    "cmux-launch-times-core",
     "cmux-health-core",
     "cmux-sign-clone-sweep",
     "cmux-keymap",
