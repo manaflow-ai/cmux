@@ -8523,6 +8523,7 @@ export class AcpmuxDirectClient {
       this.historyEpoch += 1;
       this.olderCarry = undefined;
       this.cancelOlderPaging();
+      this.windowJumpGeneration += 1;
       this.rebuildKeepingLiveState();
       this.emit("history");
       if (heard > this.lastSeq) this.readMissedAfterLag(sessionId, generation, this.lastSeq, 0);
@@ -8607,6 +8608,7 @@ export class AcpmuxDirectClient {
     this.cancelOlderPaging();
     this.clearIndexedHistory();
     this.windowReplaced = true;
+    this.windowJumpGeneration += 1;
     this.rebuildKeepingLiveState();
     if (carryEvents.length > 0 && this.firstSeq !== undefined) {
       this.olderCarry = {
@@ -8653,6 +8655,7 @@ export class AcpmuxDirectClient {
     this.cancelOlderPaging();
     this.clearIndexedHistory();
     this.windowReplaced = true;
+    this.windowJumpGeneration += 1;
     this.rebuildKeepingLiveState();
     this.emit("history");
     return true;
@@ -8991,6 +8994,8 @@ export class AcpmuxDirectClient {
 
   /// Set by a window-replacing rail jump: keep no frames.
   private windowReplaced = false;
+  /// Monotonic counter bumped on every window-replacing jump (`jumpWindow`, `jumpNewer`, `returnToLatest`).
+  private windowJumpGeneration = 0;
   private rebuildHeld(changedFrom?: number, newest?: number): void {
     const through = this.replayThrough ?? Number.POSITIVE_INFINITY;
     // A running subagent's turn must refold too.
@@ -12256,6 +12261,7 @@ export class AcpmuxDirectClient {
       ...(this.newerLeft && !fromStore
         ? { canLoadNewer: true, historyThrough: this.newerLeft.after, laterPrompts: this.shownLaterPrompts() }
         : {}),
+      ...(this.windowJumpGeneration > 0 && !fromStore ? { windowGeneration: this.windowJumpGeneration } : {}),
       missingSession: this.selectedSessionId ? undefined : this.missingSession,
       unavailable: this.unavailableNow(),
       openRefusal: this.selectedSessionId ? undefined : this.openRefusal,
