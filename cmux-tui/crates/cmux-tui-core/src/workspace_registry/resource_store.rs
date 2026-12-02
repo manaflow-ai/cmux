@@ -1493,13 +1493,18 @@ impl WorkspaceRegistry {
             );
         }
         let previous_revision = transaction_resource_revision(&tx)?;
-        let current_projection_revision = projection_schema::writable_revision(
-            &tx,
-            frontend,
-            scope,
-            subject_key,
-            schema_version,
-        )?;
+        let current_projection_revision = tx
+            .query_row(
+                "SELECT projection_revision FROM frontend_projections
+                 WHERE frontend = ?1 AND scope = ?2 AND subject_key = ?3",
+                params![frontend, scope, subject_key],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+            .map(u64::try_from)
+            .transpose()
+            .context("projection revision is negative")?
+            .unwrap_or(0);
         if let Some(expected) = expected_projection_revision
             && expected != current_projection_revision
         {
