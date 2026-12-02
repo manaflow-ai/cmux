@@ -165,3 +165,32 @@ fn a_wide_key_folder_is_narrowed_to_the_owner() {
     file_key::load_or_create(&folder.join(file_key::FILE)).unwrap();
     assert_eq!(std::fs::metadata(&folder).unwrap().mode() & 0o777, 0o700);
 }
+
+#[test]
+fn a_keychain_only_the_person_can_open_gives_the_dial_a_key_of_its_own() {
+    for code in [-25308, -25293, -128] {
+        let why = format!(
+            "{NEEDS_PERSON}, which the Cloud connection helper cannot do; unlock it ({code})"
+        );
+        let (identity, note) = or_session_key(Err(why.clone())).expect("a session key");
+        assert_eq!(note.as_deref(), Some(why.as_str()));
+        let (other, _) = or_session_key(Err(why)).expect("a session key");
+        assert_ne!(identity.public_key(), other.public_key(), "each dial makes its own");
+    }
+}
+
+#[test]
+fn the_device_key_is_used_when_there_is_one_and_other_refusals_still_fail() {
+    let device = StaticIdentity::generate().expect("key");
+    let public = device.public_key();
+    let (identity, note) = or_session_key(Ok(device)).expect("the device key");
+    assert_eq!(identity.public_key(), public);
+    assert!(note.is_none());
+    for why in [
+        "the Keychain refused the carrier key (-25300)",
+        "the Keychain carrier key is not 32 bytes",
+        "/x/noise-key is open to other users; refused",
+    ] {
+        assert_eq!(or_session_key(Err(why.to_owned())).err().as_deref(), Some(why));
+    }
+}

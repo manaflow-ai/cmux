@@ -30,6 +30,8 @@ SIDE = "glaeda-side-std-xcode-26.6"
 STD = "glaeda-std-xcode-26.6"
 FALLBACK = "blacksmith-6vcpu-macos-26"
 CMUX_MAC = "cmux-mac"  # the one own-branch Mac label, behind vars.CI_OVERFLOW_MAC
+# #68244 retired the blacksmith-* labels: a fork PR takes a hosted one-job Mac.
+FORK_MAC = "macos-26"
 NIGHTLY_POOL = "glaeda-trusted-light-xcode-26.6"
 NIGHTLY_RUNNER = "glaeda-runner-cmux22-nightly-next"
 # The GUI suites take the owned pool's gui label, never the generic side label.
@@ -1006,7 +1008,7 @@ class LightSpillRoute(unittest.TestCase):
                 self.assertEqual(evaluate(job["runs-on"], context()), LIGHT_SIDE)
                 self.assertEqual(evaluate(job["env"]["CMUX_NEXT_RUNNER"], context()), LIGHT_SIDE)
                 # A fork never takes an owned runner; a re-run never reads attempt 1's idle light runner.
-                self.assertEqual(evaluate(job["runs-on"], context(fork=True)), FALLBACK)
+                self.assertEqual(evaluate(job["runs-on"], context(fork=True)), FORK_MAC)
                 self.assertNotEqual(evaluate(job["runs-on"], context("2")), LIGHT_SIDE)
 
 
@@ -2091,7 +2093,7 @@ class CmuxNextWiring(unittest.TestCase):
                 self.assertEqual(evaluate(runs_on, self.push_context("3", fallback_jobs=f" {name} ",
                                                                  triggering_actor="github-actions[bot]")),
                                  overflow(name, placed=False))
-                self.assertEqual(evaluate(runs_on, self.context(fork=True)), FALLBACK)
+                self.assertEqual(evaluate(runs_on, self.context(fork=True)), FORK_MAC)
 
     def test_same_repo_pr_tests_never_use_a_console_gui_label(self):
         """PR test jobs use the generic picker route; display coverage is advisory on PRs."""
@@ -2129,7 +2131,7 @@ class CmuxNextWiring(unittest.TestCase):
                         self.assertEqual(evaluate(expression, context), SIDE)
             fork = self.context(runner=STD, fork=True)
             fork["needs"][self.PLACEMENT]["outputs"].update(owned_jobs=f" {name} ")
-            self.assertEqual(evaluate(runs_on_route(jobs[name], name), fork), FALLBACK)
+            self.assertEqual(evaluate(runs_on_route(jobs[name], name), fork), FORK_MAC)
             outside = self.context(runner=STD)
             outside["github"]["repository_owner"] = "outside"
             self.assertEqual(evaluate(runs_on_route(jobs[name], name), outside), "macos-26")
@@ -2601,8 +2603,9 @@ class FeedReplyFullText(unittest.TestCase):
         self.assertEqual(evaluate(runs_on, self.context(owner="someone")), "macos-26")
 
     def test_verify_stays_hosted(self):
-        # verify waits up to 30 min on another run and drives a GUI app; it keeps Blacksmith.
-        self.assertEqual(evaluate(self.runs_on("verify"), self.context()), FALLBACK)
+        # verify waits up to 30 min on another run and drives a GUI app; #68244 moved it off Blacksmith
+        # onto the owned Mac label.
+        self.assertEqual(evaluate(self.runs_on("verify"), self.context()), CMUX_MAC)
 
 
 class SmallMacChecks(unittest.TestCase):
@@ -2628,7 +2631,7 @@ class SmallMacChecks(unittest.TestCase):
                 self.assertEqual(evaluate(runs_on, self.context(attempt="2")), CMUX_MAC)
                 self.assertEqual(evaluate(runs_on, self.context(owned="0")), CMUX_MAC)
                 self.assertEqual(evaluate(runs_on, self.context(overflow=FALLBACK)), overflow_route)
-                self.assertEqual(evaluate(runs_on, self.context(head="someone/cmux")), FALLBACK)
+                self.assertEqual(evaluate(runs_on, self.context(head="someone/cmux")), FORK_MAC)
                 self.assertEqual(evaluate(runs_on, self.context(owner="someone")), "macos-26")
 
 
