@@ -61,7 +61,6 @@ Shortcut+Display.swift
 ShortcutChord.swift
 ShortcutEdit.swift
 ShortcutEditEnvironment.swift
-SpacesGate.swift
 TaskLocal+InTask.swift
 WhenClause+Overlap.swift
 WhenClause+Text.swift
