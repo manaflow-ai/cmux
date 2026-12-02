@@ -408,10 +408,13 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertIn("linux red", done.stdout)
 
-    def test_a_stale_lock_beside_a_killed_rustc_is_red(self):
-        stale = KILLED_RED.replace("every Cargo.lock matches its manifests pass", "every Cargo.lock matches its manifests FAIL (exit 1)")
-        done = self.head_compile("linux", self.env((1, stale)))
-        self.assertEqual(done.returncode, 1, done.stdout)
+    def test_a_failed_lock_row_without_the_stale_line_is_no_lock_evidence(self):
+        # A stale lock is cargo-locks' own "stale: ..." line. The lock row's exit 1 alone is no evidence: an uncaught
+        # Python exception exits 1 too. Beside a killed rustc that is no verdict; the stale line makes it red (below).
+        crashed = KILLED_RED.replace("every Cargo.lock matches its manifests pass", "every Cargo.lock matches its manifests FAIL (exit 1)")
+        done = self.head_compile("linux", self.env((1, crashed)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("linux red", done.stdout)
 
     def test_a_red_read_before_cmux_ci_timed_out_is_red(self):
         # The RED was streamed, then cmux-ci's own wait ran out (124): the step's verdict stands.
