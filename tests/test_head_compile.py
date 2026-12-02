@@ -178,11 +178,12 @@ cmux-ci: controller HTTP 400: invalid ci-step: script scripts/ci/feat-parity-che
 Repair: https://github.com/manaflow-ai/cmuxterm-hq/blob/main/REPAIR.md#builds-from-a-host-outside-the-company-tailnet
 """
 # A step that ran and found a compile error, as `cmux-ci run ... feat-parity-check.sh head-check BASE` prints it:
-# cargo's --message-format=short diagnostics (path:line:col: error[E...]), the script's summary and its own verdict
-# (finish), then cmux-ci's step end. The step's own output may quote a refusal (a nested client).
+# step()'s "=== step NAME: CMD" lines, cargo's --message-format=short diagnostics (path:line:col: error[E...]),
+# finish's summary (pass / FAIL (exit N)) and its own verdict, the worker's "ci-step KEY exited N", then cmux-ci's step
+# end. The step's own output may quote a refusal (a nested client).
 RAN_RED = """cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)
-==> every Cargo.lock matches its manifests
-==> cargo check --workspace --all-targets --locked (cmux-tui)
+=== step every Cargo.lock matches its manifests: python3 scripts/cmux-next/cargo-locks.py check --strict --base aaaa
+=== step cargo check --workspace --all-targets --locked (cmux-tui): bash -c cd cmux-tui && cargo check --workspace
    Compiling cmux-cloud-api v0.1.0
 cmux-ci: controller HTTP 404: no such job (a nested client in the step's own output)
 crates/cmux-cloud-api/src/lib.rs:240:31: error[E0308]: mismatched types
@@ -190,28 +191,59 @@ error: could not compile `cmux-cloud-api` (lib) due to 1 previous error
 
 === feat-parity-check summary (mode head-check)
 step                                 result           seconds
-every Cargo.lock matches its manifests ok             1
-cargo check --workspace --all-targets --locked (cmux-tui) exit 101  212
+every Cargo.lock matches its manifests pass             1
+cargo check --workspace --all-targets --locked (cmux-tui) FAIL (exit 101)  212
 feat-parity-check: RED (first red step exit 1)
+ci-step head-compile-ffffffffffff exited 1
 cmux-ci: step 9f2c41 failed on worker-1
 """
-# What `cmux-ci compile-check --app` prints for a red commit (ci-client.py compile_check_verdict).
+# The same step when the worker's rustc was killed (out of memory): cargo fails, head-check says RED, but no source
+# error is named.
+KILLED_RED = """cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)
+=== step every Cargo.lock matches its manifests: python3 scripts/cmux-next/cargo-locks.py check --strict --base aaaa
+=== step cargo check --workspace --all-targets --locked (cmux-tui): bash -c cd cmux-tui && cargo check --workspace
+   Compiling cmux-tui-lib v0.1.0
+error: could not compile `cmux-tui-lib` (lib)
+
+Caused by:
+  process didn't exit successfully: `rustc --crate-name cmux_tui_lib` (signal: 9, SIGKILL: kill)
+
+=== feat-parity-check summary (mode head-check)
+step                                 result           seconds
+every Cargo.lock matches its manifests pass             1
+cargo check --workspace --all-targets --locked (cmux-tui) FAIL (exit 101)  480
+feat-parity-check: RED (first red step exit 1)
+ci-step head-compile-ffffffffffff exited 1
+cmux-ci: step 9f2c41 failed on worker-1
+"""
+# What `cmux-ci compile-check --app --release --tests` prints for a red commit (ci-client.py compile_check_verdict:
+# one row per asked package, the app and, with --tests, cmux-tui).
 APP_RED = """compile check job 7d1e0c
 compile check app: failed (412 s)
+compile check cmux-tui: passed (300 s)
 compile check errors (1):
   Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift:12:5: error: cannot find 'x' in scope
 """
 # A step the controller lost or ended without the step's own verdict: submitted, building, then no RED line.
 STARTED = """cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)
-==> every Cargo.lock matches its manifests
+=== step every Cargo.lock matches its manifests: python3 scripts/cmux-next/cargo-locks.py check --strict --base aaaa
    Compiling cmux-cloud-api v0.1.0
 """
+# A step spilled to the overflow pool: cmux-ci streams only the controller's lines, and `cmux-ci log ID` prints the
+# GitHub job log, each line behind its timestamp.
+SPILLED = """cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)
+pool-overflow ci-step ended failure
+cmux-ci: step 9f2c41 failed on pool-step-overflow
+"""
+SPILL_LOG_RED = "cmux-ci: step 9f2c41 ran on Blacksmith; its output is GitHub Actions run 1's job log:\n" + "".join(
+    f"2026-12-02T21:12:58.{i:07d}Z {line}\n" for i, line in enumerate(RAN_RED.splitlines()[1:-2]))
 # A fake cmux-ci: `run` (the linux leg) and `compile-check` (the app leg) each print their FAKE_* file and exit with
-# its FAKE_*_CODE.
+# its FAKE_*_CODE; `log ID` prints FAKE_LOG.
 FAKE_CLIENT = """#!/bin/bash
 case "$1" in
   run) cat "$FAKE_RUN"; exit "$FAKE_RUN_CODE" ;;
   compile-check) cat "$FAKE_APP"; exit "$FAKE_APP_CODE" ;;
+  log) [[ "$2" == 9f2c41 ]] || exit 2; cat "$FAKE_LOG"; exit 0 ;;
 esac
 exit 2
 """
@@ -235,12 +267,14 @@ class HeadCompileReadsTheClient(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def env(self, run: tuple[int, str], app: tuple[int, str] = (0, "app compiles\n")) -> dict[str, str]:
+    def env(self, run: tuple[int, str], app: tuple[int, str] = (0, "app compiles\n"), log: str = "") -> dict[str, str]:
+        (self.dir / "log.txt").write_text(log)
         (self.dir / "run.txt").write_text(run[1])
         (self.dir / "app.txt").write_text(app[1])
         env = {**os.environ, "CMUX_CI_CLIENT": str(self.client), "FAKE_RUN": str(self.dir / "run.txt"),
                "FAKE_RUN_CODE": str(run[0]), "FAKE_APP": str(self.dir / "app.txt"), "FAKE_APP_CODE": str(app[0]),
-               "RUNNER_TEMP": str(self.dir), "GITHUB_OUTPUT": str(self.dir / "github-output")}
+               "FAKE_LOG": str(self.dir / "log.txt"), "RUNNER_TEMP": str(self.dir),
+               "GITHUB_OUTPUT": str(self.dir / "github-output")}
         env.pop("HEAD_COMPILE", None)
         return env
 
@@ -352,6 +386,43 @@ class HeadCompileReadsTheClient(unittest.TestCase):
                      + "\ncmux-ci: the step restarted; its log starts again\n" + STARTED
                      + "cmux-ci: step 9f2c41 cancelled on worker-2\n")
         done = self.head_compile("linux", self.env((1, restarted)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("linux red", done.stdout)
+
+    def test_a_killed_rustc_under_a_red_is_no_verdict(self):
+        # A runner fault (rustc killed for memory) makes head-check say RED with no source error: never a compile red.
+        done = self.head_compile("linux", self.env((1, KILLED_RED)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("linux red", done.stdout)
+        self.assertIn("runner fault", done.stdout)
+
+    def test_a_source_error_beside_a_killed_rustc_is_red(self):
+        both = KILLED_RED.replace("   Compiling cmux-tui-lib v0.1.0\n", "crates/a/src/lib.rs:1:1: error[E0425]: cannot find value `x`\n")
+        done = self.head_compile("linux", self.env((1, both)))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("linux red", done.stdout)
+
+    def test_a_stale_lock_beside_a_killed_rustc_is_red(self):
+        stale = KILLED_RED.replace("every Cargo.lock matches its manifests pass", "every Cargo.lock matches its manifests FAIL (exit 1)")
+        done = self.head_compile("linux", self.env((1, stale)))
+        self.assertEqual(done.returncode, 1, done.stdout)
+
+    def test_a_red_read_before_cmux_ci_timed_out_is_red(self):
+        # The RED was streamed, then cmux-ci's own wait ran out (124): the step's verdict stands.
+        timed_out = RAN_RED.replace("cmux-ci: step 9f2c41 failed on worker-1\n", "cmux-ci: timed out following step 9f2c41\n")
+        done = self.head_compile("linux", self.env((124, timed_out)))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("linux red", done.stdout)
+
+    def test_a_spilled_steps_red_is_read_from_its_job_log(self):
+        done = self.head_compile("linux", self.env((1, SPILLED), log=SPILL_LOG_RED))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("ran on the overflow pool", done.stdout)
+        self.assertIn("linux red", done.stdout)
+
+    def test_a_spilled_step_with_no_verdict_in_its_job_log_is_no_verdict(self):
+        unread = "cmux-ci: could not read it here (gh exited 1); read it with: gh api ...\n"
+        done = self.head_compile("linux", self.env((1, SPILLED), log=unread))
         self.assertEqual(done.returncode, 75, done.stdout)
         self.assertNotIn("linux red", done.stdout)
 
