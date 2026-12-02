@@ -36,7 +36,7 @@ enum LabGlass {
     /// A regular-style glass surface (NSGlassEffectView on macOS 26 and newer).
     static func surface(frame: NSRect = .zero) -> any LabGlassSurface {
         if #available(macOS 26, *) {
-            let glass = NSGlassEffectView(frame: frame)
+            let glass = LabStillGlassView(frame: frame)  // cmux: a still glass renders nothing new in a window resize (Cmux/LabGlassStill.swift)
             glass.style = .regular
             return glass
         }
@@ -45,7 +45,7 @@ enum LabGlass {
 
     /// A glass container (NSGlassEffectContainerView on macOS 26 and newer).
     static func container() -> any LabGlassContainer {
-        if #available(macOS 26, *) { return NSGlassEffectContainerView() }
+        if #available(macOS 26, *) { return LabStillGlassContainerView() }  // cmux: Cmux/LabGlassStill.swift
         return LegacyGlassContainerView()
     }
 }
