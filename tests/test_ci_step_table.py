@@ -528,9 +528,14 @@ class NightlyGateTest(unittest.TestCase):
         steps = ci_steps.load().steps
         # scripts/cmux-next/* also feeds the pre-push hook's fixtures (web-lint-hook-tests, whose nightly twin is the
         # webview checks), so a script there names both causes.
+        # #70993's paths linked three crates OWN_CRATES did not name into cmux-rd, and release.py is the gate
+        # rust-notices runs for it (cmux-rd's license gate).
         for name, paths in ((["rust-notices"], ["cmux-tui/Cargo.lock"]),
                             (["web-lint-hook-tests", "rust-notices"],
-                             ["scripts/cmux-next/generate-third-party-notices.sh"])):
+                             ["scripts/cmux-next/generate-third-party-notices.sh"]),
+                            (["rust-notices"], ["cmux-tui/crates/cmux-hub-host/Cargo.toml",
+                                                "cmux-tui/crates/cmux-rd-host/Cargo.lock"]),
+                            (["rust-notices"], ["cmux-tui/crates/cmux-rd-host/scripts/release.py"])):
             with self.subTest(paths[0]):
                 self.assertTrue(all(steps[n].nightly for n in name))
                 # The land_gate steps a path also routes run beside the nightly's (next-state-roots scans
