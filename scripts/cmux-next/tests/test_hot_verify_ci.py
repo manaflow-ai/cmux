@@ -501,6 +501,30 @@ class Comment(unittest.TestCase):
                 hv.gh("api", "-X", "POST", "repos/manaflow-ai/cmux/issues/7/comments", body="{}")
         self.assertEqual(run.call_count, 1)
 
+    def test_post_starts_reads_on_the_read_token_and_writes_as_the_actions_bot(self) -> None:
+        calls = []
+
+        def run(argv, **kw):
+            env = kw["env"] if kw["env"] is not None else hv.os.environ
+            calls.append((argv[2], env["GH_TOKEN"]))
+            if argv[2].endswith("/pulls/7"):
+                answer = HEAD + "\n"
+            elif "/comments?per_page=100" in argv[2]:
+                answer = json.dumps({"id": 99, "login": "github-actions[bot]", "head": MARKER[:40]}) + "\n"
+            else:
+                answer = "{}"
+            return subprocess.CompletedProcess(argv, 0, answer, "")
+
+        with mock.patch.dict(hv.os.environ, {"GH_TOKEN": "writer", "GH_READ_TOKEN": "reader"}, clear=True), \
+                mock.patch.object(hv.subprocess, "run", side_effect=run):
+            self.assertEqual(hv.post("body", 7, HEAD), "edited comment 99")
+
+        self.assertEqual(calls, [
+            ("repos/manaflow-ai/cmux/pulls/7", "reader"),
+            ("repos/manaflow-ai/cmux/issues/7/comments?per_page=100&page=1", "reader"),
+            ("-X", "writer"),
+        ])
+
 
 class Workflow(unittest.TestCase):
     """The workflow's wiring that the script relies on (text checks; the house guards check the rest)."""
