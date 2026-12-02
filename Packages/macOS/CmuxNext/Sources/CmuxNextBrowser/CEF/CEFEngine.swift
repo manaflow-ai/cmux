@@ -154,10 +154,10 @@ public final class CEFEngine: BrowserEngine {
         CEFRuntime.shared.preload(layout: layout)
     }
 
-    /// Overlap the keychain preparation with the launch window when its focused chat will use Chromium.
+    /// Overlap the keychain preparation with the launch window when it is restoring a Chromium chat.
     /// The first start shares this task and still owns framework loading and initialization.
-    public func prepareKeychainForRestoredChat() {
-        guard unavailableReason == nil, !isRunning else { return }
+    func prepareKeychainForRestoredChat() {
+        guard layout != nil, unavailableReason == nil, !isRunning else { return }
         adoptStores()
         _ = CEFRuntime.shared.prepareKeychain(environment: ProcessInfo.processInfo.environment)
     }
