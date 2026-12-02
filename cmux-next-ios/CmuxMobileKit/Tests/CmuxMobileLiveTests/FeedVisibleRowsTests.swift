@@ -18,15 +18,12 @@ import UIKit
     static let layoutBudget = 80
 
     struct Counts: CustomStringConvertible {
-        var heights = 0, laidOut = 0, reconfigured = 0, configured = 0, estimates = 0
-        var description: String {
-            "heights=\(heights) laidOut=\(laidOut) reconfigured=\(reconfigured) configured=\(configured) estimates=\(estimates)"
-        }
+        var heights = 0, laidOut = 0, reconfigured = 0, configured = 0
+        var description: String { "heights=\(heights) laidOut=\(laidOut) reconfigured=\(reconfigured) configured=\(configured)" }
 
         static func - (a: Counts, b: Counts) -> Counts {
             Counts(heights: a.heights - b.heights, laidOut: a.laidOut - b.laidOut,
-                   reconfigured: a.reconfigured - b.reconfigured, configured: a.configured - b.configured,
-                   estimates: a.estimates - b.estimates)
+                   reconfigured: a.reconfigured - b.reconfigured, configured: a.configured - b.configured)
         }
     }
 
@@ -48,8 +45,7 @@ import UIKit
     }
 
     static func counts(_ list: FeedListController) -> Counts {
-        Counts(heights: list.heightQueries, laidOut: list.rowsLaidOut, reconfigured: list.rowsReconfigured, configured: list.cellsConfigured,
-               estimates: list.estimateQueries)
+        Counts(heights: list.heightQueries, laidOut: list.rowsLaidOut, reconfigured: list.rowsReconfigured, configured: list.cellsConfigured)
     }
 
     /// Runs layout passes until the list has applied everything and shows `rows` events (bounded).

@@ -394,24 +394,11 @@ def main() -> int:
         receipt["start_ms"] = round((time.monotonic() - t0) * 1000)
         print(f"CMV chat {sid} started here in {receipt['start_ms']} ms; {attempt_line(receipt)}")
         status, read, tries = read_place_settled(cli, env, sid, "local")
-        # With cloud.autoCloud on (as the .sh sets it), a new chat starts on AutoCloud, and read_place is a move:
-        # run 46523868758 answered {"status":"moved","from":"auto","to":"local"} and failed though the chat then
-        # read local. Record where it started; when the read moved it, poll until it reads local.
-        receipt["start_place"] = "local" if status == "already" else read.get("from")
-        if status in ("moved", "moving") and read.get("to") == "local":
-            print(f"CMV start: the new chat started on {read.get('from')}; moved it to local to begin")
-            deadline = time.monotonic() + LAND_DEADLINE_S
-            while time.monotonic() < deadline:
-                status, read = read_place(cli, env, sid, "local")
-                tries += 1
-                if status == "already" and read.get("from") == "local":
-                    break
-                time.sleep(1.0)
         receipt["start_read_tries"] = tries
         if not (status == "already" and read.get("from") == "local"):
             print(f"CMV FAIL start: the new chat does not read local after {tries} reads "
                   f"({status} {json.dumps(read)[:300]})")
-            receipt["start_read"] = read
+            receipt["start_place"] = read
             return finish(receipt, out, 1)
     except Rig as rig:
         print(f"CMV FAIL rig: {rig}")

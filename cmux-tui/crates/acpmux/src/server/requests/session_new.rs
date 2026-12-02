@@ -112,7 +112,7 @@ pub(super) async fn create(
     // forks/handoffs do not copy session_env, and the launcher scrubs the
     // daemon's inherited ACPMUX_* values before applying it.
     if !adopting && super::super::ephemeral::requested(&params) {
-        env.insert(crate::session_env::EPHEMERAL.into(), "1".into());
+        env.insert("ACPMUX_SESSION_EPHEMERAL".into(), "1".into());
     }
     let route = pick("route");
     if let Some(r) = &route

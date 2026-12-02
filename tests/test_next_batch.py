@@ -1878,7 +1878,7 @@ class Landing(unittest.TestCase):
             outcome = self.controller(api).merge_one(pr(7), self.validation())
         self.assertNotIn("GitHub refused to merge", outcome)
 
-    def test_pending_risk_evidence_does_not_hold_the_merge(self):
+    def test_pending_risk_evidence_holds_the_merge(self):
         calls = []
 
         def api(path, method="GET", **kw):
@@ -1889,48 +1889,9 @@ class Landing(unittest.TestCase):
         api.reads_checks = True
         with self.freeze(0):
             outcome = self.controller(api).merge_one(pr(7), self.validation())
-        self.assertEqual(outcome, "landed")
-        self.assertTrue(any(method == "PUT" for method, _ in calls))
-
-    def risk_runs_outcome(self, check_runs):
-        calls = []
-
-        def api(path, method="GET", **kw):
-            calls.append((method, path))
-            if "check-runs" in path:
-                return {"check_runs": check_runs}
-            return {"merged": True}
-        api.reads_checks = True
-        with self.freeze(0):
-            outcome = self.controller(api).merge_one(pr(7), self.validation())
-        return outcome, any(method == "PUT" for method, _ in calls)
-
-    def test_a_superseded_cancelled_risk_evidence_never_reads_as_red(self):
-        """A description edit cancels the grade in flight on the same head; the newer run decides."""
-        outcome, merged = self.risk_runs_outcome([
-            {"id": 1, "name": "risk evidence", "status": "completed", "conclusion": "cancelled"},
-            {"id": 2, "name": "risk evidence", "status": "completed", "conclusion": "skipped"},
-            {"id": 3, "name": "risk evidence", "status": "completed", "conclusion": "success"},
-            {"id": 4, "name": "risk evidence", "status": "completed", "conclusion": "skipped"},
-        ])
-        self.assertEqual(outcome, "landed")
-        self.assertTrue(merged)
-
-    def test_the_newest_risk_evidence_run_decides(self):
-        outcome, merged = self.risk_runs_outcome([
-            {"id": 1, "name": "risk evidence", "status": "completed", "conclusion": "success"},
-            {"id": 2, "name": "risk evidence", "status": "completed", "conclusion": "cancelled"},
-        ])
-        self.assertIn("risk evidence ended cancelled", outcome)
-        self.assertIn("edit the description or push", outcome)
-        self.assertFalse(merged)
-
-    def test_a_person_pull_requests_skipped_only_risk_evidence_lands(self):
-        outcome, merged = self.risk_runs_outcome([
-            {"id": 1, "name": "risk evidence", "status": "completed", "conclusion": "skipped"},
-        ])
-        self.assertEqual(outcome, "landed")
-        self.assertTrue(merged)
+        self.assertIn("risk evidence", outcome)
+        self.assertNotIn("GitHub refused to merge", outcome)
+        self.assertFalse(any(method == "PUT" for method, _ in calls))
 
     def test_freeze_check_maps_the_checkers_exit_and_uses_the_given_token(self):
         root = Path(tempfile.mkdtemp())

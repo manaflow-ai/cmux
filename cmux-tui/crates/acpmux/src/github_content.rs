@@ -474,6 +474,6 @@ fn made(v: &Value) -> bool {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "github_content_tests.rs"]
 mod tests;

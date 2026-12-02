@@ -156,7 +156,6 @@ import Testing
         case .dial: "dial"
         case .close: "close"
         case .scheduleRetry: "scheduleRetry"
-        case .dialDeadline: "dialDeadline"
         case .probe: "probe"
         case .quickProbe: "quickProbe"
         case .park: "park"

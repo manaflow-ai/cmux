@@ -890,16 +890,6 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
   shot)  # shot OUT.png (read-only)
     out="${1:-$root/shot.png}"; ensure_device; simctl io "$udid" screenshot "$out" >/dev/null 2>&1; echo "$out" ;;
 
-  pull-part)  # pull-part FILE OFFSET: up to 190000 bytes of FILE from OFFSET as one base64 line, then its size (read-only).
-    # The lane-gh broker relay carries no stdin, so a lane VM's `rsync -e reach` pull of a shot or a test's evidence was
-    # refused, and it keeps 262144 bytes of stdout: ios-live (pull_file) reads the file in parts of this size instead
-    # (c-7ad32b0e51). Only those two kinds of file, under ~/ios-live.
-    f="${1:?pull-part FILE OFFSET}"; off="${2:-0}"
-    case "$f" in *..*|/*) die "pull-part: $f is not under ios-live/" ;; ios-live/*/shot.png|ios-live/*/evidence.zip) ;; *) die "pull-part reads only a shot or a test's evidence.zip under ios-live/" ;; esac
-    [[ "$off" =~ ^[0-9]+$ ]] || die "pull-part: OFFSET must be a number"
-    f="$HOME/$f"; test -s "$f" || die "no file at $f"
-    tail -c "+$((off + 1))" "$f" | head -c 190000 | base64 | tr -d '\n'; echo; wc -c <"$f" | tr -d ' ' ;;
-
   tree)  # the accessibility tree (read-only; needs AXe)
     ensure_device; command -v axe >/dev/null || die "no axe on this host (brew install cameroncooke/axe/axe)"
     axe describe-ui --udid "$udid" ;;

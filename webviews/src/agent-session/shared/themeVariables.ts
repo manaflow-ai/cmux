@@ -30,7 +30,6 @@ export const AGENT_THEME_VARIABLES: Record<keyof AgentSessionTheme, string | nul
   borders: null,
   focusRingEnabled: null,
   agentSignature: null,
-  runElsewhere: null,
   toolRunLook: null,
   turnActionsPlacement: null,
   motion: null,

@@ -11,11 +11,6 @@ at the head, and reports what the change added. It returns None, and the guard s
     problem that reached the branch past a pull request (two that merged at once) still shows there;
   - a rule file changed: the guard's own source, a module it imports, or a list it checks the code against (`rules`).
 
-CMUX_GUARDS_HEAD_SHA names the change's head when the guard runs again in the base's own tree
-(scripts/ci/new_red_only.sh): the paths are then the base's diff to that head, not to the work tree (which is the
-base, so no diff), and the base run scans what the head run scanned. Without it a change to a rule file scanned the
-whole tree at the head but nothing at the base, so a red the base already had read as the change's own.
-
 `blobs_at()` reads files as a commit has them (one `git cat-file --batch`); `text_at_head()` reads the work tree.
 """
 
@@ -53,8 +48,7 @@ def changed(rules: list[str], root: Path = ROOT, base: str | None = None) -> lis
     base = base or base_commit(root)
     if not base:
         return None
-    head = (os.environ.get("CMUX_GUARDS_HEAD_SHA") or "").strip()
-    out = git(root, "diff", "--name-only", "--no-renames", "-z", base, *([head] if head else []), "--")
+    out = git(root, "diff", "--name-only", "--no-renames", "-z", base, "--")
     if out is None:
         return None
     paths = sorted({p for p in out.decode(errors="surrogateescape").split("\0") if p})

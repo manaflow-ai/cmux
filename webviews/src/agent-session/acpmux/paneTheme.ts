@@ -13,7 +13,6 @@ import { configureMessageLineLook } from "./conversation/messageLineLook";
 import { configureNoticeBodyLook, configureNoticeLook } from "./conversation/noticeLook";
 import { configureTurnActionsPlacement } from "./turnActionsPlacement";
 import { configureAgentSignature } from "./conversation/agentSignatureModel";
-import { configureRunElsewhere } from "./conversation/runElsewhereModel";
 
 /** The same host theme before mount and on subsequent bridge pushes. */
 export function applyPaneTheme(theme: Record<string, unknown>): void {
@@ -33,7 +32,6 @@ export function applyPaneTheme(theme: Record<string, unknown>): void {
   configureSubagentTrayPlacement(theme.subagentTrayPlacement);
   configureSelectionReply(theme.selectionReply);
   configureAgentSignature(theme.agentSignature);
-  configureRunElsewhere(theme.runElsewhere);
 }
 
 const USER_THEME_ID = "acpmux-user-theme";

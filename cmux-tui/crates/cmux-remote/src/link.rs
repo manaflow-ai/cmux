@@ -37,12 +37,6 @@ pub trait FrameLink: Send + Sync {
     fn terminal_control_drain_active(&self) -> bool {
         false
     }
-    /// Who ended the link and why, once `receive` answered `None` for it, when the transport
-    /// says (a relay's Close frame: its code and reason). A handshake that ends on it names it
-    /// (`CryptoError::UnexpectedEof`) instead of a bare "link closed during handshake".
-    fn closed_by(&self) -> Option<String> {
-        None
-    }
     async fn send(&self, frame: Bytes) -> Result<(), LinkError>;
     async fn receive(&self) -> Result<Option<Bytes>, LinkError>;
     async fn close(&self) -> Result<(), LinkError>;
@@ -1002,10 +996,6 @@ impl FrameLink for EarlyFrames {
 
     fn maximum_frame_bytes(&self) -> usize {
         self.link.maximum_frame_bytes()
-    }
-
-    fn closed_by(&self) -> Option<String> {
-        self.link.closed_by()
     }
 
     fn terminal_control_drain_active(&self) -> bool {

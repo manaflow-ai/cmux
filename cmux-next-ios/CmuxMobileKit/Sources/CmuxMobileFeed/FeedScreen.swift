@@ -62,9 +62,6 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             .autoRetry(autoRetry, failing: store.refreshError != nil) { await store.retry(reconnect: reconnect) }
             .overlay(alignment: .bottom) { DoneUndoBar(store: store) }
             .overlay(alignment: .top) { newPill }
-            #if DEBUG
-            .overlay(alignment: .bottomLeading) { if FeedWebCensusProbe.isEnabled { FeedWebCensusProbe() } }
-            #endif
             .background(Color.cmuxMobileBackground)
             .navigationTitle("Feed")
             .navigationBarTitleDisplayMode(.inline)
@@ -247,7 +244,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     private var newPill: some View {
         let count = list.newAbove + store.unseenNewIDs.count
         // The pill stays through its jump: had it gone at the tap, a second tap on the same spot
-        // reached the row moving under it mid-jump. Its count clears (and it goes) once the top holds.
+        // reached the row moving under it mid-jump. Its count clears (and it goes) near the top.
         if count > 0, !list.atTop || list.jumpingToTop {
             Button {
                 list.scrollToTop()

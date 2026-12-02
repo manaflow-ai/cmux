@@ -11,7 +11,7 @@ pub(super) use changes::CHANGES_PER_HOLD;
 pub(super) use resolve::{RemoteName, remote_closed, remote_match};
 #[cfg(test)]
 pub(super) use resolve::{names_remote, remote_segment};
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod rewound_tests;
 #[cfg(test)]
 mod test_hooks;

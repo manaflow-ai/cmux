@@ -180,9 +180,7 @@ public struct HomeGroupActions: Sendable {
         request.list = list
         request.purpose = purpose
         request.lookups = [:]
-        // Each round looks up an email the list names and no earlier round did, so a list of n characters
-        // takes at most n rounds; past that the rules are asking in a circle and the list is refused.
-        for _ in 0...list.count {
+        while true {
             let step = HomeGroupActionsRules.group("namedPeople", request, fallback: HomeGroupActionsRules.NamedStep.refused)
             guard step.kind == "lookup", let email = step.email else { return step }
             guard request.lookups?[email] == nil else { return .refused }
@@ -192,7 +190,6 @@ public struct HomeGroupActions: Sendable {
                 request.lookups?[email] = .some(nil)
             }
         }
-        return .refused
     }
 
     /// Asks `group.gate` whether `change` may go, then opens `id` for the op (a Cloud op needs its

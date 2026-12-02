@@ -259,7 +259,7 @@ impl Hub {
         from: String,
     ) -> Result<Value, RpcError> {
         if super::super::queue::closing(session) {
-            return Err(super::super::queue::closed_error(session));
+            return Err(super::super::queue::closing_error());
         }
         let now = now_ms();
         let period =

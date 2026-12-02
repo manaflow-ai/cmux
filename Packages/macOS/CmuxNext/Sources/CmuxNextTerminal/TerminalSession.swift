@@ -227,8 +227,8 @@ public final class TerminalSession {
                 switch item {
                 case .bytes(let data):
                     await io.write(data)
-                case .filePaste, .filePasteEncoding:
-                    do { try await io.pasteFiles(item.filePaste()) }
+                case .filePaste(let pasteboard):
+                    do { try await io.pasteFiles(pasteboard) }
                     catch {
                         if Task.isCancelled { return }
                         await self?.filePasteFailed()

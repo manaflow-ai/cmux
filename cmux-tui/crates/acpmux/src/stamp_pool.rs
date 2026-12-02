@@ -14,8 +14,6 @@ type Job = Box<dyn FnOnce() + Send + 'static>;
 const THREADS: usize = 4;
 
 fn sender() -> &'static mpsc::Sender<Job> {
-    // test-hook-allow: holds no hook; the process's one stamping queue, each job its own prompt's
-    // reads, set once and never replaced, so no test replaces or clears another's
     static POOL: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
     POOL.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Job>();
@@ -56,7 +54,7 @@ pub async fn run<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -
     answer.await.ok()
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

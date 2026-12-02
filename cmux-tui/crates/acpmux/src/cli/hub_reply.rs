@@ -170,6 +170,6 @@ pub(crate) async fn wait(
     Ok(CollectResult { reply, stop_reason, permissions_asked: 0, permissions_denied: 0 })
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "hub_reply_tests.rs"]
 mod tests;

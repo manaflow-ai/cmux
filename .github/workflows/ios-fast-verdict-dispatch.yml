@@ -134,8 +134,6 @@ jobs:
             ci/steps.toml
             ci/steps.d/
             ci/test-reads.txt
-            ci/release-notary-reads.txt
-            ci/guard-reads.txt
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false

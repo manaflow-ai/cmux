@@ -24,11 +24,6 @@ on:
       - Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/**
       - scripts/cmux-next/check-app-platform.sh
       - scripts/cmux-next/sync-app-runtime.sh
-      # gen-cmux-global.ts's catalog inputs (loadCatalog), as in ci/steps.toml's app-platform step: a push that
-      # changed only one left generated/ and schema/merged/ stale with no base run to say so.
-      - plans/cmux-next/action-surfaces.json
-      - backend/catalog/cloud-operations.json
-      - cmux-tui/spec/resource-operations-v2.json
       - .github/workflows/app-platform.yml
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
       - scripts/ci/toolchain-r2.sh

@@ -239,8 +239,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": "$R/out",
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -269,8 +268,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": "$R/out",
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -299,8 +297,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": "/",
-     "outside_is_home_or_above": true,
-     "detail": null
+     "outside_is_home_or_above": true
     },
     "notes": []
    },
@@ -330,8 +327,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": "$R",
-     "outside_is_home_or_above": true,
-     "detail": null
+     "outside_is_home_or_above": true
     },
     "notes": []
    },
@@ -360,8 +356,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": "$R/home/proj",
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -390,8 +385,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": "$R/home",
-     "outside_is_home_or_above": true,
-     "detail": null
+     "outside_is_home_or_above": true
     },
     "notes": []
    },
@@ -451,8 +445,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": "$R/home/proj",
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -539,8 +532,7 @@
      "reason": "path.missing",
      "missing_path": "$T/root/gone",
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -569,8 +561,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -599,8 +590,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -629,8 +619,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -659,8 +648,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -714,8 +702,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -744,8 +731,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -827,8 +813,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": "/",
-     "outside_is_home_or_above": true,
-     "detail": null
+     "outside_is_home_or_above": true
     },
     "notes": []
    },
@@ -857,8 +842,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": "/",
-     "outside_is_home_or_above": true,
-     "detail": null
+     "outside_is_home_or_above": true
     },
     "notes": []
    },
@@ -886,8 +870,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": "/",
-     "outside_is_home_or_above": true,
-     "detail": null
+     "outside_is_home_or_above": true
     },
     "notes": []
    },
@@ -968,18 +951,12 @@
      "error": "transport.path_invalid",
      "id": "7",
      "method": "session/new",
-     "reason": "path.no_start_folder",
+     "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
-    "notes": [
-     {
-      "level": "error",
-      "text": "agent pane start refused: path.no_start_folder, workspace folder none, agent-home unknown (no workspace holds the chat)"
-     }
-    ]
+    "notes": []
    },
    "frame": {
     "jsonrpc": "2.0",
@@ -1004,18 +981,12 @@
      "error": "transport.path_invalid",
      "id": "7",
      "method": "session/new",
-     "reason": "path.no_start_folder",
+     "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
-    "notes": [
-     {
-      "level": "error",
-      "text": "agent pane start refused: path.no_start_folder, workspace folder $R/home (the home folder or above), agent-home unknown (no workspace holds the chat)"
-     }
-    ]
+    "notes": []
    },
    "frame": {
     "jsonrpc": "2.0",
@@ -1050,40 +1021,6 @@
     "id": 7,
     "method": "session/new",
     "params": {}
-   }
-  },
-  {
-   "name": "a gone cwd in the agent-home folders is made again",
-   "scope": {
-    "roots": [
-     "$T/root"
-    ],
-    "home": "$T/home",
-    "agent_home": {
-     "base": "$R/agents",
-     "workspace": "w4"
-    }
-   },
-   "expect": {
-    "used": [],
-    "notes": [
-     {
-      "level": "notice",
-      "text": "agent pane start: inherited folder $R/agents/old no longer exists, re-resolving"
-     }
-    ],
-    "params": {
-     "cwd": "$R/agents/w4"
-    },
-    "unchanged": false
-   },
-   "frame": {
-    "jsonrpc": "2.0",
-    "id": 7,
-    "method": "session/new",
-    "params": {
-     "cwd": "$R/agents/old"
-    }
    }
   },
   {
@@ -1247,18 +1184,12 @@
      "error": "transport.path_invalid",
      "id": "7",
      "method": "session/new",
-     "reason": "path.no_start_folder",
+     "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
-    "notes": [
-     {
-      "level": "error",
-      "text": "agent pane start refused: path.no_start_folder, workspace folder $T/root (no project asked), agent-home unknown (no workspace holds the chat)"
-     }
-    ]
+    "notes": []
    },
    "frame": {
     "jsonrpc": "2.0",
@@ -1290,18 +1221,12 @@
      "error": "transport.path_invalid",
      "id": "7",
      "method": "session/new",
-     "reason": "path.agent_home_unmade",
+     "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": "agent-home not made: workspace id \"../x\" names no safe folder"
+     "outside_is_home_or_above": false
     },
-    "notes": [
-     {
-      "level": "error",
-      "text": "agent pane start refused: path.agent_home_unmade, workspace folder none, agent-home ../x not made: workspace id \"../x\" names no safe folder"
-     }
-    ]
+    "notes": []
    },
    "frame": {
     "jsonrpc": "2.0",
@@ -1362,8 +1287,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": "$R/agents",
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -1393,8 +1317,7 @@
      "reason": "github.cloud_only",
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -1424,8 +1347,7 @@
      "reason": "path.missing",
      "missing_path": "$T/root/gone",
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": [
      {
@@ -1493,8 +1415,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": [
      {
@@ -1603,8 +1524,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -1866,8 +1786,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -1901,8 +1820,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -1964,8 +1882,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -2000,8 +1917,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -2071,8 +1987,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": "$R/out",
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -2133,8 +2048,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -2186,8 +2100,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": null,
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },
@@ -2216,8 +2129,7 @@
      "reason": null,
      "missing_path": null,
      "outside_path": "$R/out",
-     "outside_is_home_or_above": false,
-     "detail": null
+     "outside_is_home_or_above": false
     },
     "notes": []
    },

@@ -35,9 +35,6 @@ public final class NativePopupHost {
     public private(set) var anchor: CGRect = .zero
     /// Fading out after a hide: gone for the owner and for tests.
     public private(set) var isClosing = false
-    /// A one-shot popup (``GlassMenu``: made for one opening) closes its panel for good when it
-    /// hides: ``hide()`` only orders a panel out, and it would stay in the app's window list.
-    public var closesPanelWhenHidden = false
     /// Bumped by every show and hide: a close whose fade ends after a new show keeps the panel.
     private var generation = 0
     private var observers: [NSObjectProtocol] = []
@@ -246,10 +243,7 @@ public final class NativePopupHost {
     /// Closes the popup (fading toward its anchor) without calling ``onDismiss``.
     public func hide() {
         unwatch()
-        guard panel.isVisible, !isClosing else {
-            if closesPanelWhenHidden, !isClosing { closePanelNow() }
-            return
-        }
+        guard panel.isVisible, !isClosing else { return }
         generation += 1
         isClosing = true
         let closing = generation
@@ -267,7 +261,6 @@ public final class NativePopupHost {
             panel.orderOut(nil)
             panel.resetPopupScale()
             self?.isClosing = false
-            if self?.closesPanelWhenHidden == true { self?.closePanelNow() }
         }
     }
 
@@ -275,10 +268,6 @@ public final class NativePopupHost {
     /// the panel out, so it would stay in the app's window list. A later ``show`` opens it again.
     public func closePanel() {
         hide()
-        closePanelNow()
-    }
-
-    private func closePanelNow() {
         panel.parent?.removeChildWindow(panel)
         panel.close()
     }

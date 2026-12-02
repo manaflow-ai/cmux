@@ -1118,11 +1118,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          # tests/fixtures/model-stub: the --model-stub chat ships model_stub.py to the machine
-          # (scripts/cmux-next/proof_model_stub.py); without it run 46434947677 died on FileNotFoundError.
-          sparse-checkout: |
-            scripts
-            tests/fixtures/model-stub
+          sparse-checkout: scripts
 
 
       - name: Select Xcode

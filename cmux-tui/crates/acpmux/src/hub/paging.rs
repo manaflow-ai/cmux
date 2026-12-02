@@ -979,9 +979,8 @@ impl Hub {
         if let Some(max) = max_bytes {
             let mut total: usize = page.events.iter().map(record_bytes).sum();
             let mut cut = 0;
-            while total > max && page.events.len().saturating_sub(cut) > 1 {
-                let Some(event) = page.events.get(cut) else { break };
-                total = total.saturating_sub(record_bytes(event));
+            while total > max && page.events.len() - cut > 1 {
+                total -= record_bytes(&page.events[cut]);
                 cut += 1;
             }
             if cut > 0 {

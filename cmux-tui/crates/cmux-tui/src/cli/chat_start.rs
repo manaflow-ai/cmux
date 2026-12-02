@@ -846,11 +846,10 @@ where
 
 /// A retryable refusal when the app has not loaded its VM list yet (`loaded: false`).
 fn not_loaded(listed: &Value) -> Option<Value> {
-    // A list with the app's `last_error` is as unread as an unloaded one (cloud_machines::Lookup).
-    super::cloud_machines::unread_why(listed).map(|why| {
+    (listed.get("loaded") == Some(&Value::Bool(false))).then(|| {
         retryable(refusal(
             "chat_target.unavailable",
-            format!("can't read your Cloud VMs yet: {why}"),
+            "the cmux app has not loaded your Cloud VMs yet".to_owned(),
             "run this command again in a moment",
             json!({}),
         ))
