@@ -98,3 +98,30 @@ pub(super) async fn slices(
         }
     }
 }
+
+/// Keep a forward event page on the holder until its cursor has something to read.
+/// Subscribe first so a record appended during the cursor check wakes this read.
+pub(super) async fn after_event(
+    hub: &Hub,
+    session: &crate::hub::Session,
+    after: u64,
+    asked_ms: u64,
+) {
+    let mut events = hub.subscribe();
+    let newer = async {
+        while session.read_meta(|meta| meta.last_seq) <= after {
+            loop {
+                match events.recv().await {
+                    Ok(event) if event.session_id == session.id && event.record.seq > after => {
+                        return;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                    // After lag the cursor check reads the newest sequence from the session.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                    Ok(_) => {}
+                }
+            }
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_millis(slice_ms(Some(asked_ms))), newer).await;
+}
