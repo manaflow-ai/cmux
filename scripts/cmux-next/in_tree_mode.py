@@ -8,7 +8,7 @@ back from `debug.cef` `in_tree` and refuses a run whose app reports another mode
 one build is what it says.
 
     import in_tree_mode
-    in_tree_mode.add_argument(parser)
+    in_tree_mode.add_arguments(parser)
     opts = parser.parse_args()
     in_tree_mode.apply(opts.in_tree)            # before the first launch
     ...
@@ -23,7 +23,7 @@ KEY = "browser.inTreePages"
 CHOICES = ("keep", "on", "off")
 
 
-def add_argument(parser):
+def add_arguments(parser):
     parser.add_argument("--in-tree", dest="in_tree", choices=CHOICES, default="keep",
                         help="in-tree Chromium pages for every launch: on, off, or keep (the build's own decision)")
 
