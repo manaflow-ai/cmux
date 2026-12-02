@@ -362,7 +362,7 @@ final class CEFPaneHost {
         }
         if let visible = visibleTab, !visible.awaitsWindowMove, visible !== active, let id = visible.browserID {
             lastActivated = id
-            _ = runtime.shim?.tabActivate(id)
+            activateInChromium(id)
         }
         // The shown tab's page-shown and geometry steps, out of Chromium's creation stack (this
         // runs inside OnAfterCreated): a tab queued while the window was being built, or the
