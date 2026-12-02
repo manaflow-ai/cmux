@@ -21,7 +21,7 @@ final class OmniboxSuggestionPanel {
     private let content = SuggestionCardView()
     private var rows: [SuggestionRowView] = []
     private(set) var overlay: OverlayHandle?
-    /// The row under a pointer that moved (drawn with the hover fill; never the selection).
+    /// The row under the pointer (drawn with the hover fill; never the selection).
     private var hovered: Int?
     /// The bar's window rect the card was last placed at, and on which side,
     /// so a later layout can tell whether the card must move (`follow`).
@@ -49,6 +49,8 @@ final class OmniboxSuggestionPanel {
     /// longer list adds rows and a shorter one removes the extra ones.
     func show(_ suggestions: [BrowserSuggestion], highlighted: Int?, input: String = "", at anchor: NSView, upward: Bool = false, pane: NSView, in window: NSWindow) {
         let count = rows.count
+        // A removed row sends no exit: its hover goes with it.
+        if let hovered, hovered >= suggestions.count { self.hovered = nil }
         if count > suggestions.count {
             rows[suggestions.count...].forEach { $0.removeFromSuperview() }
             rows.removeLast(count - suggestions.count)
@@ -66,8 +68,10 @@ final class OmniboxSuggestionPanel {
                     // Leaving one row for the next keeps the pointer on the card: the next row's entry takes the
                     // highlight. Clearing it in between flashed the keyboard's row (Lucas 2026-11-14). Only leaving the
                     // card clears the hover.
+                    // The fill is this row's own: it goes as the pointer leaves the row, also into the card's empty
+                    // bands (the gap under the bar, the trailing margin, the bottom padding).
+                    if inside { self.setHovered(index) } else if self.hovered == index { self.setHovered(nil) }
                     if !inside, self.cardContains(screenPoint: pointer) { return }
-                    self.setHovered(inside ? index : nil)
                     self.onHover?(inside ? index : nil, pointer)
                 }
                 rows.append(row)
@@ -130,8 +134,8 @@ final class OmniboxSuggestionPanel {
         let origin = NSRect(x: anchorRect.minX - outset, y: upward ? anchorRect.maxY : anchorRect.minY - cardHeight,
                             width: cardWidth, height: cardHeight + ringHeight)
         var clip = pane.convert(pane.bounds, to: nil)
-        // The ring reaches over the tab strip's bottom edge, outside the pane.
-        if ring { clip.size.height = max(clip.height, origin.maxY - clip.minY) }
+        // The ring reaches 5 above the bar, and Chrome's key shadow past it: the clip takes both.
+        if ring { clip.size.height = max(clip.height, origin.maxY + OmnibarStyle.popup(OmnibarStyle.ChromePopup.keyShadow.blur) - clip.minY) }
         // Only the rows take the pointer: the ring and its cut-out leave clicks to the bar and the tabs.
         let mouseRect = content.cardFrame
         if let overlay, !overlay.isDismissed, content.window?.parent === window {
@@ -226,11 +230,11 @@ final class SuggestionCardView: NSView {
         wantsLayer = true
         layer?.masksToBounds = false
         card.wantsLayer = true
-        card.layer?.cornerCurve = .continuous
+        // Circular, as the ring's arcs, the shadow's outline and Chrome's own corners.
+        card.layer?.cornerCurve = .circular
         card.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         card.layer?.masksToBounds = false
-        // The frame's shadow, under the card and the ring: one outline around both, so the bar's own shadow
-        // (OmnibarCardTopView) stays under the ring and never doubles it.
+        // The frame's shadow, under the card and the ring: one outline around both (the bar's card top casts none).
         shadows.forEach { shadowHost.addSublayer($0) }
         shadowMask.fillRule = .evenOdd
         shadowHost.mask = shadowMask
@@ -269,7 +273,10 @@ final class SuggestionCardView: NSView {
         let spread = OmnibarStyle.popup(OmnibarStyle.ChromePopup.ambientShadow.offset + OmnibarStyle.ChromePopup.ambientShadow.blur * 2)
         shadowHost.frame = bounds
         let mask = CGMutablePath()
-        mask.addRect(bounds.insetBy(dx: -spread, dy: -spread))
+        var reach = bounds.insetBy(dx: -spread, dy: -spread)
+        // Above the bar, the card's bottom edge sits on the bar: no shadow falls on the bar and the toolbar below it.
+        if opensUpward { reach = NSRect(x: reach.minX, y: outline.minY, width: reach.width, height: reach.maxY - outline.minY) }
+        mask.addRect(reach)
         mask.addPath(path)
         shadowMask.frame = bounds
         shadowMask.path = mask

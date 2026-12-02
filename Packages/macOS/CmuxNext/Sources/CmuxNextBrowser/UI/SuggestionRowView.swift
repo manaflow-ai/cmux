@@ -31,6 +31,8 @@ final class SuggestionRowView: NSView {
     private let focusBar = CALayer()
     private var tracking: NSTrackingArea?
     private var input = ""
+    /// The text drawn now (``content(for:input:)`` of the shown match).
+    private var shownContent = Content(contents: [], description: [])
     private var iconKind: IconName?
     /// The match shown now.
     private(set) var suggestion: BrowserSuggestion
@@ -118,6 +120,7 @@ final class SuggestionRowView: NSView {
             icon.image = NSImage.icon(kind, size: Self.iconSide)
         }
         let content = Self.content(for: suggestion, input: input)
+        shownContent = content
         setAccessibilityLabel([content.contents.map(\.text).joined(), content.description.map(\.text).joined()]
             .filter { !$0.isEmpty }.joined(separator: ", "))
         applyColors()
@@ -201,7 +204,8 @@ final class SuggestionRowView: NSView {
             var searchRange = NSRange(location: 0, length: source.length)
             while searchRange.length > 0 {
                 let found = source.range(of: term, options: [.caseInsensitive], range: searchRange)
-                guard found.location != NSNotFound else { break }
+                // A term of ignorable code points (U+200B) can match zero characters: stop, never loop.
+                guard found.location != NSNotFound, found.length > 0 else { break }
                 let atWordStart = found.location == 0
                     || !(CharacterSet.alphanumerics.contains(UnicodeScalar(source.character(at: found.location - 1)) ?? " "))
                 if url || atWordStart {
@@ -297,7 +301,7 @@ final class SuggestionRowView: NSView {
     // MARK: Colors
 
     private func applyColors() {
-        let content = Self.content(for: suggestion, input: input)
+        let content = shownContent
         performWithTheme {
             icon.contentTintColor = OmnibarStyle.resultsIcon
             let text = NSMutableAttributedString()
@@ -320,10 +324,14 @@ final class SuggestionRowView: NSView {
     }
 
     private func updateFill() {
+        // The fill and the focus bar move together, at once (a standalone layer would fade its change over 0.25 s).
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         performWithTheme {
             layer?.backgroundColor = (isHighlighted || isHovered ? OmnibarStyle.rowSelectedFill : .clear).cgColor
             focusBar.backgroundColor = OmnibarStyle.resultsFocusBar.cgColor
         }
         focusBar.isHidden = !isHighlighted
+        CATransaction.commit()
     }
 }
