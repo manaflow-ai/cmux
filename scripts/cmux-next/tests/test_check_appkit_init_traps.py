@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -58,19 +59,51 @@ final class BadB: AppKit.NSTextView {
         self.assertEqual(len(self.check(zero)), 1)
         self.assertEqual(len(self.check(tlm)), 1)
 
+    def test_nstextview_parenthesized_frame_with_text_container_passes(self) -> None:
+        valid_with_parens = """\
+final class ReadmeView: NSTextView {
+    init(width: CGFloat) {
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 10), textContainer: nil)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+"""
+        self.assertEqual(self.check(valid_with_parens), [])
+
+        invalid_with_parens = """\
+final class BadFramedView: NSTextView {
+    init(width: CGFloat) {
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 10))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+"""
+        hits = self.check(invalid_with_parens)
+        self.assertEqual(len(hits), 1)
+        self.assertIn("init(frame:textContainer:)", hits[0])
+
     def test_nstextview_safe_shapes_pass(self) -> None:
         convenience = """\
 public final class MenuFieldEditor: NSTextView {
     public convenience init() {
         self.init(frame: .zero)
+    }
+    public override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
         isFieldEditor = true
     }
+    public override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+        super.init(frame: frameRect, textContainer: container)
+        isFieldEditor = true
+    }
+    @available(*, unavailable)
+    public required init?(coder: NSCoder) { fatalError() }
 }
 """
         overridden = """\
 final class AppStoreMarkdownView: NSTextView, NSTextViewDelegate {
     init(width: CGFloat) {
-        super.init(frame: .zero, textContainer: nil)
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 10), textContainer: nil)
     }
     override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
         super.init(frame: frameRect, textContainer: container)
@@ -78,30 +111,20 @@ final class AppStoreMarkdownView: NSTextView, NSTextViewDelegate {
     required init?(coder: NSCoder) { fatalError() }
 }
 """
-        pr_72356_override = """\
-public final class MenuFieldEditor: NSTextView {
-    public init() {
-        super.init(frame: .zero)
-        isFieldEditor = true
-    }
-    public override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
-        super.init(frame: frameRect, textContainer: container)
-        isFieldEditor = true
-    }
-}
-"""
         inherited = """\
 final class TextBoxTextView: NSTextView {
     override func keyDown(with event: NSEvent) { super.keyDown(with: event) }
 }
 """
-        for src in (convenience, overridden, pr_72356_override, inherited):
+        for src in (convenience, overridden, inherited):
             self.assertEqual(self.check(src), [], f"unexpected hit in:\n{src}")
 
     def test_nsview_nscell_and_controller_super_init_traps_fail(self) -> None:
         cases = [
             ("final class V: NSView { init(x: Int) { super.init() } }", "init(frame:)"),
             ("final class F: NSTextField { init(x: Int) { super.init() } }", "init(frame:)"),
+            ("final class W: NSColorWell { init(x: Int) { super.init() } }", "init(frame:)"),
+            ("final class T: NSTableCellView { init(x: Int) { super.init() } }", "init(frame:)"),
             ("final class C: NSTextFieldCell { init(x: Int) { super.init() } }", "init(textCell:)"),
             ("final class VC: NSViewController { init(x: Int) { super.init() } }", "init(nibName:bundle:)"),
             ("final class WC: NSWindowController { init(x: Int) { super.init() } }", "init(window:)"),
@@ -110,6 +133,33 @@ final class TextBoxTextView: NSTextView {
             hits = self.check(src)
             self.assertEqual(len(hits), 1, f"expected 1 hit for: {src}")
             self.assertIn(expected_init, hits[0])
+
+    def test_transitive_swift_subclass_resolution(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base_file = root / "Packages/macOS/CmuxNext/Sources/M/Base.swift"
+            base_file.parent.mkdir(parents=True)
+            base_file.write_text(
+                "open class BaseEditor: NSTextView {}\n"
+                "open class CustomZeroView: NSView {\n"
+                "    public init() { super.init(frame: .zero) }\n"
+                "    public required init?(coder: NSCoder) { fatalError() }\n"
+                "}\n"
+            )
+            sub_file = root / "Packages/macOS/CmuxNext/Sources/M/Sub.swift"
+            sub_file.write_text(
+                "final class BadSubEditor: BaseEditor {\n"
+                "    init() { super.init(frame: .zero) }\n"
+                "    required init?(coder: NSCoder) { fatalError() }\n"
+                "}\n"
+                "final class SafeSubView: CustomZeroView {\n"
+                "    init(x: Int) { super.init() }\n"
+                "    required init?(coder: NSCoder) { fatalError() }\n"
+                "}\n"
+            )
+            hits = checker.check_root(root)
+            self.assertEqual(len(hits), 1)
+            self.assertIn("BadSubEditor: BaseEditor -> NSTextView", hits[0])
 
     def test_nsview_and_cell_safe_shapes_pass(self) -> None:
         safe = """\
@@ -122,7 +172,7 @@ final class GoodConvenienceView: NSView {
 }
 final class GoodCell: NSTextFieldCell {
     init(x: Int) { super.init(textCell: "") }
-    required init(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { fatalError() }
 }
 final class GoodVC: NSViewController {
     init(x: Int) { super.init(nibName: nil, bundle: nil) }
@@ -161,7 +211,19 @@ final class OuterBadWithSafeInner: NSTextView {
         self.assertEqual(len(hits), 1)
         self.assertIn("OuterBadWithSafeInner", hits[0])
 
-    def test_check_root_skips_build_dir_and_scans_packages_macos(self) -> None:
+    def test_git_checkout_scans_tracked_files_only_and_skips_untracked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+            tracked = root / "Packages/macOS/CmuxNext/Sources/M/Good.swift"
+            tracked.parent.mkdir(parents=True)
+            tracked.write_text("final class Good: NSTextView {}\n")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            untracked = root / "Packages/macOS/CmuxNext/Sources/M/Untracked.swift"
+            untracked.write_text("final class Bad: NSTextView { init() { super.init(frame: .zero) } }\n")
+            self.assertEqual(checker.check_root(root), [])
+
+    def test_check_root_skips_build_dir_in_non_git_tree(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             bad = root / "Packages/macOS/CmuxNext/Sources/M/Bad.swift"

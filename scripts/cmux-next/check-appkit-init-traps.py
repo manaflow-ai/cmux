@@ -21,10 +21,10 @@ in #72356): `MenuFieldEditor: NSTextView` defined `public init() { super.init(fr
 overriding `init(frame:textContainer:)`.
 
 Fix: either use `convenience init()` calling `self.init(...)` (inheriting all designated initializers,
-as `OmnibarFieldEditor` and `MenuFieldEditor` do) or override the superclass's designated initializer.
+as `OmnibarFieldEditor` does) or override the superclass's designated initializer(s).
 
 Usage:
-  python3 -I scripts/cmux-next/check-appkit-init-traps.py [--root REPO] [FILE ...]
+  python3 -I scripts/cmux-next/check-appkit-init-traps.py [--root REPO] [--changed-range BASE..TIP] [FILE ...]
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ import argparse
 from dataclasses import dataclass
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -42,83 +43,142 @@ SKIP_DIRS = {".build", ".swiftpm", "DerivedData", "node_modules", ".git"}
 @dataclass(frozen=True)
 class Rule:
     superclasses: frozenset[str]
-    bad_super_init: re.Pattern[str]
+    bad_label_sets: frozenset[tuple[str, ...]]
     required_override: re.Pattern[str]
     designated_name: str
     fix_hint: str
 
 
+# Complete standard AppKit / Apple-framework NSView subclasses whose designated initializer is `init(frame:)`
+# (so `super.init()` forwards through `-[NSView init]` -> `[self initWithFrame:NSZeroRect]`).
 NSVIEW_CLASSES = frozenset({
     "NSView",
     "NSControl",
+    "NSText",
     "NSTextField",
     "NSSearchField",
     "NSSecureTextField",
+    "NSTokenField",
+    "NSComboBox",
+    "NSComboButton",
     "NSButton",
     "NSPopUpButton",
+    "NSStatusBarButton",
+    "NSColorWell",
+    "NSDatePicker",
+    "NSLevelIndicator",
+    "NSPathControl",
+    "NSRuleEditor",
+    "NSPredicateEditor",
+    "NSSegmentedControl",
+    "NSSlider",
+    "NSStepper",
+    "NSSwitch",
+    "NSBrowser",
+    "NSMatrix",
+    "NSForm",
     "NSTableView",
     "NSOutlineView",
+    "NSTableCellView",
+    "NSTableRowView",
+    "NSTableHeaderView",
     "NSScrollView",
     "NSClipView",
     "NSSplitView",
     "NSStackView",
+    "NSGridView",
     "NSBox",
+    "NSTabView",
     "NSCollectionView",
     "NSImageView",
-    "NSSegmentedControl",
-    "NSSlider",
-    "NSSwitch",
-    "NSComboBox",
-    "NSDatePicker",
     "NSProgressIndicator",
+    "NSRulerView",
+    "NSOpenGLView",
     "NSVisualEffectView",
     "NSGlassEffectView",
+    "NSGlassEffectContainerView",
+    "NSScrubber",
+    "NSScrubberArrangedView",
+    "NSScrubberItemView",
+    "NSScrubberTextItemView",
+    "NSScrubberImageItemView",
+    "NSScrubberSelectionView",
+    "WKWebView",
+    "MTKView",
+    "PDFView",
+    "AVPlayerView",
+    "QLPreviewView",
+    "SCNView",
+    "SKView",
+    "MKMapView",
 })
 
+# Standard AppKit NSCell subclasses whose designated initializer is `init(textCell:)`
+# (so `super.init()` forwards through `-[NSCell init]` -> `[self initTextCell:@""]`).
 NSCELL_CLASSES = frozenset({
     "NSCell",
     "NSActionCell",
     "NSTextFieldCell",
     "NSSearchFieldCell",
+    "NSSecureTextFieldCell",
+    "NSTokenFieldCell",
+    "NSComboBoxCell",
     "NSButtonCell",
     "NSPopUpButtonCell",
+    "NSMenuItemCell",
+    "NSDatePickerCell",
+    "NSLevelIndicatorCell",
+    "NSPathCell",
+    "NSSegmentedCell",
+    "NSSliderCell",
+    "NSStepperCell",
+    "NSImageCell",
+    "NSFormCell",
+    "NSBrowserCell",
+    "NSTableHeaderCell",
+})
+
+NSVIEW_CONTROLLER_CLASSES = frozenset({
+    "NSViewController",
+    "NSPageController",
+    "NSSplitViewController",
+    "NSTabViewController",
+    "NSTitlebarAccessoryViewController",
+    "NSCollectionViewItem",
 })
 
 RULES: tuple[Rule, ...] = (
     Rule(
         superclasses=frozenset({"NSTextView"}),
-        # super.init(), super.init(frame: <expr>) without textContainer:, or super.init(usingTextLayoutManager: ...)
-        bad_super_init=re.compile(
-            r"\bsuper\s*\.\s*init\s*\(\s*(?:\)|frame\s*:(?![^)]*\btextContainer\s*:)|usingTextLayoutManager\s*:)"
-        ),
+        bad_label_sets=frozenset({(), ("frame",), ("usingTextLayoutManager",)}),
         required_override=re.compile(r"\boverride\s+init\s*\(\s*frame\b[^)]*\btextContainer\b"),
         designated_name="init(frame:textContainer:)",
         fix_hint="use `convenience init()` calling `self.init(frame: .zero)` or override `init(frame:textContainer:)`",
     ),
     Rule(
         superclasses=NSVIEW_CLASSES,
-        bad_super_init=re.compile(r"\bsuper\s*\.\s*init\s*\(\s*\)"),
+        bad_label_sets=frozenset({()}),
         required_override=re.compile(r"\boverride\s+init\s*\(\s*frame\b"),
         designated_name="init(frame:)",
         fix_hint="call `super.init(frame: .zero)`, use `convenience init()`, or override `init(frame:)`",
     ),
     Rule(
         superclasses=NSCELL_CLASSES,
-        bad_super_init=re.compile(r"\bsuper\s*\.\s*init\s*\(\s*\)"),
+        bad_label_sets=frozenset({()}),
         required_override=re.compile(r"\boverride\s+init\s*\(\s*textCell\b"),
         designated_name="init(textCell:)",
         fix_hint="call `super.init(textCell: \"\")`, use `convenience init()`, or override `init(textCell:)`",
     ),
     Rule(
-        superclasses=frozenset({"NSViewController"}),
-        bad_super_init=re.compile(r"\bsuper\s*\.\s*init\s*\(\s*\)"),
+        superclasses=NSVIEW_CONTROLLER_CLASSES,
+        bad_label_sets=frozenset({()}),
         required_override=re.compile(r"\boverride\s+init\s*\(\s*nibName\b[^)]*\bbundle\b"),
         designated_name="init(nibName:bundle:)",
         fix_hint="call `super.init(nibName: nil, bundle: nil)`, use `convenience init()`, or override `init(nibName:bundle:)`",
     ),
     Rule(
         superclasses=frozenset({"NSWindowController"}),
-        bad_super_init=re.compile(r"\bsuper\s*\.\s*init\s*\(\s*\)"),
+        bad_label_sets=frozenset({()}),
         required_override=re.compile(r"\boverride\s+init\s*\(\s*window\b"),
         designated_name="init(window:)",
         fix_hint="call `super.init(window: nil)`, use `convenience init()`, or override `init(window:)`",
@@ -126,7 +186,9 @@ RULES: tuple[Rule, ...] = (
 )
 
 ALL_SUPERCLASSES = frozenset().union(*(rule.superclasses for rule in RULES))
-ANY_SUPERCLASS = re.compile(r"\b(?:" + "|".join(sorted(ALL_SUPERCLASSES)) + r")\b")
+SUPERCLASS_TO_RULE: dict[str, Rule] = {
+    sup: rule for rule in RULES for sup in rule.superclasses
+}
 
 CLASS_DECL = re.compile(
     r"\bclass\s+(?P<name>[A-Za-z_]\w*)(?:<[^>]*>)?\s*:\s*(?P<bases>[^{;]+)\{"
@@ -138,6 +200,15 @@ INIT_DECL = re.compile(
     r"(?P<mods>(?:@[\w.]+(?:\([^)]*\))?\s+|(?:public|package|internal|private|fileprivate|open|final|override|required|convenience|nonisolated)\s+)*)"
     r"\binit(?:\?|!)?\s*\("
 )
+SUPER_INIT = re.compile(r"\bsuper\s*\.\s*init\s*\(")
+ARG_LABEL = re.compile(r"^\s*([A-Za-z_]\w*)\s*:")
+
+
+@dataclass(frozen=True)
+class ClassInfo:
+    name: str
+    superclass: str
+    designated_inits: frozenset[tuple[str, ...]]
 
 
 def strip_comments_and_strings(text: str) -> str:
@@ -226,28 +297,134 @@ def blank_nested_types(body: str) -> str:
 
 def first_superclass(bases: str) -> str | None:
     """The first inheritance clause item (with module prefix stripped), if any."""
-    # Ignore any `where ...` clause at the end of the inheritance list.
     clause = re.split(r"\bwhere\b", bases, maxsplit=1)[0]
     first = clause.split(",", 1)[0].strip()
     if not first:
         return None
-    # Strip generic arguments and module qualifier (e.g. `AppKit.NSTextView` -> `NSTextView`).
     first = first.split("<", 1)[0].strip()
     return first.rsplit(".", 1)[-1].strip()
 
 
-def hits_in_source(text: str, rel: str) -> list[str]:
-    if "super" not in text or "class" not in text or not ANY_SUPERCLASS.search(text):
+def split_top_level(text: str) -> list[str]:
+    """Split comma-separated arguments/parameters at nesting depth 0 for (), [], {}."""
+    if not text.strip():
+        return []
+    parts: list[str] = []
+    start = 0
+    depth = 0
+    for i, ch in enumerate(text):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
+    parts.append(text[start:])
+    return parts
+
+
+def call_argument_labels(arg_text: str) -> tuple[str, ...]:
+    """Top-level argument labels for a Swift call argument list ('' for unlabeled args)."""
+    labels: list[str] = []
+    for part in split_top_level(arg_text):
+        m = ARG_LABEL.match(part)
+        labels.append(m.group(1) if m else "")
+    return tuple(labels)
+
+
+def init_param_labels(param_text: str) -> tuple[str, ...]:
+    """External parameter labels for a Swift `init(...)` parameter list."""
+    labels: list[str] = []
+    for part in split_top_level(param_text):
+        before_colon = part.split(":", 1)[0].strip()
+        # Strip leading attributes like `@escaping` or `@MainActor`.
+        before_colon = re.sub(r"(?:@[\w.]+(?:\([^)]*\))?\s+)+", "", before_colon).strip()
+        if not before_colon:
+            continue
+        first_word = before_colon.split()[0]
+        labels.append("" if first_word == "_" else first_word)
+    return tuple(labels)
+
+
+def extract_class_infos(text: str) -> list[ClassInfo]:
+    """Extract lightweight (name, superclass, designated_init_labels) records for transitive resolution."""
+    if "class" not in text:
         return []
     code = strip_comments_and_strings(text)
+    infos: list[ClassInfo] = []
+    for match in CLASS_DECL.finditer(code):
+        sup = first_superclass(match.group("bases"))
+        if not sup:
+            continue
+        open_brace = match.end() - 1
+        close_brace = find_matching(code, open_brace, "{", "}")
+        if close_brace < 0:
+            continue
+        own_body = blank_nested_types(code[open_brace + 1 : close_brace])
+        desig: set[tuple[str, ...]] = set()
+        for init_match in INIT_DECL.finditer(own_body):
+            mods = init_match.group("mods") or ""
+            if re.search(r"\bconvenience\b", mods):
+                continue
+            paren_open = init_match.end() - 1
+            paren_close = find_matching(own_body, paren_open, "(", ")")
+            if paren_close < 0:
+                continue
+            desig.add(init_param_labels(own_body[paren_open + 1 : paren_close]))
+        infos.append(ClassInfo(name=match.group("name"), superclass=sup, designated_inits=frozenset(desig)))
+    return infos
+
+
+def resolve_rule(
+    sup: str,
+    class_map: dict[str, list[ClassInfo]],
+    call_labels: tuple[str, ...],
+) -> tuple[Rule, str] | None:
+    """Resolve `sup` (directly or transitively through project Swift classes) to an AppKit Rule.
+
+    Stops walking if an intermediate Swift superclass defines a designated initializer matching
+    `call_labels`, because `super.init(...)` then targets that Swift initializer rather than
+    AppKit's forwarding convenience initializer.
+    """
+    cur = sup
+    seen: set[str] = set()
+    while cur and cur not in seen:
+        seen.add(cur)
+        direct = SUPERCLASS_TO_RULE.get(cur)
+        if direct is not None:
+            return (direct, cur) if call_labels in direct.bad_label_sets else None
+        candidates = class_map.get(cur)
+        if not candidates or len(candidates) != 1:
+            return None
+        info = candidates[0]
+        if call_labels in info.designated_inits:
+            return None
+        cur = info.superclass
+    return None
+
+
+def hits_in_source(
+    text: str,
+    rel: str,
+    class_map: dict[str, list[ClassInfo]] | None = None,
+) -> list[str]:
+    if "super" not in text or "class" not in text:
+        return []
+    code = strip_comments_and_strings(text)
+    local_map: dict[str, list[ClassInfo]] = {}
+    if class_map is None:
+        for info in extract_class_infos(text):
+            local_map.setdefault(info.name, []).append(info)
+        lookup = local_map
+    else:
+        lookup = class_map
+
     findings: list[str] = []
     for match in CLASS_DECL.finditer(code):
         cls = match.group("name")
         sup = first_superclass(match.group("bases"))
         if not sup:
-            continue
-        matching_rules = [rule for rule in RULES if sup in rule.superclasses]
-        if not matching_rules:
             continue
         open_brace = match.end() - 1
         close_brace = find_matching(code, open_brace, "{", "}")
@@ -255,39 +432,67 @@ def hits_in_source(text: str, rel: str) -> list[str]:
             continue
         body_start = open_brace + 1
         own_body = blank_nested_types(code[body_start:close_brace])
-        for rule in matching_rules:
-            if rule.required_override.search(own_body):
+        if "super" not in own_body:
+            continue
+        for init_match in INIT_DECL.finditer(own_body):
+            mods = init_match.group("mods") or ""
+            if re.search(r"\bconvenience\b", mods):
                 continue
-            # Scan every non-convenience init in this class's own body.
-            for init_match in INIT_DECL.finditer(own_body):
-                mods = init_match.group("mods") or ""
-                if re.search(r"\bconvenience\b", mods):
+            paren_open = init_match.end() - 1
+            paren_close = find_matching(own_body, paren_open, "(", ")")
+            if paren_close < 0:
+                continue
+            brace_open = own_body.find("{", paren_close + 1)
+            if brace_open < 0:
+                continue
+            between = own_body[paren_close + 1 : brace_open]
+            if ";" in between or "}" in between:
+                continue
+            brace_close = find_matching(own_body, brace_open, "{", "}")
+            if brace_close < 0:
+                continue
+            init_body = own_body[brace_open + 1 : brace_close]
+            for super_match in SUPER_INIT.finditer(init_body):
+                call_open = super_match.end() - 1
+                call_close = find_matching(init_body, call_open, "(", ")")
+                if call_close < 0:
                     continue
-                paren_open = init_match.end() - 1
-                paren_close = find_matching(own_body, paren_open, "(", ")")
-                if paren_close < 0:
+                labels = call_argument_labels(init_body[call_open + 1 : call_close])
+                resolved = resolve_rule(sup, lookup, labels)
+                if resolved is None:
                     continue
-                brace_open = own_body.find("{", paren_close + 1)
-                if brace_open < 0:
+                rule, appkit_base = resolved
+                if rule.required_override.search(own_body):
                     continue
-                # Ensure nothing unexpected like another declaration precedes the brace.
-                between = own_body[paren_close + 1 : brace_open]
-                if ";" in between or "}" in between:
-                    continue
-                brace_close = find_matching(own_body, brace_open, "{", "}")
-                if brace_close < 0:
-                    continue
-                init_body = own_body[brace_open + 1 : brace_close]
-                bad = rule.bad_super_init.search(init_body)
-                if bad:
-                    abs_offset = body_start + brace_open + 1 + bad.start()
-                    line = code.count("\n", 0, abs_offset) + 1
-                    findings.append(
-                        f"{rel}:{line}: `{cls}: {sup}` calls forwarding `super.init` without overriding "
-                        f"`{rule.designated_name}` (SIGTRAP via _swift_stdlib_reportUnimplementedInitializer); "
-                        f"{rule.fix_hint}"
-                    )
+                abs_offset = body_start + brace_open + 1 + super_match.start()
+                line = code.count("\n", 0, abs_offset) + 1
+                lineage = sup if sup == appkit_base else f"{sup} -> {appkit_base}"
+                findings.append(
+                    f"{rel}:{line}: `{cls}: {lineage}` calls forwarding `super.init` without overriding "
+                    f"`{rule.designated_name}` (SIGTRAP via _swift_stdlib_reportUnimplementedInitializer); "
+                    f"{rule.fix_hint}"
+                )
     return findings
+
+
+def tracked_macos_swift_files(root: Path) -> list[tuple[Path, str]] | None:
+    """Return tracked `Packages/macOS/**/*.swift` files when `root` is a git checkout, else None."""
+    if not (root / ".git").exists():
+        return None
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--", "Packages/macOS"],
+            check=True,
+            capture_output=True,
+        ).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    files: list[tuple[Path, str]] = []
+    for rel in sorted(p for p in out.split("\0") if p.endswith(".swift")):
+        abs_path = root / rel
+        if abs_path.is_file():
+            files.append((abs_path, rel))
+    return files
 
 
 def swift_files(root: Path, explicit: list[str]) -> list[tuple[Path, str]]:
@@ -304,6 +509,10 @@ def swift_files(root: Path, explicit: list[str]) -> list[tuple[Path, str]]:
                 out.append((abs_path, rel))
         return sorted(out, key=lambda pair: pair[1])
 
+    tracked = tracked_macos_swift_files(root)
+    if tracked is not None:
+        return tracked
+
     macos_dir = root / "Packages" / "macOS"
     if not macos_dir.is_dir():
         return []
@@ -319,20 +528,71 @@ def swift_files(root: Path, explicit: list[str]) -> list[tuple[Path, str]]:
     return out
 
 
-def check_root(root: Path, explicit: list[str] | None = None) -> list[str]:
-    findings: list[str] = []
-    for path, rel in swift_files(root, explicit or []):
+def changed_files_in_range(root: Path, changed_range: str) -> set[str]:
+    base, _, tip = changed_range.partition("..")
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), "diff", "--name-only", "--no-renames", "-z", base, tip],
+            check=True,
+            capture_output=True,
+        ).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"check-appkit-init-traps: refused: git diff {changed_range} failed ({error})", file=sys.stderr)
+        sys.exit(2)
+    return {p for p in out.split("\0") if p.endswith(".swift") and p.startswith("Packages/macOS/")}
+
+
+def check_root(
+    root: Path,
+    explicit: list[str] | None = None,
+    changed_range: str = "",
+) -> list[str]:
+    all_files = swift_files(root, explicit or [])
+    if changed_range and not explicit:
+        changed = changed_files_in_range(root, changed_range)
+        if not changed:
+            return []
+        targets = [(p, rel) for p, rel in all_files if rel in changed]
+    else:
+        targets = all_files
+
+    # Build transitive class map across all Packages/macOS Swift files when any target has a non-AppKit superclass.
+    target_texts: list[tuple[str, str]] = []
+    needs_transitive = False
+    for path, rel in targets:
         text = path.read_text(encoding="utf-8", errors="replace")
-        findings.extend(hits_in_source(text, rel))
+        target_texts.append((rel, text))
+        if "super" in text and "class" in text:
+            for m in CLASS_DECL.finditer(text):
+                sup = first_superclass(m.group("bases"))
+                if sup and sup not in ALL_SUPERCLASSES:
+                    needs_transitive = True
+                    break
+
+    class_map: dict[str, list[ClassInfo]] = {}
+    if needs_transitive:
+        for path, _rel in all_files:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for info in extract_class_infos(text):
+                class_map.setdefault(info.name, []).append(info)
+    else:
+        for _rel, text in target_texts:
+            for info in extract_class_infos(text):
+                class_map.setdefault(info.name, []).append(info)
+
+    findings: list[str] = []
+    for rel, text in target_texts:
+        findings.extend(hits_in_source(text, rel, class_map=class_map))
     return findings
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=ROOT, help="Repository root (default: repo containing this script)")
+    parser.add_argument("--changed-range", default="", help="Only check changed Packages/macOS Swift files in BASE..TIP")
     parser.add_argument("files", nargs="*", help="Optional Swift files to check instead of scanning Packages/macOS")
     args = parser.parse_args(argv)
-    findings = check_root(args.root, args.files)
+    findings = check_root(args.root, args.files, changed_range=args.changed_range)
     for finding in findings:
         print("appkit-init-trap: " + finding)
     if findings:

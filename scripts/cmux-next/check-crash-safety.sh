@@ -190,5 +190,5 @@ if failures:
 print("check-crash-safety: ok")
 PY
 python3 -I "$here/check-raw-kvc.py" "$root"
-python3 -I "$here/check-appkit-init-traps.py" --root "$(cd "$root/../../.." && pwd)"
+python3 -I "$here/check-appkit-init-traps.py" --root "$(cd "$root/../../.." && pwd)" ${range:+--changed-range "$range"}
 python3 "$here/crash_ratchet.py" --repo "$(cd "$root/../../.." && pwd)" ${range:+--changed-range "$range"}

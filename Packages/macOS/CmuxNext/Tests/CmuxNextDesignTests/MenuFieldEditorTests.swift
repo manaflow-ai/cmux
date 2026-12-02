@@ -16,9 +16,11 @@ struct MenuFieldEditorTests {
         #expect(editor.textStorage != nil)
 
         let framed = MenuFieldEditor(frame: NSRect(x: 0, y: 0, width: 120, height: 22))
+        #expect(framed.isFieldEditor)
         #expect(framed.textContainer != nil)
 
         let bare = MenuFieldEditor(frame: .zero, textContainer: nil)
+        #expect(bare.isFieldEditor)
         #expect(bare.textContainer == nil)
     }
 
