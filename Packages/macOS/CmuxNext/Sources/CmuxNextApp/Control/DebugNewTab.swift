@@ -76,7 +76,7 @@ enum DebugNewTab {
             "capacity": .number(Double(pool.capacity)),
             "target_window": pool.target.map { .number(Double($0.windowNumber)) } ?? .null,
             "last_retarget_ms": pool.lastRetargetMilliseconds.map { .number($0) } ?? .null,
-            "last_recycle_refusal": pool.lastRecycleRefusal.map { .string($0) } ?? .null,
+            "last_recycle_refusal": pool.lastRecycleRefusal.map { .string($0) } ?? .null, "memory_pressure": .bool(pool.pressured), // no spare until a warm reads normal
             // How many times the app made the JSON text of a New Tab context's shared part since its launch.
             "context_encodes": .number(Double(services.agentTabs.paneShared.newTabText.encodes)),
             // What a New Tab page opened now would suggest: its open tabs, other workspaces, and recent pages (address, has an icon).

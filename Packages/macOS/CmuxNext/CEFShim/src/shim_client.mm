@@ -548,6 +548,9 @@ class Client : public CefClient,
     std::string features;
     std::string popup_url;
     int64_t popup = request == 0 ? TakePopup(browser, &features, &popup_url) : 0;
+    // A tab with no URL yet took no popup (a Command-click's, with or without an opener): its popup or link open
+    // goes with its insertion (ForkObserver).
+    if (request == 0 && (popup & 0xffff) == 0) NoteUnmatchedTab(id);
     Emit(CMUX_SHIM_AFTER_CREATED, id, request, window, popup, features, popup_url);
   }
 
@@ -570,6 +573,22 @@ class Client : public CefClient,
     settings.chrome_status_bubble = STATE_DISABLED;
     RememberPopup(browser->GetIdentifier(), popup_id, target_url.ToString(), disposition, user_gesture, features);
     Emit(CMUX_SHIM_POPUP, browser->GetIdentifier(), 0, disposition, user_gesture ? 1 : 0, target_url.ToString());
+    return false;
+  }
+
+  // A Command-click or middle click on a link (NEW_BACKGROUND_TAB), or a
+  // Shift-Command-click (NEW_FOREGROUND_TAB), comes here, not to
+  // OnBeforePopup: Chromium makes the tab itself, with no opener and no URL
+  // yet. Its insertion into a window takes this record by URL
+  // (TakeInsertedCreatedBy; AFTER_CREATED, TakePopup, when it has a URL
+  // already), so the App opens it as the click asked, a background tab for a
+  // Command-click as in Chrome.
+  // Chromium goes on as it decides.
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, const CefString& target_url,
+                        WindowOpenDisposition target_disposition, bool user_gesture) override {
+    if (target_disposition == CEF_WOD_NEW_BACKGROUND_TAB || target_disposition == CEF_WOD_NEW_FOREGROUND_TAB) {
+      RememberLinkOpen(browser->GetIdentifier(), target_url.ToString(), target_disposition, user_gesture);
+    }
     return false;
   }
 
