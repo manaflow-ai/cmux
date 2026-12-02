@@ -1,5 +1,6 @@
 # Inline context menu rows allowed per file (scripts/cmux-next/check-menu-actions.py).
 # Lower a count when a row moves to ActionRegistry.makeContextMenu; never add a file.
+# BrowserNavigationButtons+Menus.swift: the Back/Forward rows moved from BrowserChromeView+BackForwardMenu.swift (cx-v6judc); CmuxNextBrowser has no registry, and both rows run registered actions (browser.goToHistoryEntry, browserShowHistory) through BrowserTabIntent -> BrowserPageRequests.runMenuRow.
 1 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+ContextMenu.swift
 1 Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserProfiles/BrowserProfileLinkMenu.swift
 1 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/BrowserDownloadsMenu.swift
@@ -12,9 +13,9 @@
 2 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFDevToolsDivider.swift
 2 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/AddressBarView+Display.swift
 1 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/AddressField.swift
-1 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserChromeView+BackForwardMenu.swift
 1 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserDeviceMenu.swift
 1 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserFitFrameView.swift
+2 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserNavigationButtons+Menus.swift
 1 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserToolbarButtonsView.swift
 1 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WebContextMenu.swift
 1 Packages/macOS/CmuxNext/Sources/CmuxNextFileGrid/FileGridView.swift
