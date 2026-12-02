@@ -7,17 +7,13 @@
 // Active and the rest under Done; a row opens that chat (`onOpenSession`).
 import React from "react";
 import { useT } from "../i18n";
-import { ChildSessionRows } from "../session-info/ChildSessionRows";
-import { sessionStatus } from "../session-info/childSessionRowsModel";
+import { ChildSessionRows, sessionStatus } from "../session-info/ChildSessionRows";
 import type { AcpmuxRow } from "../model";
 import type { StartedSession } from "../started/startedSessions";
-import { SubagentListRow } from "../subagents/SubagentGroup";
-import { SubagentPaneContext } from "../subagents/subagentGroupModel";
-import { TurnActionsContext } from "../conversation/turnActions";
-import type { ResumeActions } from "../subagents/ResumeControl";
+import { SubagentListRow, SubagentPaneContext } from "../subagents/SubagentGroup";
 import type { Subagent } from "../subagents/subagentFold";
 import { SUBAGENT_ROW } from "../subagents/subagentRows";
-import { subagentStatus } from "./subagentStatusListModel";
+import { subagentStatus } from "./SubagentStatusList";
 
 /// Subagent rows as SubagentListRow draws them; each carries its place in its list (`status`).
 function listRows(agents: readonly Subagent[]): AcpmuxRow[] {
@@ -63,23 +59,16 @@ function List({
   );
 }
 
-const NO_RESUME: ResumeActions = {};
-
 export function SubagentsTab({
   agents,
   waiting,
   onOpen,
-  resume = NO_RESUME,
   sessions = NO_SESSIONS,
   onOpenSession,
 }: {
   agents: readonly Subagent[];
   waiting: ReadonlySet<string>;
   onOpen: (id: string) => void;
-  /// Resume on a stopped subagent's row (subagents/ResumeControl.tsx). The card is outside the
-  /// transcript's TurnActionsContext: its rows (SubagentListRow) read it from this one, which holds
-  /// Resume alone.
-  resume?: ResumeActions;
   sessions?: readonly StartedSession[];
   onOpenSession?: (sessionId: string) => void;
 }) {
@@ -98,29 +87,27 @@ export function SubagentsTab({
   const activeCount = active.length + liveSessions.length;
   const doneCount = done.length + endedSessions.length;
   return (
-    <TurnActionsContext.Provider value={resume}>
-      <SubagentPaneContext.Provider value={onOpen}>
-        {activeCount > 0 ? (
-          <List
-            title={t("summary.subagents.active", { n: activeCount })}
-            agents={active}
-            sessions={liveSessions}
-            onOpenSession={onOpenSession}
-          />
-        ) : (
-          <section className="acpmux-summary-section" aria-label={t("summary.subagents.noneActive")}>
-            <h3 className="acpmux-summary-title">{t("summary.subagents.noneActive")}</h3>
-          </section>
-        )}
-        {doneCount > 0 && (
-          <List
-            title={t("summary.subagents.ended", { n: doneCount })}
-            agents={done}
-            sessions={endedSessions}
-            onOpenSession={onOpenSession}
-          />
-        )}
-      </SubagentPaneContext.Provider>
-    </TurnActionsContext.Provider>
+    <SubagentPaneContext.Provider value={onOpen}>
+      {activeCount > 0 ? (
+        <List
+          title={t("summary.subagents.active", { n: activeCount })}
+          agents={active}
+          sessions={liveSessions}
+          onOpenSession={onOpenSession}
+        />
+      ) : (
+        <section className="acpmux-summary-section" aria-label={t("summary.subagents.noneActive")}>
+          <h3 className="acpmux-summary-title">{t("summary.subagents.noneActive")}</h3>
+        </section>
+      )}
+      {doneCount > 0 && (
+        <List
+          title={t("summary.subagents.ended", { n: doneCount })}
+          agents={done}
+          sessions={endedSessions}
+          onOpenSession={onOpenSession}
+        />
+      )}
+    </SubagentPaneContext.Provider>
   );
 }

@@ -39,29 +39,20 @@ public final class ActiveTeam {
     public var managedTeamID: String?
     /// True while a switch is being saved.
     public private(set) var isSwitching = false
-    /// Rust's team rows for the last teams and active team read (``rows``).
-    @ObservationIgnored var rowsMemo: (input: RowsInput, rows: [Row])?
 
     public init(source: any ActiveTeamSource) {
         self.source = source
     }
 
-    /// The account's teams this device may use (Rust's `cloud_auth_team`: only the managed one on a managed device).
+    /// The account's teams this device may use.
     public var teams: [CMUXAuthTeam] {
-        let available = source.availableTeams
-        guard managedTeamID != nil else { return available }
-        let allowed = Set(Self.answer(requesting: nil, resolved: source.resolvedTeamID, available: available.map(\.id),
-                                      managed: managedTeamID)?.allowed ?? [])
-        return available.filter { allowed.contains($0.id) }
+        Self.allowedTeams(source.availableTeams, managed: managedTeamID)
     }
 
     /// The active team's id, or nil (signed out, no team, or the managed team missing).
     /// It can be set before ``teams`` loads: the cached selection stays in effect meanwhile.
     public var id: String? {
-        // Unmanaged, the active team is the resolved one (Rust's `allowed_team_id`); the read stays local.
-        guard managedTeamID != nil else { return source.resolvedTeamID }
-        return Self.answer(requesting: nil, resolved: source.resolvedTeamID, available: source.availableTeams.map(\.id),
-                           managed: managedTeamID)?.active
+        Self.allowedTeamID(resolved: source.resolvedTeamID, available: source.availableTeams.map(\.id), managed: managedTeamID)
     }
 
     /// The active team, once membership has loaded.
@@ -74,7 +65,7 @@ public final class ActiveTeam {
     public var canSwitch: Bool { managedTeamID == nil && teams.count > 1 && !isSwitching }
 
     /// Why a switch was refused.
-    public enum Refusal: String, Error, Equatable, Sendable {
+    public enum Refusal: Error, Equatable, Sendable {
         case signedOut
         /// The device is restricted to another team.
         case managed
@@ -91,24 +82,10 @@ public final class ActiveTeam {
     }
 
     nonisolated static func refusal(requesting requested: String?, active: String?, managed: String?) -> Refusal? {
-        // An FFI that does not answer refuses as managed: a call never acts in a team unchecked.
-        guard let answer = answer(requesting: requested, resolved: active, available: active.map { [$0] } ?? [], managed: managed) else {
-            return .managed
-        }
-        return answer.refusal.flatMap(Refusal.init(rawValue:))
-    }
-
-    /// Rust's team rules (cmux-cloud-config `auth::allowed_team_id`, `team_refusal`).
-    struct Answer: Decodable {
-        var active: String?
-        var refusal: String?
-        var allowed: [String]
-    }
-
-    nonisolated static func answer(requesting requested: String?, resolved: String?, available: [String], managed: String?) -> Answer? {
-        struct Request: Encodable { var requested: String?, resolved: String?, available: [String], managed: String? }
-        return CloudStartCore().call("cloud_auth_team", Request(requested: requested, resolved: resolved, available: available, managed: managed),
-                                     as: Answer.self)
+        let named = requested.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        if let managed, active != managed || (named != nil && named != managed) { return .managed }
+        if let named, named != active { return .notActive }
+        return nil
     }
 
     /// Makes `id` the active team: saved for the account first, so a refused
@@ -146,17 +123,15 @@ public final class ActiveTeam {
         await source.refreshTeams()
     }
 
-    /// When the last ``refreshIfOld(age:now:)`` read started; any caller's read counts for all.
-    @ObservationIgnored private var refreshedAt: ContinuousClock.Instant?
+    nonisolated static func allowedTeams(_ teams: [CMUXAuthTeam], managed: String?) -> [CMUXAuthTeam] {
+        guard let managed else { return teams }
+        return teams.filter { $0.id == managed }
+    }
 
-    /// Starts ``refresh()`` unless signed out or a read started within `age` (a clock that went back never
-    /// holds one off): the one throttle for the pickers' read and coming back to the app. The read, or nil.
-    @discardableResult
-    public func refreshIfOld(age: Duration, now: ContinuousClock.Instant = .now) -> Task<Void, Never>? {
-        guard source.isAuthenticated else { return nil }
-        if let at = refreshedAt, now >= at, at.duration(to: now) < age { return nil }
-        refreshedAt = now
-        // task-owner: one bounded team-list read (AuthCoordinator's network timeout), at most one per `age`.
-        return Task { await refresh() }
+    /// The resolved team, or only the managed one (when the account belongs
+    /// to it) while the device is restricted.
+    nonisolated static func allowedTeamID(resolved: String?, available: [String], managed: String?) -> String? {
+        guard let managed else { return resolved }
+        return available.contains(managed) ? managed : nil
     }
 }

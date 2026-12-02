@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! Another daemon's link hears no change of a row this daemon mirrors from a peer. The link
 //! drops every mirrored row (`peer.rs`), so with 25 peers (one daemon's, 2026-10-30) each change
 //! of one peer's chat went out on the 24 other links for nothing, with its tools.
@@ -31,7 +30,7 @@ async fn hub_with_a_mirrored_row() -> (Arc<crate::hub::Hub>, Arc<Peer>) {
     hub.peers.lock().unwrap().insert("box".to_owned(), peer.clone());
     let row = json!({"sessionId": "m1", "name": "lane", "status": "idle", "updatedAt": 5});
     let mut settled = peer.settled();
-    for notice in [PeerNotice::sessions_from_values(vec![row]), PeerNotice::Connected] {
+    for notice in [PeerNotice::Sessions(vec![row]), PeerNotice::Connected] {
         hub.peer_notices.send(("box".to_owned(), peer.generation, notice)).await.unwrap();
     }
     tokio::time::timeout(Duration::from_secs(5), settled.wait_for(|n| *n >= 1))

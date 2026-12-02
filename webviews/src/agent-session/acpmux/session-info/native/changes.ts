@@ -1,18 +1,11 @@
 // Session Info's Changes, drawn by the App (ChangesSection.tsx): every pull request the chat opened
 // or changed, open ones first (changesOrder), five then Show more. A row is its title (its owner
 // beside it), then `repo #N`, its lines and comments; its failing checks or its checks' state at
-// the end; its state the glyph and tone alone. A click opens it beside the chat; its menu also opens
-// its diff (View diff).
+// the end; its state the glyph and tone alone. A click opens it beside the chat.
 import type { StringKey, Translate } from "../../i18n";
 import type { SummaryPullRequest } from "../../summary/sessionSummary";
-import {
-  CHANGES_SHOWN,
-  changesOrder,
-  glyphState,
-  KINDS,
-  type SessionInfoPullRequestStatus,
-} from "../changesSectionModel";
-import { PULL_REQUEST_ICONS, type PullRequestGlyphState } from "../pullRequestGlyphModel";
+import { CHANGES_SHOWN, changesOrder, glyphState, KINDS, type SessionInfoPullRequestStatus } from "../ChangesSection";
+import { PULL_REQUEST_ICONS, type PullRequestGlyphState } from "../PullRequestGlyph";
 import {
   NATIVE_PACK_ICON,
   type NativeInfoActions,
@@ -21,7 +14,6 @@ import {
   type NativeInfoTone,
 } from "./model";
 import { nativeExternalUrl, safeExternalUrl } from "./links";
-import { openPullRequestDiff, pullRequestDiffUrl } from "../pullRequestDiff";
 
 const TONES: Record<PullRequestGlyphState, NativeInfoTone> = {
   open: "done",
@@ -96,16 +88,7 @@ export function changesSection(
       if (onBase > 0) trailing += ` ${t("sessionInfo.changes.failingOnBase", { count: onBase })}`;
     } else if (checks && CHECK_LABELS[checks]) trailing = t(CHECK_LABELS[checks]!);
     const reference = `${pr.repo}#${pr.number}`;
-    const diffUrl = pullRequestDiffUrl(pr.url);
     const menu = [
-      ...(diffUrl
-        ? [
-            {
-              label: t("sessionInfo.changes.viewDiff"),
-              action: actions.add(`changes.viewDiff:${pr.url}`, () => openPullRequestDiff(diffUrl)),
-            },
-          ]
-        : []),
       ...(safeExternalUrl(pr.url)
         ? [
             {

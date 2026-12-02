@@ -1,13 +1,12 @@
 // Chief messages stay outside the run disclosure, with the agent pane's message rows.
 import { memo, useContext } from "react";
 import { useT } from "../../agent-session/acpmux/i18n";
-import { AgentMessageRow } from "../../agent-session/acpmux/conversation/AgentMessageRow";
-import { messagePreview } from "../../agent-session/acpmux/conversation/agentMessageRowModel";
+import { AgentMessageRow, messagePreview } from "../../agent-session/acpmux/conversation/AgentMessageRow";
 import { AgentMessageBody } from "../../agent-session/acpmux/conversation/AgentMessageBody";
 import { AgentNamesContext, recipientName } from "../../agent-session/acpmux/conversation/agentNames";
 import { MessageCard } from "../../agent-session/acpmux/conversation/MessageCard";
 import { Envelope } from "../../agent-session/acpmux/conversation/icons";
-import { useTranscriptDisclosure } from "../../agent-session/acpmux/conversation/transcriptDisclosureModel";
+import { useTranscriptDisclosure } from "../../agent-session/acpmux/conversation/transcriptDisclosure";
 import type { RunAgentMessage } from "./runMessages";
 
 export const RunMessage = memo(function RunMessage({

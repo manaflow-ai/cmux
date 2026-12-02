@@ -121,10 +121,10 @@ fn inline_nullable_numeric_aliases(value: &mut Value, aliases: &Map<String, Valu
             let Some(branches) = obj.get("allOf").and_then(Value::as_array) else {
                 return;
             };
-            let [only] = branches.as_slice() else {
+            if branches.len() != 1 {
                 return;
-            };
-            let Some(reference) = only
+            }
+            let Some(reference) = branches[0]
                 .as_object()
                 .filter(|branch| branch.len() == 1)
                 .and_then(|branch| branch.get("$ref"))
@@ -264,15 +264,8 @@ fn normalize_schema(schema: &mut Value, open_enums: bool) {
 
     for key in SCHEMA_MAPS {
         if let Some(map) = obj.get_mut(*key).and_then(Value::as_object_mut) {
-            for v in map.values_mut() {
-                // A property that can only be null (cmux-platform's placement
-                // accounting fields, reserved for later) has no 3.0 type: it
-                // reads as any value, which accepts the null it always is.
-                if is_null_schema(v) {
-                    *v = Value::Object(Map::new());
-                }
-                normalize_schema(v, open_enums);
-            }
+            map.values_mut()
+                .for_each(|v| normalize_schema(v, open_enums));
         }
     }
     for key in SCHEMA_VALUES {

@@ -94,20 +94,9 @@ impl Mux {
     /// Close the startup race where the first prompt preceded runtime registration.
     #[track_caller]
     pub(crate) fn publish_pending_terminal_directories(&self) {
-        // Every resource commit runs this: clone only the terminals with a
-        // report waiting, not the whole catalog, under the state lock.
-        let pending = self
-            .state
-            .lock()
-            .unwrap()
-            .terminal_catalog
-            .values()
-            .filter(|surface| surface.directory_publication_pending())
-            .cloned()
-            .collect::<Vec<_>>();
-        #[cfg(test)]
-        crate::walk_counters::terminals_cloned(pending.len());
-        for surface in pending {
+        let terminals =
+            self.state.lock().unwrap().terminal_catalog.values().cloned().collect::<Vec<_>>();
+        for surface in terminals {
             surface.publish_pending_directory();
         }
     }

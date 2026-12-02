@@ -25,19 +25,10 @@ nonisolated enum ChromiumPageWindowMain {
         return true
     }
 
-    /// Installs every page window rule on `pageClass`. Safe to call again.
-    @discardableResult
-    static func installPageRules(on pageClass: AnyClass) -> Bool {
-        let main = keepOutOfMain(pageClass)
-        let occlusion = ChromiumPageWindowOcclusion.keepOutOfOcclusionChecks(pageClass)
-        let visibility = ChromiumPageWindowVisibility.followParentWindow(pageClass)
-        return main && occlusion && visibility
-    }
-
-    /// Installs the page window rules on `CefNSWindow` once CEF's classes exist.
+    /// Installs the override on `CefNSWindow` once CEF's classes exist.
     @discardableResult
     static func install() -> Bool {
         guard let pageClass = NSClassFromString("CefNSWindow") else { return false }
-        return installPageRules(on: pageClass)
+        return keepOutOfMain(pageClass)
     }
 }

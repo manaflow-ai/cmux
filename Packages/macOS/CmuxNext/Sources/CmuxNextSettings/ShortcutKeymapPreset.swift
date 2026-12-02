@@ -11,7 +11,8 @@ public nonisolated enum ShortcutKeymapPreset: String, CaseIterable, Sendable {
     /// iTerm2: Cmd-1…9 selects tabs, Cmd-Opt-1…9 workspaces, Cmd-Shift-C
     /// copy mode, Cmd-Ctrl-arrows resize panes.
     case iTerm2 = "iterm2"
-    /// Terminal.app: Cmd-Opt-W closes other tabs, Cmd-Shift-I renames a tab.
+    /// Terminal.app: Cmd-Opt-W closes other tabs, Cmd-Shift-I renames a tab
+    /// (Show Feed moves to Ctrl-Cmd-Shift-I).
     case terminal
     /// tmux's `ctrl+b` prefix, tmux windows as workspaces and panes as panes.
     case tmux
@@ -36,6 +37,8 @@ public nonisolated enum ShortcutKeymapPreset: String, CaseIterable, Sendable {
             return [
                 "closeOtherTabsInPane": "cmd+opt+w",
                 "renameTab": "cmd+shift+i",
+                // Rename takes Show Feed's Cmd-Shift-I, so the feed moves over.
+                "feed.show": "ctrl+cmd+shift+i",
             ]
         case .tmux:
             return [
@@ -60,22 +63,52 @@ public nonisolated enum ShortcutKeymapPreset: String, CaseIterable, Sendable {
         }
     }
 
+    func binding(for actionID: String) -> ShortcutBinding? {
+        overrides.first { $0.key == actionID }.flatMap { ShortcutBindingFormat.parse($0.value) }
+    }
+
+    /// This preset's actions in its order, then every other action some
+    /// preset changes.
+    var actionIDs: [String] {
+        var seen = Set<String>()
+        return (overrides.map(\.key) + Self.allCases.flatMap { $0.overrides.map(\.key) }).filter { seen.insert($0).inserted }
+    }
+
     /// The edits that switch `bindings` (cmux.json `shortcuts.bindings`) to
     /// this preset. A preset replaces only bindings that are absent or that
     /// some preset wrote; one the user set by hand stays and is listed in
     /// `kept`. Ownership is inferred from values, as in the old app: a
     /// binding typed by hand that equals a preset's value counts as the
-    /// preset's. Rust plans it (cmux-config `app_ops/keymap.rs`, `keymap.plan`).
+    /// preset's.
     public func plan(from bindings: [String: JSONValue]) -> ShortcutKeymapPlan {
-        let reply = SettingsRust.answer("keymap.plan", ["preset": .string(rawValue), "bindings": .object(bindings)])
-        return ShortcutKeymapPlan(preset: self, changes: ShortcutKeymapPlan.changes(reply), kept: ShortcutKeymapPlan.kept(reply))
+        var changes: [ShortcutKeymapPlan.Change] = []
+        var kept: [String] = []
+        for id in actionIDs {
+            let current = bindings[id].flatMap(ShortcutBindingFormat.parse)
+            let ownedByPreset = current.map { value in Self.allCases.contains { $0.binding(for: id) == value } } ?? false
+            if let target = overrides.first(where: { $0.key == id }) {
+                guard current != ShortcutBindingFormat.parse(target.value) else { continue }
+                guard bindings[id] == nil || ownedByPreset else {
+                    kept.append(id)
+                    continue
+                }
+                changes.append(.init(actionID: id, write: target.value))
+            } else if ownedByPreset {
+                changes.append(.init(actionID: id, write: nil))
+            }
+        }
+        return ShortcutKeymapPlan(preset: self, changes: changes, kept: kept)
     }
 
     /// The preset `bindings` is on: switching to it changes nothing and at
     /// least one of its overrides is there (cmux when none is). Nil when the
-    /// file mixes presets (Rust `keymap.active`).
+    /// file mixes presets.
     public static func active(in bindings: [String: JSONValue]) -> ShortcutKeymapPreset? {
-        SettingsRust.answer("keymap.active", ["bindings": .object(bindings)])["preset"]?.stringValue.flatMap(Self.init(rawValue:))
+        for preset in allCases where preset != .cmux {
+            let applied = preset.overrides.contains { bindings[$0.key].flatMap(ShortcutBindingFormat.parse) == ShortcutBindingFormat.parse($0.value) }
+            if applied, preset.plan(from: bindings).isEmpty { return preset }
+        }
+        return cmux.plan(from: bindings).isEmpty ? .cmux : nil
     }
 }
 
@@ -99,16 +132,4 @@ public nonisolated struct ShortcutKeymapPlan: Sendable, Equatable {
     public let kept: [String]
 
     public var isEmpty: Bool { changes.isEmpty }
-
-    /// A Rust plan's `changes` (`[{action, write?}]`).
-    static func changes(_ reply: JSONValue) -> [Change] {
-        (reply["changes"]?.arrayValue ?? []).compactMap { item in
-            item["action"]?.stringValue.map { Change(actionID: $0, write: item["write"]) }
-        }
-    }
-
-    /// A Rust plan's `kept`.
-    static func kept(_ reply: JSONValue) -> [String] {
-        reply["kept"]?.arrayValue?.compactMap(\.stringValue) ?? []
-    }
 }

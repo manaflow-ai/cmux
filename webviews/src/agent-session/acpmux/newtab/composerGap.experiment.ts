@@ -19,8 +19,7 @@ export const newTabComposerTrailingGap = defineExperiment({
       description: "The legacy 8px action gap.",
     },
   },
-  // Leo, 2026-11-04, picking among the review council's top three: "Tight is fine for that thing."
-  defaultArm: "tight",
+  defaultArm: "shared",
 });
 
 export type NewTabComposerTrailingGapArm = keyof typeof newTabComposerTrailingGap.arms;

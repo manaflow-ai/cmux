@@ -100,19 +100,6 @@ for (const name of Object.keys(catalog.types)) {
   claim(name, `catalog type ${name}`)
 }
 
-// Catalog types a union lists by reference: their one-value fields pick the member, so they stay strict.
-const unionMemberTypes = new Set<string>()
-const findUnionMembers = (node: unknown): void => {
-  if (Array.isArray(node)) return node.forEach(findUnionMembers)
-  if (node === null || typeof node !== "object") return
-  const o = node as Record<string, unknown>
-  if (o.kind === "union" && Array.isArray(o.variants)) {
-    for (const v of o.variants as Array<T>) if (v.kind === "ref" && typeof v.name === "string") unionMemberTypes.add(v.name)
-  }
-  Object.values(o).forEach(findUnionMembers)
-}
-findUnionMembers(catalog)
-
 const NON_FINITE = '["Infinity","-Infinity","NaN"]'
 const isNonFiniteNumber = (t: T) =>
   t.kind === "union" &&
@@ -139,7 +126,7 @@ const literal = (value: string): string => {
 }
 
 /** The Rust type of `t`; inline objects, enums and unions become items named `name`. */
-const rust = (t: T, name: string, into: Array<Item>, inUnion = false, open = false): string => {
+const rust = (t: T, name: string, into: Array<Item>, inUnion = false): string => {
   switch (t.kind) {
     case "primitive":
       return primitive(t.name)
@@ -153,7 +140,7 @@ const rust = (t: T, name: string, into: Array<Item>, inUnion = false, open = fal
     case "nullable":
       return `Option<${rust(t.inner, name, into)}>`
     case "enum":
-      return enumType(t, name, into, inUnion, open)
+      return enumType(t, name, into, inUnion)
     case "union":
       if (isNonFiniteNumber(t)) return "WireNumber"
       claim(name, "union")
@@ -168,7 +155,7 @@ const rust = (t: T, name: string, into: Array<Item>, inUnion = false, open = fal
   }
 }
 
-const enumType = (t: T, name: string, into: Array<Item>, inUnion: boolean, open = false): string => {
+const enumType = (t: T, name: string, into: Array<Item>, inUnion: boolean): string => {
   const values = t.values as Array<unknown>
   if (values.length === 0) fail(`${name}: empty enum`)
   if (values.every((v) => typeof v === "boolean")) {
@@ -176,16 +163,8 @@ const enumType = (t: T, name: string, into: Array<Item>, inUnion: boolean, open 
     return `BoolLit<${values[0]}>`
   }
   if (values.length === 1 && typeof values[0] === "number" && Number.isSafeInteger(values[0])) return `IntLit<${values[0]}>`
-  // A choice of whole numbers (cloud.allotment.set person_hold_seconds: 300, 900 or 1800) is an i64: the caller
-  // checks the choice, as the backend does. In a union it would match any number, so it stays refused there.
-  if (values.length > 1 && values.every((v) => typeof v === "number" && Number.isSafeInteger(v))) {
-    if (inUnion) fail(`${name}: a multi-value integer enum as a union member is not supported`)
-    return "i64"
-  }
   if (!values.every((v) => typeof v === "string")) fail(`${name}: enum values must be strings, booleans or a single safe integer`)
-  // A one-value field outside a union member is still an enum a newer backend may widen: it gets the
-  // open `Unknown` fallback like any other string enum, so a new value degrades instead of failing the reply.
-  if (values.length === 1 && !(open && !inUnion)) return literal(values[0] as string)
+  if (values.length === 1) return literal(values[0] as string)
   // An open enum would accept any string, so a union member must be a literal.
   if (inUnion) fail(`${name}: a multi-value enum as a union member is not supported`)
   claim(name, "enum")
@@ -211,7 +190,7 @@ const enumType = (t: T, name: string, into: Array<Item>, inUnion: boolean, open 
   return name
 }
 
-const fieldLines = (fields: Record<string, Field>, owner: string, into: Array<Item>, strictLiterals = false): Array<string> => {
+const fieldLines = (fields: Record<string, Field>, owner: string, into: Array<Item>): Array<string> => {
   const lines: Array<string> = []
   const seen = new Map<string, string>()
   for (const [key, f] of Object.entries(fields)) {
@@ -223,7 +202,7 @@ const fieldLines = (fields: Record<string, Field>, owner: string, into: Array<It
     const ty = f.type
     const nullable = ty.kind === "nullable"
     const isJson = ty.kind === "primitive" && ty.name === "json"
-    const inner = rust(nullable ? ty.inner : ty, `${owner}${pascal(key)}`, into, false, !strictLiterals)
+    const inner = rust(nullable ? ty.inner : ty, `${owner}${pascal(key)}`, into)
     const attrs: Array<string> = []
     if (bare !== key) attrs.push(`rename = ${rustString(key)}`)
     let rty: string
@@ -246,10 +225,9 @@ const fieldLines = (fields: Record<string, Field>, owner: string, into: Array<It
 
 const DERIVE = "#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]"
 
-// A union member object keeps its one-value fields strict literals: they pick the member of an untagged union.
-const structItem = (t: T, name: string, into: Array<Item>, strictLiterals = false): Item => {
+const structItem = (t: T, name: string, into: Array<Item>): Item => {
   const fields = (t.fields ?? {}) as Record<string, Field>
-  const body = fieldLines(fields, name, into, strictLiterals)
+  const body = fieldLines(fields, name, into)
   return { name, lines: [...doc(t.description), DERIVE, body.length ? `pub struct ${name} {` : `pub struct ${name} {}`, ...(body.length ? [...body, "}"] : [])] }
 }
 
@@ -270,12 +248,7 @@ const unionItem = (t: T, name: string, into: Array<Item>): Item => {
           (f) => f.required && f.type.kind === "enum" && f.type.values.length === 1 && typeof f.type.values[0] === "string"
         )
         const suffix = tag ? pascal(tag.type.values[0]) : `Variant${variants.length + 1}`
-        {
-          const member = `${name}${suffix}`
-          claim(member, "struct")
-          into.push(structItem(v, member, into, true))
-          add(suffix, member)
-        }
+        add(suffix, rust(v, `${name}${suffix}`, into))
         break
       }
       case "ref":
@@ -316,7 +289,7 @@ for (const [name, t] of sortedTypes) {
   const own: Array<Item> = []
   if (t.kind === "object") {
     claim(name, "struct")
-    own.push(structItem(t, name, own, unionMemberTypes.has(name)))
+    own.push(structItem(t, name, own))
   } else if (t.kind === "union" && !isNonFiniteNumber(t)) {
     claim(name, "union")
     own.push(unionItem(t, name, own))

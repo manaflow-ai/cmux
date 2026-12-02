@@ -15,10 +15,6 @@ final class RegistryPaletteRows {
         var subtitle: String?
         var accessory: String?
         var symbol: String?
-        /// Whether an on/off command is on now (`ActionTargetTitles.setPaletteState`); nil for any other row.
-        var isOn: Bool?
-        /// Whether Return flips the row's setting with the palette open (`RegistryPaletteProvider.flipsInPlace`).
-        var flipsInPlace: Bool
         var keycaps: [String]?
         var keywords: [String]
         var isEnabled: Bool
@@ -37,7 +33,6 @@ final class RegistryPaletteRows {
     /// earlier open runs with this open's captured targets, overrides and shortcut editor.
     final class RunContext {
         var targets: (any PaletteTargetSource)?
-        var targetCreators: [ActionTargetKind: PaletteTargetCreator] = [:]
         var capturedTargets: [ActionTargetRef] = []
         var argumentPreview: PaletteArgumentPreview?
         var argumentSwatches: PaletteArgumentSwatches?
@@ -47,7 +42,6 @@ final class RegistryPaletteRows {
         /// The state `provider` runs its rows with, for the open that reads its rows now.
         func update(from provider: RegistryPaletteProvider) {
             targets = provider.targets
-            targetCreators = provider.targetCreators
             capturedTargets = provider.capturedTargets
             argumentPreview = provider.argumentPreview
             argumentSwatches = provider.argumentSwatches
@@ -61,10 +55,6 @@ final class RegistryPaletteRows {
     var rows: [ActionID: (face: Face, item: PaletteItem)] = [:]
     /// The last arrangement, by whether it curated the empty root: the rows it listed and its result.
     var arranged: [Bool: (listed: [Listed], items: [PaletteItem])] = [:]
-    /// What the last full read's arrangement hid on the curated root's empty query (folded family members): a root
-    /// family's page, when its row runs, hides them again (``RegistryPaletteProvider/rootFamilyMembers(_:sections:folded:)``).
-    /// Only a full read sets it: a first frame reads a few of the catalog's actions.
-    var rootFolded: Set<String> = []
 
     init() {}
 

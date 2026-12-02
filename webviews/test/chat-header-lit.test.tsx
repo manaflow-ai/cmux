@@ -6,7 +6,6 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -26,9 +25,12 @@ beforeAll(() => {
   host = window.document.getElementById("root")!;
 });
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root?.unmount());
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 test("a toggle lights while the App reports its split open, and not in open mode", async () => {
@@ -38,7 +40,7 @@ test("a toggle lights while the App reports its split open, and not in open mode
   const { applyHostEvent } = await import("../src/agent-session/acpmux/pageHost");
   // Other header cases change these shared stores; this case starts from its own toggle state.
   configureQuickActions({});
-  applyHostEvent({ kind: "headerState", value: { lit: [] } });
+  applyHostEvent({ kind: "headerState", value: { lit: [], browserOpensPreview: true } });
   root = createRoot(host);
   act(() =>
     root!.render(<ChatHeaderTools onTerminal={() => {}} onBrowser={() => {}} summary={null} menu={() => []} />),

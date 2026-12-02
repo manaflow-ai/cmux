@@ -20,10 +20,6 @@ on:
       - ".github/workflows/cmux-browser-host-chromium.yml"
       - "tests/browser-parity/package.json"
       - "tests/browser-parity/package-lock.json"
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - ".github/actions/playwright-apt-cache/action.yml"
-      - ".github/actions/setup-cmux-tui-rust/action.yml"
-      - "scripts/ci/ensure-system-chrome.sh"
   workflow_dispatch:
 
 permissions:
@@ -34,24 +30,22 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   CMUX_GHOSTTY_SRC: ""
 
 jobs:
   chromium:
     name: browser host real-Chromium tests
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || !startsWith(vars.LINUX_RUNNER, 'blacksmith-') && vars.LINUX_RUNNER || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_16 || fromJSON(vars.RUNNER_POOLS).linux_8 }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
 
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version-22
+          node-version: "22"
 
       - name: Cache Playwright's apt packages
         uses: ./.github/actions/playwright-apt-cache
@@ -85,17 +79,13 @@ jobs:
         working-directory: cmux-tui
         run: |
           set -euo pipefail
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test -p cmux-browser-host --test chromium --locked -- --ignored --list \
             | tee "$RUNNER_TEMP/tests.txt"
           grep -Eq ': test$' "$RUNNER_TEMP/tests.txt" || {
             echo "::error::no ignored Chromium test selected" >&2
             exit 1
           }
-          # Four tests at a time: each starts its own Chromium, and at the default one per core of a shared
-          # pool machine they starved each other until the first CDP call after launch (Browser.setPermission)
-          # timed out at 10 s in 18 tests (run 45252519852; reproduced with 32 threads on one core).
-          cargo test -p cmux-browser-host --test chromium --locked -- --ignored --test-threads=4 \
+          cargo test -p cmux-browser-host --test chromium --locked -- --ignored \
             | tee "$RUNNER_TEMP/results.txt"
           # The headful tests ran (not filtered out or skipped) and passed.
           for name in a_headful_tab_gets_its_first_click headful_leaves_a_persons_chooser_to_the_browser; do

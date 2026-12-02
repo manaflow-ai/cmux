@@ -4,8 +4,7 @@ import { componentEntry } from "../../../gallery/format";
 import { tool } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
 import { ToolGroupRow } from "./ToolGroupRow";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { resetTranscriptDisclosure, TranscriptDisclosureProvider } from "./transcriptDisclosure";
 
 const SESSION = "gallery-tool-group-expanded";
 const commands = (prefix: string, count: number) =>

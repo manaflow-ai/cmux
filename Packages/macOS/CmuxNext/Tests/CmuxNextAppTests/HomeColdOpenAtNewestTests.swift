@@ -2,7 +2,6 @@ import AppKit
 @testable import CmuxHomeCore
 import CmuxNextDesign
 @testable import CmuxNextHome
-@testable import CmuxNextHomeModel
 import Foundation
 @testable import MessagesLabHome
 import CmuxNextTestSupport

@@ -8,10 +8,10 @@
   overflow: hidden;
   border-radius: 50%;
   font-family: var(--cv-font);
-  font-weight: var(--weight-emphasis);
+  font-weight: 600;
   line-height: 1;
   letter-spacing: 0;
-  color: var(--acpmux-base, var(--agent-accent-text, Canvas));
+  color: var(--agent-page-bg, #fff);
   user-select: none;
 }
 .cv-face > img {
@@ -20,19 +20,14 @@
   object-fit: cover;
 }
 
-/* The author over a prompt: the bubble's trailing edge, the size of "Sent from <Chief>". Their
-   picture is a person's face, the header's (Faces.tsx PresenceStack): five grid units, 20 at 1x,
-   scaling with the interface (Leo, 2026-11-07: "as if the user sent it, but, like, with their
-   profile avatar picture instead"). The line is the face's height plus the 4 under it, model.ts
-   AUTHOR_HEIGHT. */
+/* The author over a prompt: the bubble's trailing edge, the size of "Sent from <Chief>". */
 .cv-author {
-  --cv-author-face: calc(var(--grid-base) * 5);
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--ds-space-1);
-  margin-bottom: var(--ds-space-1);
-  padding-right: var(--ds-space-1);
+  gap: 4px;
+  margin-bottom: 4px;
+  padding-right: 4px;
   font-family: var(--cv-font);
   font-size: var(--text-detail);
   line-height: 18px;
@@ -44,15 +39,15 @@
   display: inline-flex;
   vertical-align: bottom;
   max-width: 40%;
-  margin: 0 var(--ds-space-2) 0 0;
+  margin: 0 6px 0 0;
   padding: 0;
-  gap: var(--ds-space-1);
+  gap: 4px;
 }
 .cv-author__name {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-weight: var(--weight-emphasis);
+  font-weight: 600;
 }
 .cv-author__name--hidden,
 .cv-typing__words--hidden,
@@ -78,7 +73,7 @@
 .cv-presence__person {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-1);
+  gap: 4px;
 }
 .cv-presence[data-look="stack"] .cv-presence__person + .cv-presence__person {
   margin-left: -6px;
@@ -87,10 +82,10 @@
   box-shadow: 0 0 0 1.5px var(--agent-page-bg, transparent);
 }
 .cv-presence[data-look="names"] {
-  gap: var(--ds-space-2);
+  gap: 8px;
 }
 .cv-presence__more {
-  margin-left: var(--ds-space-1);
+  margin-left: 4px;
 }
 
 /* Who is typing, over the composer, on the composer card's edge (the column's gutter). */
@@ -98,10 +93,10 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: var(--ds-space-2);
+  gap: 8px;
   min-height: 20px;
-  margin: 0 var(--cv-inset-end, var(--cv-inset, 0px)) 0 var(--cv-inset, 0px);
-  padding: 0 var(--ds-space-3) var(--ds-space-1);
+  margin: 0 var(--cv-inset, 0px);
+  padding: 0 12px 4px;
   font-family: var(--cv-font);
   font-size: var(--text-detail);
   color: var(--cv-text-muted);
@@ -122,7 +117,7 @@
 .cv-typing__dots {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-1);
+  gap: 4px;
 }
 .cv-typing__dots > i {
   width: 4px;
@@ -156,8 +151,8 @@
 .cv-answered-by {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-1);
-  margin-left: var(--ds-space-2);
+  gap: 4px;
+  margin-left: 8px;
 }
 
 /* A guest's held message (QueuedMessageCard.tsx, design/chat-multiplayer.md): Approve, the primary
@@ -172,14 +167,10 @@
 .cv-held__approve,
 .cv-held__decline {
   all: unset;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--ds-space-1);
   box-sizing: border-box;
   height: var(--ds-control-icon);
   padding-inline: var(--ds-space-2);
-  border-radius: var(--ds-radius-control);
+  border-radius: 5px;
   font-size: var(--text-control);
   line-height: var(--ds-control-icon);
   letter-spacing: var(--text-control--letter-spacing);
@@ -187,7 +178,7 @@
   cursor: default;
 }
 .cv-held__approve {
-  font-weight: var(--weight-emphasis);
+  font-weight: 600;
   color: var(--agent-accent);
 }
 .cv-held__decline {
@@ -198,7 +189,7 @@
 }
 .cv-held__decline:hover {
   color: var(--cv-text);
-  background: var(--ds-surface-hover);
+  background: color-mix(in srgb, var(--cv-fg) 6%, transparent);
 }
 .cv-held__approve:focus-visible,
 .cv-held__decline:focus-visible,
@@ -215,7 +206,7 @@
 .cv-held[data-held]:focus-visible {
   outline: 1.5px solid color-mix(in srgb, var(--agent-accent) 55%, transparent);
   outline-offset: 2px;
-  border-radius: var(--ds-radius-popup);
+  border-radius: 8px;
 }
 /* Its Approve and Decline (or its ⋯, the `menu` look) are how the owner answers: always shown in
    the line's action slot (IncomingMessageCard.tsx, DisclosureRow `actions`), never only on hover. */
@@ -224,26 +215,39 @@
   opacity: 1;
   pointer-events: auto;
 }
+/* Shown at rest, the slot's fade ends in the bare page under the line: the shared slot's fade ends
+   in the hover plate's tint (conversation.css .cv-received__hover), which on a held line nobody
+   points at drew a gray patch over the preview's tail. The tint comes back with the plate. */
+.cv-held[data-held] .cv-received__hover {
+  background: linear-gradient(to right, transparent, var(--acpmux-base, var(--cv-bg)) var(--ds-space-2));
+}
+.cv-held[data-held] .cv-received > .cv-disclosure__line:is(:hover, :focus-within) .cv-received__hover,
+.cv-held[data-held]
+  .cv-received
+  > .cv-disclosure__line:has([aria-haspopup="menu"]:is([aria-expanded="true"], [data-popup-open]))
+  .cv-received__hover {
+  background: linear-gradient(
+    to right,
+    transparent,
+    color-mix(in srgb, var(--cv-text) 6%, var(--acpmux-base, var(--cv-bg))) var(--ds-space-2)
+  );
+}
 /* "Waiting for you", "Updating…": a quiet note after the buttons, in the line's caption type. */
 .cv-held .cv-received__queued {
   flex: none;
   margin-inline-start: var(--ds-space-1);
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
   color: var(--cv-text-dim);
   font-size: var(--text-caption);
   letter-spacing: var(--text-caption--letter-spacing);
   white-space: nowrap;
 }
 .acpmux-quick-item.cv-held__primary {
-  font-weight: var(--weight-emphasis);
+  font-weight: 600;
 }
 /* The `bar` look: the two buttons under the message, in from the icon column as the card is. */
-.cv-held .cv-held__bar {
+.cv-held__bar {
   display: flex;
-  margin: 0 0 var(--ds-space-1) var(--ds-space-5);
+  margin: 0 0 var(--ds-space-1) 22px;
 }
 
 /* A declined guest message: one quiet line that opens to its text on a click. */

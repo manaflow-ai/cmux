@@ -1,11 +1,8 @@
-import { type ReactNode } from "react";
+import React, { type ReactNode } from "react";
 import { usePaneLanguage } from "./i18n";
 import { FileDoc, Folder } from "./conversation/icons";
 import type { AttachmentSource } from "./attachments";
-import { SourceBadge } from "./composer/SourceBadge";
-import { useSourceLabel, withSourceLabel } from "./composer/sourceBadgeModel";
-import { fileSizeLabel, shownFileSize } from "./fileAttachmentModel";
-import "../../ui/motion/motion.css";
+import { SourceBadge, useSourceLabel, withSourceLabel } from "./composer/SourceBadge";
 
 export type FileAttachmentInfo = {
   name: string;
@@ -16,21 +13,29 @@ export type FileAttachmentInfo = {
   source?: AttachmentSource;
 };
 
-/** The same quiet file body in a draft and a sent message. Images keep their own thumbnails.
- * `note`: a quiet word in place of the size (the Transcript Work Log's "added to context"). */
-export function FileAttachment({
-  file,
-  remove,
-  note,
-  statusIcon,
-  failure,
-}: {
-  file: FileAttachmentInfo;
-  remove?: ReactNode;
-  note?: string;
-  statusIcon?: ReactNode;
-  failure?: string;
-}) {
+export function attachmentPath(uri: string | undefined): string | undefined {
+  if (!uri?.startsWith("file://")) return undefined;
+  try {
+    return decodeURIComponent(new URL(uri).pathname);
+  } catch {
+    return uri.slice(7);
+  }
+}
+
+export function fileSizeLabel(size: number | undefined, language: string): string | undefined {
+  if (size === undefined || !Number.isFinite(size) || size < 0) return undefined;
+  const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte", "petabyte"] as const;
+  const exponent = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log(size || 1) / Math.log(1024))));
+  return new Intl.NumberFormat(language, {
+    style: "unit",
+    unit: units[exponent],
+    unitDisplay: "short",
+    maximumFractionDigits: 1,
+  }).format(size / 1024 ** exponent);
+}
+
+/** The same quiet file body in a draft and a sent message. Images keep their own thumbnails. */
+export function FileAttachment({ file, remove }: { file: FileAttachmentInfo; remove?: ReactNode }) {
   const language = usePaneLanguage();
   const folder = file.name.endsWith("/");
   const type = file.name.split(".").at(-1)?.toLowerCase() ?? "";
@@ -41,19 +46,16 @@ export function FileAttachment({
   const tailLength = Math.max(8, type.length + 1);
   const tail = chars.length > tailLength + 8 ? chars.slice(-tailLength).join("") : "";
   const head = tail ? chars.slice(0, -tailLength).join("") : file.name;
-  const size = note ?? (folder ? undefined : fileSizeLabel(shownFileSize(file), language));
+  const size = folder ? undefined : fileSizeLabel(file.size, language);
   const from = useSourceLabel(file.source);
   return (
     <span
-      className={`acpmux-file-chip${remove ? " acpmux-file-chip--removable ui-reveal-host" : ""}`}
-      data-reveal-overlap={remove ? "" : undefined}
+      className={`acpmux-file-chip${remove ? " acpmux-file-chip--removable" : ""}`}
       data-file-type={folder ? "folder" : type}
       /* tooltip-allow: the filename may be middle-truncated; the full path is secondary detail */
-      title={failure ?? withSourceLabel(file.path ?? file.name, from)}
+      title={withSourceLabel(file.path ?? file.name, from)}
     >
-      {statusIcon ? (
-        <span className="acpmux-file-chip__status">{statusIcon}</span>
-      ) : folder ? (
+      {folder ? (
         <Folder size={16} />
       ) : key || archive ? (
         <svg
@@ -82,13 +84,11 @@ export function FileAttachment({
       ) : (
         <FileDoc size={16} />
       )}
-      <span className={`acpmux-file-chip__text${remove ? " ui-reveal-text" : ""}`}>
-        <span className="acpmux-file-chip__name acpmux-attachment-link-name" dir="ltr">
-          <span className="acpmux-file-chip__head">{head}</span>
-          {tail && <span className="acpmux-file-chip__tail">{tail}</span>}
-        </span>
-        {size && <span className="acpmux-file-chip__size">{size}</span>}
+      <span className="acpmux-file-chip__name acpmux-attachment-link-name" dir="ltr">
+        <span className="acpmux-file-chip__head">{head}</span>
+        {tail && <span className="acpmux-file-chip__tail">{tail}</span>}
       </span>
+      {size && <span className="acpmux-file-chip__size">{size}</span>}
       <SourceBadge source={file.source} />
       {remove}
     </span>

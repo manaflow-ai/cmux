@@ -39,11 +39,9 @@
 //! use cmux::SidebarPlugin;
 //! ```
 
-mod chat_target;
 mod client;
 mod codec;
 mod convenience;
-pub mod conversation_rules;
 mod generated;
 #[cfg(any(windows, feature = "local-socket"))]
 pub mod local_socket;
@@ -51,7 +49,6 @@ mod presence;
 pub mod raw;
 mod raw_support;
 mod resource;
-pub mod session_list_sync;
 mod socket_hash;
 mod socket_paths;
 // Used by the hashed-socket tests only.
@@ -65,8 +62,5 @@ use client::{CmuxClient, CmuxStream};
 use presence::{Nullable, Optional};
 use raw_support::{CommandMetadata, EventMetadata, ProfileMetadata, StreamMetadata};
 
-pub use chat_target::{
-    CHAT_CAPABILITY, ChatTarget, ChatTargetRefusal, catalog_machines, resolve_chat_target,
-};
 pub use client::{CmuxError as Error, Result};
 pub use resource::*;

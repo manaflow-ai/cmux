@@ -1,5 +1,5 @@
 import CmuxNextDesign
-import CmuxNextHomeModel
+import CmuxNextHome
 import CmuxNextPages
 import CmuxNextSettings
 

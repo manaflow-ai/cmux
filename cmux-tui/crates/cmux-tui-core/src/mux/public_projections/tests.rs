@@ -15,7 +15,6 @@ fn empty_state() -> State {
         workspaces: Vec::new(),
         workspace_index_by_id: HashMap::new(),
         workspace_id_by_key: HashMap::new(),
-        workspace_name_numbers: Default::default(),
         workspace_revision: 0,
         pane_revision: 0,
         resource_revision: 0,
@@ -25,10 +24,9 @@ fn empty_state() -> State {
         surfaces: Default::default(),
         terminal_catalog: Default::default(),
         terminal_catalog_by_runtime: Default::default(),
-        terminal_catalog_by_host: Default::default(),
+        terminal_catalog_by_host: HashMap::new(),
         split_screens: HashMap::new(),
         resource_indexes: PublicSlotIndexes::default(),
-        tab_places: Default::default(),
     }
 }
 

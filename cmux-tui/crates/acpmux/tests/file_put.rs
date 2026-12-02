@@ -100,17 +100,15 @@ fn mode(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
-/// The file the reply names: its bytes, owner-only and read-only in an owner-only folder of its
-/// own under the session's uploads.
+/// The file the reply names: its bytes, owner-only in an owner-only folder of its own under the
+/// session's uploads.
 fn assert_saved(reply: &Value, session: &str, name: &str, bytes: &[u8]) -> PathBuf {
     let path = PathBuf::from(reply["result"]["path"].as_str().unwrap_or_else(|| panic!("{reply}")));
     assert_eq!(path.file_name().unwrap().to_str(), Some(name), "{reply}");
     let folder = path.parent().unwrap();
     assert_eq!(folder.parent().unwrap(), home().join("uploads").join(session), "{reply}");
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    // Owner-only and read-only: the path is another hard link to the bytes stored once by
-    // content (#38190), which every upload of them shares.
-    assert_eq!(mode(&path), 0o400);
+    assert_eq!(mode(&path), 0o600);
     assert_eq!(mode(folder), 0o700);
     assert_eq!(mode(folder.parent().unwrap()), 0o700);
     path
@@ -196,7 +194,6 @@ async fn a_purged_chat_loses_its_files_and_takes_no_more() {
 async fn transfer(src: &mut Client, dst: &mut Client, id: &str) {
     let begin = src.call("_acpmux/transfer_begin", json!({"sessionId": id})).await;
     let begin = begin["result"].clone();
-    let epoch = begin["epoch"].as_u64().unwrap_or(0);
     let received = dst.call("_acpmux/transfer_receive", json!({"manifest": begin})).await;
     let receive_id =
         received["result"]["receiveId"].as_str().unwrap_or_else(|| panic!("{received}"));
@@ -207,14 +204,14 @@ async fn transfer(src: &mut Client, dst: &mut Client, id: &str) {
             let part = src
                 .call(
                     "_acpmux/transfer_read",
-                    json!({"transferId": begin["transferId"], "path": path, "offset": offset, "limit": 1 << 16, "epoch": epoch}),
+                    json!({"transferId": begin["transferId"], "path": path, "offset": offset, "limit": 1 << 16}),
                 )
                 .await;
             let part = &part["result"];
             let wrote = dst
                 .call(
                     "_acpmux/transfer_write",
-                    json!({"receiveId": receive_id, "path": path, "offset": offset, "data": part["data"], "epoch": epoch}),
+                    json!({"receiveId": receive_id, "path": path, "offset": offset, "data": part["data"]}),
                 )
                 .await;
             assert!(wrote.get("error").is_none(), "{wrote}");
@@ -224,13 +221,12 @@ async fn transfer(src: &mut Client, dst: &mut Client, id: &str) {
             }
         }
     }
-    let finished =
-        dst.call("_acpmux/transfer_finish", json!({"receiveId": receive_id, "epoch": epoch})).await;
+    let finished = dst.call("_acpmux/transfer_finish", json!({"receiveId": receive_id})).await;
     assert_eq!(finished["result"]["sessionId"], id, "{finished}");
     let committed = src
         .call(
             "_acpmux/transfer_commit",
-            json!({"sessionId": id, "transferId": begin["transferId"], "to": {"sessionId": id}, "epoch": epoch}),
+            json!({"sessionId": id, "transferId": begin["transferId"], "to": {"sessionId": id}}),
         )
         .await;
     assert_eq!(committed["result"]["committed"], true, "{committed}");
@@ -397,12 +393,10 @@ async fn older_peer(puts: Arc<AtomicUsize>) -> u16 {
     let port = l.local_addr().unwrap().port();
     tokio::spawn(async move {
         while let Ok((tcp, _)) = l.accept().await {
-            let Ok(mut ws) = acpmux::server::accept_ws(tcp).await else { continue };
+            let Ok(mut ws) = tokio_tungstenite::accept_async(tcp).await else { continue };
             let puts = puts.clone();
             tokio::spawn(async move {
-                // Non-text frames (the client's pings, #38015) are not requests: skip them.
-                while let Some(Ok(frame)) = ws.next().await {
-                    let Ws::Text(text) = frame else { continue };
+                while let Some(Ok(Ws::Text(text))) = ws.next().await {
                     let Ok(Message::Request { id, method: m, .. }) = Message::parse(&text) else {
                         continue;
                     };

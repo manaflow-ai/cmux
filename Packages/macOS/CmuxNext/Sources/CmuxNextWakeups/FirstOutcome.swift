@@ -12,16 +12,13 @@ public final class FirstOutcome<Value: Sendable>: Sendable {
 
     public init() {}
 
-    /// False when an earlier `resolve` won.
-    @discardableResult
-    public func resolve(_ value: Value) -> Bool {
-        let (won, waiter): (Bool, CheckedContinuation<Value, Never>?) = phase.withLock { phase in
-            guard case .pending(let waiter) = phase else { return (false, nil) }
+    public func resolve(_ value: Value) {
+        let waiter: CheckedContinuation<Value, Never>? = phase.withLock { phase in
+            guard case .pending(let waiter) = phase else { return nil }
             phase = .done(value)
-            return (true, waiter)
+            return waiter
         }
         waiter?.resume(returning: value)
-        return won
     }
 
     public func value() async -> Value {

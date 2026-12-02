@@ -1,4 +1,3 @@
-import CmuxNextTestSupport
 @testable import CmuxNextUpdater
 import Foundation
 import Testing
@@ -18,15 +17,10 @@ import CmuxNextWakeupsTestSupport
         private var count = 0
         private var waiting: [CheckedContinuation<Void, Never>] = []
         private var released = 0
-        private var current: String
-        /// The feed's body; a test swaps it (a build's deltas get listed).
-        var xml: String {
-            get { lock.withLock { current } }
-            set { lock.withLock { current = newValue } }
-        }
+        let xml: String
         let held: Bool
         init(xml: String, held: Bool = false) {
-            self.current = xml
+            self.xml = xml
             self.held = held
         }
         var fetches: Int { lock.withLock { count } }
@@ -104,7 +98,7 @@ import CmuxNextWakeupsTestSupport
         let identity = UpdateBuildIdentity(bundleIdentifier: "com.cmuxterm.app.next.staged-yields", shortVersion: "1.0.0", build: "100",
                                            minimumSystemVersion: nil,
                                            infoFeedURL: "https://files-next.cmux.com/nightly-next/next/appcast-arm64.xml", hasPublicKey: true)
-        let defaults = UserDefaults(testSuiteName: "UpdateStagedYieldsToNewerTests.\(UUID().uuidString)")!
+        let defaults = UserDefaults(suiteName: "UpdateStagedYieldsToNewerTests.\(UUID().uuidString)")!
         let clock = ManualClock()
         let feed = CountingFeed(xml: xml, held: held)
         let sparkle = FakeSparkle()
@@ -146,7 +140,7 @@ import CmuxNextWakeupsTestSupport
     @Test func aNewerDevBuildReplacesTheStagedOneAtTheNextScheduledCheck() async throws {
         let h = Self.make(ring: "dev")
         #expect(h.feed.fetches == 0, "the feed was read before the scheduled check")
-        try await probeArmed(h, at: Self.interval)
+        try await h.clock.waitForSleeper()
         h.clock.advance(by: .seconds(Self.interval))
         try await settle(h, fetches: 1)
         #expect(h.sparkle.cancels == 1, "the staged build 300 kept its installer though Dev build 500 is out")
@@ -220,7 +214,7 @@ import CmuxNextWakeupsTestSupport
     /// archive: a newer build replaces the staged one at once, deltas listed or not.
     @Test func aFreshDevBuildWithNoDeltasSwapsAtOnce() async throws {
         let h = Self.make(ring: "dev", feed: Self.feed(devMinutesAgo: 10))
-        try await probeArmed(h, at: Self.interval)
+        try await h.clock.waitForSleeper()
         h.clock.advance(by: .seconds(Self.interval))
         try await settle(h, fetches: 1)
         #expect(h.sparkle.cancels == 1, "a newer build was held back for its deltas")
@@ -229,7 +223,7 @@ import CmuxNextWakeupsTestSupport
 
     @Test func aFreshDevBuildThatListsDeltasSwapsAtOnce() async throws {
         let h = Self.make(ring: "dev", feed: Self.feed(devMinutesAgo: 10, devDeltas: true))
-        try await probeArmed(h, at: Self.interval)
+        try await h.clock.waitForSleeper()
         h.clock.advance(by: .seconds(Self.interval))
         try await settle(h, fetches: 1)
         #expect(h.sparkle.cancels == 1)
@@ -286,20 +280,20 @@ import CmuxNextWakeupsTestSupport
         #expect(h.sparkle.cancels == 0)
     }
 
-    /// A click on Install while a probe runs does not wait for it (Leo 2026-11-29: "go restart to update asap"):
-    /// it installs the staged build at once, and the probe's answer replaces nothing.
-    @Test func anInstallClickedWhileAProbeRunsInstallsAtOnce() async throws {
+    /// A click on Install while a probe runs joins that probe (a583): the newer Dev build it finds
+    /// replaces the staged one once, and the click carries over to it.
+    @Test func anInstallClickedWhileAProbeRunsTakesTheNewerBuild() async throws {
         let h = Self.make(ring: "dev", held: true)
         h.updater.preflightOverride = { nil }
-        var installs = 0
-        h.updater.installStaged = { installs += 1 }
         h.updater.checkForUpdates()
         try #require(await eventually { h.feed.fetches == 1 })
         h.updater.installClicked()
-        #expect(installs == 1, "the click waited on the probe")
         h.feed.release()
+        try #require(await eventually { h.sparkle.cancels == 1 }, "the click installed the staged build though Dev build 500 is out")
         try await Task.sleep(for: .milliseconds(100))
-        #expect(h.sparkle.cancels == 0, "the probe replaced the build the click installed")
+        #expect(h.sparkle.cancels == 1, "the probe and the click both cancelled")
+        #expect(h.sparkle.backgroundChecks == 1)
+        #expect(h.updater.installAfterSwap, "the click does not carry over to build 500")
     }
 
     /// After a click on Install no scheduled probe runs, and none is armed again; the click's own
@@ -309,7 +303,7 @@ import CmuxNextWakeupsTestSupport
         h.updater.preflightOverride = { nil }
         try await h.clock.waitForSleeper()
         h.updater.installClicked()
-        try #require(await eventually { h.feed.fetches == 1 && !h.updater.stagedRefresh.clickWaits }, "the click did not read the feed ahead")
+        try #require(await eventually { h.feed.fetches == 1 && !h.updater.stagedRefresh.clickWaits }, "the click did not read the feed")
         h.clock.advance(by: .seconds(Self.interval))
         try await Task.sleep(for: .milliseconds(100))
         #expect(h.feed.fetches == 1, "a scheduled probe ran after the click on Install")
@@ -345,7 +339,7 @@ import CmuxNextWakeupsTestSupport
         #expect(!h.updater.stagedRefresh.timer.isScheduled, "automatic checks are off but a probe is still pending")
         h.updater.configure(checkAutomatically: true, checkInterval: Self.interval * 2, downloadAutomatically: true)
         #expect(h.updater.stagedRefresh.timer.isScheduled, "turning checks back on armed no probe while an update waits")
-        try await probeArmed(h, at: Self.interval * 2)
+        try await h.clock.waitForSleeper()
         h.clock.advance(by: .seconds(Self.interval))
         try await Task.sleep(for: .milliseconds(100))
         #expect(h.feed.fetches == 0, "the old interval's deadline still fired")

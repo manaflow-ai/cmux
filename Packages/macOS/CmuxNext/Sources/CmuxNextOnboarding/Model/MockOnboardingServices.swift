@@ -1,4 +1,3 @@
-public import CmuxNextAgentIntegrations
 public import AppKit
 public import CmuxNextBrowserImport
 public import Foundation
@@ -17,8 +16,6 @@ public final class MockOnboardingServices: OnboardingServices {
     public var passwordStore = false
     /// The computer use step's grants; nil: this build has no computer use.
     public var computerUseSource: MockComputerUsePermissionSource?
-    /// Make cmux Yours' split; nil: this app logs no walks.
-    public var introWalkSplit: (any IntroWalkSplitSource)?
 
     public private(set) var opened: [URL] = []
     public private(set) var plans: [ImportPlan] = []
@@ -99,8 +96,4 @@ public final class MockOnboardingServices: OnboardingServices {
     public func earlierImportTargets() async -> [String: String] { earlierTargets }
 
     public var computerUsePermissions: (any ComputerUsePermissionSource)? { computerUseSource }
-
-    /// The Agents step's source; nil: this build has no acpmux.
-    public var agentSource: MockAgentSignInSource?
-    public var agentSignIns: (any AgentSignInSource)? { agentSource }
 }

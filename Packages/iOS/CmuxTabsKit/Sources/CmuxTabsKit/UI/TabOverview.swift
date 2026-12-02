@@ -45,32 +45,10 @@ struct CardCloseGlyph: View {
     }
 }
 
-/// A title row's icon: the tab's own picture (a favicon) at the symbol's size, else the
-/// symbol. Never empty: a tab with no picture yet keeps its symbol.
-struct TabGlyph: View {
-    var icon: UIImage?
-    var systemImage: String
-    /// The symbol's point size; a picture is drawn two points larger, the symbol's box.
-    var size: CGFloat
-    var tint: Color
-
-    var body: some View {
-        if let icon {
-            // Fit, never stretch: a favicon need not be square (HIG, Images).
-            Image(uiImage: icon).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-                .frame(width: size + 2, height: size + 2)
-                .clipShape(.rect(cornerRadius: (size + 2) * 0.22, style: .continuous))
-        } else {
-            Image(systemName: systemImage).font(.system(size: size)).foregroundStyle(tint)
-        }
-    }
-}
-
 /// One tab card: the card content with rounded corners, close button, title row.
 struct TabCard<Content: View>: View {
     var title: String
     var systemImage: String
-    var icon: UIImage?
     var pageSize: CGSize
     var width: CGFloat
     var height: CGFloat
@@ -83,8 +61,6 @@ struct TabCard<Content: View>: View {
     /// The zoom draws this card's content and close button; its title row
     /// stays here and fades in with the others.
     var contentHidden = false
-    /// What the content shows that the title does not (`cardAccessibilityValue(for:)`).
-    var accessibilityValue: String?
     var onOpen: () -> Void = {}
     var onClose: () -> Void
     @ViewBuilder var content: Content
@@ -107,7 +83,8 @@ struct TabCard<Content: View>: View {
                 .background { CardShadow(radius: radius) }
                 .opacity(contentHidden ? 0 : 1)
             HStack(spacing: 6) {
-                TabGlyph(icon: icon, systemImage: systemImage, size: 14, tint: theme.colors.secondaryLabel)
+                Image(systemName: systemImage).font(.system(size: 14))
+                    .foregroundStyle(theme.colors.secondaryLabel)
                 Text(title)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(theme.colors.label)
@@ -115,8 +92,6 @@ struct TabCard<Content: View>: View {
                     .truncationMode(.tail)
             }
             .frame(width: width, height: m.titleRow)
-            // A title never draws past its own card into a neighbour's.
-            .clipped()
             .padding(.top, 2)
             .offset(y: titleOffset)
             .opacity(titleOpacity)
@@ -126,7 +101,6 @@ struct TabCard<Content: View>: View {
         // Open and Close actions (no nested images or buttons).
         .accessibilityRepresentation {
             Button("\(title), tab", action: onOpen)
-                .accessibilityValue(accessibilityValue ?? "")
                 .accessibilityAction(named: "Open", onOpen)
                 .accessibilityAction(named: "Close", onClose)
         }
@@ -204,8 +178,6 @@ struct TabOverview<Source: TabsDataSource>: View {
     /// The grid is at rest (no zoom running): cards off screen are built
     /// ahead only then, so the zoom's frames build nothing but what it shows.
     var isSettled = true
-    /// The settle animation's scale and blur (`TabTransitionVariant`).
-    var transition: TabTransitionVariant = .safari
 
     var body: some View {
         let tabs = source.tabs
@@ -250,18 +222,16 @@ struct TabOverview<Source: TabsDataSource>: View {
                     if !interactive { endSelecting() }
                 }
                 .onChange(of: dragging) { _, owner in onPressChanged(owner) }
+                .onGeometryChange(for: CGPoint.self, of: { $0.frame(in: .named(TabsScreenSpace.name)).origin }) { [scroll] origin in
+                    if scroll.contentOrigin != origin { scroll.contentOrigin = origin }
+                }
             }
             .scrollPosition($position)
-            // The content's place comes from the scroll view's own offset,
-            // not a frame read under the grid's zoom scale (`GridScrollTracker`).
-            .onScrollGeometryChange(for: GridScrollTracker.Reading.self, of: {
-                GridScrollTracker.Reading(offset: $0.contentOffset.y + $0.contentInsets.top, insetTop: $0.contentInsets.top,
-                                          offsetX: $0.contentOffset.x)
-            }) { [scroll, residency] _, reading in
-                scroll.apply(reading)
+            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { [scroll, residency] _, y in
+                if scroll.offset != y { scroll.offset = y }
                 // Builds and releases cards as they near or leave the
                 // screen, without re-running this body.
-                residency.scrolled(to: reading.offset)
+                residency.scrolled(to: y)
             }
             .onScrollPhaseChange { _, phase in
                 residency.setScrolling(phase.isScrolling)
@@ -278,14 +248,13 @@ struct TabOverview<Source: TabsDataSource>: View {
                     LinearGradient(colors: [theme.colors.overviewTop, theme.colors.overviewTop.opacity(0.6), .clear],
                                    startPoint: .top, endPoint: .bottom)
                 }
-                // Down to the grid's first row, under the top controls.
-                .frame(height: layout.safeTop + 12 + theme.metrics.overviewTopControl)
+                .frame(height: layout.safeTop + 52)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
-            .scaleEffect(transition.gridScale(shown: shown))
-            .blur(radius: transition.gridBlur(shown: shown))
+            .scaleEffect(1.06 - 0.06 * shown)
+            .blur(radius: 10 * (1 - shown))
             .allowsHitTesting(gridInteractive || swipeInteractive)
 
             // Glass ignores inherited opacity, so the hidden controls are
@@ -317,9 +286,6 @@ struct TabOverview<Source: TabsDataSource>: View {
         }
         .onChange(of: isVisible, initial: true) { _, visible in residency.setVisible(visible) }
         .onChange(of: isSettled, initial: true) { _, settled in residency.setSettled(settled) }
-        .onChange(of: selecting) { _, selecting in source.overviewSelectingChanged(selecting) }
-        // The grid can go while selecting (a tab opened from elsewhere): the header comes back.
-        .onDisappear { if selecting { source.overviewSelectingChanged(false) } }
         // The grid rests (settled, still for a few frames, nothing left to build):
         // the source may draw costly cards now, never in a frame the grid
         // itself needs.
@@ -355,8 +321,7 @@ struct TabOverview<Source: TabsDataSource>: View {
 
     /// An unbuilt card's accessibility element, named as its built card is.
     private func standIn(_ tab: TabsKitTab, rect: CGRect, pinned: Bool) -> CardStandIn {
-        CardStandIn(label: pinned ? "\(tab.title), Pinned" : "\(tab.title), tab",
-                    value: pinned ? nil : source.cardAccessibilityValue(for: tab.id), rect: rect,
+        CardStandIn(label: pinned ? "\(tab.title), Pinned" : "\(tab.title), tab", rect: rect,
                     open: { [onSelect] in onSelect(tab.id) },
                     close: pinned ? nil : { Task { _ = await closeTapped(tab.id) } })
     }
@@ -390,11 +355,10 @@ struct TabOverview<Source: TabsDataSource>: View {
         let tab = card.tab, index = card.index
         let r = card.departed?.rect ?? layout.card(index)
         let copy = { DepartingCard(id: tab.id, tab: tab, rect: r) }
-        TabCard(title: tab.title, systemImage: tab.systemImage, icon: source.icon(for: tab.id), pageSize: layout.size, width: r.width, height: r.height,
+        TabCard(title: tab.title, systemImage: tab.systemImage, pageSize: layout.size, width: r.width, height: r.height,
                 radius: layout.cardRadius, showsClose: !selecting, closeOpacity: chrome.closeOpacity,
                 titleOpacity: chrome.titleOpacity, titleOffset: chrome.titleOffset,
-                contentHidden: tab.id == hiddenTabId, accessibilityValue: source.cardAccessibilityValue(for: tab.id),
-                onOpen: { onSelect(tab.id) },
+                contentHidden: tab.id == hiddenTabId, onOpen: { onSelect(tab.id) },
                 onClose: { Task { _ = await closeTapped(tab.id) } }) {
             source.card(for: tab)
                 .offset(y: -source.cardContentOffset(for: tab.id, visibleHeight: layout.cardPageHeight))
@@ -459,7 +423,7 @@ struct TabOverview<Source: TabsDataSource>: View {
 
     @ViewBuilder private func pinnedCardView(_ tab: TabsKitTab, index: Int) -> some View {
         let r = layout.card(index)
-        PinnedCard(title: tab.title, systemImage: tab.systemImage, icon: source.icon(for: tab.id), width: r.width, height: r.height,
+        PinnedCard(title: tab.title, systemImage: tab.systemImage, width: r.width, height: r.height,
                    selected: selecting ? selection.contains(tab.id) : nil)
             .opacity(swipes.menuCard == tab.id ? 0 : 1)
             .overlay {
@@ -467,7 +431,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                     card: r.size, radius: r.height / 2, passThrough: nil,
                     menu: { selecting ? [] : menuSections(tab) },
                     preview: { scale in
-                        AnyView(PinnedCard(title: tab.title, systemImage: tab.systemImage, icon: source.icon(for: tab.id), width: r.width * scale, height: r.height * scale, selected: nil)
+                        AnyView(PinnedCard(title: tab.title, systemImage: tab.systemImage, width: r.width * scale, height: r.height * scale, selected: nil)
                             .environment(\.tabsKitTheme, theme))
                     },
                     dragKey: nil,
@@ -486,7 +450,7 @@ struct TabOverview<Source: TabsDataSource>: View {
     private func menuSections(_ tab: TabsKitTab) -> [[CardMenuEntry]] {
         let pinned = source.pinnedTabIDs.contains(tab.id)
         var own = source.cardMenu(for: tab).flatMap { $0 }.map { item in
-            CardMenuEntry(title: item.title, symbol: item.systemImage, symbolBundle: item.symbolBundle, destructive: item.isDestructive) { item.action() }
+            CardMenuEntry(title: item.title, symbol: item.systemImage, destructive: item.isDestructive) { item.action() }
         }
         if pinned { own = Array(own.prefix(1)) }
         var main = own
@@ -551,7 +515,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis").font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))
+                    Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
                         .frame(width: d, height: d).contentShape(.rect)
                 }
                 .disabled(selection.isEmpty)
@@ -561,11 +525,9 @@ struct TabOverview<Source: TabsDataSource>: View {
             .padding(.horizontal, 6)
             .glassEffect(.regular.interactive(), in: .capsule)
             .fixedSize()
-            // Leading edge 20 pt in, whatever the group's width at this size.
-            .frame(width: layout.size.width - 40, alignment: .leading)
-            .position(x: layout.size.width / 2, y: y)
+            .position(x: 20 + 70, y: y)
             Button { endSelecting() } label: {
-                Image(systemName: "checkmark").font(.system(size: theme.metrics.doneGlyph, weight: .semibold)).foregroundStyle(.white)
+                Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: d, height: d).contentShape(.circle)
             }
             .buttonStyle(.plain)
@@ -587,11 +549,10 @@ struct TabOverview<Source: TabsDataSource>: View {
         let y = layout.safeTop + 4 + d / 2
         return ZStack(alignment: .topLeading) {
             Menu {
-                source.overviewMenuContent()
                 Button("Close All Tabs", systemImage: "xmark", role: .destructive, action: onCloseAll)
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(theme.colors.label)
                     .frame(width: d, height: d)
                     .contentShape(.circle)
@@ -599,7 +560,6 @@ struct TabOverview<Source: TabsDataSource>: View {
             .glassEffect(.regular.interactive(), in: .circle)
             .position(x: layout.size.width - 20 - d / 2, y: y)
             .accessibilityLabel("More")
-            .accessibilityIdentifier("tabs.overview.more")
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
@@ -658,7 +618,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(theme.colors.label)
                 .padding(.horizontal, 22)
-                .frame(height: theme.metrics.overviewTopControl)
+                .frame(height: 48)
                 .glassEffect(.regular, in: .capsule)
                 .position(x: layout.size.width / 2, y: bar.midY)
                 // Safari swaps the count at once (no crossfade).
@@ -667,9 +627,9 @@ struct TabOverview<Source: TabsDataSource>: View {
 
             if !selecting {
             Button(action: onDone) {
-                Image(systemName: "checkmark").font(.system(size: theme.metrics.doneGlyph, weight: .semibold))
+                Image(systemName: "checkmark").font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: theme.metrics.overviewTopControl, height: theme.metrics.overviewTopControl).contentShape(.circle)
+                    .frame(width: 48, height: 48).contentShape(.circle)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
@@ -684,7 +644,7 @@ struct TabOverview<Source: TabsDataSource>: View {
     private var plusGlyph: some View {
         Image(systemName: "plus").font(.system(size: 22, weight: .regular))
             .foregroundStyle(theme.colors.label)
-            .frame(width: theme.metrics.overviewTopControl, height: theme.metrics.overviewTopControl).contentShape(.circle)
+            .frame(width: 48, height: 48).contentShape(.circle)
     }
 }
 
@@ -708,7 +668,6 @@ struct CardMenuPreview<Content: View>: View {
 struct PinnedCard: View {
     var title: String
     var systemImage: String
-    var icon: UIImage?
     var width: CGFloat
     var height: CGFloat
     var selected: Bool?
@@ -716,7 +675,7 @@ struct PinnedCard: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            TabGlyph(icon: icon, systemImage: systemImage, size: 15, tint: .white.opacity(0.6))
+            Image(systemName: systemImage).font(.system(size: 15)).foregroundStyle(.white.opacity(0.6))
             Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
             Spacer(minLength: 4)
             ZStack {

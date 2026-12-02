@@ -58,7 +58,7 @@ extension DaemonService {
             return .success(value)
         } catch {
             Self.checkStandInRollback(intent, error: error, label: label)
-            store.rejectIntent(transaction, failure: error)
+            store.rejectIntent(transaction)
             logger.error("\(label, privacy: .public) rejected: \(String(describing: error), privacy: .public)")
             await closeTicket(ticket, label: label, error: error)
             return .failure(error)

@@ -1,7 +1,6 @@
 import CmuxNextActions
 import CmuxNextBridge
 import CmuxNextLayout
-import CmuxNextWindowRules
 
 /// Hide Tab Bar / Show Tab Bar and New Horizontal Tab (cx-soza): a pane's own
 /// tab bar choice (``PaneTabBarChoices``, the only way a tab bar hides), and
@@ -46,24 +45,17 @@ enum PaneTabBarHandlers {
         }
     }
 
-    /// Why `controller` takes no new tab, or nil (Rust's `tabs::panes::tab_bar`).
+    /// Why `controller` takes no new tab, or nil.
     static func noTabBarReason(_ controller: PaneController) -> String? {
-        reason(tabBar(controller)?.newTab)
+        if controller.isPinnedDockPane { return RefusalStrings.chiefPaneHasNoTabBar }
+        return noToggleReason(controller)
     }
 
     /// Why `controller`'s tab bar cannot be shown or hidden, or nil: an app's pane has none, and
     /// neither has the Home Chief pane while it holds only Home.
     static func noToggleReason(_ controller: PaneController) -> String? {
-        reason(tabBar(controller)?.toggle)
-    }
-
-    private static func tabBar(_ controller: PaneController) -> WindowRules.TabBar? {
-        WindowRules().tabBar(appPane: controller.isAppPane, pinnedDock: controller.isPinnedDockPane,
-                             pinnedDockHidesTabBar: controller.pinnedDockHidesTabBar)
-    }
-
-    private static func reason(_ key: String?) -> String? {
-        key.flatMap { ["appPaneHasNoTabBar": RefusalStrings.appPaneHasNoTabBar, "chiefPaneHasNoTabBar": RefusalStrings.chiefPaneHasNoTabBar][$0] }
+        if controller.isAppPane { return RefusalStrings.appPaneHasNoTabBar }
+        return controller.pinnedDockHidesTabBar ? RefusalStrings.chiefPaneHasNoTabBar : nil
     }
 }
 
@@ -98,5 +90,5 @@ extension PaneController {
 
 /// The toggle's title while the pane shows its tab bar (Handlers.xcstrings).
 enum PaneTabBarStrings {
-    static var hide: String { String(localized: "paneTabBar.hide", defaultValue: "Hide Tab Bar", table: "Handlers", bundle: .module.inAppLanguage) }
+    static var hide: String { String(localized: "paneTabBar.hide", defaultValue: "Hide Tab Bar", table: "Handlers", bundle: .module) }
 }

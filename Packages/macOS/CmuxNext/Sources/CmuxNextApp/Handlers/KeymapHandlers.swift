@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextActions
 import CmuxNextSettings
-import CmuxNextWindowRules
 
 /// Base Keymap… (`settings base-keymap`): switches cmux.json's shortcuts to
 /// a preset (cmux, iTerm2, Terminal.app, tmux with its `ctrl+b` chords), as
@@ -41,11 +40,13 @@ enum KeymapHandlers {
     @MainActor private static func toast(_ plan: ShortcutKeymapPlan, registry: ActionRegistry, in window: NSWindow?,
                                          undo: @escaping @MainActor () -> Void) {
         guard let window = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return }
-        // What it says is Rust's (cmux-window-rules `appearance::keymap_toast`).
-        guard let says = WindowRules().keymapToast(preset: plan.preset.rawValue, changed: plan.changes.map(\.actionID)) else { return }
-        let parts = says.lines.map { ["noChanges": KeymapStrings.noChanges, "iTerm2Numbers": KeymapStrings.iTerm2Numbers][$0] ?? KeymapStrings.title(presetName(plan.preset, registry)) }
-        let toast = CmuxToast(id: toastID, message: parts.joined(separator: " "), action: says.undo ? .undo() : nil,
-                              duration: .seconds(says.seconds))
+        var parts = [KeymapStrings.title(presetName(plan.preset, registry))]
+        if plan.isEmpty { parts.append(KeymapStrings.noChanges) }
+        if plan.preset == .iTerm2, plan.changes.contains(where: { $0.actionID == "selectSurfaceByNumber" }) {
+            parts.append(KeymapStrings.iTerm2Numbers)
+        }
+        let toast = CmuxToast(id: toastID, message: parts.joined(separator: " "), action: plan.isEmpty ? nil : .undo(),
+                              duration: .seconds(plan.isEmpty ? 6 : 10))
         let handle = CmuxToastCenter.shared.show(toast, in: window)
         handle.onAction = undo
     }
@@ -60,7 +61,7 @@ enum KeymapHandlers {
 
 enum KeymapStrings {
     private static func text(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, table: "Keymap", bundle: .module.inAppLanguage)
+        String(localized: key, defaultValue: value, table: "Keymap", bundle: .module)
     }
 
     private static func format(_ key: StaticString, _ value: String.LocalizationValue, _ arguments: any CVarArg...) -> String {

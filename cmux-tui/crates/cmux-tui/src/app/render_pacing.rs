@@ -25,13 +25,12 @@ impl TerminalPaintPacer {
         Self { next_paint_at: now + TERMINAL_PAINT_CADENCE, pending: false }
     }
 
-    /// `None` (no timeout) waits for an event; a pending paint bounds it.
-    pub(super) fn wait_timeout(&self, timeout: Option<Duration>, now: Instant) -> Option<Duration> {
-        if !self.pending {
-            return timeout;
+    pub(super) fn wait_timeout(&self, timeout: Duration, now: Instant) -> Duration {
+        if self.pending {
+            timeout.min(self.next_paint_at.saturating_duration_since(now))
+        } else {
+            timeout
         }
-        let paint = self.next_paint_at.saturating_duration_since(now);
-        Some(timeout.map_or(paint, |timeout| timeout.min(paint)))
     }
 
     pub(super) fn schedule(&mut self, action: RenderAction, now: Instant) -> RenderAction {

@@ -6,7 +6,6 @@
 // printed them, which is how the host finds it in its own read of the file's diff.
 import { afterAll, expect, jest, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -56,9 +55,13 @@ const { pageError } = await import("../src/pages/shared/pageClient");
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root.unmount());
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const label = createDiffViewerLabelResolver(undefined, { language: "en" });

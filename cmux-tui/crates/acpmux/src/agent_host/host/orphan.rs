@@ -14,34 +14,6 @@ const ORPHAN_END_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 /// own wait for the answer (`link::connect`).
 const HELLO_LINGER: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// How long the end of the harness group waits for a blocking thread to read the process tree
-/// before it reads it on the event loop itself ([`blocking_or_inline`]).
-// timeout: a blocking thread that never comes (a pids cap at its spawn) must not wedge the host.
-const TREE_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// `work` on a blocking thread, or inline on the caller's task once `wait` passed with no thread
-/// taking it. A host's runtime has one thread of its own: its one blocking thread waits on the
-/// harness for its whole life (`wait_exit_unreaped`), so any other blocking work needs a new one.
-/// When that thread cannot be made (EAGAIN under a cgroup's `pids.max`), tokio queues the work
-/// until a thread is free, which here is never: the event loop stopped for good, and every daemon
-/// that connected after waited on a hello no one read.
-pub(super) async fn blocking_or_inline<T, F>(wait: std::time::Duration, work: F) -> T
-where
-    T: Send + 'static,
-    F: Fn() -> T + Send + Sync + 'static,
-{
-    let work = Arc::new(work);
-    let queued = work.clone();
-    match tokio::time::timeout(wait, tokio::task::spawn_blocking(move || queued())).await {
-        Ok(Ok(value)) => value,
-        // A panic, or no thread in time: the queued copy, if it ever runs, only reads.
-        Ok(Err(_)) | Err(_) => {
-            tracing::warn!("no blocking thread within {wait:?}; reading on the event loop");
-            work()
-        }
-    }
-}
-
 /// What a host with no controller still holds for a next daemon ([`OrphanExit`]).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Pending {
@@ -182,10 +154,11 @@ impl State {
         if let Some(pg) =
             self.pgid.filter(|_| self.leader_alive.load(std::sync::atomic::Ordering::SeqCst))
         {
-            let roots = self.under_roots();
-            self.under =
-                blocking_or_inline(TREE_READ_WAIT, move || super::super::tree::descendants(&roots))
-                    .await;
+            self.under = tokio::task::spawn_blocking(|| {
+                super::super::tree::descendants(&[std::process::id()])
+            })
+            .await
+            .unwrap_or_default();
             // SAFETY: the harness leads this process group.
             unsafe { libc::killpg(pg, libc::SIGTERM) };
             let alive = self.leader_alive.clone();
@@ -342,7 +315,7 @@ impl State {
                 let (events, generation) = (events.clone(), self.orphan.generation);
                 // task-owner: one census, bounded by its own budget (`hub/idle_census.rs`).
                 tokio::spawn(async move {
-                    let clear = crate::sidecar_census::host_census(pid, exit, given).await;
+                    let clear = crate::hub::host_census(pid, exit, given).await;
                     let _ = events.send(Event::Orphan(generation, Some(clear))).await;
                 });
             }
@@ -366,6 +339,58 @@ impl State {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "orphan_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::{Entry, OrphanStep, Pending, TapDir, hello_waits, needs_a_daemon, orphan_step};
+    use std::time::Duration;
+
+    /// A host with no controller looks at its agent only once its whole wait passed, ends it
+    /// (after the census) only when nothing is pending, and otherwise looks again a wait later.
+    #[test]
+    fn an_orphaned_host_ends_only_an_idle_agent_after_its_wait() {
+        let wait = Duration::from_secs(600);
+        let idle = Pending::default();
+        assert_eq!(orphan_step(wait, Duration::ZERO, idle), OrphanStep::Wait(wait));
+        assert_eq!(
+            orphan_step(wait, Duration::from_secs(590), idle),
+            OrphanStep::Wait(Duration::from_secs(10))
+        );
+        assert_eq!(orphan_step(wait, wait, idle), OrphanStep::Census);
+        assert_eq!(orphan_step(wait, wait * 5, idle), OrphanStep::Census);
+        for busy in [
+            Pending { requests: 1, ..idle },
+            Pending { unwritten: 1, ..idle },
+            Pending { unlogged: 1, ..idle },
+            Pending { translator: true, ..idle },
+            Pending { connections: 1, ..idle },
+        ] {
+            assert_eq!(orphan_step(wait, wait * 5, busy), OrphanStep::Wait(wait), "{busy:?}");
+        }
+    }
+
+    /// Output no daemon logged keeps the host; stderr, raw taps and the exit do not.
+    #[test]
+    fn only_what_a_next_daemon_needs_keeps_an_orphaned_host() {
+        let msg = serde_json::json!({"jsonrpc": "2.0", "method": "session/update"});
+        assert!(needs_a_daemon(&Entry::In { msg: msg.clone() }));
+        assert!(needs_a_daemon(&Entry::Tap { dir: TapDir::Out, msg: msg.clone() }));
+        assert!(!needs_a_daemon(&Entry::Tap { dir: TapDir::In, msg }));
+        assert!(!needs_a_daemon(&Entry::Err { line: "warn".into() }));
+        assert!(!needs_a_daemon(&Entry::Exit { code: Some(0) }));
+    }
+
+    /// A daemon that connects while the host ends its harness waits until the exit entry is in
+    /// the log, so its log has the exit and it never starts a turn on a dying harness. The waiter
+    /// task marks the leader reaped before the main loop logs the exit, so "reaped" is not
+    /// "exit in" (orphan_exit `a_daemon_connecting_while_the_harness_ends_is_told_it_exited`,
+    /// `last_h` 0, red on base). It never waits past the end's deadline, nor while only a daemon
+    /// can drain the output the buffer cap holds back after the reap (review of #30897).
+    #[test]
+    fn a_hello_during_the_end_waits_for_the_exit_entry() {
+        // (exit_in, given_up, reaped_and_held_back) -> waits
+        assert!(hello_waits(false, false, false), "reaped or not, the exit is not logged yet");
+        assert!(!hello_waits(true, false, false), "the exit is in");
+        assert!(!hello_waits(false, true, false), "the end stopped waiting for the exit");
+        assert!(!hello_waits(false, false, true), "only a daemon can drain the capped output");
+    }
+}

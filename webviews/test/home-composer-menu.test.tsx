@@ -5,14 +5,10 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { ComposerEditCommand } from "../src/pages/home-channels/composerEdit";
+import { Composer } from "../src/pages/home-channels/Composer";
+import { ComposerEdit, type ComposerEditCommand } from "../src/pages/home-channels/composerEdit";
 import table from "../src/pages/home-channels/generated/strings.json";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { Composer } = await importWithDom(() => import("../src/pages/home-channels/Composer"));
-const { ComposerEdit } = await importWithDom(() => import("../src/pages/home-channels/composerEdit"));
-const { createStrings } = await importWithDom(() => import("../src/pages/shared/i18n"));
+import { createStrings } from "../src/pages/shared/i18n";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -60,10 +56,9 @@ function installDom(): HTMLElement {
   return dom.window.document.getElementById("root")!;
 }
 
-afterEach(async () => {
+afterEach(() => {
   if (root) act(() => root!.unmount());
   root = undefined;
-  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {

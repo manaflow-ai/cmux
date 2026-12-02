@@ -147,14 +147,13 @@ final class SentAttachmentThumbnails {
         order.removeAll { images[$0] == nil }
     }
 
-    /// The sent pictures of `turns` (images, and videos' posters) that have their bytes, at the
-    /// size their bubbles draw them (`SentAttachments`).
+    /// The sent images of `turns` that have their bytes, at the size their bubbles draw them.
     private func wanted(_ turns: [AgentTurn]) -> [(key: String, data: Data, side: CGFloat)] {
         var out: [(String, Data, CGFloat)] = []
         for turn in turns {
-            let images = turn.attachments.filter(SentAttachments.isVisual)
+            let images = turn.attachments.filter { $0.kind == .image }
             let side = Self.side(Self.size(images: images.count))
-            for attachment in images.prefix(3).compactMap(\.picture) {
+            for attachment in images.prefix(3) {
                 guard let data = attachment.data else { continue }
                 out.append((Self.key(attachment, data: data, side: side), data, side))
             }

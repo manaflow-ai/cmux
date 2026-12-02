@@ -6,7 +6,6 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -36,15 +35,18 @@ beforeAll(() => {
   host = window.document.getElementById("root")!;
 });
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root?.unmount());
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 test("the floating chat's header and compact bar follow the App and ask it to change the panel", async () => {
   const { createRoot } = await import("react-dom/client");
   const { QuickSurface } = await import("../src/agent-session/acpmux/QuickSurface");
-  const { floatingStatus } = await import("../src/agent-session/acpmux/floatingChatModel");
+  const { floatingStatus } = await import("../src/agent-session/acpmux/FloatingChat");
   const { useFloatingState } = await import("../src/agent-session/acpmux/floatingState");
   const { applyHostEvent } = await import("../src/agent-session/acpmux/pageHost");
   const asked: string[] = [];
@@ -143,7 +145,7 @@ test("a chat tab's menu offers the floating chat only while the App says it is o
 });
 
 test("Include focused tab attaches what the App read as one chip, or nothing", async () => {
-  const { contextAttachment } = await import("../src/agent-session/acpmux/floatingChatModel");
+  const { contextAttachment } = await import("../src/agent-session/acpmux/FloatingChat");
   const { promptText } = await import("../src/agent-session/acpmux/attachments");
   const chip = contextAttachment(
     { name: "zsh · ~/src/app (selection)", text: "error: no such module 'Upload'" },

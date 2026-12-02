@@ -8,13 +8,13 @@
   align-self: flex-start;
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-1);
+  gap: 4px;
   width: min(100%, 360px);
   box-sizing: border-box;
-  margin: var(--ds-space-1) 0;
-  padding: var(--ds-space-2) var(--ds-space-4) var(--ds-space-3);
+  margin: 4px 0;
+  padding: 8px 16px 12px;
   border: 1px solid var(--agent-hairline, color-mix(in oklab, currentColor 12%, transparent));
-  border-radius: var(--grid-cards-radius);
+  border-radius: 10px;
   background: none;
   color: inherit;
   font: inherit;
@@ -39,7 +39,7 @@
   height: calc(var(--ds-control-icon) + 2px);
   padding: 0;
   border: 0;
-  border-radius: var(--ds-radius-control);
+  border-radius: 5px;
   background: none;
   color: var(--agent-muted);
 }
@@ -62,7 +62,7 @@
 .acpmux-workflow-card__head {
   display: flex;
   align-items: center;
-  gap: var(--ds-space-2);
+  gap: 8px;
   min-width: 0;
   line-height: 20px;
   padding-right: var(--ds-control-row);
@@ -80,7 +80,7 @@
 }
 .acpmux-workflow-card__meta {
   display: flex;
-  gap: var(--ds-space-2);
+  gap: 8px;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -89,22 +89,6 @@
   font-variant-numeric: tabular-nums;
   line-height: 18px;
   letter-spacing: var(--text-detail--letter-spacing);
-}
-/* The running phase names give way first, so the count, the clock, the tokens and the model stay. */
-.acpmux-workflow-card__meta > span,
-.acpmux-workflow-card__focus > span {
-  flex: none;
-}
-.acpmux-workflow-card__meta > .acpmux-workflow-card__running,
-.acpmux-workflow-card__focus > .acpmux-workflow-card__running {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* Whose line it is, at the row's weight, so five running agents never read as one. */
-.acpmux-workflow-card__agent {
-  color: var(--agent-text);
 }
 .acpmux-workflow-card__latest,
 .acpmux-workflow-card__focus {
@@ -119,13 +103,13 @@
 }
 .acpmux-workflow-card__focus {
   display: flex;
-  gap: var(--ds-space-2);
+  gap: 8px;
 }
 .acpmux-workflow-card__progress {
   display: block;
   height: var(--acpmux-workflow-bar-height);
   overflow: hidden;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: color-mix(in oklab, var(--agent-muted) 18%, transparent);
 }
 .acpmux-workflow-card__progress > span {
@@ -139,7 +123,7 @@
 }
 .acpmux-workflow-card__phases {
   display: flex;
-  gap: var(--ds-space-1);
+  gap: 4px;
   min-width: 0;
   overflow: hidden;
 }
@@ -147,7 +131,7 @@
   flex: 1 1 0;
   min-width: 14px;
   height: var(--acpmux-workflow-bar-height);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: color-mix(in oklab, var(--agent-muted) 24%, transparent);
 }
 .acpmux-workflow-card__phases > span[data-state="completed"] {

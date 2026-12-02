@@ -116,20 +116,3 @@ fn cmux_next_machine_identity_reader_malformed_metadata_options_are_refused() {
         assert_eq!(reply["ok"], false, "a malformed option must be refused: {reply}");
     }
 }
-
-#[test]
-fn cmux_next_machine_identity_reader_revisions_name_the_oldest_client_protocol() {
-    // A newer daemon tells an older client the oldest protocol it serves
-    // (cmux-daemon-conn-core handshake::protocol_verdict reads `min_protocol`);
-    // the default reply stays the frozen shape above.
-    let mux = mux();
-    let reply = identify(&mux, json!({"revisions":true}));
-    assert_eq!(reply["ok"], true, "{reply}");
-    assert_eq!(
-        reply["data"]["min_protocol"],
-        json!(identify_reply::parts::MIN_CLIENT_PROTOCOL_VERSION)
-    );
-    assert_eq!(reply["data"]["protocol"], json!(PROTOCOL_VERSION));
-    const { assert!(identify_reply::parts::MIN_CLIENT_PROTOCOL_VERSION <= PROTOCOL_VERSION) };
-    assert!(identify(&mux, json!({}))["data"].get("min_protocol").is_none());
-}

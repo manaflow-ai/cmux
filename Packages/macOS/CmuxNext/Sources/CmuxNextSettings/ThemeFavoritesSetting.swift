@@ -1,3 +1,4 @@
+import CmuxNextDesign
 public import Foundation
 
 /// `appearance.favoriteThemes` and `appearance.rotateFavoriteThemes` in cmux.json: the themes starred
@@ -5,20 +6,42 @@ public import Foundation
 /// starred theme (Leo, 2026-10-20: "you should also be able to star themes and pick from them and
 /// maybe even be able to have them rotate"). The pick is pure; the app's launch writes it.
 public nonisolated struct ThemeFavoritesSetting: Sendable {
+    public let configPath = ["appearance", "favoriteThemes"]
+    public let rotationPath = ["appearance", "rotateFavoriteThemes"]
+
+    /// When launch turns to the next starred theme.
+    public enum Rotation: String, CaseIterable, Sendable {
+        case off
+        /// Every launch.
+        case launch
+        /// The first launch of each day.
+        case daily
+    }
+
     public init() {}
 
     /// The starred theme names in the order they were starred: one theme name each, as the pickers
     /// write it (no pair, no padding), without repeats.
     public func favorites(_ root: JSONValue) -> [String] {
-        (SettingsRust.answer("theme.favorites", ["root": root])["favorites"]?.arrayValue ?? []).compactMap(\.stringValue)
+        var seen = Set<String>()
+        return (root.value(at: configPath)?.arrayValue ?? []).compactMap { item in
+            guard let name = item.stringValue, let spec = ThemeSpec(name), spec.light == name, spec.dark == name,
+                  seen.insert(name).inserted else { return nil }
+            return name
+        }
+    }
+
+    /// A missing or unknown value is off.
+    public func rotation(_ root: JSONValue) -> Rotation {
+        root.value(at: rotationPath)?.stringValue.flatMap(Rotation.init(rawValue:)) ?? .off
     }
 
     /// The starred theme after `current`, wrapping; the first when `current` is none of them. Nil
     /// with fewer than two, where there is nothing to turn to.
     public static func next(after current: String?, in favorites: [String]) -> String? {
-        SettingsRust.answer("theme.favorite_next", [
-            "current": current.map(JSONValue.string) ?? .null, "favorites": .array(favorites.map(JSONValue.string)),
-        ])["next"]?.stringValue
+        guard favorites.count >= 2 else { return nil }
+        guard let current, let index = favorites.firstIndex(of: current) else { return favorites[0] }
+        return favorites[(index + 1) % favorites.count]
     }
 
     /// The theme launch writes to `appearance.theme`, or nil to leave it. `today` and `lastDay` are
@@ -26,9 +49,14 @@ public nonisolated struct ThemeFavoritesSetting: Sendable {
     /// (Match System Appearance) is left alone, even one naming the same theme twice or one side
     /// only: one starred theme would replace both sides and turn Match System Appearance off.
     public func rotated(_ root: JSONValue, today: String, lastDay: String?) -> String? {
-        SettingsRust.answer("theme.favorite_rotated", [
-            "root": root, "today": .string(today), "last_day": lastDay.map(JSONValue.string) ?? .null,
-        ])["next"]?.stringValue
+        switch rotation(root) {
+        case .off: return nil
+        case .daily where lastDay == today: return nil
+        case .launch, .daily: break
+        }
+        let current = root.value(at: AppThemeSetting().configPath)?.stringValue
+        if let current, ThemeSpec(current)?.isPair ?? false { return nil }
+        return Self.next(after: current, in: favorites(root))
     }
 
     /// The local day of `date`, such as "2026-10-20".

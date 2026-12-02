@@ -11,10 +11,8 @@ extension UpdaterService {
     public var stagedHighlights: UpdateHighlights? {
         guard let version = stagedVersion ?? stagedNotes?.shortVersion else { return nil }
         let build = stagedBuild() ?? stagedNotes?.build ?? version
-        var highlights = UpdateHighlights(version: version, build: build, fromVersion: identity.shortVersion,
-                                          fromBuild: identity.build, notes: stagedNotes, appcast: stagedChangelog)
-        highlights.pullRequests = stagedPullRequests.flatMap { $0.isEmpty ? nil : $0 }
-        return highlights
+        return UpdateHighlights(version: version, build: build, fromVersion: identity.shortVersion, fromBuild: identity.build,
+                                notes: stagedNotes, appcast: stagedChangelog)
     }
 
     /// The highlights of the update this launch completed, for the "cmux
@@ -51,12 +49,12 @@ extension UpdaterService {
     /// "See all changes": the changelog page for the releases after this
     /// build up to the staged one. Without signed notes for the staged build
     /// (a feed that publishes none) the page would be empty: the appcast's
-    /// web release notes open instead, when it names them. `focus` scrolls the page to one change.
+    /// web release notes open instead, when it names them.
     @discardableResult
-    public func openStagedChangelog(focus: ChangelogFocus? = nil) -> Bool {
+    public func openStagedChangelog() -> Bool {
         if stagedNotes == nil, let url = stagedReleaseNotesURL, let open = openReleaseNotesURL { return open(url) }
         guard let span = stagedHighlights?.changelog else { return openChangelog?() ?? false }
-        if let open = openChangelogSpan, open(span.from, span.to, focus) { return true }
+        if let open = openChangelogSpan, open(span.from, span.to) { return true }
         // The changelog page is a preview surface. If it is disabled after
         // the update was staged, keep the action useful by opening the
         // signed release-notes URL from the appcast instead.

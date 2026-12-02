@@ -31,7 +31,7 @@
 }
 .cv-lane-batch__toggle:hover,
 .cv-lane-batch__toggle:focus-visible {
-  background: var(--ds-surface-hover);
+  background: color-mix(in srgb, var(--cv-text) 6%, transparent);
 }
 .cv-lane-batch__body {
   padding-inline-start: var(--ds-space-5);
@@ -42,12 +42,12 @@
 .cv-lane-batch[data-kind="inbox"] > .cv-lane-batch__body {
   padding-inline-start: 0;
 }
-/* A report's line hovers as every received line and tool row does: no fill, its words lighting to the
-   text tone (AgentMessageRow.css), the sender's chip lighting alone. Its toggle drew its own rounded
-   fill, a box around the summary alone that did not line up with the chip (Leo, on that box: "bad
-   highlight here"). */
+/* A report's sender remains a separate target; only its disclosure lights on hover. */
 .cv-received.cv-lane-notice > .cv-disclosure__line:hover,
 .cv-received.cv-lane-notice > .cv-disclosure__line:focus-within,
 .cv-received.cv-lane-notice > .cv-disclosure__line:has([aria-haspopup="menu"][aria-expanded="true"]) {
   background: none;
+}
+.cv-received.cv-lane-notice .cv-disclosure__toggle:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--cv-text) 6%, transparent);
 }

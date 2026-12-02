@@ -76,7 +76,7 @@ fn cloud_repo_connect_then_same_add_resumes_without_message() {
     assert_eq!(error["code"], "repo.needs_github");
     assert_eq!(error["retry"]["args"], args("project"));
     assert_eq!(error["retry"]["wait_action"], "cloud.repo.wait_github");
-    assert!(error["message"].as_str().unwrap().contains("on its own"));
+    assert!(error["message"].as_str().unwrap().contains("automatically"));
     let fake = Fake { installation: vec![repo("org/project", "installation")], ..fake };
     *fake.install_url.borrow_mut() = None;
     let done = add(&fake, &error["retry"]["args"]).unwrap();
@@ -119,22 +119,13 @@ fn cloud_repo_typed_seed_failures_have_next_action() {
             error["code"],
             if code == "seed.needs_github" { "repo.needs_github" } else { code }
         );
-        let message = error["message"].as_str().unwrap().to_ascii_lowercase();
-        // The next action itself, never a bare "retry".
-        assert!(!message.contains("retry") && !message.contains("try again"), "{code}: {message}");
-        let action = if code == "seed.needs_github" {
-            "connect"
-        } else if code == "seed.unknown_job" {
-            "adding the repository"
-        } else {
-            match code {
-                "seed.disk_full" => "free disk space",
-                "seed.clone_failed" => "check",
-                "seed.unavailable" => "open a chat",
-                _ => "choose",
-            }
-        };
-        assert!(message.contains(action), "{code}: {message}");
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .to_ascii_lowercase()
+                .contains(if code == "seed.needs_github" { "connect" } else { "retry" })
+        );
         assert!(fake.records.borrow().is_empty());
     }
 }
@@ -210,9 +201,33 @@ fn cloud_repo_recovery_strips_wire_fields_and_access_denial_names_org() {
     assert_eq!(error["code"], "repo.no_access");
     assert_eq!(error["org"], "org");
     assert_eq!(error["install_url"], "https://github.com/install");
-    assert_eq!(error["retry"]["action"], "cloud.repo.add");
-    assert_eq!(error["retry"]["args"]["repo"], "private");
-    assert!(error["retry"].get("wait_action").is_none());
+}
+
+#[test]
+fn cloud_repo_remote_gate_never_exports_mac_projects_or_accepts_lookalike_commands() {
+    use crate::server::RemoteGate;
+    let peer =
+        crate::server::RemotePeer { install: "i".into(), user: "u".into(), team: "t".into() };
+    for cmd in [
+        "cloud.repo.add",
+        "cloud.repo.list",
+        "cloud.repo.attached",
+        "cloud.repo.sync",
+        "cloud.repo.wait_github",
+    ] {
+        assert!(
+            crate::server::FsGate.admit(&peer, &json!({"cmd":cmd,"session":"chat"}).to_string())
+        );
+    }
+    for value in [
+        json!({"cmd":"cloud.repo.local"}),
+        json!({"cmd":"cloud.repo.remember"}),
+        json!({"cmd":"cloud.repo.addx"}),
+        json!({"cmd":"cloud.repo.add","protocol":"cmux.protocol/2"}),
+        json!({"cmd":"ping","note":"cloud.repo.add"}),
+    ] {
+        assert!(!crate::server::FsGate.admit(&peer, &value.to_string()));
+    }
 }
 
 // Shared hostile-link corpus exercises the same validator at every boundary.

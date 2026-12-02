@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextHomeModel
+import CmuxNextHome
 @testable import CmuxNextHomeEngine
 import Testing
 

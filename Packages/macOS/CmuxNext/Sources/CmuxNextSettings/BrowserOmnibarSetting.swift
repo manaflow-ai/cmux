@@ -10,9 +10,8 @@ import Foundation
 ///     "search": "https://example.com/search?q=%s",
 ///     "suggest": "https://example.com/suggest?q=%s"   // optional, OpenSearch JSON
 ///   },
-///   "omnibar": { "remoteSuggestions": true, "inlineAutocomplete": true, "maxRows": 6, "calculator": true,
+///   "omnibar": { "remoteSuggestions": true, "inlineAutocomplete": true, "maxRows": 8, "calculator": true,
 ///                "showFullURLs": false,         // the whole address, scheme and www. included
-///                "quietIcons": false,           // fade the site-info icon and star until hover or focus
 ///                // the bar's look (cx-gkz5):
 ///                "glass": "off",                // transparent, regular, clear
 ///                "glassTint": "background",     // accent, none
@@ -27,10 +26,37 @@ import Foundation
 /// ```
 ///
 /// `%s` or `{searchTerms}` marks where the typed text goes. A bad value is
-/// that key's default plus a diagnostic at its key. Each key's path, default, range and words
-/// (`searchEngineValues`: the built-in engines, then `custom`) come from
-/// schemas/settings/source/browser.json (SettingsSchema+Browser.generated.swift).
+/// that key's default plus a diagnostic at its key.
 public nonisolated struct BrowserOmnibarSetting: Sendable, Hashable {
+    public static let searchEnginePath = ["browser", "searchEngine"]
+    public static let customSearchPath = ["browser", "customSearchEngine", "search"]
+    public static let customSuggestPath = ["browser", "customSearchEngine", "suggest"]
+    public static let remoteSuggestionsPath = ["browser", "omnibar", "remoteSuggestions"]
+    public static let inlineAutocompletePath = ["browser", "omnibar", "inlineAutocomplete"]
+    public static let maxRowsPath = ["browser", "omnibar", "maxRows"]
+    public static let calculatorPath = ["browser", "omnibar", "calculator"]
+    /// Chrome's "Always show full URLs" (the address bar's right-click menu).
+    public static let showFullURLsPath = ["browser", "omnibar", "showFullURLs"]
+    public static let glassPath = ["browser", "omnibar", "glass"]
+    public static let glassTintPath = ["browser", "omnibar", "glassTint"]
+    public static let glassTintStrengthPath = ["browser", "omnibar", "glassTintStrength"]
+    public static let cornerRadiusPath = ["browser", "omnibar", "cornerRadius"]
+    public static let shadowPath = ["browser", "omnibar", "shadow"]
+    public static let backgroundOpacityPath = ["browser", "omnibar", "backgroundOpacity"]
+    /// The bar's height and text size; `density` (the default) follows the density preset.
+    public static let heightPath = ["browser", "omnibar", "height"]
+    public static let fontSizePath = ["browser", "omnibar", "fontSize"]
+    /// `height` points (the bar still grows to fit its text, `OmnibarMetrics`).
+    public static let heightRange: ClosedRange<Double> = 20...56
+    /// `fontSize` points.
+    public static let fontSizeRange: ClosedRange<Double> = 10...24
+    /// The paths whose number is clamped into range (with a diagnostic) instead of refused.
+    static let clampedPaths: [[String]: ClosedRange<Double>] = [heightPath: heightRange, fontSizePath: fontSizeRange]
+    /// `cornerRadius` points; the words are `theme` and `capsule`.
+    public static let cornerRadiusRange: ClosedRange<Double> = 0...16
+    /// The built-in engines, then `custom`.
+    public static let engines = ["google", "duckduckgo", "bing", "brave", "kagi", "custom"]
+    public static let maxRowsRange: ClosedRange<Double> = 3...15
     /// The custom engine's addresses: each must mark where the typed text goes.
     public static let templatePaths = [customSearchPath, customSuggestPath]
 
@@ -39,29 +65,31 @@ public nonisolated struct BrowserOmnibarSetting: Sendable, Hashable {
     /// same page whatever was typed, so it is refused when written and
     /// reported when loaded.
     public static func isSearchTemplate(_ text: String) -> Bool {
-        SettingsRust.answer("omnibar.search_template", ["text": .string(text)])["valid"]?.boolValue ?? false
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty { return true }
+        guard trimmed.contains("%s") || trimmed.contains("{searchTerms}") else { return false }
+        return BrowserNewTabPage.url(from: trimmed.replacingOccurrences(of: "%s", with: "x")
+            .replacingOccurrences(of: "{searchTerms}", with: "x")) != nil
     }
 
-    public var searchEngine = BrowserOmnibarSetting.searchEngineDefault
-    public var customSearch = BrowserOmnibarSetting.customSearchDefault
-    public var customSuggest = BrowserOmnibarSetting.customSuggestDefault
-    public var remoteSuggestions = BrowserOmnibarSetting.remoteSuggestionsDefault
-    public var inlineAutocomplete = BrowserOmnibarSetting.inlineAutocompleteDefault
-    public var maxRows = Int(BrowserOmnibarSetting.maxRowsDefault)
-    public var calculator = BrowserOmnibarSetting.calculatorDefault
+    public var searchEngine = "google"
+    public var customSearch = ""
+    public var customSuggest = ""
+    public var remoteSuggestions = true
+    public var inlineAutocomplete = true
+    public var maxRows = 8
+    public var calculator = true
     /// The bar shows the whole address at rest (no elided `https://` or `www.`).
-    public var showFullURLs = BrowserOmnibarSetting.showFullURLsDefault
-    /// The site-info icon and the star fade until the bar is hovered or focused.
-    public var quietIcons = BrowserOmnibarSetting.quietIconsDefault
-    public var glass = BrowserOmnibarSetting.glassDefault
-    public var glassTint = BrowserOmnibarSetting.glassTintDefault
-    public var glassTintStrength = BrowserOmnibarSetting.glassTintStrengthDefault
+    public var showFullURLs = false
+    public var glass = "off"
+    public var glassTint = "background"
+    public var glassTintStrength = 0.35
     /// nil: the theme's radius; `.infinity`: a capsule; else points.
     public var cornerRadius: Double?
-    public var shadow = BrowserOmnibarSetting.shadowDefault
+    public var shadow = false
     /// How much the flat bar covers a see-through window, 0 to 1; 0 keeps
     /// the window's transparency down to the text's legibility floor.
-    public var backgroundOpacity = BrowserOmnibarSetting.backgroundOpacityDefault
+    public var backgroundOpacity = 0.0
     /// The bar's height in points; nil follows density.
     public var height: Double?
     /// The bar's text size in points; nil follows density.
@@ -71,34 +99,32 @@ public nonisolated struct BrowserOmnibarSetting: Sendable, Hashable {
 
     public static let fallback = BrowserOmnibarSetting()
 
-    /// Each key is checked against its schema row (`BrowserSettingsSchema.addressBar`),
+    /// Each key is checked against its schema row (`OmnibarSettingsSchema`),
     /// so the parser and the Settings window agree on what is valid.
     static func parse(_ root: JSONValue, diagnostics: inout [SettingsDiagnostic]) -> BrowserOmnibarSetting {
         var setting = fallback
-        let reply = SettingsRust.answer("omnibar.parse", ["root": root])
-        let invalid = Set(reply["invalid"]?.arrayValue?.compactMap(\.stringValue) ?? [])
-        let clamped = reply["clamped"]?.objectValue ?? [:]
-        for descriptor in BrowserSettingsSchema.addressBar {
-            let key = descriptor.path.joined(separator: ".")
-            guard root.value(at: descriptor.path) != nil else { continue }
-            if let value = clamped[key]?.doubleValue {
+        for descriptor in OmnibarSettingsSchema.descriptors {
+            guard var value = root.value(at: descriptor.path) else { continue }
+            if let range = clampedPaths[descriptor.path], let number = value.doubleValue, number.isFinite, !range.contains(number) {
+                // A size past its range applies at the nearest end, and says so.
+                let clamped = min(max(number, range.lowerBound), range.upperBound)
                 diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: descriptor.id,
-                                                      message: OmnibarSettingsSchema.expectation(descriptor) + "; using \(Int(value))"))
+                                                      message: OmnibarSettingsSchema.expectation(descriptor) + "; using \(Int(clamped))"))
+                value = .number(clamped)
             }
-            guard !invalid.contains(key), let value = reply["values"]?.objectValue?[key] else {
+            guard descriptor.accepts(value) else {
                 diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: descriptor.id, message: OmnibarSettingsSchema.expectation(descriptor)))
                 continue
             }
             switch descriptor.path {
             case searchEnginePath: setting.searchEngine = value.stringValue ?? setting.searchEngine
-            case customSearchPath: setting.customSearch = value.stringValue ?? setting.customSearch
-            case customSuggestPath: setting.customSuggest = value.stringValue ?? setting.customSuggest
-            case remoteSuggestionsPath: setting.remoteSuggestions = value.boolValue ?? setting.remoteSuggestions
-            case inlineAutocompletePath: setting.inlineAutocomplete = value.boolValue ?? setting.inlineAutocomplete
-            case maxRowsPath: setting.maxRows = value.doubleValue.map { Int($0) } ?? setting.maxRows
-            case calculatorPath: setting.calculator = value.boolValue ?? setting.calculator
-            case showFullURLsPath: setting.showFullURLs = value.boolValue ?? setting.showFullURLs
-            case quietIconsPath: setting.quietIcons = value.boolValue ?? setting.quietIcons
+            case customSearchPath: setting.customSearch = value.stringValue ?? ""
+            case customSuggestPath: setting.customSuggest = value.stringValue ?? ""
+            case remoteSuggestionsPath: setting.remoteSuggestions = value.boolValue ?? true
+            case inlineAutocompletePath: setting.inlineAutocomplete = value.boolValue ?? true
+            case maxRowsPath: setting.maxRows = Int(value.doubleValue ?? 8)
+            case calculatorPath: setting.calculator = value.boolValue ?? true
+            case showFullURLsPath: setting.showFullURLs = value.boolValue ?? false
             case glassPath: setting.glass = value.stringValue ?? setting.glass
             case glassTintPath: setting.glassTint = value.stringValue ?? setting.glassTint
             case glassTintStrengthPath: setting.glassTintStrength = value.doubleValue ?? setting.glassTintStrength
@@ -108,7 +134,7 @@ public nonisolated struct BrowserOmnibarSetting: Sendable, Hashable {
                 case "capsule": setting.cornerRadius = .infinity
                 default: setting.cornerRadius = value.doubleValue
                 }
-            case shadowPath: setting.shadow = value.boolValue ?? setting.shadow
+            case shadowPath: setting.shadow = value.boolValue ?? false
             case backgroundOpacityPath: setting.backgroundOpacity = value.doubleValue ?? setting.backgroundOpacity
             case heightPath: setting.height = value.stringValue == "density" ? nil : value.doubleValue
             case fontSizePath: setting.fontSize = value.stringValue == "density" ? nil : value.doubleValue

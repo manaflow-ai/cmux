@@ -1,7 +1,6 @@
 import AppKit
 import CmuxNextBrowser
 import CmuxNextCompat
-import CmuxNextDesign
 import CmuxNextPages
 import Foundation
 import os
@@ -19,7 +18,10 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     private var crashWatch: Task<Void, Never>?
     private var closed = false
 
-    init(tab: CEFTab, pageID: String) { self.tab = tab; self.pageID = pageID }
+    init(tab: CEFTab, pageID: String) {
+        self.tab = tab
+        self.pageID = pageID
+    }
 
     var contentView: NSView { tab.contentView }
 
@@ -31,25 +33,22 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
 
     /// The tab's page window clip (`CEFTab.pageWindowClip`, window coordinates).
     var windowClip: CGPath? { tab.pageWindowClip }
-    /// The tab's page shows in a `CALayerHost` in the window's tree (`CEFTab.pageDrawsInHostLayer`).
-    var drawsInHostLayer: Bool { tab.pageDrawsInHostLayer }
-    var dockedDevTools: (page: CGRect, devTools: CGRect)? { tab.dockedDevToolsFrames }
-    func devToolsImage() async -> CGImage? { try? await tab.devToolsSnapshot() }
 
-    var onEvent: ((PageChromiumEvent) -> Void)? { didSet { listen() } }
+    var onEvent: ((PageChromiumEvent) -> Void)? {
+        didSet { listen() }
+    }
 
-    var resources: (@MainActor (URL, String?) async -> PageChromiumResponse)? {
+    var resources: (@MainActor (URL) async -> PageChromiumResponse)? {
         didSet {
             guard let resources else {
                 tab.pageResources = nil
                 return
             }
-            tab.pageResources = { url, range in CEFPageResponse(await resources(url, range)) }
+            tab.pageResources = { url in
+                let answer = await resources(url)
+                return CEFPageResponse(status: answer.status, mimeType: answer.mimeType, body: answer.body)
+            }
         }
-    }
-
-    var readyResources: (@MainActor (URL) -> PageChromiumResponse?)? {
-        didSet { tab.readyPageResource = readyResources.map { ready in { @MainActor url in ready(url).map { CEFPageResponse($0) } } } }
     }
 
     private func listen() {
@@ -63,7 +62,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
                            onEnd: { [weak self] in self?.renderEnded() })
         tab.pageFilesDragged = { [weak self] urls in self?.onEvent?(.filesDragged(urls)) }
         tab.pageDragEnded = { [weak self] dropped in self?.onEvent?(.dragEnded(dropped: dropped)) }
-        tab.pageUserInput = { [weak self] uptime, press in self?.onEvent?(.userInput(uptime, press: press)) }
+        tab.pageUserInput = { [weak self] uptime in self?.onEvent?(.userInput(uptime)) }
         tab.pagePasted = { [weak self] in self?.onEvent?(.pasted) }
         guard crashWatch == nil else { return }
         let tab = tab
@@ -75,49 +74,21 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     }
 
     private func renderEnded() {
-        guard !closed else { return }; onEvent?(tab.browserEndedForQuit ? .engineStopped : .ended) // quit: no crash
+        guard !closed else { return }
+        onEvent?(.ended)
     }
 
-    func devTools(_ method: String, params: [String: any Sendable]) async throws -> String { try await tab.devTools(method: method, params: params) }
-    func devTools(_ method: String, params: [String: any Sendable], timeout: Duration) async throws -> String { try await tab.devTools(method: method, params: params, timeout: timeout) }
-    func startDevTools(_ method: String, params: [String: any Sendable]) -> @MainActor () async throws -> String { tab.startDevTools(method: method, params: params) }
-
-    #if DEBUG || CMUX_BENCH_HOOKS
-    func debugPress(at point: NSPoint) -> Bool {
-        let host = contentView
-        guard point.x.isFinite, point.y.isFinite, let window = host.window,
-              !host.isHiddenOrHasHiddenAncestor else { return false }
-        let local = NSPoint(x: point.x, y: host.isFlipped ? point.y : host.bounds.height - point.y)
-        guard host.bounds.contains(local) else { return false }
-        let screen = window.convertPoint(toScreen: host.convert(local, to: nil))
-        guard let page = WindowOverlayHost.frontPageWindow(at: screen, in: window) else { return false }
-        let location = page.convertPoint(fromScreen: screen)
-        let now = ProcessInfo.processInfo.systemUptime
-        guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [], timestamp: now,
-                                            windowNumber: page.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
-              let up = NSEvent.mouseEvent(with: .leftMouseUp, location: location, modifierFlags: [], timestamp: now + 0.001,
-                                          windowNumber: page.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0) else { return false }
-        // Giving this app's page the key does not activate the app. The queued events then take
-        // the normal native path, including CEFLinkClickTracker's local input monitor.
-        page.makeKey()
-        SyntheticInput.register([down, up])
-        NSApp.postEvent(down, atStart: false)
-        NSApp.postEvent(up, atStart: false)
-        return true
+    func devTools(_ method: String, params: [String: any Sendable]) async throws -> String {
+        try await tab.devTools(method: method, params: params)
     }
-    #endif
 
     func load(_ url: URL) { tab.load(url) }
 
     func reload() { tab.reload() }
-    var isUnresponsive: Bool { tab.state.isUnresponsive }
-    func restartRenderer() { if tab.state.isUnresponsive { tab.answerUnresponsivePage(terminate: true) } else { tab.reload() } }
 
     func setZoom(_ zoom: Double) { tab.setZoom(zoom) }
 
     func setFocused(_ focused: Bool) { tab.setFocused(focused) }
-
-    var hasKeys: Bool { NSApp.keyWindow.map(tab.isPageWindow) == true }
 
     func setVisible(_ visible: Bool) { tab.setContentVisible(visible) }
 
@@ -148,15 +119,10 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
         case .contextMenu(let request):
             // The page host builds the menu the WebKit page shows; Chromium's own rows do not show.
             guard let onEvent else { return request.complete(nil) }
-            onEvent(.contextMenu(PageChromiumContextMenu(location: request.location, selection: request.target.selection, isEditable:
-                request.target.isEditable, link: request.target.linkURL) { request.complete(nil) }))
+            onEvent(.contextMenu(PageChromiumContextMenu(location: request.location, selection: request.target.selection,
+                                                         isEditable: request.target.isEditable) { request.complete(nil) }))
         case .notice(let text):
             logger.info("page \(self.pageID, privacy: .public) notice: \(text, privacy: .public)")
-        case .devTools(let command):
-            // A cmux page is no browser tab the palette's actions name: its DevTools divider moves its own tools.
-            if let placement = command.placement { (tab as? any BrowserDevToolsHosting)?.performDevTools(placement) }
-        case .goToHistoryEntry(let offset):
-            (tab as? any BrowserBackForwardListing)?.goToEntry(offset: offset)
         default:
             break
         }

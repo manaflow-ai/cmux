@@ -6,12 +6,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, useState } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
-const { classicField } = await importWithDom(() => import("./support/classicNewTabField"));
+import { noChat } from "../src/gallery/fixtures/acpmux";
+import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
+import { classicField } from "./support/classicNewTabField";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -63,16 +60,18 @@ beforeAll(() => {
   host = window.document.getElementById("root")!;
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { scope });
+afterAll(() => {
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const noop = () => {};
 
 test("the bar shows real places only and follows the host's open tabs without losing the typed text", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { NewTabPage } = await import("../src/agent-session/acpmux/NewTabPage");
-  const { newTabHost } = await import("../src/agent-session/acpmux/newTabModel");
+  const { NewTabPage, newTabHost } = await import("../src/agent-session/acpmux/NewTabPage");
   const adoption = await import("../src/agent-session/acpmux/newtab/adoption");
   const opened = newTabHost({
     newTab: {

@@ -8,6 +8,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use cmux_link::LINK_PORT;
+use cmux_link::connect_info::{ConnectInfo, is_cloud_host};
 #[cfg(test)]
 use cmux_link::dial::MAX_LINE_BYTES;
 use cmux_link::dial::{
@@ -16,6 +17,7 @@ use cmux_link::dial::{
 use cmux_link::pairing::Pairings;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
+use super::cloud::{CloudResolver, ConnectInfoSource, serve_cloud_dial};
 #[cfg(test)]
 use super::lines::read_line;
 use super::paired_streams::{Revocations, close_revoked, while_paired};
@@ -29,12 +31,24 @@ pub(super) const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) trait Overlay: Send + Sync + 'static {
     type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
     fn connect(&self, remote: SocketAddr) -> impl Future<Output = io::Result<Self::Stream>> + Send;
-    /// Make the overlay's peers exactly `pairings`.
+    /// Make the overlay's paired peers exactly `pairings` (Cloud peers stay).
     fn sync_peers(&self, pairings: &Pairings) -> impl Future<Output = io::Result<()>> + Send;
+    /// Make Cloud host `host`'s VM endpoint a peer with `key` and the routes
+    /// its connect_info offers (replacing an older key for that host).
+    fn set_cloud_peer(
+        &self,
+        host: &str,
+        key: [u8; 32],
+        info: &ConnectInfo,
+    ) -> impl Future<Output = io::Result<()>> + Send;
+    /// Remove Cloud host `host`'s peer; its open streams end.
+    fn forget_cloud_peer(&self, host: &str) -> impl Future<Output = io::Result<()>> + Send;
+    /// How the peer with `key` is reached now.
+    fn path_state(&self, key: &[u8; 32]) -> impl Future<Output = PathState> + Send;
 }
 
 /// Serve one `link.dial` on `caller` (already verified as this user and
-/// cmux).
+/// cmux), with no Cloud hosts.
 #[cfg(test)]
 pub(super) async fn serve_dial<C, O>(mut caller: C, overlay: &O, pairings: &Pairings)
 where
@@ -42,35 +56,37 @@ where
     O: Overlay,
 {
     let Ok(request) = read_line(&mut caller, MAX_LINE_BYTES).await else { return };
-    serve_dial_line(caller, &request, overlay, pairings, None).await;
+    let resolver = CloudResolver::new(super::cloud::RelaySource::unavailable());
+    serve_dial_line(caller, &request, overlay, pairings, &resolver, None).await;
 }
 
 /// [`serve_dial`] after the caller's request line was read: a paired
-/// install. Cloud machines are reached through the carrier, not the link.
-pub(super) async fn serve_dial_line<C, O>(
+/// install, or a Cloud host id resolved through connect_info.
+pub(super) async fn serve_dial_line<C, O, S>(
     mut caller: C,
     request: &str,
     overlay: &O,
     pairings: &Pairings,
+    resolver: &CloudResolver<S>,
     mut revocations: Option<Revocations>,
 ) where
     C: AsyncRead + AsyncWrite + Unpin,
     O: Overlay,
+    S: ConnectInfoSource,
 {
     let request = match parse_request(request) {
         Ok(request) => request,
         Err(error) => return reply(&mut caller, DialReply::failed(error)).await,
     };
     let Some(record) = pairings.by_install(&request.host) else {
+        if is_cloud_host(&request.host) {
+            return serve_cloud_dial(caller, &request, overlay, resolver).await;
+        }
         return reply(&mut caller, DialReply::failed(DialError::UnknownHost)).await;
     };
-    // A paired peer serves its daemon entry, its owner session and phone
-    // chat to the owner (the far link decides who that is), and its acpmux
-    // listener (acpmux checks its own token).
-    if !matches!(
-        request.service,
-        Service::Daemon | Service::OwnerSession | Service::Acpmux | Service::PhoneChat
-    ) {
+    // A paired peer serves its daemon entry, and its owner session to the
+    // owner (the far link decides who that is); ssh is a Cloud service.
+    if !matches!(request.service, Service::Daemon | Service::OwnerSession) {
         return reply(&mut caller, DialReply::failed(DialError::NotAuthorized)).await;
     }
     let Some(key) = record.key() else {

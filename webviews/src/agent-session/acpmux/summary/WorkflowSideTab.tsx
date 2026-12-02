@@ -4,15 +4,13 @@ import { formatDuration } from "../conversation/turns";
 import { Spinner } from "../conversation/icons";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
-import { StateMark } from "./StateMark";
 import { rowIconSize } from "../icons/iconSize";
 import { phaseAgents, tally } from "./foldWorkflows";
 import type { WorkflowAgent, WorkflowPhase, WorkflowSummary } from "./workflow";
-import { useNow } from "../subagents/subagentGroupModel";
+import { useNow } from "../subagents/SubagentGroup";
 import { WorkflowAgentRow } from "../session-info/WorkflowTasks";
 import { StopButton } from "../session-info/TasksSection";
 import "./WorkflowSideTab.css";
-import { Clock } from "../../../ui/Typography";
 
 export type WorkflowSideTabLayout = "timeline" | "lanes" | "table";
 
@@ -150,7 +148,7 @@ function Lanes({
         <section key={phase.id} className="acpmux-workflow-side-tab__lane" data-state={phase.state}>
           <header>
             <span>{phaseLabel(t, phase)}</span>
-            <StateMark state={phase.state} label={stateLabel(t, phase.state)} mark />
+            <span>{stateLabel(t, phase.state)}</span>
           </header>
           <PhaseAgents workflow={workflow} phase={phase} now={now} onOpenWorkflowAgent={onOpenWorkflowAgent} />
         </section>
@@ -194,9 +192,7 @@ function Table({
                   />
                 </ul>
               </td>
-              <td>
-                <StateMark state={agent.state} label={stateLabel(t, agent.state)} mark />
-              </td>
+              <td>{stateLabel(t, agent.state)}</td>
             </tr>
           )),
         )}
@@ -211,17 +207,12 @@ export function WorkflowSideTab({ workflow, onClose, onStop, onOpenWorkflowAgent
   const elapsed = elapsedFor(workflow, now);
   const counts = tally(workflow.agents);
   return (
-    <aside
-      className="acpmux-workflow-side-tab ui-glass"
-      data-glass-level="popover"
-      data-layout={layout}
-      aria-label={workflow.title}
-    >
+    <aside className="acpmux-workflow-side-tab" data-layout={layout} aria-label={workflow.title}>
       <header className="acpmux-workflow-side-tab__head">
         <div className="acpmux-workflow-side-tab__title">
           <Icon name="agent.session" size={ROW_ICON} row />
           <span>{t("workflow.kind")}</span>
-          <strong>{workflow.title}</strong>
+          <strong title={workflow.title}>{workflow.title}</strong>
         </div>
         <button
           type="button"
@@ -241,13 +232,9 @@ export function WorkflowSideTab({ workflow, onClose, onStop, onOpenWorkflowAgent
             ) : (
               <Icon name={workflow.state === "completed" ? "status.complete" : "status.error"} size={ROW_ICON} row />
             )}
-            <StateMark state={workflow.state} label={stateLabel(t, workflow.state)} />
+            {stateLabel(t, workflow.state)}
           </span>
-          {elapsed !== undefined && (
-            <time>
-              <Clock text={formatDuration(elapsed)} />
-            </time>
-          )}
+          {elapsed !== undefined && <time>{formatDuration(elapsed)}</time>}
           <span>
             {counts.done}/{counts.total} {t("subagents.pill", { n: counts.total })}
           </span>

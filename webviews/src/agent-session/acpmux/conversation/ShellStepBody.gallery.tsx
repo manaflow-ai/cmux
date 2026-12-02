@@ -12,8 +12,7 @@ import { componentEntry, type ComponentVariant } from "../../../gallery/format";
 import { tool } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
 import { CommandRow } from "./CommandRow";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { TranscriptDisclosureProvider, resetTranscriptDisclosure } from "./transcriptDisclosure";
 
 type Look = "hairline" | "split" | "gutter";
 type Case = "short" | "long" | "failed" | "streaming";

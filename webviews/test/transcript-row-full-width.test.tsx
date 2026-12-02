@@ -7,7 +7,6 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "customElements", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -28,9 +27,12 @@ beforeAll(() => {
   host = window.document.querySelector<HTMLElement>("#root")!;
 });
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root?.unmount());
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 async function render(items: object[]) {
@@ -43,10 +45,9 @@ async function render(items: object[]) {
   );
 }
 
-// Far past the old 60-character cap; a program the verb table does not name (commandActions.ts), so
-// its row draws the line.
+// Far past the old 60-character cap.
 const CP =
-  "rsync /private/tmp/claude-501/-Users-leoli-Projects/scratch/transcript-parity/ellipsis/before.png /Users/leoli/Projects/cmux-tp-ellipsis.noindex/docs/media/after.png";
+  "cp /private/tmp/claude-501/-Users-leoli-Projects/scratch/transcript-parity/ellipsis/before.png /Users/leoli/Projects/cmux-tp-ellipsis.noindex/docs/media/after.png";
 const shell = (id: string, command: string, extra: object = {}) => ({
   kind: "tool",
   text: "Run",
@@ -66,10 +67,9 @@ test("a group's command rows draw the whole command, without the setup before it
   expect(lines).toEqual([CP, CP]);
 });
 
-// A multi-step line reads whole, with no appended " …" (2026-11-14 change).
-test("a row draws every step of a multi-step line, with no ellipsis after it", async () => {
+test("a row still marks the steps it leaves out", async () => {
   await render([shell("t1", `${CP} && ls`), shell("t2", "ls")]);
-  expect(host.querySelector(".cv-command__line")?.textContent).toBe(`${CP} && ls`);
+  expect(host.querySelector(".cv-command__line")?.textContent).toBe(`${CP} …`);
 });
 
 test("toolLabel never cuts a command by length", async () => {

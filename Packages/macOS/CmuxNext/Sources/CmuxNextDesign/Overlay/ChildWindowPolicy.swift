@@ -18,7 +18,7 @@ public struct ChildWindowPolicy {
     /// `NSPanel`: the restart notice uses a plain panel; `_NSPopoverWindow`: AppKit popovers.
     public static var legacyPanels: Set<String> = [
         "DividerMousePanel", "PalettePanel", "PageInfoPanel",
-        "TabGroupEditorPanel", "HoverCardPanel", "NSPanel",
+        "TabGroupEditorPanel", "HoverCardPanel", "NSPanel", "FeedPanel",
         "NotificationsPanel", "_NSPopoverWindow",
     ]
 

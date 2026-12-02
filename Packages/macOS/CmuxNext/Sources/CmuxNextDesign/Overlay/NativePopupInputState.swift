@@ -32,7 +32,10 @@ struct NativePopupInputState {
                 return row
             }
         }
-        return next.mappingRows(preserve)
+        next.rows = preserve(next.rows)
+        if let rail = next.rail { next.rail = preserve(rail) }
+        if let footer = next.footer { next.footer = preserve(footer) }
+        return next
     }
 
     private func fields(in model: NativePopupModel) -> [String: (acknowledgment: Int, identity: [String])] {
@@ -48,7 +51,7 @@ struct NativePopupInputState {
                 if let children = row.children { visit(children, ancestors: ancestors + [row.id]) }
             }
         }
-        visit(model.allRows)
+        visit((model.rail ?? []) + model.rows + (model.footer ?? []))
         return result
     }
 }

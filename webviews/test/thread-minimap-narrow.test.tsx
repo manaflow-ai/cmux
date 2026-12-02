@@ -5,7 +5,7 @@ import { afterAll, afterEach, expect, jest, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { teardownDom } from "./support/domTeardown";
+import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 // The edge-strip gutter (gutter.experiment.ts): the placement whose occluded state and strip these cover.
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = {
   "thread-minimap-layout": "compact",
@@ -51,7 +51,6 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport, a pane `paneWidth` wide, and a scroll offset.
 const VIEWPORT = 600;
@@ -88,9 +87,13 @@ setBookmarkTransport({
   },
 });
 
-afterAll(async () => {
+afterAll(() => {
   setBookmarkTransport(undefined);
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
   delete (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments;
 });
 afterEach(() => {
@@ -153,7 +156,7 @@ const railBox = () => {
 };
 const lengths = () => ticks().map((_, index) => Math.round(length(index) * 10) / 10);
 
-for (const width of [880, 860])
+for (const width of [800, 780])
   test(`a ${width} px pane still draws the rail, every prompt a tick and the band lit`, async () => {
     paneWidth = width;
     const view = await mount(12);
@@ -167,7 +170,7 @@ for (const width of [880, 860])
   });
 
 test("as the pane narrows the rail keeps its full look and stays close to the text", async () => {
-  paneWidth = 880;
+  paneWidth = 800;
   const view = await mount(12);
   try {
     const box = railBox()!;
@@ -183,7 +186,7 @@ test("as the pane narrows the rail keeps its full look and stays close to the te
 });
 
 test("hovering the close rail shows the full wave without changing its box", async () => {
-  paneWidth = 880;
+  paneWidth = 800;
   const view = await mount(12);
   try {
     const rest = lengths();
@@ -202,7 +205,7 @@ test("hovering the close rail shows the full wave without changing its box", asy
 });
 
 test("keyboard focus on the close rail shows the full wave too", async () => {
-  paneWidth = 840;
+  paneWidth = 760;
   const view = await mount(12);
   jest.useFakeTimers();
   try {
@@ -219,7 +222,7 @@ test("keyboard focus on the close rail shows the full wave too", async () => {
 });
 
 test("when text would overlap the rail, its edge strip reveals it and then hides it again", async () => {
-  paneWidth = 840;
+  paneWidth = 760;
   // The leave grace (HOVER_INTENT.cardGrace) runs only with motion on; Reduce Motion hides at once (below).
   reduceMotion = false;
   const view = await mount(12);
@@ -249,7 +252,7 @@ test("when text would overlap the rail, its edge strip reveals it and then hides
 });
 
 test("under Reduce Motion the strip's revealed rail hides as soon as the pointer leaves", async () => {
-  paneWidth = 840;
+  paneWidth = 760;
   const view = await mount(12);
   jest.useFakeTimers();
   try {
@@ -280,7 +283,7 @@ async function holdCard(index: number) {
 }
 
 test("with the pointer on its card, the close rail keeps the full wave around the previewed prompt", async () => {
-  paneWidth = 880;
+  paneWidth = 800;
   const view = await mount(12);
   jest.useFakeTimers();
   try {
@@ -357,7 +360,7 @@ test("the occluded rail stays visible at rest, dimmed, and leaves the text its c
 });
 
 test("the rail keeps a live strip at the smallest pane width", async () => {
-  paneWidth = 840;
+  paneWidth = 760;
   const view = await mount(12);
   try {
     expect(document.querySelector(".acpmux-minimap__strip")).toBeDefined();

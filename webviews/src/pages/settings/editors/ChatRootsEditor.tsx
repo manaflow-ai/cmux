@@ -1,5 +1,4 @@
 import { Fragment } from "react";
-import { Button } from "../../../ui/Button";
 import { useSettingsSelector, useStore } from "../context";
 import { Icon } from "../icons";
 import { t } from "../strings";
@@ -25,7 +24,7 @@ export function ChatRootsEditor({ row, value, disabled, labelId }: EditorProps) 
                 <Icon name="lock" />
               </span>
             ) : (
-              <Button
+              <button
                 type="button"
                 className="button"
                 disabled={disabled}
@@ -38,13 +37,13 @@ export function ChatRootsEditor({ row, value, disabled, labelId }: EditorProps) 
                 }
               >
                 {t("settingsPage.remove")}
-              </Button>
+              </button>
             )}
           </span>
           {folder.reason && <output className="row-error folder-reason">{folder.reason}</output>}
         </Fragment>
       ))}
-      <Button
+      <button
         type="button"
         className="button"
         data-add-folder=""
@@ -52,7 +51,7 @@ export function ChatRootsEditor({ row, value, disabled, labelId }: EditorProps) 
         onClick={() => void store.addFolders(row.key)}
       >
         {t("settingsPage.addFolder")}
-      </Button>
+      </button>
     </span>
   );
 }

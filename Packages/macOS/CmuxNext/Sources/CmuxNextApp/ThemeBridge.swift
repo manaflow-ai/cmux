@@ -33,10 +33,11 @@ enum ThemeBridge {
     /// Applies the config's colors again, for a change only cmux reads (a theme's accent).
     static func refresh(store: ThemeStore) { apply(GhosttyRuntime.shared, to: store) }
 
-    /// Repaints with cmux.json's window background over the config files' own opacity and blur (`ghostty`),
+    /// Repaints with cmux.json's window background over the config files' own opacity and blur,
     /// ahead of the config reload that brings the terminals along (an Opacity slider step).
-    static func repaintBackground(store: ThemeStore, ghostty: GhosttyConfigBackground) {
-        let resolved = ghostty.resolved(GhosttyRuntime.backgroundOverride)
+    static func repaintBackground(store: ThemeStore) {
+        let resolved = GhosttyRuntime.backgroundOverride.resolved(
+            backgroundOpacity: GhosttyConfigBackground.loaded.opacity, backgroundBlur: GhosttyConfigBackground.loaded.blur)
         store.applyBackground(opacity: resolved.backgroundOpacity, blur: resolved.backgroundBlur)
     }
 
@@ -44,8 +45,8 @@ enum ThemeBridge {
         let dim = unfocusedPaneDim(runtime.unfocusedSplit)
         if DesignSettings.shared.unfocusedPaneDim != dim { DesignSettings.shared.unfocusedPaneDim = dim }
         guard let colors = runtime.themeColors else { return }
-        store.apply(input(colors, background: GhosttyRuntime.backgroundOverride, accent: GhosttyRuntime.themeName.flatMap(accent)))
-        store.applyTerminalConfig(lines: runtime.phoneTerminalThemeLines, backgroundImage: runtime.backgroundImage)
+        store.apply(input(colors, background: GhosttyRuntime.backgroundOverride,
+                                      accent: GhosttyRuntime.themeName.flatMap(accent)))
     }
 
     /// The pane dim for the config's `unfocused-split-opacity` and `unfocused-split-fill`.

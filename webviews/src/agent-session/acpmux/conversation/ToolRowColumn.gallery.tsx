@@ -13,8 +13,7 @@ import { ToolGroupRow } from "./ToolGroupRow";
 import { ToolRow } from "./ToolRow";
 import { ToolRun } from "./ToolRun";
 import { ToolVerbColumn } from "./ToolVerb";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { TranscriptDisclosureProvider, resetTranscriptDisclosure } from "./transcriptDisclosure";
 
 type Look = "before" | "column" | "fixed" | "tall-fade";
 type Props = { look: Look; mode: "light" | "dark" };

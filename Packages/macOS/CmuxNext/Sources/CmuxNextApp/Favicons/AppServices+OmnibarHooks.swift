@@ -9,7 +9,8 @@ import Foundation
 /// icons in its suggestion rows.
 extension AppServices {
     func installOmnibarHooks(on entry: BrowserEntry) {
-        guard let display = entry.state.suggestionEngine?.display else { return }
+        let bar = entry.chrome.addressBar
+        let display = bar.suggestionEngine.display
         display.setShowsFullURLs = { [weak self] full in
             guard let settings = self?.settings else { return }
             // task-owner: one settings write; ends when it lands (the snapshot brings it back to every bar).
@@ -24,7 +25,7 @@ extension AppServices {
         }
         // The icon an open tab of the site shows, else the site's /favicon.ico, fetched as this tab
         // fetches icons (its profile; a Chromium tab through its own request context).
-        entry.state.rowFavicon = { [weak self, weak tab = entry.tab] url in
+        bar.rowFavicon = { [weak self, weak tab = entry.tab] url in
             guard let self, let tab, let origin = BookmarkURL.faviconKey(for: url),
                   let address = URL(string: siteFaviconAddress(origin: origin)) else { return nil }
             return await tab.fetchFavicon(address)

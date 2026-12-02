@@ -23,7 +23,7 @@ extension BrowserChromeView {
         case .didEndEditing(.commit(let url)):
             // The person's own navigation replaces the address the page slept on.
             wakingAddress = nil
-            loads.httpsFallback.committed(url)
+            httpsFallback.committed(url)
             if loadOverride?(url) == true { return }
             onTypedCommit?()
             tab.load(url)

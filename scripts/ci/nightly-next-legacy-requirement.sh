@@ -53,11 +53,10 @@ fi
 # 40340830337); ancestry needs only the commit graph, fetched without trees or blobs, and
 # costs no API call. NIGHTLY_LEGACY_GIT_URL (default the repository on github.com) names
 # the remote; set empty, only the compare API answers.
-# Run "$@" for at most $1 seconds (scripts/ci/timeout.sh: GNU timeout's contract, macOS included).
-ci_timeout="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/timeout.sh"
+# Run "$@" for at most $1 seconds (timeout(1) on Linux; perl's alarm on macOS, which has no timeout).
 bounded() {
   local seconds="$1"; shift
-  bash "$ci_timeout" "$seconds" "$@"
+  if command -v timeout >/dev/null 2>&1; then timeout "$seconds" "$@"; else perl -e 'alarm shift; exec @ARGV' "$seconds" "$@"; fi
 }
 git_ancestry() {
   local url="${NIGHTLY_LEGACY_GIT_URL-https://github.com/$repo.git}" dir rc
@@ -67,7 +66,7 @@ git_ancestry() {
   # Bounded: a stalled connection falls back to the compare API instead of using up the job.
   if git init -q --bare "$dir" 2>/dev/null &&
     bounded "${NIGHTLY_LEGACY_GIT_SECONDS:-180}" \
-      git -C "$dir" -c protocol.version=2 fetch --no-recurse-submodules -q --no-tags --filter=tree:0 "$url" "$1" "$2" >/dev/null 2>&1; then
+      git -C "$dir" -c protocol.version=2 fetch -q --no-tags --filter=tree:0 "$url" "$1" "$2" >/dev/null 2>&1; then
     git -C "$dir" merge-base --is-ancestor "$1" "$2" 2>/dev/null
     rc=$?
   else

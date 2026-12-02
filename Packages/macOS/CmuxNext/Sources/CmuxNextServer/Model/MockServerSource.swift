@@ -12,8 +12,6 @@ public final class MockServerSource: ServerSource {
     public var echoImmediately = true
     /// The time the mock stamps on resolves and new codes.
     public var clock: () -> Date
-    /// The pending server a lookup of ``MockServerScenario/offerCode`` finds (screenshots name their own).
-    public var candidate = MockServerScenario.candidate
 
     private var sink: (@MainActor (ServerSourceEvent) -> Void)?
     private var held: [ServerIntent] = []
@@ -72,10 +70,10 @@ public final class MockServerSource: ServerSource {
                 snapshot.pairing = .unpaired(MockServerScenario.offer(now: clock()))
             }
         case let .lookupCode(code):
-            let found = code == MockServerScenario.offerCode ? candidate : nil
+            let found = code == MockServerScenario.offerCode ? MockServerScenario.candidate : nil
             sink?(.candidate(found))
             if found == nil { reject = "No server is waiting with that code." }
-        case .approveCode:
+        case .approveCode, .openHealth:
             break
         case let .fixCheck(check):
             if let index = snapshot.alerts.firstIndex(where: { $0.check == check && $0.isOpen }) {

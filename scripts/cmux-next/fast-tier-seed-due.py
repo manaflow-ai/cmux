@@ -18,14 +18,6 @@ whose key holds the workspace-path hash fast-tier-cache-key.sh puts in the prefi
 (sha256 of the path, 12 hex digits): a fast tier that checks out to another path
 never restores the pool's seed, so each pool is due on its own seeds.
 
-With --inputs (the package-inputs field of this push's prefix, 16 hex digits) only the
-seeds that carry those inputs count. A restore falls back to another inputs' seed
-(an incremental rebuild) only since the v4 key; before it, after a push that changes
-a Package.swift or Package.resolved every Blacksmith build was cold until the newest
-seed of any inputs aged past --minutes: on cmux#38170 (run
-42439414440) daemon tests built for 29 minutes cold and ran out its 60, half an hour
-after the manifests changed. The manifests changed 9 times in the 7 hours before.
-
 The listing (bucket credentials: AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY) is
 r2_cache_census.py's, objects as {"key", "last_modified"}.
 """
@@ -39,9 +31,8 @@ from pathlib import Path
 import re
 import sys
 
-# The swift archive is saved last in a seed, so its time is the seed's. Only v4 seeds count: a
-# fresh v3 seed (the key before the path moved ahead of the inputs) never answers a v4 exact key.
-SEED_ARCHIVE = re.compile(r"^v1/[^/]+/objects/cmux-next-fast-v4-swift-[A-Za-z0-9._-]+\.tar\.(?:zst|gz)$")
+# The swift archive is saved last in a seed, so its time is the seed's.
+SEED_ARCHIVE = re.compile(r"^v1/[^/]+/objects/cmux-next-fast-v3-swift-[A-Za-z0-9._-]+\.tar\.(?:zst|gz)$")
 
 
 def parse_time(value: str) -> datetime:
@@ -53,14 +44,8 @@ def place(workspace: str) -> str:
     return hashlib.sha256(workspace.encode("utf-8")).hexdigest()[:12]
 
 
-def due(objects: list[dict], now: datetime, minutes: int, workspace: str | None = None,
-        inputs: str | None = None) -> bool:
-    # v4 order (fast-tier-cache-key.sh): ...-<place>-<inputs>-<commit>.
+def due(objects: list[dict], now: datetime, minutes: int, workspace: str | None = None) -> bool:
     marker = f"-{place(workspace)}-" if workspace else ""
-    if inputs and workspace:
-        marker = f"{marker}{inputs}-"
-    elif inputs:
-        marker = f"-{inputs}-"
     times = [parse_time(item["last_modified"]) for item in objects
              if SEED_ARCHIVE.match(item.get("key", "")) and marker in item.get("key", "") and item.get("last_modified")]
     return not times or now - max(times) >= timedelta(minutes=minutes)
@@ -74,8 +59,6 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--endpoint-url")
     parser.add_argument("--bucket")
     parser.add_argument("--pools", help="JSON list of {pool, runner, workspace, ...}; prints the due ones")
-    parser.add_argument("--inputs", default="", help="this push's package-inputs hash (fast-tier-cache-key.sh); "
-                        "empty counts every seed")
     args = parser.parse_args(argv)
 
     if args.listing:
@@ -92,10 +75,10 @@ def main(argv: list[str]) -> int:
     now = parse_time(args.now) if args.now else datetime.now(timezone.utc)
     if args.pools:
         pools = json.loads(args.pools)
-        print("pools=" + json.dumps([p for p in pools if due(objects, now, args.minutes, p["workspace"], args.inputs)],
+        print("pools=" + json.dumps([p for p in pools if due(objects, now, args.minutes, p["workspace"])],
                                     separators=(",", ":")))
         return 0
-    print(f"due={'true' if due(objects, now, args.minutes, inputs=args.inputs) else 'false'}")
+    print(f"due={'true' if due(objects, now, args.minutes) else 'false'}")
     return 0
 
 

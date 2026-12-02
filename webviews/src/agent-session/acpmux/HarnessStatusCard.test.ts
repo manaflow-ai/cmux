@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AcpmuxSnapshot } from "./model";
-import { authSourceLabel, statusCardCopyText } from "./harnessStatusCardModel";
+import { authSourceLabel, statusCardCopyText } from "./HarnessStatusCard";
 
 const summary = (agentInfo: Record<string, unknown>, authSource?: string): NonNullable<AcpmuxSnapshot["summary"]> => ({
   sessionId: "test-session",

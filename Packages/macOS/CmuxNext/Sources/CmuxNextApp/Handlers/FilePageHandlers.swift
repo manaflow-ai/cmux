@@ -4,8 +4,6 @@ import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextPalette
 import CmuxNextSettings
-import CmuxNextTabs
-import CmuxNextWindowRules
 
 /// The code editor page's actions (diff-host S7; the markdown page's are PageCommandHandlers').
 /// Each sends its page command (``EditorPageCommand/forAction``) to the focused editor page; the
@@ -13,17 +11,19 @@ import CmuxNextWindowRules
 /// (`codeEditorFocused`). The shared find actions reach the editor
 /// through ``sendFind(_:_:_:)`` from their terminal and browser handlers.
 enum FilePageHandlers {
+    /// The shared actions bound elsewhere (TerminalHandlers' find) that also drive the editor.
+    static let sharedFindActions: Set<String> = ["find", "findNext", "findPrevious", "useSelectionForFind", "hideFind"]
+
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         let services = context.services
         services.pages.register(services.viewers.markdownPages)
         services.pages.register(services.viewers.editorPages)
         services.pages.register(services.viewers.fileTrees)
-        // The chat header's Files (cx-p4rt): a chat of this Mac's folder here; a Cloud or SSH chat's folder on its
-        // machine, read through that machine's daemon (CloudFrontedChats.filesPlace, cmux#55413).
+        // The chat header's Files (cx-p4rt) shows this Mac's folders only: it opens files and checks
+        // symlinks here, so a chat whose session runs on another machine gets no tree.
         services.agentTabs.openFiles = { [weak services] chat, folder, target in
-            guard let services, let place = CloudFrontedChats.filesPlace(chat, services: services) else { return }
-            services.viewers.fileTrees.openBeside(folder: URL(fileURLWithPath: folder, isDirectory: true), chat: place.beside, target: target,
-                                                  link: place.link, machine: place.machine)
+            guard let services, let link = services.agentTabs.gitLink?(chat), link === services.agentGit.local else { return }
+            services.viewers.fileTrees.openBeside(folder: URL(fileURLWithPath: folder), chat: chat, target: target, link: link)
         }
         // R96: a recovered draft of a local file opens as an unsaved edit (the launch notice's Open),
         // in the page of its file type (D11): a markdown file in the markdown page, others in the
@@ -38,7 +38,7 @@ enum FilePageHandlers {
                 pages.open(restore.url, in: pane, focus: true, recoveredText: restore.text)
                 // The file changed after the draft: say so; the draft stays unsaved changes.
                 if restore.conflict, let window = services.windowController(showing: pane)?.window ?? pane.view.window {
-                    _ = CmuxToastCenter.shared.show(CmuxToast(id: "file-recovery-conflict:\(restore.url.path)", kind: "file-recovery-conflict",
+                    _ = CmuxToastCenter.shared.show(CmuxToast(id: "file-recovery-conflict:\(restore.url.path)",
                                                               message: FilePageStrings.restoreConflict(restore.url.lastPathComponent),
                                                               duration: .seconds(12)), in: window)
                 }
@@ -56,13 +56,10 @@ enum FilePageHandlers {
                                   relativeTo: context.activeWindow?.window)
             return .done
         })
-        // Every editor action but the shared find actions, which reach the editor through sendFind (`files::editor_bindings`).
-        let actions = EditorPageCommand.forAction.map { WindowRules.EditorAction(action: $0.key, runsEditorCommand: $0.value == EditorPageCommand.editorAction) }
-        for binding in WindowRules().editorBindings(actions) ?? [] {
-            guard let command = EditorPageCommand.forAction[binding.action] else { continue }
-            registry.bind(ActionID(rawValue: binding.action), run: { invocation in
+        for (action, command) in EditorPageCommand.forAction where !sharedFindActions.contains(action) {
+            registry.bind(ActionID(rawValue: action), run: { invocation in
                 var arguments: [String: JSONValue] = [:]
-                if binding.needsText {
+                if command == EditorPageCommand.editorAction {
                     guard let id = invocation["text"]?.stringValue, !id.isEmpty else {
                         throw ActionFailure(message: RefusalStrings.textArgumentRequired)
                     }
@@ -77,7 +74,7 @@ enum FilePageHandlers {
             let look = services.viewers.editorPages.look
             let writer = SettingWriter(invocation.origin)
             registry.track(Task { @MainActor in
-                guard let from = look.importedFrom else { return ActionWorkFailure(FilePageStrings.noEditorSettings) }
+                guard let from = look.importedFrom?.name else { return ActionWorkFailure(FilePageStrings.noEditorSettings) }
                 do {
                     let written = try await settings.copyEditorSettings(look.importedSection, by: writer)
                     if let window = services.windows.active?.window {
@@ -86,7 +83,7 @@ enum FilePageHandlers {
                     }
                     return nil
                 } catch {
-                    return ActionWorkFailure(log: String(describing: error), reason: PlainErrorText.words(error))
+                    return ActionWorkFailure(error.localizedDescription)
                 }
             })
         })
@@ -97,7 +94,7 @@ enum FilePageHandlers {
                 let look = services.viewers.editorPages.look, writer = SettingWriter(invocation.origin)
                 let value = toggle.next(in: look.current()["settings"])
                 return .applied(result: {
-                    do { try await look.setPreference(key: toggle.key, value: value, by: writer); return .success([:]) } catch { return .failure(ActionWorkFailure(log: String(describing: error), reason: PlainErrorText.words(error))) }
+                    do { try await look.setPreference(key: toggle.key, value: value, by: writer); return .success([:]) } catch { return .failure(ActionWorkFailure(error.localizedDescription)) }
                 })
             })
         }

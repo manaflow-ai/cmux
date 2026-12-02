@@ -1,4 +1,4 @@
-import type { AllChatsDesign } from "./allChatsListModel";
+import type { AllChatsDesign } from "./AllChatsList";
 import { useNt } from "./strings";
 import "./allChatsLoading.css";
 

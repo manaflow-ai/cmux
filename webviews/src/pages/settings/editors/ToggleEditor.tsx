@@ -1,4 +1,3 @@
-import { Switch as SharedSwitch } from "../../../ui/Switch";
 import { useStore } from "../context";
 import type { EditorProps } from "./types";
 
@@ -15,15 +14,17 @@ export function Switch({
   onToggle(next: boolean): void;
 }) {
   return (
-    <SharedSwitch
-      nativeButton
-      render={<button type="button" aria-labelledby={labelId} />}
-      size="sm"
-      checked={checked}
+    <button
+      type="button"
+      role="switch"
+      className="switch"
+      aria-checked={checked}
       aria-labelledby={labelId}
       disabled={disabled}
-      onCheckedChange={onToggle}
-    />
+      onClick={() => onToggle(!checked)}
+    >
+      <span className="knob" />
+    </button>
   );
 }
 

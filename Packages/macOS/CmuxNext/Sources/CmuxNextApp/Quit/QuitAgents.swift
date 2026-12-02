@@ -4,17 +4,34 @@ import Foundation
 import os
 
 /// The local acpmux daemon at quit (plans/cmux-next/quit-persistence.md
-/// 4.3): an End quit's end of every agent except the Home Chief's.
+/// 4.1, 4.3): one census when the quit dialog opens (1 s, never polled),
+/// and Quit Everything's end of every agent except the Home Chief's.
 @MainActor
 enum QuitAgents {
-    /// The acpmux this app starts (its build's home), or nil when the app runs a mock agent host or has no acpmux binary. A DEV
-    /// build with `CMUX_NEXT_ACPMUX_ATTACH` gets that home's daemon instead, attached (never its own). Each ask searches paths and
-    /// checks a signature on the calling thread: a path that runs for each key or frame asks nothing here (a bench's span shows each ask).
+    /// The acpmux this app starts (its build's home), or nil when the app runs
+    /// a mock agent host or has no acpmux binary. A DEV build with
+    /// `CMUX_NEXT_ACPMUX_ATTACH` gets that home's daemon instead, attached (never its own).
     static func environment(_ services: AppServices) -> AcpmuxEnvironment? {
-        BenchSpans.measure("agents.environment") { AcpmuxEnvironment.app(build: services.environment.build, mock: services.environment.showcase) }
+        AcpmuxEnvironment.app(build: services.environment.build, mock: services.environment.showcase)
     }
 
-    /// The quit's view of one end: only proof is success (an ended
+    /// Whether `environment` is attached to the daemon of `home`.
+    static func isAttached(_ environment: AcpmuxEnvironment?, to home: URL) -> Bool {
+        func canonical(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
+        guard let environment, environment.isAttached else { return false }
+        return canonical(environment.home) == canonical(home)
+    }
+
+    /// Nil when acpmux did not answer in time (unknown, not zero). An attached
+    /// daemon's agents are another app's: this quit neither counts nor ends them.
+    static func facts(_ environment: AcpmuxEnvironment?) async -> QuitAgentFacts? {
+        if environment?.isAttached == true { return .zero }
+        guard let census = await AcpmuxQuit.census(environment, deadline: QuitFactsReader.deadline) else { return nil }
+        return QuitAgentFacts(live: census.live, inTurn: census.inTurn, inTurnNames: census.inTurnNames,
+                              chiefInTurn: census.chiefInTurn)
+    }
+
+    /// The quit dialog's view of one end: only proof is success (an ended
     /// daemon, or no daemon and no agent host left). A shutdown in progress
     /// or agents still running is the error state ("agents may still be
     /// running") with Retry and Quit Anyway; the app never claims that
@@ -35,10 +52,14 @@ enum QuitAgents {
     /// (``ChiefHostStop/appAcpmuxEndKeep(chiefUsesAppAcpmux:)``).
     static func end(_ environment: AcpmuxEnvironment?, keep: AcpmuxQuit.Keep = .chief,
                     waitForShutdown: Bool = false) async -> [EndSessionsFailure] {
-        let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.quit")
-        if environment?.isAttached == true { logger.info("end agents: skipped, attached to \(environment?.home.path ?? "", privacy: .public)"); return [] }
+        if environment?.isAttached == true {
+            Logger(subsystem: "com.cmuxterm.app.next", category: "app.quit")
+                .info("end agents: skipped, attached to \(environment?.home.path ?? "", privacy: .public)")
+            return []
+        }
         let result = await AcpmuxQuit.endAgents(environment, keep: keep, waitForShutdown: waitForShutdown)
-        logger.info("end agents: \(String(describing: result), privacy: .public)")
+        Logger(subsystem: "com.cmuxterm.app.next", category: "app.quit")
+            .info("end agents: \(String(describing: result), privacy: .public)")
         return failures(for: result)
     }
 }

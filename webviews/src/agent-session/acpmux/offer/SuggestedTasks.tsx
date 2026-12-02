@@ -3,9 +3,6 @@
 // it here and Start; an offer made alone is the same card with one task. A started task becomes
 // one quiet row hung off the card by an elbow, with what its chat is doing now, which opens that
 // chat. The prompt that brings a task's result back draws as one "Received message from" line.
-// A lone offer reads "New session" and its Options open the rows of Claude desktop's
-// suggested-session card (OfferOptions.tsx): Environment, the folder, Worktree, Model, Effort and
-// Permissions, each at the new chat's default until the person picks (offerChoice.ts).
 // Gated by the `sessions.promptSuggestions` setting (or the Debug tunable forcing it on) or the
 // session-offer experiment (offersShown.ts).
 import { useId, useState } from "react";
@@ -15,32 +12,13 @@ import { useT, type Translate } from "../i18n";
 import type { AcpmuxOfferResult, AcpmuxSessionOffer } from "../model";
 import { errorMessage } from "../transportErrors";
 import { ContextMenu } from "../../../ui/ContextMenu";
-import "../conversation/cardFit.css";
+import { Menu, MenuButton, MenuCheckboxItem, MenuItem, MenuPopup } from "../../../ui/Menu";
 import "./suggestedTasks.css";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
-import { openSessionAttributes } from "../conversation/menuParts";
-import { AgentTag } from "../conversation/AgentTag";
-import { OfferOptions } from "./OfferOptions";
-import { useExperimentSwitch } from "../../../experiments/switches";
-import {
-  initialChoice,
-  pickIntent,
-  useOfferDefaults,
-  withPick,
-  type OfferChoice,
-  type OfferGrant,
-  type OfferDefaults,
-  type OfferPick,
-  type OfferTickets,
-} from "./offerChoice";
 
 /// What a task's buttons do (App.tsx routes them to `chat.offer.*`).
 export type OfferActions = {
-  /// `tickets`: the gesture tickets of the choice's Effort and Permissions picks.
-  start(offerId: string, choice: OfferChoice, tickets: OfferTickets): Promise<unknown>;
-  /// Reserves the person's current gesture for one grant (`transport.gesture`); unset where the
-  /// page has no host to ask.
-  reserve?(intent: OfferGrant): Promise<string | undefined>;
+  start(offerId: string, worktree: boolean): Promise<unknown>;
   here(offerId: string): Promise<unknown>;
   dismiss(offerId: string): Promise<unknown>;
   open(childSessionId: string): void;
@@ -48,50 +26,13 @@ export type OfferActions = {
 
 type Busy = "start" | "here" | "dismiss";
 
-/// A grant's kind: the host keeps one ticket for each, so a new one replaces the last.
-type Grant = "mode" | "effort";
-type Held = Partial<Record<Grant, Promise<string | undefined>>>;
-
-/// `choice` without its `kinds` picks: back at Default, the new chat's own.
-function withoutGrants(choice: OfferChoice | undefined, kinds: readonly Grant[]): OfferChoice | undefined {
-  if (!choice) return choice;
-  const next = { ...choice };
-  for (const kind of kinds) delete next[kind];
-  return next;
-}
-
 export function SuggestedTasks({ offers, actions }: { offers: AcpmuxSessionOffer[]; actions: OfferActions }) {
   const t = useT();
   const [busy, setBusy] = useState<Record<string, Busy>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const defaults = useOfferDefaults();
-  // Each task's Options, from the agent's ask until the person changes them, and the gesture
-  // tickets of its grants.
-  const [choices, setChoices] = useState<Record<string, OfferChoice>>({});
-  const [held, setHeld] = useState<Record<string, Held>>({});
-  const choice = (offer: AcpmuxSessionOffer) => choices[offer.offerId] ?? initialChoice(offer);
-  // A pick from this chat's lists. An Effort or Permissions pick takes its ticket on this click; the
-  // host keeps one per kind, so another task's pick of that kind loses its ticket and goes back to
-  // Default (Start never sends a ticket the host has dropped). Start's own click stays the prompt's.
-  const pick = (offer: AcpmuxSessionOffer, part: OfferPick) => {
-    if (!defaults) return;
-    const kind: Grant | undefined = part.mode ? "mode" : part.effort ? "effort" : undefined;
-    const intent = part.mode ? pickIntent({ mode: part.mode }) : part.effort && pickIntent({ effort: part.effort });
-    setChoices((current) => {
-      const next: Record<string, OfferChoice> = {};
-      for (const [id, kept] of Object.entries(current)) next[id] = kind ? withoutGrants(kept, [kind])! : kept;
-      next[offer.offerId] = withPick(current[offer.offerId] ?? initialChoice(offer), offer, defaults, part);
-      return next;
-    });
-    if (!kind || !intent) return;
-    const ticket = actions.reserve?.(intent).catch(() => undefined) ?? Promise.resolve(undefined);
-    setHeld((current) => {
-      const next: Record<string, Held> = {};
-      for (const [id, kept] of Object.entries(current)) next[id] = { ...kept, [kind]: undefined };
-      next[offer.offerId] = { ...current[offer.offerId], [kind]: ticket };
-      return next;
-    });
-  };
+  // Each task's Options > Start in a new worktree, from the agent's ask until the person changes it.
+  const [worktrees, setWorktrees] = useState<Record<string, boolean>>({});
+  const worktree = (offer: AcpmuxSessionOffer) => worktrees[offer.offerId] ?? offer.worktree;
   const open = offers.filter((offer) => !offer.outcome);
   const started = offers.filter((offer) => offer.outcome === "accepted" && offer.childSessionId);
   const single = offers.length === 1 && !offers[0]!.groupId;
@@ -102,35 +43,16 @@ export function SuggestedTasks({ offers, actions }: { offers: AcpmuxSessionOffer
     setErrors((current) => withKey(current, offerId, error));
   };
   // Busy until acpmux's decision record answers the task, so its buttons never come back between.
-  const run = async (offerId: string, which: Busy, action: () => Promise<unknown>, failed?: () => void) => {
+  const run = async (offerId: string, which: Busy, action: () => Promise<unknown>) => {
     mark(offerId, which);
     try {
       await action();
     } catch (failure) {
-      failed?.();
       mark(offerId, undefined, errorMessage(failure) || t("offer.failed"));
     }
   };
-  // A ticket redeems once: Start takes the task's. A start that fails puts its granted picks back
-  // to Default, as the Options then show, so trying again never sends a spent ticket.
-  const start = (offer: AcpmuxSessionOffer) => {
-    const picked = choice(offer);
-    const kept = held[offer.offerId];
-    const granted: OfferTickets = {
-      ...(picked.mode && kept?.mode ? { mode: kept.mode } : {}),
-      ...(picked.effort && kept?.effort ? { effort: kept.effort } : {}),
-    };
-    setHeld((current) => withKey(current, offer.offerId, undefined));
-    return run(
-      offer.offerId,
-      "start",
-      () => actions.start(offer.offerId, picked, granted),
-      () =>
-        setChoices((current) =>
-          withKey(current, offer.offerId, withoutGrants(current[offer.offerId], ["mode", "effort"])),
-        ),
-    );
-  };
+  const start = (offer: AcpmuxSessionOffer) =>
+    run(offer.offerId, "start", () => actions.start(offer.offerId, worktree(offer)));
   const here = (offer: AcpmuxSessionOffer) => void run(offer.offerId, "here", () => actions.here(offer.offerId));
   const dismiss = (offer: AcpmuxSessionOffer) =>
     void run(offer.offerId, "dismiss", () => actions.dismiss(offer.offerId));
@@ -143,27 +65,23 @@ export function SuggestedTasks({ offers, actions }: { offers: AcpmuxSessionOffer
 
   // A lone task once started is its row alone, with no card around it.
   const quiet = single && open.length === 0;
-  // Its own width decides the layout (cardFit.css): in a narrow pane Start all moves under the count,
-  // and a task's buttons wrap to the next line instead of running past the card.
   return (
-    <section className="acpmux-tasks cv-fit" data-quiet={quiet || undefined} aria-label={heading(t, offers, single)}>
+    <section className="acpmux-tasks" data-quiet={quiet || undefined} aria-label={heading(t, offers, single)}>
       {!quiet && (
-        <div className="acpmux-tasks-head cv-fit-row">
-          <span className="acpmux-tasks-count cv-fit-text">{heading(t, offers, single)}</span>
+        <div className="acpmux-tasks-head">
+          <span className="acpmux-tasks-count">{heading(t, offers, single)}</span>
           {!single && open.length === 0 && (
             <span className="acpmux-tasks-note">{t("offer.tasks.started", { n: started.length })}</span>
           )}
           {open.length >= 2 && (
-            <span className="acpmux-tasks-head-actions cv-fit-actions">
-              <button
-                type="button"
-                className="acpmux-task-action acpmux-tasks-all"
-                disabled={open.every((offer) => busy[offer.offerId])}
-                onClick={() => void startAll()}
-              >
-                {t("offer.tasks.startAll")}
-              </button>
-            </span>
+            <button
+              type="button"
+              className="acpmux-task-action acpmux-tasks-all"
+              disabled={open.every((offer) => busy[offer.offerId])}
+              onClick={() => void startAll()}
+            >
+              {t("offer.tasks.startAll")}
+            </button>
           )}
         </div>
       )}
@@ -174,10 +92,8 @@ export function SuggestedTasks({ offers, actions }: { offers: AcpmuxSessionOffer
             offer={offer}
             busy={busy[offer.offerId]}
             error={errors[offer.offerId]}
-            defaults={defaults}
-            choice={choice(offer)}
-            onChoice={(next) => setChoices((current) => ({ ...current, [offer.offerId]: next }))}
-            onPick={(part) => pick(offer, part)}
+            worktree={worktree(offer)}
+            onWorktree={(on) => setWorktrees((current) => ({ ...current, [offer.offerId]: on }))}
             onStart={() => void start(offer)}
             onHere={() => here(offer)}
             onDismiss={() => dismiss(offer)}
@@ -198,19 +114,17 @@ function withKey<T>(record: Record<string, T>, key: string, value: T | undefined
   return next;
 }
 
-/// "3 suggested tasks", or a lone offer's "New session".
+/// "3 suggested tasks", or a lone offer's "Suggested".
 function heading(t: Translate, offers: AcpmuxSessionOffer[], single: boolean): string {
-  return single ? t("offer.newSession") : t("offer.tasks.count", { n: offers.length });
+  return single ? t("offer.label") : t("offer.tasks.count", { n: offers.length });
 }
 
 function OpenTask({
   offer,
   busy,
   error,
-  defaults,
-  choice,
-  onChoice,
-  onPick,
+  worktree,
+  onWorktree,
   onStart,
   onHere,
   onDismiss,
@@ -218,10 +132,8 @@ function OpenTask({
   offer: AcpmuxSessionOffer;
   busy?: Busy;
   error?: string;
-  defaults: OfferDefaults | undefined;
-  choice: OfferChoice;
-  onChoice(next: OfferChoice): void;
-  onPick(pick: OfferPick): void;
+  worktree: boolean;
+  onWorktree(on: boolean): void;
   onStart(): void;
   onHere(): void;
   onDismiss(): void;
@@ -238,12 +150,7 @@ function OpenTask({
     <ContextMenu items={items} targets="own">
       <div className="acpmux-task" data-busy={busy}>
         <div className="acpmux-task-head">
-          <span
-            className="acpmux-task-title"
-            id={titleId}
-            // tooltip-allow: a long task title is cut to the line; its whole text is the tooltip
-            title={offer.title}
-          >
+          <span className="acpmux-task-title" id={titleId}>
             {offer.title}
           </span>
           <button
@@ -264,16 +171,18 @@ function OpenTask({
           </span>
         )}
         <div className="acpmux-task-actions" aria-live="polite">
-          <OfferOptions
-            offer={offer}
-            defaults={defaults}
-            choice={choice}
-            disabled={off}
-            onChoice={onChoice}
-            onPick={onPick}
-            onDismiss={onDismiss}
-          />
-          {choice.worktree && <span className="acpmux-task-note">{t("offer.worktree")}</span>}
+          <Menu>
+            <MenuButton className="acpmux-task-action" aria-haspopup="menu" disabled={off}>
+              {t("offer.options")}
+            </MenuButton>
+            <MenuPopup className="ui-context-menu acpmux-task-menu" label={t("offer.options")} align="start">
+              <MenuCheckboxItem checked={worktree} onCheckedChange={onWorktree}>
+                {t("offer.newWorktree")}
+              </MenuCheckboxItem>
+              <MenuItem onSelect={onDismiss}>{t("offer.dismiss")}</MenuItem>
+            </MenuPopup>
+          </Menu>
+          {worktree && <span className="acpmux-task-note">{t("offer.worktree")}</span>}
           <span className="acpmux-task-spacer" />
           {busy === "start" ? (
             <span className="acpmux-task-note">{t("offer.starting")}</span>
@@ -316,8 +225,7 @@ function childState(offer: AcpmuxSessionOffer): "running" | "waiting" | "failed"
 
 function subtitle(t: Translate, offer: AcpmuxSessionOffer): string {
   const state = childState(offer);
-  // Running is the row's dot, no word (Leo, 2026-11-23: "\"running\" doesn't need text").
-  if (state === "running") return offer.activity ?? "";
+  if (state === "running") return offer.activity ?? t("subagents.state.running");
   if (state === "waiting") return t("home.needsInput");
   if (state === "failed") return t("subagents.state.failed");
   if (state === "done") return t("subagents.state.completed");
@@ -335,34 +243,7 @@ function StartedTask({
   onOpen(childSessionId: string): void;
 }) {
   const t = useT();
-  // Settings > Advanced > Experiments > Started Tasks: Title Opens Chat (off by default): only the
-  // title, drawn as the result line's chip, opens the chat and lights; the row lights nothing (Leo,
-  // 2026-11-05: "subagents need to have their clickable bit be highlighted instead of the whole line
-  // click sending me to the subagent righ split"). Off keeps today's whole-row button.
-  const titleChip = useExperimentSwitch("startedTaskTitleChip");
   const items = [{ id: "open", label: t("subagents.open", { name: offer.title }), onSelect: () => onOpen(child) }];
-  if (titleChip)
-    return (
-      <ContextMenu items={items} targets="own">
-        <div className="acpmux-task-started" data-state={childState(offer)} data-title-chip="">
-          <div className="acpmux-task-row">
-            <span className="acpmux-task-elbow" aria-hidden="true">
-              ⎿
-            </span>
-            <AgentTag
-              name={offer.title}
-              className="acpmux-task-row-title"
-              ariaLabel={t("subagents.open", { name: offer.title })}
-              attributes={openSessionAttributes(child)}
-              onClick={() => onOpen(child)}
-            />
-            <span className="acpmux-task-row-sub">{subtitle(t, offer)}</span>
-            <span className="acpmux-task-dot" aria-hidden="true" />
-            <Icon name="disclosure.collapsed" size={12} />
-          </div>
-        </div>
-      </ContextMenu>
-    );
   return (
     <ContextMenu items={items} targets="own">
       <div className="acpmux-task-started" data-state={childState(offer)}>
@@ -385,10 +266,8 @@ function StartedTask({
   );
 }
 
-/// The prompt that brought a started task's result back: "Received message from <title> ›". Its
-/// title is a link chip, the one part that opens that task's chat and lights under the pointer; the
-/// line itself opens nothing (Leo, 2026-11-05: "subagents need to have their clickable bit be
-/// highlighted instead of the whole line click sending me to the subagent righ split"). It draws as another agent's message line does
+/// The prompt that brought a started task's result back: "Received message from <title> ›",
+/// which opens that task's chat. It draws as another agent's message line does
 /// (conversation/IncomingMessageCard.tsx): at the left with the agent's text, never the person's
 /// bubble, a small bot first and the task's title as a chip. The title keeps its place in the
 /// sentence in every language.
@@ -403,26 +282,21 @@ export function ReceivedResult({
   // Read only, the line says what came back; the chat it came from is the owner's to open.
   const readOnly = useTranscriptReadOnly();
   const [before, after = ""] = t("offer.received", { title: "\u0000" }).split("\u0000");
+  const Line = readOnly ? "div" : "button";
   return (
     <div className="acpmux-task-received">
-      <div className="acpmux-task-received-line">
+      <Line
+        {...(readOnly ? {} : { type: "button" as const, onClick: () => onOpen(result.childSessionId) })}
+        className="acpmux-task-received-line"
+      >
         <span className="acpmux-task-received-icon">
           <Bot size={16} />
         </span>
         {before}
-        {readOnly ? (
-          <span className="acpmux-task-received-title">{result.title}</span>
-        ) : (
-          <AgentTag
-            name={result.title}
-            className="acpmux-task-received-title"
-            attributes={openSessionAttributes(result.childSessionId)}
-            onClick={() => onOpen(result.childSessionId)}
-          />
-        )}
+        <span className="acpmux-task-received-title">{result.title}</span>
         {after}
         <Icon name="disclosure.collapsed" size={12} />
-      </div>
+      </Line>
     </div>
   );
 }

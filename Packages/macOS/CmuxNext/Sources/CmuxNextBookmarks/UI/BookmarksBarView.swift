@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextIcons
 
@@ -12,8 +11,7 @@ public final class BookmarksBarView: NSView {
     public static var height: CGFloat { Metrics.controlHeight + Metrics.space2 }
     static let dragType = NSPasteboard.PasteboardType("com.cmuxterm.bookmark-id")
 
-    /// What the bar shows and does. The bar keeps it; a source holds the app weakly.
-    public var source: (any BookmarksBarSource)? { didSet { reload() } }
+    public weak var source: (any BookmarksBarSource)? { didSet { reload() } }
     private var items: [BookmarkBarItemView] = []
     private var visibleCount = 0
     private let overflow = NSButton()
@@ -22,24 +20,10 @@ public final class BookmarksBarView: NSView {
     private let dropIndicator = CALayer()
     private var menus: [BookmarkFolderMenu] = []
     private var isStale = true
-    private var iconObservation: Task<Void, Never>?
-    /// The current drag: whether it carries a bar item (read once per drag) and the slot its
-    /// indicator shows, so a pointer move inside one slot reads no pasteboard and moves no layer.
-    var barDrag: BarDrag?
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        iconObservation?.cancel()
-        iconObservation = nil
-        guard window != nil else { return }
-        if isStale { reload() }
-        // task-owner: lives while the bar is in a window (cancelled above); event-driven (Observation)
-        iconObservation = Task { [weak self] in
-            for await landed in ObservationStream({ [weak self] in self?.source?.awaitedIconsLanded ?? false }) {
-                guard let self else { return }
-                if landed { reload() }
-            }
-        }
+        if window != nil, isStale { reload() }
     }
 
     public override init(frame: NSRect) {
@@ -107,8 +91,6 @@ public final class BookmarksBarView: NSView {
 
     public override func layout() {
         super.layout()
-        // Items moved: a drag's indicator is placed again on its next move, even in the same slot.
-        barDrag?.shownIndex = nil
         let inset = Metrics.paneChromeInset
         let itemHeight = Metrics.controlHeight
         let y = (bounds.height - itemHeight) / 2
@@ -147,7 +129,7 @@ public final class BookmarksBarView: NSView {
 
     public override func updateLayer() {
         performWithTheme {
-            // No fill of its own: the browser chrome paints the toolbar's fill under the bar.
+            layer?.backgroundColor = Palette.paneFill.cgColor
             emptyLabel.textColor = Palette.textTertiary
             otherButton.contentTintColor = Palette.textSecondary
             overflow.contentTintColor = Palette.textSecondary
@@ -191,17 +173,10 @@ public final class BookmarksBarView: NSView {
         folderMenu.menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: view, gap: 2), in: view)
     }
 
-    public override func menu(for event: NSEvent) -> NSMenu? { NSMenu.withoutSystemItems(source?.contextMenu(for: nil)?.themeRows(in: themeScope.fullStrength)) }
+    public override func menu(for event: NSEvent) -> NSMenu? { source?.contextMenu(for: nil)?.themeRows(in: themeScope.fullStrength) }
 
     // MARK: Drag and drop (BookmarksBarView+Drag)
 
     var barItems: [BookmarkBarItemView] { items }
     var dropLayer: CALayer { dropIndicator }
-}
-
-/// One drag over the bookmarks bar, keyed by `draggingSequenceNumber`.
-struct BarDrag {
-    let sequence: Int
-    let isBarItem: Bool
-    var shownIndex: Int?
 }

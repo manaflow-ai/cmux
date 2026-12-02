@@ -5,9 +5,8 @@
 import type { PaneLanguage, Translate } from "../../i18n";
 import type { Subagent } from "../../subagents/subagentFold";
 import { subagentProgress } from "../../subagents/subagentProgress";
-import { contextBreakdown, contextParts } from "../contextSectionModel";
+import { contextBreakdown, contextParts } from "../ContextSection";
 import type { NativeInfoActions, NativeInfoRow, NativeInfoSection } from "./model";
-import { intl } from "../../../../ui/intl";
 
 export const CONTEXT_SYMBOL = "gauge.with.dots.needle.33percent";
 
@@ -60,11 +59,11 @@ export function contextSection(
   // As the composer's context ring reads it (ComposerPickers ContextRing).
   const fraction = Math.min(1, Math.max(0, usage.used / usage.size));
   const percent = Math.round(fraction * 100);
-  const tokens = intl.NumberFormat(undefined, {
+  const tokens = new Intl.NumberFormat(undefined, {
     notation: "compact",
     maximumFractionDigits: 1,
   });
-  const share = intl.NumberFormat(undefined, {
+  const share = new Intl.NumberFormat(undefined, {
     style: "percent",
     maximumFractionDigits: 1,
   });
@@ -89,16 +88,14 @@ export function contextSection(
   const free = breakdown?.rows.some((row) => row.kind === "buffer")
     ? breakdown.rows.find((row) => row.kind === "free")
     : undefined;
+  let segments: { share: number; color: string }[] | undefined;
   if (breakdown) {
-    // The open section's "N% used" line sits over the segmented bar, as the web card draws it (#53132): the
-    // used categories in their hues, then the buffer; free space is the track.
-    const segments = breakdown.rows
+    segments = breakdown.rows
       .filter((row) => (row.kind === "used" || row.kind === "buffer") && (row.share ?? 0) > 0)
       .map((row) => ({
         share: row.share ?? 0,
         color: row.kind === "buffer" ? "buffer" : `context${row.tone ?? 0}`,
       }));
-    if (segments.length > 0) rows[0] = { ...rows[0]!, segments };
     breakdown.rows.forEach((row, index) => {
       const drawn = (row.kind === "used" || row.kind === "buffer") && (row.share ?? 0) > 0;
       rows.push({
@@ -158,6 +155,9 @@ export function contextSection(
   }
   return {
     ...base,
+    meta: t("rail.percent", { percent }),
+    meter: percent / 100,
+    ...(segments ? { segments } : {}),
     open: input.open,
     foldable: true,
     reorderable: true,

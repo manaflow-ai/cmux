@@ -25,15 +25,6 @@ public nonisolated final class AcpmuxDecisionContexts: Sendable {
         /// A peer refused it for want of the person's proof (acpmux `permission.person_required`
         /// with `data.peer`, this Mac's daemon's name for that peer).
         case refused(peer: String)
-        /// A peer refused an answer that went without this Mac's signed allow because this Mac
-        /// had no record of the prompt (acpmux `permission.person_required` with `data.peer`).
-        case unproved(peer: String)
-        /// A peer refused this Mac's signed allow because it has not enrolled this Mac, for an
-        /// answer the person's click made that may go again once (``sent(pageID:proved:single:retry:)``):
-        /// the page has not seen the refusal (``observe(_:replyTo:)`` held it), and `frame` is
-        /// the answer as it went, signed, for the transport to send again after it enrolled
-        /// this Mac there (Leo, 2026-11-04: "it doesnt let me trust on click").
-        case enrollThenRetry(peer: String, pageID: String, frame: String)
     }
 
     /// A permission group the page read (`_acpmux/permission_groups`): its revision and its pending
@@ -45,16 +36,6 @@ public nonisolated final class AcpmuxDecisionContexts: Sendable {
     }
 
     static let limit = 256
-
-    /// A permission answer in flight: whether it carried this Mac's signed allow, and whether it
-    /// answers one prompt (`_acpmux/permission_respond`) rather than a group.
-    struct Sent: Equatable {
-        let proved: Bool
-        let single: Bool
-        /// The signed answer as it went (no relay id), when a refusal for want of enrollment
-        /// enrolls this Mac and sends it again; nil: such a refusal reaches the page.
-        var retry: String?
-    }
 
     private struct State {
         var order: [String] = []
@@ -77,9 +58,9 @@ public nonisolated final class AcpmuxDecisionContexts: Sendable {
         /// order (at most ``limit``).
         var answers: [Answer] = []
         /// The page's permission answers in flight to a peer, by page request id: whether each
-        /// went out with this Mac's signed allow (``sent(pageID:proved:single:)``). Oldest first, at most
+        /// went out with this Mac's signed allow (``sent(pageID:proved:)``). Oldest first, at most
         /// ``limit``.
-        var proved: [String: Sent] = [:]
+        var proved: [String: Bool] = [:]
         var provedOrder: [String] = []
         var groups: [String: Group] = [:]
         var groupOrder: [String] = []
@@ -104,62 +85,48 @@ public nonisolated final class AcpmuxDecisionContexts: Sendable {
         }
     }
 
-    /// Reads one inbound frame, as the page gets it. The page id of a reply the page must not get
-    /// yet (an ``Answer/enrollThenRetry(peer:pageID:frame:)``), else nil.
-    @discardableResult
-    func observe(_ object: [String: Any], replyTo method: String?) -> String? {
+    /// Reads one inbound frame, as the page gets it.
+    func observe(_ object: [String: Any], replyTo method: String?) {
         if method == "_acpmux/permission_respond" || method == "_acpmux/permission_group_respond" {
             // This reply's own request: whether it carried this Mac's signed allow. Any reply
             // ends it, an error of any kind too. A reply to no answer this connection sent (a
             // late one of the connection before a reconnect, which `reset` forgot) says nothing.
             let pageID = object["id"].flatMap(AcpmuxPaneMethods.rawID)
-            return state.withLock { state -> String? in
-                guard let pageID, let sent = state.proved.removeValue(forKey: pageID) else { return nil }
+            state.withLock { state in
+                guard let proved = pageID.flatMap({ state.proved.removeValue(forKey: $0) }) else { return }
                 var answer: Answer?
                 if let error = object["error"] as? [String: Any] {
                     let data = error["data"] as? [String: Any]
-                    // Only a signed allow's refusal says the peer has not enrolled this Mac. An
-                    // unsigned one went only because this Mac had no record of the prompt to sign
-                    // (every other unsigned allow for a peer's prompt never goes, `signPeerAllow`).
-                    if data?["reason"] as? String == "permission.person_required",
+                    // Only a signed allow's refusal says the peer has not enrolled this Mac; an
+                    // unsigned one's (no key, a prompt that changed) says nothing of the kind.
+                    if proved, data?["reason"] as? String == "permission.person_required",
                        let peer = data?["peer"] as? String, !peer.isEmpty {
-                        // Only a single prompt's unsigned answer went for want of a record; a
-                        // group's unsigned answer (Allow for this chat) was already said.
-                        if sent.proved, let frame = sent.retry {
-                            answer = .enrollThenRetry(peer: peer, pageID: pageID, frame: frame)
-                        } else if sent.proved {
-                            answer = .refused(peer: peer)
-                        } else if sent.single {
-                            answer = .unproved(peer: peer)
-                        }
+                        answer = .refused(peer: peer)
                     }
                 } else if object["result"] != nil {
                     answer = .counted
                 }
-                guard let answer else { return nil }
+                guard let answer else { return }
                 state.answers.append(answer)
                 if state.answers.count > Self.limit { state.answers.removeFirst() }
-                if case .enrollThenRetry = answer { return pageID }
-                return nil
             }
+            return
         }
         if method == "_acpmux/permission_groups" {
             let groups = (object["result"] as? [String: Any])?["groups"] as? [[String: Any]] ?? []
-            groups.forEach(noteGroup)
-            return nil
+            return groups.forEach(noteGroup)
         }
         if method == AcpmuxPaneMethods.initialize {
             let meta = ((object["result"] as? [String: Any])?["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
             let instance = meta?["personInstance"] as? String
             state.withLock { $0.localInstance = instance }
-            return nil
+            return
         }
         // A prompt the page learns from the event log (a live `_acpmux/event`, or the records of an
         // attach or events page: a chat on another machine whose prompt came before the page
         // attached, cx-oa6ah) carries the same nonce and run in its `permission_request` record.
         if object["method"] as? String == "_acpmux/event", let record = object["params"] as? [String: Any] {
-            observeRecord(record)
-            return nil
+            return observeRecord(record)
         }
         // Only the daemon's own replies are read (an agent's forwarded result could carry a
         // `session` or `events` member of its own).
@@ -178,16 +145,14 @@ public nonisolated final class AcpmuxDecisionContexts: Sendable {
                 for prompt in pending { note(session: session, prompt, seq: seq) }
             }
             if let events = result["events"] as? [[String: Any]] {
-                events.forEach(observeRecord)
-                return nil
+                return events.forEach(observeRecord)
             }
         }
         guard object["method"] as? String == "_acpmux/permission_pending",
               let params = object["params"] as? [String: Any],
               let session = params["sessionId"] as? String
-        else { return nil }
+        else { return }
         note(session: session, params, seq: (params["seq"] as? NSNumber)?.uint64Value)
-        return nil
     }
 
     /// One event record: a `permission_request` or `permission_reissued` names its prompt's nonce and run.
@@ -357,23 +322,18 @@ public nonisolated final class AcpmuxDecisionContexts: Sendable {
     /// How the daemon answered the pane's permission answers since the last call, in order.
     /// The page's permission answer `pageID` goes out to the daemon, with this Mac's signed allow
     /// (`proved`) or without: only a signed one's refusal is read as "not enrolled there".
-    /// `retry`: the signed answer as it went, when such a refusal enrolls this Mac and sends it
-    /// once more instead of reaching the page (``Answer/enrollThenRetry(peer:pageID:frame:)``).
-    func sent(pageID: String, proved: Bool, single: Bool, retry: String? = nil) {
+    func sent(pageID: String, proved: Bool) {
         state.withLock { state in
             // Answered ones leave the order here, so it stays as long as what is in flight.
             state.provedOrder.removeAll { state.proved[$0] == nil }
-            let sent = Sent(proved: proved, single: single, retry: proved && single ? retry : nil)
-            if state.proved.updateValue(sent, forKey: pageID) == nil {
-                state.provedOrder.append(pageID)
-            }
+            if state.proved.updateValue(proved, forKey: pageID) == nil { state.provedOrder.append(pageID) }
             while state.provedOrder.count > Self.limit {
                 state.proved[state.provedOrder.removeFirst()] = nil
             }
         }
     }
 
-    /// The answer ``sent(pageID:proved:single:retry:)`` named did not go out after all.
+    /// The answer ``sent(pageID:proved:)`` named did not go out after all.
     func notSent(pageID: String) {
         state.withLock { state in
             state.proved[pageID] = nil

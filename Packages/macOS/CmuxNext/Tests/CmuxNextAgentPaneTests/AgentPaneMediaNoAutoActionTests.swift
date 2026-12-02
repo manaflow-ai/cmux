@@ -99,7 +99,7 @@ struct AgentPaneMediaNoAutoActionTests {
         links.mouseHeld = { false }
         links.startDrag = { effects.seen.append("drag \($0.path)"); return true }
         links.browsers = Browsers(effects)
-        model.onOpenFile = { url, _, _ in effects.seen.append("file \(url.path)"); return true }
+        model.onOpenFile = { url, _ in effects.seen.append("file \(url.path)"); return true }
         model.onOpenPreview = { effects.seen.append("preview \($0)"); return true }
         model.workspaceRoots = { [project.path] }
         return Pane(model: model, effects: effects, images: images, media: media, project: project)
@@ -180,36 +180,8 @@ struct AgentPaneMediaNoAutoActionTests {
         // The page learns the sites from the policy.
         let inspect = await Self.ask(pane, "link.inspect", ["paths": [String](), "urls": [String]()])
         let policy = (inspect["value"] as? [String: Any])?["policy"] as? [String: Any]
-        #expect(policy?["clickFreeImageHosts"] as? [String] == [
-            "avatars.githubusercontent.com", "cmux.com", "lh3.googleusercontent.com", "raw.githubusercontent.com",
-        ])
+        #expect(policy?["clickFreeImageHosts"] as? [String] == ["raw.githubusercontent.com"])
         #expect(pane.effects.seen.isEmpty, "\(pane.effects.seen)")
-    }
-
-    @Test func aSignedInGuestsAccountPictureLoadsWithNoClickHeldToTheListAndSpendsNoGesture() async throws {
-        let pane = try Self.pane()
-        // The pictures a cmux account's sign-in gives (`fromAvatar`), as Faces asks for them (`auto`).
-        let pictures = [
-            "https://avatars.githubusercontent.com/u/1?v=4", "https://lh3.googleusercontent.com/a/ACg8ocK=s96-c",
-            "https://cmux.com/icon.png",
-        ]
-        pane.model.transport.gestures.record(click: true)
-        for picture in pictures {
-            let reply = await Self.ask(pane, "image.load", ["src": picture, "auto": true])
-            #expect(Self.src(reply)?.hasPrefix("data:image/png;base64,") == true, "\(picture): \(reply)")
-        }
-        #expect(pane.images.all == pictures.map { URL(string: $0)! })
-        #expect(pane.images.hosts == pictures.map { _ in AgentPaneSafeFetch.clickFreeImageHosts })
-        #expect(pane.model.transport.gestures.consume(), "an account picture spent the pending click")
-        // Lookalikes and other Google or cmux hosts still wait for a click.
-        for source in [
-            "https://lh4.googleusercontent.com/a.png", "https://www.cmux.com/icon.png", "https://cmux.com.evil.example/a.png",
-            "https://evil.example/avatars.githubusercontent.com/a.png", "https://CMUX.com/icon.png",
-        ] {
-            let auto = await Self.ask(pane, "image.load", ["src": source, "auto": true])
-            #expect(Self.errorCode(auto) != nil, "\(source): \(auto)")
-        }
-        #expect(pane.images.all.count == pictures.count)
     }
 
     @Test func anImageFromAnotherSiteALookalikeOrAnOddSpellingStillWaitsForAClick() async throws {
@@ -414,35 +386,6 @@ struct AgentPaneMediaNoAutoActionTests {
         // A file opens in a tab only as one WebKit does not run as a page (never by its own handler).
         #expect(!AgentPaneFileOpen.showsInTab(page) && !AgentPaneFileOpen.showsInTab(drawing))
         #expect(AgentPaneFileOpen.showsInTab(clip) && AgentPaneFileOpen.showsInTab(shot))
-    }
-
-    /// The written-HTML card's Open beside (docs/design/next-rich-output.md, plan item 5), behind
-    /// `experiments.writtenHTMLOpenBeside`: off (the default), an HTML file is refused for a tab as before;
-    /// on, it opens only on the person's click, and other page types still never do.
-    @Test func aWrittenHTMLFileOpensBesideTheChatOnlyWithTheSwitchAndAClick() async throws {
-        let pane = try Self.pane()
-        let page = pane.project.appendingPathComponent("report.html"), drawing = pane.project.appendingPathComponent("drawing.svg")
-        let feed = pane.project.appendingPathComponent("feed.xml")
-        for file in [page, drawing, feed] { try Data("<html></html>".utf8).write(to: file) }
-
-        let off = await Self.ask(pane, "file.open", ["path": page.path, "where": "tab"], click: true)
-        #expect(Self.errorCode(off) == AgentPaneTransportError.pathInvalid.rawValue, "\(off)")
-        #expect(pane.effects.seen.isEmpty)
-
-        pane.model.experiments = [AgentPaneFileOpen.writtenHTMLOpenBesideSwitch: true]
-        let unasked = await Self.ask(pane, "file.open", ["path": page.path, "where": "tab"])
-        #expect(Self.errorCode(unasked) == AgentPaneTransportError.gestureRequired.rawValue, "\(unasked)")
-        #expect(pane.effects.seen.isEmpty)
-
-        let clicked = await Self.ask(pane, "file.open", ["path": page.path, "where": "tab"], click: true)
-        #expect(Self.errorCode(clicked) == nil, "\(clicked)")
-        #expect(pane.effects.seen == ["file \(AcpmuxPathPolicy.canonical(page.path) ?? page.path)"])
-
-        for other in [drawing, feed] {
-            let refused = await Self.ask(pane, "file.open", ["path": other.path, "where": "tab"], click: true)
-            #expect(Self.errorCode(refused) == AgentPaneTransportError.pathInvalid.rawValue, "\(other.lastPathComponent): \(refused)")
-        }
-        #expect(pane.effects.seen.count == 1)
     }
 
     /// An SVG naming every way it could act: links to app and web URLs, script, handlers, foreign

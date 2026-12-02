@@ -11,7 +11,7 @@ extension View {
 
     /// Glass capsule for banners, toasts and secondary CTAs.
     public func cmuxMobileGlassCapsule(interactive: Bool = false) -> some View {
-        cmuxMobileFloatingGlass(in: .capsule, interactive: interactive)
+        glassEffect(interactive ? .regular.interactive() : .regular, in: .capsule)
     }
 
     /// The composer card: glass, radius 24, with a 1 pt `separator` stroke under
@@ -20,13 +20,13 @@ extension View {
         modifier(ComposerGlass())
     }
 
-    /// An inset input field background: the inset content level, radius 14, at least
+    /// An inset input field background: `surfaceRaised`, radius 14, at least
     /// 52 tall, growing with its text (Dynamic Type) so it never clips.
     public func cmuxMobileInputField() -> some View {
         padding(.horizontal, 16)
             .padding(.vertical, 14)
             .frame(minHeight: theme.metrics.inputHeight)
-            .cmuxMobileContentSurface(.inset, in: .rect(cornerRadius: theme.metrics.inputRadius, style: .continuous))
+            .background(theme.colors.surfaceRaised, in: .rect(cornerRadius: theme.metrics.inputRadius, style: .continuous))
     }
 }
 
@@ -36,7 +36,7 @@ private struct ComposerGlass: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: theme.metrics.composerRadius, style: .continuous)
         content
-            .cmuxMobileFloatingGlass(in: shape)
+            .glassEffect(.regular, in: shape)
             .overlay {
                 if contrast == .increased {
                     shape.strokeBorder(theme.colors.separator, lineWidth: 1)
@@ -45,35 +45,26 @@ private struct ComposerGlass: ViewModifier {
     }
 }
 
-/// Code entry boxes driven by one hidden `TextField` (SPEC 5.4, 5.6). Six
-/// letters and digits for email codes; `groups: [4, 4]` with a dash for Mac
-/// pairing. The keyboard follows ``CodeEntryCharacters/keyboard``, and typed,
-/// pasted or autofilled text goes through
-/// ``CodeEntryCharacters/normalized(_:length:)``.
+/// Code entry boxes driven by one hidden `TextField` (SPEC 5.4, 5.6). Six digits
+/// for email codes; `groups: [4, 4]` with a dash for Mac pairing.
 public struct CodeBoxes: View {
     @Binding var text: String
     let groups: [Int]
-    let characters: CodeEntryCharacters
+    let allowed: CharacterSet
     let contentType: UITextContentType?
+    let keyboard: UIKeyboardType
     var boxSize: CGSize
     @FocusState private var isFocused: Bool
     /// The boxes grow with the digits' text style.
     @ScaledMetric(relativeTo: .title2) private var scale: CGFloat = 1
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// Creates code boxes.
-    /// - Parameters:
-    ///   - text: The code, normalized by `characters`.
-    ///   - groups: Box counts per group, joined by a dash.
-    ///   - characters: The accepted characters; also picks the keyboard. No
-    ///     default, so each caller states what its code holds.
-    ///   - contentType: `.oneTimeCode` so iOS offers the code from Mail or Messages.
-    ///   - boxSize: The box size at the default text size.
-    public init(text: Binding<String>, groups: [Int] = [6], characters: CodeEntryCharacters, contentType: UITextContentType? = .oneTimeCode, boxSize: CGSize = CmuxMobileTheme.standard.metrics.codeBoxSize) {
+    public init(text: Binding<String>, groups: [Int] = [6], allowed: CharacterSet = .decimalDigits, contentType: UITextContentType? = .oneTimeCode, keyboard: UIKeyboardType = .numberPad, boxSize: CGSize = CmuxMobileTheme.standard.metrics.codeBoxSize) {
         _text = text
         self.groups = groups
-        self.characters = characters
+        self.allowed = allowed
         self.contentType = contentType
+        self.keyboard = keyboard
         self.boxSize = boxSize
     }
 
@@ -90,18 +81,17 @@ public struct CodeBoxes: View {
     public var body: some View {
         ZStack {
             TextField("", text: Binding(get: { text }, set: { newValue in
-                text = characters.normalized(newValue, length: length)
+                let filtered = String(newValue.uppercased().unicodeScalars.filter { allowed.contains($0) }.map(Character.init)).prefix(length)
+                text = String(filtered)
             }))
             .textContentType(contentType)
-            .keyboardType(characters.keyboard)
+            .keyboardType(keyboard)
             .textInputAutocapitalization(.characters)
             .autocorrectionDisabled()
             .focused($isFocused)
             .frame(width: 1, height: 1)
             .opacity(0.02)
             .accessibilityLabel(Text("Code"))
-            // The normalized code (what the boxes show), not the raw field text.
-            .accessibilityValue(Text(verbatim: text))
 
             Group {
                 if dynamicTypeSize.isAccessibilitySize, groups.count == 1, length.isMultiple(of: 2) {
@@ -144,12 +134,12 @@ public struct CodeBoxes: View {
             .font(theme.type.codeDigit)
             .foregroundStyle(theme.colors.label)
             .frame(width: scaledBox.width, height: scaledBox.height)
-            .cmuxMobileContentSurface(.inset, in: .rect(cornerRadius: theme.metrics.codeBoxRadius, style: .continuous))
+            .background(theme.colors.surfaceRaised, in: .rect(cornerRadius: theme.metrics.codeBoxRadius, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: theme.metrics.codeBoxRadius, style: .continuous)
                     .strokeBorder(theme.colors.label, lineWidth: isCurrent ? 2 : 0)
             }
-            .animation(theme.motion.snap.animation.unlessReduceMotion, value: isCurrent)
+            .animation(theme.motion.snap.animation, value: isCurrent)
     }
 }
 #endif

@@ -5,7 +5,7 @@ public import AppKit
 /// instance is reused for every group card of its source; the app's one `HoverCardPanel` hosts it.
 @MainActor
 public final class GroupHoverCardView: NSView {
-    private static var padding: CGFloat { HoverCardStyle.shared.padding }
+    private static var padding: CGFloat { Metrics.space4 }
     static var cardWidth: CGFloat { 280 }
     static var minCardWidth: CGFloat { 180 }
 
@@ -16,17 +16,15 @@ public final class GroupHoverCardView: NSView {
 
     public init() {
         super.init(frame: .zero)
-        titleLabel.font = HoverCardStyle.shared.titleFont
+        titleLabel.font = Typography.bodyEmphasized
         titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.maximumNumberOfLines = 3
         titleLabel.preferredMaxLayoutWidth = Self.cardWidth - 2 * Self.padding
         stack.orientation = .vertical
         stack.alignment = .leading
-        // The shared card style's one spacing scale: the title and the rows sit `rowGap` apart.
-        stack.spacing = HoverCardStyle.shared.rowGap
+        stack.spacing = Metrics.space3
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.addArrangedSubview(titleLabel)
-        stack.setCustomSpacing(HoverCardStyle.shared.titleGap, after: titleLabel)
         addSubview(stack)
         let p = Self.padding
         NSLayoutConstraint.activate([
@@ -70,7 +68,7 @@ public final class GroupHoverCardView: NSView {
             case .danger: .danger
             }
             row.configure(HoverCardRowContent(text: block.lines.joined(separator: "\n"), ink: ink, lines: block.lines.count),
-                          image: nil, font: HoverCardStyle.shared.secondaryFont, wrapWidth: wrap)
+                          image: nil, wrapWidth: wrap)
         }
         setAccessibilityLabel(summary.lines.joined(separator: ", "))
         applyColors()
@@ -83,7 +81,7 @@ public final class GroupHoverCardView: NSView {
 
     /// Recolors in the card's theme scope; the panel runs it on adopt and on every scope change.
     public func applyColors() {
-        performWithTheme { titleLabel.textColor = HoverCardStyle.shared.titleInk.color }
+        performWithTheme { titleLabel.textColor = Palette.textPrimary }
         for row in rows { row.applyColors() }
     }
 }

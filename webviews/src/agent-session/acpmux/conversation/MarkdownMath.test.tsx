@@ -2,9 +2,7 @@
 import { expect, test } from "bun:test";
 import { isValidElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown } from "./Markdown";
-import { renderInline } from "./inlineMarkdown";
-import { parseMarkdown } from "./markdownModel";
+import { Markdown, parseMarkdown, renderInline } from "./Markdown";
 import { MathInline } from "./Math";
 import { safeTail } from "./safeTail";
 

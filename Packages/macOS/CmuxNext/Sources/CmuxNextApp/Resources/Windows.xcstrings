@@ -394,264 +394,264 @@
         }
       }
     },
-    "window.tab.shownElsewhere": {
+    "about.credits.licenses": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Third-Party Licenses"
+          }
+        },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "علامة التبويب هذه معروضة في نافذة أخرى"
+            "value": "تراخيص الجهات الخارجية"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ova kartica je prikazana u drugom prozoru"
+            "value": "Licence trećih strana"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Denne fane vises i et andet vindue"
+            "value": "Tredjepartslicenser"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dieser Tab wird in einem anderen Fenster angezeigt"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This tab is shown in another window"
+            "value": "Lizenzen von Drittanbietern"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Esta pestaña se muestra en otra ventana"
+            "value": "Licencias de terceros"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Cet onglet est affiché dans une autre fenêtre"
+            "value": "Licences tierces"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Questo pannello è mostrato in un'altra finestra"
+            "value": "Licenze di terze parti"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このタブは別のウインドウに表示されています"
+            "value": "サードパーティライセンス"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ផ្ទាំងនេះត្រូវបានបង្ហាញក្នុងវិនដូផ្សេង"
+            "value": "អាជ្ញាប័ណ្ណភាគីទីបី"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "이 탭은 다른 윈도우에 표시되어 있습니다"
+            "value": "타사 라이선스"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Denne fanen vises i et annet vindu"
+            "value": "Tredjepartslisenser"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ta karta jest wyświetlana w innym oknie"
+            "value": "Licencje stron trzecich"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Esta aba é mostrada em outra janela"
+            "value": "Licenças de terceiros"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Эта вкладка показана в другом окне"
+            "value": "Лицензии третьих сторон"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "แท็บนี้แสดงอยู่ในหน้าต่างอื่น"
+            "value": "สัญญาอนุญาตของบุคคลที่สาม"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Bu sekme başka bir pencerede gösteriliyor"
+            "value": "Üçüncü Taraf Lisansları"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Цю вкладку показано в іншому вікні"
+            "value": "Ліцензії третіх сторін"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tab này đang hiển thị trong một cửa sổ khác"
+            "value": "Giấy phép của bên thứ ba"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "此标签页显示在另一个窗口中"
+            "value": "第三方许可"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "此標籤頁顯示在另一個視窗中"
+            "value": "第三方授權"
           }
         }
       }
     },
-    "window.tab.showHere": {
+    "about.credits.remoteBrowserHostOptOut": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Built without the remote browser host (CMUX_NEXT_SKIP_RB_HOST=1)"
+          }
+        },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "عرض هنا"
+            "value": "تم البناء بدون مضيف المتصفح البعيد (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Prikaži ovdje"
+            "value": "Izgrađeno bez hosta udaljenog preglednika (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Vis her"
+            "value": "Bygget uden fjernbrowserværten (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Hier anzeigen"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show Here"
+            "value": "Ohne den Remote-Browser-Host gebaut (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Mostrar aquí"
+            "value": "Compilado sin el host del navegador remoto (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Afficher ici"
+            "value": "Compilé sans l’hôte du navigateur distant (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Mostra qui"
+            "value": "Compilato senza l’host del browser remoto (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ここに表示"
+            "value": "リモートブラウザホストなしでビルド (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "បង្ហាញនៅទីនេះ"
+            "value": "បានបង្កើតដោយគ្មានម៉ាស៊ីនកម្មវិធីរុករកពីចម្ងាយ (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "여기에 표시"
+            "value": "원격 브라우저 호스트 없이 빌드됨 (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Vis her"
+            "value": "Bygget uten den eksterne nettleserverten (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Pokaż tutaj"
+            "value": "Zbudowano bez hosta zdalnej przeglądarki (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Mostrar aqui"
+            "value": "Compilado sem o host do navegador remoto (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Показать здесь"
+            "value": "Собрано без хоста удалённого браузера (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "แสดงที่นี่"
+            "value": "บิลด์โดยไม่มีโฮสต์เบราว์เซอร์ระยะไกล (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Burada göster"
+            "value": "Uzak tarayıcı ana bilgisayarı olmadan derlendi (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Показати тут"
+            "value": "Зібрано без хоста віддаленого браузера (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Hiển thị ở đây"
+            "value": "Được dựng mà không có máy chủ trình duyệt từ xa (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "在此显示"
+            "value": "构建时未包含远程浏览器主机 (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "在此顯示"
+            "value": "建置時未包含遠端瀏覽器主機 (CMUX_NEXT_SKIP_RB_HOST=1)"
           }
         }
       }

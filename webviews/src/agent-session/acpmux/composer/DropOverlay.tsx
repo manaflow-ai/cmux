@@ -10,9 +10,29 @@
 import { useLayoutEffect, useRef } from "react";
 import "./dropOverlay.css";
 import { createPortal } from "react-dom";
-import { useT } from "../i18n";
-import { type DropOverlayState, landingDeadlineMs } from "./dropOverlayState";
-import { DROP_LABELS, dropHint } from "./dropOverlayModel";
+import { type StringKey, type Translate, useT } from "../i18n";
+import type { DragSummary, DropOverlayState } from "./dropOverlayState";
+
+const DROP_LABELS = {
+  title: "composer.drop.title",
+  refusedTitle: "composer.drop.refusedTitle",
+  imagesUnsupported: "composer.imagesUnsupported",
+  photos: "composer.drop.photos",
+  pdf: "composer.drop.pdf",
+  pdfs: "composer.drop.pdfs",
+  files: "composer.drop.files",
+} as const satisfies Record<string, StringKey>;
+
+/// What the drag holds, in a few words ("3 photos", "PDF", "2 files"); empty when the engine showed
+/// no items.
+export function dropHint(summary: DragSummary, t: Translate): string {
+  const n = summary.count;
+  if (n === 0) return "";
+  if (summary.kind === "photos") return t(DROP_LABELS.photos, { n });
+  if (summary.kind === "pdfs") return n === 1 ? t(DROP_LABELS.pdf) : t(DROP_LABELS.pdfs, { n });
+  return t(DROP_LABELS.files, { n });
+}
+
 /// The overlay for `state`. `container`: the chat column it draws in (the closest `.acpmux-main`);
 /// unset, it draws in place. `landingTarget`: the composer's box, which the ring goes around (with
 /// none, the ring goes around the column). `onLanded` runs when the landing fade ends (the overlay
@@ -54,27 +74,17 @@ export function DropOverlay({
     if (radius && Number.parseFloat(radius) > 0) overlay.style.setProperty("--acpmux-drop-ring-radius", radius);
     else overlay.style.removeProperty("--acpmux-drop-ring-radius");
   }, [shown, landingTarget]);
-  // The landing ends on the ring's fade, or when the fade is cancelled; a fade that never ends (a
-  // webview too busy or hidden to run it) ends at its deadline, so the ring never stays.
+  // The landing ends on the ring's fade, never on a timer.
   useLayoutEffect(() => {
     const element = sheet.current;
     if (!landing || !element) return;
-    const view = element.ownerDocument.defaultView;
     const end = (event: Event) => {
       if (event.target === element) onLanded();
     };
     element.addEventListener("animationend", end);
-    element.addEventListener("animationcancel", end);
-    const style = view?.getComputedStyle(element);
-    const deadline = landingDeadlineMs(style?.animationName ?? "none", style?.animationDuration ?? "");
     // No animation runs (the app's animations off): nothing will end it, so it ends now.
-    if (deadline === null) onLanded();
-    const timer = deadline === null || !view ? undefined : view.setTimeout(onLanded, deadline);
-    return () => {
-      element.removeEventListener("animationend", end);
-      element.removeEventListener("animationcancel", end);
-      if (timer !== undefined) view?.clearTimeout(timer);
-    };
+    if (element.ownerDocument.defaultView?.getComputedStyle(element).animationName === "none") onLanded();
+    return () => element.removeEventListener("animationend", end);
   }, [landing, onLanded]);
   if (state.phase === "hidden") return null;
   const refused = state.phase === "refused";
@@ -96,7 +106,7 @@ export function DropOverlay({
         <div className="acpmux-drop-ring" />
       </div>
       {refused && (
-        <div className="acpmux-drop-refusal ui-glass ui-glass-floats ui-glass-transient">
+        <div className="acpmux-drop-refusal">
           <span className="acpmux-drop-mark">
             <RefusedMark />
           </span>

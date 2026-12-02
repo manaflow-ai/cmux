@@ -7,127 +7,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Approve this in the cmux window; from here you can only deny it"
+            "value": "Only a deny can be sent here; a person approves permissions in cmux"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "cmux のウインドウで承認してください。ここからは拒否のみできます"
+            "state": "translated",
+            "value": "ここでは拒否のみ送信できます。権限の許可は cmux で本人が行います"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "وافق على هذا في نافذة cmux؛ من هنا يمكنك الرفض فقط"
+            "value": "يمكن إرسال الرفض فقط هنا؛ يوافق الشخص على الأذونات في cmux"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Odobrite ovo u prozoru cmux; odavde ga možete samo odbiti"
+            "value": "Ovdje se može poslati samo odbijanje; osoba odobrava dozvole u cmux-u"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Godkend dette i cmux-vinduet; herfra kan du kun afvise det"
+            "value": "Her kan kun et afslag sendes; en person godkender tilladelser i cmux"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Genehmige das im cmux-Fenster; von hier aus kannst du es nur ablehnen"
+            "value": "Hier kann nur eine Ablehnung gesendet werden; Berechtigungen genehmigt eine Person in cmux"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Apruébalo en la ventana de cmux; desde aquí solo puedes rechazarlo"
+            "value": "Aquí solo se puede enviar una denegación; una persona aprueba los permisos en cmux"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Approuvez-le dans la fenêtre cmux ; d’ici, vous pouvez seulement le refuser"
+            "value": "Seul un refus peut être envoyé ici ; une personne approuve les autorisations dans cmux"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Approvalo nella finestra di cmux; da qui puoi solo rifiutarlo"
+            "value": "Qui si può inviare solo un rifiuto; i permessi li approva una persona in cmux"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "អនុម័តវានៅក្នុងបង្អួច cmux; ពីទីនេះ អ្នកអាចបដិសេធវាតែប៉ុណ្ណោះ"
+            "value": "នៅទីនេះអាចផ្ញើបានតែការបដិសេធប៉ុណ្ណោះ; មនុស្សម្នាក់អនុម័តការអនុញ្ញាតនៅក្នុង cmux"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux 창에서 승인하세요. 여기서는 거부만 할 수 있습니다"
+            "value": "여기서는 거부만 보낼 수 있습니다. 권한 승인은 사람이 cmux에서 합니다"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Godkjenn dette i cmux-vinduet; herfra kan du bare avslå det"
+            "value": "Her kan bare et avslag sendes; en person godkjenner tillatelser i cmux"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zatwierdź to w oknie cmux; stąd możesz to tylko odrzucić"
+            "value": "Tutaj można wysłać tylko odmowę; uprawnienia zatwierdza osoba w cmux"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Aprove isto na janela do cmux; daqui você só pode negar"
+            "value": "Aqui só é possível enviar uma negação; uma pessoa aprova as permissões no cmux"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Одобрите это в окне cmux; отсюда можно только отклонить"
+            "value": "Здесь можно отправить только отказ; разрешения одобряет человек в cmux"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "อนุมัติสิ่งนี้ในหน้าต่าง cmux จากที่นี่คุณปฏิเสธได้เท่านั้น"
+            "value": "ส่งได้เฉพาะการปฏิเสธที่นี่ การอนุมัติสิทธิ์ต้องทำโดยบุคคลใน cmux"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Bunu cmux penceresinde onaylayın; buradan yalnızca reddedebilirsiniz"
+            "value": "Burada yalnızca ret gönderilebilir; izinleri cmux'ta bir kişi onaylar"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Схваліть це у вікні cmux; звідси можна лише відхилити"
+            "value": "Тут можна надіслати лише відмову; дозволи схвалює людина в cmux"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Phê duyệt việc này trong cửa sổ cmux; từ đây bạn chỉ có thể từ chối"
+            "value": "Ở đây chỉ có thể gửi từ chối; quyền do một người phê duyệt trong cmux"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "请在 cmux 窗口中批准；在这里只能拒绝"
+            "value": "此处只能发送拒绝；权限需由本人在 cmux 中批准"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "請在 cmux 視窗中核准；在這裡只能拒絕"
+            "value": "此處只能傳送拒絕；權限需由本人在 cmux 中核准"
           }
         }
       }
@@ -531,127 +531,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No agent daemon answers in this app"
+            "value": "No agent daemon (acpmux) answers in this app"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このアプリではエージェントデーモンが応答しません"
+            "value": "このアプリではエージェントデーモン（acpmux）が応答しません"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "لا يستجيب أي برنامج وكيل في هذا التطبيق"
+            "value": "لا يستجيب أي برنامج وكيل (acpmux) في هذا التطبيق"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Nijedan agentski daemon ne odgovara u ovoj aplikaciji"
+            "value": "Nijedan agentski daemon (acpmux) ne odgovara u ovoj aplikaciji"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ingen agentdæmon svarer i denne app"
+            "value": "Ingen agentdæmon (acpmux) svarer i denne app"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "In dieser App antwortet kein Agent-Daemon"
+            "value": "In dieser App antwortet kein Agent-Daemon (acpmux)"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ningún daemon de agentes responde en esta app"
+            "value": "Ningún daemon de agentes (acpmux) responde en esta app"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Aucun démon d’agents ne répond dans cette app"
+            "value": "Aucun démon d’agents (acpmux) ne répond dans cette app"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Nessun daemon degli agenti risponde in questa app"
+            "value": "Nessun daemon degli agenti (acpmux) risponde in questa app"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "គ្មាន daemon ភ្នាក់ងារ ឆ្លើយតបក្នុងកម្មវិធីនេះទេ"
+            "value": "គ្មាន daemon ភ្នាក់ងារ (acpmux) ឆ្លើយតបក្នុងកម្មវិធីនេះទេ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "이 앱에서 응답하는 에이전트 데몬이 없습니다"
+            "value": "이 앱에서 응답하는 에이전트 데몬(acpmux)이 없습니다"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ingen agentdemon svarer i denne appen"
+            "value": "Ingen agentdemon (acpmux) svarer i denne appen"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "W tej aplikacji nie odpowiada żaden demon agentów"
+            "value": "W tej aplikacji nie odpowiada żaden demon agentów (acpmux)"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Nenhum daemon de agentes responde neste app"
+            "value": "Nenhum daemon de agentes (acpmux) responde neste app"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "В этом приложении не отвечает ни один демон агентов"
+            "value": "В этом приложении не отвечает ни один демон агентов (acpmux)"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ไม่มีเดมอนเอเจนต์ ตอบสนองในแอปนี้"
+            "value": "ไม่มีเดมอนเอเจนต์ (acpmux) ตอบสนองในแอปนี้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Bu uygulamada yanıt veren bir ajan arka plan programı yok"
+            "value": "Bu uygulamada yanıt veren bir ajan arka plan programı (acpmux) yok"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "У цьому застосунку не відповідає жоден демон агентів"
+            "value": "У цьому застосунку не відповідає жоден демон агентів (acpmux)"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Không có daemon tác nhân nào phản hồi trong ứng dụng này"
+            "value": "Không có daemon tác nhân (acpmux) nào phản hồi trong ứng dụng này"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "此应用中没有响应的代理守护进程"
+            "value": "此应用中没有响应的代理守护进程（acpmux）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "此 App 中沒有回應的代理常駐程式"
+            "value": "此 App 中沒有回應的代理常駐程式（acpmux）"
           }
         }
       }
@@ -1055,127 +1055,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Answer this question in the cmux window"
+            "value": "acpmux did not take this app's person proof; answer the question in cmux"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "この質問には cmux のウインドウで回答してください"
+            "state": "translated",
+            "value": "acpmux がこのアプリの本人証明を受け付けませんでした。cmux で質問に回答してください"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "أجب عن هذا السؤال في نافذة cmux"
+            "value": "لم يقبل acpmux إثبات الشخص لهذا التطبيق؛ أجب عن السؤال في cmux"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Odgovorite na ovo pitanje u prozoru cmux"
+            "value": "acpmux nije prihvatio dokaz osobe ove aplikacije; odgovorite na pitanje u cmux-u"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Besvar dette spørgsmål i cmux-vinduet"
+            "value": "acpmux accepterede ikke denne apps personbevis; besvar spørgsmålet i cmux"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Beantworte diese Frage im cmux-Fenster"
+            "value": "acpmux hat den Personennachweis dieser App nicht angenommen; beantworte die Frage in cmux"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Responde esta pregunta en la ventana de cmux"
+            "value": "acpmux no aceptó la prueba de persona de esta app; responde la pregunta en cmux"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Répondez à cette question dans la fenêtre cmux"
+            "value": "acpmux n’a pas accepté la preuve de personne de cette app ; répondez à la question dans cmux"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rispondi a questa domanda nella finestra di cmux"
+            "value": "acpmux non ha accettato la prova di persona di questa app; rispondi alla domanda in cmux"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ឆ្លើយសំណួរនេះនៅក្នុងបង្អួច cmux"
+            "value": "acpmux មិនបានទទួលភស្តុតាងមនុស្សរបស់កម្មវិធីនេះទេ; សូមឆ្លើយសំណួរនៅក្នុង cmux"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux 창에서 이 질문에 답하세요"
+            "value": "acpmux가 이 앱의 본인 증명을 받아들이지 않았습니다. cmux에서 질문에 답하세요"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Svar på dette spørsmålet i cmux-vinduet"
+            "value": "acpmux godtok ikke denne appens personbevis; svar på spørsmålet i cmux"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Odpowiedz na to pytanie w oknie cmux"
+            "value": "acpmux nie przyjął dowodu osoby tej aplikacji; odpowiedz na pytanie w cmux"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Responda a esta pergunta na janela do cmux"
+            "value": "O acpmux não aceitou a prova de pessoa deste app; responda à pergunta no cmux"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ответьте на этот вопрос в окне cmux"
+            "value": "acpmux не принял подтверждение человека от этого приложения; ответьте на вопрос в cmux"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ตอบคำถามนี้ในหน้าต่าง cmux"
+            "value": "acpmux ไม่ยอมรับหลักฐานบุคคลของแอปนี้ โปรดตอบคำถามใน cmux"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Bu soruyu cmux penceresinde yanıtlayın"
+            "value": "acpmux bu uygulamanın kişi kanıtını kabul etmedi; soruyu cmux'ta yanıtlayın"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Дайте відповідь на це питання у вікні cmux"
+            "value": "acpmux не прийняв підтвердження особи від цього застосунку; дайте відповідь у cmux"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Trả lời câu hỏi này trong cửa sổ cmux"
+            "value": "acpmux không chấp nhận bằng chứng người dùng của ứng dụng này; hãy trả lời câu hỏi trong cmux"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "请在 cmux 窗口中回答此问题"
+            "value": "acpmux 未接受此应用的本人证明；请在 cmux 中回答问题"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "請在 cmux 視窗中回答此問題"
+            "value": "acpmux 未接受此 App 的本人證明；請在 cmux 中回答問題"
           }
         }
       }

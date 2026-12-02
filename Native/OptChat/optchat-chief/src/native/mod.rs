@@ -143,16 +143,6 @@ impl Native {
                     "required": ["id"],
                     "additionalProperties": false
                 }
-            },
-            {
-                "name": "recall",
-                "description": chief_kernel::prompt::RECALL_DESCRIPTION,
-                "input_schema": {
-                    "type": "object",
-                    "properties": {"query": {"type": "string", "minLength": 1}, "limit": {"type": "integer", "minimum": 1, "maximum": chief_kernel::tools::RECALL_MAX}, "all": {"type": "boolean"}},
-                    "required": ["query"],
-                    "additionalProperties": false
-                }
             }
         ])
     }
@@ -445,11 +435,8 @@ impl Native {
         TurnOutcome {
             reply,
             error,
-            // The native engine has no per-request cost limit yet.
-            budget_stopped: None,
             orphan: None,
             cancelled: false,
-            unstarted: false,
             stats: crate::turn::TurnStats {
                 first: first_usage,
                 totals: Some((totals, "turn total")),
@@ -495,7 +482,7 @@ impl Native {
                 }
             }
             "str_replace_based_edit_tool" => editor::run(&input, &shell.cwd()),
-            "zoom" | "date" | "recall" => Call::parse(name, &input).map(|call| call.answer(chat)),
+            "zoom" | "date" => Call::parse(name, &input).map(|call| call.answer(chat)),
             other => Err(format!("unknown tool {other}")),
         };
         match result {

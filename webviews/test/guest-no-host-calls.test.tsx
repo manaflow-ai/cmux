@@ -9,7 +9,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/g/c2hhcmUtMTIzNDU2Nzg",
@@ -44,9 +43,6 @@ const replacements: Record<string, unknown> = {
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
   IS_REACT_ACT_ENVIRONMENT: true,
-  // jsdom has no CSS namespace; the motion owner (#50251) finds a row by `CSS.escape`d id when a
-  // disclosure toggles, as needs-you-window.test.tsx stubs it.
-  CSS: { escape: (value: string) => value.replace(/["\\]/g, "\\$&") },
 };
 for (const key of Object.getOwnPropertyNames(dom.window))
   if (/^(HTML|SVG|CSS|Shadow|Document|Mutation|MouseEvent|PointerEvent|KeyboardEvent)/.test(key) && !(key in scope))
@@ -116,9 +112,7 @@ win.cmuxAcpmuxActions = new Proxy({}, { get: (_, name) => spy(`actions.${String(
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { GuestPage, loadGuestTranscript } = await import("../src/agent-session/guest/GuestPage");
-// The transcript is its own chunk (GuestTranscript.tsx); load it once so the room's frames draw at once.
-await loadGuestTranscript();
+const { GuestPage } = await import("../src/agent-session/guest/GuestPage");
 const { installGuestHost } = await import("../src/agent-session/guest/guestHost");
 const { setChipHost, callChipHost } = await import("../src/agent-session/acpmux/chips/host");
 const { setNativeHost, postNative } = await import("../src/agent-session/acpmux/native");
@@ -126,19 +120,19 @@ const { setMessageMenuSource, installMessageMenuReporter } =
   await import("../src/agent-session/acpmux/conversation/messageMenu");
 const { setBookmarkTransport } = await import("../src/agent-session/acpmux/threadMinimap/bookmarks");
 const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { ShellActionsContext } = await import("../src/agent-session/acpmux/shell/shellRowModel");
+const { ShellActionsContext } = await import("../src/agent-session/acpmux/shell/ShellRow");
 const { SubagentNavContext, SubagentPaneContext, SubagentStopContext } =
-  await import("../src/agent-session/acpmux/subagents/subagentGroupModel");
+  await import("../src/agent-session/acpmux/subagents/SubagentGroup");
 const { ImageViewerContext } = await import("../src/agent-session/acpmux/conversation/imageViewerContext");
 const { ArtifactContext } = await import("../src/agent-session/acpmux/conversation/artifactPreview");
 const { RunInBackgroundContext } = await import("../src/agent-session/acpmux/conversation/runInBackground");
 const { SignInContext } = await import("../src/agent-session/acpmux/signIn");
-const { StartedMentionsContext } = await import("../src/agent-session/acpmux/started/startedSessionCardModel");
+const { StartedMentionsContext } = await import("../src/agent-session/acpmux/started/StartedSessionCard");
 const { AvatarContext } = await import("../src/pages/home-channels/avatars");
 const { askingRecords, fakeRoom, joinFrames, memoryStorage } =
   await import("../src/agent-session/guest/fixtures/liveChat");
 
-afterAll(async () => {
+afterAll(() => {
   // Bun shares modules across test files: put every host and transport back as the pane has them.
   removeReporter();
   setNativeHost(undefined);
@@ -146,7 +140,11 @@ afterAll(async () => {
   setBookmarkTransport(undefined);
   setMessageMenuSource(undefined);
   timers.clear();
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 test("the guest host routes nothing to the app: native, chip and action calls all refuse", async () => {
@@ -414,8 +412,6 @@ test("the guest page itself, joined and live, reaches no host and no owner actio
         <GuestPage
           shareId="c2hhcmUtMTIzNDU2Nzg"
           guestId="g1"
-          // A talk guest (a plain `role` prop reads as an ARIA role to the linter).
-          {...{ role: "talk" as const }}
           storage={memoryStorage()}
           redeem={() => new Promise(() => undefined)}
           attempt={() => "0".repeat(32)}

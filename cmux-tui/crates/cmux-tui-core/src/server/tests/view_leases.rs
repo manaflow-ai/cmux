@@ -8,7 +8,7 @@ fn attachment_leases_fence_independent_same_connection_views() {
     let surface = sizing_browser(&mux, (120, 40));
     let other_surface = mux.new_workspace(None, Some((90, 30))).unwrap();
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     handle_command(
         &mux,
         client,
@@ -25,7 +25,6 @@ fn attachment_leases_fence_independent_same_connection_views() {
             device_name: None,
             device_id: None,
             api_revision: None,
-            api_version: None,
             version: None,
             install: None,
             remote: None,
@@ -125,7 +124,7 @@ fn attachment_leases_fence_independent_same_connection_views() {
         assert!(error.to_string().contains(expected), "unexpected lease error: {error:#}");
     }
     let foreign_writer = test_writer();
-    let foreign = mux.control_clients().register(ClientTransport::Unix, foreign_writer.clone());
+    let foreign = mux.control_clients.register(ClientTransport::Unix, foreign_writer.clone());
     let foreign_error = handle_command(
         &mux,
         foreign,
@@ -255,7 +254,7 @@ fn attachment_leases_fence_independent_same_connection_views() {
 
     assert!(disconnect_client(&mux, client, true));
     assert!(mux.surface(surface.id).is_some(), "disconnect must not close the terminal");
-    assert!(!mux.control_clients().contains(client));
+    assert!(!mux.control_clients.contains(client));
     assert!(disconnect_client(&mux, foreign, true));
 }
 
@@ -264,7 +263,7 @@ fn attachment_resize_waits_for_detach_lifecycle_and_becomes_superseded() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, Some((100, 30))).unwrap();
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     handle_command(
         &mux,
         client,
@@ -278,7 +277,6 @@ fn attachment_resize_waits_for_detach_lifecycle_and_becomes_superseded() {
             device_name: None,
             device_id: None,
             api_revision: None,
-            api_version: None,
             version: None,
             install: None,
             remote: None,
@@ -289,11 +287,11 @@ fn attachment_resize_waits_for_detach_lifecycle_and_becomes_superseded() {
     let stream = writer.start_stream(&json!({"event": "fence"})).unwrap();
     let surface_id = surface.id;
     let lease = mux
-        .control_clients()
+        .control_clients
         .attach_surface(client, surface_id, stream.clone())
         .unwrap()
         .expect("negotiated attach omitted its lease");
-    mux.control_clients().commit_surface(client, surface_id, stream.id, None).unwrap();
+    mux.control_clients.commit_surface(client, surface_id, stream.id, None).unwrap();
 
     let lifecycle = mux.lock_client_sizing_lifecycle();
     let (started_tx, started_rx) = std::sync::mpsc::sync_channel(1);
@@ -323,7 +321,7 @@ fn attachment_resize_waits_for_detach_lifecycle_and_becomes_superseded() {
         "resize crossed the held detach lifecycle fence"
     );
 
-    let detached = mux.control_clients().detach_surface(client, surface_id, stream.id);
+    let detached = mux.control_clients.detach_surface(client, surface_id, stream.id);
     assert!(detached.final_stream);
     mux.remove_surface_size_client(surface_id, client);
     drop(lifecycle);
@@ -341,7 +339,7 @@ fn terminal_view_leases_converge_after_500_rapid_attach_resize_detach_cycles() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, Some((120, 40))).unwrap();
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     handle_command(
         &mux,
         client,
@@ -355,7 +353,6 @@ fn terminal_view_leases_converge_after_500_rapid_attach_resize_detach_cycles() {
             device_name: None,
             device_id: None,
             api_revision: None,
-            api_version: None,
             version: None,
             install: None,
             remote: None,
@@ -416,7 +413,7 @@ fn terminal_view_leases_converge_after_500_rapid_attach_resize_detach_cycles() {
     }
 
     assert!(mux.surface(surface.id).is_some());
-    assert!(mux.control_clients().list_json(client)[0]["attached"].as_array().unwrap().is_empty());
+    assert!(mux.control_clients.list_json(client)[0]["attached"].as_array().unwrap().is_empty());
     assert!(disconnect_client(&mux, client, true));
     mux.close_surface(surface.id).unwrap();
 }
@@ -426,14 +423,14 @@ fn failed_attach_cleanup_releases_stream_and_size_lease() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, Some((120, 40))).unwrap();
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let stream = writer.start_stream(&json!({"event": "test"})).unwrap();
 
-    mux.control_clients().attach_surface(client, surface.id, stream.clone()).unwrap();
+    mux.control_clients.attach_surface(client, surface.id, stream.clone()).unwrap();
     mux.resize_surface_for_control_client_with_reservation(surface.id, client, 80, 24).unwrap();
     cleanup_failed_attach(&mux, client, surface.id, stream.id);
 
-    assert!(!mux.control_clients().attached_client_ids().contains(&client));
+    assert!(!mux.control_clients.attached_client_ids().contains(&client));
     assert_eq!(mux.client_surface_size(surface.id, client), None);
 }
 
@@ -442,7 +439,7 @@ fn failed_first_attach_restores_pre_attach_surface_geometry() {
     let mux = test_mux();
     let surface = sizing_browser(&mux, (120, 40));
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let stream = writer.start_stream(&json!({"event": "test"})).unwrap();
 
     let marked =
@@ -454,7 +451,7 @@ fn failed_first_attach_restores_pre_attach_surface_geometry() {
 
     assert_eq!(surface.size(), (120, 40));
     assert_eq!(mux.client_surface_size(surface.id, client), None);
-    assert!(!mux.control_clients().attached_client_ids().contains(&client));
+    assert!(!mux.control_clients.attached_client_ids().contains(&client));
 }
 
 #[test]
@@ -463,9 +460,9 @@ fn attach_rollback_wait_does_not_hold_global_sizing_locks() {
     let failed_surface = sizing_browser(&mux, (120, 40));
     let unrelated_surface = sizing_browser(&mux, (100, 30));
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let stream = writer.start_stream(&json!({"event": "test"})).unwrap();
-    mux.control_clients().attach_surface(client, failed_surface.id, stream).unwrap();
+    mux.control_clients.attach_surface(client, failed_surface.id, stream).unwrap();
     let resize = mux
         .resize_surface_for_control_client_with_reservation(failed_surface.id, client, 80, 24)
         .unwrap();
@@ -506,7 +503,7 @@ fn failed_secondary_attach_preserves_surviving_stream_size_lease() {
     let mux = test_mux();
     let surface = sizing_browser(&mux, (120, 40));
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let first = writer.start_stream(&json!({"event": "test"})).unwrap();
     let failed = writer.start_stream(&json!({"event": "test"})).unwrap();
 
@@ -519,7 +516,7 @@ fn failed_secondary_attach_preserves_surviving_stream_size_lease() {
     settle_browser_size(&surface, (60, 20));
     rollback_failed_attach(&mux, client, surface.id, failed.id, rollback.size_rollback);
 
-    assert!(mux.control_clients().attached_client_ids().contains(&client));
+    assert!(mux.control_clients.attached_client_ids().contains(&client));
     assert_eq!(mux.client_surface_size(surface.id, client), Some((80, 24)));
     settle_browser_size(&surface, (80, 24));
 }
@@ -529,7 +526,7 @@ fn failed_attach_setup_does_not_announce_or_suppress_retry() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, Some((120, 40))).unwrap();
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let events = mux.subscribe();
     let failed_stream = writer.start_stream(&json!({"event": "test"})).unwrap();
 
@@ -538,12 +535,12 @@ fn failed_attach_setup_does_not_announce_or_suppress_retry() {
             .is_err()
     );
     assert!(!events.try_iter().any(|event| matches!(event, MuxEvent::ClientAttached { .. })));
-    assert!(!mux.control_clients().attached_client_ids().contains(&client));
+    assert!(!mux.control_clients.attached_client_ids().contains(&client));
 
     let retry_stream = writer.start_stream(&json!({"event": "test"})).unwrap();
     let retry_stream_id = retry_stream.id;
     mark_client_attached(&mux, client, surface.id, retry_stream, Some((80, 24))).unwrap();
-    let staged = mux.control_clients().list_json(client);
+    let staged = mux.control_clients.list_json(client);
     assert_eq!(staged[0]["attached"], json!([]));
     assert_eq!(staged[0]["sizes"], json!([]));
     assert!(!events.try_iter().any(|event| matches!(
@@ -563,7 +560,7 @@ fn attach_worker_cleanup_starts_after_stream_commit() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, Some((120, 40))).unwrap();
     let writer = test_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let stream = writer.start_stream(&json!({"event": "test"})).unwrap();
     let stream_id = stream.id;
     let surface_id = surface.id;
@@ -574,7 +571,7 @@ fn attach_worker_cleanup_starts_after_stream_commit() {
     let worker_mux = mux.clone();
     let worker = std::thread::spawn(move || {
         worker_committed.recv().unwrap();
-        let clients = worker_mux.control_clients().list_json(client);
+        let clients = worker_mux.control_clients.list_json(client);
         let attached = clients[0]["attached"]
             .as_array()
             .is_some_and(|surfaces| surfaces.contains(&json!(surface_id)));

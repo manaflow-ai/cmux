@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Button } from "../../../ui/Button";
 import { useSettingsState, useStore } from "../context";
 import { settingsFileName } from "../format";
 import { t } from "../strings";
@@ -17,9 +16,9 @@ export function PlaceholderSection({ section }: { section: string }) {
         {section === "advanced" && (
           <>
             <ActionRow title={t("settingsPage.openConfig", fileName)} help={t("settingsPage.openConfigHelp")}>
-              <Button type="button" className="button" onClick={() => store.openNative("cmuxJSON")}>
+              <button type="button" className="button" onClick={() => store.openNative("cmuxJSON")}>
                 {t("settingsPage.openConfig", fileName)}
-              </Button>
+              </button>
             </ActionRow>
             <ActionRow
               title={confirming ? t("settingsPage.resetAllTitle") : t("settingsPage.resetAll")}
@@ -27,11 +26,10 @@ export function PlaceholderSection({ section }: { section: string }) {
             >
               {confirming ? (
                 <>
-                  <Button type="button" className="button" onClick={() => setConfirming(false)}>
+                  <button type="button" className="button" onClick={() => setConfirming(false)}>
                     {t("settingsPage.cancel")}
-                  </Button>
-                  <Button
-                    danger
+                  </button>
+                  <button
                     type="button"
                     className="button danger"
                     data-confirm-reset-all=""
@@ -42,11 +40,10 @@ export function PlaceholderSection({ section }: { section: string }) {
                     }}
                   >
                     {t("settingsPage.resetAllConfirm")}
-                  </Button>
+                  </button>
                 </>
               ) : (
-                <Button
-                  danger
+                <button
                   type="button"
                   className="button danger"
                   data-reset-all=""
@@ -54,7 +51,7 @@ export function PlaceholderSection({ section }: { section: string }) {
                   onClick={() => setConfirming(true)}
                 >
                   {t("settingsPage.resetAll")}
-                </Button>
+                </button>
               )}
             </ActionRow>
           </>

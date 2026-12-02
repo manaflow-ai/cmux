@@ -31,14 +31,13 @@ function StreamingFollowMotionGallery({ variant }: { variant: MotionVariant }) {
       { id: `history-answer-${index}`, kind: "assistant", version: 1, at: index + 1, text: paragraph(index) },
     ]).flat();
     const text = Array.from({ length: count }, (_, index) => paragraph(index + 12)).join("\n\n");
-    // With the running turn's line under the reply, as the app draws it.
+    // With the running turn's line under the reply, as the app draws it (Debug `liveLineBelow`).
     return turnView(
       [...history, { id: "streaming-answer", kind: "assistant", version: count + 1, at: 99, text, streaming }],
       new Set(),
-      { working: streaming },
+      { working: streaming, lineBelow: true, liveRuns: true },
     );
   }, [count, streaming]);
-  // gallery-capture: runs only from the start button, which each arm's play clicks and then waits for the stream to finish.
   const start = () => {
     if (timer.current !== undefined) window.clearInterval(timer.current);
     setDone(false);
@@ -124,7 +123,7 @@ export default componentEntry<{ variant: MotionVariant }>({
     anchorMovePx: { value: 0, reason: "Streaming content must not move the fixed stream control." },
     settleMaxMs: { value: 4_000, reason: "The deterministic stream has a fixed 1.3 second duration." },
   },
-  covers: ["agent-session/acpmux/VirtualTranscript.tsx#VirtualTranscript"],
+  covers: ["agent-session/acpmux/App.tsx#VirtualTranscript"],
   load: async () => StreamingFollowMotionGallery,
   pane: true,
   styles: () =>

@@ -54,16 +54,7 @@ const HOST_BINARY: &str = "cmux-remote-browser-host";
 const START_TIMEOUT: Duration = Duration::from_secs(45);
 /// How long a host may take to exit after its lifeline closes.
 const STOP_GRACE: Duration = Duration::from_secs(5);
-/// Each runtime is a whole CEF host: a browser process with its GPU, network,
-/// renderer and utility processes, hundreds of MB of memory and several
-/// processes, not a record. That cost is not yet measured per host on the
-/// machines that run it (`cmux-remote-browser-host/tests/shared_host_bench.rs`
-/// measures it on macOS); a shared host (`--supervise`) is the way to make it
-/// constant per tab.
-/// Measured: not yet; a whole CEF process tree each (browser, GPU, network, renderer,
-/// utility processes), to be measured with `shared_host_bench.rs`.
 pub(crate) const MAX_RUNTIMES_PER_CLIENT: usize = 4;
-/// Measured: not yet; a whole CEF process tree each, as for [`MAX_RUNTIMES_PER_CLIENT`].
 pub(crate) const MAX_RUNTIMES_TOTAL: usize = 16;
 const MAX_URL_BYTES: usize = 8 * 1024;
 const LOG_TAIL_BYTES: u64 = 2 * 1024;
@@ -229,9 +220,9 @@ pub(super) fn try_handle(
         return None;
     }
     let RuntimeRequest { id, command } = serde_json::from_str(message).ok()?;
-    let runtimes = &mux.control_clients().browser_runtimes;
-    if !(mux.control_clients().is_unix(client)
-        && mux.control_clients().supports_capability(client, BROWSER_RUNTIME_CAPABILITY))
+    let runtimes = &mux.control_clients.browser_runtimes;
+    if !(mux.control_clients.is_unix(client)
+        && mux.control_clients.supports_capability(client, BROWSER_RUNTIME_CAPABILITY))
     {
         return Some(fail(
             writer,
@@ -304,7 +295,7 @@ fn start(
             );
         }
     }
-    let runtimes = &mux.control_clients().browser_runtimes;
+    let runtimes = &mux.control_clients.browser_runtimes;
     let Some((version, executable)) = runtimes.installed() else {
         return fail(
             writer,
@@ -328,13 +319,13 @@ fn start(
         .name("mux-browser-runtime-start".into())
         .stack_size(THREAD_STACK_BYTES)
         .spawn(move || {
-            let runtimes = &worker_mux.control_clients().browser_runtimes;
+            let runtimes = &worker_mux.control_clients.browser_runtimes;
             let launched = launch(runtimes, client, &executable, url.as_deref());
             runtimes.lock().release(client);
             match launched {
                 Ok((runtime_id, port, secret)) => {
                     // The connection may have ended during the start.
-                    if !worker_mux.control_clients().is_unix(client) {
+                    if !worker_mux.control_clients.is_unix(client) {
                         runtimes.disconnect(client);
                         return;
                     }

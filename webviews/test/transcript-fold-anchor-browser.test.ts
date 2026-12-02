@@ -51,12 +51,10 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
   });
   const output = (lines: number) =>
     Array.from({ length: lines }, (_, index) => `line ${index + 1}: the keeper trimmed the wick`).join("\n");
-  // A call that opens to its output: a search (a read is a plain row that does not open since
-  // 2026-11-17, readPath.ts). Two of them group, as reads did.
   const read = (id: string, lines = 30) => ({
     kind: "tool",
     text: "",
-    tool: { id, title: `Search src/${id}.ts`, kind: "search", status: "completed", output: output(lines) },
+    tool: { id, title: `Read src/${id}.ts`, kind: "read", status: "completed", output: output(lines) },
   });
   const paragraphs = (count: number) =>
     Array.from(
@@ -212,7 +210,7 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
     return page;
   };
 
-  test("a tool call opened at the end holds its line and grows down; a close at the end pins the bottom", async () => {
+  test("a tool call opened at the end pins the bottom and moves the transcript as one stack", async () => {
     const page = await open("no-preference");
     await show(page, [...done, ...live(1)]);
     await settle(page);
@@ -229,12 +227,13 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
 
     const opened = await clickAndWatch(page);
     expect(await page.locator("[data-probe]").getAttribute("aria-expanded")).toBe("true");
-    // Codex parity: an open at the end never pins the bottom. The line and the rows over it stay
-    // where the reader clicked, the body plays its own height down under the composer (no thread
-    // transform), and the view stops following.
-    expect(opened.folded).toBe(true);
-    expect(opened.threadAnimations).toBe(0);
-    expect(opened.moved).toBeLessThanOrEqual(1);
+    expect(opened.folded).toBe(false);
+    expect(opened.animatedHeights).toBe(1);
+    expect(opened.bottomDrift).toBeLessThanOrEqual(2);
+    expect(opened.threadAnimations).toBe(1);
+    expect(opened.threadDuration).toBeGreaterThanOrEqual(150);
+    expect(opened.threadDuration).toBeLessThanOrEqual(200);
+    expect(opened.moved).toBeGreaterThan(1);
     await settle(page);
     const aboveAfter = await page
       .locator("[data-above-probe]")
@@ -242,47 +241,41 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
     const earlierAfter = await page
       .locator("[data-earlier-probe]")
       .evaluate((node) => (node as HTMLElement).getBoundingClientRect().top);
-    expect(Math.abs(aboveAfter - aboveBefore)).toBeLessThanOrEqual(1);
-    expect(Math.abs(earlierAfter - earlierBefore)).toBeLessThanOrEqual(1);
-    expect(await atLatest(page)).toBe(false);
+    expect(aboveAfter).toBeLessThan(aboveBefore - 1);
+    expect(earlierAfter).toBeLessThan(earlierBefore - 1);
+    expect(await atLatest(page)).toBe(true);
 
     const expandedEnd = await scrollHeight(page);
-    // Back at the latest row, a close pins the bottom (below).
-    await page.mouse.wheel(0, 10_000);
-    await settle(page);
-    expect(await atLatest(page)).toBe(true);
-    // Closing at the bottom keeps the bottom pinned too: the text above comes down by what closed,
-    // and no blank room is left under the rows (Leo, 2026-11-03: "it's weird to collapse and get
-    // all that empty space at the bottom"). This replaces #29703's kept room.
+    // Closing keeps the expanded end and the clicked line, with no downward stack motion.
     const closed = await clickAndWatch(page);
     expect(await page.locator("[data-probe]").getAttribute("aria-expanded")).toBe("false");
     expect(closed.bottomDrift).toBeLessThanOrEqual(2);
-    expect(closed.threadAnimations).toBeLessThanOrEqual(1);
-    await settle(page);
-    const closedEnd = await scrollHeight(page);
-    expect(closedEnd).toBeLessThan(expandedEnd - 20);
+    expect(closed.moved).toBeLessThanOrEqual(1);
+    expect(closed.threadAnimations).toBe(0);
+    expect(await scrollHeight(page)).toBe(expandedEnd);
     expect(await atLatest(page)).toBe(true);
 
-    // Nothing is left to trim: scrolling up and back to the latest row changes no height.
+    // The room created by the expanded body remains after collapse. Scrolling up and back to the
+    // latest row must not trim it or reintroduce a jump.
+    const retainedEnd = await scrollHeight(page);
     await page.mouse.wheel(0, -260);
     await settle(page);
     expect(await atLatest(page)).toBe(false);
-    expect(await scrollHeight(page)).toBe(closedEnd);
+    expect(await scrollHeight(page)).toBe(retainedEnd);
     await page.mouse.wheel(0, 10_000);
     await settle(page);
-    expect(await scrollHeight(page)).toBe(closedEnd);
+    expect(await scrollHeight(page)).toBe(retainedEnd);
     expect(await atLatest(page)).toBe(true);
 
-    // Reopening at the bottom holds the line again and grows down, to the same end.
+    // Reopening fills the retained room without moving the stack or adding a second gap.
     await probe(page, `[data-row-id="live-run"] button.cv-tool.is-toggle[aria-expanded="false"]`);
     const reopened = await clickAndWatch(page);
     expect(await page.locator("[data-probe]").getAttribute("aria-expanded")).toBe("true");
+    expect(reopened.bottomDrift).toBeLessThanOrEqual(2);
+    expect(reopened.threadAnimations).toBeLessThanOrEqual(1);
     expect(reopened.moved).toBeLessThanOrEqual(1);
-    expect(reopened.threadAnimations).toBe(0);
-    expect(reopened.folded).toBe(true);
-    await settle(page);
     expect(await scrollHeight(page)).toBe(expandedEnd);
-    expect(await atLatest(page)).toBe(false);
+    expect(await atLatest(page)).toBe(true);
     await page.close();
   });
 
@@ -338,16 +331,15 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
     await page.close();
   });
 
-  test("a collapse at the bottom with a scroll before it is measured leaves no room", async () => {
+  test("bottom room survives upward scrolling before a collapse is measured", async () => {
     const page = await open("no-preference");
     await show(page, [...done, ...live(1)]);
     await settle(page);
     await probe(page, `[data-row-id="live-run"] button.cv-tool.is-toggle[aria-expanded="false"]`);
     await clickAndWatch(page);
-    await settle(page);
     const expandedEnd = await scrollHeight(page);
     // Deliver reader intent and a scroll synchronously with the close, before ResizeObserver
-    // can report the shrinking body. The close still keeps no room under the rows.
+    // can report the shrinking body. This releases the line hold but must not release its room.
     await page.evaluate(() => {
       const toggle = document.querySelector<HTMLElement>("[data-probe]")!;
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
@@ -358,15 +350,16 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
     });
     await settle(page);
     expect(await page.locator("[data-probe]").getAttribute("aria-expanded")).toBe("false");
-    expect(await scrollHeight(page)).toBeLessThan(expandedEnd - 20);
+    expect(await atLatest(page)).toBe(false);
+    expect(await scrollHeight(page)).toBe(expandedEnd);
     await page.mouse.wheel(0, 10_000);
     await settle(page);
     expect(await atLatest(page)).toBe(true);
-    expect(await scrollHeight(page)).toBeLessThan(expandedEnd - 20);
+    expect(await scrollHeight(page)).toBe(expandedEnd);
     await page.close();
   });
 
-  test("a tool toggle just above the end holds its line, and user scroll cancels its close", async () => {
+  test("a tool toggle just above the end reacquires bottom follow, and user scroll cancels its motion", async () => {
     const page = await open("no-preference");
     await show(page, [...done, ...live(1)]);
     await settle(page);
@@ -378,28 +371,25 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
     await settle(page);
     await probe(page, '[data-row-id="live-run"] button.cv-tool.is-toggle[aria-expanded="false"]');
     const opened = await clickAndWatch(page);
-    // Codex parity: it opens down from its line, and the view does not follow the end.
-    expect(opened.moved).toBeLessThanOrEqual(1);
-    expect(opened.folded).toBe(true);
-    expect(await atLatest(page)).toBe(false);
+    expect(opened.bottomDrift).toBeLessThanOrEqual(3);
+    expect(opened.threadAnimations).toBe(1);
+    expect(await atLatest(page)).toBe(true);
     // Dispatch the reversal and scroll in one task so the cancellation cannot miss a short animation.
     await page.evaluate(async () => {
       document.querySelector<HTMLElement>("[data-probe]")!.click();
       await window.cmuxPaintFrame();
       const node = document.querySelector<HTMLElement>(".acpmux-scroll")!;
-      // A short scroll up: the body lands shut at once and the end it had stays as room, so what
-      // was left of its shrink never clamps the reader back to the end.
       node.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
       node.scrollTop -= 100;
     });
     await settle(page);
     expect(await atLatest(page)).toBe(false);
-    expect(await page.locator("[data-bottom-fold], [data-bottom-stack-fold]").count()).toBe(0);
+    expect(await page.locator("[data-bottom-fold]").count()).toBe(0);
     expect(await page.locator(".acpmux-thread").evaluate((node) => node.getAnimations().length)).toBe(0);
     await page.close();
   });
 
-  test("a finished turn's Worked for opened at the latest row holds its line and grows down", async () => {
+  test("a finished turn's Worked for opened at the latest row pins the bottom", async () => {
     const page = await open("no-preference");
     await show(page, done);
     await settle(page);
@@ -407,9 +397,8 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
     await probe(page, `[data-row-id="worked-t7-user"] button.cv-worked`);
     const opened = await clickAndWatch(page);
     expect(await page.locator("[data-probe]").getAttribute("aria-expanded")).toBe("true");
-    // Codex parity: the line stays where it was clicked; what it opens grows down past the end.
-    expect(opened.moved).toBeLessThanOrEqual(1);
-    expect(await atLatest(page)).toBe(false);
+    expect(opened.bottomDrift).toBeLessThanOrEqual(2);
+    expect(await atLatest(page)).toBe(true);
     expect(await page.locator('[data-row-id="t7-run"]').count()).toBe(1);
     await page.close();
   });
@@ -432,14 +421,14 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
       const fold = page.locator('[data-row-id="worked-spacing-user"] .cv-worked');
       if ((await fold.getAttribute("aria-expanded")) !== "true") await fold.click();
       await settle(page);
-      // The two runs draw as one line (turns.ts mergeShortNotes; Leo, 2026-11-12, ask-bc2af01f6e), with or
-      // without the invisible replies between them, so its height is the whole gap they could add.
       return page.evaluate(() => {
         const first = document.querySelector<HTMLElement>('[data-row-id="spacing-first"]');
-        if (!first) throw new Error("tool groups were not mounted");
+        const second = document.querySelector<HTMLElement>('[data-row-id="spacing-second"]');
+        if (!first || !second) throw new Error("tool groups were not mounted");
+        const a = first.getBoundingClientRect();
+        const b = second.getBoundingClientRect();
         return {
-          height: first.getBoundingClientRect().height,
-          second: document.querySelectorAll('[data-row-id="spacing-second"]').length,
+          gap: b.top - a.bottom,
           emptyRows: document.querySelectorAll('[data-row-id="spacing-empty"], [data-row-id="spacing-zero"]').length,
         };
       });
@@ -447,8 +436,7 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
     const normal = await gapAfterOpenFold(false);
     const withInvisible = await gapAfterOpenFold(true);
     expect(withInvisible.emptyRows).toBe(0);
-    expect([normal.second, withInvisible.second]).toEqual([0, 0]);
-    expect(Math.abs(withInvisible.height - normal.height)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(withInvisible.gap - normal.gap)).toBeLessThanOrEqual(0.5);
     await page.close();
   });
 
@@ -531,9 +519,8 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
     expect(await line.getAttribute("aria-expanded")).toBe("false");
     await probe(page, '[data-row-id="worked-completed-user"] .cv-worked');
     const opened = await clickAndWatch(page);
-    // Opened at the end, the line holds and the reports grow down (Codex parity).
-    expect(opened.moved).toBeLessThanOrEqual(1);
-    expect(await atLatest(page)).toBe(false);
+    expect(opened.bottomDrift).toBeLessThanOrEqual(2);
+    expect(await atLatest(page)).toBe(true);
     expect(await line.getAttribute("aria-expanded")).toBe("true");
     const position = await page.evaluate(() => {
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
@@ -575,10 +562,7 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
     await page.locator('[data-row-id="worked-loaded-steer"] .cv-worked').click();
     await show(page, rows);
     await settle(page);
-    // The older prompt's stretch holds only the steer, so the work stays under the steer's own fold
-    // (turns.ts foldSegments `inOrder`): the fold opened at the page's edge is the one still drawn.
-    expect(await page.locator('[data-row-id="worked-older-prompt"]').count()).toBe(0);
-    const line = page.locator('[data-row-id="worked-loaded-steer"] .cv-worked');
+    const line = page.locator('[data-row-id="worked-older-prompt"] .cv-worked');
     expect(await line.getAttribute("aria-expanded")).toBe("true");
     expect(await line.getAttribute("aria-controls")).toContain("loaded-tool");
     const phase = page.evaluate(
@@ -715,11 +699,7 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
         await probe(page, opening && one.held ? one.held : "[data-toggle]");
         const watched = await clickAndWatch(page, 450, at);
         expect({ opening, held: watched.moved <= 1 }).toEqual({ opening, held: true });
-        // Show more and Show less play nothing: no collapsible animates height, so the bubble takes its
-        // height in one frame both ways (#60630, transcript-motion-model step 5); a fold's open and close
-        // play its one ink fade per element.
-        const plays = one.held ? 0 : 1;
-        expect({ opening, stacked: Math.min(watched.stacked, 2) }).toEqual({ opening, stacked: plays });
+        expect({ opening, stacked: Math.min(watched.stacked, 2) }).toEqual({ opening, stacked: 1 });
         await settle(page);
         await mark();
         expect(await page.locator("[data-toggle]").getAttribute("aria-expanded")).toBe(String(opening));
@@ -774,7 +754,7 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
     await page.close();
   });
 
-  test("under Reduce Motion a tool call opens at once and still holds its line", async () => {
+  test("under Reduce Motion a tool call opens at once and still pins the bottom", async () => {
     const page = await open("reduce");
     await show(page, [...done, ...live(1)]);
     await settle(page);
@@ -782,8 +762,8 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
     const opened = await clickAndWatch(page, 250);
     expect(await page.locator("[data-probe]").getAttribute("aria-expanded")).toBe("true");
     expect(opened.folded).toBe(false);
-    expect(opened.moved).toBeLessThanOrEqual(1);
-    expect(await atLatest(page)).toBe(false);
+    expect(opened.bottomDrift).toBeLessThanOrEqual(2);
+    expect(await atLatest(page)).toBe(true);
     await page.close();
   });
 });

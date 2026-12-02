@@ -8,19 +8,13 @@ import Foundation
 /// Where the changelog page reads verified notes (``ReleaseNotesStore`` in the app).
 protocol ChangelogSource: Sendable {
     func index() async -> [ReleaseNotesIndexEntry]
-    /// The index kept on disk, with no network call (empty: none kept).
-    func cachedIndex() async -> [ReleaseNotesIndexEntry]
     func notes(for build: String) async -> ReleaseNotes?
 }
 
 extension ReleaseNotesStore: ChangelogSource {}
 
-extension ChangelogSource {
-    func cachedIndex() async -> [ReleaseNotesIndexEntry] { [] }
-}
-
 /// The owner side of the changelog page (`cmux.changelog.*`, R114): `list` (recent builds,
-/// newest first, and the running build; `cached: true` reads the index kept on disk only), `get {build}` (one build's verified notes) and
+/// newest first, and the running build), `get {build}` (one build's verified notes) and
 /// `reel {build}` (`url`: its nightly reel, else null). A highlight's action survives only when it
 /// is in ``PageDescriptor/changelogTryItActions``. Media arrive inlined (``ReleaseMediaStore``).
 ///
@@ -69,9 +63,8 @@ final class ChangelogPageProvider: PageProvider {
     func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         switch op {
         case "cmux.changelog.list":
-            // `cached: true` (the Updated card after a relaunch): the verified index on disk, no network.
-            let builds = params["cached"]?.boolValue == true ? await source?.cachedIndex() ?? [] : await source?.index() ?? []
-            return ["current": .string(currentBuild), "builds": try await Self.json(builds)]
+            let builds = await source?.index() ?? []
+            return ["current": .string(currentBuild), "builds": try Self.json(builds)]
         case "cmux.changelog.get", "cmux.changelog.reel":
             guard let build = params["build"]?.stringValue, !build.isEmpty else { throw PageError.invalidParams("build is required") }
             if op == "cmux.changelog.reel" { return ["url": (await media?.reel(build: build)).map { JSONValue.string($0.absoluteString) } ?? .null] }
@@ -84,7 +77,7 @@ final class ChangelogPageProvider: PageProvider {
                 if let action = highlight.action, !PageDescriptor.changelogTryItActions.contains(action.id) { highlight.action = nil }
                 return highlight
             }
-            return try await Self.json(notes)
+            return try Self.json(notes)
         default:
             let method = String(op.dropFirst(Self.namespace.count))
             guard op.hasPrefix(Self.namespace), AgentPaneReplyLinks.cardMethods.contains(method) else { throw PageError.unknownOp(op) }
@@ -115,5 +108,5 @@ final class ChangelogPageProvider: PageProvider {
         return true
     }
 
-    @concurrent static func json(_ value: some Encodable & Sendable) async throws -> JSONValue { try JSONValue.parse(JSONEncoder().encode(value)) }
+    private static func json(_ value: some Encodable) throws -> JSONValue { try JSONValue.parse(JSONEncoder().encode(value)) }
 }

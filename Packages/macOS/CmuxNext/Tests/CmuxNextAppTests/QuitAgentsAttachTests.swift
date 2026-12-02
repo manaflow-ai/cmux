@@ -5,9 +5,8 @@ import Testing
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
 
-/// A DEV build attached to another app's acpmux (`CMUX_NEXT_ACPMUX_ATTACH`) never ends that
-/// daemon's agents at quit: they are its owner's. (A quit no longer counts agents first: the
-/// "Quit cmux?" alert that showed the count is gone, #36818.)
+/// A DEV build attached to another app's acpmux (`CMUX_NEXT_ACPMUX_ATTACH`) never counts or
+/// ends that daemon's agents at quit: they are its owner's.
 @MainActor
 @Suite(.serialized)
 struct QuitAgentsAttachTests {
@@ -56,15 +55,16 @@ struct QuitAgentsAttachTests {
         return (root, environment, descriptor, connections)
     }
 
-    @Test func anAttachedQuitNeverEndsAgents() async throws {
+    @Test func anAttachedQuitNeitherCountsNorEndsAgents() async throws {
         let (root, own, descriptor, connections) = try Self.silentDaemon()
         defer { shutdown(descriptor, SHUT_RDWR); close(descriptor); try? FileManager.default.removeItem(at: root) }
         let attached = own.attached(to: own.home)
 
+        #expect(await QuitAgents.facts(attached) == .zero)
         #expect(await QuitAgents.end(attached).isEmpty)
         #expect(connections.count.withLock { $0 } == 0, "an attached quit reached the other app's daemon")
-        #expect(attached.isAttached(to: URL(fileURLWithPath: own.home.path + "/", isDirectory: true)))
-        #expect(!own.isAttached(to: own.home))
+        #expect(QuitAgents.isAttached(attached, to: URL(fileURLWithPath: own.home.path + "/", isDirectory: true)))
+        #expect(!QuitAgents.isAttached(own, to: own.home))
         // The same daemon, owned: the quit asks it and reports that it did not answer.
         let owned = await QuitAgents.end(own)
         #expect(!owned.isEmpty)

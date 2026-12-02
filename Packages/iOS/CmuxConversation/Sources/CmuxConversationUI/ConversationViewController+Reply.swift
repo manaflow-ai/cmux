@@ -211,7 +211,9 @@ extension ConversationViewController {
         let overlay = ReplyThreadOverlay(frame: view.bounds)
         overlay.rootID = rootID
         overlay.onClose = { [weak self] in self?.exitReplyMode() }
-        view.insertSubview(overlay, belowSubview: composerContainer)
+        // The host material also blurs reply copies as they scroll under the
+        // floating header; do not clip the thread at the name capsule.
+        view.insertSubview(overlay, belowSubview: headerMaterial.superview == nil ? composerContainer : headerMaterial)
         // The thread's own interactive dismissal moves the composer too.
         keyboardDock.trackInteractiveDismissal(of: overlay.content)
         populate(overlay, rootID: rootID)
@@ -245,7 +247,6 @@ extension ConversationViewController {
         motion.start()
         composer.textView.becomeFirstResponder()
         animateReplyBlur(overlay, entering: true)
-        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: ConversationReplyMotion.backgroundDuration, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
             overlay.dim.alpha = 1
             overlay.content.alpha = 1
@@ -331,7 +332,6 @@ extension ConversationViewController {
             guard case var .message(model) = row, thread.contains(where: { $0.id == model.message.id }) else { return nil }
             // Inside the thread, replies render without their quote.
             model.replyQuote = nil
-            model.replyThread = nil
             model.showsTail = true
             // Names are a group's: a 1:1 thread shows none, as its transcript.
             model.showsSenderName = model.isGroup && !model.isOutgoing
@@ -400,8 +400,7 @@ extension ConversationViewController {
         overlay.dim.frame = overlay.bounds
         let width = view.bounds.width
         let y = overlay.contentHeight
-        // Under the header and a host's pinned row (Chief's question bar).
-        let headerBottom = contentTop
+        let headerBottom = header.frame.maxY
         let available = composerContainer.frame.minY - headerBottom - Self.threadBottomGap
         // Where content-space 0 sits on screen, before and after.
         let before = overlay.content.frame.minY - overlay.content.contentOffset.y
@@ -597,7 +596,6 @@ extension ConversationViewController {
             backgroundDone = true
             finish()
         }
-        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: ConversationReplyMotion.backgroundDuration, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState]) {
             overlay.dim.alpha = 0
             if !settles { overlay.content.alpha = 0 }

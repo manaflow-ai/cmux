@@ -174,7 +174,7 @@ public nonisolated final class EventSourceProcesses: Sendable {
     /// `sysctl(KERN_PROC_PID)`: public on every macOS the app runs on, with no same-user check (unlike
     /// `proc_pidinfo(PROC_PIDTBSDINFO)`, which refuses another user's process with EPERM). A pid with no
     /// process answers an empty record: nil.
-    static func startTime(_ pid: pid_t) -> UInt64? {
+    private static func startTime(_ pid: pid_t) -> UInt64? {
         var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride

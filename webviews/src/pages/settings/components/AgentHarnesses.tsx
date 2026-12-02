@@ -1,40 +1,29 @@
 // Settings > Agents > Your Agents (BRING-YOUR-OWN-HARNESS H2), after the Harnesses card (cx-mg91)
 // that lists every harness: the profiles you added, with Check (the doctor's steps inline) and
-// Remove (Undo keeps the backup), and Add: one-click rows from the ACP Registry, a custom
-// command, or your own model endpoint (EndpointForm.tsx). The host runs each gesture through the same
+// Remove (Undo keeps the backup), and Add: one-click rows from the ACP Registry, or a custom
+// command. The host runs each gesture through the same
 // operations as the `agent.harness.*` actions (cmux.settings.agents.run) and sends the list live
 // (cmux.settings.agents.changed) only while this card is mounted. The route's focus opens a panel:
-// `agents.add` (Add ACP Agent…, the model picker's +), `agents.registry` or `agents.endpoint`.
+// `agents.add` (Add ACP Agent…, the model picker's +) or `agents.registry`.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "../../../ui/Button";
-import { Input } from "../../../ui/Input";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "../../../ui/Tabs";
+import { Tabs } from "@base-ui/react/tabs";
 import { StableLabel } from "../../../ui/StableLabel";
-import { useScrollEdges } from "../../../ui/scrollEdges";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
 import { parseHarnessIconSpec, rememberHarnessIcons } from "../../../agent-session/shared/harnessIcons";
 import { useStore } from "../context";
-import { SETTINGS_SENTENCES } from "../ops";
-import { userMessage } from "../../shared/userMessage";
-import { EndpointForm } from "./EndpointForm";
 import { Icon } from "../icons";
 import { AGENTS_KEY, agentsQuery } from "../sectionQueries";
 import type { AgentDoctorResult, AgentHarnessRow, AgentRegistryAgent, AgentsRun, AgentsState } from "../ops";
 import { t } from "../strings";
 
-type Panel = "registry" | "custom" | "endpoint" | null;
+type Panel = "registry" | "custom" | null;
 
 const panelFor = (focus: string | null): Panel =>
-  focus === "agents.registry"
-    ? "registry"
-    : focus === "agents.add"
-      ? "custom"
-      : focus === "agents.endpoint"
-        ? "endpoint"
-        : null;
+  focus === "agents.registry" ? "registry" : focus === "agents.add" ? "custom" : null;
 
-const field = "field w-full";
+const field =
+  "box-border h-7 w-full rounded-md border border-solid border-edge bg-transparent px-2 font-[inherit] text-[13px] text-fg outline-none placeholder:text-soft focus:border-accent-soft";
 
 export function AgentHarnesses({ focus }: { focus: string | null }) {
   const store = useStore();
@@ -73,7 +62,7 @@ export function AgentHarnesses({ focus }: { focus: string | null }) {
     async (gesture: AgentsRun): Promise<boolean> => {
       setError(null);
       const reply = await store.runAgents(gesture);
-      if (!reply.ok) setError(userMessage(reply.error, SETTINGS_SENTENCES));
+      if (!reply.ok) setError(reply.error.message);
       const next = await store.agentsState();
       if (next) setState(next);
       return reply.ok;
@@ -85,13 +74,13 @@ export function AgentHarnesses({ focus }: { focus: string | null }) {
       <div className="flex items-center gap-2">
         <h3 className="group-title m-0 flex-1">{t("settingsPage.agents.title")}</h3>
         {state?.manages !== false && (
-          <Button type="button" className="button" onClick={() => setPanel(panel ? null : "registry")}>
+          <button type="button" className="button" onClick={() => setPanel(panel ? null : "registry")}>
             {t("settingsPage.agents.add")}
-          </Button>
+          </button>
         )}
-        <Button type="button" className="button" onClick={() => void run({ action: "refresh" })}>
+        <button type="button" className="button" onClick={() => void run({ action: "refresh" })}>
           {t("settingsPage.agents.refresh")}
-        </Button>
+        </button>
       </div>
       <p className="mt-1 mb-3 text-[12px] leading-[17px] text-muted" data-intro="">
         {t("settingsPage.agents.intro")}
@@ -137,13 +126,13 @@ function AgentsBody({
       {state.removed && (
         <output className="mb-2 flex items-center gap-2 rounded-md bg-input px-3 py-1.5 text-[13px]">
           <span className="flex-1">{t("settingsPage.agents.removed", state.removed.id)}</span>
-          <Button
+          <button
             type="button"
             className="button"
             onClick={() => void run({ action: "restore", backup: state.removed!.backup })}
           >
             {t("settingsPage.agents.undo")}
-          </Button>
+          </button>
         </output>
       )}
       {panel && state.manages && <AddPanel state={state} panel={panel} setPanel={setPanel} run={run} />}
@@ -211,7 +200,7 @@ function HarnessRow({
           {problem && <div className="text-[12px] text-warning">{problem}</div>}
         </div>
         {manages && row.kind !== "terminal" && (
-          <Button
+          <button
             type="button"
             className="button"
             disabled={doctor?.running}
@@ -221,10 +210,10 @@ function HarnessRow({
               label={doctor?.running ? t("settingsPage.agents.checking") : t("settingsPage.agents.check")}
               alternatives={[t("settingsPage.agents.check"), t("settingsPage.agents.checking")]}
             />
-          </Button>
+          </button>
         )}
         {manages && row.removable && (
-          <Button
+          <button
             type="button"
             className="button"
             aria-expanded={editing}
@@ -232,12 +221,12 @@ function HarnessRow({
             onClick={() => setEditing(!editing)}
           >
             {t("settingsPage.agents.icon")}
-          </Button>
+          </button>
         )}
         {manages && row.removable && (
-          <Button type="button" className="button" onClick={() => void run({ action: "remove", id: row.id })}>
+          <button type="button" className="button" onClick={() => void run({ action: "remove", id: row.id })}>
             {t("settingsPage.agents.remove")}
-          </Button>
+          </button>
         )}
       </div>
       {editing && <IconEditor row={row} run={run} done={() => setEditing(false)} />}
@@ -306,8 +295,7 @@ function IconEditor({
           if (value.trim()) void apply({ action: "icon", id: row.id, icon: value.trim() });
         }}
       >
-        <Input
-          variant="outline"
+        <input
           className={`${field} flex-1`}
           value={value}
           placeholder={t("settingsPage.agents.icon.placeholder")}
@@ -316,19 +304,19 @@ function IconEditor({
           // oxlint-disable-next-line jsx-a11y/no-autofocus -- the editor opens on the person's click.
           autoFocus
         />
-        <Button type="submit" className="button" disabled={!value.trim()}>
+        <button type="submit" className="button" disabled={!value.trim()}>
           {t("settingsPage.agents.icon.set")}
-        </Button>
-        <Button type="button" className="button" onClick={() => file.current?.click()}>
+        </button>
+        <button type="button" className="button" onClick={() => file.current?.click()}>
           {t("settingsPage.agents.icon.choose")}
-        </Button>
-        <Button
+        </button>
+        <button
           type="button"
           className="button"
           onClick={() => void apply({ action: "icon", id: row.id, clear: true })}
         >
           {t("settingsPage.agents.icon.auto")}
-        </Button>
+        </button>
         <input
           ref={file}
           type="file"
@@ -392,41 +380,41 @@ function AddPanel({
   run: (gesture: AgentsRun) => Promise<boolean>;
 }) {
   return (
-    <Tabs
+    <Tabs.Root
       className="mb-3 rounded-lg border border-solid border-edge p-3"
       value={panel}
       onValueChange={(value) => setPanel(value as Exclude<Panel, null>)}
       data-agents-add={panel}
     >
-      <TabsList className="mb-2">
-        <TabsTrigger value="registry">{t("settingsPage.agents.tabRegistry")}</TabsTrigger>
-        <TabsTrigger value="custom">{t("settingsPage.agents.tabCustom")}</TabsTrigger>
-        <TabsTrigger value="endpoint">{t("settingsPage.agents.tabEndpoint")}</TabsTrigger>
+      <Tabs.List className="mb-2 flex items-center gap-1">
+        <Tabs.Tab
+          value="registry"
+          className="cursor-default rounded-md border-0 bg-transparent px-2.5 py-1 font-[inherit] text-control text-muted hover:text-fg data-[active]:bg-accent-soft data-[active]:text-fg"
+        >
+          {t("settingsPage.agents.tabRegistry")}
+        </Tabs.Tab>
+        <Tabs.Tab
+          value="custom"
+          className="cursor-default rounded-md border-0 bg-transparent px-2.5 py-1 font-[inherit] text-control text-muted hover:text-fg data-[active]:bg-accent-soft data-[active]:text-fg"
+        >
+          {t("settingsPage.agents.tabCustom")}
+        </Tabs.Tab>
         <span className="flex-1" />
-        <Button type="button" className="button" onClick={() => setPanel(null)}>
+        <button type="button" className="button" onClick={() => setPanel(null)}>
           {t("settingsPage.agents.cancel")}
-        </Button>
-      </TabsList>
-      <TabsContent value="registry">
+        </button>
+      </Tabs.List>
+      <Tabs.Panel value="registry">
         <RegistryList state={state} run={run} />
-      </TabsContent>
-      <TabsContent value="custom">
+      </Tabs.Panel>
+      <Tabs.Panel value="custom">
         <CustomForm run={run} done={() => setPanel(null)} />
-      </TabsContent>
-      <TabsContent value="endpoint">
-        <EndpointForm
-          done={() => {
-            setPanel(null);
-            void run({ action: "refresh" });
-          }}
-        />
-      </TabsContent>
-    </Tabs>
+      </Tabs.Panel>
+    </Tabs.Root>
   );
 }
 
 function RegistryList({ state, run }: { state: AgentsState; run: (gesture: AgentsRun) => Promise<boolean> }) {
-  const scrollEdges = useScrollEdges();
   const [loading, setLoading] = useState(false);
   const asked = useRef(false);
   const load = useCallback(
@@ -453,14 +441,14 @@ function RegistryList({ state, run }: { state: AgentsState; run: (gesture: Agent
         <span className="flex-1 text-[12px] text-muted">
           {loading && !state.registry ? t("settingsPage.agents.registryLoading") : ""}
         </span>
-        <Button type="button" className="button" disabled={loading} onClick={() => void load(true)}>
+        <button type="button" className="button" disabled={loading} onClick={() => void load(true)}>
           {t("settingsPage.agents.registryRefresh")}
-        </Button>
+        </button>
       </div>
       {state.registry && agents.length === 0 && (
         <p className="my-1 text-[13px] text-muted">{t("settingsPage.agents.registryEmpty")}</p>
       )}
-      <div ref={scrollEdges} className="ui-scroll-edge-fade max-h-[320px] overflow-y-auto">
+      <div className="max-h-[320px] overflow-y-auto">
         {agents.map((agent) => (
           <RegistryRow key={agent.id} agent={agent} run={run} />
         ))}
@@ -480,8 +468,8 @@ function RegistryRow({ agent, run }: { agent: AgentRegistryAgent; run: (gesture:
   const [busy, setBusy] = useState(false);
   const added = agent.harnessId !== undefined;
   return (
-    <div className="flex items-center gap-2 py-1.5" data-registry-agent={agent.id}>
-      <AgentMark agent={agent.harnessId ?? agent.id} size={20} />
+    <div className="flex items-center gap-2.5 py-1.5" data-registry-agent={agent.id}>
+      <AgentMark agent={agent.harnessId ?? agent.id} size={18} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[13px] text-fg">
           {agent.name}
@@ -491,7 +479,7 @@ function RegistryRow({ agent, run }: { agent: AgentRegistryAgent; run: (gesture:
           {[agent.description, t(LAUNCH_KEYS[agent.launch] ?? LAUNCH_KEYS.none!)].filter(Boolean).join(" · ")}
         </div>
       </div>
-      <Button
+      <button
         type="button"
         className="button"
         disabled={added || busy || agent.launch === "none"}
@@ -505,7 +493,7 @@ function RegistryRow({ agent, run }: { agent: AgentRegistryAgent; run: (gesture:
           label={added ? t("settingsPage.agents.added") : t("settingsPage.agents.addButton")}
           alternatives={[t("settingsPage.agents.addButton"), t("settingsPage.agents.added")]}
         />
-      </Button>
+      </button>
     </div>
   );
 }
@@ -566,8 +554,7 @@ function CustomForm({ run, done }: { run: (gesture: AgentsRun) => Promise<boolea
     >
       <label className="col-span-1">
         <span className={label}>{t("settingsPage.agents.name")}</span>
-        <Input
-          variant="outline"
+        <input
           aria-label={t("settingsPage.agents.name")}
           className={field}
           value={name}
@@ -578,7 +565,7 @@ function CustomForm({ run, done }: { run: (gesture: AgentsRun) => Promise<boolea
         <span className={label}>{t("settingsPage.agents.protocol")}</span>
         <select
           aria-label={t("settingsPage.agents.protocol")}
-          className="box-border h-7 w-full rounded-md border border-solid border-edge bg-transparent px-2 font-[inherit] text-control text-fg outline-none focus:border-accent-soft"
+          className={field}
           value={protocol}
           onChange={(event) => setProtocol(event.target.value as "acp" | "terminal")}
         >
@@ -588,8 +575,7 @@ function CustomForm({ run, done }: { run: (gesture: AgentsRun) => Promise<boolea
       </label>
       <label className="col-span-1">
         <span className={label}>{t("settingsPage.agents.command")}</span>
-        <Input
-          variant="outline"
+        <input
           aria-label={t("settingsPage.agents.command")}
           className={`${field} font-mono`}
           value={command}
@@ -600,8 +586,7 @@ function CustomForm({ run, done }: { run: (gesture: AgentsRun) => Promise<boolea
       </label>
       <label className="col-span-1">
         <span className={label}>{t("settingsPage.agents.args")}</span>
-        <Input
-          variant="outline"
+        <input
           aria-label={t("settingsPage.agents.args")}
           className={`${field} font-mono`}
           value={args}
@@ -611,8 +596,7 @@ function CustomForm({ run, done }: { run: (gesture: AgentsRun) => Promise<boolea
       </label>
       <label className="col-span-2">
         <span className={label}>{t("settingsPage.agents.secrets")}</span>
-        <Input
-          variant="outline"
+        <input
           aria-label={t("settingsPage.agents.secrets")}
           className={`${field} font-mono`}
           value={secrets}
@@ -622,9 +606,9 @@ function CustomForm({ run, done }: { run: (gesture: AgentsRun) => Promise<boolea
         <span className="mt-0.5 block text-[11px] text-soft">{t("settingsPage.agents.secretsHelp")}</span>
       </label>
       <div className="col-span-2 flex justify-end">
-        <Button type="submit" className="button" disabled={busy || !command.trim()}>
+        <button type="submit" className="button" disabled={busy || !command.trim()}>
           {t("settingsPage.agents.addButton")}
-        </Button>
+        </button>
       </div>
     </form>
   );

@@ -1,4 +1,3 @@
-import { Button } from "../../../ui/Button";
 import { useSettingsSelector, useStore } from "../context";
 import { settingsFileName } from "../format";
 import { Icon } from "../icons";
@@ -20,25 +19,12 @@ export function RowNotice({
     <output className="notice" data-notice="">
       <Icon name="warning" />
       <span className="notice-text">{messages.join(" ")}</span>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="link-button"
-        onClick={() => store.openNative("cmuxJSON")}
-      >
+      <button type="button" className="link-button" onClick={() => store.openNative("cmuxJSON")}>
         {t("settingsPage.openConfig", settingsFileName(host))}
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="link-button"
-        disabled={disabled}
-        onClick={() => void store.reset(settingKey)}
-      >
+      </button>
+      <button type="button" className="link-button" disabled={disabled} onClick={() => void store.reset(settingKey)}>
         {t("settingsPage.reset")}
-      </Button>
+      </button>
     </output>
   );
 }

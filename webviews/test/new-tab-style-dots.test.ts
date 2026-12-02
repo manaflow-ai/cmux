@@ -16,7 +16,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { chromium, type Browser } from "playwright";
 import { StyleSwitch } from "../src/agent-session/acpmux/newtab/StyleSwitch";
 import { PAGE_STYLES, type PageStyle } from "../src/agent-session/acpmux/newtab/templates";
-import { designTokenCss } from "./support/gridTokens";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("new-tab-style-dots.test.ts", async () => {
@@ -28,9 +27,7 @@ await requireBrowserLane("new-tab-style-dots.test.ts", async () => {
     describe.skip("style dots", () => test("chromium", () => {}));
     return;
   }
-  // The token sheet first, as the page loads it (desktop.css), so screen.css's tokenised gaps resolve.
-  const sheet = readFileSync(path.resolve(import.meta.dir, "../src/agent-session/acpmux/newtab/screen.css"), "utf8");
-  const screen = designTokenCss() + sheet;
+  const screen = readFileSync(path.resolve(import.meta.dir, "../src/agent-session/acpmux/newtab/screen.css"), "utf8");
   let browser: Browser | undefined;
   beforeAll(async () => {
     browser = await chromium.launch({ headless: true });
@@ -79,7 +76,7 @@ await requireBrowserLane("new-tab-style-dots.test.ts", async () => {
   }
 
   test("one round dot per style, no radio circles and no names at rest, each a target larger than its dot", async () => {
-    const { options, text } = await drawn("classic");
+    const { options, text } = await drawn("threads");
     expect(options.length).toBe(PAGE_STYLES.length);
     expect(text).toEqual([]);
     for (const option of options) {

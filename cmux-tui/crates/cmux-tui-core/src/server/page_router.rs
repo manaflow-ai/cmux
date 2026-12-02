@@ -17,7 +17,6 @@ use crate::panic_free::JsonFields;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::feed_client_ops::Answer;
 use super::{MessageWriter, Mux};
 use crate::request_origin::page_router_table::{self, Routed};
 use crate::request_origin::{HelloRole, OriginClaim, RequestOrigin, forbidden};
@@ -65,35 +64,12 @@ pub(super) fn try_handle(
         let response = crate::resource_router::malformed_resource_response(message, error);
         return Some(writer.send_control(&response).is_ok());
     };
-    let answer = match run(mux, client, envelope, route) {
-        Ok(answer) => answer,
-        Err(error) => Answer::Now(Err(error)),
+    let response = match run(mux, client, envelope, route) {
+        Ok(result) => ResponseEnvelope::success(id, result),
+        Err(error) => ResponseEnvelope::failure(id, error),
     };
-    let respond =
-        move |id: RequestId, result: Result<Value, ResourceError>, writer: &MessageWriter| {
-            let response = match result {
-                Ok(result) => ResponseEnvelope::success(id, result),
-                Err(error) => ResponseEnvelope::failure(id, error),
-            };
-            let response = response.into_value().unwrap_or_else(|_| json!({}));
-            writer.send_control(&response).is_ok()
-        };
-    match answer {
-        Answer::Now(result) => Some(respond(id, result, writer)),
-        // An op that waits (a feed intent's settle line, `gh`, acpmux)
-        // answers from its own thread; the connection reads on.
-        Answer::Later(work) => {
-            let writer = writer.clone();
-            let spawned =
-                std::thread::Builder::new().name("cmux-routed-reply".to_owned()).spawn(move || {
-                    respond(id, work(), &writer);
-                });
-            if let Err(error) = spawned {
-                eprintln!("cmux-tui: routed reply thread did not start: {error}");
-            }
-            Some(true)
-        }
-    }
+    let response = serde_json::to_value(response).unwrap_or_else(|_| json!({}));
+    Some(writer.send_control(&response).is_ok())
 }
 
 fn run(
@@ -101,7 +77,7 @@ fn run(
     client: u64,
     envelope: Envelope,
     route: Routed,
-) -> Result<Answer, ResourceError> {
+) -> Result<Value, ResourceError> {
     let operation = envelope.operation.as_str();
     if envelope.protocol != PROTOCOL {
         return Err(ResourceError::validation_invalid(Some("protocol"), "unsupported protocol"));
@@ -133,9 +109,9 @@ fn run(
     };
     // The origin gate before any validation, as for catalog operations.
     let origin = {
-        let now_ms = mux.control_clients().origin_clock.monotonic_ms();
+        let now_ms = mux.control_clients.origin_clock.monotonic_ms();
         let mut state =
-            mux.control_clients().state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            mux.control_clients.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(record) = state.clients.get_mut(&client) else {
             return Err(forbidden(
                 "the connection is not registered",
@@ -164,7 +140,7 @@ fn run(
             ));
         }
     }
-    if !mux.control_clients().is_owner_client(client) {
+    if !mux.control_clients.is_owner_client(client) {
         return Err(ResourceError::operation_failed(
             operation,
             "operation requires a local or authenticated connection",
@@ -195,34 +171,10 @@ fn run(
         params.insert("idempotency_key".to_owned(), Value::String(key));
     }
     match route.owner {
-        "apps.store" => {
-            let params = Value::Object(params);
-            // A git install or its consent card fetches from the network:
-            // answered off this connection's thread.
-            #[cfg(unix)]
-            if crate::apps::store_op_fetches(operation, &params) {
-                let (mux, operation) = (mux.clone(), operation.to_owned());
-                return Ok(Answer::Later(Box::new(move || {
-                    apps_store(&mux, client, &operation, params, origin)
-                })));
-            }
-            Ok(Answer::Now(apps_store(mux, client, operation, params, origin)))
-        }
-        super::bookmarks_routed::OWNER => {
-            Ok(Answer::Now(super::bookmarks_routed::routed(mux, client, operation, params)))
-        }
-        super::app_features::OWNER => {
-            Ok(Answer::Now(super::app_features::routed(mux, operation, params)))
-        }
-        "tasks.local" => Ok(Answer::Now(crate::tasks_link::call(mux, operation, params))),
+        "apps.store" => apps_store(mux, client, operation, Value::Object(params), origin),
         #[cfg(unix)]
-        "agent_session.trust" => Ok(Answer::Now(super::agent_session_attach::routed_trust(
-            mux, client, operation, params,
-        ))),
-        "feed" => Ok(super::feed_client_ops::routed(mux, client, operation, Value::Object(params))),
-        #[cfg(unix)]
-        super::forum_routed::OWNER => {
-            Ok(super::forum_routed::routed(mux, client, operation, Value::Object(params)))
+        "agent_session.trust" => {
+            super::agent_session_attach::routed_trust(mux, client, operation, params)
         }
         owner => Err(ResourceError::operation_failed(
             operation,
@@ -248,18 +200,7 @@ fn apps_store(
             json!({"code": "apps.unavailable"}),
         ));
     }
-    let supervisor = mux.apps.get_or_init(mux);
-    // The page offers the SDK examples to developers (apps/store.rs `Shelf`):
-    // the settings owner says whether developer mode is on.
-    let mut params = params;
-    if operation.ends_with("apps.catalog.list")
-        && let Value::Object(map) = &mut params
-    {
-        let developer = mux.with_settings(|state| {
-            state.effective().root.pointer("/app/internalDeveloperMode") == Some(&Value::Bool(true))
-        });
-        map.insert("developer".into(), Value::Bool(developer));
-    }
+    let supervisor = mux.control_clients.apps.get_or_init(mux);
     let origin = if origin == RequestOrigin::User {
         crate::apps::Origin::User
     } else {

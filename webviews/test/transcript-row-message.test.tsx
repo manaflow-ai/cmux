@@ -7,20 +7,12 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
-import { factsCardText } from "./support/factsCard";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "customElements", "IS_REACT_ACT_ENVIRONMENT"] as const;
 const saved = keys.map((key) => [key, key in scope, scope[key]] as const);
 let root: Root | undefined;
 let host: HTMLElement;
-/// The text a sighted person reads: a hidden element (a control's description) is not on screen.
-const shown = (element: Element) => {
-  const copy = element.cloneNode(true) as Element;
-  for (const hidden of copy.querySelectorAll("[hidden]")) hidden.remove();
-  return copy.textContent ?? "";
-};
 
 beforeAll(() => {
   const { window } = new JSDOM("<!doctype html><div id=root></div>");
@@ -35,9 +27,12 @@ beforeAll(() => {
   host = window.document.querySelector<HTMLElement>("#root")!;
 });
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root?.unmount());
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const send = (status: string, output?: string, command = 'tell-coordinator "cg-next-reds BLOCKED on #20276"') => ({
@@ -64,8 +59,7 @@ const send = (status: string, output?: string, command = 'tell-coordinator "cg-n
 async function render(row: object) {
   const { createRoot } = await import("react-dom/client");
   const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-  const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+  const { resetTranscriptDisclosure } = await import("../src/agent-session/acpmux/conversation/transcriptDisclosure");
   act(() => root?.unmount());
   resetTranscriptDisclosure();
   root = createRoot(host);
@@ -83,7 +77,7 @@ test("a sent message starts as one collapsed line: Sent to, the recipient, a one
   expect(row.getAttribute("data-direction")).toBe("sent");
   expect(row.querySelector(".cv-agentmsg__line")?.textContent).toContain("Sent to");
   expect(row.querySelector(".cv-agentmsg__name")?.textContent).toBe("coordinator");
-  expect(row.querySelector(".cv-agentmsg__preview")?.textContent).toBe("first line");
+  expect(row.querySelector(".cv-agentmsg__below")?.textContent).toBe("first line");
   expect(toggle().getAttribute("aria-expanded")).toBe("false");
   // Closed, how far it got is one word on the line; nothing else draws: no body, no Show more.
   expect(row.querySelector(".cv-agentmsg__line > .cv-tool__trail > .cv-message__status")?.textContent).toBe(
@@ -117,8 +111,8 @@ test("opening it grows the message in place: the card holds the text and nothing
   expect(host.querySelector(".cv-agentmsg__preview")?.textContent).toBe("");
   const row = host.querySelector(".cv-message")!;
   // Nothing but the line and the card: no receipt line, no output block, no Show more.
-  expect(row.firstElementChild?.className).toBe("cv-tool cv-agentmsg__line is-strong");
-  expect([...row.querySelector(".cv-agentmsg__open")!.children].map((child) => child.className)).toEqual([
+  expect([...row.children].map((child) => child.className)).toEqual([
+    "cv-tool cv-agentmsg__line is-strong",
     "cv-agentmsg__card selectable",
   ]);
   expect(row.querySelector(".cv-tool-output")).toBeNull();
@@ -181,7 +175,7 @@ for (const [delivery, output] of Object.entries(RESULTS))
     for (const opened of [false, true]) {
       if (opened) await act(async () => toggle().click());
       for (const raw of ['{"success"', '"pin"', "queued for delivery", "a39e817af38ddf5e7"])
-        expect(shown(row)).not.toContain(raw);
+        expect(row.textContent).not.toContain(raw);
     }
   });
 
@@ -212,8 +206,7 @@ async function renderNamed(to: string, names: Map<string, string>) {
   const { createRoot } = await import("react-dom/client");
   const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
   const { AgentNamesContext } = await import("../src/agent-session/acpmux/conversation/agentNames");
-  const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+  const { resetTranscriptDisclosure } = await import("../src/agent-session/acpmux/conversation/transcriptDisclosure");
   act(() => root?.unmount());
   resetTranscriptDisclosure();
   root = createRoot(host);
@@ -231,28 +224,29 @@ test("the recipient is the Agent call's description for its agentId, or a short 
   const line = host.querySelector(".cv-agentmsg__line")!;
   expect(line.querySelector(".cv-agentmsg__name")?.textContent).toBe("Fix grid jump");
   expect(line.textContent).not.toContain("This agent");
-  expect(shown(host)).not.toContain("a39e817af38ddf5e7");
-  // The whole id shows on the name's hover card (Chief, 2026-11-21: "agent ID" must still show).
-  expect(await factsCardText(line.querySelector(".cv-agentmsg__name")!)).toContain("a39e817af38ddf5e7");
-  // The chip shows its name, so it has no tooltip (a1315's cut 2: none on an element whose text shows).
-  expect(line.querySelector(".cv-agentmsg__name")?.getAttribute("title")).toBeNull();
-  // An id nothing names reads as a short id; the chip shows text, so it has no tooltip.
+  expect(host.textContent).not.toContain("a39e817af38ddf5e7");
+  // The full id is the chip's tooltip.
+  expect(line.querySelector(".cv-agentmsg__name")?.getAttribute("title")).toBe("Agent ID: a39e817af38ddf5e7");
+  // An id nothing names reads as a short id, the full one in the tooltip.
   await renderNamed("a5f0c2b9e1d4a7c3b", new Map());
   expect(host.querySelector(".cv-agentmsg__name")?.textContent).toBe("a5f0c2b9");
-  expect(host.querySelector(".cv-agentmsg__name")?.getAttribute("title")).toBeNull();
-  expect(shown(host)).not.toContain("a5f0c2b9e1d4a7c3b");
+  expect(host.querySelector(".cv-agentmsg__name")?.getAttribute("title")).toBe("Agent ID: a5f0c2b9e1d4a7c3b");
+  expect(host.textContent).not.toContain("a5f0c2b9e1d4a7c3b");
   // A name the call gives (a teammate, an acpmux session) shows as it is, with no tooltip.
   await renderNamed("grid-fix", new Map());
   expect(host.querySelector(".cv-agentmsg__name")?.textContent).toBe("grid-fix");
   expect(host.querySelector(".cv-agentmsg__name")?.hasAttribute("title")).toBe(false);
 });
 
-test("a sent message's line has no Copy; the status word, then the chevron, close the line", async () => {
+test("Copy is in the line's hover row at the sentence's end; the status word, then the chevron, close the line", async () => {
   await render(send("completed", "", 'tell-coordinator "first line\\nsecond line"'));
   const line = host.querySelector(".cv-agentmsg__line")!;
-  // Leo, 2026-11-04: "why is there even a copy button on the right here? ... let's remove copy button".
-  expect(line.querySelector(".cv-sent-actions")).toBeNull();
-  expect(line.querySelector('button[aria-label="Copy"]')).toBeNull();
+  const sentence = line.querySelector(":scope > .cv-agentmsg__sentence")!;
+  const actions = sentence.querySelector(":scope > .cv-sent-actions")!;
+  expect(actions).not.toBeNull();
+  expect(actions.querySelector("button")?.getAttribute("aria-label")).toBe("Copy");
+  // The sentence's last child: the words, chip and preview come before it.
+  expect(sentence.lastElementChild).toBe(actions);
   // The row grammar's trailing column (status), then the chevron, end the line.
   const trail = line.querySelector(":scope > .cv-tool__trail")!;
   expect(trail.querySelector(".cv-message__status")).not.toBeNull();
@@ -262,8 +256,7 @@ test("a sent message's line has no Copy; the status word, then the chevron, clos
 
 test("the shared row draws a received message too: the caller's icon, a chip that opens the chat, end actions", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { AgentMessageRow } = await import("../src/agent-session/acpmux/conversation/AgentMessageRow");
-  const { messagePreview } = await import("../src/agent-session/acpmux/conversation/agentMessageRowModel");
+  const { AgentMessageRow, messagePreview } = await import("../src/agent-session/acpmux/conversation/AgentMessageRow");
   act(() => root?.unmount());
   root = createRoot(host);
   const opened: string[] = [];
@@ -298,7 +291,7 @@ test("the shared row draws a received message too: the caller's icon, a chip tha
   expect(row.querySelector(".cv-agentmsg__icon [data-testid=harness-mark]")).not.toBeNull();
   expect(row.querySelector(".cv-agentmsg__line > .cv-agentmsg__sentence > .reply")?.textContent).toBe("Reply");
   // First line only, its Markdown marks dropped.
-  expect(row.querySelector(".cv-agentmsg__preview")?.textContent).toBe("Done: the grid fix is on cmux/grid-fix.");
+  expect(row.querySelector(".cv-agentmsg__below")?.textContent).toBe("Done: the grid fix is on cmux/grid-fix.");
   await act(async () => host.querySelector<HTMLButtonElement>("button.cv-agentmsg__name")!.click());
   expect(opened).toEqual(["grid-fix"]);
   expect(host.querySelector(".cv-agentmsg__card")).toBeNull();
@@ -333,6 +326,6 @@ test("an acpmux_send call draws as the same collapsed message line, never an MCP
   const message = host.querySelector(".cv-agentmsg")!;
   expect(message.getAttribute("data-direction")).toBe("sent");
   expect(message.querySelector(".cv-agentmsg__name")?.textContent).toBe("build-box/lane-a");
-  expect(message.querySelector(".cv-agentmsg__preview")?.textContent).toBe("Rebase on main.");
+  expect(message.querySelector(".cv-agentmsg__below")?.textContent).toBe("Rebase on main.");
   expect(toggle().getAttribute("aria-expanded")).toBe("false");
 });

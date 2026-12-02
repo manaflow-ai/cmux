@@ -24,7 +24,6 @@ import {
 import type { AcpmuxActivity, AcpmuxSnapshot } from "../model";
 import { SUBAGENTS } from "../subagents/subagentFold";
 import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
-import { backgroundTurnLook } from "./backgroundTurnLook.experiment";
 import { incomingPrompt } from "./incomingMessage";
 import { inboxText } from "./inboxNotice";
 
@@ -109,9 +108,7 @@ function allKinds(): AcpmuxSnapshot {
         id: backgroundTurnRowId("spacing-scheduled"),
         background: { id: "spacing-scheduled", trigger: "scheduled", running: false, quiet: true, hasRows: true },
       }),
-      // A push: a quiet background turn with no effect goes to the composer hat (silentTurns.ts), and
-      // this table measures the turn's own line.
-      activity([tool("git push origin HEAD", "execute", "completed", { command: "git push origin HEAD" })], 8.4, {
+      activity([tool("git fetch origin", "execute", "completed", { command: "git fetch origin" })], 8.4, {
         inBackground: "spacing-scheduled",
       }),
       activity(
@@ -179,7 +176,7 @@ const received = (text: string, minutes: number, continues = false) =>
 
 /// Leo's 2026-11-02 capture ("wtf these tool call spacing things are still weird"): a finished
 /// reply's footer, then another machine's lane's message, then the turn it started, its work folded
-/// to "Ran 2 commands, received a message". Every line on one line of the shared row metric, its icon in the shared
+/// to "Ran 2 commands, received a message". Every line on one 22px line, its icon in the shared
 /// column, the sender named once (transcript-received-line.test.ts).
 const peerLines = () => {
   const snapshot = chat(
@@ -218,8 +215,7 @@ const peerLines = () => {
 
 /// Leo's 2026-11-03 04:44Z captures ("this is pretty bad spacing and formatting" / "i thought we made
 /// this stuff smaller"), the bottom of a running Claude Code turn, two ways. `working-bottom`: its
-/// work in sight as it runs (a message sent, 3 commands, 3 reads; nothing folds before the turn
-/// ends, cmux#38339), a subagent that finished, the live
+/// work folded to "Sent a message, ran 3 commands, used 3 tools", a subagent that finished, the live
 /// "Thinking" line and "1 message from 1 session" waiting. `reply-received`: a finished reply, then
 /// another machine's lane's message, the turn it started sending a message on, and "Thinking". Every
 /// one of those status rows sits on the tool rows' 22 pitch, 16 from the prose around them
@@ -455,7 +451,7 @@ export default agentPaneEntry({
       snapshot: allKinds(),
     },
     shipped: {
-      note: 'A finished reply and its footer; an inbox row; then a running turn: a send, a command and a send, a reply line, "Ran 2 commands", an inbox row, "Sending message to …" and "2 messages from 2 sessions".',
+      note: 'A finished reply and its footer; an inbox row; then a running turn: "Sent 3 messages", a reply line, "Ran 2 commands", an inbox row, "Sending message to …" and "2 messages from 2 sessions".',
       snapshot: chat(
         [
           user("Where are the three polish lanes?", 14),
@@ -465,10 +461,8 @@ export default agentPaneEntry({
           user("Hand the three polish lanes their briefs.", 6),
           activity(
             [
-              // A command between the sends keeps three one-line rows: two sends in a row would be one
-              // "Sent 2 messages" line (toolGroups.ts `sendGroup`; Leo, 2026-11-04).
               send("grid-lane", "Take the one-line row pitch."),
-              run("Listed the polish lanes", "acpmux ls --json"),
+              send("picker-lane", "Take the menu polish."),
               send("review-box", "Review #2214 at its head."),
             ],
             5.9,
@@ -492,7 +486,7 @@ export default agentPaneEntry({
       ),
     },
     "working-bottom": {
-      note: 'Leo\'s 2026-11-03 capture, the bottom of a running turn: its work in sight (a message sent, 3 commands, 3 reads), a finished subagent, "Thinking" and "1 message from 1 session", each on the 22 pitch.',
+      note: 'Leo\'s 2026-11-03 capture, the bottom of a running turn: "Sent a message, ran 3 commands, used 3 tools", a finished subagent, "Thinking" and "1 message from 1 session", each on the 22 pitch.',
       snapshot: workingBottom(),
     },
     "reply-received": {
@@ -521,10 +515,5 @@ export default agentPaneEntry({
       note: "A reply's footer, a lane on another machine's message, then \"Ran 2 commands, received a message\": one line height, one icon column, the sender once.",
       snapshot: peerLines(),
     },
-  },
-  // Compare arms: the turn's calls inline (default, Leo 2026-11-11) and the line look these variants first drew.
-  experiment: {
-    definition: backgroundTurnLook,
-    script: [{ name: "hover the first row", run: async (ctx) => ctx.hover({ selector: ".cv-tool" }) }],
   },
 });

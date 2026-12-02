@@ -14,7 +14,7 @@ final class FileIconItem: NSCollectionViewItem {
     override func loadView() {
         let root = NSView()
         root.wantsLayer = true
-        root.layer?.cornerRadius = Metrics.controlCornerRadius
+        root.layer?.cornerRadius = 6
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.translatesAutoresizingMaskIntoConstraints = false
         refreshTypography()

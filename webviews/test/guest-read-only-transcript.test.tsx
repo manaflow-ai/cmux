@@ -5,7 +5,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -51,9 +50,13 @@ const { TurnActionsContext } = await import("../src/agent-session/acpmux/convers
 const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
 const { translate } = await import("../src/agent-session/acpmux/i18n");
 
-afterAll(async () => {
+afterAll(() => {
   setChipHost(undefined);
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 // A host that answers every chip question as the owner's machine would: the paths are in the
@@ -263,9 +266,6 @@ test("read only, no row draws a control that acts on the owner's machine or daem
   const local = [
     translate("turn.copy"),
     translate("turn.failure.copyError"),
-    // Closes a failed turn's card in the reader's own browser (dismissedFailures.ts writes
-    // localStorage only); nothing reaches the owner's machine.
-    translate("toast.dismiss"),
     translate("message.label", { from: "reviewer", to: translate("message.self") }),
   ];
   const left = named.map((name) => name.split(" | ")[0]!.trim()).filter((name) => !local.includes(name));

@@ -26,9 +26,6 @@ final class CEFFirstPaintBridge {
     /// Nonisolated, like the matcher that reads it: the module's default
     /// isolation is MainActor, and `isFirstContentfulPaint` is pure.
     nonisolated static let firstContentfulPaint = "firstContentfulPaint"
-    /// Blink's lifecycle event name for the first frame of a document presented, with or without content: from then
-    /// on the document takes input (lead on STATUS 9778: a page with an empty field never had a contentful paint).
-    nonisolated static let firstPaint = "firstPaint"
 
     /// Weak: the tab owns the relay that owns this bridge.
     private weak var tab: CEFTab?
@@ -65,11 +62,7 @@ final class CEFFirstPaintBridge {
     /// reads the stream and never takes a message off it: an agent relaying
     /// raw protocol messages still sees every lifecycle event.
     func handle(_ head: DevToolsMessageHead) -> Bool {
-        if Self.isFirstContentfulPaint(head, mainFrame: mainFrame) {
-            painted()
-        } else if Self.isLifecycleEvent(head, named: Self.firstPaint, mainFrame: mainFrame) {
-            tab?.documentDidFirstPaint(contentful: false) // the document takes keys; the page area hand-over still waits for content
-        }
+        if Self.isFirstContentfulPaint(head, mainFrame: mainFrame) { painted() }
         return false
     }
 
@@ -94,17 +87,12 @@ final class CEFFirstPaintBridge {
 
     /// The same check for a message whose head the relay already read.
     nonisolated static func isFirstContentfulPaint(_ head: DevToolsMessageHead, mainFrame: String?) -> Bool {
-        isLifecycleEvent(head, named: firstContentfulPaint, mainFrame: mainFrame)
-    }
-
-    /// Whether `head` is the lifecycle event `name` of `mainFrame` (every frame before the main frame is known).
-    nonisolated static func isLifecycleEvent(_ head: DevToolsMessageHead, named name: String, mainFrame: String?) -> Bool {
-        guard head.method == "Page.lifecycleEvent", head.contains("\"\(name)\""),
+        guard head.method == "Page.lifecycleEvent", head.contains("\"\(firstContentfulPaint)\""),
               let data = head.json.data(using: .utf8),
               let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               message["method"] as? String == "Page.lifecycleEvent",
               let params = message["params"] as? [String: Any],
-              params["name"] as? String == name
+              params["name"] as? String == firstContentfulPaint
         else { return false }
         guard let mainFrame else { return true }
         return params["frameId"] as? String == mainFrame

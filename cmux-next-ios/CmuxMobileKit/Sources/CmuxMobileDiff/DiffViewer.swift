@@ -28,7 +28,7 @@ public struct DiffChangesScreen: View {
                         DiffFileScreen(state: state, fileID: file.id)
                     } label: {
                         DiffFileRow(file: file, isViewed: viewed.contains(file.id)) {
-                            withAnimation(.cmuxMobileSnap.unlessReduceMotion) { state.toggleViewed(file) }
+                            withAnimation(.cmuxMobileSnap) { state.toggleViewed(file) }
                         }
                         .equatable()
                     }
@@ -212,9 +212,9 @@ struct ViewedToggle: View {
                 .frame(width: 44, height: 44)
                 .contentShape(.rect)
         }
-        .buttonStyle(.cmuxPressFillTinted)
+        .buttonStyle(.borderless)
         .accessibilityLabel(isViewed ? "Viewed" : "Mark as viewed")
-        .cmuxMobileSensoryFeedback(.selection, trigger: isViewed)
+        .sensoryFeedback(.selection, trigger: isViewed)
     }
 }
 

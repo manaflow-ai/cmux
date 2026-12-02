@@ -23,6 +23,7 @@
 //! so two sends at once never lose each other's pins, and written to a
 //! temporary name and renamed.
 
+use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
@@ -64,9 +65,6 @@ struct Entry {
     #[serde(default)]
     account: String,
     machine_id: String,
-    /// Explicit provider selected for this send. Missing means the historical/default route.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    provider: Option<String>,
     /// The folder under the machine's work root this send's copy goes to,
     /// kept before anything is copied (see [`Ledger::start_copy`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,10 +76,6 @@ struct Entry {
     copied_folder: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     target_pane: Option<String>,
-    /// `machine_id` was made for this send (the App's create it pinned, or the platform's
-    /// ensure that created it): a retry that fails for good still deletes it ([`Ledger::made`]).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    made: bool,
 }
 
 impl Entry {
@@ -107,9 +101,6 @@ pub(crate) struct AppEntry {
 pub(crate) struct PendingCreate {
     pub(crate) key: String,
     pub(crate) account: String,
-    /// Explicit provider selected for this idempotent create, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) provider: Option<String>,
     pub(crate) name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) team: Option<String>,
@@ -119,15 +110,7 @@ pub(crate) struct PendingCreate {
     pub(crate) refused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) create_key: Option<String>,
-    /// How the sent create reached the server: `direct` (as the signed-in person) or `relay` (the
-    /// Mac's install; also what a create sent before routes were kept took). The server keeps a
-    /// key per caller, so a retry on the other route would be a second machine.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) route: Option<String>,
 }
-
-/// The route of a sent create that names none: the relay, the only route before they were kept.
-pub(crate) const RELAY: &str = "relay";
 
 impl PendingCreate {
     fn is(&self, send: &Send) -> bool {
@@ -168,33 +151,12 @@ impl Ledger {
         self.entry(send).map(|entry| entry.machine_id.clone())
     }
 
-    /// The machines `account`'s sends ran on, the most recent first, each once.
-    pub(crate) fn recent_machines(&self, account: &str) -> Vec<String> {
-        let account = account.to_lowercase();
-        let mut machines: Vec<String> = Vec::new();
-        for entry in self.entries.iter().rev().filter(|entry| entry.account == account) {
-            if !machines.contains(&entry.machine_id) {
-                machines.push(entry.machine_id.clone());
-            }
-        }
-        machines
-    }
-
     pub(crate) fn pending_create(&self, send: &Send) -> Option<PendingCreate> {
         self.pending_creates.iter().rev().find(|pending| pending.is(send)).cloned()
     }
 
-    pub(crate) fn begin_create(
-        &mut self,
-        send: &Send,
-        name: &str,
-        key: &str,
-        provider: Option<&str>,
-    ) -> bool {
+    pub(crate) fn begin_create(&mut self, send: &Send, name: &str, key: &str) -> bool {
         if let Some(pending) = self.pending_creates.iter_mut().find(|pending| pending.is(send)) {
-            if pending.provider.as_deref() != provider {
-                return false;
-            }
             if pending.create_key.as_deref().unwrap_or(&super::Keys::of(send.key()).create) != key {
                 return false;
             }
@@ -210,28 +172,18 @@ impl Ledger {
         self.pending_creates.push(PendingCreate {
             key: send.key.clone(),
             account: send.account.clone(),
-            provider: provider.map(str::to_owned),
             name: name.to_string(),
             team: None,
             sent: false,
             refused: false,
             create_key: None,
-            route: None,
         });
         let over = self.pending_creates.len().saturating_sub(LIMIT);
         self.pending_creates.drain(..over);
         true
     }
 
-    /// The create with `key` goes out to `team` on `route` (none: the relay). A key that went out
-    /// once keeps its first team and route: a send to another team or on the other route is refused.
-    pub(crate) fn mark_create_sent(
-        &mut self,
-        send: &Send,
-        team: &str,
-        key: &str,
-        route: Option<&str>,
-    ) -> bool {
+    pub(crate) fn mark_create_sent(&mut self, send: &Send, team: &str, key: &str) -> bool {
         let Some(pending) = self.pending_creates.iter_mut().rev().find(|pending| pending.is(send))
         else {
             return false;
@@ -239,13 +191,11 @@ impl Ledger {
         if pending.refused
             || pending.create_key.as_deref().unwrap_or(&super::Keys::of(send.key()).create) != key
             || (pending.sent && pending.team.as_deref() != Some(team))
-            || (pending.sent && pending.route.as_deref().unwrap_or(RELAY) != route.unwrap_or(RELAY))
         {
             return false;
         }
         if !pending.sent {
             pending.team = Some(team.to_string());
-            pending.route = route.map(str::to_string);
             pending.sent = true;
         }
         true
@@ -266,7 +216,6 @@ impl Ledger {
         pending.refused = true;
         pending.sent = false;
         pending.team = None;
-        pending.route = None;
         true
     }
 
@@ -292,6 +241,20 @@ impl Ledger {
         true
     }
 
+    /// Every machine a kept send of the account `account` ran on, or one of
+    /// its workspaces picked: what counts as that account's own machine when the
+    /// server names no creator. Another user's sends on this Mac, or another
+    /// team's, never do.
+    pub(crate) fn machines_of(&self, account: &str) -> BTreeSet<String> {
+        let account = account.to_lowercase();
+        self.entries
+            .iter()
+            .filter(|entry| entry.account == account)
+            .map(|entry| entry.machine_id.clone())
+            .chain(self.workspace_machines(&account))
+            .collect()
+    }
+
     /// The machine the Mac workspace `workspace` picked in `account`, once a send from it ran on one.
     pub(crate) fn workspace_machine(&self, workspace: &str, account: &str) -> Option<String> {
         let account = account.to_lowercase();
@@ -309,6 +272,16 @@ impl Ledger {
                 && binding.account == account
                 && binding.workspace != workspace
         })
+    }
+
+    /// The machines some workspace in `account` picked.
+    fn workspace_machines(&self, account: &str) -> BTreeSet<String> {
+        let account = account.to_lowercase();
+        self.workspaces
+            .iter()
+            .filter(|binding| binding.account == account)
+            .map(|binding| binding.machine_id.clone())
+            .collect()
     }
 
     /// `workspace` picks `machine` in `account` from now on.
@@ -333,84 +306,26 @@ impl Ledger {
     /// Pins `send` to `machine` (before anything runs there). A pin to the
     /// same machine keeps its copy's place and finished copy.
     pub(crate) fn record(&mut self, machine: &str, send: &Send) {
-        self.record_made_with_provider(machine, send, false, None);
-    }
-
-    /// [`Self::record`], and `made`: `machine` was made for `send` (kept once true for the same machine).
-    pub(crate) fn record_made(&mut self, machine: &str, send: &Send, made: bool) {
-        self.record_made_with_provider(machine, send, made, None);
-    }
-
-    pub(crate) fn record_made_with_provider(
-        &mut self,
-        machine: &str,
-        send: &Send,
-        made: bool,
-        provider: Option<&str>,
-    ) {
         self.pending_creates.retain(|pending| !pending.is(send));
         let same = self.entry(send).filter(|entry| entry.machine_id == machine);
-        let (place, copied_chat, copied_folder, target_pane, was_made, old_provider) =
-            same.map_or((None, None, None, None, false, None), |entry| {
+        let (place, copied_chat, copied_folder, target_pane) =
+            same.map_or((None, None, None, None), |entry| {
                 (
                     entry.place.clone(),
                     entry.copied_chat.clone(),
                     entry.copied_folder.clone(),
                     entry.target_pane.clone(),
-                    entry.made,
-                    entry.provider.clone(),
                 )
             });
         self.put(Entry {
             key: send.key.clone(),
             account: send.account.clone(),
             machine_id: machine.to_string(),
-            provider: provider.map(str::to_owned).or(old_provider),
             place,
             copied_chat,
             copied_folder,
             target_pane,
-            made: made || was_made,
         });
-    }
-
-    /// The App's pin of `send` to `machine` (`start-chat pin`): made for the send when its create was
-    /// pending ([`Self::begin_create`]), the App's create; a repick's machine, chosen, never is.
-    pub(crate) fn record_pin(&mut self, machine: &str, send: &Send) {
-        let made = self.pending_create(send).is_some_and(|pending| !pending.refused);
-        let provider = self.pending_create(send).and_then(|p| p.provider);
-        self.record_made_with_provider(machine, send, made, provider.as_deref());
-    }
-
-    pub(crate) fn record_pin_with_provider(
-        &mut self,
-        machine: &str,
-        send: &Send,
-        provider: Option<&str>,
-    ) {
-        let made = self.pending_create(send).is_some_and(|pending| !pending.refused);
-        self.record_made_with_provider(machine, send, made, provider);
-    }
-
-    pub(crate) fn provider(&self, send: &Send) -> Option<String> {
-        self.entry(send).and_then(|entry| entry.provider.clone())
-    }
-
-    /// Whether `machine` was made for `send` ([`Self::record_made`]).
-    pub(crate) fn made(&self, send: &Send, machine: &str) -> bool {
-        self.entry(send).is_some_and(|entry| entry.machine_id == machine && entry.made)
-    }
-
-    /// What a retry's plan onto `send`'s pinned `machine` says: the tab's target pane, and an
-    /// `ensured` of `{"created": true}` when the machine was made for the send (else null), so the
-    /// App deletes it when the retry fails for good too (Codex review on #40957: only the first try knew).
-    pub(crate) fn retry_facts(
-        &self,
-        send: &Send,
-        machine: &str,
-    ) -> (Option<String>, serde_json::Value) {
-        let made = self.made(send, machine).then(|| serde_json::json!({"created": true}));
-        (self.target_pane(send, machine), made.unwrap_or_default())
     }
 
     /// The chat's folder on `machine` when `send`'s copy finished there.
@@ -459,12 +374,10 @@ impl Ledger {
             key: send.key.clone(),
             account: send.account.clone(),
             machine_id: machine.to_string(),
-            provider: self.provider(send),
             place: Some(place.to_string()),
             copied_chat: None,
             copied_folder: None,
             target_pane: self.target_pane(send, machine),
-            made: self.made(send, machine),
         });
     }
 
@@ -481,12 +394,10 @@ impl Ledger {
             key: send.key.clone(),
             account: send.account.clone(),
             machine_id: machine.to_string(),
-            provider: self.provider(send),
             place: Some(place.to_string()),
             copied_chat: Some(chat.to_string()),
             copied_folder: Some(folder.to_string()),
             target_pane: self.target_pane(send, machine),
-            made: self.made(send, machine),
         });
     }
 
@@ -509,12 +420,10 @@ impl Ledger {
                 key: send.key,
                 account: send.account,
                 machine_id: old.machine_id.clone(),
-                provider: None,
                 place: old.place.clone(),
                 copied_chat: old.copied_chat.clone(),
                 copied_folder: None,
                 target_pane: None,
-                made: false,
             });
         }
         let count = imported.len();
@@ -523,22 +432,6 @@ impl Ledger {
         imported.drain(..over);
         self.entries = imported;
         count
-    }
-
-    /// A start that can't go on gives up `machine`, the one made for it: drops `send`'s pin, and
-    /// answers whether the machine is the start's alone to delete. It is when no other send of
-    /// any account is pinned to it; then every workspace binding to it goes too, so no later
-    /// plan picks it (a plan pins under this same lock, so a send that took it first keeps it,
-    /// and one after this never finds it). When another send is on it, its bindings stay and
-    /// the machine is only released (Codex review F1 on #40957: a second chat on the
-    /// workspace's machine while the first start was still copying).
-    pub(crate) fn strand(&mut self, send: &Send, machine: &str) -> bool {
-        self.forget(send);
-        let shared = self.entries.iter().any(|entry| entry.machine_id == machine);
-        if !shared {
-            self.workspaces.retain(|binding| binding.machine_id != machine);
-        }
-        !shared
     }
 
     /// Drops `send`'s pin (its machine is gone).
@@ -664,27 +557,11 @@ pub(crate) fn unreadable_path(path: &Path) -> PathBuf {
     path.with_extension(format!("unreadable-{now}.json"))
 }
 
-/// The ledger's file name in the start-chat state folder ([`path`]).
-pub(crate) const FILE: &str = "destinations.json";
-
 /// Where this Mac keeps the ledger; None when it has no state folder.
 pub(crate) fn path() -> Option<PathBuf> {
-    Some(cmux_tui_core::platform::workspace_state_dir()?.join("cloud-start-chat").join(FILE))
+    Some(
+        cmux_tui_core::platform::workspace_state_dir()?
+            .join("cloud-start-chat")
+            .join("destinations.json"),
+    )
 }
-
-/// The machines the ledger at `path` pins a send to: every machine a start took (a reserve's
-/// bind, the platform's ensure, a pinned existing machine, the App's create pinned with `pin`).
-/// Read with no lock and nothing moved aside: a ledger missing, busy or unreadable names none,
-/// so a reader that only uses it to skip a taken machine never fails because of it.
-pub(crate) fn pinned_machines(path: &Path) -> std::collections::HashSet<String> {
-    let Ok(bytes) = std::fs::read(path) else { return Default::default() };
-    let sends = serde_json::from_slice::<File>(&bytes)
-        .map(|file| file.sends)
-        .or_else(|_| serde_json::from_slice::<Vec<Entry>>(&bytes))
-        .unwrap_or_default();
-    sends.into_iter().map(|entry| entry.machine_id).collect()
-}
-
-#[cfg(test)]
-#[path = "made_tests.rs"]
-mod made_tests;

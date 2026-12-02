@@ -22,7 +22,7 @@ import Testing
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         let url = home.appending(path: "cmux-next.json")
         try Data(json.utf8).write(to: url)
-        let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
+        let settings = SettingsController(registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
                                           managedReader: FixedManagedPreferenceReader(ManagedPreferences(recommended: recommended)), managedWatchFiles: [])
         await settings.reload()
         return (settings, home)
@@ -57,9 +57,9 @@ import Testing
             // a default-on toggle (Now Playing on New Tab) is written false instead.
             if case .choice = feature.on {
                 let defaultOn = descriptor.effectiveValue(in: .object([:])) == SettingsAppFeatures.onValue(feature)
-                // Default density (`cozy`) is the appearance default. It is still listed as a card so
-                // the complete built-in density family is discoverable; clearing it keeps that default.
-                #expect(!defaultOn || feature.id == "appearance.cozy",
+                // Compact density is the appearance default. It is still listed as a card so the
+                // complete built-in density family is discoverable; clearing it keeps that default.
+                #expect(!defaultOn || feature.id == "appearance.compact",
                         "\(feature.id) is on by default, so Remove could not turn it off")
             }
         }
@@ -75,7 +75,7 @@ import Testing
             "appearance.brailleStatus": .appearance, "appearance.runningCommands": .appearance,
             "chief.suggestedTasks": .chief, "chief.githubFeed": .chief, "chat.needsYou": .chief,
             "editor.splitDiff": .editor, "editor.minimap": .editor,
-            "devices.globalHotKey": .devices,
+            "devices.phoneAccess": .devices, "devices.globalHotKey": .devices,
         ]
         let bridge = SettingsAppFeatures(settings: { nil })
         for (id, category) in expected {
@@ -206,16 +206,14 @@ import Testing
             return
         }
         let wasOn = bridge.isOn(feature)
-        // Default density (`cozy`) is the default choice. Removing its explicit key leaves the same
+        // Compact density is the default choice. Removing its explicit key leaves the same
         // effective value, so there is no off state to exercise while preserving that default.
-        if id == "appearance.cozy" && wasOn {
+        if id == "appearance.compact" && wasOn {
             try await bridge.set(feature, on: false)
             #expect(bridge.isOn(feature))
-            // A write of the default stores nothing (#38119, Leo 2026-11-08: "if I'm on the defaults and
-            // the defaults get changed, that should reflect into stuff"), so the card stays on with no
-            // density key in the file, and the person keeps following the default.
-            #expect(settings.fileRoot.value(at: feature.path) == nil)
-            #expect(Self.leafKeys(settings.fileRoot).isEmpty, "\(id) left \(Self.leafKeys(settings.fileRoot)) in the file")
+            // Removing the key would re-enable the default and contradict the requested off
+            // press, so the settings bridge records the default explicitly to keep the card on.
+            #expect(settings.fileRoot.value(at: feature.path) == .string("compact"))
             return
         }
         try await bridge.set(feature, on: !wasOn)

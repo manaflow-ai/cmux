@@ -3,37 +3,26 @@
 // drawing a sidebar row, a tab and caption text at its sizes; Duplicate, Import and Export; and,
 // for a custom density, an editor with a large live preview. Built-ins write appearance.density
 // (the app then drops appearance.customDensity); a custom one writes appearance.customDensity;
-// the list is appearance.customDensities. Text Size (appearance.metrics.chromeFontSize, once the
-// separate Interface Size) is a normal row in the card: a custom size in points over any density.
+// the list is appearance.customDensities.
 import { useMemo, useState, type CSSProperties } from "react";
-import { Button } from "../../../ui/Button";
-import { Input } from "../../../ui/Input";
 import { useSettingsState, useStore } from "../context";
-import { rowsByKey } from "../schema";
 import {
   CUSTOM_DENSITIES_KEY,
   CUSTOM_DENSITY_KEY,
-  DEFAULT_DENSITY,
   DENSITY_KEY,
   FONT_RANGE,
   LEVEL_RANGE,
   PAIRS,
   PRESETS,
   SPACING_RANGE,
-  TEXT_SIZE_KEY,
   customDensities,
   duplicate,
-  densityRowFill,
   parseExport,
   resolve,
-  setExactMetric,
   toJSON,
   type Density,
 } from "../density";
 import { t } from "../strings";
-import { SettingRow } from "./SettingRow";
-import { rangeFill } from "../format";
-import { rangeDrag } from "../../../ui/rangeRelease";
 
 const EXACT: ReadonlyArray<keyof typeof PAIRS> = ["sidebarRowHeight", "tabHeight", "itemCornerRadius", "iconSize"];
 
@@ -46,14 +35,14 @@ function displayName(density: Density): string {
 export function DensityPreview({ density, rows = 1 }: { density: Density; rows?: number }) {
   const r = resolve(density);
   const style = {
-    "--density-row": `calc(${r.sidebarRowHeight}px * var(--page-density, 1))`,
-    "--density-tab": `calc(${r.tabHeight}px * var(--page-density, 1))`,
-    "--density-strip": `calc(${r.tabStripHeight}px * var(--page-density, 1))`,
-    "--density-radius": `calc(${r.itemCornerRadius}px * var(--page-density, 1))`,
-    "--density-icon": `calc(${r.iconSize}px * var(--page-density, 1))`,
-    "--density-body": `calc(${r.body}px * var(--page-density-text, 1))`,
-    "--density-caption": `calc(${r.caption}px * var(--page-density-text, 1))`,
-    "--density-inset": `calc(${r.inset}px * var(--page-density, 1))`,
+    "--density-row": `${r.sidebarRowHeight}px`,
+    "--density-tab": `${r.tabHeight}px`,
+    "--density-strip": `${r.tabStripHeight}px`,
+    "--density-radius": `${r.itemCornerRadius}px`,
+    "--density-icon": `${r.iconSize}px`,
+    "--density-body": `${r.body}px`,
+    "--density-caption": `${r.caption}px`,
+    "--density-inset": `${r.inset}px`,
   } as CSSProperties;
   const names = ["cmux-next app", "density rethink", "source control", "Home"];
   return (
@@ -67,20 +56,16 @@ export function DensityPreview({ density, rows = 1 }: { density: Density; rows?:
       <div className="density-strip">
         <span className="density-tab" data-on="">
           <span className="density-icon" />
-          <span className="density-text">zsh</span>
+          zsh
         </span>
-        <span className="density-tab">
-          <span className="density-text">README.md</span>
-        </span>
+        <span className="density-tab">README.md</span>
       </div>
       <div className="density-list">
-        <div className="density-item density-group">
-          <span className="density-text">{names[0]}</span>
-        </div>
+        <div className="density-item density-group">{names[0]}</div>
         {names.slice(1, 1 + rows).map((name, index) => (
           <div key={name} className="density-item" data-selected={index === 0 ? "" : undefined}>
             <span className="density-icon" />
-            <span className="density-text">{name}</span>
+            {name}
           </div>
         ))}
       </div>
@@ -109,15 +94,12 @@ function Slider({
       <span>{label}</span>
       <input
         type="range"
-        // Ends a drag whose release the page never hears (rangeRelease.ts).
-        {...rangeDrag()}
         aria-label={label}
         name={name}
         min={range.min}
         max={range.max}
         step={step}
         value={value}
-        style={rangeFill(value, range.min, range.max)}
         onChange={(event) => onChange(Number(event.target.value))}
       />
       <output>{value}</output>
@@ -125,12 +107,12 @@ function Slider({
   );
 }
 
-export function DensityCard({ focus = null }: { focus?: string | null }) {
+export function DensityCard() {
   const store = useStore();
   const { rows, readable } = useSettingsState();
   const customs = useMemo(() => customDensities(rows.get(CUSTOM_DENSITIES_KEY)?.value), [rows]);
   const customID = rows.get(CUSTOM_DENSITY_KEY)?.value;
-  const builtIn = (rows.get(DENSITY_KEY)?.value ?? DEFAULT_DENSITY) as string;
+  const builtIn = (rows.get(DENSITY_KEY)?.value ?? "compact") as string;
   const current = (
     typeof customID === "string" && customs.some((item) => item.id === customID) ? customID : builtIn
   ) as string;
@@ -140,11 +122,6 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
   const [importText, setImportText] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const editing = draft ?? customs.find((item) => item.id === current) ?? null;
-  // Text Size wins over each density's own text size in the app, so the tiles draw it too.
-  const textSize = rows.get(TEXT_SIZE_KEY)?.value;
-  const shown = (density: Density): Density =>
-    typeof textSize === "number" ? { ...density, fontSize: textSize } : density;
-  const textSizeRow = rowsByKey.get(TEXT_SIZE_KEY);
 
   const choose = (density: Density) => {
     setDraft(null);
@@ -155,7 +132,7 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
     await store.set(CUSTOM_DENSITIES_KEY, list.map(toJSON));
     if (select) await store.set(CUSTOM_DENSITY_KEY, select);
   };
-  const base = all.find((item) => item.id === current) ?? PRESETS.find((preset) => preset.id === DEFAULT_DENSITY)!;
+  const base = all.find((item) => item.id === current) ?? PRESETS[1]!;
   const onDuplicate = () => {
     const made = duplicate(base, t("settingsWindow.density.copyName", displayName(base)), customs);
     setDraft(made);
@@ -176,7 +153,7 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
       if (current === density.id)
         await store.set(
           DENSITY_KEY,
-          density.basedOn && PRESETS.some((p) => p.id === density.basedOn) ? density.basedOn : DEFAULT_DENSITY,
+          density.basedOn && PRESETS.some((p) => p.id === density.basedOn) ? density.basedOn : "compact",
         );
       await store.set(CUSTOM_DENSITIES_KEY, list.map(toJSON));
     })();
@@ -224,7 +201,7 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
               disabled={!readable}
               onClick={() => choose(density)}
             >
-              <DensityPreview density={shown(draft && draft.id === density.id ? draft : density)} />
+              <DensityPreview density={draft && draft.id === density.id ? draft : density} />
               <span className="density-name">
                 {displayName(density)}
                 <small>
@@ -235,13 +212,8 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
           );
         })}
       </div>
-      {textSizeRow && (
-        <div className="rows density-rows">
-          <SettingRow row={textSizeRow} focused={focus === TEXT_SIZE_KEY} />
-        </div>
-      )}
       <div className="density-actions">
-        <Button
+        <button
           type="button"
           className="button"
           data-density-action="duplicate"
@@ -249,8 +221,8 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
           onClick={onDuplicate}
         >
           {t("settingsWindow.density.duplicate")}
-        </Button>
-        <Button
+        </button>
+        <button
           type="button"
           className="button"
           data-density-action="import"
@@ -258,10 +230,10 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
           onClick={() => setImporting(!importing)}
         >
           {t("settingsWindow.density.import")}
-        </Button>
-        <Button type="button" className="button" data-density-action="export" onClick={onExport}>
+        </button>
+        <button type="button" className="button" data-density-action="export" onClick={onExport}>
           {t("settingsWindow.density.export")}
-        </Button>
+        </button>
         {notice && <span className="density-notice">{notice}</span>}
       </div>
       {importing && (
@@ -272,9 +244,9 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
             value={importText}
             onChange={(event) => setImportText(event.target.value)}
           />
-          <Button type="button" className="button" data-density-action="import-confirm" onClick={onImport}>
+          <button type="button" className="button" data-density-action="import-confirm" onClick={onImport}>
             {t("settingsWindow.density.import")}
-          </Button>
+          </button>
         </div>
       )}
       {editing && (
@@ -282,7 +254,7 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
           <div className="density-fields">
             <label className="density-field">
               <span>{t("settingsWindow.density.name")}</span>
-              <Input
+              <input
                 type="text"
                 aria-label={t("settingsWindow.density.name")}
                 name="density-name"
@@ -322,18 +294,14 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
                   name={name}
                   label={t(`settingsWindow.density.token.${name}`)}
                   value={resolve(editing)[name]}
-                  range={{
-                    min: name === "sidebarRowHeight" ? densityRowFill(editing) : 0,
-                    max: Math.max(48, PAIRS[name][1] * 2),
-                  }}
+                  range={{ min: 0, max: Math.max(48, PAIRS[name][1] * 2) }}
                   step={1}
-                  onChange={(value) => setDraft(setExactMetric(editing, name, value))}
+                  onChange={(value) => edit({ tokens: { ...editing.tokens, [name]: value } })}
                 />
               ))}
             </details>
             <div className="density-actions">
-              <Button
-                variant="solid"
+              <button
                 type="button"
                 className="button button-primary"
                 data-density-action="save"
@@ -341,10 +309,10 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
                 onClick={onSave}
               >
                 {t("settingsWindow.density.save")}
-              </Button>
-              <Button type="button" className="button" data-density-action="delete" onClick={() => onDelete(editing)}>
+              </button>
+              <button type="button" className="button" data-density-action="delete" onClick={() => onDelete(editing)}>
                 {t("settingsWindow.density.delete")}
-              </Button>
+              </button>
             </div>
           </div>
           <DensityPreview density={editing} rows={3} />

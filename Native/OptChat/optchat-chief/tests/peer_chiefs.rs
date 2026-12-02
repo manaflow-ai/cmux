@@ -109,8 +109,6 @@ fn tell_to_a_peer_chief_posts_to_its_hub_box_with_the_reply_box() {
             chief: None,
             turn: None,
             peers: Some(peers(dir.path(), &hub)),
-            fork: None,
-            mcp: None,
         },
     )
     .unwrap();
@@ -149,8 +147,6 @@ fn tell_to_a_peer_chief_without_peers_says_why() {
             chief: None,
             turn: None,
             peers: None,
-            fork: None,
-            mcp: None,
         },
     )
     .unwrap();

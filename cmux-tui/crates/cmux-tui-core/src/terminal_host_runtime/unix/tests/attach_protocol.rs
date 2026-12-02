@@ -18,8 +18,7 @@ fn termination_adoption_does_not_probe_legacy_protocols_for_receipt_hosts() {
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     stream.set_nonblocking(false).unwrap();
-                    cmux_tui_platform::read_timeout_or_ended(&stream, Duration::from_millis(100))
-                        .unwrap();
+                    stream.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
                     if let Ok(Some(frame)) = read_frame(&mut stream, MAX_FRAME_PAYLOAD) {
                         hellos.push((frame.version, frame.flags));
                     }
@@ -98,8 +97,6 @@ fn timed_out_cell_pixel_ack_reconciles_when_the_response_arrives_late() {
         launch_process: None,
         launch_activation_pending: false,
         pty_custody: None,
-        input_order: None,
-        input_room: Default::default(),
     };
     let (release_ack_tx, release_ack_rx) = std::sync::mpsc::channel();
     let resolver = {
@@ -217,8 +214,6 @@ fn detach_fence_reports_a_delayed_receipt_after_output_as_a_failure() {
         launch_process: None,
         launch_activation_pending: false,
         pty_custody: None,
-        input_order: None,
-        input_room: Default::default(),
     };
     let (output_queued, output_seen) = sync_channel(1);
     let (release_ack, ack_release) = sync_channel(1);
@@ -383,8 +378,6 @@ fn adoption_quota_reconfiguration_finishes_before_snapshot_use() {
         launch_process: None,
         launch_activation_pending: false,
         pty_custody: None,
-        input_order: None,
-        input_room: Default::default(),
     };
     let responder = thread::spawn(move || {
         let request = read_frame(&mut host, MAX_FRAME_PAYLOAD).unwrap().unwrap();
@@ -855,7 +848,6 @@ fn legacy_resize_resyncs_instead_of_replaying_partial_utf8() {
             queued_output_bytes: Arc::new(AtomicUsize::new(0)),
             shutdown: Arc::new(host_socket),
             max_queued_bytes: usize::MAX,
-            room: None,
         },
     );
 
@@ -879,10 +871,7 @@ fn committed_resize_updates_cached_geometry_when_publication_fails() {
     let (host, parser_commands) = exited_host_fixture_with_parser();
     let parser_host = host.clone();
     let parser = thread::spawn(move || {
-        let ParserCommand::Resize(resize) = parser_commands.recv().unwrap() else {
-            panic!("expected resize command");
-        };
-        let ParserResize {
+        let ParserCommand::Resize {
             cols,
             rows,
             cell_pixels,
@@ -891,7 +880,10 @@ fn committed_resize_updates_cached_geometry_when_publication_fails() {
             targeted_ack,
             response,
             ..
-        } = *resize;
+        } = parser_commands.recv().unwrap()
+        else {
+            panic!("expected resize command");
+        };
         let result = parser_host.apply_parser_resize(
             cols,
             rows,

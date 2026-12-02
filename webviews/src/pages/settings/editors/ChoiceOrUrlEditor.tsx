@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Input } from "../../../ui/Input";
 import { useStore } from "../context";
 import { t, text } from "../strings";
 import { isHttpOrigin } from "../validate";
@@ -47,7 +46,23 @@ export function ChoiceOrUrlEditor({ row, value, disabled, labelId }: EditorProps
   };
   return (
     <span className="choice-or-url">
-      {/* The address field opens left of the menu, so the menu the person just used stays in place. */}
+      <Select
+        value={showAddress ? address : String(value ?? "")}
+        disabled={disabled}
+        labelId={labelId}
+        onChange={(next) => {
+          setAddressPicked(next === address);
+          setProblem(null);
+          if (next !== address) void store.set(row.key, next);
+        }}
+      >
+        {(row.choices ?? []).map((choice) => (
+          <option key={choice.value} value={choice.value}>
+            {text(choice.title)}
+          </option>
+        ))}
+        <option value={address}>{t("settingsPage.selfHostedServer")}</option>
+      </Select>
       {showAddress && (
         // A form, so Return in the address field commits it (implicit submission), as a blur does.
         <form
@@ -57,7 +72,7 @@ export function ChoiceOrUrlEditor({ row, value, disabled, labelId }: EditorProps
             commit();
           }}
         >
-          <Input
+          <input
             className="field text"
             type="text"
             spellCheck={false}
@@ -84,23 +99,6 @@ export function ChoiceOrUrlEditor({ row, value, disabled, labelId }: EditorProps
           )}
         </form>
       )}
-      <Select
-        value={showAddress ? address : String(value ?? "")}
-        disabled={disabled}
-        labelId={labelId}
-        onChange={(next) => {
-          setAddressPicked(next === address);
-          setProblem(null);
-          if (next !== address) void store.set(row.key, next);
-        }}
-      >
-        {(row.choices ?? []).map((choice) => (
-          <option key={choice.value} value={choice.value}>
-            {text(choice.title)}
-          </option>
-        ))}
-        <option value={address}>{t("settingsPage.selfHostedServer")}</option>
-      </Select>
     </span>
   );
 }

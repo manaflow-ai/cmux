@@ -65,12 +65,10 @@ extension ActionRegistry {
             return true
         }
         if needsConfirmation(id, invocation) { return gateDestructive(id, invocation, settle: settle) }
-        return signposted(id, index: action.timingIndex, invocation) {
+        signposted(id, index: action.timingIndex, invocation) {
             settle()
-            // In the run's timing: leaving a top page is part of the person's run (the action budget counts it).
-            guard leavesTopPage(for: id, invocation) else { return false }
             runScoped(action, id, invocation)
-            return true
         }
+        return true
     }
 }

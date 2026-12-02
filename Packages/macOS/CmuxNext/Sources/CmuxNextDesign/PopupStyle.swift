@@ -3,21 +3,19 @@ public import CmuxNextDesignTokens
 
 /// One look for every native popover and menu (hover cards, group editors,
 /// the icon picker, page info, the palette's actions menu): the web's popup
-/// surface (webviews/src/ui/popupSurface.css, #18729) in AppKit. Rounded rects,
-/// compact rows and one subtle shadow (`elevation`); each surface keeps its own
-/// material and theme colors. A popover is a top-level surface, so its corner is the
-/// one corner radius (`Metrics.surfaceCornerRadius`) and a row's corner is concentric
-/// with it: the card's radius less the row's inset (`padding`).
+/// surface (webviews/src/ui/popupSurface.css, #18729) in AppKit. Small-radius
+/// rects, compact rows and one subtle shadow (`elevation`); each surface keeps its own
+/// material and theme colors. `PopupStyleTests` holds the two in step. Hover cards
+/// keep the shadow and rows but take the floating glass panels' larger radius
+/// (`HoverCardPanel.cornerRadius`).
 public struct PopupStyle: Sendable {
     /// The style every native popover uses.
     public static let standard = PopupStyle()
 
-    /// The card's corner: the one corner radius.
-    public var cornerRadius: CGFloat { Metrics.surfaceCornerRadius }
+    public let cornerRadius: CGFloat = DesignTokens.radiusPopup
     public let padding: CGFloat = DesignTokens.space1
     public let rowHeight: CGFloat = DesignTokens.controlRow
-    /// A row's highlight, `padding` inside the card: concentric with the card's corner.
-    public var rowCornerRadius: CGFloat { Metrics.cornerRadius(nestedIn: cornerRadius, inset: padding) }
+    public let rowCornerRadius: CGFloat = 5
     public let openDuration: TimeInterval = 0.12
 
     /// The one popover shadow: the raised step of the elevation scale.
@@ -114,12 +112,6 @@ public final class PopupHostView: NSView {
         }
     }
 
-    /// The drop the shadow layer casts: the one popover shadow, or a theme file's menu shadow
-    /// (``MenuLook/Shadow``; nil draws none). It must fit in ``PopupStyle/shadowMargin``.
-    public var elevation: Elevation? = PopupStyle.standard.elevation {
-        didSet { if elevation != oldValue { applyElevation() } }
-    }
-
     /// `card` sizes by its frame (the host lays it out). An
     /// `OverlaySurfaceView` card takes the popup radius.
     public init(card: NSView) {
@@ -128,8 +120,11 @@ public final class PopupHostView: NSView {
         wantsLayer = true
         card.translatesAutoresizingMaskIntoConstraints = true
         if let surface = card as? OverlaySurfaceView { surface.cornerRadius = PopupStyle.standard.cornerRadius }
+        let elevation = PopupStyle.standard.elevation
         shadowLayer.shadowColor = NSColor.black.cgColor
-        applyElevation()
+        shadowLayer.shadowOpacity = Float(elevation.alpha)
+        shadowLayer.shadowRadius = elevation.layerRadius
+        shadowLayer.shadowOffset = elevation.layerOffset()
         shadowCutout.fillRule = .evenOdd
         shadowLayer.mask = shadowCutout
         layer?.addSublayer(shadowLayer)
@@ -138,12 +133,6 @@ public final class PopupHostView: NSView {
 
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    private func applyElevation() {
-        shadowLayer.shadowOpacity = Float(elevation?.alpha ?? 0)
-        shadowLayer.shadowRadius = elevation?.layerRadius ?? 0
-        shadowLayer.shadowOffset = elevation?.layerOffset() ?? .zero
-    }
 
     public override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
@@ -155,26 +144,12 @@ public final class PopupHostView: NSView {
         placeCard()
     }
 
-    /// The card's frame in the host while it resizes inside a larger window (a hover card's morph,
-    /// `HoverCardPanel+Morph.swift`); nil: the card fills the host less the band. The shadow and its
-    /// cutout follow the card's frame either way, in the same commit, so the surface, its rim and its
-    /// shadow are one shape on every frame.
-    public var cardRect: CGRect? {
-        didSet { if cardRect != oldValue { placeCard() } }
-    }
-
-    /// The card's frame in the host at rest: the host less the band.
-    public var restingCardRect: CGRect {
-        let margin = PopupStyle.standard.shadowMargin + travelMargin
-        return bounds.insetBy(dx: margin, dy: margin)
-    }
-
-    /// The card fills the host less the band (or takes ``cardRect``). A host smaller than the band
+    /// The card fills the host less the band. A host smaller than the band
     /// (a window not yet placed) leaves the card where it is.
     private func placeCard() {
         let margin = PopupStyle.standard.shadowMargin + travelMargin
         guard bounds.width >= 2 * margin, bounds.height >= 2 * margin else { return }
-        let frame = cardRect ?? restingCardRect
+        let frame = bounds.insetBy(dx: margin, dy: margin)
         card.frame = frame
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -182,9 +157,6 @@ public final class PopupHostView: NSView {
         let shape = CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil)
         shadowLayer.frame = bounds
         shadowLayer.shadowPath = shape
-        // Liquid Glass casts its own shadow; a second, black one under it read as a dark ring. The layer's
-        // opacity, not `isHidden`, which a popup that veils its card toggles (GroupEditorService).
-        shadowLayer.opacity = (card as? OverlaySurfaceView)?.castsSystemGlassShadow == true ? 0 : 1
         let cutout = CGMutablePath()
         cutout.addRect(bounds)
         cutout.addPath(shape)

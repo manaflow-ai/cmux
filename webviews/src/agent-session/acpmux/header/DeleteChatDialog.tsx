@@ -1,11 +1,10 @@
-import { memo, useRef } from "react";
+import { useRef } from "react";
 import { Dialog } from "../../../ui/Dialog";
 import { DialogButton } from "../../../ui/DialogButton";
 
-/// The title menu's Delete confirmation, on the sheet role's glass (ui/popupSurface.css) with the
-/// shared buttons (ui/controls.css): Close subtle, Delete the one solid danger button. It opens on its Delete button, so Return deletes as the
+/// The title menu's Delete confirmation. It opens on its Delete button, so Return deletes as the
 /// button's key hint says; Escape, an outside click and Close dismiss it (`onDismiss`).
-function DeleteChatDialogView({
+export function DeleteChatDialog({
   open,
   onOpenChange,
   onDismiss,
@@ -28,7 +27,7 @@ function DeleteChatDialogView({
       open={open}
       onOpenChange={onOpenChange}
       label={title}
-      className="ui-glass ui-glass-floats acpmux-delete-dialog"
+      className="acpmux-delete-dialog"
       initialFocus={confirm}
       onKeyDown={(event) => {
         if (event.key !== "Enter" || (event.target as HTMLElement).closest("button")) return;
@@ -39,31 +38,13 @@ function DeleteChatDialogView({
       <h2>{title}</h2>
       <p>{body}</p>
       <div className="acpmux-delete-dialog-actions">
-        <DialogButton
-          dialogKey="escape"
-          className="ui-button ui-btn"
-          data-variant="subtle"
-          data-size="md"
-          onClick={onDismiss}
-        >
+        <DialogButton dialogKey="escape" onClick={onDismiss}>
           {closeLabel}
         </DialogButton>
-        <DialogButton
-          ref={confirm}
-          dialogKey="return"
-          className="ui-button ui-btn"
-          data-variant="solid"
-          data-size="md"
-          data-danger=""
-          onClick={onConfirm}
-        >
+        <DialogButton ref={confirm} dialogKey="return" className="acpmux-delete-dialog-confirm" onClick={onConfirm}>
           {title}
         </DialogButton>
       </div>
     </Dialog>
   );
 }
-
-/// Drawn again only when its props change: the pane renders on every streamed token and hands it
-/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
-export const DeleteChatDialog = memo(DeleteChatDialogView);

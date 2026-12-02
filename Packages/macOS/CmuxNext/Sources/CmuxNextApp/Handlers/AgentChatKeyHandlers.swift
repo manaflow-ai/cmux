@@ -1,18 +1,16 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
-import CmuxNextChiefPetWiring
 import WebKit
 
-/// Copy Last Code Block (Opt-Cmd-;) and Archive Chat (Ctrl-Cmd-A), as in the Codex app (cx-ncc.72), and Show in Mini:
+/// Copy Last Code Block (Opt-Cmd-;) and Archive Chat (Ctrl-Cmd-A), as in the Codex app (cx-ncc.72):
 /// the focused agent chat's page copies its latest answer's last code block, or archives the chat
 /// the way its menu's Archive does.
 enum AgentChatKeyHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         AgentChatCopyHandlers.bind(into: registry, context: context)
-        context.services.chiefPetMini.bind(into: registry) { chatView(context, $0, refusing: nil)?.model }
         registry.bind("agentPane.copyLastCodeBlock", run: { invocation in
-            guard let view = chatView(context, invocation, refusing: "agentPane.copyLastCodeBlock") else { return }
+            guard let view = chatView(context, invocation, refusal: MiscHandlerStrings.copyCodeNeedsAgentChat) else { return }
             let registry = context.registry
             let interactive = !registry.isCapturingRefusal
             let services = context.services
@@ -39,17 +37,16 @@ enum AgentChatKeyHandlers {
         })
         // A Priority row's chat (`agent-chat:`) archives from the row, while the Priority view is on;
         // else the focused chat's Archive, whatever the view's setting.
-        SidebarPriorityRowActions(chats: .app, unavailable: SidebarPriorityRowActions.viewOff(context),
-                                  toastWindow: { [weak services = context.services] in services?.windows.active?.window })
+        SidebarPriorityRowActions(chats: .app, unavailable: SidebarPriorityRowActions.viewOff(context))
             .bindArchive(into: registry) { invocation in
-                chatView(context, invocation, refusing: SidebarPriorityRowActions.archive)?.archiveChat()
+                chatView(context, invocation, refusal: MiscHandlerStrings.archiveChatNeedsAgentChat)?.archiveChat()
             }
     }
 
-    private static func chatView(_ context: AppActionContext, _ invocation: ActionInvocation, refusing id: ActionID?) -> AgentPaneView? {
+    private static func chatView(_ context: AppActionContext, _ invocation: ActionInvocation, refusal: String) -> AgentPaneView? {
         guard let pane = context.scope(invocation).pane, let key = pane.currentTabKey,
               let view = context.services.agentTabs.existingView(key) else {
-            if let id { context.registry.refuse(.noChat, id) }
+            context.refuse(refusal)
             return nil
         }
         return view

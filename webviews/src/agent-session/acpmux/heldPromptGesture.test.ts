@@ -4,7 +4,6 @@
 // again", which is about a pick (cx-w2p8r).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -18,8 +17,7 @@ beforeAll(() => {
   scope.window = dom.window;
   scope.document = dom.window.document;
 });
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   // Put back exactly what was there: a global that was absent stays absent for later files.
   for (const key of ["window", "document"] as const)
     if (saved[key]) scope[key] = saved.values[key];
@@ -60,49 +58,6 @@ test("a prompt refused for want of a gesture says to send it again", async () =>
     expect(accepted).toBe(false);
     expect(rows.some((row) => row.kind === "user" && row.text === "ship it")).toBe(false);
     expect(notes).toEqual(["Not sent. Send it again."]);
-  } finally {
-    client.close?.();
-  }
-});
-
-// Leo, 2026-11-30, at "Not sent. Send it again." still under the chat after a later send went:
-// "and this doesnt disappear". The next send acpmux takes clears the stale line.
-test("a refused send's Not sent line goes once a later send is taken", async () => {
-  const { AcpmuxDirectClient } = await import("./direct");
-  const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { translate } = await import("./i18n");
-  let refuse = true;
-  class RefusingOnceHost extends MockAcpmuxSocket {
-    constructor() {
-      super(() => Promise.resolve());
-      const answer = (this as unknown as { answer: (method: string, params: unknown) => Promise<unknown> }).answer.bind(
-        this,
-      );
-      (this as unknown as { answer: typeof answer }).answer = (method, params) => {
-        if (method !== "session/prompt" || !refuse) return answer(method, params);
-        refuse = false;
-        return Promise.reject(
-          Object.assign(new Error(translate("transport.gestureRequired")), { code: "transport.gesture_required" }),
-        );
-      };
-    }
-  }
-  let rows: { kind: string; text?: string }[] = [];
-  const client = await AcpmuxDirectClient.connect(
-    mockHost,
-    (snapshot) => (rows = snapshot.rows as typeof rows),
-    undefined,
-    () => new RefusingOnceHost() as unknown as WebSocket,
-  );
-  const notes = () => rows.filter((row) => row.kind === "notice").map((row) => row.text);
-  try {
-    await client.send("ship it", [], undefined, () => undefined).catch(() => undefined);
-    expect(notes()).toEqual(["Not sent. Send it again."]);
-    // Resolves when acpmux takes the send (the composer's `accepted`), with no fixed wait.
-    await new Promise<void>((taken) => {
-      void client.send("ship it", [], undefined, () => taken()).catch(() => undefined);
-    });
-    expect(notes()).toEqual([]);
   } finally {
     client.close?.();
   }

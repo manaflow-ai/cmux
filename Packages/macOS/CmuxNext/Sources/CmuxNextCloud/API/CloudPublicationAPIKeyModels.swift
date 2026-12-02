@@ -1,8 +1,8 @@
 import Foundation
 
-/// One API key of a Cloud publication (a machine port's preview), as cmux-platform's
-/// `/v1/cloud/machines/{id}/previews/{port}/api-keys` lists it. The server never answers the key itself here, only its last four characters.
-public struct CloudPublicationAPIKey: Sendable, Hashable, Codable {
+/// One API key of a protected Cloud publication, as `/api/vm/publications/:id/api-keys`
+/// lists it. The server never answers the key itself here, only its last four characters.
+public struct CloudPublicationAPIKey: Sendable, Hashable, Decodable {
     public var id: String
     public var publicationId: String?
     public var name: String?
@@ -12,10 +12,10 @@ public struct CloudPublicationAPIKey: Sendable, Hashable, Codable {
     public var revokedAt: String?
 }
 
-/// `POST /v1/cloud/machines/{id}/previews/{port}/api-keys`: a machine port's preview, with a new key.
-/// `token` is in this answer only; API clients send it as `cookie` (`__Host-cmux-preview=<token>`),
+/// `POST /api/vm/apis`: a machine port published under a generated hostname, with a new key.
+/// `token` is in this answer only; API clients send it as `cookie` (`__Host-cmux-api-key=<token>`),
 /// which the Cloud edge withholds from the machine.
-public struct CloudProvisionedAPI: Sendable, Hashable, Codable {
+public struct CloudProvisionedAPI: Sendable, Hashable, Decodable {
     public var url: String
     public var publication: CloudPublication
     public var apiKey: CloudPublicationAPIKey
@@ -23,11 +23,14 @@ public struct CloudProvisionedAPI: Sendable, Hashable, Codable {
     public var cookieName: String
     public var cookie: String
 
-    /// String fields returned by the provision action to CLI, MCP and agent callers
-    /// (cmux-cloud-machine `models::provisioned_api_fields`).
+    /// String fields returned by the provision action to CLI, MCP and agent callers.
+    /// Optional publication fields are omitted when the server does not supply them.
     public var actionFields: [String: String] {
-        struct Request: Encodable { var api: CloudProvisionedAPI }
-        struct Reply: Decodable { var fields: [String: String] }
-        return CloudMachineRules().call("cloud_model_provisioned_api_fields", Request(api: self), as: Reply.self)?.fields ?? ["url": url]
+        var fields = [
+            "url": url, "api_key_id": apiKey.id, "key": token, "cookie": cookie,
+        ]
+        if let id = publication.id { fields["publication_id"] = id }
+        if let access = publication.accessMode { fields["access"] = access }
+        return fields
     }
 }

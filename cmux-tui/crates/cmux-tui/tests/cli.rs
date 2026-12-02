@@ -19,7 +19,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cmux_tui_core::platform::transport;
 
-use crate::private_state;
+#[path = "support/private_state.rs"]
+mod private_state;
 
 struct HeadlessServer {
     child: Child,
@@ -109,7 +110,6 @@ impl HeadlessServer {
         // Durable state and the shell integration scripts stay in the test
         // folder, never below the host's HOME (support/private_state.rs).
         private_state::use_private_state(&mut command, &dir)
-            .env("CMUX_TUI_LOG_FILE", daemon_log_path(&dir))
             .envs(env.iter().copied())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
@@ -341,38 +341,12 @@ fn signal_test_process_group(pid: u32, signal: libc::c_int) {
     }
 }
 
-/// The headless daemon's diagnostic log. The daemon records the cause of a
-/// `mutation.indeterminate` and other internal faults only here.
-fn daemon_log_path(dir: &std::path::Path) -> PathBuf {
-    dir.join("daemon.log")
-}
-
-/// Prints the end of the daemon log, so a failed CLI assertion shows the
-/// daemon-side cause next to the client error.
-fn print_daemon_log(dir: &std::path::Path) {
-    const MAX_PRINTED_BYTES: usize = 64 * 1024;
-    let path = daemon_log_path(dir);
-    let Ok(log) = fs::read(&path) else {
-        eprintln!("headless daemon log {}: none", path.display());
-        return;
-    };
-    let tail = &log[log.len().saturating_sub(MAX_PRINTED_BYTES)..];
-    eprintln!(
-        "--- headless daemon log {} (last {} of {} bytes) ---\n{}\n--- end of daemon log ---",
-        path.display(),
-        tail.len(),
-        log.len(),
-        String::from_utf8_lossy(tail)
-    );
-}
-
 impl Drop for HeadlessServer {
     fn drop(&mut self) {
         if std::thread::panicking() {
             // A failed assertion (for example an indeterminate terminal
             // write) is explained by what the daemon logged before it.
             eprintln!("headless daemon stderr before the failure:\n{}", self.stderr_tail());
-            print_daemon_log(&self.dir);
         }
         // Durable terminal hosts intentionally outlive the daemon. Tests must
         // close their terminal resources first rather than assuming SIGKILL
@@ -815,7 +789,7 @@ fn local_and_authenticated_remote_namespaces_do_not_cross_target() {
     assert_success(&remote_help);
     let remote_help = String::from_utf8(remote_help.stdout).unwrap();
     assert!(
-        remote_help.contains("USAGE: cmux remote connect|ssh|exec|cp|forward|rpc [OPTIONS]"),
+        remote_help.contains("USAGE: cmux remote connect|ssh|forward|rpc [OPTIONS]"),
         "{remote_help}"
     );
     assert!(remote_help.contains("cmux remote enroll <ACTION> [OPTIONS]"), "{remote_help}");
@@ -843,7 +817,7 @@ fn local_and_authenticated_remote_namespaces_do_not_cross_target() {
     assert!(typo_help.contains("cmux remote connect"), "{typo_help}");
 
     let unknown_remote_action = lifecycle_cli(&["remote", "frobnicate"]);
-    assert_eq!(unknown_remote_action.status.code(), Some(2));
+    assert_eq!(unknown_remote_action.status.code(), Some(1));
     let error = String::from_utf8(unknown_remote_action.stderr).unwrap();
     assert!(error.contains("unknown remote action \"frobnicate\""), "{error}");
 
@@ -1510,7 +1484,6 @@ fn explicit_socket_keeps_state_in_platform_root() {
         .args(["--headless", "--socket"])
         .arg(&socket)
         .env("CMUX_TUI_STATE_DIR", &state)
-        .env("CMUX_TUI_LOG_FILE", daemon_log_path(&dir))
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -3040,18 +3013,6 @@ mod session_shutdown;
 mod apps_store;
 
 #[cfg(unix)]
-#[path = "cli/apps_external_server.rs"]
-mod apps_external_server;
-
-#[cfg(unix)]
-#[path = "cli/apps_store_sections.rs"]
-mod apps_store_sections;
-
-#[cfg(unix)]
-#[path = "cli/stop_start_lock.rs"]
-mod stop_start_lock;
-
-#[cfg(unix)]
 #[path = "cli/pty_child.rs"]
 mod pty_child;
 #[cfg(unix)]
@@ -3726,55 +3687,6 @@ fn create_live_terminal_host_record(root: &std::path::Path) -> fs::File {
 /// A directory no other test of this process gets. The clock alone is not enough: macOS reports
 /// microseconds, so two tests that start a daemon of the same name at once got one state dir, and
 /// the second daemon found the session lock held (cx-ebm.58: the chief_pipe tests, 2 of 3 runs).
-#[cfg(unix)]
-/// SIGKILL every process of this user that belongs to the test home `dir`:
-/// its environment names a path inside `dir` (HOME, ACPMUX_HOME, the socket),
-/// or its cwd lies there. The home's name carries this test's pid and a
-/// nanosecond stamp, so only processes this test started match. Linux only
-/// (`/proc`); elsewhere a test's stop commands are all there is. Every test
-/// home's Drop calls it before removing the home (cmux#64121).
-pub(crate) fn end_processes_of_home(dir: &std::path::Path) {
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        let prefix = dir.as_os_str().as_bytes();
-        let inside = |path: &[u8]| {
-            path.starts_with(prefix) && matches!(path.get(prefix.len()), None | Some(b'/'))
-        };
-        // SAFETY: getuid(2) and getpid(2) have no preconditions.
-        let (uid, me) = unsafe { (libc::getuid(), libc::getpid()) };
-        for _pass in 0..3 {
-            let mut found = false;
-            for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
-                let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<i32>().ok())
-                else {
-                    continue;
-                };
-                if pid == me || !entry.metadata().is_ok_and(|m| m.uid() == uid) {
-                    continue;
-                }
-                let env = fs::read(entry.path().join("environ")).unwrap_or_default();
-                let named = env.split(|b| *b == 0).any(|var| {
-                    var.iter().position(|b| *b == b'=').is_some_and(|eq| inside(&var[eq + 1..]))
-                });
-                let cwd = fs::read_link(entry.path().join("cwd"))
-                    .is_ok_and(|cwd| inside(cwd.as_os_str().as_bytes()));
-                if named || cwd {
-                    found = true;
-                    // SAFETY: kill(2) of a process this test's home started.
-                    unsafe { libc::kill(pid, libc::SIGKILL) };
-                }
-            }
-            if !found {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = dir;
-}
-
 fn unique_temp_dir(name: &str) -> PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3805,9 +3717,6 @@ mod browser_profiles;
 #[path = "cli/caller_selector.rs"]
 mod caller_selector;
 #[cfg(unix)]
-#[path = "cli/carrier_tunnel.rs"]
-mod carrier_tunnel;
-#[cfg(unix)]
 #[path = "cli/chief.rs"]
 mod chief;
 #[cfg(unix)]
@@ -3821,9 +3730,6 @@ mod closed_ids;
 #[cfg(unix)]
 #[path = "cli/cloud_lease_gate.rs"]
 mod cloud_lease_gate;
-#[cfg(unix)]
-#[path = "cli/cloud_runs_app_route.rs"]
-mod cloud_runs_app_route;
 #[path = "cli/command_history.rs"]
 mod command_history;
 #[cfg(unix)]
@@ -3838,9 +3744,6 @@ mod conversation_person_credentials;
 #[cfg(unix)]
 #[path = "cli/conversation_runs.rs"]
 mod conversation_runs;
-#[cfg(unix)]
-#[path = "cli/conversation_scheduled.rs"]
-mod conversation_scheduled;
 #[cfg(unix)]
 #[path = "cli/conversation_thread_objects.rs"]
 mod conversation_thread_objects;
@@ -3863,16 +3766,11 @@ mod feed_local;
 mod frontend_browser_status;
 #[path = "cli/git_branches.rs"]
 mod git_branches;
-#[path = "cli/git_review.rs"]
-mod git_review;
 #[path = "cli/git_write.rs"]
 mod git_write;
 #[cfg(unix)]
 #[path = "cli/home_inbox.rs"]
 mod home_inbox;
-#[cfg(unix)]
-#[path = "cli/hub.rs"]
-mod hub;
 #[path = "cli/icon_assets.rs"]
 mod icon_assets;
 #[path = "cli/launch_credential.rs"]
@@ -3881,8 +3779,6 @@ mod launch_credential;
 mod layout_delta;
 #[path = "cli/left_dock_undock.rs"]
 mod left_dock_undock;
-#[path = "cli/list_filters.rs"]
-mod list_filters;
 #[path = "cli/lone_width.rs"]
 mod lone_width;
 #[path = "cli/new_terminal_cwd.rs"]
@@ -3901,15 +3797,6 @@ mod state_helpers;
 mod status;
 #[path = "cli/tab_group_hex.rs"]
 mod tab_group_hex;
-#[cfg(unix)]
-#[path = "cli/tabless_terminals.rs"]
-mod tabless_terminals;
-#[cfg(unix)]
-#[path = "cli/terminal_copy_text.rs"]
-mod terminal_copy_text;
-#[cfg(unix)]
-#[path = "cli/terminal_paste.rs"]
-mod terminal_paste;
 #[cfg(unix)]
 #[path = "cli/wg_hub.rs"]
 mod wg_hub;

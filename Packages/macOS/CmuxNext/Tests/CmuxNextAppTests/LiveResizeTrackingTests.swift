@@ -27,14 +27,10 @@ import Testing
                  backing: .buffered, defer: true)
     }
 
-    /// `body` runs while `window` is in a live resize, as between AppKit's start and end
-    /// notifications (posted to a private center).
-    static func liveResize(of window: NSWindow, _ body: () -> Void) {
-        let center = NotificationCenter()
-        let app = LiveResizeWindows.shared
-        LiveResizeWindows.shared = LiveResizeWindows(center: center)
-        defer { LiveResizeWindows.shared = app }
-        center.post(name: NSWindow.willStartLiveResizeNotification, object: window)
+    /// `body` runs inside a live resize, as between AppKit's start and end notifications.
+    static func liveResize(_ body: () -> Void) {
+        Motion.liveResizeOverride = true
+        defer { Motion.liveResizeOverride = nil }
         body()
     }
 
@@ -64,7 +60,7 @@ import Testing
             return abs(shown.minX - target.minX) < 0.5 && abs(shown.width - target.width) < 0.5
         }
 
-        Self.liveResize(of: window) {
+        Self.liveResize {
             // One frame of the drag each: the window grows, then another client's divider move lands.
             for (step, ratio) in [0.45, 0.4, 0.35, 0.3].enumerated() {
                 window.setContentSize(NSSize(width: 1000 + 40 * CGFloat(step + 1), height: 700))
@@ -77,11 +73,14 @@ import Testing
                 #expect(abs(screen.frame.width - root.bounds.width) < 0.5)
             }
         }
-        // The resize ended: the next layout change springs as it did before. Another test's window
-        // in a resize of its own changes nothing here (`LiveResizePerWindowTests`).
+        // The resize ended: the next layout change springs as it did before. Pinned, because another
+        // test's window can be in a resize of its own on a busy host.
+        let otherWindowsResizing = LiveResizeWindows.shared.isActive
+        Motion.liveResizeOverride = false
+        defer { Motion.liveResizeOverride = nil }
         model.apply(screens: Self.split(0.6))
         root.syncWithModel()
-        #expect(!settled("p1"), "a layout change after the resize did not animate (moves \(Motion.panes.animatesMovement(in: window)))")
+        #expect(!settled("p1"), "a layout change after the resize did not animate (moves \(Motion.panes.animatesMovement), other windows resizing \(otherWindowsResizing))")
     }
 
     @Test func aTabStripThatStartsOverflowingMidDragFadesItsEdgeAtOnce() throws {
@@ -97,7 +96,7 @@ import Testing
         strip.layoutSubtreeIfNeeded()
         try #require(!strip.edgeFade.edges.trailing, "eight tabs overflow a 1600 pt strip")
 
-        Self.liveResize(of: window) {
+        Self.liveResize {
             // The window narrows until the tabs no longer fit.
             for width in stride(from: 1400, through: 200, by: -100) {
                 strip.setFrameSize(NSSize(width: CGFloat(width), height: strip.frame.height))
@@ -114,11 +113,11 @@ import Testing
         let window = Self.window(width: 800, height: 600)
         defer { window.closeAfterTest() }
         center.post(name: NSWindow.willStartLiveResizeNotification, object: window)
-        #expect(windows.isResizing(window))
+        #expect(windows.isActive)
         center.post(name: NSWindow.didEndLiveResizeNotification, object: window)
-        #expect(!windows.isResizing(window))
+        #expect(!windows.isActive)
         center.post(name: NSWindow.willStartLiveResizeNotification, object: window)
         center.post(name: NSWindow.willCloseNotification, object: window)
-        #expect(!windows.isResizing(window), "a window closed mid-drag stays in the tracker")
+        #expect(!windows.isActive, "a window closed mid-drag still holds every spring")
     }
 }

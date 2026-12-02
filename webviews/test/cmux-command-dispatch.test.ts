@@ -8,12 +8,12 @@ import {
 
 const state = {
   summary: true,
+  forkable: true,
   sideAvailable: true,
   canContinue: true,
   sideSessions: true,
   session: true,
   isSideSession: false,
-  sideFork: undefined as "unavailable" | "nothingYet" | undefined,
   targets: [{ id: "codex", name: "Codex" }],
 };
 const refusal = (text: string, overrides: Partial<typeof state> = {}) => {
@@ -30,41 +30,17 @@ test("owned commands are recognized independently of menu availability, even wit
 });
 
 test("disabled and malformed commands return reasons rather than dispatching", () => {
+  expect(refusal("/side", { forkable: false })).toBe("composer.cmuxSideUnavailable");
   expect(refusal("/side", { sideAvailable: false })).toBe("composer.cmuxSideUnavailable");
-  expect(refusal("/side question", { sideAvailable: false })).toBe("composer.cmuxSideUnavailable");
-  expect(refusal("/side", { sideFork: "unavailable" })).toBe("composer.cmuxForkBusy");
-  expect(refusal("/side", { sideFork: "nothingYet" })).toBe("notice.forkNothingYet");
-  // /fork is /side by another name (cmux#65863): it refuses for the same reasons, in the same words.
-  expect(refusal("/fork", { sideAvailable: false })).toBe("composer.cmuxSideUnavailable");
-  expect(refusal("/fork", { sideFork: "unavailable" })).toBe("composer.cmuxForkBusy");
-  expect(refusal("/fork", { sideFork: "nothingYet" })).toBe("notice.forkNothingYet");
+  expect(refusal("/side question")).toBe("composer.cmuxSideUnavailable");
+  expect(refusal("/fork", { forkable: false })).toBe("composer.cmuxForkBusy");
   expect(refusal("/continue codex", { canContinue: false })).toBe("composer.cmuxContinueBusy");
   expect(refusal("/status", { summary: false })).toBe("composer.cmuxStatusUnavailable");
   expect(refusal("/btw question", { sideSessions: false })).toBe("composer.cmuxBtwDisabled");
+  expect(refusal("/fork question")).toBe("composer.cmuxForkArgs");
   expect(refusal("/btw")).toBe("composer.cmuxBtwQuestion");
   expect(refusal("/continue nope")).toBe("composer.cmuxContinueUnknown");
   expect(refusal("/btw question", { session: false })).toBe("composer.cmuxUnavailable");
-});
-
-test("/side and /fork take a prompt for the side chat and work while the chat's turn runs (#38042)", () => {
-  for (const name of ["side", "fork"]) {
-    expect(refusal(`/${name}`)).toBeUndefined();
-    expect(refusal(`/${name} sketch a second approach`)).toBeUndefined();
-  }
-});
-
-test("/fork and /side are one command: both fork the chat into a side chat (cmux#65863)", () => {
-  const fork = composerCommand("/fork", "codex");
-  const side = composerCommand("/side", "codex");
-  if (fork?.kind !== "cmux" || side?.kind !== "cmux") throw new Error("Missing owned command");
-  expect(fork.command.action).toBe("side");
-  expect(fork.command.action).toBe(side.command.action);
-  expect(fork.command.descriptionKey).toBe(side.command.descriptionKey);
-  expect(composerCommand("/fork look at the tests", "claude")).toMatchObject({
-    kind: "cmux",
-    args: "look at the tests",
-    command: { name: "fork", action: "side" },
-  });
 });
 
 test("valid commands retain their actions", () => {

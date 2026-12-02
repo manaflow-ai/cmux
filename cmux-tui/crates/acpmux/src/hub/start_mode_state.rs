@@ -52,12 +52,6 @@ pub(crate) struct StartModeState {
     /// The `sessions.allowFullAccess` MDM or the team policy forces, as the app pushed it
     /// (`false` for a forced value that is not `true`). Only `false` acts: an upper bound.
     pub full_access_managed: Option<bool>,
-    /// The `agents.promptSuggestions` MDM or the team policy forces, as the app pushed it
-    /// (`claude_stdio::prompt_suggestions::set_managed`); `None` when nothing forces it.
-    pub prompt_suggestions_managed: Option<bool>,
-    /// Lockdown mode's allowlists as the app last pushed them (`crate::lockdown`); `None` off.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub lockdown: Option<crate::lockdown::Lockdown>,
 }
 
 impl StartModeState {
@@ -130,10 +124,6 @@ impl StartModeCell {
     /// first update.
     pub(super) fn load(path: Option<&Path>) -> Self {
         let state = path.map(|p| StartModeState::load(Some(p)));
-        if let Some(state) = &state {
-            crate::claude_stdio::prompt_suggestions::set_managed(state.prompt_suggestions_managed);
-            crate::lockdown::set(state.lockdown.clone());
-        }
         Self(StdMutex::new(state), tokio::sync::watch::channel(0).0)
     }
 }
@@ -214,34 +204,6 @@ impl Hub {
         }
     }
 
-    /// The `agents.promptSuggestions` MDM or the team policy forces (`None`: nothing forces it),
-    /// from the app's push: it beats the settings file at each later Claude or Codex start, and is
-    /// kept in `start-mode.json` so it holds across a daemon restart before the app pushes again.
-    pub async fn apply_prompt_suggestions_push(&self, managed: Option<bool>) {
-        let path = state_file(&*self.config.read().await);
-        self.update_start_mode_state(path.as_deref(), |state| {
-            state.prompt_suggestions_managed = managed;
-        });
-        crate::claude_stdio::prompt_suggestions::set_managed(managed);
-    }
-
-    /// Lockdown mode (`sessions.lockdown`) as the app pushed it (`None`: off): every later agent
-    /// start and model switch checks its allowlists (`crate::lockdown`). Kept in
-    /// `start-mode.json` so it holds across a daemon restart before the app pushes again.
-    pub async fn apply_lockdown_push(&self, lockdown: Option<crate::lockdown::Lockdown>) {
-        let path = state_file(&*self.config.read().await);
-        let (before, after) = self.update_start_mode_state(path.as_deref(), |state| {
-            state.lockdown = lockdown.clone();
-        });
-        if before.lockdown != after.lockdown {
-            tracing::info!(
-                on = after.lockdown.is_some(),
-                "sessions.lockdown: the app pushed a new value"
-            );
-        }
-        crate::lockdown::set(lockdown);
-    }
-
     /// The app's push (`_acpmux/chat_settings`): the effective setting and
     /// whether policy forces it. Forced with no value is a forced value
     /// acpmux does not know. Tells watchers when what a new chat starts in
@@ -262,7 +224,3 @@ impl Hub {
         }
     }
 }
-
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "start_mode_state_prompt_suggestions_state_tests.rs"]
-mod prompt_suggestions_state_tests;

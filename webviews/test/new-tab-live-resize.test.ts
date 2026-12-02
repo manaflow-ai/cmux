@@ -4,9 +4,7 @@
 // back in two seconds, past the 480px-tall padding step and the 520px container width, the
 // composer's card never jumps: per frame its top (on the Default template, which docks it at the
 // foot, its distance from the foot) moves at most 0.6px per px of height + 2px, its left edge at
-// most 0.6px per px of width + 2px plus one 4px grid step (the column's inset is rounded down to the
-// 4 grid, design/grid.md 5.5, so it moves in 4px steps) and its width at most 1px per px + 2px
-// plus a step on each side. The layout is CSS only:
+// most 0.6px per px of width + 2px and its width at most 1px per px + 2px. The layout is CSS only:
 // the field (where the text is typed) never has an inline height and a one-line draft keeps its
 // one-line row. ResizeObserver callbacks take at most 2ms a frame (p95 in Chromium; the mean in
 // WebKit, whose clock ticks in whole ms). In Chromium the frames hold 60fps: p95 interval at most
@@ -31,9 +29,7 @@ type Sample = Record<"dt" | "w" | "h" | "top" | "foot" | "left" | "width" | "fie
   inline: string;
 };
 /// What the init script keeps on the New Tab page's window.
-/// `__loaf` holds each long animation frame as [its start on the shared wall clock (timeOrigin +
-/// startTime, since the two documents' clocks start apart), its duration].
-type Inner = Window & { __ro: number; __shifts: number[]; __loaf: [number, number][] };
+type Inner = Window & { __ro: number; __shifts: number[]; __loaf: number[] };
 
 await requireBrowserLane("new-tab-live-resize.test.ts", async () => {
   setDefaultTimeout(300_000);
@@ -126,14 +122,13 @@ await requireBrowserLane("new-tab-live-resize.test.ts", async () => {
       ({ endpoint, context }) => {
         const w = window as unknown as Record<string, unknown>;
         // Long animation frames in both documents: the host page's frame runs the iframe's too.
-        const loaf: [number, number][] = [];
+        const loaf: number[] = [];
         const shifts: number[] = [];
         Object.assign(w, { __shifts: shifts, __loaf: loaf });
         const types = PerformanceObserver.supportedEntryTypes;
         if (types.includes("long-animation-frame"))
           new PerformanceObserver((list) => {
-            for (const entry of list.getEntries())
-              loaf.push([performance.timeOrigin + entry.startTime, entry.duration]);
+            for (const entry of list.getEntries()) loaf.push(entry.duration);
           }).observe({ type: "long-animation-frame" });
         if (window.top === window) return;
         if (types.includes("layout-shift"))
@@ -196,9 +191,6 @@ await requireBrowserLane("new-tab-live-resize.test.ts", async () => {
         let start: number | undefined;
         let last: number | undefined;
         let done = false;
-        // When the warm-up ended: an observer delivers a warm-up frame's entry a task after that frame,
-        // so entries are kept by when the frame started, not when they arrived.
-        let since = Infinity;
         return new Promise<{ samples: Sample[]; shifts: number[]; loaf: number[] }>((resolve) => {
           const frame = (time: number) => {
             // What the last frame laid out and painted, read before this frame dirties it.
@@ -222,13 +214,11 @@ await requireBrowserLane("new-tab-live-resize.test.ts", async () => {
             last = time;
             if (samples.length === warmUp) {
               inner.__shifts.length = 0;
-              since = performance.timeOrigin + performance.now();
+              inner.__loaf.length = 0;
+              outer.__loaf.length = 0;
             }
             if (done) {
-              const loaf = [...outer.__loaf, ...inner.__loaf]
-                .filter(([at]) => at >= since)
-                .map(([, duration]) => duration);
-              resolve({ samples, shifts: [...inner.__shifts], loaf });
+              resolve({ samples, shifts: [...inner.__shifts], loaf: [...outer.__loaf, ...inner.__loaf] });
               return;
             }
             start ??= time;
@@ -252,8 +242,6 @@ await requireBrowserLane("new-tab-live-resize.test.ts", async () => {
     return sorted[Math.min(sorted.length - 1, Math.ceil(p * sorted.length) - 1)] ?? 0;
   };
   const px = (value: number) => value.toFixed(1);
-  /// The column inset's step: it is rounded down to the 4 grid (design/grid.md 5.5).
-  const GRID_STEP = 4;
 
   // Cards is what an unset template shows; Default docks the composer at the foot (stage layout);
   // Threads has no padding of its own, so it carries the 480px-tall step of `.nt-screen`.
@@ -321,9 +309,9 @@ await requireBrowserLane("new-tab-live-resize.test.ts", async () => {
       const moved = stage ? Math.abs(b.foot - a.foot) : Math.abs(b.top - a.top);
       if (moved > 0.6 * dh + 2)
         failures.push(`${at}: the card's ${stage ? "distance from the foot" : "top"} jumped ${px(moved)}px`);
-      if (Math.abs(b.left - a.left) > 0.6 * dw + 2 + GRID_STEP)
+      if (Math.abs(b.left - a.left) > 0.6 * dw + 2)
         failures.push(`${at}: the card's left edge jumped ${px(b.left - a.left)}px`);
-      if (Math.abs(b.width - a.width) > dw + 2 + 2 * GRID_STEP)
+      if (Math.abs(b.width - a.width) > dw + 2)
         failures.push(`${at}: the card's width jumped ${px(b.width - a.width)}px`);
     }
     const inline = samples.filter((sample) => sample.inline);

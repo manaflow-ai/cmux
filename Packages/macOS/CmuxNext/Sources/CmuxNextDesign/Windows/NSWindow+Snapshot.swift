@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextCompat
 import Darwin
 
 /// How ``NSWindow/snapshotImage()`` captured a window.
@@ -12,8 +11,9 @@ public nonisolated enum WindowSnapshotMethod: String, Sendable {
 }
 
 extension NSWindow {
-    /// Encodes an immutable capture as PNG and writes it atomically, off the main actor:
-    /// AppKit capture stays on the main actor, the compression and the file write do not.
+    /// Encodes an immutable capture as PNG and writes it atomically, off the
+    /// main actor: AppKit capture stays on the main actor, the compression
+    /// and the file write do not.
     public static func encodeSnapshotPNG(_ image: CGImage, to url: URL) async throws {
         try await Task.detached(priority: .userInitiated) {
             guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
@@ -82,16 +82,6 @@ extension NSWindow {
         guard let primary = NSScreen.screens.first else { return nil }
         return WindowCapturePlan(numbers: ([self] + children).map(\.windowNumber),
                                  frame: Self.globalRect(of: frame, primaryHeight: primary.frame.maxY))
-    }
-
-    /// What ``capture(_:)`` takes of this window alone over `rect` (this window's coordinates): the window as the
-    /// window server composited it there (its backdrop art, tint and glass, and the views over them), with no child
-    /// window (a Chromium page's window, a hover card's panel); nil when the window is not on screen or `rect` is empty.
-    /// A hover card's picture of a see-through chat lays the page over it, so the card shows the background the chat
-    /// shows (Leo, 2026-11-27: "the thumbnail be fixed to reflect the actual bg instead of black screen").
-    public func ownCapturePlan(of rect: NSRect) -> WindowCapturePlan? {
-        guard windowNumber > 0, isVisible, rect.width >= 1, rect.height >= 1, let primary = NSScreen.screens.first else { return nil }
-        return WindowCapturePlan(numbers: [windowNumber], frame: Self.globalRect(of: convertToScreen(rect), primaryHeight: primary.frame.maxY))
     }
 
     /// The window server's image for `plan`, nil when it gives none or a blank one. Any thread.
@@ -189,6 +179,11 @@ extension NSWindow {
         capture(plan)
     }
 
+    /// The numbers of the windows ``floatingWindowsSnapshot()`` paints, topmost first.
+    private func floatingWindowNumbers() -> [Int] {
+        floatingWindowsCapturePlan().map { Self.floatingWindowNumbers(in: $0) } ?? []
+    }
+
     /// This window, every visible child window and the app's windows over it
     /// (``floatingWindowsSnapshot()``: an open menu, a card or popover that is not its child)
     /// composited together by the window server and cropped to the window's frame, with how many
@@ -196,70 +191,38 @@ extension NSWindow {
     /// transparent). Composited together, a glass or vibrancy panel blurs the window under it, as
     /// on screen; composited alone (``childWindowsSnapshot(includeChild:)``) it blurs nothing and
     /// comes out grey. Windows of other apps are never included.
-    ///
-    /// With `cuttingOverlays`, also the overlays of that composite (`overlays`): the visible child
-    /// windows `cuttingOverlays` accepts and the app's windows over it, transparent elsewhere
-    /// (``masked(_:by:)``), nil without any. A page image painted over the composite covers the
-    /// popovers and menus over its page; this, painted over the page image, gives them back, with
-    /// the window's blur under them.
-    ///
-    /// Main reads only window numbers, levels and the frame (``overlaysCapturePlan(cuttingOverlays:)``);
-    /// `capture` (the window server's window list and composites, the blank checks and the mask)
-    /// runs off the main actor: `debug.window_snapshot` takes one every second while a journey
-    /// films, and on the main thread it was a 15-38 ms stall each time.
-    public func compositedImageWithOverlays(
-        cuttingOverlays: ((NSWindow) -> Bool)? = nil,
-        capture: @escaping @Sendable (WindowOverlaysCapturePlan) -> WindowOverlaysCapture? = { NSWindow.capture($0) }
-    ) async -> WindowOverlaysCapture? {
-        guard let plan = overlaysCapturePlan(cuttingOverlays: cuttingOverlays) else { return nil }
-        return await Self.capturedOffMain(plan, capture: capture)
-    }
-
-    /// `capture(plan)` off the main actor.
-    @concurrent
-    nonisolated static func capturedOffMain(
-        _ plan: WindowOverlaysCapturePlan, capture: @Sendable (WindowOverlaysCapturePlan) -> WindowOverlaysCapture?
-    ) async -> WindowOverlaysCapture? {
-        capture(plan)
-    }
-
-    /// What ``compositedImageWithOverlays(cuttingOverlays:capture:)`` captures, read from AppKit on
-    /// the main actor; nil without a window number.
-    func overlaysCapturePlan(cuttingOverlays: ((NSWindow) -> Bool)?) -> WindowOverlaysCapturePlan? {
+    public func compositedSnapshotWithOverlays() -> (image: CGImage, floating: Int)? {
         guard windowNumber > 0 else { return nil }
-        let children = visibleChildWindows
-        return WindowOverlaysCapturePlan(
-            window: windowNumber, children: children.map(\.windowNumber),
-            cutChildren: cuttingOverlays.map { accepts in children.filter(accepts).map(\.windowNumber) },
-            floating: floatingWindowsCapturePlan(),
-            // A capture backdrop (``captureBackdrop``) goes behind everything, so the window's
-            // translucency and glass show it as on screen.
-            backdrop: captureBackdropNumber,
-            rect: NSScreen.screens.first.map { Self.globalRect(of: frame, primaryHeight: $0.frame.maxY) })
-    }
-
-    /// The window server's composite of `plan`, with its overlays when the plan cuts them. Any thread.
-    public nonisolated static func capture(_ plan: WindowOverlaysCapturePlan) -> WindowOverlaysCapture? {
-        let floating = plan.floating.map(floatingWindowNumbers(in:)) ?? []
+        let floating = floatingWindowNumbers()
+        let children = visibleChildWindows.map(\.windowNumber)
+        // A capture backdrop (``captureBackdrop``) goes behind everything, so the window's
+        // translucency and glass show it as on screen.
+        let backdrop = captureBackdropNumber
         let image: CGImage?
-        if plan.children.isEmpty && floating.isEmpty && plan.backdrop == nil {
-            image = windowServerImage(of: plan.window)
+        if children.isEmpty && floating.isEmpty && backdrop == nil {
+            image = Self.windowServerImage(of: windowNumber)
         } else {
-            guard let rect = plan.rect else { return nil }
-            let front = frontToBack([plan.window] + plan.children + floating)
-            image = windowServerImage(ofNumbers: compositeOrder(front: front, backdrop: plan.backdrop), rect: rect)
+            guard let primary = NSScreen.screens.first else { return nil }
+            let front = Self.frontToBack([windowNumber] + children + floating)
+            image = Self.windowServerImage(ofNumbers: Self.compositeOrder(front: front, backdrop: backdrop),
+                                           rect: Self.globalRect(of: frame, primaryHeight: primary.frame.maxY))
         }
         guard let image, image.width > 0, image.height > 0, !image.isFullyTransparent else { return nil }
-        let cut = plan.cutChildren.flatMap { Self.overlays(cutFrom: image, numbers: $0 + floating, rect: plan.rect) }
-        return WindowOverlaysCapture(image: image, floating: floating.count, overlays: cut)
+        return (image, floating.count)
     }
 
-    /// The windows `numbers` cut from `composite` (``masked(_:by:)``); nil without any. Any thread.
-    nonisolated static func overlays(cutFrom composite: CGImage, numbers: [Int], rect: CGRect?) -> CGImage? {
-        guard !numbers.isEmpty, let rect,
-              let coverage = windowServerImage(ofNumbers: frontToBack(numbers), rect: rect),
+    /// The overlays of `composite` (this window's ``compositedSnapshotWithOverlays()``): the
+    /// visible child windows `includeChild` accepts and the app's windows over it, transparent
+    /// elsewhere (``masked(_:by:)``). Nil without any. A page image painted over the composite
+    /// covers the popovers and menus over its page; this, painted over the page image, gives
+    /// them back, with the window's blur under them.
+    public func overlays(cutFrom composite: CGImage, includeChild: (NSWindow) -> Bool) -> CGImage? {
+        let numbers = visibleChildWindows.filter(includeChild).map(\.windowNumber) + floatingWindowNumbers()
+        guard !numbers.isEmpty, windowNumber > 0, let primary = NSScreen.screens.first,
+              let coverage = Self.windowServerImage(ofNumbers: Self.frontToBack(numbers),
+                                                    rect: Self.globalRect(of: frame, primaryHeight: primary.frame.maxY)),
               coverage.width > 0, coverage.height > 0, !coverage.isFullyTransparent else { return nil }
-        return masked(composite, by: coverage)
+        return Self.masked(composite, by: coverage)
     }
 
     /// At `image`'s size: `image` (the window's composite) where `coverage` (the overlays alone) is
@@ -356,9 +319,8 @@ extension NSWindow {
     // kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution.
     private nonisolated static let imageOptions: UInt32 = (1 << 0) | (1 << 3)
 
-    /// One window's image (`CGWindowListCreateImage`, kCGWindowListOptionIncludingWindow). Any thread;
-    /// this process's own window needs no Screen Recording grant. The launch image store captures with it.
-    public nonisolated static func windowServerImage(of windowNumber: Int) -> CGImage? {
+    /// One window's image (`CGWindowListCreateImage`, kCGWindowListOptionIncludingWindow).
+    private nonisolated static func windowServerImage(of windowNumber: Int) -> CGImage? {
         typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard windowNumber > 0, let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else {
             return nil

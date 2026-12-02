@@ -2,7 +2,6 @@
 
 use super::*;
 
-mod agent_layout_hold;
 mod grid_hold;
 mod handheld_ceiling;
 pub(super) use grid_hold::AppliedSeat;
@@ -16,7 +15,7 @@ impl Mux {
     pub fn claim_terminal_geometry(&self, surface: SurfaceId, client: u64) -> Option<bool> {
         let _lifecycle = self.lock_client_sizing_lifecycle();
         let runtime = self.surface(surface)?.terminal_runtime_id()?;
-        if client != 0 && !self.clients.contains(client) {
+        if client != 0 && !self.control_clients.contains(client) {
             return None;
         }
         Some(self.mutate_terminal_sizing(runtime, |mux, sizing| {
@@ -24,9 +23,6 @@ impl Mux {
                 return false;
             }
             sizing.terminal_runtime_by_placement.insert(surface, runtime);
-            // A focus click is the person's: an agent layout hold of this
-            // view ends and its own report counts again.
-            let released = mux.end_agent_layout_hold(sizing, runtime, surface, client);
             let id = view_participant_id(runtime, surface, client);
             let participant = mux.view_participant(sizing, runtime, surface, client);
             let entry = mux.terminal_sizing_entry(sizing, runtime, surface);
@@ -37,7 +33,7 @@ impl Mux {
                 entry.engine.note_activity(&id)
             } else {
                 entry.engine.attach(participant)
-            } | released;
+            };
             sizing.note_size_state(runtime, changed);
             changed
         }))
@@ -50,30 +46,8 @@ impl Mux {
     /// Takes the terminal the input was written to, not its id: a key's turn never looks it up through the session
     /// lock, which automation's lists, snapshots and durable mutations hold (TYPING UNDER LOAD F4).
     pub(crate) fn note_terminal_input(&self, surface: &Surface, client: u64) {
-        // The key's view is the terminal's settled newest: the note would change nothing, so the key takes no sizing
-        // lock (R-DAEMON-STATE stage S1, mux/sizing_fast_path.rs).
-        if self.input_lane.on() && surface.skips_sizing_note(client) {
+        if self.note_terminal_activity_of(surface, client, None).is_some() {
             self.activity.note_user_input();
-            self.arm_echo(surface);
-            return;
-        }
-        // A client attached to this terminal is a person's even when it takes no part in the grid: one that
-        // attached with no size, or a passive view. Only an unattached one-shot `send` (automation) is not input.
-        // Without this, such a client's typing never reached the activity stream, so the Cloud agent timed no echo
-        // for it (wake-echo runs 46179135080, 46183663043: the probe attaches with no size; every wake block had
-        // no input) and its idle pause did not see the person typing.
-        if self.note_terminal_activity_of(surface, client, None).is_some()
-            || self.clients.is_attached_to(client, surface.id)
-        {
-            self.activity.note_user_input();
-            self.arm_echo(surface);
-        }
-    }
-
-    /// The terminal's next output is the echo of this input (server/activity.rs `ECHO_CAPABILITY`).
-    fn arm_echo(&self, surface: &Surface) {
-        if let Some(runtime) = surface.terminal_runtime_id() {
-            self.activity.arm_echo(runtime);
         }
     }
 
@@ -106,24 +80,12 @@ impl Mux {
         // Activity keeps the participants and their identities, the only inputs of the host policy's expansion that
         // a key can change, so a key does not re-expand it: that asks for the terminal's workspace default, which
         // reads the session lock (TYPING FIX 2).
-        self.mutate_terminal_sizing_keeping_participants(runtime, |mux, sizing| {
-            let publishing = sizing.terminal_sizing.publishing();
+        self.mutate_terminal_sizing_keeping_participants(runtime, |_, sizing| {
             let entry = sizing.terminal_sizing.get_mut(&runtime)?;
             if entry.members.get(&id).is_none_or(|member| member.client != client) {
                 return None;
             }
-            // The person's input in their own view ends an agent layout hold
-            // of it: its own report counts again.
-            let released = view.is_none()
-                && !entry.agent_layout_holds.is_empty()
-                && mux.end_agent_layout_hold(sizing, runtime, surface.id, client);
-            let entry = sizing.terminal_sizing.get_mut(&runtime)?;
-            // The key's terminal may be a respawn of the entry's runtime: its fast path follows it (stage S1 only;
-            // with the switch off nothing is published).
-            if publishing {
-                entry.follow_runtime_of(runtime, surface);
-            }
-            let changed = entry.engine.note_activity(&id) | released;
+            let changed = entry.engine.note_activity(&id);
             sizing.note_size_state(runtime, changed);
             Some(changed)
         })
@@ -209,7 +171,7 @@ impl Mux {
             .terminal_runtime_id()
             .ok_or_else(|| anyhow::anyhow!("relay views are supported only for terminals"))?;
         anyhow::ensure!(
-            self.clients.attached_client_ids_for_surface(surface).contains(&client),
+            self.control_clients.attached_client_ids_for_surface(surface).contains(&client),
             "relay views require an attached relay connection for surface {surface}"
         );
         let id = sub_view_participant_id(client, view);
@@ -408,17 +370,9 @@ impl Mux {
             let resolved = mux.resolved_size_policy(sizing, runtime, surface);
             let entry = mux.terminal_sizing_entry(sizing, runtime, surface);
             let changed = entry.engine.set_policy(resolved);
-            let state = entry.engine.state().clone();
             sizing.note_size_state(runtime, changed);
-            state
+            sizing.terminal_sizing[&runtime].engine.state().clone()
         }))
-    }
-
-    /// Runs `hold` while this thread holds the client sizing lock (tests: a person's key must not wait for it).
-    #[cfg(test)]
-    pub(crate) fn hold_client_sizing_for_test(&self, hold: &dyn Fn()) {
-        let _held = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
-        hold();
     }
 
     /// Pins the `latest` policy on the workspace that shows `surface`, for
@@ -490,30 +444,6 @@ impl Mux {
         Ok(())
     }
 
-    /// Re-resolve a runtime's workspace default after one of its placements
-    /// changes workspaces. The move has already committed, so the placement
-    /// lookup is outside the topology mutation and the sizing engine can
-    /// apply the new policy immediately.
-    pub(crate) fn refresh_terminal_size_policy(&self, surface: SurfaceId) {
-        let Some(runtime) = self.surface(surface).and_then(|surface| surface.terminal_runtime_id())
-        else {
-            return;
-        };
-        let mut sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
-        let owners_before = sizing.terminal_owner_clients(runtime);
-        let resolved = self.resolved_size_policy(&sizing, runtime, surface);
-        let Some(entry) = sizing.terminal_sizing.get_mut(&runtime) else {
-            return;
-        };
-        let changed = entry.engine.set_policy(resolved);
-        sizing.note_size_state(runtime, changed);
-        self.apply_terminal_grid(&sizing, runtime);
-        let owners_after = sizing.terminal_owner_clients(runtime);
-        drop(sizing);
-        self.publish_size_states();
-        self.emit_client_sizing_changes(owners_before.symmetric_difference(&owners_after).copied());
-    }
-
     /// The terminal's published size state, creating its engine on demand.
     pub fn terminal_size_state(&self, surface: SurfaceId) -> Option<TerminalSizingState> {
         let runtime = self.surface(surface)?.terminal_runtime_id()?;
@@ -540,7 +470,7 @@ impl Mux {
                 ..ClientSizingIdentity::default()
             };
         }
-        self.clients.sizing_identity(client).unwrap_or_default()
+        self.control_clients.sizing_identity(client).unwrap_or_default()
     }
 
     pub(super) fn view_participant(
@@ -589,17 +519,11 @@ impl Mux {
         runtime: SurfaceId,
         placement: SurfaceId,
     ) -> &'a mut TerminalSizingEntry {
-        // The surface is looked up only to make the entry: with the switch off the lookup takes the session lock,
-        // under the sizing lock (#34261 review 2). A respawn's new runtime is followed by its first key's sizing
-        // note (`note_terminal_activity_of`), which holds the surface already.
         if !sizing.terminal_sizing.contains_key(&runtime) {
-            let surface = self.surface(placement).or_else(|| self.surface(runtime));
-            let (cols, rows) = surface.as_ref().map_or((80, 24), |surface| surface.size());
-            // Only a surface of this runtime: a placement that a respawn moved to a new runtime id keeps its slot.
-            let fast_path_slot = surface
-                .as_ref()
-                .filter(|surface| surface.terminal_runtime_id() == Some(runtime))
-                .and_then(|surface| surface.sizing_fast_path_slot());
+            let (cols, rows) = self
+                .surface(placement)
+                .or_else(|| self.surface(runtime))
+                .map_or((80, 24), |surface| surface.size());
             let policy = self.resolved_size_policy(sizing, runtime, placement);
             sizing.terminal_sizing.insert(
                 runtime,
@@ -610,8 +534,6 @@ impl Mux {
                     applied: std::cell::Cell::new(None),
                     applied_participants: std::cell::RefCell::new(std::collections::BTreeMap::new()),
                     hold: std::cell::Cell::new(None),
-                    agent_layout_holds: HashMap::new(),
-                    fast_path_slot,
                 },
             );
         }
@@ -630,43 +552,24 @@ impl Mux {
         placement: SurfaceId,
         client: u64,
     ) {
-        self.sync_terminal_view_report_locked(sizing, runtime, placement, client);
-        // A view this change left as the only one counting stops keeping the
-        // size an agent's layout change would have shrunk.
-        self.settle_agent_layout_holds(sizing, runtime);
-    }
-
-    /// [`Self::sync_terminal_view_locked`] of one view, without settling the
-    /// other views' agent layout holds. True when the engine changed.
-    fn sync_terminal_view_report_locked(
-        &self,
-        sizing: &mut ClientSizingState,
-        runtime: SurfaceId,
-        placement: SurfaceId,
-        client: u64,
-    ) -> bool {
         let id = view_participant_id(runtime, placement, client);
         let has_report =
             sizing.surfaces.get(&placement).is_some_and(|viewers| viewers.contains_key(&client));
         let attached = client != 0
-            && self.clients.attached_client_ids_for_surface(placement).contains(&client);
+            && self.control_clients.attached_client_ids_for_surface(placement).contains(&client);
         let present =
             (attached || has_report) && !sizing.detached_views.contains(&(client, placement));
         let known =
             sizing.terminal_sizing.get(&runtime).is_some_and(|entry| entry.engine.contains(&id));
         if !present && !known {
-            return false;
+            return;
         }
-        let mut participant =
+        let participant =
             present.then(|| self.view_participant(sizing, runtime, placement, client));
-        if let Some(participant) = participant.as_mut() {
-            self.hold_agent_layout_report(sizing, runtime, placement, client, participant);
-        }
         let entry = self.terminal_sizing_entry(sizing, runtime, placement);
         let changed = match participant {
             None => {
                 entry.members.remove(&id);
-                entry.agent_layout_holds.remove(&id);
                 entry.engine.detach(&id)
             }
             Some(participant) => {
@@ -684,7 +587,6 @@ impl Mux {
         };
         sizing.note_size_state(runtime, changed);
         self.refresh_host_policy_locked(sizing, runtime);
-        changed
     }
 
     /// Resize the PTY to the engine's decision when that decision changed.
@@ -769,7 +671,11 @@ impl Mux {
                 if self.surface(placement).is_none() {
                     continue;
                 }
-                self.clients.send_size_state(placement, publication.runtime, &publication.state);
+                self.control_clients.send_size_state(
+                    placement,
+                    publication.runtime,
+                    &publication.state,
+                );
                 self.emit(MuxEvent::SizeStateChanged {
                     surface: placement,
                     runtime: publication.runtime,
@@ -781,7 +687,7 @@ impl Mux {
 
     pub(super) fn emit_client_sizing_changes(&self, clients: impl IntoIterator<Item = u64>) {
         for client in clients {
-            let (name, kind) = self.clients.client_info(client).unwrap_or((None, None));
+            let (name, kind) = self.control_clients.client_info(client).unwrap_or((None, None));
             self.emit(MuxEvent::ClientChanged { client, name, kind });
         }
     }
@@ -802,7 +708,7 @@ impl Mux {
             if participating {
                 {
                     let _lifecycle = self.lock_client_sizing_lifecycle();
-                    if client != 0 && !self.clients.contains(client) {
+                    if client != 0 && !self.control_clients.contains(client) {
                         return None;
                     }
                 }
@@ -826,7 +732,7 @@ impl Mux {
             // disconnect may have removed the client while this action was
             // waiting for the fence, and a stale release must not report a
             // successful no-op against a dead client.
-            if client != 0 && !self.clients.contains(client) {
+            if client != 0 && !self.control_clients.contains(client) {
                 return None;
             }
             return Some(self.mutate_terminal_sizing(runtime, |mux, sizing| {
@@ -849,7 +755,7 @@ impl Mux {
         let _lifecycle = self.lock_client_sizing_lifecycle();
         self.surface(surface)?;
         let mut sizing = self.client_sizing.lock().unwrap();
-        let attached_clients = self.clients.attached_client_ids_for_surface(surface);
+        let attached_clients = self.control_clients.attached_client_ids_for_surface(surface);
         let mut known_clients = attached_clients.clone();
         if let Some(reporters) = sizing.surfaces.get(&surface) {
             known_clients.extend(reporters.keys().copied());
@@ -885,7 +791,7 @@ impl Mux {
     pub fn use_only_client_size(&self, surface: SurfaceId, target: u64) -> Option<bool> {
         if self.surface(surface)?.terminal_runtime_id().is_some() {
             if target != 0
-                && !self.clients.attached_client_ids_for_surface(surface).contains(&target)
+                && !self.control_clients.attached_client_ids_for_surface(surface).contains(&target)
             {
                 return None;
             }
@@ -895,7 +801,7 @@ impl Mux {
         let _lifecycle = self.lock_client_sizing_lifecycle();
         self.surface(surface)?;
         let mut sizing = self.client_sizing.lock().unwrap();
-        let attached_clients = self.clients.attached_client_ids_for_surface(surface);
+        let attached_clients = self.control_clients.attached_client_ids_for_surface(surface);
         let reporters = sizing.surfaces.get(&surface);
         let target_is_reporting = reporters.is_some_and(|viewers| viewers.contains_key(&target));
         if !target_is_reporting {
@@ -931,7 +837,7 @@ impl Mux {
         let _lifecycle = self.lock_client_sizing_lifecycle();
         self.surface(surface)?;
         let mut sizing = self.client_sizing.lock().unwrap();
-        let attached_clients = self.clients.attached_client_ids_for_surface(surface);
+        let attached_clients = self.control_clients.attached_client_ids_for_surface(surface);
         let Some(_) = sizing.policies.remove(&surface) else {
             return Some(false);
         };
@@ -959,7 +865,7 @@ impl Mux {
     }
 
     pub fn control_clients_json(&self, requesting_client: u64) -> Value {
-        let mut clients = self.clients.list_json(requesting_client);
+        let mut clients = self.control_clients.list_json(requesting_client);
         if let Some(clients) = clients.as_array_mut() {
             for info in clients {
                 let id = info.get("client").and_then(Value::as_u64).unwrap_or_default();

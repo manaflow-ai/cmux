@@ -1,18 +1,25 @@
-/// The link a Cloud machine's calls go over (``CloudLinkSession``). Each answer is read at each call and never kept.
+/// The links a Cloud machine's calls go over: its app link (``CloudLinkSession``) when it has one,
+/// else its legacy link (``CloudMachineLink``). Each answer is read at each call and never kept.
 public struct CloudMachineLinks: Sendable {
-    public let appLink: CloudLinkSession
+    public let appLink: CloudLinkSession?
+    public let link: CloudMachineLink?
 
-    public init(appLink: CloudLinkSession) {
+    public init(appLink: CloudLinkSession?, link: CloudMachineLink?) {
         self.appLink = appLink
+        self.link = link
     }
 
-    /// The owner answer of the link the calls go over (``CloudLinkSession/ownerLink``).
+    /// The owner answer of the link the calls go over: the app link's own
+    /// (``CloudLinkSession/ownerLink``) or the legacy link's (``CloudMachineLink/ownerLink``).
     public var ownerLink: @Sendable () async -> Int? {
-        { [appLink] in await appLink.ownerLink }
+        if let appLink { return { await appLink.ownerLink } }
+        return { [link] in await link?.ownerLink }
     }
 
-    /// Whether the link says the machine is a teammate's: only names a refused start, never grants one.
+    /// Whether the link the calls go over says the machine is a teammate's (the app link's own
+    /// answer, or the legacy link's): only names a refused start, never grants one.
     public var teammate: @Sendable () async -> Bool {
-        { [appLink] in await appLink.callerIsTeammate }
+        if let appLink { return { await appLink.callerIsTeammate } }
+        return { [link] in await link?.callerIsTeammate ?? false }
     }
 }

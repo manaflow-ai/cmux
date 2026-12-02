@@ -28,8 +28,6 @@ final class CEFPaneHost {
     private var windowTab: CEFTab?
     /// The tab currently shown in `hostView`.
     private(set) weak var visibleTab: CEFTab? { didSet { if let visibleTab { runtime.extensionActionReads.tabShown(visibleTab) } } }
-    /// The tab `present` showed while this host's page window was out of the window (`holdFirstFrameIfAppeared`).
-    private(set) weak var shownWithWindowOut: CEFTab?
     /// The browser this host last made Chromium's active tab (its own
     /// `cmux_tab_activate`, or the window's first tab). Chromium echoes an
     /// activation for it, often after the user has moved on.
@@ -40,19 +38,10 @@ final class CEFPaneHost {
     /// The placeholder's page is frozen as soon as its browser exists (the spare window, `CEFSpareWindow`):
     /// it is never shown, so Chromium never learns it is hidden and would run its frames and timers.
     var freezesPlaceholder = false
-    /// How long a page that took the placeholder's browser (`adoptPlaceholder`) waits for its first navigation to
-    /// commit before it loads once more (CMUX-1004).
-    var adoptedCommitBudget: Duration = .milliseconds(1500)
-    /// The placeholder's browser is made with no URL (no navigation, so no history entry) and the first
-    /// page that joins this window takes it as its own browser (`adoptPlaceholder`), with no `tab_add`:
-    /// the cmux pages' spare window (`CEFRuntime.pageSpareWindow`).
-    var adoptablePlaceholder = false
     /// An extension's popup window (chrome.windows.create type popup, fork
     /// API 11): the hidden Chromium window this popup host attaches to its
     /// view when the panel first shows it (`CEFPaneHost+PopupWindows`).
     var popupWindow: Int32?
-    /// Closes `popupWindow`'s tab when no panel attached the window in time (`closeUnattachedPopupWindow`).
-    var popupAttachDeadline: DemandTimer?
 
     let lifecycleTrace: BrowserLifecycleTrace
     let contextMenus: BrowserContextMenuBuilder
@@ -65,13 +54,6 @@ final class CEFPaneHost {
         self.contextMenus = contextMenus
         hostView.liveResizeWillStart = { [weak self] in self?.visibleTab?.samplePageBackdrop() }
         hostView.fileDrag.target = { [weak self] in self?.visibleTab }
-        // The page holds the keyboard: its window is key, or its focus ask waits (a resize motion keeps it attached).
-        hostView.layerHosting.holdsFocus = { [weak self] in
-            guard let self else { return false }
-            return self.visibleTab?.pendingFocus == true || CEFLayerHosting.pageWindowIsKey(over: self.hostView)
-        }
-        // A first-frame hold that a window change began ends with the grant of the tab shown then (as `holdFirstFrameIfAppeared`).
-        hostView.layerHosting.heldGrant = { [weak self] in self?.visibleTab?.grantPendingFocusIfShown() }
     }
 
     /// The viewport of a tab no pane has shown (Playwright's default page
@@ -117,9 +99,6 @@ final class CEFPaneHost {
 
     /// Runs a block at the end of this run-loop turn (`CEFLayerHosting.atEndOfTurn`); tests run it when they choose.
     var endOfTurn: CEFLayerHosting.Scheduler = { CEFLayerHosting.atEndOfTurn($0) }
-    /// How a page that took its pane's next size ahead of a commit tells it laid out there (``CEFCommitLayoutWait``);
-    /// tests pass their own.
-    var commitLayoutWait = CEFCommitLayoutWait()
     /// Whether a host visibility pass is queued for this run-loop turn.
     private var hostVisibilityPending = false
     /// Tabs shown before their browser existed, created once the frame committed (`createAfterCommit`).
@@ -144,15 +123,13 @@ final class CEFPaneHost {
 
     private func applyHostVisibility() {
         hostVisibilityPending = false
-        let hidden = visibleTab.map(Self.hidesHost) ?? true
+        let hidden = visibleTab.map(\.isContentHidden) ?? true
         if hostView.isHidden != hidden { hostView.isHidden = hidden }
     }
 
     /// Called when a tab's content view enters a window: show that tab.
     func present(_ tab: CEFTab, in container: NSView) {
         lifecycleTrace.record(tab.id, "host-present hidden=\(hostView.isHidden) created=\(tab.browserID != nil)")
-        // The fork orders the page window of a hidden host, or of one in no window, out by the end of that turn.
-        let windowOut = hostView.isHidden || hostView.window == nil || hostView.window !== container.window
         if hostView.superview !== container {
             // A direct addSubview moves the view without taking it out of
             // the window: the page's child window is not re-added (about
@@ -164,15 +141,11 @@ final class CEFPaneHost {
         }
         // The content lifecycle decides visibility; entering a window does
         // not override a hide it applied (a pane parked off screen).
-        hostView.isHidden = Self.hidesHost(tab)
+        hostView.isHidden = tab.isContentHidden
         visibleTab = tab
-        // A page given its address before any pane showed it loads from this frame; its browser comes after it.
-        tab.startLoadAwaitingBrowser()
-        shownWithWindowOut = windowOut ? tab : nil
         tab.applyHostBackdrop()
         // Tabs from windows cmux does not host go to a pane, never a panel.
-        if !holdsOwnTab { runtime.lastShownHost = self }
-        if hostsExtensionWindows { runtime.lastShownWebHost = self }
+        if !isPopupHost { runtime.lastShownHost = self }
         if attachPopupWindowIfNeeded(tab) { return }
         // A tab shown before its browser exists (a new tab, a hibernated one waking) gets it once
         // this turn's frame is committed: building or joining a Chromium window holds the main
@@ -185,7 +158,6 @@ final class CEFPaneHost {
             // it in the opener's pane. It moves into this host's window.
             ensureOwnWindow(for: tab)
         } else {
-            holdFirstFrameIfAppeared(tab)
             showBrowser(of: tab)
             tab.grantPendingFocusIfShown()
         }
@@ -238,7 +210,7 @@ final class CEFPaneHost {
     /// Starts `tab`'s browser: a new Chromium window, or a tab of this host's live or coming one.
     /// True when it joined the live window as Chromium's active tab (`tab_add` with activate).
     @discardableResult
-    func ensureCreated(_ tab: CEFTab) -> Bool { // perf-hot: 10ms new-tab (a new Chromium tab's browser)
+    func ensureCreated(_ tab: CEFTab) -> Bool {
         guard tab.browserID == nil, tab.isCreationPending == false, runtime.acceptsNewBrowsers, let shim = runtime.shim else { return false }
         switch window {
         case .none:
@@ -281,7 +253,7 @@ final class CEFPaneHost {
             #if DEBUG || CMUX_BENCH_HOOKS
             ChatOpenTrace.shared.mark(.cefWindowCreate, chromiumPane: key.pane.rawValue)
             #endif
-            let initialURL = adoptablePlaceholder && placeholder === tab ? "" : tab.takeInitialURLString()
+            let initialURL = tab.takeInitialURLString()
             let create = {
                 CEFStartSteps.shared.createWindow {
                     shim.createWindow(request, Unmanaged.passUnretained(self.hostView).toOpaque(),
@@ -289,9 +261,9 @@ final class CEFPaneHost {
                 }
             }
             #if DEBUG || CMUX_BENCH_HOOKS
-            let started = keepingKey { runtime.benchMarks.span("cef.create_window", create) }
+            let started = runtime.benchMarks.span("cef.create_window", create)
             #else
-            let started = keepingKey(create)
+            let started = create()
             #endif
             if started != 1 {
                 runtime.pendingWindows[request] = nil
@@ -309,19 +281,23 @@ final class CEFPaneHost {
     }
 
     /// Adds `tab` to the live window; the shown tab becomes Chromium's active tab in the same call
-    /// (the one activation of it). It takes the spare page made ahead when one is ready, with no
-    /// `tab_add` (`CEFPaneHost+SparePage`), except inside OnAfterCreated (`windowCreated`), where moving
-    /// a tab between tab strips would re-enter Chromium's tab insertion. True when it joined as the active tab.
+    /// (the one activation of it). True when it joined as the active tab.
     @discardableResult
-    private func addToWindow(_ tab: CEFTab, takesSparePage: Bool = true) -> Bool {
-        guard runtime.shim != nil, let anchor = tabs.lazy.compactMap(\.browserID).first else {
+    private func addToWindow(_ tab: CEFTab) -> Bool {
+        guard let shim = runtime.shim, let anchor = tabs.lazy.compactMap(\.browserID).first else {
             window = .none
             return false
         }
         tab.isCreationPending = true
+        runtime.tabBeingAdded = tab
         let activates = visibleTab === tab
-        let spare = adoptPlaceholder(tab) ?? (takesSparePage ? joinSparePage(tab, anchor: anchor, activates: activates) : nil)
-        let browser = spare ?? tabAdd(tab, anchor: anchor, activates: activates)
+        let add = { shim.tabAdd(anchor, tab.takeInitialURLString(), -1, activates ? 1 : 0) }
+        #if DEBUG || CMUX_BENCH_HOOKS
+        let browser = runtime.benchMarks.span("cef.tab_add", add)
+        #else
+        let browser = add()
+        #endif
+        runtime.tabBeingAdded = nil
         if browser == 0 {
             tab.creationFailed()
         } else if tab.browserID == nil {
@@ -352,7 +328,7 @@ final class CEFPaneHost {
         var active = tab
         for waiting in tabs where waiting !== tab && waiting.browserID == nil && waiting.isCreationPending {
             waiting.isCreationPending = false
-            if addToWindow(waiting, takesSparePage: false) { active = waiting }
+            if addToWindow(waiting) { active = waiting }
         }
         if let visible = visibleTab, !visible.awaitsWindowMove, visible !== active, let id = visible.browserID {
             lastActivated = id
@@ -366,8 +342,7 @@ final class CEFPaneHost {
         refreshExtensionActions()
         runtime.extensionStores.store(for: key.profile).refresh()
         runtime.orphans.windowBecameLive(self)
-        runtime.spareWindow.windowCameUp(self)
-        runtime.pageSpareWindow?.windowCameUp(self)
+        CEFSpareWindow.shared.windowCameUp(self)
         if tabs.contains(where: \.awaitsWindowMove) {
             // Never inside OnAfterCreated (Chromium's tab insertion): moving
             // a tab between tab strips there would re-enter it.
@@ -408,7 +383,7 @@ final class CEFPaneHost {
     /// (`adoptPopup`); `bounds` are its window features.
     func adoptChromiumTab(browser: Int32, disposition: BrowserNewTabDisposition = .foregroundTab, bounds: CGRect? = nil) {
         // The spare window has no pane to announce it to: the tab that takes it adopts it.
-        if let spare = runtime.spareWindowHolding(self) { return spare.park(browser, disposition: disposition, bounds: bounds) }
+        if isSpare { return CEFSpareWindow.shared.park(browser, disposition: disposition, bounds: bounds) }
         let opener = visibleTab ?? tabs.last
         if disposition == .popup { return adoptPopup(browser: browser, bounds: bounds, opener: opener) }
         let tab = CEFTab(id: .random(), profile: key.profile, host: self, runtime: runtime)
@@ -416,15 +391,12 @@ final class CEFPaneHost {
         // page keeps its store and navigation guard.
         tab.machineStore = opener?.machineStore
         tab.navigationGuard = opener?.navigationGuard ?? .none
-        // Opened in an agent's window: the opener's pane window is its home (`returnHome` when shown).
-        tab.homeHost = opener?.homeHost
         tab.isCreationPending = true
         add(tab)
         runtime.register(tab, browser: browser)
         // Opened by a page: past a new tab's first paint (PageBackground), and
         // Chromium, not us, drives its document, so its page area is its own.
         tab.reachedFirstRealPage(settled: true)
-        tab.replayEarlyEvents()
         tab.inheritDelegates(from: opener)
         opener?.emit(.adoptTab(tab, disposition))
     }
@@ -437,27 +409,13 @@ final class CEFPaneHost {
         // The resize deadline addresses the page window through a live browser of it.
         hostView.layerHosting.windowBrowsersChanged(tabs.filter { !$0.awaitsWindowMove }.compactMap(\.browserID))
         // A taken spare whose tab closed before it joined: the spare again.
-        if !holdsOwnTab, tabs.count == 1, placeholder != nil { runtime.spareWindowServing(key)?.giveBack(self, runtime: runtime) }
+        if !isPopupHost, tabs.count == 1, placeholder != nil { CEFSpareWindow.shared.giveBack(self, runtime: runtime) }
         if tabs.isEmpty {
-            // A spare page no tab took never outlives its window's tabs (`CEFSpareWindow.page`).
-            runtime.spareWindow.closePage(in: self)
             window = .none
             hostView.layerHosting.stop()
             hostView.removeFromSuperview()
-            if runtime.hosts[key] === self, holdsOwnTab || isOwnTabHost || isDroppable { runtime.hosts[key] = nil }
+            if isPopupHost { runtime.hosts[key] = nil }
         }
-        // A lent tab closed while its window was still being made: the placeholder goes too.
-        if isAgentHost { retireIfUnused() }
-    }
-
-    /// A pane host with no tabs left holds no window either (`removed`), so the runtime lets it go: a pane
-    /// whose pages all hibernated keeps no `CEFHostView` (and its layers) per pane, and its next page makes a
-    /// fresh host and window as this one would have. It stays while it is the spare, a placeholder's, an
-    /// extension popup's, still creating a page or a window (`pendingWindows`), or home to a tab an agent drives
-    /// (`hasLentTabs`).
-    private var isDroppable: Bool {
-        placeholder == nil && popupWindow == nil && deferredCreations.isEmpty && !isSpare && !hasLentTabs
-            && !runtime.pendingWindows.values.contains { $0 === self }
     }
 
     func refreshExtensionActions() {

@@ -141,6 +141,16 @@ public final class ControlRouter: Sendable {
         }
     }
 
+    /// Installs the v1 plain-text handler; it returns nil for lines it does not know.
+    public func registerV1(_ handler: @escaping @Sendable (String) async -> String?) {
+        state.withLock { $0.v1Handler = handler }
+    }
+
+    /// Installs the error for unregistered methods; nil keeps `method_not_found`.
+    public func registerUnknownMethod(_ handler: @escaping @Sendable (String) -> ControlError?) {
+        state.withLock { $0.unknownMethod = handler }
+    }
+
     var targetResolver: TargetResolver? { state.withLock { $0.targetResolver } }
 
     /// Installs the `after: "sync"` barrier: a round trip to the local
@@ -165,13 +175,10 @@ public final class ControlRouter: Sendable {
     /// `action.catalog.changed` on `events.stream`, so a client that mirrors
     /// the actions (`cmux mcp serve`) re-reads `action.list` instead of
     /// polling it. Context-bit changes (`updateContextMask`) are not changes.
-    ///
-    /// - Parameter actionsChanged: Whether the actions differ from the published ones, when the caller
-    ///   knows (the registry bridge after it patched a reason); nil compares every action.
-    public func updateCatalog(_ catalog: ControlCatalog, actionsChanged: Bool? = nil) {
+    public func updateCatalog(_ catalog: ControlCatalog) {
         var changed = false
         snapshots.publish { snapshot in
-            changed = actionsChanged ?? (snapshot.catalog.actions != catalog.actions)
+            changed = snapshot.catalog.actions != catalog.actions
             snapshot.catalog = catalog
         }
         guard changed else { return }
@@ -274,8 +281,6 @@ public final class ControlRouter: Sendable {
             return .success(try await Self.run(method, call, queue: workQueue))
         } catch let error as ControlError {
             return .failure(error.annotated(progress: progress))
-        } catch is SettingsWriterDisconnected {
-            return .failure(.settingsDisconnected())
         } catch {
             return .failure(ControlError(code: "internal_error", message: String(describing: error)))
         }
@@ -295,7 +300,7 @@ public final class ControlRouter: Sendable {
         return ControlError(
             code: "method_not_found",
             message: ControlStrings.format("control.error.unknownMethodOlderCLI",
-                                           "Unknown method %1$@: this cmux CLI is older than this app. Use %2$@",
+                                           "Unknown method %1$@. A cmux CLI that is older than this app (or from another cmux app) sends methods this app does not have; this app's CLI is %2$@",
                                            method, cli),
             data: ["method": .string(method), "app_cli_path": .string(cli)])
     }
@@ -311,8 +316,7 @@ public final class ControlRouter: Sendable {
         case .mainActor(let body):
             let expired = ControlError.timeout(call.method, after: max(call.deadline - .now, .zero))
             let reply = try await queue.run(connection: call.connection, method: call.method, owner: method.owner, workClass: method.workClass,
-                                            marksSnapshotStale: method.marksSnapshotStale, deadline: call.deadline,
-                                            countingFrom: call.engineStartMark) {
+                                            deadline: call.deadline, countingFrom: call.engineStartMark) {
                 // The request may have answered `not_run` already.
                 guard call.progress.begin() else { throw expired }
                 return try body(call)

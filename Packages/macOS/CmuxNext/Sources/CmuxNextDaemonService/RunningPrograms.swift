@@ -47,18 +47,28 @@ extension Dictionary where Key == SurfaceID, Value == ProcessAnswer {
     }
 }
 
-extension DaemonService {
-    /// The live terminals of every workspace: what a quit that ends the sessions ends.
-    @MainActor public var liveTerminalCount: Int {
-        store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
-            .filter { $0.kind == .pty && !$0.dead && !ProvisionalTab.isProvisional(surface: $0.surface) }.count
-    }
+/// The one question a close of live terminals can ask (`TabCloseGuard`, #17501): an agent at work in one, else
+/// foreground programs, or terminals that gave no answer.
+public enum CloseWarning: Equatable, Sendable {
+    /// The agent working in a closing terminal (the first, if several).
+    case agent(String)
+    /// Foreground programs in the closing terminals, unique and sorted, and the titles of the closing terminals that gave
+    /// no answer (a tab title is not a program: the question names them apart).
+    case programs([String], unanswered: [String] = [])
 
+    /// The question for these closing terminals, or nil to close at once.
+    /// `unanswered`: the titles of closing terminals that gave no answer, when no answer asks.
+    public static func of(agents: [String], programs: [String], unanswered: [String] = [], warnTab: Bool, warnAgent: Bool) -> CloseWarning? {
+        if warnAgent, let agent = agents.first { return .agent(agent) }
+        if warnTab, !programs.isEmpty || !unanswered.isEmpty { return .programs(programs, unanswered: unanswered) }
+        return nil
+    }
+}
+
+extension DaemonService {
     /// What each live terminal of `tabs` answered: one bounded read (1 s) per terminal, concurrent. With no connection,
     /// none answers. A stand-in (a terminal still opening) has no process to ask and runs nothing yet: never asked.
-    /// `tabClose`: a tab close's read, where a background task's viewer answers no program: closing its tab leaves the
-    /// task running (``TerminalProcessInfoRequest/Response/programATabCloseAsksAbout``).
-    @MainActor public func processAnswers(of tabs: [TabModel], tabClose: Bool = false) async -> [SurfaceID: ProcessAnswer] {
+    @MainActor public func processAnswers(of tabs: [TabModel]) async -> [SurfaceID: ProcessAnswer] {
         let terminals = tabs.filter { $0.kind == .pty && !$0.dead && !ProvisionalTab.isProvisional(surface: $0.surface) }
         guard let connection, !terminals.isEmpty else {
             var none: [SurfaceID: ProcessAnswer] = [:]
@@ -69,7 +79,7 @@ extension DaemonService {
         return await withTaskGroup(of: (SurfaceID, ProcessAnswer).self) { group in
             for tab in terminals {
                 let surface = tab.surface
-                group.addTask { (surface, await connection.readProcessInfo(surface, timeout: .seconds(1)).map { ProcessAnswer.program(tabClose ? $0.programATabCloseAsksAbout : $0.runningProgram) } ?? ProcessAnswer.noAnswer) }
+                group.addTask { (surface, await connection.readProcessInfo(surface, timeout: .seconds(1)).map { ProcessAnswer.program($0.runningProgram) } ?? ProcessAnswer.noAnswer) }
             }
             var answers: [SurfaceID: ProcessAnswer] = [:]
             for await (surface, answer) in group { answers[surface] = answer }

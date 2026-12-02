@@ -7,7 +7,6 @@ import { HarnessStatusCard } from "./HarnessStatusCard";
 import { SummaryCard } from "./summary/SummaryCard";
 import { PreviewCard } from "./threadMinimap/PreviewCard";
 import { useEscapeCloses } from "../../ui/escapeDismiss";
-import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -71,7 +70,7 @@ async function render(onDismiss = () => {}, extra: Partial<NonNullable<AcpmuxSna
   });
   await act(async () => {
     root = createRoot(container);
-    root.render(<HarnessStatusCard summary={{ ...summary(), ...extra }} onDismiss={onDismiss} />);
+    root.render(<HarnessStatusCard summary={{ ...summary(), ...extra }} rows={[]} onDismiss={onDismiss} />);
   });
   return { container, copied };
 }
@@ -82,7 +81,6 @@ afterEach(async () => {
       root!.unmount();
     });
   root = undefined;
-  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -150,7 +148,7 @@ test("Escape dismisses the card from composer focus, while an open menu gets fir
   // Re-mount the card, then leave an interactive AnchoredCard open. Tooltip popups use role=dialog
   // without an [open] attribute, so the status card must defer to the real overlay shape.
   await act(async () =>
-    root!.render(<HarnessStatusCard summary={summary()} onDismiss={() => dismissed.push("menu-closed")} />),
+    root!.render(<HarnessStatusCard summary={summary()} rows={[]} onDismiss={() => dismissed.push("menu-closed")} />),
   );
   const popover = document.createElement("div");
   popover.setAttribute("role", "dialog");
@@ -189,7 +187,7 @@ test("the real Summary popover takes Escape before status, while the inline Summ
     const [shown, setShown] = useState(true);
     return (
       <>
-        <HarnessStatusCard summary={summary()} onDismiss={() => dismissed.push("status")} />
+        <HarnessStatusCard summary={summary()} rows={[]} onDismiss={() => dismissed.push("status")} />
         <SummaryCard
           rows={[]}
           subagents={{ views: undefined, current: undefined, asks: new Set(), onOpen: () => {} }}
@@ -244,7 +242,7 @@ test("the focused real minimap preview takes Escape before status", async () => 
     useEscapeCloses(shown && focused, () => setShown(false));
     return (
       <>
-        <HarnessStatusCard summary={summary()} onDismiss={() => dismissed.push("status")} />
+        <HarnessStatusCard summary={summary()} rows={[]} onDismiss={() => dismissed.push("status")} />
         {shown && (
           <PreviewCard
             id="preview"
@@ -365,7 +363,7 @@ test("usage limits a harness reports as plain text still show as they are", asyn
 const LAUNCHED = {
   host: undefined,
   machine: "cosmic-gray",
-  authSource: "SR2 account pool (sr2 claude)",
+  authSource: "SR2 token (sr2 claude)",
   route: "SR2 (sr2 claude)",
   settingsSources: ["~/.claude/settings.json", "~/cmux/.claude/settings.local.json", "autocompact at 400K"],
   agentInfo: { version: "2.1.312" },
@@ -384,7 +382,7 @@ test("the rows acpmux fills from the launch show, and no limit yet is said plain
   const { container } = await render(() => {}, LAUNCHED);
   const rows = rowsOf(container);
   expect(rows.Host).toBe("cosmic-gray");
-  expect(rows["Auth source"]).toBe("SR2 account pool (sr2 claude)");
+  expect(rows["Auth source"]).toBe("SR2 token (sr2 claude)");
   expect(rows.Routing).toBe("SR2 (sr2 claude)");
   expect(rows.Settings).toBe("~/.claude/settings.json, ~/cmux/.claude/settings.local.json, autocompact at 400K");
   expect(rows["Usage limits"]).toBe("No limit reported yet");

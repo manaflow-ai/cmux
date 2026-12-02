@@ -71,9 +71,4 @@ await requireBrowserLane("turn-fork.test.ts", async () => {
     const result = await play("fork-latest-turn-only");
     expect(playFailures(result.report)).toEqual([]);
   });
-
-  test("A Cloud chat offers the regular Fork", async () => {
-    const result = await play("fork-cloud-chat");
-    expect(playFailures(result.report)).toEqual([]);
-  });
 });

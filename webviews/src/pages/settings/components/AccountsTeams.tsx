@@ -5,8 +5,6 @@
 // or Delete); the page draws it and forwards `team.*` gestures. A typed name lives in the form's
 // own state until it is submitted.
 import { useState, type KeyboardEvent } from "react";
-import { Button } from "../../../ui/Button";
-import { Input } from "../../../ui/Input";
 import { useStore } from "../context";
 import type {
   AccountsButton,
@@ -93,8 +91,7 @@ function ReceivedGroup({ received }: { received: AccountsReceivedInvitations }) 
 
 function TeamButton({ button, onRun }: { button: AccountsButton; onRun: () => void }) {
   return (
-    <Button
-      danger={button.destructive}
+    <button
       type="button"
       className={button.destructive ? "button danger" : "button"}
       disabled={button.disabled}
@@ -103,7 +100,7 @@ function TeamButton({ button, onRun }: { button: AccountsButton; onRun: () => vo
       onClick={onRun}
     >
       {button.title}
-    </Button>
+    </button>
   );
 }
 
@@ -122,7 +119,7 @@ function TeamRow({ row }: { row: AccountsTeamRow }) {
           </div>
         </div>
         <div className="row-control">
-          <Button
+          <button
             type="button"
             className="button"
             aria-expanded={row.open}
@@ -131,7 +128,7 @@ function TeamRow({ row }: { row: AccountsTeamRow }) {
             onClick={() => void store.runAccounts({ action: "team.details", team: row.id })}
           >
             {row.toggle.title}
-          </Button>
+          </button>
         </div>
       </div>
       {row.detail && <TeamDetails team={row.id} detail={row.detail} />}
@@ -204,8 +201,7 @@ function TeamDetails({ team, detail }: { team: string; detail: AccountsTeamDetai
             </div>
           )}
           <div className="accounts-buttons">
-            <Button
-              danger
+            <button
               type="button"
               className="button danger"
               disabled={detail.confirm.busy}
@@ -213,8 +209,8 @@ function TeamDetails({ team, detail }: { team: string; detail: AccountsTeamDetai
               onClick={() => run("team.confirmDelete")}
             >
               {detail.confirm.confirm}
-            </Button>
-            <Button
+            </button>
+            <button
               type="button"
               className="button"
               disabled={detail.confirm.busy}
@@ -222,7 +218,7 @@ function TeamDetails({ team, detail }: { team: string; detail: AccountsTeamDetai
               onClick={() => run("team.cancel")}
             >
               {detail.confirm.cancel}
-            </Button>
+            </button>
           </div>
         </div>
       )}
@@ -259,7 +255,7 @@ function TeamNameForm({ form, team }: { form: AccountsTeamForm; team?: string })
         <div className="row-title">{form.title}</div>
         <div className="row-help">{form.help}</div>
       </div>
-      <Input
+      <input
         className="field"
         type="text"
         aria-label={form.title}
@@ -277,7 +273,7 @@ function TeamNameForm({ form, team }: { form: AccountsTeamForm; team?: string })
         </div>
       )}
       <div className="accounts-buttons">
-        <Button
+        <button
           type="button"
           className="button"
           disabled={blank || form.busy}
@@ -285,10 +281,10 @@ function TeamNameForm({ form, team }: { form: AccountsTeamForm; team?: string })
           onClick={submit}
         >
           {form.submit}
-        </Button>
-        <Button type="button" className="button" disabled={form.busy} data-team-button="team.cancel" onClick={cancel}>
+        </button>
+        <button type="button" className="button" disabled={form.busy} data-team-button="team.cancel" onClick={cancel}>
           {form.cancel}
-        </Button>
+        </button>
       </div>
     </div>
   );

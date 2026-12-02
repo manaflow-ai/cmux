@@ -4,10 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { VisualMediaBoard } = await importWithDom(() => import("../src/gallery/fixtures/VisualMediaBoard"));
+import { VisualMediaBoard } from "../src/gallery/fixtures/VisualMediaBoard";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -32,7 +29,6 @@ afterEach(async () => {
   if (root) act(() => root!.unmount());
   root = undefined;
   await new Promise((resolve) => setTimeout(resolve, 0));
-  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {

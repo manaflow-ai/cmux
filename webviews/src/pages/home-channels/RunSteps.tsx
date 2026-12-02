@@ -1,9 +1,8 @@
 // Shared by the run sheet and the full inline transcript; every stored step stays in order.
 import { memo, useMemo } from "react";
+import { AgentNamesContext } from "../../agent-session/acpmux/conversation/agentNames";
 import { Markdown } from "../../agent-session/acpmux/conversation/Markdown";
-import { UrlChip } from "../../agent-session/acpmux/chips/LinkChips";
-import { detailParts, type ChatDetail } from "../../agent-session/acpmux/chatDetail";
-import { HomeToolGroup } from "./HomeToolGroup";
+import { ToolRows } from "../../agent-session/acpmux/conversation/TurnRows";
 import { useT as usePaneT } from "../../agent-session/acpmux/i18n";
 import { runBlocks } from "./runBlocks";
 import { safeLink } from "./runs";
@@ -13,15 +12,11 @@ export const RunSteps = memo(function RunSteps({
   run,
   steps,
   agentNames,
-  detail,
 }: {
   run: HomeRun;
   steps: readonly HomeRunStep[];
   agentNames: ReadonlyMap<string, string>;
-  /** The inline transcript's ladder level; the run sheet passes none and opens tool groups. */
-  detail?: ChatDetail;
 }) {
-  const parts = detail ? detailParts(detail) : undefined;
   const blocks = useMemo(() => runBlocks(run, steps), [run, steps]);
   const byId = useMemo(() => new Map(steps.map((step) => [step.id, step])), [steps]);
   const stepLinks = (step: HomeRunStep) =>
@@ -30,9 +25,9 @@ export const RunSteps = memo(function RunSteps({
         {step.links
           .filter((link) => safeLink(link.url))
           .map((link, index) => (
-            <UrlChip key={`${index}-${link.url}`} href={link.url} target="_blank">
+            <a key={`${index}-${link.url}`} href={link.url} target="_blank" rel="noreferrer">
               {link.label}
-            </UrlChip>
+            </a>
           ))}
       </p>
     );
@@ -63,29 +58,16 @@ export const RunSteps = memo(function RunSteps({
       {blocks.map((block) =>
         block.kind === "tools" ? (
           <div key={block.key} className="lg-run-block">
-            <HomeToolGroup
-              row={block.row}
-              steps={(block.row.items ?? []).flatMap((item) => {
-                const step = item.tool ? byId.get(item.tool.id) : undefined;
-                return step ? [step] : [];
-              })}
-              agentNames={agentNames}
-              collapsed={parts ? !parts.toolsOpen : false}
-            />
+            <AgentNamesContext.Provider value={agentNames}>
+              <ToolRows row={block.row} />
+            </AgentNamesContext.Provider>
             {extras(block)}
           </div>
         ) : block.kind === "thought" ? (
-          // Normal draws no reasoning; Thinking and Verbose do (chatDetail.ts `detailParts`).
-          parts && !parts.thoughts ? null : (
-            <Thought key={block.key} text={block.step.text ?? ""} open={parts?.thoughtsOpen ?? false} />
-          )
+          <Thought key={block.key} text={block.step.text ?? ""} />
         ) : (
           <div key={block.key} className={`lg-run-block ${block.kind}`}>
-            {block.step.text && (
-              <Markdown className="hc-md" messageAt={block.step.at}>
-                {block.step.text}
-              </Markdown>
-            )}
+            {block.step.text && <Markdown className="hc-md">{block.step.text}</Markdown>}
             {stepLinks(block.step)}
           </div>
         ),
@@ -95,11 +77,11 @@ export const RunSteps = memo(function RunSteps({
 });
 
 /** Thoughts use the same folded disclosure in the sheet and inline transcript. */
-function Thought({ text, open }: { text: string; open: boolean }) {
+function Thought({ text }: { text: string }) {
   const t = usePaneT();
   if (!text.trim()) return null;
   return (
-    <details className="lg-run-block thought" open={open}>
+    <details className="lg-run-block thought">
       <summary>{t("tools.thought")}</summary>
       <p dir="auto">{text.trim()}</p>
     </details>

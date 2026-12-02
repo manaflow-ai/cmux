@@ -5,23 +5,20 @@
 import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
-import { renderLocalized } from "../shared/localizedRoot";
+import { createStrings } from "../shared/i18n";
 import table from "./generated/strings.json";
 import { ChiefUsagePage } from "./ChiefUsagePage";
 import { MockChiefUsageProvider } from "./mockProvider";
 import { ChiefUsageStore } from "./store";
 import "../shared/pageBase.css";
-import "../../ui/ui.css";
 import "./styles.css";
 
 export function mountChiefUsagePage(root: HTMLElement, client: PageClient | null = defaultClient()): ChiefUsageStore {
   const store = new ChiefUsageStore(client);
-  renderLocalized(
-    createRoot(root),
-    table,
-    (strings) => <ChiefUsagePage store={store} strings={strings} />,
-    (strings) => strings.t("chiefUsage.page.title"),
-  );
+  const strings = createStrings(table);
+  document.documentElement.lang = strings.language;
+  document.title = strings.t("chiefUsage.page.title");
+  createRoot(root).render(<ChiefUsagePage store={store} strings={strings} />);
   void store.start();
   return store;
 }

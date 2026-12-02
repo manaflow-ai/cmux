@@ -12,7 +12,7 @@
   --cu-hit: var(--cu-cache-read);
   max-width: 960px;
   margin: 0 auto;
-  padding: var(--ds-space-5) var(--ds-space-4) var(--ds-space-6);
+  padding: 20px 16px 32px;
 }
 
 .cu-header {
@@ -20,15 +20,15 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--ds-space-3);
-  margin-bottom: var(--ds-space-4);
+  gap: 12px;
+  margin-bottom: 16px;
 }
 
 .cu-title {
   margin: 0;
   font-size: var(--text-title);
   line-height: var(--text-title--line-height);
-  font-weight: var(--weight-emphasis);
+  font-weight: 600;
   letter-spacing: var(--text-title--letter-spacing);
 }
 
@@ -36,7 +36,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--ds-space-2);
+  gap: 8px;
 }
 
 .cu-segmented {
@@ -44,18 +44,16 @@
   margin: 0;
   border: 0;
   min-width: 0;
-  gap: 0;
-  padding: var(--grid-half-step);
-  /* Concentric with its buttons, which round as tabs: the button corner plus the track's padding. */
-  border-radius: calc(var(--ds-radius-control) + var(--grid-half-step));
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
   background: var(--page-hover);
 }
 
 .cu-segment-button {
   border: 0;
-  border-radius: var(--ds-radius-control);
-  height: var(--ds-control-compact);
-  padding: 0 var(--ds-space-3);
+  border-radius: 5px;
+  padding: 3px 10px;
   background: transparent;
   color: var(--page-text-2);
   font-size: var(--text-control);
@@ -68,23 +66,22 @@
 .cu-segment-button.is-selected {
   background: var(--page-elevated);
   color: var(--page-text);
-  box-shadow: var(--elevation-1);
 }
 
 .cu-by {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-2);
+  gap: 6px;
   color: var(--page-text-3);
   font-size: var(--text-control);
   letter-spacing: var(--text-control--letter-spacing);
 }
 
-.cu-by select {
-  height: var(--ds-control-compact);
+.cu-by select,
+.cu-refresh {
   border: 1px solid var(--page-separator);
-  border-radius: var(--ds-radius-md);
-  padding: 0 var(--ds-space-2);
+  border-radius: 6px;
+  padding: 2px 8px;
   background: transparent;
   color: var(--page-text);
   font-size: var(--text-control);
@@ -92,8 +89,12 @@
   letter-spacing: var(--text-control--letter-spacing);
 }
 
+.cu-refresh:disabled {
+  color: var(--page-text-disabled);
+}
+
 .cu-message {
-  margin: var(--ds-space-3) 0;
+  margin: 12px 0;
 }
 
 .cu-muted,
@@ -107,13 +108,14 @@
 .cu-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: var(--ds-space-2);
+  gap: 8px;
 }
 
-.cu-tile {
-  padding: var(--ds-space-3);
+.cu-tile,
+.cu-card {
+  padding: 10px 12px;
   border: 1px solid var(--page-separator);
-  border-radius: var(--ds-radius-lg);
+  border-radius: 8px;
   min-width: 0;
 }
 
@@ -124,32 +126,42 @@
 }
 
 .cu-tile-value {
-  margin-top: var(--ds-space-1);
+  margin-top: 2px;
   font-size: var(--text-heading);
   line-height: var(--text-heading--line-height);
-  font-weight: var(--weight-emphasis);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   letter-spacing: var(--text-heading--letter-spacing);
 }
 
 .cu-section {
-  margin-top: var(--ds-space-5);
+  margin-top: 24px;
   min-width: 0;
 }
 
 .cu-section-title {
-  margin: 0 0 var(--ds-space-2);
+  margin: 0 0 8px;
   font-size: var(--text-body);
   line-height: var(--text-body--line-height);
-  font-weight: var(--weight-emphasis);
+  font-weight: 600;
   letter-spacing: var(--text-body--letter-spacing);
 }
 
 .cu-pair {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  column-gap: var(--ds-space-5);
+  column-gap: 24px;
+}
+
+.cu-multiples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.cu-card .cu-chart {
+  margin-top: 6px;
 }
 
 /* Charts */
@@ -207,8 +219,8 @@
 .cu-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--ds-space-1) var(--ds-space-4);
-  margin: 0 0 var(--ds-space-2);
+  gap: 4px 14px;
+  margin: 0 0 6px;
   padding: 0;
   list-style: none;
   color: var(--page-text-2);
@@ -219,7 +231,7 @@
 .cu-legend li {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-1);
+  gap: 5px;
 }
 
 .cu-swatch {
@@ -242,12 +254,12 @@
 
 .cu-tooltip {
   position: absolute;
-  top: var(--ds-space-1);
+  top: 4px;
   z-index: var(--layer-raised);
-  transform: translateX(var(--ds-space-2));
+  transform: translateX(8px);
   min-width: 140px;
-  padding: var(--ds-space-1) var(--ds-space-2);
-  border-radius: var(--ds-radius-lg);
+  padding: 6px 8px;
+  border-radius: 6px;
   /* The liquid glass (.ui-glass in charts.tsx) in the tooltip frost is its fill, blur, rim and
      shadow, as every tooltip's (ui/glass/glass.css; Leo 2026-10-21: glass, never the solid card). */
   font-size: var(--text-caption);
@@ -258,12 +270,12 @@
 }
 
 .cu-tooltip.is-left {
-  transform: translateX(calc(-100% - var(--ds-space-2)));
+  transform: translateX(calc(-100% - 8px));
 }
 
 .cu-tooltip-title {
-  margin-bottom: var(--ds-space-1);
-  font-weight: var(--weight-emphasis);
+  margin-bottom: 2px;
+  font-weight: 600;
 }
 
 .cu-tooltip dl {
@@ -273,13 +285,13 @@
 .cu-tooltip-row {
   display: flex;
   justify-content: space-between;
-  gap: var(--ds-space-3);
+  gap: 12px;
 }
 
 .cu-tooltip-row dt {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-1);
+  gap: 5px;
   color: var(--page-text-2);
 }
 
@@ -295,16 +307,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-.cu-table tr {
-  height: var(--ds-control-row);
-}
-
 .cu-table th,
 .cu-table td {
-  padding: var(--ds-space-1) var(--ds-space-2);
+  padding: 5px 8px;
   border-bottom: 1px solid var(--page-separator);
   text-align: start;
-  font-weight: var(--weight-regular);
+  font-weight: 400;
 }
 
 .cu-table thead th {
@@ -316,7 +324,7 @@
 .cu-table tfoot th,
 .cu-table tfoot td {
   border-bottom: 0;
-  font-weight: var(--weight-emphasis);
+  font-weight: 600;
 }
 
 .cu-num {
@@ -344,7 +352,7 @@
 .cu-share {
   display: block;
   height: 3px;
-  margin-top: var(--ds-space-1);
+  margin-top: 3px;
   border-radius: 2px;
   background: var(--page-hover);
   overflow: hidden;
@@ -357,6 +365,33 @@
   opacity: 0.45;
 }
 
+.cu-receipt td {
+  min-width: 110px;
+}
+
+.cu-receipt td .cu-num {
+  display: block;
+  text-align: start;
+}
+
+.cu-inline-track {
+  display: block;
+  height: 4px;
+  margin-top: 3px;
+  border-radius: 2px;
+  background: var(--page-hover);
+  overflow: hidden;
+}
+
+.cu-inline-bar {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+}
+
+.cu-inline-bar.cu-cost { background: var(--cu-ink); }
+.cu-inline-bar.cu-hit-line { background: var(--cu-hit); }
+
 .cu-top {
   margin: 0;
   padding: 0;
@@ -367,11 +402,8 @@
   display: grid;
   grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto auto;
   align-items: baseline;
-  gap: var(--ds-space-3);
-  min-height: var(--ds-control-row);
-  box-sizing: border-box;
-  align-content: center;
-  padding: var(--ds-space-1) var(--ds-space-2);
+  gap: 10px;
+  padding: 5px 8px;
   border-bottom: 1px solid var(--page-separator);
   color: inherit;
   text-decoration: none;
@@ -404,7 +436,7 @@ a.cu-top-row:focus-visible {
 
 .cu-top-cost {
   min-width: 7ch;
-  font-weight: var(--weight-emphasis);
+  font-weight: 600;
 }
 
 @media (forced-colors: active) {

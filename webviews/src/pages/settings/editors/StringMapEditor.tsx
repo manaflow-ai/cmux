@@ -1,6 +1,4 @@
 import { useState } from "react";
-import { Button } from "../../../ui/Button";
-import { Input } from "../../../ui/Input";
 import { useStore } from "../context";
 import { Icon } from "../icons";
 import { rowsByKey, type Choice } from "../schema";
@@ -50,7 +48,7 @@ export function StringMapEditor({ row, value, disabled, labelId }: EditorProps) 
         ))}
       </Select>
     ) : (
-      <Input
+      <input
         className="field text"
         type="text"
         spellCheck={false}
@@ -68,18 +66,15 @@ export function StringMapEditor({ row, value, disabled, labelId }: EditorProps) 
           <span key={key} className="string-map-item" data-map-key={key}>
             <span className="string-map-key selectable">{key}</span>
             {valueControl(map[key]!, (next) => write({ ...map, [key]: next }))}
-            <Button
+            <button
               type="button"
-              icon
-              size="sm"
-              variant="ghost"
               className="icon-button"
               aria-label={`${t("settingsPage.remove")} ${key}`}
               disabled={disabled}
               onClick={() => write(Object.fromEntries(Object.entries(map).filter(([item]) => item !== key)))}
             >
               <Icon name="xmark" />
-            </Button>
+            </button>
           </span>
         ))}
       {/* A form, so Return in the site field adds as the Add button does. */}
@@ -90,7 +85,7 @@ export function StringMapEditor({ row, value, disabled, labelId }: EditorProps) 
           add();
         }}
       >
-        <Input
+        <input
           className="field token-input"
           type="text"
           spellCheck={false}
@@ -106,9 +101,9 @@ export function StringMapEditor({ row, value, disabled, labelId }: EditorProps) 
           }}
         />
         <span data-map-new-value="">{valueControl(draftValue, setDraftValue)}</span>
-        <Button type="submit" className="button" data-map-add="" disabled={disabled}>
+        <button type="submit" className="button" data-map-add="" disabled={disabled}>
           {t("settingsPage.add")}
-        </Button>
+        </button>
       </form>
       {invalid && (
         <span className="field-error" role="alert">

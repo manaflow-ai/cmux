@@ -3,16 +3,14 @@
 // stuff for composer"): the chat composer and the New Tab page's composer draw the same states.
 //
 // - Rest: each button is its icon or label, no pill. The button row is the chat's plain footer, so
-//   the New Tab model chip keeps its provider's logo in its brand colors, as the chat's does.
+//   the New Tab model chip drops the brand mark at a roomy width, as the chat's does.
 // - Hover: the hovered button alone takes the soft pill (--acpmux-pill-hover), the mic included;
 //   the composer box never changes under the pointer.
 // - Keyboard focus: the same pill and no outline (#23745, Leo 2026-10-21: "I HATE THE APPEARANCE OF
 //   THIS FOCUS RING"; the pill alone marks it).
-// - Focus adds no ring (Leo 2026-10-19: the glass focus ring flashed): focused from the keyboard, the
-//   box keeps its resting layers and only its one-device-pixel ring takes a step brighter tone
-//   (#23745), over art too, where the glass's top-lit rim rests. A click, a shortcut or the page's own
-//   focus leaves the box at rest (FOCUS-RING, src/ui/focusModality.ts; Leo 2026-11-06: "STOP FIRING SO
-//   OFTEN"). A field that holds DOM focus while the page is not the
+// - Focus adds no ring (Leo 2026-10-19: the glass focus ring flashed): focused, the box keeps its
+//   resting layers and only its one-device-pixel ring takes a step brighter tone (#23745), over art
+//   too, where the glass's top-lit rim rests. A field that holds DOM focus while the page is not the
 //   key one (the window or pane is in the background, the New Tab page focused itself before the user
 //   came to it) hides its caret and the box rests; once the page is key both are back.
 //
@@ -24,9 +22,7 @@ import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { installPaintedFrames } from "./support/paintedFrames";
-import { focusByKey } from "./support/focusByKey";
 import { requireBrowserLane } from "./support/requireBrowserLane";
-import { COMPOSER_MD, MODEL_PICKER } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("composer-caret-focus.test.ts", async () => {
   setDefaultTimeout(240_000);
@@ -83,19 +79,13 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
     foot: string;
     /** The chat composer releases its field when the window loses focus (#24896, composerFocus.ts). */
     releasesOnWindowBlur?: boolean;
-    /** Buttons that hover and focus in their own wash instead of the soft pill: the New Tab card's chips
-     *  wear the lab's 6 % wash and the Model button its 10 % one (#57406, screen.css). */
-    washes?: { button: string; tone: string }[];
-    /** The model button's name and effort inks, where they are the card's own (#57406: the name in the
-     *  soft ink, the effort in the muted one, a step back of it). */
-    modelInks?: { name: string; effort: string };
   };
   const COMPOSERS: Stage[] = [
     {
       name: "chat composer",
       entry: "agent-pane.composer",
       variant: "quiet-chips",
-      field: COMPOSER_MD,
+      field: ".acpmux-composer-box .acpmux-md",
       box: ".acpmux-composer-box",
       row: ".acpmux-composer-bar",
       foot: ".acpmux-composer .acpmux-composer-foot",
@@ -104,17 +94,24 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
     {
       name: "New Tab composer",
       entry: "agent-pane.new-tab",
-      // Minimal, the page cmux ships, whose box and quiet row these checks read.
+      // Cards (composer-mic pins it), the first dot, whose box and quiet row these checks read.
       variant: "composer-mic",
       field: ".nt-field .acpmux-md",
       box: ".nt-box",
       row: ":is(.nt-pickers, .acpmux-composer-foot)",
       foot: ".nt-composer .acpmux-composer-foot",
-      washes: [
-        { button: ".acpmux-model .acpmux-picker-button", tone: "var(--uc-hover-strong)" },
-        { button: ".acpmux-access .acpmux-access-trigger", tone: "var(--uc-hover)" },
-      ],
-      modelInks: { name: "var(--uc-soft)", effort: "var(--uc-muted)" },
+    },
+    // Default, the second dot: its own composer placed at the foot of the stage layout's page; the
+    // mic and Send in the box, the chips in the quiet row under it (#24519, 2026-10-27: Claude's New
+    // Tab controls in one quiet row).
+    {
+      name: "New Tab stage composer",
+      entry: "agent-pane.new-tab",
+      variant: "reasoning-chip-stage",
+      field: ".nt-field .acpmux-md",
+      box: ".nt-box",
+      row: ":is(.nt-box .nt-pickers, .nt-foot .acpmux-composer-foot)",
+      foot: ".nt-foot .acpmux-composer-foot",
     },
   ];
   // A chip still waiting on the session (PendingMode, .acpmux-chip-pending) is an inert, aria-hidden
@@ -196,11 +193,7 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
     return /\binset\b/.test(layer) && (lengths[3] ?? 0) !== 0;
   };
   const geometry = (layer: string) => layer.replace(/(?:rgba?|color)\([^)]*\)/g, "").trim();
-  /** What focus changed against `rest` ("box | ::before"): [] when nothing did. The chat composer's
-   *  focus step went with its border (#60450, Lucas 2026-11-26: "remove the border from the agent chat,
-   *  and make it have a shadow instead": --acpmux-composer-edge-focus is transparent), and the New Tab
-   *  card has "no edge, rim or focus shift" (#57406); under Increase Contrast the focused edge is the
-   *  resting one (composerStates.css). So focus leaves the box as it rests. */
+  /** What focus changed against `rest` ("box | ::before"): [] when only the ring's tone stepped. */
   const focusDrift = (rest: string, focused: string) => {
     const problems: string[] = [];
     const [restBox, restLayer] = rest.split(" | ");
@@ -222,7 +215,7 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
         else if (layer !== next) problems.push(`focus changes ${layer} -> ${next}`);
       });
     }
-    if (stepped) problems.push("focus steps the ring's tone");
+    if (!stepped) problems.push("focus leaves the ring's tone as it rests");
     return problems;
   };
 
@@ -236,26 +229,6 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
       probe.remove();
       return tone;
     }, stage.row);
-
-  /** The tone a hovered or focused button wears: its own wash where the stage gives it one, else the soft pill. */
-  const toneOf = (page: Page, stage: Stage, index: number, pill: string) =>
-    page.evaluate(
-      ({ row, controls, index, washes, pill }) => {
-        const element = [...document.querySelectorAll<HTMLElement>(`${row} ${controls}`)].filter((element) => {
-          const rect = element.getBoundingClientRect();
-          return rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility === "visible";
-        })[index]!;
-        const wash = washes.find((wash) => element.matches(wash.button));
-        if (!wash) return pill;
-        const probe = document.createElement("div");
-        probe.style.background = wash.tone;
-        element.parentElement!.append(probe);
-        const tone = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        return tone;
-      },
-      { row: stage.row, controls: CONTROLS, index, washes: stage.washes ?? [], pill },
-    );
 
   const controls = (page: Page, stage: Stage) =>
     page.evaluate(
@@ -291,60 +264,41 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
     );
 
   for (const [engine] of engines) {
-    // The New Tab row is the chat's footer: the same plain look, the model's provider logo in its
-    // brand colors (cmux#38053) and its name in the muted chip ink, as the chat's (composerLocation.css).
+    // The New Tab row is the chat's footer: the same plain look, the model's brand mark hidden at a
+    // roomy width and its name in the muted chip ink, as the chat's (composerLocation.css).
     for (const stage of COMPOSERS)
       test(`${engine}: ${stage.name}: the button row is the plain footer, its model chip a muted label`, async () => {
         const page = await open(engine, stage);
         const row = await page.evaluate(
-          ({ foot, MODEL_PICKER, inks }) => {
+          ({ foot }) => {
             const bar = document.querySelector<HTMLElement>(foot)!;
-            const ink = (value: string) => {
-              const probe = document.createElement("span");
-              probe.style.color = value;
-              bar.append(probe);
-              const color = getComputedStyle(probe).color;
-              probe.remove();
-              return color;
-            };
             const mark = bar.querySelector<HTMLElement>(".acpmux-model .acpmux-picker-button .agent-mark");
-            const model = bar.querySelector<HTMLElement>(MODEL_PICKER)!;
+            const model = bar.querySelector<HTMLElement>(".acpmux-model .acpmux-picker-button")!;
             // The model button names its effort after the model (Leo 2026-10-20): the name is as
             // muted as that effort label, except in the quiet row under the box, where the name is in
-            // the button's muted ink and the effort one step back of it (#24151: secondary ink). The New
-            // Tab card's bar has the lab's inks (#57406): the name in the soft one, the effort the muted.
+            // the button's muted ink and the effort one step back of it (#24151: secondary ink).
             const name = model.querySelector<HTMLElement>(".acpmux-model-name") ?? model;
             const effort = model.querySelector<HTMLElement>(".acpmux-model-detail");
             const nameColor = getComputedStyle(name).color;
             const quietRow = bar.classList.contains("acpmux-composer-foot");
             return {
               look: bar.dataset.footerLook ?? "",
-              // The provider's logo draws in its brand colors ("brand"), not the chip's ink.
-              mark:
-                !mark || getComputedStyle(mark).display === "none"
-                  ? "none"
-                  : getComputedStyle(mark).fill === getComputedStyle(model).color
-                    ? "ink"
-                    : "brand",
+              mark: mark ? getComputedStyle(mark).display : "none",
               muted: !effort
                 ? true
-                : inks
-                  ? nameColor === ink(inks.name) &&
-                    getComputedStyle(effort).color === ink(inks.effort) &&
-                    getComputedStyle(effort).color !== nameColor
-                  : quietRow
-                    ? nameColor === getComputedStyle(model).color && getComputedStyle(effort).color !== nameColor
-                    : nameColor === getComputedStyle(effort).color,
+                : quietRow
+                  ? nameColor === getComputedStyle(model).color && getComputedStyle(effort).color !== nameColor
+                  : nameColor === getComputedStyle(effort).color,
             };
           },
-          { foot: stage.foot, MODEL_PICKER, inks: stage.modelInks },
+          { foot: stage.foot },
         );
         await page.close();
-        expect(row).toEqual({ look: "plain", mark: "brand", muted: true });
+        expect(row).toEqual({ look: "plain", mark: "none", muted: true });
       });
 
-    // Hover pills the one button under the pointer, every button the same soft pill (the mic too), or
-    // the New Tab card's chips their lab wash (#57406); the box never answers the pointer.
+    // Hover pills the one button under the pointer, every button the same soft pill (the mic too);
+    // the box never answers the pointer.
     for (const stage of COMPOSERS)
       test(`${engine}: ${stage.name}: hover gives the hovered button alone the soft pill; the box stays put`, async () => {
         const page = await open(engine, stage);
@@ -355,15 +309,7 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
         }
         const tone = await pillTone(page, stage);
         expect(tone, "the soft pill resolves").not.toBe(TRANSPARENT);
-        // The pointer on the card lays the hover's glass band round it (composerStates.css, HOVER
-        // GLASS RING), so the box rests in two looks: with the pointer off it and on it. A button in
-        // the card is read against the hovered look, one outside it (the Model and Mode chips under
-        // the card) against the look off it.
-        const restBox = { off: (await state(page, stage)).ring, on: "" };
-        await page.locator(stage.field).first().hover();
-        await settled(page);
-        restBox.on = (await state(page, stage)).ring;
-        const boxHovered = () => page.evaluate((box) => document.querySelector(box)!.matches(":hover"), stage.box);
+        const restBox = (await state(page, stage)).ring;
         const buttons = await controls(page, stage);
         expect(buttons.length, "the row shows its buttons").toBeGreaterThan(1);
         const wrong: string[] = [];
@@ -374,31 +320,32 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
           await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
           await settled(page);
           const hovered = await look(page, stage, button.index);
-          const wash = await toneOf(page, stage, button.index, tone);
-          if (hovered.background !== wash) wrong.push(`${button.label}: hover ${hovered.background}, not ${wash}`);
+          if (hovered.background !== tone) wrong.push(`${button.label}: hover ${hovered.background}, not ${tone}`);
           if (hovered.edge !== "none") wrong.push(`${button.label}: hover draws an edge`);
           for (const other of buttons)
             if (other.index !== button.index && (await look(page, stage, other.index)).background !== TRANSPARENT)
               wrong.push(`${button.label}: hover also pills ${other.label}`);
-          if ((await state(page, stage)).ring !== restBox[(await boxHovered()) ? "on" : "off"])
-            wrong.push(`${button.label}: hover changes the box`);
+          if ((await state(page, stage)).ring !== restBox) wrong.push(`${button.label}: hover changes the box`);
+          await page.mouse.move(1, 1);
+          await settled(page);
         }
         await page.close();
         expect(wrong).toEqual([]);
       });
 
-    // Keyboard focus: the same soft pill (or the chip's wash) and no outline (#23745), in both.
+    // Keyboard focus: the same soft pill and no outline (#23745), in both.
     for (const stage of COMPOSERS)
       test(`${engine}: ${stage.name}: keyboard focus gives a button the soft pill and no outline`, async () => {
         const page = await open(engine, stage);
         const tone = await pillTone(page, stage);
         const wrong: string[] = [];
         for (const button of await controls(page, stage)) {
-          await focusByKey(page, page.locator(`${stage.row} ${CONTROLS} >> visible=true`).nth(button.index));
+          // A key first, so a script focus counts as keyboard focus (:focus-visible) in both engines.
+          await page.keyboard.press("Shift");
+          await page.locator(`${stage.row} ${CONTROLS} >> visible=true`).nth(button.index).focus();
           await settled(page);
           const focused = await look(page, stage, button.index);
-          const wash = await toneOf(page, stage, button.index, tone);
-          if (focused.background !== wash) wrong.push(`${button.label}: focus ${focused.background}, not ${wash}`);
+          if (focused.background !== tone) wrong.push(`${button.label}: focus ${focused.background}, not ${tone}`);
           if (focused.edge !== "none") wrong.push(`${button.label}: focus draws an edge`);
           // The pill alone marks it: no outline (#23745).
           if (!focused.outline.startsWith("none "))
@@ -409,14 +356,11 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
         expect(wrong).toEqual([]);
       });
 
-    // The caret shows only while the page is key; focus leaves the box as it rests (no focus step since
-    // #60450 and #57406), and so does a page that is not key.
+    // The caret shows only while the page is key; focus only steps the ring's tone, and the box rests
+    // while the page is not key.
     for (const stage of COMPOSERS)
       test(`${engine}: ${stage.name}: the caret shows only while the page is key, and focus adds no ring`, async () => {
         const page = await open(engine, stage);
-        // The click's pointer stays on the card, so rest is read with it there (the hover's band).
-        await page.locator(stage.field).first().hover();
-        await settled(page);
         const rest = await state(page, stage);
         expect(rest.focused, "at rest the field has no focus").toBe(false);
 
@@ -425,11 +369,7 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
         const engaged = await state(page, stage);
         expect(engaged.focused, "a click focuses the field").toBe(true);
         expect(engaged.caret, "the focused field shows its caret").toBe(true);
-        expect(engaged.ring, "a click's focus leaves the box at rest").toBe(rest.ring);
-        await focusByKey(page, stage.field);
-        await settled(page);
-        const keyed = await state(page, stage);
-        expect(focusDrift(rest.ring, keyed.ring), "keyboard focus leaves the box at rest").toEqual([]);
+        expect(focusDrift(rest.ring, engaged.ring), "the focused box steps its ring's tone only").toEqual([]);
 
         await setKey(page, false);
         await settled(page);
@@ -449,7 +389,7 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
         await settled(page);
         const back = await state(page, stage);
         expect(back.caret, "key again, the caret is back").toBe(true);
-        expect(back.ring, "key again, the box rests: the window coming back earns no ring").toBe(rest.ring);
+        expect(focusDrift(rest.ring, back.ring), "key again, the focused ring's tone").toEqual([]);
         await page.close();
       });
 
@@ -470,7 +410,7 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
         await settled(page);
         const typed = await state(page, stage);
         expect(typed.caret, "a key brings the caret back").toBe(true);
-        expect(typed.ring, "a key that moves no focus earns no ring").toBe(rest);
+        expect(focusDrift(rest, typed.ring), "a key brings the focused ring's tone, no ring").toEqual([]);
         if (stage.releasesOnWindowBlur) {
           // A window blur releases the chat's field (#24896): the box rests.
           await setKey(page, false);
@@ -485,12 +425,12 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
         await settled(page);
         const key = await state(page, stage);
         expect(key.caret, "key: the caret").toBe(true);
-        expect(key.ring, "key: the box rests").toBe(rest);
+        expect(focusDrift(rest, key.ring), "key: the focused ring's tone").toEqual([]);
         await page.close();
       });
 
     // Opened as the key page, the composer's own focus (the New Tab page focuses its field) shows the
-    // caret and leaves the box at rest: code focus earns no ring.
+    // caret and adds no ring: the box only steps its ring's tone, as any focus does.
     for (const stage of COMPOSERS)
       test(`${engine}: ${stage.name}: as it opens, a focused field shows its caret and adds no ring`, async () => {
         const page = await open(engine, stage, { rest: false });
@@ -500,12 +440,13 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
         const rest = (await state(page, stage)).ring;
         await page.close();
         expect(opened.focused && opened.caret, "a focused field shows its caret").toBe(opened.focused);
-        expect(opened.ring, "the opened box rests, focused or not").toBe(rest);
+        if (opened.focused) expect(focusDrift(rest, opened.ring), "the opened box's focused ring").toEqual([]);
+        else expect(opened.ring, "an unfocused box rests").toBe(rest);
       });
 
     // Over art the card is glass: its top-lit rim rests whether the field is focused or not, and
-    // whether the page is key or not (#22114's glass focus rim flashed, Leo 2026-10-19); focus leaves
-    // the ring as it rests too (#60450, #57406: no focus step), and a page that is not key rests.
+    // whether the page is key or not (#22114's glass focus rim flashed, Leo 2026-10-19); focus steps
+    // only the ring's tone (#23745), and a page that is not key rests.
     for (const stage of COMPOSERS)
       test(`${engine}: ${stage.name}: over art focus leaves the glass rim at rest`, async () => {
         const page = await open(engine, stage);
@@ -514,14 +455,14 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
         const rim = () =>
           page.evaluate((box) => `${getComputedStyle(document.querySelector(box)!).boxShadow} | none`, stage.box);
         const rest = await rim();
-        await focusByKey(page, stage.field);
+        await page.locator(stage.field).first().click();
         await settled(page);
         const focused = await rim();
         await setKey(page, false);
         await settled(page);
         const background = await rim();
         await page.close();
-        expect(focusDrift(rest, focused), "focus leaves the glass rim and the ring at rest").toEqual([]);
+        expect(focusDrift(rest, focused), "focus leaves the glass rim at rest and steps the ring's tone").toEqual([]);
         expect(background, "in the background the glass rim rests").toBe(rest);
       });
   }
