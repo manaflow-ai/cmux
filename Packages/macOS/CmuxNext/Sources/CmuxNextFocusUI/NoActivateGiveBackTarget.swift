@@ -23,19 +23,36 @@ public nonisolated struct NoActivateGiveBackTarget: Sendable {
     }
 
     /// Resolves the app to hand the keyboard to in place of `previous` off the main actor (the window server and
-    /// LaunchServices), then calls `then` with it there. Nothing when there is no previous app.
+    /// LaunchServices), then calls `then` with it there. Nothing when there is no previous app, or when the person
+    /// clicked or pressed a modifier key (a Command-Tab ends on one) while it looked: they are choosing an app, and the
+    /// hand-back must not take the front from it (review at 9f037de7).
     public func resolve(_ previous: NSRunningApplication?, then: @escaping @Sendable (NSRunningApplication) -> Void) {
         guard let previous else { return }
-        DispatchQueue.global(qos: .userInitiated).async { then(target(for: previous)) }
+        let start = ContinuousClock.now
+        DispatchQueue.global(qos: .userInitiated).async {
+            let target = target(for: previous)
+            let looked = (ContinuousClock.now - start).components
+            guard !personActed(within: Double(looked.seconds) + Double(looked.attoseconds) * 1e-18) else { return }
+            then(target)
+        }
+    }
+
+    /// The owners of the normal windows (`isNormalWindow`) at the app layer of `windows`, front to back as listed.
+    func windowOwners(in windows: [[String: Any]]) -> [pid_t] {
+        windows.compactMap { window in
+            guard (window[kCGWindowLayer as String] as? Int) == 0, isNormalWindow(window) else { return nil }
+            return (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
+        }
     }
 
     private func target(for previous: NSRunningApplication) -> NSRunningApplication {
         let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
-        var owners: [pid_t] = [], desktopOwners: [pid_t] = []
-        for window in windows {
-            guard let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
-                  let layer = window[kCGWindowLayer as String] as? Int else { continue }
-            if layer == 0 { owners.append(pid) } else if layer < 0 { desktopOwners.append(pid) }
+        // A transparent or sliver window on screen (an agent's helper) is no window to give the keyboard to, here as
+        // on another Space (review at 9f037de7).
+        let owners = windowOwners(in: windows)
+        let desktopOwners = windows.compactMap { window -> pid_t? in
+            guard let layer = window[kCGWindowLayer as String] as? Int, layer < 0 else { return nil }
+            return (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
         }
         // Read only when the previous app has no window on this Space: its window on another Space, or in full screen,
         // is not on screen while cmux's Space is (review at f061534e).
@@ -43,9 +60,7 @@ public nonisolated struct NoActivateGiveBackTarget: Sendable {
         if !owners.contains(previous.processIdentifier) {
             let options: CGWindowListOption = [.optionAll, .excludeDesktopElements]
             let all = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
-            for window in all where (window[kCGWindowLayer as String] as? Int) == 0 && isNormalWindow(window) {
-                if let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value { elsewhere.insert(pid) }
-            }
+            elsewhere = Set(windowOwners(in: all))
         }
         // Finder draws the desktop (windows below every app's), so its owner is found there, with no process scan.
         let finder = desktopOwners.lazy.compactMap { NSRunningApplication(processIdentifier: $0) }
@@ -65,4 +80,11 @@ private nonisolated func isNormalWindow(_ window: [String: Any]) -> Bool {
     guard alpha > 0, let bounds = window[kCGWindowBounds as String] as? [String: Any],
           let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
     return rect.width >= 40 && rect.height >= 40
+}
+
+/// Whether the person pressed a mouse button or a modifier key within the last `seconds`, as the system's HID state
+/// records it (cmux's synthetic mouse presses are delivered inside the app and do not count).
+private nonisolated func personActed(within seconds: Double) -> Bool {
+    let kinds: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .flagsChanged]
+    return kinds.contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < seconds }
 }

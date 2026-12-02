@@ -313,6 +313,22 @@ struct NoActivateKeyboardGuardTests {
         #expect(elsewhere == 7, "an app with its window on another Space gave the keyboard to the app in front here")
     }
 
+    /// Review at 9f037de7: a transparent or sliver window at the app layer (an agent's helper) is no window to give
+    /// the keyboard to, on screen as on another Space, and neither is a window above the app layer.
+    @Test func onlyADrawnAppLayerWindowLargerThanASliverIsAnAppsWindow() {
+        let target = NoActivateGiveBackTarget(me: 100)
+        func window(_ pid: pid_t, layer: Int = 0, alpha: Double = 1, side: CGFloat = 400) -> [String: Any] {
+            let bounds = CGRect(x: 0, y: 0, width: side, height: side).dictionaryRepresentation as NSDictionary
+            return [kCGWindowOwnerPID as String: NSNumber(value: pid), kCGWindowLayer as String: NSNumber(value: layer),
+                    kCGWindowAlpha as String: NSNumber(value: alpha), kCGWindowBounds as String: bounds]
+        }
+        let owners = target.windowOwners(in: [window(50, alpha: 0), window(60, side: 1), window(70, layer: 25),
+                                              window(9), window(7)])
+        #expect(owners == [9, 7], "front to back, only the drawn app-layer windows larger than a sliver")
+        #expect(target.choose(previous: 50, windowOwners: owners, finder: 3) == 9,
+                "an app whose only window is transparent gives way to the frontmost app with a real window")
+    }
+
     /// Review at f061534e: the hand-back resolves its target off the main actor, so a click on cmux can land
     /// before it runs. A hand-back resolved across the person's choice of the app does nothing, and so does one
     /// resolved after the guard stopped.
