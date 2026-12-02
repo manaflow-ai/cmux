@@ -28,8 +28,10 @@ import xml.etree.ElementTree as ET
 
 RECORD_GRACE_S = 180  # after --time-limit, xctrace processes and saves the recording
 # A trace never fills a disk (cmux20-bench, 2026-11-23: a bench step left 2 GiB free and failed the next steps): at
-# most MAX_SECONDS long, ended when its folder passes MAX_BYTES, refused with less than MIN_FREE free.
-MAX_SECONDS = 15
+# most MAX_SECONDS long, ended when its folder passes MAX_BYTES, refused with less than MIN_FREE free. 40 s holds a whole
+# period of a wake that comes every 30 s (cmux20-bench 2026-12-01: the app and both acpmux daemons woke 10-19 times in
+# one 5 s window of every six); a 15 s trace saw it in half the runs at most.
+MAX_SECONDS = 40
 MAX_BYTES = 4 << 30
 MIN_FREE = 30 << 30
 OVER_SIZE = 125  # _run_bounded's code for a run ended at the size cap
