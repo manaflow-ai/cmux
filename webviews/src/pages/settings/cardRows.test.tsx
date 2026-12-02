@@ -2,9 +2,8 @@
 // but a row draws again only when its own part changes (visible-only rule 2): Updates > Channels'
 // builds, Machines' and Spaces' rows, Devices, Accounts and a harness's accounts. Each test changes
 // one row, or something no row shows, and counts the rows drawn again (test/support/rowPropsRenders.ts).
-import { act, type ReactNode } from "react";
+import { act } from "react";
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { QueryClientProvider } from "@tanstack/react-query";
 import { installDom } from "./testDom";
 import type { ProviderAccount } from "./ops";
 import type { Rendered } from "./testing";
@@ -12,16 +11,7 @@ import { rowPropsRenders } from "../../../test/support/rowPropsRenders";
 
 const restore = installDom();
 afterAll(() => restore());
-const { click, renderCard, renderPage, run, settle } = await import("./testing");
-const { useStore } = await import("./context");
-const { ChannelsCard } = await import("./components/ChannelsCard");
-const { HarnessesCard } = await import("./components/HarnessesCard");
-const { MachinesSection } = await import("./components/HostSections");
-
-function WithQuery({ children }: { children: ReactNode }) {
-  const store = useStore();
-  return <QueryClientProvider client={store.queryClient}>{children}</QueryClientProvider>;
-}
+const { click, renderPage, run, settle } = await import("./testing");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -36,11 +26,7 @@ const elsewhere = () =>
   run(() => page!.store.set("sessions.keepAwake", !page!.store.getSnapshot().rows.get("sessions.keepAwake")?.value));
 
 test("Channels: a switch's stage draws its own build row, and a write elsewhere draws none", async () => {
-  page = await renderCard(
-    <WithQuery>
-      <ChannelsCard />
-    </WithQuery>,
-  );
+  page = await renderPage({ path: "/settings/updates" });
   await settle();
   await run(() => page!.store.set("updates.channel", "nightly"));
   await settle();
@@ -61,7 +47,7 @@ test("Channels: a switch's stage draws its own build row, and a write elsewhere 
 });
 
 test("Machines: one machine's change or color draws its row alone, and a write elsewhere draws none", async () => {
-  page = await renderCard(<MachinesSection title="Machines" />);
+  page = await renderPage({ path: "/settings/machines" });
   await settle();
   const host = page.provider.host;
   const second = { ...host.machines[0]!, id: "m-second", title: "second-mac", color_key: "second-mac" };
@@ -94,7 +80,7 @@ test("Machines: one machine's change or color draws its row alone, and a write e
 });
 
 test("Devices: Remove asking again draws its own row alone", async () => {
-  page = await renderCard(<MachinesSection title="Machines" />);
+  page = await renderPage({ path: "/settings/machines" });
   await settle();
   const rows = all('[data-card="devices"] [data-device-row]');
   expect(rows().length).toBe(3);
@@ -107,19 +93,23 @@ test("Devices: Remove asking again draws its own row alone", async () => {
   expect(renders.since()).toBe(0);
 });
 
-test("Accounts: a write elsewhere draws no row", async () => {
+test("Accounts: a push that changes no provider, or a write elsewhere, draws no row", async () => {
   page = await renderPage({ path: "/settings/accounts" });
   await settle();
-  const rows = all('[data-card="accounts"] .accounts-row');
+  const rows = all('[data-card="accounts"] [data-accounts-group] .accounts-row');
   expect(rows().length).toBeGreaterThan(1);
   const renders = rowPropsRenders(rows);
+  renders.mark();
+  await run(() => page!.store.runAccounts({ action: "focus" }));
+  await settle();
+  expect(renders.since()).toBe(0);
   renders.mark();
   await elsewhere();
   expect(renders.since()).toBe(0);
 });
 
 test("a harness's accounts: turning one account's routing off draws that account's row alone", async () => {
-  page = await renderCard(<HarnessesCard />);
+  page = await renderPage({ path: "/settings/agents" });
   await settle();
   // Three Codex accounts (as providerAccounts.test.tsx's).
   const accounts: ProviderAccount[] = [

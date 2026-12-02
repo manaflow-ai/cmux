@@ -264,29 +264,22 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
     def test_egress_new_sites_runs_on_every_pull_request_head_that_reaches_the_scan(self):
         # #54956 merged two ungated outbound sites into feat-cmux-next with no cmux-next/fast-gates status: fast-gates
         # skips a feat pull request under the land tier and runs only when a merger dispatches it, so a hand merge
-        # never ran the check. This step runs it on every pull request head whose diff reaches the scanned roots.
+        # never ran the check. This job runs it on every pull request head whose diff reaches the scanned roots.
         import os  # noqa: PLC0415
         import subprocess  # noqa: PLC0415
         import tempfile  # noqa: PLC0415
 
         workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         jobs = workflow["jobs"]
-        # A step of workflow-start-lint, not a job of its own (2026-11-30): the job billed a whole minute for a
-        # runner start, a checkout and under a second of git (3,183 jobs a day). The lint job's checkout is depth 2,
-        # with no blob filter, and lists the check's files.
-        self.assertNotIn("egress-new-sites", jobs)
-        lint_job = jobs["workflow-start-lint"]
-        self.assertNotIn("CI_LAND_TIER", lint_job["if"])
-        egress = next(s for s in lint_job["steps"] if s.get("id") == "egress-new-sites")
-        self.assertIn("steps.touched.outputs.egress_sites != 'false'", egress["if"])
-        self.assertIn("github.event_name == 'pull_request'", egress["if"])
-        self.assertEqual(egress["run"], "python3 -I scripts/ci/egress_new_sites.py --base HEAD^1 --head HEAD --repo .")
-        checkout = next(s for s in lint_job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
+        job = jobs["egress-new-sites"]
+        self.assertIn("workflow-start-lint", job["needs"])
+        self.assertIn("needs.workflow-start-lint.outputs.egress_sites != 'false'", job["if"])
+        self.assertIn("github.event_name == 'pull_request'", job["if"])
+        self.assertNotIn("CI_LAND_TIER", job["if"])
+        self.assertIn("python3 -I scripts/ci/egress_new_sites.py --base HEAD^1 --head HEAD --repo .",
+                      [s.get("run") for s in job["steps"]])
+        checkout = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["fetch-depth"], 2)
-        self.assertNotIn("filter", checkout["with"])
-        for f in ("/scripts/ci/egress_new_sites.py", "/scripts/privacy_hosts_from_gate.py", "/tests/guard_delta.py",
-                  "/tests/test_egress_gate.py", "/tests/test_outbound_hosts.py", "/tests/test_classic_cloud_routes.py"):
-            self.assertIn(f, checkout["with"]["sparse-checkout"].splitlines())
         lint = jobs["workflow-start-lint"]
         self.assertEqual(lint["outputs"]["egress_sites"], "${{ steps.touched.outputs.egress_sites }}")
         step = next(s for s in lint["steps"] if s.get("id") == "touched")

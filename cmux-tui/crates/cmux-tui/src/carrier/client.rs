@@ -755,7 +755,12 @@ impl RouteAttempt<'_> {
                 let gone = connection.session_unavailable();
                 multiplexer.shutdown().await;
                 let _ = connection.close().await;
-                return Err(super::contract::mux_open_failure(&error, gone));
+                let detail = format!("the daemon did not open its mux control stream: {error}");
+                return Err(if gone {
+                    Failure::session_gone(Step::Handshake, detail)
+                } else {
+                    Failure::fatal(Step::Handshake, detail)
+                });
             }
         };
         step.mark(|marks| {

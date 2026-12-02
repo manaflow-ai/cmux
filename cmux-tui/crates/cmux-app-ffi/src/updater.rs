@@ -18,9 +18,6 @@
 //!   `{build, marker}` → whether it was written / named `build` and was taken.
 //! - `rollback.decide`, `rollback.previous`: which kept build going back picks,
 //!   or why it refuses (src/updater/rollback.rs).
-//! - `appcast.parse`, `appcast.select`, `appcast.is_older`: a Sparkle feed's
-//!   items, which one a Mac is offered and Sparkle's build ordering
-//!   (src/updater/appcast.rs).
 //! - `web_updates.read_pointer`, `web_updates.tree_digest`,
 //!   `web_updates.archive_digest`: a web update's pointer, tree and archive
 //!   checks (src/updater/web_updates.rs).
@@ -30,8 +27,6 @@ use serde_json::{Value, json};
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-/// cbindgen:ignore
-pub mod appcast;
 /// cbindgen:ignore
 pub mod rollback;
 /// cbindgen:ignore
@@ -151,7 +146,6 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
             let Pill { flow, silent } = de(request)?;
             Ok(json!(flow.footer_pill(silent)))
         }
-        op if op.starts_with("appcast.") => appcast::call(op, request),
         op if op.starts_with("rollback.") => rollback::call(op, request),
         op if op.starts_with("web_updates.") => web_updates::call(op, request),
         _ => Err(OpError::Unknown),

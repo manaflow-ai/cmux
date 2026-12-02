@@ -110,7 +110,7 @@ pub enum State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Paused {
-    /// The copy stopped because the Mac was away; it goes on when the Mac dials again.
+    /// The copy stopped because the Mac was away; the next mount goes on.
     Away,
     /// The copy is not running: stopped, or off (`CMUX_PROJECTION_BULK_COPY=0`).
     Stopped,
@@ -423,21 +423,6 @@ impl Progress {
         inner.end = Some(end);
     }
 
-    /// Claims the next run of a copy that stopped because the Mac was away: true once per stop,
-    /// and from then on the copy counts as running, so two dials of a Mac that came back start
-    /// one copy between them. False for a copy that runs, never ran, finished or stopped for
-    /// another reason (the disk is full, it was told to stop).
-    #[must_use]
-    pub fn resume_after_away(&self) -> bool {
-        let mut inner = self.lock();
-        if inner.running || !inner.end.is_some_and(|end| end.away) {
-            return false;
-        }
-        inner.running = true;
-        inner.end = None;
-        true
-    }
-
     /// Bytes moved since the overlay opened.
     #[must_use]
     pub fn moved_bytes(&self) -> u64 {
@@ -457,12 +442,6 @@ impl Progress {
             remaining_bytes,
             online_only_past_bytes: (ended_full || predicted_over).then_some(inner.budget),
         }
-    }
-
-    /// The copy's measured rate, in bytes a second (0 before its first sample).
-    #[must_use]
-    pub fn rate_bytes_per_s(&self) -> u64 {
-        self.lock().rate.bytes_per_s()
     }
 
     /// The byte budget of the last start (0 before one).

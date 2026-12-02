@@ -33,7 +33,6 @@ use crate::chief_registry::{AvatarBytes, AvatarRef};
 use crate::conversation_store::ConversationEvent;
 use crate::resource_router::ParsedResourceRequest;
 
-use crate::server::remote_relay::MuxRemoteRelayExt;
 use ResourceOperation as Op;
 
 /// The capability: the two operations, the shared store, the event.

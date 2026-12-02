@@ -103,22 +103,20 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
                 r.stable_bundle_id.as_deref(),
                 r.is_debug_build,
             );
-            reply(&host::BundleReply { allowed })
+            reply(&json!({ "allowed": allowed }))
         }
         "agents_disabled" => reply(&host::agents_disabled(parse(request)?)),
         "host_resolve_plan" => reply(&host::resolve_plan(parse(request)?)),
         "host_arguments" => {
             let r: host::ArgumentsRequest = parse(request)?;
-            reply(&host::ArgumentsReply { launch_path: "/bin/sh", arguments: host::arguments(&r) })
+            reply(&json!({ "launchPath": "/bin/sh", "arguments": host::arguments(&r) }))
         }
         "search_path" => {
             let r: host::SearchPathRequest = parse(request)?;
             let path = host::search_path(r.bundled_bin_directory.as_deref(), &r.home);
-            reply(&host::SearchPathReply { path })
+            reply(&json!({ "path": path }))
         }
-        "host_environment" => {
-            reply(&host::EnvironmentReply { environment: host::environment(parse(request)?) })
-        }
+        "host_environment" => reply(&json!({ "environment": host::environment(parse(request)?) })),
         "host_start_step" => {
             let r: host::StartStepRequest = parse(request)?;
             let (state, effects) = host::start_step(r.state, r.event);

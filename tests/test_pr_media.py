@@ -80,8 +80,6 @@ class Origin:
         case.addCleanup(MODULE._BRANCHES.clear)
         MODULE._GIT_FAILED.clear()
         case.addCleanup(MODULE._GIT_FAILED.clear)
-        MODULE._API_BRANCHES.clear()
-        case.addCleanup(MODULE._API_BRANCHES.clear)
         self.bare = self.root / "origin.git"
         # GitHub's GraphQL API over the same repository, for the fallback when git can't reach it.
         self.api = FakeApi(self.bare, branch)
@@ -163,15 +161,10 @@ class FakeApi:
             tip = self.rev(variables["ref"])
             data, errors = {"repository": {"ref": {"target": {"oid": tip}} if tip else None}}, []
         elif "object(expression" in query:
-            # One aliased object read per path (e0, e1, ...), or the plain single read.
-            names = [name for name in variables if name.startswith("e") and name[1:].isdigit()] or ["expression"]
-            repository = {}
-            for name in names:
-                oid = self.rev(variables[name])
-                kind = self.git("cat-file", "-t", oid).stdout.strip() if oid else ""
-                repository["object" if name == "expression" else name] = \
-                    {"__typename": kind.capitalize(), "oid": oid} if oid else None
-            data, errors = {"repository": repository}, []
+            oid = self.rev(variables["expression"])
+            kind = self.git("cat-file", "-t", oid).stdout.strip() if oid else ""
+            data = {"repository": {"object": {"__typename": kind.capitalize(), "oid": oid} if oid else None}}
+            errors = []
         else:
             raise AssertionError(f"unexpected query {query}")
         answer = {"data": data, **({"errors": errors} if errors else {})}
@@ -1023,30 +1016,6 @@ class ApiFallbackUploadTests(unittest.TestCase):
         self.assertEqual((origin.files()["7/a.png"], origin.files()["7/b.gif"]), (PNG, GIF))
         self.assertIn("![", out.getvalue())
 
-    def test_a_batch_is_four_requests_whatever_its_size(self):
-        """Branch, pull request, every path in one read, the commit: not three requests a file (2026-12-01, one
-        lane's uploads made 156 GraphQL requests in 3 h)."""
-        origin = self.unreachable()
-        with tempfile.TemporaryDirectory() as scratch:
-            shots = [written(scratch, f"s{i}.png", PNG + bytes([i])) for i in range(12)]
-            with contextlib.redirect_stdout(io.StringIO()) as out:
-                code = MODULE.main(["--pr", "7", *map(str, shots)], runner=FakeGh())
-        self.assertEqual(code, 0, out.getvalue())
-        self.assertEqual(len(origin.api.calls), 4, [call["query"][:60] for call in origin.api.calls])
-        self.assertEqual(len([path for path in origin.files() if path.startswith("7/")]), 12)
-
-    def test_a_lost_race_reads_the_new_tip_and_its_paths_again(self):
-        origin = self.unreachable()
-        api = MODULE.api_branch("o/r", "pr-media")
-        api.tip()
-        origin.write({"7/other.png": b"other"})  # someone else lands first: the kept tip is stale
-        with tempfile.TemporaryDirectory() as scratch:
-            shot = written(scratch, "shot.png", PNG)
-            with mock.patch.object(MODULE, "retry_pause", lambda seconds: None):
-                api.put({"7/shot.png": shot}, "PR 7 media shot.png", expect={"7/shot.png": None})
-        self.assertEqual(origin.files()["7/shot.png"], PNG)
-        self.assertEqual(origin.files()["7/other.png"], b"other")
-
     def test_an_existing_file_needs_force_through_the_api_too(self):
         origin = self.unreachable(existing=["7/shot.png"])
         with tempfile.TemporaryDirectory() as scratch:
@@ -1101,8 +1070,8 @@ class ApiFallbackUploadTests(unittest.TestCase):
         real_tip = api.tip
         raced = []
 
-        def tip(fresh=False):
-            seen = real_tip(fresh=fresh)
+        def tip():
+            seen = real_tip()
             if not raced:
                 raced.append(seen)
                 origin.write({"9/other.png": b"theirs"})

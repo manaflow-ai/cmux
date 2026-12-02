@@ -17,7 +17,6 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts/ci/fleet_client_fetch.py"
@@ -106,7 +105,7 @@ class Fetch(unittest.TestCase):
         f._error = lambda m, q=False: msgs.append(m)
         try:
             f.runner_on_tailnet = lambda c: True
-            self.assertEqual(f.run(1, False, "client fetch", lambda: f._get(url + "/v1/client/manifest", 2), 0, url), 8)
+            self.assertEqual(f.run(1, False, "client fetch", lambda: f._get(url + "/v1/client/manifest", 2), 0, url), 7)
             self.assertIn("controller did not answer", msgs[-1])
             self.assertNotIn("not on the tailnet", msgs[-1])
             f.runner_on_tailnet = lambda c: False

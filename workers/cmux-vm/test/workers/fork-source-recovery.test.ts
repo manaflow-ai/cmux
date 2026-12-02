@@ -104,8 +104,8 @@ it("reauthorizes the destination against current service labels on replay", asyn
   const retry = () => h.request(`/v1/vms/${source.vmId}/fork`, headers, { method: "POST", body: { labels: { role: "cloud" } } });
   const response = await retry(); expect(response.status).toBe(201);
   const vm = await response.json<{ id: string }>();
-  // Only the Cloud service deletes a Cloud machine it made (cloud-machine-creator.test.ts).
-  expect((await h.request(`/v1/vms/${source.vmId}`, { ...bearer(service), "x-cmux-team-id": "team_alpha" }, { method: "DELETE" })).status).toBe(204);
+  const member = await h.addKey("team_alpha", ["vm:write"]);
+  expect((await remove(member, source.vmId)).status).toBe(204);
   expect((await retry()).status).toBe(201);
   const row = h.resources.find((resource) => resource.cmuxId === vm.id)!;
   Object.assign(row, { labels: { role: "unrelated" } });

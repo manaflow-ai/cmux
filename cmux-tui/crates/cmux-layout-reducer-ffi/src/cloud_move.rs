@@ -3,8 +3,8 @@
 //! defaults and the disk, observes its main-actor state, and asks here what each means.
 
 use cmux_cloud_start_core::moves::{
-    asks, autosize, bridge, chat_moves, cli, folder, handoff, ledger, machine_update, pin, place,
-    priority, progress, seed, session_transfer, settle, sync_back, targets, wait,
+    asks, autosize, chat_moves, cli, folder, handoff, ledger, machine_update, pin, place, priority,
+    progress, seed, session_transfer, settle, sync_back, targets, wait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -908,20 +908,6 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             }
             let request: Request = read(request)?;
             json!({ "toast": to_value(cmux_cloud_start_core::moves::landed::toast(&request.moved, request.landed.as_ref()))? })
-        }
-        // The bridging steps behind a moved chat (`moves/bridge.rs`): `line` is the last line of
-        // `cmux link project sync-status --follow` (none before its first).
-        b"cloud_move_bridge" => {
-            #[derive(Deserialize)]
-            struct Request {
-                #[serde(default)]
-                line: Option<String>,
-                #[serde(default)]
-                names: bridge::Names,
-            }
-            let request: Request = read(request)?;
-            let line = request.line.as_deref().and_then(bridge::read);
-            to_value(bridge::view(line.as_ref(), &request.names))?
         }
         b"cloud_move_place_steps" => {
             let steps: Vec<_> = place::Step::ALL

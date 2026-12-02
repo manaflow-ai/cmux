@@ -243,17 +243,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # As cloud-chat-proof.yml does: a feat-cmux-next push whose `cmux-tui artifacts` run
-          # coalesced into a newer push publishes no client for its tree, and the resolver
-          # exits 4 ("not published", runs 46421504089 and earlier). Build the client here then.
-          if ! client_commit="$(scripts/ci/resolve-cmux-tui-client-commit.sh)" \
-            || ! git diff --quiet "$client_commit" HEAD -- cmux-tui ghostty ghostty-next; then
-            echo "::notice::no published cmux-tui client for $(git rev-parse --short HEAD)'s tree; building the client set here"
-            if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
-            client="$(scripts/cmux-next/build-cmux-tui-client.sh --print-path)"
-            echo "CMUX_TUI_CLIENT_LOCAL=$client" >> "$GITHUB_ENV"
-            exit 0
-          fi
+          client_commit="$(scripts/ci/resolve-cmux-tui-client-commit.sh)"
+          git diff --exit-code "$client_commit" HEAD -- cmux-tui ghostty ghostty-next
           client_bundle="$RUNNER_TEMP/cmux-tui-prebuilt"
           mkdir -p "$client_bundle/Contents"
           env -u CMUX_TUI_CLIENT_LOCAL scripts/install-cmux-tui-client.sh "$client_bundle" --arch native \

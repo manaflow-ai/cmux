@@ -6,10 +6,7 @@ It tokenizes every shell example in the skill and checks each `cmux browser`
 invocation against the grammar of the Rust cmux CLI (cmux-tui):
 
 * `cmux browser <tab_…|page> VERB …` drives a browser tab of the app
-  (cli/app/page.rs parse_page); VERB must be one of PAGE_VERBS.
-* `cmux browser right VERB …` drives the browser right of the Home chat
-  (cli/app/right.rs parse); VERB must be one of RIGHT_VERBS (PAGE_VERBS plus
-  `release`).
+  (cli/app.rs parse_page); VERB must be one of PAGE_VERBS.
 * `cmux browser <browser_…> VERB …` drives a daemon browser (cli/command.rs
   parse_browser); VERB must be one of DAEMON_VERBS. `cmux browser list` lists them.
 * `cmux browser ACTION` runs one of the app's browser UI actions (UI_ACTIONS).
@@ -35,19 +32,12 @@ ROOT = Path(__file__).resolve().parent.parent
 # Verbs of `cmux browser <tab_…|page> VERB` (cmux-tui src/cli/app/page.rs parse_page).
 PAGE_VERBS = frozenset(
     {
-        "back", "check", "click", "close", "cookies", "download", "downloads", "drag", "eval",
-        "fill", "focus", "forward", "goto", "hover", "key", "mirror", "navigate", "new-tab",
-        "open", "passkey", "press", "reload", "screenshot", "scroll", "scroll-into-view",
-        "scrollinto", "scrollintoview", "select", "snapshot", "state", "storage", "switch",
-        "tabs", "text", "title", "type", "uncheck", "upload", "url", "value", "wait",
+        "back", "check", "click", "close", "cookies", "eval", "fill", "focus", "forward", "goto",
+        "hover", "key", "navigate", "new-tab", "open", "press", "reload", "screenshot",
+        "scroll", "scroll-into-view", "scrollintoview", "select", "snapshot", "state",
+        "storage", "switch", "tabs", "text", "title", "type", "uncheck", "url", "value", "wait",
     }
 )
-
-# Verbs of `cmux browser right VERB` (cmux-tui src/cli/app/right.rs parse).
-RIGHT_VERBS = PAGE_VERBS | frozenset({"release"})
-
-# Options accepted before a page/right verb that take a value (`take_agent`).
-PAGE_OPTIONS_WITH_VALUE = frozenset({"--agent"})
 
 # Verbs of `cmux browser <browser_…> VERB` (cmux-tui src/cli/command.rs parse_browser).
 DAEMON_VERBS = frozenset(
@@ -403,20 +393,6 @@ def browser_commands(examples: Iterable[ShellExample]) -> tuple[list[BrowserComm
     return commands, errors
 
 
-def _first_verb(tokens: Sequence[str], options_with_value: frozenset[str] = frozenset()) -> str | None:
-    cursor = 0
-    while cursor < len(tokens):
-        token = tokens[cursor]
-        if token in options_with_value:
-            cursor += 2
-            continue
-        if token.startswith("-"):
-            cursor += 1
-            continue
-        return token
-    return None
-
-
 def validate_command(command: BrowserCommand) -> list[str]:
     tokens = command.tokens
     scope = _scope_index(tokens, 1, len(tokens))
@@ -445,22 +421,19 @@ def validate_command(command: BrowserCommand) -> list[str]:
         return []
     if first.lower() in PAGE_VERBS | DAEMON_VERBS:
         return [f"{where}: browser {first!r} needs an explicit tab_… or browser_… target: {raw}"]
-    options_with_value: frozenset[str] = frozenset()
-    if first.lower() == "right":
-        allowed, kind, options_with_value = RIGHT_VERBS, "right browser", PAGE_OPTIONS_WITH_VALUE
-    elif _is_tab_target(first):
-        allowed, kind, options_with_value = PAGE_VERBS, "app tab", PAGE_OPTIONS_WITH_VALUE
+    if _is_tab_target(first):
+        allowed, kind = PAGE_VERBS, "app tab"
     elif _is_browser_target(first):
         allowed, kind = DAEMON_VERBS, "daemon browser"
     elif _is_variable(first):
-        allowed, kind, options_with_value = PAGE_VERBS | DAEMON_VERBS, "browser", PAGE_OPTIONS_WITH_VALUE
+        allowed, kind = PAGE_VERBS | DAEMON_VERBS, "browser"
     else:
         return [f"{where}: unknown browser target or action {first!r}; check `cmux browser --help`: {raw}"]
-    verb_token = _first_verb(after[1:], options_with_value)
-    if verb_token is None:
+    verbs = [token for token in after[1:] if not token.startswith("-")][:1]
+    if not verbs:
         return [f"{where}: missing {kind} verb: {raw}"]
     errors = []
-    for verb in _split_alternatives(verb_token):
+    for verb in _split_alternatives(verbs[0]):
         if verb.lower() not in allowed:
             errors.append(f"{where}: unsupported {kind} verb {verb!r}; check `cmux browser --help`: {raw}")
     return errors

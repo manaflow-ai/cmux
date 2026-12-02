@@ -921,11 +921,9 @@ jobs:
         timeout-minutes: 3
         run: |
           home="$RUNNER_TEMP/acpmux-home"
-          # The delete runs on every path: the job-home guard credits only a delete bash surely runs.
-          if [[ -d "$home" ]]; then
-            acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
-            [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
-          fi
+          [[ -d "$home" ]] || exit 0
+          acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
+          [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
           rm -rf "$home"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -1005,266 +1003,6 @@ jobs:
         with:
           name: webviews-fmt-patch
           path: ${{ runner.temp }}/webviews-fmt.patch
-          if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
-
-  # cargo clippy --fix for the autofix job, with a read-only token, on a cmux-linux pool runner: the base's
-  # whole-workspace clippy build (the clippy base seed, scripts/ci/clippy-base-seed.sh, written by
-  # cmux-tui-clippy-seed.yml) is keyed to that runner's checkout path and CARGO_HOME. The autofix job holds the
-  # push token, so it runs on a one-shot VM (cmux-gcp-secret-jit-x64): no Blacksmith sticky disk ("Mount the warm
-  # clippy target" skipped), no pool slot, another checkout path, and the GitHub cache had no entry. Its clippy
-  # built cold and ran past the 900 s budget on --workspace, so the run's clippy repairs were left (run
-  # 46337547931, job 141588084096, 2026-11-30: "left: cargo clippy --fix ran past its 900s budget on --workspace
-  # (no warm build ...)"). The result goes to the autofix job as clippy.txt (the fixed:/left: lines) and
-  # clippy.patch; base-autofix-repair.sh applies it, and runs clippy itself when this job did not finish.
-  # Leo, 2026-11-29: "if they're not making progress or responsive in 10 minutes it de facto means there's some
-  # bullshit... you need to assist or you need to start up more lanes."
-  clippy-fix:
-    name: cargo clippy --fix (read-only)
-    needs: [window, push-preflight]
-    if: >-
-      ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && needs.push-preflight.outputs.push != 'refused' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
-    runs-on: cmux-linux
-    # The seed restore (6) plus the clippy budget (15) and the toolchain.
-    timeout-minutes: 30
-    permissions:
-      actions: read # base-autofix-since.sh reads the last successful run
-      contents: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-
-      # The same paths as the autofix job's Changed areas step.
-      - name: Changed areas
-        id: areas
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          since="$(scripts/cmux-next/base-autofix-since.sh feat-cmux-next)"
-          if [[ -z "$since" ]] || ! changed="$(scripts/cmux-next/base-autofix-changed.sh "$since")"; then
-            scripts/cmux-next/autofix-areas.sh --all | grep '^clippy=' | tee -a "$GITHUB_OUTPUT"
-            git ls-files -- 'cmux-tui/*.rs' > "$RUNNER_TEMP/changed.txt"
-          else
-            scripts/cmux-next/autofix-areas.sh <<<"$changed" | grep '^clippy=' | tee -a "$GITHUB_OUTPUT"
-            printf '%s\n' "$changed" > "$RUNNER_TEMP/changed.txt"
-          fi
-
-      - name: Set up pinned cmux-tui Rust
-        if: steps.areas.outputs.clippy == 'true'
-        uses: ./.github/actions/setup-cmux-tui-rust
-
-      - name: Install Linux build dependencies for clippy
-        if: steps.areas.outputs.clippy == 'true'
-        run: |
-          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
-          if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
-            echo "clang libclang-dev pkg-config: already installed"
-          else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
-          fi
-
-      - name: Init the ghostty-next submodule for clippy
-        if: steps.areas.outputs.clippy == 'true'
-        run: bash scripts/ci/init-submodule.sh ghostty-next
-
-      - name: Install zig for clippy
-        if: steps.areas.outputs.clippy == 'true'
-        env:
-          GHOSTTY_ZIG_SOURCE: ghostty-next
-          CMUX_GHOSTTY_SRC: ""
-          CMUX_GHOSTTY_VT_ZIG_CPU: baseline
-        run: ./scripts/install-zig-ci.sh
-
-      # The seed is built under its own CARGO_HOME (Cargo fingerprints a registry crate by its absolute source path),
-      # as cmux-next-fast-gates.yml's compile job reads it.
-      - name: Build under the clippy seed's CARGO_HOME
-        if: steps.areas.outputs.clippy == 'true'
-        timeout-minutes: 1
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          have="${CARGO_HOME:-$HOME/.cargo}"
-          if ! want="$(bash scripts/ci/clippy-base-seed.sh cargo-home-prepare)"; then echo "the seed is skipped"; exit 0; fi
-          for name in config.toml config credentials.toml; do
-            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
-          done
-          echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
-          echo "CARGO_HOME=$want (was $have)"
-
-      - name: Seed the clippy target from the base's clippy build
-        id: clippy-seed
-        if: steps.areas.outputs.clippy == 'true'
-        timeout-minutes: 6
-        continue-on-error: true
-        run: |
-          set -uo pipefail
-          dir="$GITHUB_WORKSPACE/.build/cmux-tui-clippy-target"
-          CARGO_INCREMENTAL=0 bash scripts/ci/clippy-base-seed.sh restore "$dir" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [[ -n "$(find "$dir" -maxdepth 4 -type d -name .fingerprint -print -quit 2>/dev/null)" ]]; then
-            echo "dir=$dir" >> "$GITHUB_OUTPUT"
-          else
-            echo "clippy base seed: miss; clippy builds in cmux-tui/target" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-
-      # Always writes clippy.txt, so the autofix job takes this result (an empty patch when clippy had nothing to fix
-      # or was skipped) and does not build clippy again.
-      - name: cargo clippy --fix
-        env:
-          CLIPPY: ${{ steps.areas.outputs.clippy }}
-          SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
-          GHOSTTY_ZIG_SOURCE: ghostty-next
-          CMUX_GHOSTTY_SRC: ""
-          CMUX_GHOSTTY_VT_ZIG_CPU: baseline
-          # The same budget as base-autofix-repair.sh gives it in the autofix job.
-          CMUX_AUTOFIX_CLIPPY_BUDGET_S: "900"
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/clippy-fix"
-          mkdir -p "$out"
-          : > "$out/clippy.txt"
-          if [[ "$CLIPPY" == true && -s "$RUNNER_TEMP/changed.txt" ]]; then
-            if [[ -n "$SEED_DIR" ]]; then export CARGO_TARGET_DIR="$SEED_DIR" CARGO_INCREMENTAL=0; fi
-            start=$(date +%s)
-            scripts/cmux-next/autofix-clippy.sh --affected "$GITHUB_WORKSPACE" <"$RUNNER_TEMP/changed.txt" > "$out/clippy.txt" \
-              || echo "left: cargo clippy --fix failed (see the clippy-fix job log)" >> "$out/clippy.txt"
-            echo "cargo clippy --fix took $(( $(date +%s) - start )) s (seed: ${SEED_DIR:-miss})" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-          cat "$out/clippy.txt"
-          git diff --binary -- cmux-tui > "$out/clippy.patch"
-          git diff --stat -- cmux-tui | tail -1
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: clippy-fix
-          path: ${{ runner.temp }}/clippy-fix
-          if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
-
-  # The cargo builds of the autofix job's repairs (base-autofix.sh --cargo-only: the Cargo locks, then the daemon ABI
-  # surface, the acpmux protocol bless, the phone API contract and the iPhone FFI bindings, as the areas ask), with a
-  # read-only token, on a cmux-linux pool runner whose cargo target is kept between jobs (scripts/ci/pool-warm-target.sh
-  # base-autofix-cargo). The autofix job holds the push token, so it runs on a one-shot VM where every one of those
-  # builds starts cold: the acpmux bless printed "cargo test ran past its 900s budget (no warm build)" and was left,
-  # as #71007's clippy-fix job found for cargo clippy --fix. The result goes to the autofix job as cargo.txt (the
-  # fixed:/left: lines), cargo.patch and cargo.flags (the repairs it ran); base-autofix-repair.sh applies it, and
-  # runs those repairs itself when this job did not finish, its patch no longer applies or the round is on a moved tip.
-  # Leo, 2026-11-29: "if they're not making progress or responsive in 10 minutes it de facto means there's some
-  # bullshit... you need to assist or you need to start up more lanes."
-  cargo-repairs:
-    name: cargo repairs (read-only, warm target)
-    needs: [window, push-preflight]
-    if: >-
-      ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && needs.push-preflight.outputs.push != 'refused' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
-    runs-on: cmux-linux
-    # Each cargo step keeps the autofix job's 15-minute budget; warm, they take a few minutes together.
-    timeout-minutes: 40
-    permissions:
-      actions: read # base-autofix-since.sh reads the last successful run
-      contents: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-
-      # The same paths as the autofix job's Changed areas step; cargo.flags names the repairs this job ran.
-      - name: Changed areas
-        id: areas
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          since="$(scripts/cmux-next/base-autofix-since.sh feat-cmux-next)"
-          if [[ -z "$since" ]] || ! changed="$(scripts/cmux-next/base-autofix-changed.sh "$since")"; then
-            areas="$(scripts/cmux-next/autofix-areas.sh --all)"
-          else
-            areas="$(scripts/cmux-next/autofix-areas.sh <<<"$changed")"
-          fi
-          out="$RUNNER_TEMP/cargo-repairs"
-          mkdir -p "$out"
-          flags=()
-          grep -qx 'locks=true' <<<"$areas" && flags+=(--locks)
-          grep -qx 'sdk=true' <<<"$areas" && flags+=(--api-compat)
-          grep -qx 'acpmuxir=true' <<<"$areas" && flags+=(--acpmux-ir)
-          grep -qx 'phoneapi=true' <<<"$areas" && flags+=(--phone-api)
-          grep -qx 'iosffi=true' <<<"$areas" && flags+=(--ios-ffi)
-          printf '%s\n' ${flags[@]+"${flags[@]}"} > "$out/cargo.flags"
-          echo "repairs: ${flags[*]:-none}"
-          # --locks alone builds nothing: cargo update only reads the registry.
-          if grep -qvx -- --locks "$out/cargo.flags"; then echo "build=true" >> "$GITHUB_OUTPUT"; fi
-
-      - name: Set up pinned cmux-tui Rust
-        if: steps.areas.outputs.build == 'true'
-        uses: ./.github/actions/setup-cmux-tui-rust
-
-      - name: Install Linux build dependencies for the cargo repairs
-        if: steps.areas.outputs.build == 'true'
-        run: |
-          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
-          if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
-            echo "clang libclang-dev pkg-config: already installed"
-          else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
-          fi
-
-      - name: Init the ghostty-next submodule for the cargo repairs
-        if: steps.areas.outputs.build == 'true'
-        run: bash scripts/ci/init-submodule.sh ghostty-next
-
-      - name: Install zig for the cargo repairs
-        if: steps.areas.outputs.build == 'true'
-        env:
-          GHOSTTY_ZIG_SOURCE: ghostty-next
-          CMUX_GHOSTTY_SRC: ""
-          CMUX_GHOSTTY_VT_ZIG_CPU: baseline
-        run: ./scripts/install-zig-ci.sh
-
-      # This runner's kept target (a cmux-runner-pool-* runner keeps its HOME between jobs); elsewhere it does nothing
-      # and the job builds cold, as the autofix job would.
-      - name: Link this runner's warm cargo target
-        id: warm
-        if: steps.areas.outputs.build == 'true'
-        timeout-minutes: 5
-        continue-on-error: true
-        run: bash scripts/ci/pool-warm-target.sh restore base-autofix-cargo
-
-      # Always writes cargo.txt, so the autofix job takes this result (an empty patch when nothing needed repair) and
-      # does not build again.
-      - name: The cargo repairs
-        env:
-          GHOSTTY_ZIG_SOURCE: ghostty-next
-          CMUX_GHOSTTY_SRC: ""
-          CMUX_GHOSTTY_VT_ZIG_CPU: baseline
-          # The same budget as base-autofix-repair.sh gives each cargo step in the autofix job.
-          CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S: "900"
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/cargo-repairs"
-          : > "$out/cargo.txt"
-          mapfile -t flags < "$out/cargo.flags"
-          if ((${#flags[@]})); then
-            start=$(date +%s)
-            scripts/cmux-next/base-autofix.sh --cargo-only --no-fmt "${flags[@]}" "$GITHUB_WORKSPACE" > "$out/cargo.txt" \
-              || echo "left: the cargo repairs failed (see the cargo-repairs job log)" >> "$out/cargo.txt"
-            echo "cargo repairs took $(( $(date +%s) - start )) s (warm target: ${CARGO_TARGET_DIR:-none})" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-          cat "$out/cargo.txt"
-          # --ignore-submodules: ghostty-next may hold zig build output; a repair never writes a submodule.
-          git diff --binary --ignore-submodules=all > "$out/cargo.patch"
-          git diff --stat --ignore-submodules=all | tail -1
-
-      - name: Record this runner's warm cargo target
-        if: ${{ !cancelled() && steps.warm.outputs.linked == 'true' }}
-        continue-on-error: true
-        run: bash scripts/ci/pool-warm-target.sh record base-autofix-cargo
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: cargo-repairs
-          path: ${{ runner.temp }}/cargo-repairs
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
 
@@ -1375,7 +1113,7 @@ jobs:
     name: autofix feat-cmux-next
     # The other repairs still run when the webviews formatting or the Mac
     # action exports job fails or is skipped.
-    needs: [window, push-preflight, action-areas, webviews-fmt, clippy-fix, cargo-repairs, action-exports-linux, settings-exports-linux, action-exports, pushed-exports]
+    needs: [window, push-preflight, action-areas, webviews-fmt, action-exports-linux, settings-exports-linux, action-exports, pushed-exports]
     if: >-
       ${{ !cancelled() && needs.window.outputs.run == 'true' && needs.push-preflight.outputs.push != 'refused' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     # A running repair finishes and lands on whatever feat-cmux-next is by then
@@ -1548,22 +1286,6 @@ jobs:
         run: |
           if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
 
-      - name: Download the clippy-fix job's result
-        if: needs.clippy-fix.result == 'success'
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: clippy-fix
-          path: ${{ runner.temp }}/clippy-fix
-
-      - name: Download the cargo-repairs job's result
-        if: needs.cargo-repairs.result == 'success'
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: cargo-repairs
-          path: ${{ runner.temp }}/cargo-repairs
-
       - name: Download the webviews formatting patch
         if: needs.webviews-fmt.result == 'success'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -1625,10 +1347,6 @@ jobs:
           CMUX_GHOSTTY_SRC: ""
           CMUX_GHOSTTY_VT_ZIG_CPU: baseline
           EXPORTS_DIR: ${{ runner.temp }}/action-exports
-          # The clippy-fix job's cargo clippy --fix, made where the base's clippy build is warm.
-          CLIPPY_FIX_DIR: ${{ runner.temp }}/clippy-fix
-          # The cargo-repairs job's locks, ABI surfaces, acpmux bless, phone API and FFI bindings, made on a warm target.
-          CARGO_REPAIRS_DIR: ${{ runner.temp }}/cargo-repairs
           WEBVIEWS_PATCH: ${{ runner.temp }}/webviews-fmt/webviews-fmt.patch
         run: |
           set -euo pipefail

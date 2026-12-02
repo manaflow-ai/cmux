@@ -72,9 +72,10 @@ export function readCloudSetupNeed(details: unknown): CloudSetupNeed | undefined
   };
 }
 
-/// The card's single way in: open Settings > Cloud > Cloud models for the family so the person
-/// sets up the model in Cloud Settings without an inline sign-in modal.
-export function cloudSetupAction(_need: CloudSetupNeed, _chatGPTReady = CLOUD_CHATGPT_SIGN_IN_READY): CloudSetupAction {
+/// The card's single way in, using the same provider as the picker's Connect.
+export function cloudSetupAction(need: CloudSetupNeed, chatGPTReady = CLOUD_CHATGPT_SIGN_IN_READY): CloudSetupAction {
+  if (need.family === "claude") return "setUpClaude";
+  if (need.family === "codex") return chatGPTReady ? "connectChatGPT" : "addKey";
   return "openSettings";
 }
 
