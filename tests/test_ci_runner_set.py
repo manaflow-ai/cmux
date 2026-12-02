@@ -62,20 +62,17 @@ class RunnerSetTests(unittest.TestCase):
         self.assertNotIn("needs", job)
         self.assertNotIn("portable-placement", jobs)
 
-    def test_light_report_jobs_run_on_blacksmith_every_attempt(self) -> None:
+    def test_light_report_jobs_run_on_the_declared_pool_every_attempt(self) -> None:
         # A few seconds of report or routing work each. They took hosted Ubuntu on attempt 1 until
-        # 2026-11-18, when GitHub-hosted runners left them queued for hours (cmux#45735); Blacksmith
-        # is the rule for all CI, so every attempt reads the declared pool.
+        # 2026-11-18, when GitHub-hosted runners left them queued for hours (cmux#45735).
+        # Guard status runs on warm lane hosts since cmux#70563.
         import json
 
         declared = json.loads((ROOT / ".github" / "runners.json").read_text())["hosted_light_jobs"]
         hosted = "github.run_attempt == 1 && 'ubuntu-24.04'"
-        # The job that holds a pull-requests write token, or runs the checked-out revision's
-        # scripts, retries only on ephemeral Blacksmith; the rest may take the reconciled pool.
-        ephemeral = "|| vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_16 || fromJSON(vars.RUNNER_POOLS).linux_8 }}"
         cases = {
             ("cmux-next.yml", "path_route"): "|| 'cmux-linux' }}",
-            ("ci-guards.yml", "guard-status"): "|| 'cmux-linux' }}",
+            ("ci-guards.yml", "guard-status"): "|| 'cmux-lane-host-linux' }}",
         }
         for (workflow, name), tail in cases.items():
             with self.subTest(job=f"{workflow}#{name}"):
