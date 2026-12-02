@@ -4,19 +4,26 @@ import XCTest
 /// own screens on mock data, in light and dark, attached as `uistate~~tour~~<page>~~<look>`.
 /// The page's images are cropped from them (`OnboardingTour*` in CmuxMobileOnboarding's
 /// asset catalog), so the intro shows what the person will get. The browser's page is
-/// `TourDevSite`, served by this test.
+/// cmux.com, live (Aziz 2026-12-02: "use cmux.com for the browser website"). The terminal's
+/// picture is not taken here: it is a real Codex session on a Mac, opened from a simulator.
 final class OnboardingTourShotsUITests: UIStateCaptureCase {
     @MainActor
-    func testTourScreens() async throws {
-        let site = try await TourDevSite.start()
-        defer { site.stop() }
+    func testTourScreens() {
         let g = "tour"
         capture([
             Scene(group: g, id: "terminal", args: ["-cmux-mobile-demo", "ws-terminal-idle"], ready: .clock(6)),
             Scene(group: g, id: "agent", args: ["-cmux-mobile-demo", "ws-agent-idle"], ready: .clock(6)),
             Scene(group: g, id: "chief", args: ["-cmux-mobile-demo", "chief-open"], ready: .clock(6)),
             Scene(group: g, id: "browser", args: ["-cmux-mobile-demo", "ws-browser-idle"],
-                  env: ["CMUX_MOBILE_DEMO_BROWSER_URL": site.address], ready: .clock(6)),
+                  env: ["CMUX_MOBILE_DEMO_BROWSER_URL": "https://cmux.com"], ready: .clock(6)) { app in
+                // The live page has loaded once its headline shows.
+                let headline = app.webViews.staticTexts
+                    .matching(NSPredicate(format: "label CONTAINS[c] %@", "built for multitasking")).firstMatch
+                guard headline.waitForExistence(timeout: 40) else { return "cmux.com did not load" }
+                // keep: the page's images arrive after its text, and nothing on screen marks them done.
+                Self.pause(4)
+                return nil
+            },
         ])
     }
 }

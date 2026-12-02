@@ -295,13 +295,13 @@ struct DemoDriver {
             let tab = ["ws-agent-idle": "t-claude", "ws-browser-idle": "t-docs"][name] ?? "t-zsh"
             if name == "ws-browser-idle", let w = shell.store.workspaces.firstIndex(where: { $0.id == "ws-cmux" }),
                let t = shell.store.workspaces[w].tabs.firstIndex(where: { $0.id == tab }) {
-                // A dev server on the Mac: the tour-shot test serves a made-up toy app's page on a
-                // free port and names it in CMUX_MOBILE_DEMO_BROWSER_URL (else :4321), so setup's
-                // intro shows no third party's page or mark.
+                // The page CMUX_MOBILE_DEMO_BROWSER_URL names (setup's intro screenshot shows
+                // cmux.com, Aziz 2026-12-02), else a dev server on the Mac.
                 let url = ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_BROWSER_URL"].flatMap { URL(string: $0) }
                     ?? URL(string: "http://localhost:4321")
-                shell.store.workspaces[w].tabs[t].title = "Preview"
-                shell.store.workspaces[w].tabs[t].subtitle = "localhost:\(url?.port ?? 4321)"
+                let host = url?.host() ?? "localhost"
+                shell.store.workspaces[w].tabs[t].title = host == "localhost" ? "Preview" : host
+                shell.store.workspaces[w].tabs[t].subtitle = url?.port.map { "\(host):\($0)" } ?? host
                 shell.store.workspaces[w].tabs[t].url = url
             }
             shell.store.requestOpen(tabID: tab, in: "ws-cmux")
