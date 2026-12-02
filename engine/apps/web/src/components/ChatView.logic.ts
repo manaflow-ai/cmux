@@ -17,7 +17,10 @@ import {
 } from "@cmux-engine/shared/orchestrationV2ThreadError";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
-import { applyClaudePromptEffortPrefix, resolvePromptInjectedEffort } from "@cmux-engine/shared/model";
+import {
+  applyClaudePromptEffortPrefix,
+  resolvePromptInjectedEffort,
+} from "@cmux-engine/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
 import { sanitizeThreadErrorMessage, thrownErrorMessage } from "@cmux-engine/client-runtime/errors";
 import type { EnvironmentThread, ThreadStructure } from "@cmux-engine/client-runtime/state/shell";
@@ -106,6 +109,7 @@ import type { DesktopPreviewOverlay } from "../previewStateStore";
 import type { RightPanelSurface } from "../rightPanelStore";
 import {
   NO_PROVIDER_MODEL_SELECTION,
+  resolveReadyNewThreadProviderEntry,
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
 } from "../providerInstances";
@@ -524,7 +528,15 @@ export function resolveComposerProviderSelection(input: {
       (!lockedContinuationGroupKey || entry.continuationGroupKey === lockedContinuationGroupKey) &&
       (!requiresExactInstance || entry.instanceId === input.lockedInstanceId),
   );
+  // A chat that has not started (a new chat, a draft) takes the first ready candidate, else the
+  // first ready provider (resolveReadyNewThreadProviderEntry): never one the engine refuses or that
+  // is not installed while another is ready. A started chat keeps its provider.
+  const readyForNewThread =
+    input.lockedProvider === null
+      ? resolveReadyNewThreadProviderEntry(compatibleEntries, input.candidateInstanceIds)
+      : undefined;
   const selectedProviderEntry =
+    readyForNewThread ??
     input.candidateInstanceIds
       .map((candidate) =>
         compatibleEntries.find(

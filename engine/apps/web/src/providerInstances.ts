@@ -279,18 +279,60 @@ export function resolveDefaultProviderModelSelection(
   return model ? { instanceId, model } : null;
 }
 
+/** The fixed order a new chat's default tries providers in, after the person's last pick. */
+const NEW_THREAD_DRIVER_ORDER: ReadonlyArray<string> = ["claudeAgent", "codex", "cursor"];
+
+/**
+ * True when a new chat may default to `entry`: enabled, installed, available and healthy, signed
+ * in, and not a version the engine refuses (`compatibilityAdvisory` "broken", "Codex 0.0.0 is
+ * known to be broken"). A provider that is not ready is never a default, only a person's pick.
+ */
+export function isProviderInstanceReadyForNewThread(entry: ProviderInstanceEntry): boolean {
+  return (
+    isProviderInstanceHealthy(entry) &&
+    entry.installed &&
+    entry.snapshot.auth.status !== "unauthenticated" &&
+    entry.snapshot.compatibilityAdvisory?.status !== "broken"
+  );
+}
+
+/**
+ * The provider a new chat defaults to: the first of `preferred` (the person's last-used provider,
+ * then the chat's own defaults) that is ready, else the first ready one in the fixed order
+ * (Claude, Codex, Cursor, then the rest as listed). Undefined when none is ready.
+ */
+export function resolveReadyNewThreadProviderEntry(
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+  preferred: ReadonlyArray<ProviderInstanceId | null | undefined>,
+): ProviderInstanceEntry | undefined {
+  const ready = entries.filter(isProviderInstanceReadyForNewThread);
+  for (const instanceId of preferred) {
+    const match =
+      instanceId == null ? undefined : ready.find((entry) => entry.instanceId === instanceId);
+    if (match) return match;
+  }
+  const rank = (entry: ProviderInstanceEntry) => {
+    const index = NEW_THREAD_DRIVER_ORDER.indexOf(entry.driverKind);
+    return index === -1 ? NEW_THREAD_DRIVER_ORDER.length : index;
+  };
+  return ready.toSorted((left, right) => rank(left) - rank(right))[0];
+}
+
 export function resolveProjectDefaultProviderModelSelection(
   providers: ReadonlyArray<ServerProvider>,
   settings: ServerSettings,
   projectId: ProjectId | null,
 ): ModelSelection | null {
   const entries = providerInstanceEntriesFor(providers, settings, projectId);
-  // Matches resolveComposerProviderSelection: the first driver group wins before any other.
+  // A ready provider first (Claude, Codex, Cursor), so a new chat never defaults to one the engine
+  // refuses while another is ready; with none ready, as before: the first driver group wins.
   const entry =
+    resolveReadyNewThreadProviderEntry(entries, []) ??
     resolveSelectableProviderInstanceEntry(
       entries.filter((candidate) => candidate.driverKind === entries[0]?.driverKind),
       undefined,
-    ) ?? resolveSelectableProviderInstanceEntry(entries, undefined);
+    ) ??
+    resolveSelectableProviderInstanceEntry(entries, undefined);
   const model = entry ? getDefaultProviderInstanceModel(providers, entry.instanceId) : undefined;
   return entry && model ? { instanceId: entry.instanceId, model } : null;
 }
