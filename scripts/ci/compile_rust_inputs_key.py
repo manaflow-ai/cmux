@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The input key of cmux-next-fast-gates.yml's `compile (changed cmux-tui crates)`: what its compile reads, as one hash.
 
-The job reuses a green compile of the same merged tree or selected inputs. Both keys also include the
-base-to-merge change. The base determines which targets get checked and which lint spans belong to the PR,
-so the same merged source can have different verdicts if its base assigns those lines differently.
+The job reuses a green compile of the same merged tree or selected inputs. Both keys include the
+base-to-merge change, resolved Clippy invocation, and effective Rust toolchain. The base determines which
+targets get checked and which lint spans belong to the PR.
 
 The selected-input key covers the packages `.github/scripts/cmux-tui-clippy-changed.py`
 selects (`--selected-out`: the changed workspace members and every member that depends on one), and what a
@@ -17,7 +17,7 @@ those paths at HEAD. A base commit that touches none of those paths and leaves t
 Anything unread (no names, an unknown package, an unreadable manifest or blob) prints no key, and no key is no reuse.
 Only a pull request run reuses (.github/actions/tree-result): a push to the base, and so every nightly input, compiles.
 
-    compile_rust_inputs_key.py (--names FILE | --merged-tree) --base SHA [--repo ROOT] [--rev HEAD]
+    compile_rust_inputs_key.py (--names FILE | --merged-tree) --base SHA --scope HASH --toolchain HASH [--repo ROOT] [--rev HEAD]
 
 Tests: tests/test_ci_compile_rust_inputs_key.py.
 """
@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import posixpath
+import re
 import subprocess
 import sys
 import tomllib
@@ -40,7 +41,7 @@ import git_tree  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = "cmux-tui"
-KEY_VERSION = "compile-rust-inputs-2"
+KEY_VERSION = "compile-rust-inputs-3"
 # cargo-hakari's member: the compile names it beside the selection when the target holds the base seed
 # (cmux-tui-clippy-changed.py seeded_scope), so its manifest is always an input.
 HACK = "cmux-workspace-hack"
@@ -53,6 +54,9 @@ JOB_FILES = (
     "scripts/ci/compile_rust_inputs_key.py",
     "scripts/ci/cargo_test_verdict.py",
     "scripts/ci/affected-jobs.json",
+    "scripts/ci/git_tree.py",
+    "scripts/ci/warnings_policy.py",
+    "scripts/ci/clippy-base-seed.sh",
     ".github/actions/setup-cmux-tui-rust/",
     ".github/actions/tree-result/",
     "scripts/ci/apt-ensure.sh",
@@ -99,10 +103,10 @@ def change_id(repo: Path, base: str, rev: str) -> str:
     return hashlib.sha256(changed).hexdigest()
 
 
-def key(tree: git_tree.GitTree, names: list[str], workspace_inputs: list[str], change: str) -> str:
+def key(tree: git_tree.GitTree, names: list[str], workspace_inputs: list[str], comparison: str) -> str:
     entries = tree.entries()
     names = sorted(set(names))
-    digest = hashlib.sha256(f"{KEY_VERSION}\0{change}\0{','.join(names)}\0".encode())
+    digest = hashlib.sha256(f"{KEY_VERSION}\0{comparison}\0{','.join(names)}\0".encode())
     for entry in inputs(tree, names, workspace_inputs):
         path = entry.rstrip("/")
         found = entries.get(path)
@@ -119,14 +123,19 @@ def main(argv: list[str] | None = None) -> int:
     scope.add_argument("--names", type=Path, help="cmux-tui-clippy-changed.py --selected-out's file")
     scope.add_argument("--merged-tree", action="store_true", help="key the whole merge tree")
     parser.add_argument("--base", required=True, help="the base used to select targets and attribute lints")
+    parser.add_argument("--scope", required=True, help="the resolved Clippy command reported by the selector")
+    parser.add_argument("--toolchain", required=True, help="hash of the effective Rust toolchain")
     parser.add_argument("--repo", type=Path, default=ROOT)
     parser.add_argument("--rev", default="HEAD")
     args = parser.parse_args(argv)
     try:
+        if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (args.scope, args.toolchain)):
+            raise ValueError("no resolved Clippy scope or toolchain")
         change = change_id(args.repo, args.base, args.rev)
+        comparison = f"{change}-{args.scope}-{args.toolchain}"
         if args.merged_tree:
             tree_id = git_bytes(args.repo, "rev-parse", "--verify", f"{args.rev}^{{tree}}").decode().strip()
-            value = f"{tree_id}-{change}"
+            value = hashlib.sha256(f"{KEY_VERSION}-{tree_id}-{comparison}".encode()).hexdigest()
         else:
             names = [n.strip() for n in args.names.read_text(encoding="utf-8").splitlines() if n.strip()]
             workspace_inputs = json.loads((args.repo / "scripts/ci/affected-jobs.json").read_text(encoding="utf-8"))[
@@ -134,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
             if not names:
                 raise ValueError("no selected packages")
             with git_tree.GitTree(args.repo, args.rev) as tree:
-                value = key(tree, names, workspace_inputs, change)
+                value = key(tree, names, workspace_inputs, comparison)
     except (OSError, ValueError, KeyError, git_tree.Unreadable, subprocess.SubprocessError) as why:
         print(f"compile_rust_inputs_key: no key ({type(why).__name__}: {why}); the job compiles", file=sys.stderr)
         return 0

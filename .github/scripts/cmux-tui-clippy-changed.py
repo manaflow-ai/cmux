@@ -129,6 +129,7 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict, deque
 import fnmatch
+import hashlib
 import importlib.util
 import json
 import os

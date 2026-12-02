@@ -123,13 +123,14 @@ class InputsKeyTest(unittest.TestCase):
         self.repo.commit()
         self.assertNotEqual(self.repo.key(["a"]), before)
 
-    def run_key(self, *args: str) -> tuple[str, str]:
+    def run_key(self, *args: str, scope: str = "a" * 64, toolchain: str = "b" * 64) -> tuple[str, str]:
         # Use files outside the fixture repository so Git never includes them in the change.
         with tempfile.TemporaryDirectory() as output_dir:
             out = Path(output_dir) / "github_output"
             out.touch()
             done = subprocess.run([sys.executable, str(ROOT / "scripts/ci/compile_rust_inputs_key.py"),
-                                   "--repo", self.tmp.name, *args], capture_output=True, text=True,
+                                   "--repo", self.tmp.name, "--scope", scope, "--toolchain", toolchain, *args],
+                                  capture_output=True, text=True,
                                   env={**os.environ, "GITHUB_OUTPUT": str(out)})
             self.assertEqual(done.returncode, 0, done.stderr)
             return out.read_text(encoding="utf-8"), done.stderr
@@ -160,6 +161,22 @@ class InputsKeyTest(unittest.TestCase):
         self.assertEqual(key, "")
         self.assertIn("no key", diagnostic)
 
+    def test_scope_and_toolchain_are_required_inputs_for_both_keys(self):
+        self.repo.write("scripts/ci/affected-jobs.json", '{"workspace_inputs": []}\n')
+        self.repo.commit()
+        with tempfile.TemporaryDirectory() as directory:
+            names = Path(directory) / "names"
+            names.write_text("a\n", encoding="utf-8")
+            for mode in (("--merged-tree",), ("--names", str(names))):
+                with self.subTest(mode=mode):
+                    args = (*mode, "--base", "HEAD")
+                    before, _ = self.run_key(*args)
+                    self.assertTrue(before.startswith("key="), before)
+                    self.assertNotEqual(before, self.run_key(*args, scope="c" * 64)[0])
+                    self.assertNotEqual(before, self.run_key(*args, toolchain="c" * 64)[0])
+                    self.assertEqual(self.run_key(*args, scope="")[0], "")
+                    self.assertEqual(self.run_key(*args, toolchain="")[0], "")
+
     def test_an_unknown_package_is_no_key(self):
         self.repo.write("scripts/ci/affected-jobs.json", '{"workspace_inputs": []}\n')
         self.repo.commit()
@@ -183,10 +200,11 @@ class WorkflowTest(unittest.TestCase):
                      "Install zig"):
             self.assertGreater(names.index(name), at + 1)
         tree_key = steps[ids.index("tree-key")]
+        self.assertLess(ids.index("compile-size"), ids.index("tree-key"))
         self.assertIn(' --merged-tree --base "$(git rev-parse HEAD^1)"', tree_key["run"])
-        self.assertIn('base="$(git rev-parse HEAD^1)"', steps[at]["run"])
-        self.assertIn('--names "$names" --base "$base"', steps[at]["run"])
-        self.assertIn("github.event_name == 'pull_request'", steps[at]["if"])
+        self.assertIn("github.event_name == 'pull_request'", tree_key["if"])
+        self.assertIn(' --names "$names" --base "$(git rev-parse HEAD^1)"', steps[at]["run"])
+        self.assertIn("steps.tree-key.outputs.key != ''", steps[at]["if"])
         self.assertEqual(steps[at + 1]["with"]["job"], "compile-rust-inputs")
         for step in steps[at + 2:]:
             cond = step.get("if", "")
@@ -198,7 +216,12 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(sorted(s["with"]["job"] for s in saves), ["compile-rust", "compile-rust-inputs"])
         for save in saves:
             self.assertIn("steps.compile.outcome == 'success'", save["if"])
-            self.assertIn("github.event_name == 'pull_request'", save["if"])
+            self.assertIn("steps.compile.outputs.receipt_scope == steps.compile-size.outputs.receipt_scope", save["if"])
+            self.assertIn("steps.compile-serial.outputs.receipt_scope == steps.compile-size.outputs.receipt_scope", save["if"])
+        for step in (compile_step, steps[ids.index("compile-serial")]):
+            self.assertIn("--receipt-scope", step["run"])
+            self.assertEqual(step["env"]["CMUX_CLIPPY_BASE_VERDICT"],
+                             steps[ids.index("compile-size")]["env"]["CMUX_CLIPPY_BASE_VERDICT"])
 
 
 if __name__ == "__main__":

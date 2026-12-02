@@ -49,6 +49,37 @@ class SeedMarkerRerun(unittest.TestCase):
     def test_without_keep_one_run_consumes_the_marker(self):
         self.assertEqual(self.scope(None), ["--workspace"])
         self.assertFalse(self.marker.exists())
+
+    def test_planning_reads_the_seed_without_changing_it(self):
+        scope_marker = self.marker.with_name(self.mod.SEED_SCOPE)
+        with mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": self.tmp.name}):
+            args = self.mod.seeded_scope(["-p", "acpmux"], [], consume=False)
+        self.assertEqual(args, ["--workspace"])
+        self.assertTrue(self.marker.is_file())
+        self.assertFalse(scope_marker.exists())
+
+    def test_only_a_complete_clean_check_emits_the_planned_scope(self):
+        root = pathlib.Path(self.tmp.name)
+        output = root / "output"
+        size = root / "size"
+        args = ["--repo", str(root), "--lints-on-changed-lines", "--receipt-scope"]
+        good = self.mod.ClippyRun(0, [], None, [], 0, 0)
+        lint_only = self.mod.ClippyRun(1, [], None, [], 0, 1)
+        with (mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}),
+              mock.patch.object(self.mod.fmt_changed, "packages", return_value=set()),
+              mock.patch.object(self.mod.fmt_changed, "changed", return_value=None),
+              mock.patch.object(self.mod, "workspace_of", return_value=({"acpmux": "acpmux"}, {}, {}, {}, {}, {})),
+              mock.patch.object(self.mod, "changed_line_lints", return_value=0),
+              mock.patch.object(self.mod, "run_split", side_effect=[good, lint_only])):
+            self.assertEqual(self.mod.main([*args, "--size-out", str(size)]), 0)
+            planned = output.read_text()
+            self.assertRegex(planned, r"^receipt_scope=[0-9a-f]{64}\n$")
+            output.write_text("")
+            self.assertEqual(self.mod.main(args), 0)
+            self.assertEqual(output.read_text(), planned)
+            output.write_text("")
+            self.assertEqual(self.mod.main(args), 0)
+            self.assertEqual(output.read_text(), "")
         self.assertEqual(self.scope(None), ["-p", "acpmux"])
 
     def test_the_step_keeps_the_marker_for_both_passes_and_drops_it_after(self):

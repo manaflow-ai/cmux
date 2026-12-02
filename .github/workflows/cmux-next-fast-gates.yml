@@ -1303,20 +1303,255 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: python3 scripts/ci/same_head_compile_wait.py --repo "$REPO" --sha "$HEAD_SHA" --run-id "$RUN_ID" --max-wait 900
 
-      # A green compile of the same merged tree is this job's verdict again: label events (full-ci, ready-to-land) and
-      # reruns start a fresh run on an unchanged head, and 1,539 of 8,350 compile minutes in 6 h (08-14Z 2026-11-30,
-      # timing feed, 73 of 457 jobs) were on a head this job had already passed. The key is the merge's whole tree
-      # (every source, lock, toolchain file and this workflow) and the change against its first parent. The change
-      # selects the Clippy targets and determines which lines can fail the PR. Only PR events reuse these receipts.
-      - name: Key this compile by the merged tree
-        id: tree-key
-        if: ${{ github.event_name == 'pull_request' }}
+      - name: Set up pinned Rust
+        timeout-minutes: 5
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Cap cargo jobs at this runner's memory
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
+          [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
+          # clippy-driver on acpmux --all-targets peaks at 9.2 GiB by itself (-j1, /usr/bin/time -v, 2026-11-29, head and
+          # base alike), so 6 GiB a job let -j4 in a 24 GiB slot SIGKILL it (cmux#68110, jobs 141468705714 and its rerun).
+          jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
+          [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
+
+      - name: Link the pool warm clippy target
+        id: pool-link
+        if: ${{ (format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-')) }}
+        timeout-minutes: 4
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          disk="$(bash scripts/ci/machine-channel-warm-target.sh pool-dir clippy-x86_64-unknown-linux-gnu)"
+          [[ -n "$disk" ]] || exit 0
+          hit="$(bash scripts/ci/machine-channel-warm-target.sh probe "$disk" clippy-x86_64-unknown-linux-gnu)"
+          echo "pool warm clippy target: $hit at $disk"
+          echo "disk=$disk" >> "$GITHUB_OUTPUT"
+          [[ "$hit" == hit ]] || exit 0
+          bash scripts/ci/machine-channel-warm-target.sh restore "$disk" clippy-x86_64-unknown-linux-gnu
+          if [[ "$(readlink cmux-tui/target 2>/dev/null || true)" == "$disk/target" ]]; then echo "linked=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Restore the cargo build cache
+        id: rust-cache
+        if: ${{ (steps.pool-link.outputs.linked != 'true') }}
+        timeout-minutes: 6
+        continue-on-error: true
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
+          cache-bin: false
+          workspaces: cmux-tui -> target
+          shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          save-if: false
+
+      # An entry cmux-tui-spec.yml saved on a pool slot held cmux-tui/target as a link into that slot's tree, so cargo
+      # failed: "failed to create directory `.../cmux-tui/target`: Not a directory (os error 20)" (job 141509345167).
+      # The pool link above is not taken on this path, so any link here came from the cache.
+      - name: Drop a cmux-tui/target link the cargo cache restored
+        if: ${{ (steps.pool-link.outputs.linked != 'true') }}
         timeout-minutes: 1
         continue-on-error: true
-        run: python3 scripts/ci/compile_rust_inputs_key.py --merged-tree --base "$(git rev-parse HEAD^1)"
+        run: |
+          if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
+
+      # The clippy base seed (below) is built under the fleet step's CARGO_HOME, and Cargo fingerprints a registry
+      # crate by its absolute source path: under ~/.cargo the seed's registry units would all recheck, so read it under
+      # the seed's path (the seed writer's step, cmux-tui-clippy-seed.yml). Before the R2 key: the registry lands there.
+      - name: Build under the clippy seed's CARGO_HOME
+        if: ${{ (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true') }}
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          have="${CARGO_HOME:-$HOME/.cargo}"
+          # Shared by every runner user on the box (clippy-base-seed.sh prepare_cargo_home): on the Hetzner pool the old
+          # mkdir+chown gave it to the first slot's user and the other 15 slots skipped the seed (job 141573963774).
+          if ! want="$(bash scripts/ci/clippy-base-seed.sh cargo-home-prepare)"; then echo "the seed is skipped"; exit 0; fi
+          for name in config.toml config credentials.toml; do
+            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
+          done
+          echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$want (was $have)"
+
+      # The GitHub cache is over its 10 GB cap and holds no cmux-tui-pr-clippy entry, and the pool's warm target is
+      # per runner slot (32 of 35 sampled jobs on 2026-11-29 drew a new slot), so this job built cold: 14.6 min median
+      # over 48 green runs, 20 min on job 141391262898. cmux-tui-spec.yml's clippy job saves its target to R2 under
+      # this key (same workspace path, so the same hash); restore only, and cargo's fingerprints rebuild what
+      # changed since.
+      - name: Key the cargo build in R2
+        id: r2-cargo-key
+        if: ${{ (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' && steps.rust-cache.outputs.cache-hit != 'true') }}
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          # The same key as cmux-tui-spec.yml's clippy job computes.
+          inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
+            | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
+          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
+          {
+            echo "target-prefix=cmux-tui-spec-clippy-cargo-v2-$workspace-"
+            echo "target-key=cmux-tui-spec-clippy-cargo-v2-$workspace-$inputs"
+            echo "registry-prefix=cmux-tui-spec-cargo-registry-v1-"
+            echo "registry-key=cmux-tui-spec-cargo-registry-v1-$inputs"
+            echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry"
+          } >> "$GITHUB_OUTPUT"
+
+      # The R2 cmux-tui/target entry (below) is dependencies only (cargo_target_strip.py), so every run still rebuilt the workspace
+      # crates: 14.7-18.1 min median compile step per hour 15-18Z 2026-11-29 after #68260 (timing feed, ~100 jobs an
+      # hour, 19.5 runner-min per merged PR 13-17Z). cmux-tui-clippy-seed.yml writes the base's whole-workspace clippy
+      # build (dependencies plus the workspace delta with source mtimes) on feat-cmux-next, as cmux-tui-spec.yml's
+      # clippy job and the fleet's clippy-changed step read it: cargo then rechecks only what the change touched and
+      # its dependents. A miss leaves the compile on cmux-tui/target as before.
+      - name: Seed the compile target from the base's clippy build
+        id: clippy-seed
+        if: ${{ (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true') }}
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          dir="$GITHUB_WORKSPACE/.build/cmux-tui-clippy-target"
+          CARGO_INCREMENTAL=0 bash scripts/ci/clippy-base-seed.sh restore "$dir" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$(find "$dir" -maxdepth 4 -type d -name .fingerprint -print -quit 2>/dev/null)" ]]; then
+            echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          else
+            echo "clippy base seed: miss; the compile builds in cmux-tui/target" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Only on a seed miss: on a hit the compile runs in the seed's target dir and never reads cmux-tui/target, yet
+      # this restore still ran first, 114 s on job 141513312964 (2026-11-29, seed hit, then the 180 s seed restore).
+      # Nor after the seed step hit its own bound (outcome failure; the seed script itself always exits 0): it reads the
+      # same R2 bucket, and a host too slow for it spent this step's 4 min too before compiling cold anyway (job
+      # 141812822503, 2026-11-30: seed 6 min, this restore 4 min, then the cold compile; 38 min red).
+      - name: Restore the cargo build from R2
+        if: ${{ (steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '' && steps.clippy-seed.outcome != 'failure') }}
+        timeout-minutes: 4
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        with:
+          backend: r2
+          path: cmux-tui/target
+          key: ${{ steps.r2-cargo-key.outputs.target-key }}
+          restore-keys: ${{ steps.r2-cargo-key.outputs.target-prefix }}
+
+      - name: Restore the cargo registry from R2
+        if: ${{ (steps.r2-cargo-key.outputs.target-prefix != '') }}
+        timeout-minutes: 4
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        with:
+          backend: r2
+          path: ${{ steps.r2-cargo-key.outputs.registry }}
+          key: ${{ steps.r2-cargo-key.outputs.registry-key }}
+          restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
+
+      # A slot's tree is only ever filled by a job that records it, and this job never did: cmux-tui-spec.yml's clippy
+      # job alone recorded the slot's tree, so a slot that job had not run on logged "pool warm clippy target: miss"
+      # here every time (32 of 35 sampled jobs on 2026-11-29 drew a new slot) and the compile started from the cargo
+      # cache's different -p feature set: job 141549580123 (PR #67380, acpmux) compiled serde_json, indexmap and the
+      # workspace cold, 25 min, killed. A miss now seeds the slot's tree from the restores above (the first job's
+      # cmux-tui/target moves into it) and records after the compile, so the slot's next job rechecks only what changed.
+      - name: Seed the pool warm clippy target from the restores
+        id: pool-seed
+        if: ${{ (steps.pool-link.outputs.disk != '' && steps.pool-link.outputs.linked != 'true' && steps.clippy-seed.outputs.dir == '') }}
+        timeout-minutes: 4
+        continue-on-error: true
+        env:
+          POOL_DISK: ${{ steps.pool-link.outputs.disk }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci/machine-channel-warm-target.sh restore "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
+          if [[ "$(readlink cmux-tui/target 2>/dev/null || true)" == "$POOL_DISK/target" ]]; then echo "linked=true" >> "$GITHUB_OUTPUT"; fi
+
+      # cmux-tui-clippy-changed.py's own selection (the changed crates and their dependents), counted without linting.
+      # A fixed 25 min fit 4 crates and killed 10 (job 141549580123: clippy 15 min, then the test modules). Cold, a
+      # crate costs about 3 min at -j1; 25 min floor, 60 cap.
+      # A target no seed or restore filled (all three timed out on job 141812822503, PR #68812, 2026-11-30) builds
+      # the workspace's 562 dependencies first: 16 min at -j3 before the 2 selected crates, done at 25m06s, killed 6 s
+      # past the 25-min bound with no compile error. Fewer than 200 fingerprints in the target the compile uses reads
+      # as cold and adds 20 min.
+      # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml writes it on each feat-cmux-next push, one run at a time, for the
+      # members the base fails to compile): a member the base already fails and this change does not touch is left out,
+      # as the fleet clippy step does (scripts/ci/feat-parity-check.sh, trusted_base_reds()); every member the change
+      # touches is still compiled. Without it a base red failed every PR's compile after its whole run: the
+      # red of 16:16-18:18Z 2026-11-30 (#68156, fixed by #70089) failed 75 of 98 compile jobs at ~15 min each, against
+      # ~15 failures an hour before it, and each failure drew a rerun or a fresh push of the same head.
+      - name: Read the base's clippy verdict
+        id: base-verdict
+        if: ${{ github.repository == 'manaflow-ai/cmux' }}
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        run: |
+          set -uo pipefail
+          dir="$RUNNER_TEMP/clippy-base-verdict"
+          bash scripts/ci/clippy-base-seed.sh verdict "$dir" "$(git rev-parse HEAD^1)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -s "$dir/verdict.json" ]]; then echo "file=$dir/verdict.json" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Size the compile step's time bound
+        id: compile-size
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
+          CMUX_CLIPPY_BASE_VERDICT: ${{ steps.base-verdict.outputs.file }}
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/cmux-tui-compile-size"
+          names="$RUNNER_TEMP/cmux-tui-compile-names"
+          rm -f "$out" "$names"
+          if [[ -n "$CLIPPY_SEED_DIR" ]]; then export CARGO_TARGET_DIR="$CLIPPY_SEED_DIR"; fi
+          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" \
+            --base "$(git rev-parse HEAD^1)" --size-out "$out" --selected-out "$names" \
+            --lints-on-changed-lines --receipt-scope || true
+          n="$(tr -dc 0-9 < "$out" 2>/dev/null || true)"; n="${n:-0}"
+          # clippy-driver on acpmux --all-targets peaks at 9.2 GiB by itself (#68897). At the 6 GiB-a-rustc first pass
+          # (-j4 in a 24 GiB slot) the kernel SIGKILLed it beside its dependents, and the -j1 rerun then ran into this
+          # bound: 5 of 16 sampled compile reds 12:30-16:10Z 2026-11-30 (jobs 141903108372, 141927408128,
+          # 141989651012: killed at 14-25 min, timed out at 25-45), each drawing a rerun. With acpmux selected the first
+          # pass runs at 10 GiB a rustc (-j2), as the other acpmux clippy steps do; without it, at 6.
+          gib=6
+          if grep -qx acpmux "$names" 2>/dev/null; then gib=10; fi
+          echo "gib=$gib" >> "$GITHUB_OUTPUT"
+          minutes=$(( 15 + 3 * n )); (( minutes >= 25 )) || minutes=25
+          target="${CLIPPY_SEED_DIR:-cmux-tui/target}"
+          fingerprints="$(find -L "$target" -mindepth 3 -maxdepth 4 -type d -path '*/.fingerprint/*' 2>/dev/null | wc -l)"
+          warmth="warm ($fingerprints fingerprints)"
+          if (( fingerprints < 200 )); then minutes=$(( minutes + 20 )); warmth="cold ($fingerprints fingerprints): +20 min"; fi
+          (( minutes <= 60 )) || minutes=60
+          echo "minutes=$minutes" >> "$GITHUB_OUTPUT"
+          echo "- cmux-tui compile: $n package(s) selected, target $warmth, step bound $minutes min, $gib GiB a rustc" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The first parent determines target selection and lint ownership. The restored Clippy seed determines
+      # the exact Cargo commands. Reuse needs both, and a successful full check of those commands on this toolchain.
+      # If a newer base changes none of these inputs, the selected-input lookup still hits.
+      - name: Key this compile by the merged tree
+        id: tree-key
+        if: ${{ github.event_name == 'pull_request' && steps.compile-size.outputs.receipt_scope != '' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        env:
+          RECEIPT_SCOPE: ${{ steps.compile-size.outputs.receipt_scope }}
+        run: |
+          set -euo pipefail
+          toolchain="$(cd cmux-tui && { rustc -Vv && cargo -V && cargo clippy -V; } | sha256sum)"
+          toolchain="${toolchain%% *}"
+          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
+          python3 scripts/ci/compile_rust_inputs_key.py --merged-tree --base "$(git rev-parse HEAD^1)" \
+            --scope "$RECEIPT_SCOPE" --toolchain "$toolchain"
 
       - name: Reuse a green compile of this merged tree
         id: tree
+        if: ${{ steps.tree-key.outputs.key != '' }}
         timeout-minutes: 3
         continue-on-error: true
         uses: ./.github/actions/tree-result
@@ -1325,33 +1560,19 @@ jobs:
           job: compile-rust
           key: ${{ steps.tree-key.outputs.key }}
 
-      - name: Set up pinned Rust
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        timeout-minutes: 5
-        uses: ./.github/actions/setup-cmux-tui-rust
-
-      # The merged tree's key above changes with every base commit (about 50 an hour on 2026-11-30), so a base merge, or a
-      # land-tier label event whose merge commit took a newer base, compiled the same crates from the same files again:
-      # #70609's base-merge head 26 min, #70747's ready-to-land run a second 21 min on an unchanged head. This key is
-      # what the compile reads: the selected packages (the no-verdict selection, a superset of what the compile names),
-      # each one's crate inputs, the workspace files, every submodule's commit, this job's scripts, and the PR's
-      # changes relative to the base. Selection uses cargo metadata --no-deps, so the lookup can run before the
-      # Linux libraries, Ghostty submodule, or Zig install. CI_COMPILE_RUST_INPUTS_REUSE=0 turns it off.
       - name: Key this compile by what it reads
         id: inputs-key
-        if: ${{ steps.tree.outputs.hit != 'true' && github.event_name == 'pull_request' && format('{0}', vars.CI_COMPILE_RUST_INPUTS_REUSE) != '0' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.tree-key.outputs.key != '' && format('{0}', vars.CI_COMPILE_RUST_INPUTS_REUSE) != '0' }}
         timeout-minutes: 3
         continue-on-error: true
+        env:
+          RECEIPT_SCOPE: ${{ steps.compile-size.outputs.receipt_scope }}
+          RECEIPT_TOOLCHAIN: ${{ steps.tree-key.outputs.toolchain }}
         run: |
           set -euo pipefail
-          base="$(git rev-parse HEAD^1)"
-          names="$RUNNER_TEMP/cmux-tui-compile-inputs-names"
-          rm -f "$names"
-          CMUX_CLIPPY_BASE_VERDICT="" CARGO_TARGET_DIR="" python3 .github/scripts/cmux-tui-clippy-changed.py \
-            --repo "$GITHUB_WORKSPACE" --base "$base" --size-out "$RUNNER_TEMP/cmux-tui-compile-inputs-size" \
-            --selected-out "$names" >/dev/null 2>&1 || exit 0
-          [[ -s "$names" ]] || { echo "no selection: no inputs key, the job compiles"; exit 0; }
-          python3 scripts/ci/compile_rust_inputs_key.py --names "$names" --base "$base"
+          names="$RUNNER_TEMP/cmux-tui-compile-names"
+          python3 scripts/ci/compile_rust_inputs_key.py --names "$names" --base "$(git rev-parse HEAD^1)" \
+            --scope "$RECEIPT_SCOPE" --toolchain "$RECEIPT_TOOLCHAIN"
 
       - name: Reuse a green compile of the same inputs
         id: inputs
@@ -1378,228 +1599,6 @@ jobs:
         if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
         timeout-minutes: 5
         run: ./scripts/install-zig-ci.sh
-
-      - name: Cap cargo jobs at this runner's memory
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
-        timeout-minutes: 1
-        shell: bash
-        run: |
-          s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
-          [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
-          # clippy-driver on acpmux --all-targets peaks at 9.2 GiB by itself (-j1, /usr/bin/time -v, 2026-11-29, head and
-          # base alike), so 6 GiB a job let -j4 in a 24 GiB slot SIGKILL it (cmux#68110, jobs 141468705714 and its rerun).
-          jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
-          [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
-
-      - name: Link the pool warm clippy target
-        id: pool-link
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-')) }}
-        timeout-minutes: 4
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          disk="$(bash scripts/ci/machine-channel-warm-target.sh pool-dir clippy-x86_64-unknown-linux-gnu)"
-          [[ -n "$disk" ]] || exit 0
-          hit="$(bash scripts/ci/machine-channel-warm-target.sh probe "$disk" clippy-x86_64-unknown-linux-gnu)"
-          echo "pool warm clippy target: $hit at $disk"
-          echo "disk=$disk" >> "$GITHUB_OUTPUT"
-          [[ "$hit" == hit ]] || exit 0
-          bash scripts/ci/machine-channel-warm-target.sh restore "$disk" clippy-x86_64-unknown-linux-gnu
-          if [[ "$(readlink cmux-tui/target 2>/dev/null || true)" == "$disk/target" ]]; then echo "linked=true" >> "$GITHUB_OUTPUT"; fi
-
-      - name: Restore the cargo build cache
-        id: rust-cache
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.pool-link.outputs.linked != 'true') }}
-        timeout-minutes: 6
-        continue-on-error: true
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
-          add-rust-environment-hash-key: false
-          cache-bin: false
-          workspaces: cmux-tui -> target
-          shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
-          save-if: false
-
-      # An entry cmux-tui-spec.yml saved on a pool slot held cmux-tui/target as a link into that slot's tree, so cargo
-      # failed: "failed to create directory `.../cmux-tui/target`: Not a directory (os error 20)" (job 141509345167).
-      # The pool link above is not taken on this path, so any link here came from the cache.
-      - name: Drop a cmux-tui/target link the cargo cache restored
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.pool-link.outputs.linked != 'true') }}
-        timeout-minutes: 1
-        continue-on-error: true
-        run: |
-          if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
-
-      # The clippy base seed (below) is built under the fleet step's CARGO_HOME, and Cargo fingerprints a registry
-      # crate by its absolute source path: under ~/.cargo the seed's registry units would all recheck, so read it under
-      # the seed's path (the seed writer's step, cmux-tui-clippy-seed.yml). Before the R2 key: the registry lands there.
-      - name: Build under the clippy seed's CARGO_HOME
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true') }}
-        timeout-minutes: 1
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          have="${CARGO_HOME:-$HOME/.cargo}"
-          # Shared by every runner user on the box (clippy-base-seed.sh prepare_cargo_home): on the Hetzner pool the old
-          # mkdir+chown gave it to the first slot's user and the other 15 slots skipped the seed (job 141573963774).
-          if ! want="$(bash scripts/ci/clippy-base-seed.sh cargo-home-prepare)"; then echo "the seed is skipped"; exit 0; fi
-          for name in config.toml config credentials.toml; do
-            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
-          done
-          echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
-          echo "CARGO_HOME=$want (was $have)"
-
-      # The GitHub cache is over its 10 GB cap and holds no cmux-tui-pr-clippy entry, and the pool's warm target is
-      # per runner slot (32 of 35 sampled jobs on 2026-11-29 drew a new slot), so this job built cold: 14.6 min median
-      # over 48 green runs, 20 min on job 141391262898. cmux-tui-spec.yml's clippy job saves its target to R2 under
-      # this key (same workspace path, so the same hash); restore only, and cargo's fingerprints rebuild what
-      # changed since.
-      - name: Key the cargo build in R2
-        id: r2-cargo-key
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' && steps.rust-cache.outputs.cache-hit != 'true') }}
-        timeout-minutes: 1
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          # The same key as cmux-tui-spec.yml's clippy job computes.
-          inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
-            | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
-          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
-          {
-            echo "target-prefix=cmux-tui-spec-clippy-cargo-v2-$workspace-"
-            echo "target-key=cmux-tui-spec-clippy-cargo-v2-$workspace-$inputs"
-            echo "registry-prefix=cmux-tui-spec-cargo-registry-v1-"
-            echo "registry-key=cmux-tui-spec-cargo-registry-v1-$inputs"
-            echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry"
-          } >> "$GITHUB_OUTPUT"
-
-      # The R2 cmux-tui/target entry (below) is dependencies only (cargo_target_strip.py), so every run still rebuilt the workspace
-      # crates: 14.7-18.1 min median compile step per hour 15-18Z 2026-11-29 after #68260 (timing feed, ~100 jobs an
-      # hour, 19.5 runner-min per merged PR 13-17Z). cmux-tui-clippy-seed.yml writes the base's whole-workspace clippy
-      # build (dependencies plus the workspace delta with source mtimes) on feat-cmux-next, as cmux-tui-spec.yml's
-      # clippy job and the fleet's clippy-changed step read it: cargo then rechecks only what the change touched and
-      # its dependents. A miss leaves the compile on cmux-tui/target as before.
-      - name: Seed the compile target from the base's clippy build
-        id: clippy-seed
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true') }}
-        timeout-minutes: 6
-        continue-on-error: true
-        run: |
-          set -uo pipefail
-          dir="$GITHUB_WORKSPACE/.build/cmux-tui-clippy-target"
-          CARGO_INCREMENTAL=0 bash scripts/ci/clippy-base-seed.sh restore "$dir" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [[ -n "$(find "$dir" -maxdepth 4 -type d -name .fingerprint -print -quit 2>/dev/null)" ]]; then
-            echo "dir=$dir" >> "$GITHUB_OUTPUT"
-          else
-            echo "clippy base seed: miss; the compile builds in cmux-tui/target" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-
-      # Only on a seed miss: on a hit the compile runs in the seed's target dir and never reads cmux-tui/target, yet
-      # this restore still ran first, 114 s on job 141513312964 (2026-11-29, seed hit, then the 180 s seed restore).
-      # Nor after the seed step hit its own bound (outcome failure; the seed script itself always exits 0): it reads the
-      # same R2 bucket, and a host too slow for it spent this step's 4 min too before compiling cold anyway (job
-      # 141812822503, 2026-11-30: seed 6 min, this restore 4 min, then the cold compile; 38 min red).
-      - name: Restore the cargo build from R2
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '' && steps.clippy-seed.outcome != 'failure') }}
-        timeout-minutes: 4
-        continue-on-error: true
-        uses: ./.github/actions/cache-restore
-        env:
-          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
-        with:
-          backend: r2
-          path: cmux-tui/target
-          key: ${{ steps.r2-cargo-key.outputs.target-key }}
-          restore-keys: ${{ steps.r2-cargo-key.outputs.target-prefix }}
-
-      - name: Restore the cargo registry from R2
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '') }}
-        timeout-minutes: 4
-        continue-on-error: true
-        uses: ./.github/actions/cache-restore
-        env:
-          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
-        with:
-          backend: r2
-          path: ${{ steps.r2-cargo-key.outputs.registry }}
-          key: ${{ steps.r2-cargo-key.outputs.registry-key }}
-          restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
-
-      # A slot's tree is only ever filled by a job that records it, and this job never did: cmux-tui-spec.yml's clippy
-      # job alone recorded the slot's tree, so a slot that job had not run on logged "pool warm clippy target: miss"
-      # here every time (32 of 35 sampled jobs on 2026-11-29 drew a new slot) and the compile started from the cargo
-      # cache's different -p feature set: job 141549580123 (PR #67380, acpmux) compiled serde_json, indexmap and the
-      # workspace cold, 25 min, killed. A miss now seeds the slot's tree from the restores above (the first job's
-      # cmux-tui/target moves into it) and records after the compile, so the slot's next job rechecks only what changed.
-      - name: Seed the pool warm clippy target from the restores
-        id: pool-seed
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.pool-link.outputs.disk != '' && steps.pool-link.outputs.linked != 'true' && steps.clippy-seed.outputs.dir == '') }}
-        timeout-minutes: 4
-        continue-on-error: true
-        env:
-          POOL_DISK: ${{ steps.pool-link.outputs.disk }}
-        run: |
-          set -euo pipefail
-          bash scripts/ci/machine-channel-warm-target.sh restore "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
-          if [[ "$(readlink cmux-tui/target 2>/dev/null || true)" == "$POOL_DISK/target" ]]; then echo "linked=true" >> "$GITHUB_OUTPUT"; fi
-
-      # cmux-tui-clippy-changed.py's own selection (the changed crates and their dependents), counted without linting.
-      # A fixed 25 min fit 4 crates and killed 10 (job 141549580123: clippy 15 min, then the test modules). Cold, a
-      # crate costs about 3 min at -j1; 25 min floor, 60 cap.
-      # A target no seed or restore filled (all three timed out on job 141812822503, PR #68812, 2026-11-30) builds
-      # the workspace's 562 dependencies first: 16 min at -j3 before the 2 selected crates, done at 25m06s, killed 6 s
-      # past the 25-min bound with no compile error. Fewer than 200 fingerprints in the target the compile uses reads
-      # as cold and adds 20 min.
-      # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml writes it on each feat-cmux-next push, one run at a time, for the
-      # members the base fails to compile): a member the base already fails and this change does not touch is left out,
-      # as the fleet clippy step does (scripts/ci/feat-parity-check.sh, trusted_base_reds()); every member the change
-      # touches is still compiled. Without it a base red failed every PR's compile after its whole run: the
-      # red of 16:16-18:18Z 2026-11-30 (#68156, fixed by #70089) failed 75 of 98 compile jobs at ~15 min each, against
-      # ~15 failures an hour before it, and each failure drew a rerun or a fresh push of the same head.
-      - name: Read the base's clippy verdict
-        id: base-verdict
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && github.repository == 'manaflow-ai/cmux' }}
-        timeout-minutes: 2
-        continue-on-error: true
-        env:
-          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
-        run: |
-          set -uo pipefail
-          dir="$RUNNER_TEMP/clippy-base-verdict"
-          bash scripts/ci/clippy-base-seed.sh verdict "$dir" "$(git rev-parse HEAD^1)" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [[ -s "$dir/verdict.json" ]]; then echo "file=$dir/verdict.json" >> "$GITHUB_OUTPUT"; fi
-
-      - name: Size the compile step's time bound
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
-        id: compile-size
-        timeout-minutes: 2
-        continue-on-error: true
-        env:
-          CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
-        run: |
-          set -uo pipefail
-          out="$RUNNER_TEMP/cmux-tui-compile-size"
-          names="$RUNNER_TEMP/cmux-tui-compile-names"
-          rm -f "$out" "$names"
-          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$(git rev-parse HEAD^1)" --size-out "$out" --selected-out "$names" >/dev/null 2>&1 || true
-          n="$(tr -dc 0-9 < "$out" 2>/dev/null || true)"; n="${n:-0}"
-          # clippy-driver on acpmux --all-targets peaks at 9.2 GiB by itself (#68897). At the 6 GiB-a-rustc first pass
-          # (-j4 in a 24 GiB slot) the kernel SIGKILLed it beside its dependents, and the -j1 rerun then ran into this
-          # bound: 5 of 16 sampled compile reds 12:30-16:10Z 2026-11-30 (jobs 141903108372, 141927408128,
-          # 141989651012: killed at 14-25 min, timed out at 25-45), each drawing a rerun. With acpmux selected the first
-          # pass runs at 10 GiB a rustc (-j2), as the other acpmux clippy steps do; without it, at 6.
-          gib=6
-          if grep -qx acpmux "$names" 2>/dev/null; then gib=10; fi
-          echo "gib=$gib" >> "$GITHUB_OUTPUT"
-          minutes=$(( 15 + 3 * n )); (( minutes >= 25 )) || minutes=25
-          target="${CLIPPY_SEED_DIR:-cmux-tui/target}"
-          fingerprints="$(find -L "$target" -mindepth 3 -maxdepth 4 -type d -path '*/.fingerprint/*' 2>/dev/null | wc -l)"
-          warmth="warm ($fingerprints fingerprints)"
-          if (( fingerprints < 200 )); then minutes=$(( minutes + 20 )); warmth="cold ($fingerprints fingerprints): +20 min"; fi
-          (( minutes <= 60 )) || minutes=60
-          echo "minutes=$minutes" >> "$GITHUB_OUTPUT"
-          echo "- cmux-tui compile: $n package(s) selected, target $warmth, step bound $minutes min, $gib GiB a rustc" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Compile the changed cmux-tui crates and their dependents
         if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
@@ -1636,7 +1635,7 @@ jobs:
           # Both passes read the seed marker (the -j1 pass must lint `--workspace` too, or its `-p` resolve rebuilds
           # the seed's dependencies: 135 units at -j1 to the cap, job 141608623019); the step drops it after them.
           export CMUX_CLIPPY_SEED_MARKER_KEEP=1
-          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" --lints-on-changed-lines 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
+          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" --lints-on-changed-lines --receipt-scope 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
           if [[ $rc -ne 0 && "$CARGO_BUILD_JOBS" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
             echo "- cmux-tui compile: a rustc was killed at -j$CARGO_BUILD_JOBS after $((SECONDS - start)) s; the rest runs at -j1 in the next step" >> "$GITHUB_STEP_SUMMARY"
             echo "::notice title=cmux-tui compile::a rustc was killed at -j$CARGO_BUILD_JOBS (memory); running the rest at -j1"
@@ -1656,19 +1655,23 @@ jobs:
         timeout-minutes: ${{ fromJSON(steps.compile-size.outputs.minutes || 25) }}
         env:
           CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
+          CMUX_CLIPPY_BASE_VERDICT: ${{ steps.base-verdict.outputs.file }}
         run: |
           set -uo pipefail
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then export CARGO_TARGET_DIR="$CLIPPY_SEED_DIR" CARGO_INCREMENTAL=0; fi
           start=$SECONDS
           set +e
           export CMUX_CLIPPY_SEED_MARKER_KEEP=1
-          CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$(git rev-parse HEAD^1)" --lints-on-changed-lines; rc=$?
+          CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$(git rev-parse HEAD^1)" --lints-on-changed-lines --receipt-scope; rc=$?
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then rm -f -- "$CLIPPY_SEED_DIR/.cmux-clippy-workspace-seed"; fi
           echo "- cmux-tui compile at -j1 (clippy, compile errors and lints on changed lines): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
       - name: Record this merged tree's green compile
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && steps.compile.outcome == 'success' && steps.compile-serial.outcome != 'failure' && steps.compile-serial.outcome != 'cancelled' && github.event_name == 'pull_request' }}
+        if: >-
+          ${{ steps.tree-key.outputs.key != '' && steps.compile.outcome == 'success' &&
+            ((steps.compile.outputs.killed != 'true' && steps.compile.outputs.receipt_scope == steps.compile-size.outputs.receipt_scope) ||
+             (steps.compile-serial.outcome == 'success' && steps.compile-serial.outputs.receipt_scope == steps.compile-size.outputs.receipt_scope)) }}
         timeout-minutes: 3
         continue-on-error: true
         uses: ./.github/actions/tree-result
@@ -1678,7 +1681,10 @@ jobs:
           key: ${{ steps.tree-key.outputs.key }}
 
       - name: Record this compile's inputs as green
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && steps.compile.outcome == 'success' && steps.compile-serial.outcome != 'failure' && steps.compile-serial.outcome != 'cancelled' && github.event_name == 'pull_request' && steps.inputs-key.outputs.key != '' }}
+        if: >-
+          ${{ steps.inputs-key.outputs.key != '' && steps.compile.outcome == 'success' &&
+            ((steps.compile.outputs.killed != 'true' && steps.compile.outputs.receipt_scope == steps.compile-size.outputs.receipt_scope) ||
+             (steps.compile-serial.outcome == 'success' && steps.compile-serial.outputs.receipt_scope == steps.compile-size.outputs.receipt_scope)) }}
         timeout-minutes: 3
         continue-on-error: true
         uses: ./.github/actions/tree-result
