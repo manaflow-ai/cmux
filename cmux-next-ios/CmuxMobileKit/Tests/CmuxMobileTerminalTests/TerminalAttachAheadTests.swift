@@ -176,13 +176,16 @@ import Testing
 
     @Test func keptEventsAreBoundedAndSpoilOnce() {
         var kept = TerminalAheadEvents(byteLimit: 10)
-        #expect(!kept.append(.connection(.connecting(mac: nil))))
-        #expect(!kept.append(.output(Data("12345".utf8))))
+        let first = kept.append(.connection(.connecting(mac: nil)))
+        let second = kept.append(.output(Data("12345".utf8)))
+        #expect(!first && !second)
         #expect(kept.events.count == 2)
-        #expect(kept.append(.output(Data("678901".utf8))), "11 bytes past a 10 byte bound did not spoil")
+        let third = kept.append(.output(Data("678901".utf8)))
+        #expect(third, "11 bytes past a 10 byte bound did not spoil")
         #expect(kept.spoiled)
         #expect(kept.events.isEmpty, "a spoiled buffer kept its bytes")
-        #expect(!kept.append(.output(Data("x".utf8))), "spoiled twice")
+        let fourth = kept.append(.output(Data("x".utf8)))
+        #expect(!fourth, "spoiled twice")
         #expect(kept.events.isEmpty)
     }
 }
