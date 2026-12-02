@@ -242,6 +242,8 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         self.assertIn("refused", done.stdout)
 
     def test_a_refused_app_compile_is_no_verdict_never_red(self):
+        # Today's `cmux-ci compile-check` turns a refused submit into 69 itself; this holds the script to the same
+        # reading if a client ever exits 1 on one.
         refused = REFUSED.replace("script scripts/ci/feat-parity-check.sh takes", "compile-check takes")
         done = self.head_compile("app", self.env((0, ""), (1, refused)))
         self.assertEqual(done.returncode, 75, done.stdout)
@@ -250,6 +252,23 @@ class HeadCompileReadsTheClient(unittest.TestCase):
     def test_a_step_that_ran_red_is_red(self):
         # The control: a compile error is still red, though the step's own output quotes a refusal.
         done = self.head_compile("linux", self.env((1, RAN_RED)))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("linux red", done.stdout)
+
+    def test_a_refusal_while_following_a_step_is_no_verdict(self):
+        # Submitted, then a 4xx before cmux-ci read the step's end: the step's result is unknown, not red.
+        lost = ("cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)\n   Compiling cmux-cloud-api v0.1.0\n"
+                "cmux-ci: controller HTTP 404: no such job\nRepair: https://example.invalid/repair\n")
+        done = self.head_compile("linux", self.env((1, lost)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("linux red", done.stdout)
+
+    def test_a_read_step_end_is_the_verdict_even_glued_to_a_quoted_refusal(self):
+        # The step's own output ends on a quoted refusal with no final newline, so cmux-ci's "step ID failed on W"
+        # lands on the same line: the step's end was read, and its exit 1 is red.
+        glued = ("cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)\nerror[E0308]: mismatched types\n"
+                 "cmux-ci: controller HTTP 400: quoted by the step cmux-ci: step 9f2c41 failed on worker-1\n")
+        done = self.head_compile("linux", self.env((1, glued)))
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertIn("linux red", done.stdout)
 
