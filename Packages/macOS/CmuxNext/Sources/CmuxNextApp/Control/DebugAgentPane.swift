@@ -128,6 +128,13 @@ enum DebugAgentPane {
             }
             return .object(fields)
         }
+        if action == "context_menu" {
+            // A right-click's report and the native menu built from it (Open on Right, Go to Chat, the chat's rows).
+            guard let items = await view.debugContextMenu(selector: params["selector"]?.stringValue ?? "body") else {
+                return .object(["pane": .string(pane), "error": .string("no element matches the selector")])
+            }
+            return .object(["pane": .string(pane), "items": .array(items.map(JSONValue.string))])
+        }
         if action == "engine_location" {
             // The engine page's real location against what the pane meant it to show (the link's target).
             var members: [String: Any] = view.engineLink.debugState

@@ -24,7 +24,9 @@ enum AgentPaneOfferOpen {
         return { _ = header.jumpToSession(session) }
     }
 
+    /// An engine page names only threads of this computer's engine (`engine/apps/web/src/cmux/contextMenuReport.ts`:
+    /// a sidebar row, or the chat it shows), each one a chat this Mac opens in a tab, so any of them but the chat itself.
     @MainActor private static func allows(_ session: String, sender: Bool, chat: String, header: AgentPaneHeaderHooks, in model: AgentPaneModel) -> Bool {
-        session != chat && (sender || AgentPaneSideChat.holds(session, chat: chat, in: model) || header.isFamily(session, chat))
+        session != chat && (sender || model.host is EngineHost || AgentPaneSideChat.holds(session, chat: chat, in: model) || header.isFamily(session, chat))
     }
 }

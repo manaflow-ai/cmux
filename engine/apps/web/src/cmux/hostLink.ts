@@ -30,6 +30,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { buildThreadRouteParams, resolveThreadRouteTarget } from "../threadRoutes";
 import { isCmuxEngineBridgeAvailable } from "./bridgeTransport";
+import { installCmuxContextMenuReport } from "./contextMenuReport";
 import { CMUX_THREAD_ID, finishCmuxBootThread, isCmuxEmbedded } from "./embed";
 
 interface CmuxEngineHost {
@@ -134,6 +135,8 @@ export function startCmuxHostLink(router: AppRouter): void {
   };
 
   router.subscribe("onResolved", report);
+  // The native right-click menu's chat rows (Open on Right, Go to Chat).
+  installCmuxContextMenuReport(router);
   // The primary environment can arrive after the first route: a thread route reports its id then.
   appAtomRegistry.subscribe(primaryEnvironmentIdAtom, () => {
     last = "";
