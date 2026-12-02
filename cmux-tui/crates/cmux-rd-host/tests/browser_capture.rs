@@ -281,13 +281,19 @@ impl App {
 
     /// Exit status within the answer time (never waits forever).
     fn exit_code(self) -> Option<i32> {
-        let mut child = self.child;
+        self.exit().0
+    }
+
+    /// Waits for the worker to exit, then hands back its lines: nothing reads this end meanwhile,
+    /// so this process is not the end's last user while the worker reads.
+    fn exit(self) -> (Option<i32>, BufReader<UnixStream>) {
+        let App { mut child, lines, .. } = self;
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(child.wait());
         });
         match rx.recv_timeout(ANSWER) {
-            Ok(status) => status.ok().and_then(|status| status.code()),
+            Ok(status) => (status.ok().and_then(|status| status.code()), lines),
             Err(_) => panic!("the worker did not exit"),
         }
     }
@@ -382,6 +388,30 @@ fn browser_capture_answers_nothing_before_hello() {
     assert_eq!(app.exit_code(), Some(2));
 }
 
+/// `LOCAL_PEERTOKEN` names the last process to use the app's end of the pair, not the one that
+/// made it: a line another process wrote there (one that got hold of the descriptor) is refused
+/// and the worker ends, after a start-up check the app passed.
+#[test]
+fn browser_capture_refuses_a_line_another_process_wrote() {
+    let mut app = App::start();
+    app.hello();
+    let theirs = app.control.try_clone().unwrap();
+    let wrote = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("printf '%s\\n' \"$0\"")
+        .arg(json!({ "permissions": {} }).to_string())
+        .stdout(Stdio::from(OwnedFd::from(theirs)))
+        .status()
+        .unwrap();
+    assert!(wrote.success());
+    let (code, mut lines) = app.exit();
+    let mut text = String::new();
+    lines.read_line(&mut text).unwrap();
+    let line: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text:?}"));
+    assert_eq!(error_code(&line), "peer_refused", "{line}");
+    assert_eq!(code, Some(3));
+}
+
 /// The app numbers `sources` and `start` with two counters of its own, so the same id can be a
 /// listing and a capture at once: an error says which request it answers, and the app never
 /// reads a failed listing as the end of capture 1, nor a refused capture as listing 1's answer.
@@ -400,16 +430,21 @@ fn browser_capture_errors_name_the_request_they_answer() {
     app.send(&json!({ "request_permission": { "id": 1, "kind": "camera" } }));
     let line = app.answer();
     assert_eq!(
-        (&line["error"]["id"], &line["error"]["of"]),
-        (&json!(1), &json!("request_permission")),
+        (error_code(&line), &line["error"]["id"], &line["error"]["of"]),
+        ("bad_request", &json!(1), &json!("request_permission")),
         "{line}"
     );
     app.send(&json!({ "nonsense": { "id": 1 } }));
     let line = app.answer();
-    assert_eq!(line["error"]["of"], "nonsense", "{line}");
+    assert_eq!(
+        (error_code(&line), &line["error"]["of"]),
+        ("bad_request", &json!("nonsense")),
+        "{line}"
+    );
     // A line with no id answers no request: no `of` either.
     app.send(&json!({ "stop": {} }));
     let line = app.answer();
+    assert_eq!(error_code(&line), "bad_request", "{line}");
     assert!(line["error"].get("id").is_none() && line["error"].get("of").is_none(), "{line}");
 }
 
@@ -479,7 +514,9 @@ fn browser_capture_sends_each_frame_as_a_surface_from_the_worker_and_stops_on_st
 
     let mut last = 0;
     let mut version = None;
-    for _ in 0..5 {
+    // More frames than the worker's ring has surfaces (5): a surface the app let go is painted
+    // again, with that later frame's picture.
+    for _ in 0..12 {
         let message = app.frames.receive(ANSWER).expect("a frame");
         assert_eq!(message.pid, pid, "every frame's audit trailer names the worker");
         assert_eq!(*version.get_or_insert(message.pid_version), message.pid_version);
@@ -500,6 +537,30 @@ fn browser_capture_sends_each_frame_as_a_surface_from_the_worker_and_stops_on_st
     // Frames sent before the stop may still be queued; after them, nothing more comes.
     while app.frames.receive(Duration::ZERO).is_some() {}
     assert!(app.frames.receive(Duration::from_millis(500)).is_none(), "no frame after stop");
+}
+
+/// A frame waiting on the frame port is not painted over until the app takes it: the app, busy
+/// for three turns of the worker's ring (5 surfaces at 30 fps), still reads each frame's own
+/// picture.
+#[test]
+fn browser_capture_never_paints_over_a_frame_still_on_its_way() {
+    let mut app = App::start();
+    app.hello();
+    let ask = Ask::synthetic(31);
+    let token = ask.token(&app.key);
+    app.send(&ask.line(&token));
+    assert!(app.answer()["started"].is_object());
+    // The app is busy: the first frame waits on the port, and every later one finds it full.
+    std::thread::sleep(Duration::from_millis(500));
+    for _ in 0..3 {
+        let frame = app.frames.receive(ANSWER).expect("a frame").frame();
+        assert_eq!(
+            frame.marker,
+            Some((frame.sequence & 0xffff) as u32),
+            "frame {}'s surface holds its own picture",
+            frame.sequence
+        );
+    }
 }
 
 #[test]

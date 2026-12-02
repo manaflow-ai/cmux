@@ -14,9 +14,13 @@
 //!   (`LOCAL_PEERTOKEN`): it must be the process that started this one (the parent), and when
 //!   this helper is signed by a team, that process's running code must satisfy `anchor apple
 //!   generic` with this helper's own Team ID and a `com.cmuxterm.app*` signing identifier (as
-//!   `webrtc_child.rs` checks its child). Every later line must come from that same process (pid
-//!   and pid version). An ad hoc (DEV) helper has no team to compare: its grants are keyed to its
-//!   own code hash, so they are that dev build's alone, as with `__webrtc-host`.
+//!   `webrtc_child.rs` checks its child). `LOCAL_PEERTOKEN` names the last process to use the
+//!   app's end (XNU updates it on each send and receive there), so the worker reads it again
+//!   before each line and refuses one when another process (pid and pid version) used that end
+//!   last. That re-check is a second line: what keeps other processes off the channel is that the
+//!   app's end is close-on-exec and the app never hands it on, and the worker's ends reach no
+//!   process but this one. An ad hoc (DEV) helper has no team to compare: its grants are keyed to
+//!   its own code hash, so they are that dev build's alone, as with `__webrtc-host`.
 //! - Every capture carries the app's consent. The first line (`hello`) gives a 32-byte key;
 //!   each `start` carries `token = HMAC-SHA256(key, "cmux-capture-v1\n{kind}\n{source}\n{grant}\n
 //!   {browser}\n{origin}\n{not_after_ms}")`, minted by the app only when the person allowed that
@@ -71,8 +75,10 @@ pub const MAX_LIFETIME_MS: u64 = 60_000;
 const MAX_LINE: usize = 64 * 1024;
 /// Captures running at once (a page asks for one; a few tabs may share at once).
 const MAX_STREAMS: usize = 8;
-/// Frames sent and still retained here, so no surface is written while a message naming it is on
-/// its way (the receiver's contract: queue limit 1, a use count on receipt; src/mac/frame_port.rs).
+/// The last frames sent, never written again while listed (ScreenCaptureKit's stay retained here,
+/// the synthetic ring skips their slots), so no surface is written while a message naming it is
+/// on its way (the receiver's contract: queue limit 1, a use count on receipt;
+/// src/mac/frame_port.rs).
 const HELD_FRAMES: usize = 3;
 /// Frame rates a page may ask for.
 const FPS_RANGE: std::ops::RangeInclusive<u32> = 1..=60;
@@ -322,7 +328,7 @@ impl Worker {
                     return 1;
                 }
             }
-            // Every line comes from the process the start-up check accepted.
+            // The app's end was last used by the process the start-up check accepted (module doc).
             if let Err(e) = self.peer.same(libc::STDIN_FILENO) {
                 eprintln!("cmux-screen-sharing {MODE}: refused: {e}");
                 self.out.error(None, "peer_refused", &e);
@@ -620,8 +626,9 @@ impl Job {
     fn run(self, stop: &OwnedFd) {
         let ended = match self.source {
             Source::Display(display) => self.capture(
+                // `only:`: the consented display or none, never the main one in its place.
                 crate::mac::capture::Capture::start_for_session(
-                    &format!("id:{display}"),
+                    &format!("only:{display}"),
                     self.fps,
                     self.max_width,
                     true,
@@ -720,14 +727,14 @@ impl Job {
     /// the frames, at `fps`, until stopped. Exercises everything but ScreenCaptureKit.
     #[cfg(feature = "bench")]
     fn synthetic(&self, stop: &OwnedFd) -> Option<String> {
-        use crate::mac::synthetic::PixelBuffer;
+        use crate::mac::synthetic::Surface;
         let width = self.max_width.unwrap_or(640).clamp(640, 1920) & !1;
         let height = (width * 9 / 16) & !1;
-        // A ring longer than the frames held: the next one is never among those just sent.
-        let buffers: crate::Res<Vec<PixelBuffer>> =
-            (0..HELD_FRAMES + 2).map(|_| PixelBuffer::new(width, height)).collect();
-        let mut buffers = match buffers {
-            Ok(buffers) => buffers,
+        // Surfaces taken in turn; a busy one skips its tick, as a full queue skips a frame.
+        let surfaces: crate::Res<Vec<Surface>> =
+            (0..HELD_FRAMES + 2).map(|_| Surface::new(width, height)).collect();
+        let mut surfaces = match surfaces {
+            Ok(surfaces) => surfaces,
             Err(e) => {
                 self.out.answer_error("start", Some(self.id), "capture_failed", &e.to_string());
                 return None;
@@ -743,15 +750,18 @@ impl Job {
         let content = [0.0, 0.0, f64::from(width), f64::from(height)];
         let mut sequence = 0u64;
         let mut slot = 0usize;
+        // The slots of the last frames sent, never painted again while listed, as `capture` holds
+        // ScreenCaptureKit's: the receiver takes its use count only after it took the message.
+        let mut held = VecDeque::with_capacity(HELD_FRAMES + 1);
         loop {
             sequence += 1;
-            slot = (slot + 1) % buffers.len();
-            let Some(buffer) = buffers.get_mut(slot) else { return None };
-            let Some(surface) = buffer.io_surface() else { return Some("no surface".into()) };
-            // The receiver still holds it: this frame is skipped, as a full queue skips one.
-            if !crate::mac::frame_port::in_use(surface) {
+            slot = (slot + 1) % surfaces.len();
+            let surface = surfaces.get_mut(slot)?;
+            // Just sent, still waiting on the frame port (it reads in use while its Mach port is
+            // in flight), or held by the receiver: this tick is skipped.
+            if !held.contains(&slot) && !crate::mac::frame_port::in_use(surface.as_ptr()) {
                 let counter = u32::try_from(sequence & 0xffff).unwrap_or(0);
-                if let Err(e) = buffer.paint(&painter, (width, height), counter, counter) {
+                if let Err(e) = surface.paint(&painter, (width, height), counter, counter) {
                     return Some(e.to_string());
                 }
                 let info = FrameInfo {
@@ -761,8 +771,15 @@ impl Job {
                     content,
                     scale: 2.0,
                 };
-                if let Err(e) = self.send(surface, &info) {
-                    return Some(e);
+                match self.send(surface.as_ptr(), &info) {
+                    Ok(true) => {
+                        held.push_back(slot);
+                        if held.len() > HELD_FRAMES {
+                            held.pop_front();
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(e) => return Some(e),
                 }
             }
             // The frame pace: the stop pipe's wait doubles as the frame timer.
@@ -792,7 +809,8 @@ fn protocol_to_uptime_us(protocol_us: u64) -> i64 {
     i64::try_from(then).unwrap_or(0)
 }
 
-/// The control socket's peer, checked at start and on every line.
+/// The control socket's peer: the last process to use the app's end, checked at start and before
+/// every line (module doc, SECURITY).
 mod peer {
     use std::os::fd::RawFd;
 
