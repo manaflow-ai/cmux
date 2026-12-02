@@ -225,6 +225,42 @@ import Testing
         #expect(rig.reserved.autoresizingMask == [.width], "the end replaced the shower's mask")
     }
 
+    /// A mask set in the drag stays, empty included: the hold gives back only the mask it emptied itself. Shown, then
+    /// withdrawn before the drag ends, a hidden workspace keeps `withdraw`'s empty mask, so it does not follow later
+    /// resizes while hidden and its next show still waits for a redraw at the new size; shown into a card arrangement
+    /// (`arrangeOnScreen` empties the mask, `arrangeContent` sizes it), it keeps that arrangement's (#72708 review).
+    @Test func aMaskSetInTheDragStaysEvenWhenEmpty() {
+        let rig = makeRig()
+        defer { rig.window.close() }
+        rig.startLiveResize()
+        rig.step(width: 1500)
+        // `WindowRootView.show`, then `withdraw` before another step reaches it.
+        rig.reserved.setParked(false)
+        rig.reserved.frame = rig.host.bounds
+        rig.reserved.autoresizingMask = [.width, .height]
+        rig.reserved.isHidden = true
+        rig.reserved.setParked(true)
+        rig.reserved.autoresizingMask = []
+        rig.endLiveResize()
+        #expect(rig.reserved.autoresizingMask == [],
+                "the end gave a withdrawn workspace mask \(rig.reserved.autoresizingMask.rawValue)")
+
+        rig.reserved.isHidden = false
+        rig.startLiveResize()
+        rig.step(width: 1400)
+        // `WindowRootView.show`, then `arrangeOnScreen`.
+        rig.reserved.setParked(false)
+        rig.reserved.frame = NSRect(x: 0, y: 0, width: 700, height: 860)
+        rig.reserved.autoresizingMask = [.width, .height]
+        rig.reserved.autoresizingMask = []
+        rig.step(width: 1380)
+        #expect(rig.reserved.autoresizingMask == [],
+                "the next step gave an arranged workspace mask \(rig.reserved.autoresizingMask.rawValue)")
+        rig.endLiveResize()
+        #expect(rig.reserved.autoresizingMask == [],
+                "the end gave an arranged workspace mask \(rig.reserved.autoresizingMask.rawValue)")
+    }
+
     /// A live resize whose end never reaches the view: the next resize gives it the window's whole size, not its own
     /// change added to the held size.
     @Test func aResizeAfterAHoldWithNoEndTakesTheWindowsWholeSize() {
