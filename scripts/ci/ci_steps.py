@@ -1166,9 +1166,17 @@ def run_named_step(table: Table, name: str, out=sys.stdout, workers: int | None 
         return 2
     label = step.labels[0] if step.labels else None
     print(f"ci/run step: {name} (job {step.job}{', label ' + label if label else ''})", file=out, flush=True)
-    code = run_job(table, step.job, None, label, out=out, workers=workers, only=[name], store=None, root=root,
-                   tier="full", alone_on_red=True, strict=True)
-    return code
+    # The step sees its own name in CI_STEP_NAMED, so a step that runs only by name can tell this run from a routed one.
+    before = os.environ.get("CI_STEP_NAMED")
+    os.environ["CI_STEP_NAMED"] = name
+    try:
+        return run_job(table, step.job, None, label, out=out, workers=workers, only=[name], store=None, root=root,
+                       tier="full", alone_on_red=True, strict=True)
+    finally:
+        if before is None:
+            os.environ.pop("CI_STEP_NAMED", None)
+        else:
+            os.environ["CI_STEP_NAMED"] = before
 
 
 def read_paths(path: str | None) -> list[str] | None:
@@ -1227,7 +1235,6 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(route(table, paths, pr_scope=args.pr_scope, tier=args.tier), indent=1, sort_keys=True))
         return 0
     if args.command == "step":
-        os.environ["CI_STEP_NAMED"] = args.name
         return run_named_step(table, args.name, workers=args.workers or None, root=Path.cwd())
     if args.job not in table.jobs:
         parser.error(f"--job {args.job!r} is not one of {sorted(table.jobs)}")
@@ -1238,6 +1245,8 @@ def main(argv: list[str] | None = None) -> int:
     # The shard is this run's alone: a step's own `ci/run` (a test of the runner) would read it and split its job too
     # (batch 46332777249: tooling-tests-5 lost the steps of its fixture job to "Shard 1/6").
     os.environ.pop("CI_RUN_SHARD", None)
+    # A routed run names no step, even when a step run by name starts it (a test of the runner).
+    os.environ.pop("CI_STEP_NAMED", None)
     # A label event runs only the steps that name the label: those read the event, so none is reused.
     store = None if args.label or args.tools_only else StepResults.from_env(dict(os.environ))
     return run_job(table, args.job, paths, args.label or None, workers=args.workers or None,

@@ -10,6 +10,8 @@
 job = "mac"
 timeout = 1800
 alone = true
+# A routed run's skip is no result of the walk: never store it as a pass.
+reuse = false
 title = "Accounts lifecycle walk (NIGHTLY, fresh and existing profile)"
 about = "scripts/lifecycle/accounts-walk.sh: steps 1 to 3 and the relaunch on a side copy of the NIGHTLY; report in .build/accounts-walk/report.tgz"
 inputs = [
