@@ -12,7 +12,6 @@
 
 #![allow(dead_code)] // the standalone helper uses the writer only
 
-
 use base64::Engine as _;
 use serde_json::{Value, json};
 use sha2::Digest as _;
@@ -56,7 +55,7 @@ impl AgentCli {
 
 const START: &[&str] = &["SessionStart"];
 const END: &[&str] = &["SessionEnd"];
-const CLAUDE_USER_EXIT: &[&str] = &["prompt_input_exit", "logout", "clear"];
+const CLAUDE_USER_EXIT: &[&str] = &["prompt_input_exit", "logout"];
 const GENERIC_USER_EXIT: &[&str] = &["prompt_input_exit", "logout", "exit", "user_exit", "quit"];
 
 /// Every agent CLI cmux knows, with its resume command (checked against each
@@ -196,10 +195,11 @@ pub(crate) enum LedgerEvent {
 
 /// Record hook `event` of CLI `source` with payload `native`: the ledger
 /// line, and the OSC 7577 report to this terminal when the pane gave a
-/// token. Anything else (another event, a CLI cmux does not know, a payload
+/// token, the terminal is the session's own (`own_terminal`) and the run is
+/// interactive (no `claude -p`, `codex exec`). Anything else (another event, a CLI cmux does not know, a payload
 /// without a session id) records nothing. Errors are dropped: the agent
 /// never waits on, or sees, the ledger.
-pub(crate) fn record_hook_event(source: &str, event: &str, native: &Value) {
+pub(crate) fn record_hook_event(source: &str, event: &str, native: &Value, own_terminal: bool) {
     let Some(cli) = agent_cli(source) else { return };
     let kind = if cli.start_events.contains(&event) {
         LedgerEvent::Start
@@ -208,10 +208,11 @@ pub(crate) fn record_hook_event(source: &str, event: &str, native: &Value) {
     } else {
         return;
     };
-    let Some(session) =
-        payload_str(native, &["session_id", "sessionId", "conversation_id", "conversationId", "thread_id"])
-            .filter(|id| usable_session_id(id))
-    else {
+    let Some(session) = payload_str(
+        native,
+        &["session_id", "sessionId", "conversation_id", "conversationId", "thread_id"],
+    )
+    .filter(|id| usable_session_id(id)) else {
         return;
     };
     let cwd = payload_str(native, &["cwd", "workspace_root", "project_dir"])
@@ -220,7 +221,10 @@ pub(crate) fn record_hook_event(source: &str, event: &str, native: &Value) {
     let reason = payload_str(native, &["reason", "source", "end_reason"]).map(str::to_string);
     let pid = cli_pid();
     let resume = cli.resume_argv(session);
-    let terminal = std::env::var("CMUX_TUI_TERMINAL_ID").ok().filter(|id| !id.is_empty());
+    let terminal =
+        std::env::var("CMUX_TUI_TERMINAL_ID").ok().filter(|id| own_terminal && !id.is_empty());
+    let interactive =
+        pid.is_none_or(|pid| !cmux_tui_core::session_ledger::non_interactive_agent(cli.id, pid));
     let line = json!({
         "v": 1,
         "event": if kind == LedgerEvent::Start { "start" } else { "end" },
@@ -236,8 +240,12 @@ pub(crate) fn record_hook_event(source: &str, event: &str, native: &Value) {
         "reason": reason,
         "transcript": payload_str(native, &["transcript_path"]),
         "resume": resume,
+        "interactive": interactive,
     });
     let _ = append(&line);
+    if !own_terminal || !interactive {
+        return;
+    }
     let token = std::env::var("OSC7577_TOKEN").unwrap_or_default();
     let Some(pid) = pid else { return };
     let body = match kind {

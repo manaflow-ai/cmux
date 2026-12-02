@@ -1498,10 +1498,15 @@ fn a_restored_prompt_phase_marks_a_replayed_prompt_until_the_next_mark() {
     let mut target = Terminal::new(20, 5, 1000, Callbacks::default()).unwrap();
     target.vt_write(&replay.into_self_contained_bytes());
     assert!(!target.prompt_is_marked(), "the replay carries no mark");
+    assert!(!source.prompt_phase_is_restored(), "a mark it read is no restore");
     target.restore_prompt_phase(true);
     assert!(target.prompt_is_marked());
-    target.vt_write(b"ls\r\n\x1b]133;C\x07");
+    target.vt_write(b"rm -rf build");
+    assert!(target.prompt_phase_is_restored(), "typed text after a restore has no input mark");
+    assert!(target.latest_input_text(0).is_none_or(|text| text.trim().is_empty()));
+    target.vt_write(b"\r\n\x1b]133;C\x07");
     assert!(!target.prompt_is_marked(), "a command start replaces it");
+    assert!(!target.prompt_phase_is_restored(), "and is a real mark");
     target.restore_prompt_phase(false);
     assert!(!target.prompt_is_marked());
 }
@@ -1518,4 +1523,7 @@ fn a_replacement_carries_the_prompt_phase_of_the_terminal_it_replaces() {
     assert!(!replacement.prompt_is_marked(), "the replay carries no mark");
     replacement.carry_prompt_phase_from(&live);
     assert!(replacement.prompt_is_marked());
+    assert!(replacement.prompt_phase_is_restored(), "the replay dropped the input marks");
+    replacement.vt_write(b"\x1b]133;A\x07$ ");
+    assert!(!replacement.prompt_phase_is_restored());
 }

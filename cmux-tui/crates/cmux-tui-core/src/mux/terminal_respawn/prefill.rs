@@ -74,13 +74,20 @@ pub(in crate::mux) struct ResumeNote {
     pub(in crate::mux) session: Option<String>,
     /// The command shown and run, escaped for reading.
     pub(in crate::mux) command: String,
+    /// The one-time `__resume-exec` file of a program's resume, removed when
+    /// the resume is not typed (it holds the program's argv and directory).
+    pub(in crate::mux) exec_file: Option<std::path::PathBuf>,
 }
 
 impl Prefill {
     /// Wait for the new shell's prompt, then write the text there when the
     /// prompt is the shell's own and empty; else write nothing. `Err` names
     /// why nothing was written (the session ledger records it).
-    pub(in crate::mux) fn type_on_prompt(&self, surface: &Surface) -> Result<(), &'static str> {
+    pub(in crate::mux) fn type_on_prompt(
+        &self,
+        surface: &Surface,
+        before_write: impl FnOnce(),
+    ) -> Result<(), &'static str> {
         let deadline = Instant::now() + PROMPT_WAIT;
         let Ok(mut seen) = surface.terminal_stream_revision() else { return Err("terminal_ended") };
         let mut output = false;
@@ -137,6 +144,7 @@ impl Prefill {
         if surface.is_dead() {
             return Err("terminal_ended");
         }
+        before_write();
         surface.write_bytes(text.as_bytes()).map_err(|error| {
             eprintln!("cmux-tui: could not pre-fill a respawned terminal: {error}");
             "write_failed"
@@ -152,8 +160,14 @@ impl Prefill {
     fn input(&self, term: &mut ghostty_vt::Terminal, shell_foreground: bool) -> Option<String> {
         let at_empty_prompt = term.prompt_is_marked()
             && term.latest_input_text(0).is_none_or(|input| input.trim().is_empty());
+        // A restored phase (the terminal was rebuilt from a replay) has no
+        // input marks, so what the person typed since reads as an empty
+        // prompt: a line run with Return first erases the line (^U, the
+        // line kill of readline, zle and the tty), so it never runs joined
+        // to their text.
+        let erase = if self.run && term.prompt_phase_is_restored() { "\u{15}" } else { "" };
         (shell_foreground && at_empty_prompt)
-            .then(|| if self.run { format!("{}\r", self.text) } else { self.text.clone() })
+            .then(|| if self.run { format!("{erase}{}\r", self.text) } else { self.text.clone() })
     }
 }
 
@@ -168,6 +182,18 @@ fn skipped(term: &mut ghostty_vt::Terminal, shell_foreground: bool) -> &'static 
     }
 }
 
+/// `exe` (this process's executable, as the OS names it) as a path a shell
+/// can run: on Linux an executable replaced in place (an update) reads as
+/// `PATH (deleted)`, and its replacement at PATH is what runs. `None` when
+/// no file is there.
+pub(in crate::mux) fn runnable_exe(exe: std::path::PathBuf) -> Option<std::path::PathBuf> {
+    let exe = match exe.to_str().and_then(|path| path.strip_suffix(" (deleted)")) {
+        Some(path) => std::path::PathBuf::from(path),
+        None => exe,
+    };
+    exe.is_file().then_some(exe)
+}
+
 /// Whether `shell` (a path or name) is a POSIX shell, the quoting of
 /// [`shell_quoted`] and the `KEY=value command` form.
 pub(in crate::mux) fn posix_shell(shell: &str) -> bool {
@@ -176,38 +202,69 @@ pub(in crate::mux) fn posix_shell(shell: &str) -> bool {
     matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ksh93")
 }
 
+/// The session ledger line of the resume `prefill` types on `surface` at
+/// `at_ms`; with `typed`, how it went. `None` for a prefill that is no
+/// resume (a person's resume command, a last command).
+fn resume_line(
+    surface: &Surface,
+    prefill: &Prefill,
+    typed: Option<Result<(), &'static str>>,
+    at_ms: u64,
+) -> Option<serde_json::Value> {
+    let note = prefill.note.as_ref()?;
+    Some(serde_json::json!({
+        "v": 1,
+        "event": "resume",
+        "harness": note.harness,
+        "session": note.session,
+        "at_ms": at_ms,
+        "machine": crate::session_ledger::machine(),
+        "cmux": {"terminal": surface.terminal_public_id().map(|id| id.as_str().to_owned())},
+        "source": "daemon",
+        "kind": prefill.kind.as_str(),
+        "command": note.command,
+        "outcome": typed.map(|typed| if typed.is_ok() { "typed" } else { "not_typed" }),
+        "why": typed.and_then(Result::err),
+    }))
+}
+
 impl Mux {
     /// Record in the session ledger how resume `prefill` went on the new
     /// prompt of `surface` (`typed`: written, or why not), so a resume that
-    /// was never typed or ended at once is visible after the fact. A typed
-    /// one is watched until the shell's next prompt (`resume_exit`).
+    /// was never typed or ended at once is visible after the fact. One not
+    /// typed is no longer watched ([`Self::arm_resume_watch`]) and its
+    /// one-time exec file is removed.
     pub(in crate::mux) fn note_resume_outcome(
         &self,
         surface: &Surface,
         prefill: &Prefill,
         typed: Result<(), &'static str>,
+        at_ms: u64,
     ) {
-        let Some(note) = prefill.note.as_ref() else { return };
-        let at_ms = crate::session_ledger::now_ms();
-        let line = serde_json::json!({
-            "v": 1,
-            "event": "resume",
-            "harness": note.harness,
-            "session": note.session,
-            "at_ms": at_ms,
-            "machine": crate::session_ledger::machine(),
-            "cmux": {"terminal": surface.terminal_public_id().map(|id| id.as_str().to_owned())},
-            "source": "daemon",
-            "kind": prefill.kind.as_str(),
-            "command": note.command,
-            "outcome": if typed.is_ok() { "typed" } else { "not_typed" },
-            "why": typed.err(),
-        });
+        let Some(line) = resume_line(surface, prefill, Some(typed), at_ms) else { return };
         if let Err(error) = crate::session_ledger::append(&line) {
             eprintln!("cmux-tui: the session ledger did not take a resume: {error}");
         }
-        if typed.is_ok()
-            && let Some(identity) = surface.terminal_host_identity()
+        if typed.is_err() {
+            if let Some(identity) = surface.terminal_host_identity() {
+                self.forget_resume_watch(&identity.terminal_id);
+            }
+            if let Some(file) = prefill.note.as_ref().and_then(|note| note.exec_file.as_ref()) {
+                let _ = std::fs::remove_file(file);
+            }
+        }
+    }
+
+    /// Watch the resume `prefill` is about to type on `surface` until the
+    /// shell's next prompt after its command starts (`resume_exit`).
+    pub(in crate::mux) fn arm_resume_watch(
+        &self,
+        surface: &Surface,
+        prefill: &Prefill,
+        at_ms: u64,
+    ) {
+        if let (Some(line), Some(identity)) =
+            (resume_line(surface, prefill, None, at_ms), surface.terminal_host_identity())
         {
             self.watch_resume(identity.terminal_id, line, at_ms);
         }
@@ -276,26 +333,36 @@ impl Mux {
     /// executable running `__resume-exec` on a one-time private file that
     /// holds the argv and directory. `None` when the file cannot be written.
     fn program_prefill(&self, program: &ProgramResumeRecord) -> Option<Prefill> {
+        let Some(exe) = std::env::current_exe().ok().and_then(runnable_exe) else {
+            eprintln!("cmux-tui: no program resume: this daemon's executable is gone");
+            return None;
+        };
         let dir = self.terminal_host_root()?.parent()?.join("resume-exec");
         let file = crate::program_resume::write_exec_file(&dir, program)
             .inspect_err(|error| eprintln!("cmux-tui: could not prepare a program resume: {error}"))
             .ok()?;
-        let exe = std::env::current_exe().ok()?;
-        let text = shell_quoted(&[
+        // A leading space keeps the line out of the shell's history
+        // (HISTCONTROL=ignorespace, HIST_IGNORE_SPACE): the file it names is
+        // gone once run.
+        let Some(quoted) = shell_quoted(&[
             exe.to_string_lossy().into_owned(),
             "__resume-exec".to_string(),
             file.to_string_lossy().into_owned(),
-        ])?;
+        ]) else {
+            let _ = std::fs::remove_file(&file);
+            return None;
+        };
+        let text = format!(" {quoted}");
         let name = program.argv.first().map(|program| {
-            Path::new(program).file_name().map_or_else(
-                || program.clone(),
-                |name| name.to_string_lossy().into_owned(),
-            )
+            Path::new(program)
+                .file_name()
+                .map_or_else(|| program.clone(), |name| name.to_string_lossy().into_owned())
         });
         let note = ResumeNote {
             harness: name.unwrap_or_default(),
             session: None,
             command: crate::program_resume::display_command(&program.argv),
+            exec_file: Some(file),
         };
         Some(Prefill { kind: Prefilled::Program, text, run: true, note: Some(note) })
     }
@@ -341,8 +408,12 @@ fn last_command_prefill(command: &str) -> Option<Prefill> {
 fn agent_prefill(record: &StoredRelaunch, resume_agents: bool) -> Option<Prefill> {
     let text = agent_resume(record)?;
     let (harness, session) = record.agent.as_ref()?;
-    let note =
-        ResumeNote { harness: harness.clone(), session: Some(session.clone()), command: text.clone() };
+    let note = ResumeNote {
+        harness: harness.clone(),
+        session: Some(session.clone()),
+        command: text.clone(),
+        exec_file: None,
+    };
     (resume_agents && posix_shell(&launch::respawn_shell(Some(record)))).then_some(Prefill {
         kind: Prefilled::Harness,
         text,

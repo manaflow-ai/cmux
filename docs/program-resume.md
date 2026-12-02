@@ -74,7 +74,10 @@ reports only, C1 ST accepted, CAN/SUB cancel, a body over 4096 bytes is
 discarded whole. 4096 is above the protocol's 2048-byte minimum. A body that
 starts with `7577;` is queued as raw bytes (at most 8 per output chunk, the
 oldest dropped first) for the daemon's terminal runtime, which takes them
-after each output read, like OSC 133 marks. The terminal host runs the same
+after each output read, like OSC 133 marks, and queues them with the
+chunk's OSC 133 `A`/`C` marks on the mux's terminal publisher: the registry
+commits and process reads run there, never on the output reader (#35413).
+The terminal host runs the same
 collector and ignores the queue: it has no token.
 
 ### Validation (spec order)
@@ -89,8 +92,12 @@ For one body after `7577;`:
    `key := [a-z]+`, `value := [A-Za-z0-9_.,+/=-]*`. A malformed pair or a
    repeated key, from here on, rejects (after step 4 found a usable `pid`).
 4. `time` is required and must be within 60 s of the daemon's clock and not
-   earlier than the last accepted report of the same pid on this terminal;
-   otherwise ignore. A time too large for `u64` ignores.
+   earlier than the last verified report of the same pid on this terminal
+   (accepted, cleared or rejected: the daemon keeps that time in memory after
+   the record is gone, so bytes of an earlier report shown again, a `cat` of a
+   log or a redrawn scrollback, never bring a record back); otherwise ignore.
+   The exact bytes of the last verified report of a pid are ignored too. A
+   time too large for `u64` ignores.
 5. `pid` is required, `[1-9][0-9]*`, fits `u32`; without a usable pid the
    report has no owner and is ignored (nothing to remove).
 6. Reject (remove every record of that owner on this terminal) when:
@@ -155,6 +162,14 @@ and the shell holds the foreground. A prompt the new shell drew before the
 daemon attached reaches the daemon only in the host's snapshot, whose replay
 carries no OSC 133 marks; the snapshot's shell state restores the prompt
 phase (`Terminal::restore_prompt_phase`), so that prompt counts as marked too.
+The same holds for a parser rebuilt from a replay: a host's answer to a
+resize carries the phase over (`carry_prompt_phase_from`), and a parked
+mirror (a quiet terminal nobody views, `surface/mirror_park.rs`, the very
+case of a respawned shell waiting at its prompt) keeps its phases and gets
+them back when it is rebuilt. Such a phase has lost the input marks of the
+prompt line, so what the person typed after it would read as an empty
+prompt: a line typed with Return on it starts with ^U (the line kill of
+readline, zle and the tty), so the resume never runs joined to their text.
 The order of what it types:
 
 1. the resume command a person set for the terminal (`resume-command`);
@@ -164,10 +179,13 @@ The order of what it types:
 4. the last command of a parked shell (typed without Return).
 
 Choosing the 7577 record: among `active` records whose owner did not exit
-more than 2 s before the terminal ended, the ancestor wins (an owner whose
-pid is an ancestor of another record's owner, from `owner_ppid` stored at
-acceptance); among unrelated ones, the most recently accepted. One record per
-pane.
+more than 2 s before the terminal ended, the ancestor wins: the topmost owner above a nested one
+(`owner_ppid`: the nearest process above the owner that owned a record of the
+pane when its report was accepted, else its parent; an owner that reports
+after one it runs becomes that one's `owner_ppid`); among unrelated ones, the
+most recently accepted. An accepted report also stamps the other owners of
+the pane that are gone, so a nested run that ended under a TUI (no prompt
+since) ages out. One record per pane.
 
 Running it without building shell source:
 
@@ -175,12 +193,19 @@ Running it without building shell source:
    file `<state>/resume-exec/<random>.json`, mode 0600, created new, in a 0700
    directory. A record whose `cwd` came from the key and no longer exists is
    dropped before this, and nothing is typed.
-2. It types `'<daemon executable>' __resume-exec '<file>'` and Return at the
-   prompt. Both words are cmux's own; no part of any argv element is in the
+2. It types ` '<daemon executable>' __resume-exec '<file>'` and Return at the
+   prompt (the leading space keeps it out of the history with
+   `HISTCONTROL=ignorespace` / `HIST_IGNORE_SPACE`). The executable is the
+   daemon's own path, with a Linux ` (deleted)` suffix (an in-place update)
+   removed; when no file is there, nothing is typed and the record is not
+   marked. A resume that is not typed removes its file. Both words are cmux's own; no part of any argv element is in the
    typed line, so `$(reboot)` and `a; b` stay text. A quoted absolute command
    path is never an alias, function or builtin.
-3. `__resume-exec` reads the file, deletes it, checks it is owned by the user
-   and not group or world accessible, changes to `cwd` (a `cwd` from the key
+3. `__resume-exec` accepts only an absolute `…/resume-exec/<16 chars>.json`
+   in a private folder of the user (any other path, a typo or a pasted line,
+   is never opened nor removed), opens it with `O_NOFOLLOW|O_NONBLOCK`, checks
+   the open file is a regular file owned by the user and not group or world
+   accessible, deletes it, reads it, changes to `cwd` (a `cwd` from the key
    that no longer exists: it prints "not resumed: <dir> is gone" and exits 1),
    then `execvp(argv[0], argv)`: PATH from the shell after its startup files,
    no shell parsing. It runs as the shell's foreground job, so ^Z, job control
@@ -292,13 +317,18 @@ has its program name as `harness` and no `session`.
   chain, the first ancestor that is not a shell) with `cwd`, writing the
   report to `/dev/tty`. The end hook sends `clear` only when the CLI says the
   person ended it (`prompt_input_exit`, `logout`; Codex/Gemini/Cursor
-  equivalents); never on `other`, a signal or a lost terminal. A `/clear` in
-  Claude starts a new session id, and the new start report replaces the record.
-- **Backfill** (`cmux sessions backfill`, also run once by `list` when the
-  ledger has never been backfilled): one `seen` line per session found on
+  equivalents); never on `clear`, `other`, a signal or a lost terminal. A
+  `/clear` in Claude starts a new session id, and the new start report
+  replaces the record. The ledger line names the terminal (`cmux.terminal`),
+  and the report goes to it, only when the terminal is the session's own: not
+  for an agent another agent of the pane started (a nested `claude`), nor for
+  a Codex session on a shared app-server that inherited the pane's variables.
+  A non-interactive run (`claude -p`, `codex exec`; line `interactive: false`)
+  is in the ledger but reports nothing.
+- **Backfill** (`cmux sessions backfill`): one `seen` line per session found on
   disk that the ledger does not have, with first and last activity times:
-  Claude `~/.claude/projects/*/*.jsonl` and every `$CLAUDE_CONFIG_DIR/projects`
-  the ledger or `--root` names; Codex `~/.codex/sessions/**/rollout-*.jsonl`
+  Claude `~/.claude/projects/*/*.jsonl`, `$CLAUDE_CONFIG_DIR/projects` and
+  the account folders beside it; Codex `~/.codex/sessions/**/rollout-*.jsonl`
   and `$CODEX_HOME/sessions`; Gemini `~/.gemini/tmp/*/chats/*.json`;
   Antigravity `~/.gemini/antigravity-cli/conversations/*`; OpenCode
   `~/.local/share/opencode/storage/session/**/*.json`; Pi
@@ -344,6 +374,9 @@ or `unknown`. `--json` gives one array of `{session, harness, machine, state,
 started_at, ended_at, end_reason, pid, cwd, tty, cmux, resume, source}`.
 `resume <id>` (an id or a unique prefix) changes to the session's cwd and execs
 its resume argv in the current terminal (`--print` prints it, shell-quoted).
+The argv is rebuilt from cmux's list of agent CLIs and the session id, never
+read from a ledger line (any file in the folder can hold one), and only a
+session of this machine runs (another machine's says where to resume it).
 The OSC 7577 records the daemon holds are socket `program-resume-records`.
 
 Not built yet (next slices): merging paired machines' ledgers

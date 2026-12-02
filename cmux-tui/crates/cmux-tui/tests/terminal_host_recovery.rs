@@ -211,7 +211,9 @@ impl RecoveryHarness {
             .stderr(
                 self.stderr_path
                     .as_ref()
-                    .and_then(|path| fs::OpenOptions::new().create(true).append(true).open(path).ok())
+                    .and_then(|path| {
+                        fs::OpenOptions::new().create(true).append(true).open(path).ok()
+                    })
                     .map_or_else(Stdio::null, Stdio::from),
             )
             // Host copies stay in the test directory, not the user's home.

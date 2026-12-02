@@ -12,8 +12,6 @@ use cmux_tui_core::server::agent_session_attach::MuxAgentSessionAttachExt;
 
 #[cfg(unix)]
 mod acp;
-mod resume_exec;
-mod sessions_cli;
 #[cfg(unix)]
 mod agent_browser_provider;
 #[cfg(unix)]
@@ -21,6 +19,8 @@ mod agent_computer_use;
 #[cfg(unix)]
 mod agent_mcp_choice;
 pub mod build_identity;
+mod resume_exec;
+mod sessions_cli;
 use cmux_tui_hooks as agent_hook_install;
 mod agent_plugin_config;
 #[cfg(unix)]
@@ -2218,9 +2218,15 @@ fn run_main() {
     if raw_args.first().map(String::as_str) == Some("rd") {
         client_log::exit(cmux_rd_host::run_cli(&raw_args[1..]));
     }
-    // `cmux sessions …`: the agent session ledger (docs/program-resume.md).
-    if raw_args.first().map(String::as_str) == Some("sessions") {
-        client_log::exit(sessions_cli::run(raw_args.get(1..).unwrap_or_default()));
+    // `cmux sessions …`: the agent session ledger (docs/program-resume.md);
+    // a leading `--json` (`cmux --json sessions`) goes to it as typed.
+    let json_words = raw_args.iter().take_while(|word| *word == "--json").count();
+    if raw_args.get(json_words).map(String::as_str) == Some("sessions") {
+        let mut words = raw_args.get(json_words + 1..).unwrap_or_default().to_vec();
+        if json_words > 0 {
+            words.push("--json".to_owned());
+        }
+        client_log::exit(sessions_cli::run(&words));
     }
     if remote_cli::is_remote_invocation(&raw_args) {
         discard_provider_secret_environment();

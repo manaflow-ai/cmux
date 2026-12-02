@@ -58,3 +58,12 @@ pub fn append(line: &Value) -> std::io::Result<()> {
     text.push('\n');
     file.write_all(text.as_bytes())
 }
+
+/// Whether process `pid` is `harness`'s CLI run without an interactive
+/// session (`claude -p`, `codex exec`): its session cannot be resumed in its
+/// terminal, so its hook reports nothing there (it is still in the ledger).
+pub fn non_interactive_agent(harness: &str, pid: u32) -> bool {
+    use crate::workspace_registry::relaunch_store::{AGENT_JOB_ENV_KEYS, job_is_non_interactive};
+    crate::platform::process_launch(pid, AGENT_JOB_ENV_KEYS)
+        .is_some_and(|job| job_is_non_interactive(harness, &job.argv, &job.env))
+}

@@ -26,6 +26,7 @@ pub(crate) mod byte_scan;
 mod fast_write;
 
 mod prompt_semantic;
+pub use prompt_semantic::PromptPhases;
 use prompt_semantic::*;
 
 mod vt_boundary;
@@ -1389,7 +1390,26 @@ impl Terminal {
     /// replay carries no marks, so without this the prompt the shell sits at
     /// would read as unmarked until its next mark.
     pub fn carry_prompt_phase_from(&mut self, previous: &Terminal) {
-        self.prompt_semantic.carry_phases(&previous.prompt_semantic);
+        self.carry_prompt_phases(previous.prompt_phases());
+    }
+
+    /// The OSC 133 phases of both screens, for [`Self::carry_prompt_phases`]
+    /// on a terminal rebuilt later from this one's replay (a parked mirror).
+    pub fn prompt_phases(&self) -> PromptPhases {
+        self.prompt_semantic.phases()
+    }
+
+    /// Take `phases`, read off the terminal whose replay rebuilt this one.
+    pub fn carry_prompt_phases(&mut self, phases: PromptPhases) {
+        self.prompt_semantic.carry_phases(phases);
+    }
+
+    /// Whether the primary screen's OSC 133 phase was restored or carried
+    /// ([`Self::restore_prompt_phase`], [`Self::carry_prompt_phase_from`])
+    /// and no mark has come since: text on the prompt then has no input
+    /// marks, so [`Self::latest_input_text`] cannot see it.
+    pub fn prompt_phase_is_restored(&self) -> bool {
+        self.prompt_semantic.restored
     }
 
     /// Whether shell integration itself marked the primary screen as at a

@@ -4,11 +4,13 @@
 use super::*;
 
 impl Surface {
-    /// Apply the OSC 7577 reports and the prompt start this surface's last
-    /// output brought, in output order. Called on the reader after the
-    /// parser lock is released; almost every chunk has neither and returns
-    /// after one metadata lock.
-    pub(crate) fn apply_program_resume_reports(&self) {
+    /// Queue the OSC 7577 reports and the prompt and command marks this
+    /// surface's last output brought, in output order, on the mux's terminal
+    /// publisher: their registry commits and process reads never hold up the
+    /// next frame (#35413). Called on the reader after the parser lock is
+    /// released; almost every chunk has none and returns after one metadata
+    /// lock.
+    pub(crate) fn apply_program_resume_reports(self: &Arc<Self>) {
         let Some(pty) = self.as_pty() else { return };
         let pending = pty
             .terminal_metadata
@@ -19,7 +21,7 @@ impl Surface {
             return;
         }
         if let Some(mux) = pty.mux.upgrade() {
-            mux.apply_program_resume(self, pending);
+            mux.queue_program_resume(self, pending);
         }
     }
 }

@@ -48,6 +48,9 @@ pub struct ProgramResumeRecord {
     /// The owner's start (`process_resources::process_start`) at acceptance:
     /// a later process under the same pid is another owner.
     pub owner_start: Option<u64>,
+    /// The nearest process above the owner that owned a record of this
+    /// terminal when its report was accepted (or reported later), else its
+    /// parent: the restore rule's ancestor (`program_resume_candidate`).
     pub owner_ppid: Option<u32>,
     pub argv: Vec<String>,
     pub cwd: Option<String>,

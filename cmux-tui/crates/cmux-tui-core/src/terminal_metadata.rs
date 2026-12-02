@@ -757,6 +757,8 @@ impl OscBodySink<'_> {
                 if let Some(mark) = crate::shell_history::ShellMark::parse(data) {
                     match mark {
                         crate::shell_history::ShellMark::PromptStart => {
+                            self.program_resume.prompt_after_command |=
+                                self.program_resume.command_started;
                             self.program_resume.prompt_started = true;
                         }
                         crate::shell_history::ShellMark::CommandStart => {

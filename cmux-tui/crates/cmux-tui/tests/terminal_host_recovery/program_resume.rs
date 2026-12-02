@@ -184,7 +184,11 @@ fn wait_records(
 fn report(harness: &RecoveryHarness, pane: &Pane, mode: &str, body: &str) {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let tag = NEXT.fetch_add(1, Ordering::Relaxed);
-    send_line(&harness.socket, pane.surface, &format!("osc7577-report {mode} \"{body}\"; echo sent-{tag}-done"));
+    send_line(
+        &harness.socket,
+        pane.surface,
+        &format!("osc7577-report {mode} \"{body}\"; echo sent-{tag}-done"),
+    );
     wait_for_screen(&harness.socket, pane.surface, &format!("sent-{tag}-done\n"));
 }
 
@@ -356,7 +360,12 @@ fn ignored_reports_change_nothing_and_rejected_ones_remove_the_owner_record() {
     ] {
         keep();
         report(&harness, &pane, "ok", &body);
-        wait_records(&harness, &pane.terminal_id, &format!("{body} was not rejected"), <[_]>::is_empty);
+        wait_records(
+            &harness,
+            &pane.terminal_id,
+            &format!("{body} was not rejected"),
+            <[_]>::is_empty,
+        );
     }
     // Unpadded base64 is valid; an unknown key is ignored.
     report(&harness, &pane, "ok", "pid=$$:time=$(date +%s):argv=bnZpbQ:later=1");
@@ -374,9 +383,10 @@ fn a_report_for_a_process_outside_the_pane_is_rejected() {
     let pane = new_pane(&harness, "owner");
     report(&harness, &pane, "ok", &format!("pid=1:time=$(date +%s):argv={}", b64("nvim")));
     report(&harness, &pane, "ok", &now_body(&["marker"]));
-    let held = wait_records(&harness, &pane.terminal_id, "the marker report was not kept", |held| {
-        !held.is_empty()
-    });
+    let held =
+        wait_records(&harness, &pane.terminal_id, "the marker report was not kept", |held| {
+            !held.is_empty()
+        });
     assert!(held.iter().all(|record| record["owner_pid"] != 1), "pid 1 was accepted: {held:?}");
 }
 
@@ -397,9 +407,12 @@ fn records_survive_a_daemon_kill_and_the_pane_keeps_reporting() {
     let surface = new_surface_of(&harness, &pane.terminal_id);
     let pane = Pane { surface, ..pane };
     report(&harness, &pane, "ok", &now_body(&["lazygit"]));
-    wait_records(&harness, &pane.terminal_id, "a report after the restart was not verified", |held| {
-        held.len() == 1 && argv_of(&held[0]) == ["lazygit"]
-    });
+    wait_records(
+        &harness,
+        &pane.terminal_id,
+        "a report after the restart was not verified",
+        |held| held.len() == 1 && argv_of(&held[0]) == ["lazygit"],
+    );
 }
 
 fn new_surface_of(harness: &RecoveryHarness, terminal_id: &str) -> u64 {
@@ -441,7 +454,8 @@ fn shell_launch(harness: &RecoveryHarness, terminal_id: &str) -> String {
         return "no host record".into();
     };
     let host = record.host_pid;
-    let children = fs::read_to_string(format!("/proc/{host}/task/{host}/children")).unwrap_or_default();
+    let children =
+        fs::read_to_string(format!("/proc/{host}/task/{host}/children")).unwrap_or_default();
     children
         .split_whitespace()
         .map(|pid| {
@@ -449,16 +463,27 @@ fn shell_launch(harness: &RecoveryHarness, terminal_id: &str) -> String {
             let env = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
             let keep = |entry: &&[u8]| {
                 let entry = String::from_utf8_lossy(entry);
-                ["ENV=", "GHOSTTY", "CMUX_TUI_SHELL", "SHELL=", "HOME=", "BASH_ENV", "PROMPT_COMMAND"]
-                    .iter()
-                    .any(|key| entry.starts_with(key))
+                [
+                    "ENV=",
+                    "GHOSTTY",
+                    "CMUX_TUI_SHELL",
+                    "SHELL=",
+                    "HOME=",
+                    "BASH_ENV",
+                    "PROMPT_COMMAND",
+                ]
+                .iter()
+                .any(|key| entry.starts_with(key))
             };
             let env: Vec<String> = env
                 .split(|b| *b == 0)
                 .filter(keep)
                 .map(|entry| String::from_utf8_lossy(entry).into_owned())
                 .collect();
-            format!("pid {pid} argv {:?} env {env:?}", String::from_utf8_lossy(&argv).replace('\0', " "))
+            format!(
+                "pid {pid} argv {:?} env {env:?}",
+                String::from_utf8_lossy(&argv).replace('\0', " ")
+            )
         })
         .collect::<Vec<_>>()
         .join("; ")
@@ -485,8 +510,10 @@ fn daemon_stderr(harness: &RecoveryHarness) -> String {
     fs::read_to_string(harness.dir.join("daemon.stderr"))
         .unwrap_or_default()
         .lines()
-        .filter(|line| line.contains("resume") || line.contains("respawn") || line.contains("terminal"))
-        .take(40)
+        .filter(|line| {
+            line.contains("resume") || line.contains("respawn") || line.contains("terminal")
+        })
+        .take(120)
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -516,10 +543,7 @@ fn a_reported_program_resumes_after_a_crash_with_its_arguments_intact() {
     send_line(
         &harness.socket,
         pane.surface,
-        &format!(
-            "cd '{}' && resumable 'x y' '$(reboot)' 'a; b' '' && echo never",
-            work.display()
-        ),
+        &format!("cd '{}' && resumable 'x y' '$(reboot)' 'a; b' '' && echo never", work.display()),
     );
     let held = wait_records(&harness, &pane.terminal_id, "resumable did not report", |held| {
         held.len() == 1
@@ -546,7 +570,10 @@ fn a_reported_program_resumes_after_a_crash_with_its_arguments_intact() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert_eq!(respawn_prefills(&harness, &pane.terminal_id).last().map(String::as_str), Some("program"));
+    assert_eq!(
+        respawn_prefills(&harness, &pane.terminal_id).last().map(String::as_str),
+        Some("program")
+    );
     // The resumed program reported again: its record is active again, owned
     // by the new process.
     wait_records(&harness, &pane.terminal_id, "the resumed program's report", |held| {
@@ -686,16 +713,19 @@ fn layout(harness: &RecoveryHarness) -> Vec<serde_json::Value> {
             .into_iter()
             .flatten()
             .flat_map(|screen| screen["panes"].as_array().into_iter().flatten());
+        // Stable identity only: the runtime pane and terminal numbers change
+        // with a daemon restart, and a plain shell of another workspace comes
+        // back parked (lazy start) until it is shown.
         for (pane_index, pane) in panes.enumerate() {
-            for tab in pane["tabs"].as_array().into_iter().flatten() {
+            for (tab_index, tab) in pane["tabs"].as_array().into_iter().flatten().enumerate() {
                 tabs.push(serde_json::json!({
                     "workspace": workspace["name"],
                     "workspace_id": workspace["id"],
                     "pane": pane_index,
-                    "pane_id": pane["id"],
-                    "tab_id": tab["id"],
+                    "position": tab_index,
+                    "tab": tab["tab_resource_id"],
                     "name": tab["name"],
-                    "terminal_id": tab["terminal_id"],
+                    "terminal": tab["terminal_resource_id"],
                 }));
             }
         }
@@ -721,7 +751,7 @@ fn a_crash_resumes_the_program_in_its_original_tab_and_adds_no_tab() {
     wait_records(&harness, &pane.terminal_id, "resumable did not report", |held| held.len() == 1);
     let before = layout(&harness);
     assert!(
-        before.iter().any(|tab| tab["terminal_id"] == pane.terminal_id && tab["name"] == "agent-tab"),
+        before.iter().any(|tab| tab["tab"].is_string() && tab["name"] == "agent-tab"),
         "{before:?}"
     );
     let hosts = load_terminal_host_records(&harness.host_root()).unwrap_or_default();
@@ -749,6 +779,14 @@ fn a_crash_resumes_the_program_in_its_original_tab_and_adds_no_tab() {
         std::thread::sleep(Duration::from_millis(50));
     }
     let after = layout(&harness);
+    // A hidden plain shell comes back parked (lazy start): the same tab,
+    // with no terminal until it is shown.
+    let mut before = before;
+    for (kept, now) in before.iter_mut().zip(&after) {
+        if now["terminal"].is_null() && now["tab"] == kept["tab"] {
+            kept["terminal"] = serde_json::Value::Null;
+        }
+    }
     assert_eq!(after, before, "recovery moved, renamed or added tabs");
 }
 
@@ -777,7 +815,13 @@ fn ledger_lines(harness: &RecoveryHarness, session: &str) -> Vec<serde_json::Val
         .flatten()
         .flatten()
         .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
-        .flat_map(|entry| fs::read_to_string(entry.path()).unwrap_or_default().lines().map(str::to_string).collect::<Vec<_>>())
+        .flat_map(|entry| {
+            fs::read_to_string(entry.path())
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(&line).ok())
         .filter(|line| line["session"] == session)
         .collect()
@@ -800,7 +844,8 @@ fn agent_cli_session_is_recorded(
     let go = harness.dir.join(format!("go-{cli}"));
     let cwd = fs::canonicalize(&harness.dir).unwrap().display().to_string();
     let start_payload = serde_json::json!({id_key: session, "cwd": cwd, "source": "startup"});
-    let end_payload = serde_json::json!({id_key: session, "cwd": cwd, "reason": "prompt_input_exit"});
+    let end_payload =
+        serde_json::json!({id_key: session, "cwd": cwd, "reason": "prompt_input_exit"});
     send_line(
         &harness.socket,
         pane.surface,
@@ -809,9 +854,10 @@ fn agent_cli_session_is_recorded(
             go.display()
         ),
     );
-    let held = wait_records(&harness, &pane.terminal_id, &format!("{cli} reported no resume"), |held| {
-        held.len() == 1
-    });
+    let held =
+        wait_records(&harness, &pane.terminal_id, &format!("{cli} reported no resume"), |held| {
+            held.len() == 1
+        });
     assert_eq!(argv_of(&held[0]), resume, "{cli} resume argv");
     assert_eq!(held[0]["cwd"].as_str(), Some(cwd.as_str()));
     let deadline = Instant::now() + test_timeout(Duration::from_secs(10));
@@ -826,12 +872,22 @@ fn agent_cli_session_is_recorded(
     let expected = serde_json::json!(resume);
     assert_eq!(started["resume"], expected, "{started}");
     assert_eq!(started["pid"], held[0]["owner_pid"], "{started}");
-    assert_eq!(started["cmux"]["terminal"].as_str().map(|id| !id.is_empty()), Some(true), "{started}");
+    assert_eq!(
+        started["cmux"]["terminal"].as_str().map(|id| !id.is_empty()),
+        Some(true),
+        "{started}"
+    );
     fs::write(&go, "").unwrap();
-    wait_records(&harness, &pane.terminal_id, &format!("{cli}: the end kept the record"), <[_]>::is_empty);
+    wait_records(
+        &harness,
+        &pane.terminal_id,
+        &format!("{cli}: the end kept the record"),
+        <[_]>::is_empty,
+    );
     assert!(
-        ledger_lines(&harness, session).iter().any(|line| line["event"] == "end"
-            && line["reason"] == "prompt_input_exit"),
+        ledger_lines(&harness, session)
+            .iter()
+            .any(|line| line["event"] == "end" && line["reason"] == "prompt_input_exit"),
         "{cli}: no ledger end line"
     );
 }

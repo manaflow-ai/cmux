@@ -26,6 +26,9 @@ pub(crate) struct PendingReports {
     pub(crate) bodies: Vec<Vec<u8>>,
     pub(crate) command_started: bool,
     pub(crate) prompt_started: bool,
+    /// A prompt started after a command started, both in this take: the
+    /// command ended within it (a resume that ended at once).
+    pub(crate) prompt_after_command: bool,
 }
 
 impl PendingReports {
@@ -90,6 +93,26 @@ pub(crate) fn descends_from(pid: u32, first: u32) -> bool {
     false
 }
 
+/// The nearest ancestor of `pid` (its parent, its parent's parent, up to
+/// `first`) that is one of `owners`: the record owner a nested program runs
+/// under (Claude, then `zsh -c`, then `claude -p`).
+pub(crate) fn nearest_ancestor_among(pid: u32, first: u32, owners: &[u32]) -> Option<u32> {
+    let mut current = pid;
+    for _ in 0..MAX_ANCESTRY {
+        if current == first {
+            return None;
+        }
+        match crate::process_resources::parent_process(current) {
+            Some(parent) if parent != current && parent > 1 => current = parent,
+            _ => return None,
+        }
+        if owners.contains(&current) {
+            return Some(current);
+        }
+    }
+    None
+}
+
 /// `argv` for a person to read: shell-quoted, with every control, bidi or
 /// zero-width character shown as `\u{XXXX}`, so the line cannot hide or
 /// reorder text.
@@ -142,10 +165,8 @@ pub(crate) fn write_exec_file(
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     let mut name = [0u8; 12];
     getrandom::fill(&mut name).map_err(|_| std::io::Error::other("no random source"))?;
-    let path = dir.join(format!(
-        "{}.json",
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(name)
-    ));
+    let path =
+        dir.join(format!("{}.json", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(name)));
     let body = serde_json::json!({
         "argv": record.argv,
         "cwd": record.cwd,

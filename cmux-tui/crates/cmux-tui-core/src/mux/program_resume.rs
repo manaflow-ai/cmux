@@ -27,6 +27,12 @@ pub(crate) struct ProgramResumeState {
     has_records: HashMap<String, bool>,
     /// The first process of each terminal's pty (by public id), as kept.
     first: HashMap<String, u32>,
+    /// The time of the last verified report of each (terminal, pid), kept
+    /// after its record is cleared or rejected, so bytes of an earlier
+    /// report shown again (a `cat` of a log, a pager, scrollback redrawn)
+    /// never bring a record back; and that report, so the same bytes are
+    /// not read twice.
+    last_report: HashMap<(String, u32), (u64, Vec<u8>)>,
     /// Resumes typed after a crash (by stable host id), watched until the
     /// shell's next prompt: the ledger then says how long each one ran.
     resumed: HashMap<String, ResumeWatch>,
@@ -49,12 +55,13 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 /// Whether the record's owner is the process it was when its report was
-/// accepted.
+/// accepted. An owner already gone then (no start kept) is never alive: a
+/// later process under its pid is another one.
 fn owner_lives(record: &ProgramResumeRecord) -> bool {
-    match crate::process_resources::process_start(record.owner_pid) {
-        None => false,
-        Some(start) => record.owner_start.is_none_or(|kept| kept == start.0),
-    }
+    record.owner_start.is_some_and(|kept| {
+        crate::process_resources::process_start(record.owner_pid)
+            .is_some_and(|start| start.0 == kept)
+    })
 }
 
 impl Mux {
@@ -148,8 +155,9 @@ impl Mux {
     }
 
     /// Apply what one terminal's output brought: its OSC 7577 reports, in
-    /// order, then the owner check of a prompt start. On the terminal's
-    /// reader, with no terminal lock held.
+    /// order, then the owner check of a prompt start. On the mux's terminal
+    /// publisher (or the thread that settles an ended terminal), with no
+    /// terminal lock held.
     pub(crate) fn apply_program_resume(&self, surface: &Surface, pending: PendingReports) {
         if crate::program_resume::elevated() {
             return;
@@ -191,6 +199,15 @@ impl Mux {
             .insert(terminal_id, watch);
     }
 
+    /// Stop watching terminal `terminal_id`'s resume (it was not typed).
+    pub(in crate::mux) fn forget_resume_watch(&self, terminal_id: &str) {
+        self.program_resume
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .resumed
+            .remove(terminal_id);
+    }
+
     /// The prompt after a watched resume's command start ends it: one
     /// `resume_exit` ledger line with how long it ran (a resume that ended
     /// at once shows as such).
@@ -201,8 +218,13 @@ impl Mux {
         let ended = {
             let mut state = self.program_resume.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(watch) = state.resumed.get_mut(terminal_id) else { return };
+            // The prompt ends the resume only after its command started: in
+            // an earlier take, or before the prompt in this one (an `A`
+            // before a `C` in one take is the prompt it was typed on).
+            let ended =
+                pending.prompt_after_command || (watch.command_started && pending.prompt_started);
             watch.command_started |= pending.command_started;
-            if !(watch.command_started && pending.prompt_started) {
+            if !ended {
                 return;
             }
             state.resumed.remove(terminal_id)
@@ -227,17 +249,47 @@ impl Mux {
         let now = now_ms();
         let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let held = registry.program_resume_records(Some(terminal_id)).unwrap_or_default();
+        let seen = self
+            .program_resume
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .last_report
+            .iter()
+            .filter(|((terminal, _), _)| terminal == terminal_id)
+            .map(|((_, pid), (time, body))| (*pid, *time, body.clone()))
+            .collect::<Vec<_>>();
+        if seen.iter().any(|(_, _, seen)| seen.as_slice() == body) {
+            return;
+        }
         let last_time = |pid: u32| {
-            held.iter().filter(|record| record.owner_pid == pid).map(|record| record.last_time).max()
+            held.iter()
+                .filter(|record| record.owner_pid == pid)
+                .map(|record| record.last_time)
+                .chain(seen.iter().filter(|(seen, ..)| *seen == pid).map(|(_, time, _)| *time))
+                .max()
         };
         let verdict = evaluate(body, token, now / 1000, last_time);
+        if let Verdict::Reject { pid, time, .. }
+        | Verdict::Clear { pid, time }
+        | Verdict::Report { pid, time, .. } = &verdict
+        {
+            self.program_resume
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .last_report
+                .insert((terminal_id.to_string(), *pid), (*time, body.to_vec()));
+        }
         let result = match verdict {
             Verdict::Ignore => return,
-            Verdict::Reject { pid, why } => {
-                eprintln!("cmux-tui: terminal {terminal_id}: program resume report rejected ({why})");
+            Verdict::Reject { pid, why, .. } => {
+                eprintln!(
+                    "cmux-tui: terminal {terminal_id}: program resume report rejected ({why})"
+                );
                 registry.remove_program_resume_owner(terminal_id, pid).map(drop)
             }
-            Verdict::Clear { pid, .. } => registry.remove_program_resume_owner(terminal_id, pid).map(drop),
+            Verdict::Clear { pid, .. } => {
+                registry.remove_program_resume_owner(terminal_id, pid).map(drop)
+            }
             Verdict::Report { pid, time, argv, cwd } => {
                 match accepted_owner(pid, first) {
                     Err(why) => {
@@ -249,11 +301,53 @@ impl Mux {
                     Ok(owner) => {
                         let cwd_from_key = cwd.is_some();
                         let cwd = cwd.or_else(|| crate::platform::process_cwd_of(pid));
+                        let others: Vec<&ProgramResumeRecord> = held
+                            .iter()
+                            .filter(|record| record.owner_pid != pid && record.state == "active")
+                            .collect();
+                        // The restore rule's "ancestor": the nearest owner
+                        // above this one, not only its parent (a shell sits
+                        // between Claude and a `claude -p` it ran).
+                        let owners: Vec<u32> = others
+                            .iter()
+                            .filter(|record| owner_lives(record))
+                            .map(|record| record.owner_pid)
+                            .collect();
+                        let above = owner.start.and_then(|_| {
+                            crate::program_resume::nearest_ancestor_among(pid, first, &owners)
+                        });
+                        for other in &others {
+                            if !owner_lives(other) {
+                                // Gone with no prompt since (a TUI holds the
+                                // pane): noted now, dropped after the grace.
+                                if other.exited_at_ms.is_none() {
+                                    let _ = registry.stamp_program_resume_exit(
+                                        terminal_id,
+                                        other.owner_pid,
+                                        now,
+                                    );
+                                }
+                            } else if owner.start.is_some()
+                                && other.owner_ppid.is_none_or(|ppid| !owners.contains(&ppid))
+                                && crate::program_resume::nearest_ancestor_among(
+                                    other.owner_pid,
+                                    first,
+                                    &[pid],
+                                )
+                                .is_some()
+                            {
+                                // This owner reported after one it runs: that
+                                // one's ancestor is now this one.
+                                let mut nested = (*other).clone();
+                                nested.owner_ppid = Some(pid);
+                                let _ = registry.put_program_resume(&nested);
+                            }
+                        }
                         registry.put_program_resume(&ProgramResumeRecord {
                             terminal_id: terminal_id.to_string(),
                             owner_pid: pid,
                             owner_start: owner.start,
-                            owner_ppid: owner.ppid,
+                            owner_ppid: above.or(owner.ppid),
                             argv,
                             cwd,
                             cwd_from_key,
@@ -271,7 +365,8 @@ impl Mux {
         if let Err(error) = result {
             eprintln!("cmux-tui: terminal {terminal_id}: program resume record: {error:#}");
         }
-        let held = registry.program_resume_records(Some(terminal_id)).is_ok_and(|held| !held.is_empty());
+        let held =
+            registry.program_resume_records(Some(terminal_id)).is_ok_and(|held| !held.is_empty());
         drop(registry);
         self.note_program_resume_records(terminal_id, held);
     }
@@ -279,8 +374,13 @@ impl Mux {
     /// A prompt started: the shell has the terminal back. An owner seen gone
     /// is noted; one gone longer than the exit grace loses its record.
     fn check_program_resume_owners(&self, terminal_id: &str) {
-        let known =
-            self.program_resume.lock().unwrap_or_else(PoisonError::into_inner).has_records.get(terminal_id).copied();
+        let known = self
+            .program_resume
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .has_records
+            .get(terminal_id)
+            .copied();
         if known == Some(false) {
             return;
         }
@@ -293,7 +393,9 @@ impl Mux {
                 continue;
             }
             match record.exited_at_ms {
-                Some(exited) if now.saturating_sub(exited) > EXIT_GRACE_MS => gone.push(record.owner_pid),
+                Some(exited) if now.saturating_sub(exited) > EXIT_GRACE_MS => {
+                    gone.push(record.owner_pid)
+                }
                 Some(_) => {}
                 None => {
                     let _ = registry.stamp_program_resume_exit(terminal_id, record.owner_pid, now);
@@ -341,19 +443,41 @@ impl Mux {
                 && (!record.cwd_from_key
                     || record.cwd.as_deref().is_some_and(|cwd| Path::new(cwd).is_dir()))
         };
-        // The ancestor wins (the specification's restore rule): the record
-        // whose owner was the parent of another's, else the newest.
-        let candidates: Vec<&ProgramResumeRecord> = held.iter().filter(|record| usable(record)).collect();
-        let chosen = candidates
-            .iter()
-            .find(|record| {
-                candidates.iter().any(|other| other.owner_ppid == Some(record.owner_pid))
-            })
-            .or_else(|| candidates.last())
+        // The ancestor wins (the specification's restore rule): the topmost
+        // owner above a nested one (`owner_ppid`: the nearest owner above it
+        // at acceptance, else its parent), the newest such; else the newest.
+        let candidates: Vec<&ProgramResumeRecord> =
+            held.iter().filter(|record| usable(record)).collect();
+        // By index into `candidates`: the candidate whose owner is `at`'s
+        // `owner_ppid`.
+        let above = |at: usize| {
+            let record = candidates.get(at)?;
+            let ppid = record.owner_ppid?;
+            candidates
+                .iter()
+                .position(|other| other.owner_pid == ppid && other.owner_pid != record.owner_pid)
+        };
+        let topmost = |mut at: usize| {
+            for _ in 0..candidates.len() {
+                match above(at) {
+                    Some(parent) => at = parent,
+                    None => break,
+                }
+            }
+            at
+        };
+        let chosen = (0..candidates.len())
+            .rev()
+            .find(|at| above(*at).is_some())
+            .map(topmost)
+            .or_else(|| candidates.len().checked_sub(1))
+            .and_then(|at| candidates.get(at))
             .map(|record| (*record).clone());
         let dropped: Vec<u32> = held
             .iter()
-            .filter(|record| chosen.as_ref().is_none_or(|chosen| chosen.owner_pid != record.owner_pid))
+            .filter(|record| {
+                chosen.as_ref().is_none_or(|chosen| chosen.owner_pid != record.owner_pid)
+            })
             .map(|record| record.owner_pid)
             .collect();
         if !dropped.is_empty() {
@@ -373,7 +497,9 @@ impl Mux {
             .unwrap_or_else(PoisonError::into_inner)
             .mark_program_resume_resuming(terminal_id, owner_pid);
         if let Err(error) = marked {
-            eprintln!("cmux-tui: terminal {terminal_id}: could not mark a program resume: {error:#}");
+            eprintln!(
+                "cmux-tui: terminal {terminal_id}: could not mark a program resume: {error:#}"
+            );
         }
     }
 }

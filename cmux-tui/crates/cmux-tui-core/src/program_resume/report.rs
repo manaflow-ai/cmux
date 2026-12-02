@@ -21,7 +21,7 @@ pub(crate) enum Verdict {
     /// time, no usable pid.
     Ignore,
     /// Verified but not accepted: remove every record of `pid`.
-    Reject { pid: u32, why: &'static str },
+    Reject { pid: u32, time: u64, why: &'static str },
     /// Remove the record of `pid`.
     Clear { pid: u32, time: u64 },
     /// Keep (or replace) the record of `pid`.
@@ -80,14 +80,13 @@ pub(crate) fn evaluate(
     if now_secs.abs_diff(time) > TIME_WINDOW_SECS {
         return Verdict::Ignore;
     }
-    let Some(pid) = first(b"pid").and_then(decimal).and_then(|pid| u32::try_from(pid).ok())
-    else {
+    let Some(pid) = first(b"pid").and_then(decimal).and_then(|pid| u32::try_from(pid).ok()) else {
         return Verdict::Ignore;
     };
     if last_time(pid).is_some_and(|last| time < last) {
         return Verdict::Ignore;
     }
-    let reject = |why| Verdict::Reject { pid, why };
+    let reject = |why| Verdict::Reject { pid, time, why };
     if malformed {
         return reject("malformed pair");
     }

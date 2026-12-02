@@ -113,15 +113,15 @@ mod output_store;
 /// `RecoverPoison` and `JsonFields` (panic-free lane).
 mod panic_free;
 mod paste_pacing;
+mod program_resume;
 mod program_status;
 mod prompt_mode_reset;
 pub mod provider_management;
-mod program_resume;
-pub mod session_ledger;
 mod pty_input_room;
 #[cfg(unix)]
 mod pty_write;
 mod pty_write_marks;
+pub mod session_ledger;
 /// A mutex-guarded value whose readers load a published projection without the lock (R-DAEMON-STATE).
 use cmux_tui_util::published;
 mod terminal_title;

@@ -12,6 +12,16 @@ pub(super) enum PromptSemantic {
     Output,
 }
 
+/// The OSC 133 phases of both screens of one terminal
+/// ([`Terminal::prompt_phases`]), for a terminal rebuilt from its replay
+/// ([`Terminal::carry_prompt_phases`]): the replay carries no marks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PromptPhases {
+    primary: PromptSemantic,
+    alternate: PromptSemantic,
+    restored: bool,
+}
+
 #[derive(Default)]
 pub(super) struct PromptSemanticTracker {
     pub(super) state: PromptTrackState,
@@ -21,6 +31,10 @@ pub(super) struct PromptSemanticTracker {
     pub(super) screen_modes: [bool; 3],
     pub(super) saved_screen_modes: [bool; 3],
     pub(super) revision: u64,
+    /// The primary phase came from [`Self::restore_primary`] or a carry, not
+    /// from a mark this parser read: what was typed after it has no input
+    /// cells, so the prompt may hold text no mark shows.
+    pub(super) restored: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -308,14 +322,29 @@ impl PromptSemanticTracker {
     /// from a replay, which carries none).
     pub(super) fn restore_primary(&mut self, semantic: PromptSemantic) {
         self.primary = semantic;
+        self.restored = true;
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// Take both screens' phases of `other`, not its parse state: the bytes
-    /// after a replay start at ground.
-    pub(super) fn carry_phases(&mut self, other: &Self) {
-        self.primary = other.primary;
-        self.alternate = other.alternate;
+    /// Both screens' phases, not the parse state: the bytes after a replay
+    /// start at ground.
+    pub(super) fn phases(&self) -> PromptPhases {
+        PromptPhases { primary: self.primary, alternate: self.alternate, restored: self.restored }
+    }
+
+    /// Take `phases` (of a terminal this one replaces with a replay).
+    pub(super) fn carry_phases(&mut self, phases: PromptPhases) {
+        self.primary = phases.primary;
+        self.alternate = phases.alternate;
+        // A replay holds no input marks either: what was typed at the prompt
+        // before it reads as unmarked text after it.
+        self.restored = phases.restored
+            || matches!(
+                phases.primary,
+                PromptSemantic::Prompt
+                    | PromptSemantic::Input
+                    | PromptSemantic::InputUntilEndOfLine
+            );
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -338,6 +367,9 @@ impl PromptSemanticTracker {
             b'C' | b'D' => PromptSemantic::Output,
             _ => return,
         };
+        if !self.alternate_active {
+            self.restored = false;
+        }
         *self.current_mut() = semantic;
         self.revision = self.revision.wrapping_add(1);
     }

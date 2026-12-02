@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 
 use crate::hook_helper::session_ledger::{self, AGENT_CLIS, agent_cli, usable_session_id};
 
-const USAGE: &str = "usage: cmux sessions list [--live|--ended] [--since 2h|30m|7d] [--harness NAME] [--json]
+const USAGE: &str =
+    "usage: cmux sessions list [--live|--ended] [--since 2h|30m|7d] [--harness NAME] [--json]
        cmux sessions show ID [--json]
        cmux sessions resume ID [--print]
        cmux sessions backfill
@@ -37,7 +38,11 @@ pub(crate) fn run(args: &[String]) -> i32 {
 }
 
 fn run_inner(args: &[String]) -> anyhow::Result<()> {
-    let (verb, rest) = args.split_first().map_or(("list", &[][..]), |(verb, rest)| (verb.as_str(), rest));
+    // A bare `cmux sessions` or `cmux sessions --json …` (a hoisted `--json` lands first) lists.
+    let (verb, rest) = match args.split_first() {
+        Some((verb, rest)) if !verb.starts_with("--") || verb == "--help" => (verb.as_str(), rest),
+        _ => ("list", args),
+    };
     let flag = |name: &str| rest.iter().any(|arg| arg == name);
     let value = |name: &str| {
         rest.iter().position(|arg| arg == name).and_then(|at| rest.get(at + 1)).map(String::as_str)
@@ -90,12 +95,19 @@ fn run_inner(args: &[String]) -> anyhow::Result<()> {
         "resume" => {
             let id = positional.ok_or_else(|| anyhow::anyhow!("{USAGE}"))?;
             let row = find(id)?;
-            let argv: Vec<String> = row["resume"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|arg| arg.as_str().map(str::to_string))
-                .collect();
+            // The argv comes from cmux's own list of agent CLIs, never from a
+            // ledger line (any file in the folder can hold one), and only a
+            // session of this machine runs here.
+            let machine = row["machine"].as_str().unwrap_or_default();
+            if machine != session_ledger::machine() {
+                anyhow::bail!("session {id} ran on {machine}: resume it there");
+            }
+            let argv = row["harness"]
+                .as_str()
+                .and_then(agent_cli)
+                .zip(row["session"].as_str())
+                .and_then(|(cli, session)| cli.resume_argv(session))
+                .unwrap_or_default();
             let Some((program, args)) = argv.split_first() else {
                 anyhow::bail!("session {id} has no resume command");
             };
@@ -120,19 +132,23 @@ fn run_inner(args: &[String]) -> anyhow::Result<()> {
 
 #[cfg(unix)]
 fn exec(program: &str, args: &[String]) -> anyhow::Result<()> {
-    use std::os::unix::process::CommandExt as _;
-    let error = std::process::Command::new(program).args(args).exec();
+    let path = crate::resume_exec::find_program(program)
+        .ok_or_else(|| anyhow::anyhow!("{program} is not on PATH"))?;
+    let error = cmux_process::exec_replace(&path, args, std::env::vars_os());
     anyhow::bail!("could not run {program}: {error}")
 }
 
 #[cfg(not(unix))]
 fn exec(program: &str, args: &[String]) -> anyhow::Result<()> {
-    let status = std::process::Command::new(program).args(args).status()?;
-    std::process::exit(status.code().unwrap_or(1))
+    let status = cmux_process::Command::new(program).args(args).status()?;
+    anyhow::ensure!(status.success(), "{program} ended with {status}");
+    Ok(())
 }
 
 fn quote(arg: &str) -> String {
-    if !arg.is_empty() && arg.bytes().all(|b| b.is_ascii_alphanumeric() || b"_./=:@%+,-".contains(&b)) {
+    if !arg.is_empty()
+        && arg.bytes().all(|b| b.is_ascii_alphanumeric() || b"_./=:@%+,-".contains(&b))
+    {
         arg.to_string()
     } else {
         format!("'{}'", arg.replace('\'', "'\\''"))
@@ -200,7 +216,8 @@ fn rows() -> anyhow::Result<Vec<Value>> {
         let at = line["at_ms"].as_u64();
         match line["event"].as_str() {
             Some("start" | "seen") => {
-                let earlier = row["started_at"].as_u64().is_none_or(|known| at.is_some_and(|at| at < known));
+                let earlier =
+                    row["started_at"].as_u64().is_none_or(|known| at.is_some_and(|at| at < known));
                 if earlier {
                     row["started_at"] = json!(at);
                 }
@@ -209,7 +226,10 @@ fn rows() -> anyhow::Result<Vec<Value>> {
                         row[key] = line[key].clone();
                     }
                 }
-                if line["event"] == "seen" && !line["last_at_ms"].is_null() && row["ended_at"].is_null() {
+                if line["event"] == "seen"
+                    && !line["last_at_ms"].is_null()
+                    && row["ended_at"].is_null()
+                {
                     row["last_seen_at"] = line["last_at_ms"].clone();
                 }
             }
@@ -257,7 +277,8 @@ fn alive(pid: u32) -> bool {
 /// The one session whose id is `id` or starts with it.
 fn find(id: &str) -> anyhow::Result<Value> {
     let rows = rows()?;
-    let mut matches = rows.iter().filter(|row| row["session"].as_str().is_some_and(|s| s.starts_with(id)));
+    let mut matches =
+        rows.iter().filter(|row| row["session"].as_str().is_some_and(|s| s.starts_with(id)));
     let first = matches.next().ok_or_else(|| anyhow::anyhow!("no session {id}"))?;
     if matches.next().is_some() {
         anyhow::bail!("{id} names more than one session");
@@ -269,13 +290,20 @@ fn find(id: &str) -> anyhow::Result<Value> {
 fn backfill() -> anyhow::Result<usize> {
     let known: std::collections::BTreeSet<(String, String)> = lines()
         .iter()
-        .filter_map(|line| Some((line["harness"].as_str()?.to_string(), line["session"].as_str()?.to_string())))
+        .filter_map(|line| {
+            Some((line["harness"].as_str()?.to_string(), line["session"].as_str()?.to_string()))
+        })
         .collect();
-    let home = std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("no HOME"))?;
+    let home =
+        std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("no HOME"))?;
     let mut found = Vec::new();
     backfill_claude(&home, &mut found);
     backfill_codex(&home, &mut found);
-    backfill_by_name(&home.join(".gemini/antigravity-cli/conversations"), "antigravity", &mut found);
+    backfill_by_name(
+        &home.join(".gemini/antigravity-cli/conversations"),
+        "antigravity",
+        &mut found,
+    );
     backfill_by_name(&home.join(".cursor/chats"), "cursor", &mut found);
     backfill_by_name(&home.join(".local/share/opencode/storage/session"), "opencode", &mut found);
     backfill_by_name(&home.join(".pi/agent/sessions"), "pi", &mut found);
@@ -306,7 +334,10 @@ fn times(path: &Path) -> (Option<u64>, Option<u64>) {
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
     };
-    (meta.as_ref().and_then(|meta| ms(meta.created())), meta.as_ref().and_then(|meta| ms(meta.modified())))
+    (
+        meta.as_ref().and_then(|meta| ms(meta.created())),
+        meta.as_ref().and_then(|meta| ms(meta.modified())),
+    )
 }
 
 /// The `cwd` of the first transcript line that has one (first 64 lines).
@@ -333,7 +364,9 @@ fn backfill_claude(home: &Path, found: &mut Found) {
                 if path.extension().is_none_or(|ext| ext != "jsonl") {
                     continue;
                 }
-                let Some(session) = path.file_stem().and_then(|stem| stem.to_str()) else { continue };
+                let Some(session) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                    continue;
+                };
                 let (first, last) = times(&path);
                 found.push(("claude", session.to_string(), first_cwd(&path), first, last));
             }
@@ -371,7 +404,8 @@ fn backfill_by_name(root: &Path, harness: &'static str, found: &mut Found) {
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let path = entry.path();
             let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else { continue };
-            let looks_like_id = stem.len() >= 8 && usable_session_id(stem) && stem.contains(['-', '_']);
+            let looks_like_id =
+                stem.len() >= 8 && usable_session_id(stem) && stem.contains(['-', '_']);
             if looks_like_id && (harness != "cursor" || path.is_dir()) {
                 let (first, last) = times(&path);
                 found.push((harness, stem.to_string(), None, first, last));
