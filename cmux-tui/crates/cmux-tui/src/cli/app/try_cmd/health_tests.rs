@@ -245,3 +245,27 @@ fn enroll_unavailable_triggers_auto_undo_and_reports_why() {
     assert!(err.contains("auto-undid"), "{err}");
     assert_eq!(fs::read(bin.join("cmux")).unwrap(), OLD_CMUX);
 }
+
+#[test]
+fn daemon_log_enroll_unavailable_after_offset_triggers_failure_while_earlier_lines_are_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("daemon.log");
+    fs::write(&log, "historical person.enroll_unavailable from yesterday\n").unwrap();
+
+    // Probe created after the old log line ignores pre-existing bytes.
+    let probe = super::AcpmuxProbe::new(dir.path().join("missing.sock"), Some(dir.path()));
+    assert!(!probe.log_has_enroll_unavailable());
+
+    // Appending a new person.enroll_unavailable after the try starts triggers immediate detection.
+    use std::io::Write as _;
+    let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
+    writeln!(file, "pid 999: person.enroll_unavailable").unwrap();
+    assert!(probe.log_has_enroll_unavailable());
+
+    // A probe started without `home` discovers `daemon.log` from `_acpmux/status`'s `home` field.
+    let late_probe = super::AcpmuxProbe::new(dir.path().join("missing.sock"), None);
+    late_probe.note_status_home(&json!({ "home": dir.path().to_string_lossy() }));
+    assert!(!late_probe.log_has_enroll_unavailable());
+    writeln!(file, "pid 1000: person.enroll_unavailable").unwrap();
+    assert!(late_probe.log_has_enroll_unavailable());
+}
