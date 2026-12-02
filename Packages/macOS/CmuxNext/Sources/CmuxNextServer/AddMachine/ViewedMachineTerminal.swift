@@ -74,15 +74,19 @@ public struct ViewedMachineTerminal {
         switch answer {
         case .opened: return nil
         case .consentRequired:
+            // retry-prompt-ok: the person allows this Mac on that machine first; the same open is refused until then
             line = String(format: String(localized: "viewedTerminal.consentRequired", defaultValue: "%@ asks its person first: allow this Mac there, then try again.",
                                          table: "AddMachine", bundle: .localizedModule), name)
         case .consentDeclined:
             line = String(format: String(localized: "viewedTerminal.consentDeclined", defaultValue: "%@ doesn’t allow terminals from this Mac.",
                                          table: "AddMachine", bundle: .localizedModule), name)
         case .unavailable("machine.unknown"):
+            // retry-prompt-ok: the person adds the machine in Settings first; the same open is refused until then
             line = String(format: String(localized: "viewedTerminal.unknown", defaultValue: "%@ isn’t one of your machines in cmux yet. Add it in Settings › Devices, then try again.",
                                          table: "AddMachine", bundle: .localizedModule), name)
         case .unavailable:
+            // retry-prompt-ok: opening it makes a workspace on that machine and runs Run Command's command there; a later
+            // open is the person's call, never run on its own when the machine connects
             line = String(format: String(localized: "viewedTerminal.notConnected", defaultValue: "cmux on %@ isn’t connected right now. Try again in a moment.",
                                          table: "AddMachine", bundle: .localizedModule), name)
         }
