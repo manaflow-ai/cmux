@@ -1,12 +1,55 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MachineSize } from "@cloud-ts/protocol";
 import * as api from "../api/environments.ts";
 import { invalidate, useResource } from "../api/http.ts";
 import { parseRepo, SIZE_CHOICES } from "../catalog.ts";
+import { Link } from "../router.tsx";
 import { dateTime, Dot, Empty, ErrorNote, Field, Loaded, Page, Section, useAction } from "../ui.tsx";
 
 // Environments: a repository and a setup script, built once into a snapshot, so a thread
 // starts with the code cloned and dependencies installed.
+
+/**
+ * A build's log, followed while the build runs: each poll asks for what is new since the last
+ * offset (`?since=`), so a long log is fetched once.
+ */
+export function BuildLog({ environmentId, buildId, onDone }: { environmentId: string; buildId: string; onDone: () => void }) {
+  const [log, setLog] = useState("");
+  const [status, setStatus] = useState<string>("");
+  const box = useRef<HTMLPreElement>(null);
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    let live = true;
+    let since = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    setLog("");
+    const tick = async () => {
+      const r = await api.buildLog(environmentId, buildId, since);
+      if (!live) return;
+      if (r.ok) {
+        since = r.data.logOffset;
+        if (r.data.log) setLog((prev) => prev + r.data.log);
+        setStatus(r.data.build.status);
+        if (r.data.build.finishedAt) return done.current();
+      }
+      timer = setTimeout(tick, 700);
+    };
+    void tick();
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [environmentId, buildId]);
+  useEffect(() => {
+    if (box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [log]);
+  return (
+    <pre className="build-log" ref={box} aria-label={`Build log${status ? ` (${status})` : ""}`}>
+      {log || "Waiting for the build to start…"}
+    </pre>
+  );
+}
 
 export default function EnvironmentsPage() {
   const list = useResource("environments", api.list, 5_000);
@@ -15,6 +58,14 @@ export default function EnvironmentsPage() {
   const [repo, setRepo] = useState("");
   const [setup, setSetup] = useState("");
   const [size, setSize] = useState<MachineSize>("sm");
+  const [open, setOpen] = useState<string | null>(null); // the environment whose build log is shown
+  // A build changes the list by itself: follow it while one runs.
+  const building = !!list.data?.environments.some((e) => e.status === "building");
+  useEffect(() => {
+    if (!building) return;
+    const t = setInterval(() => invalidate("environments"), 1500);
+    return () => clearInterval(t);
+  }, [building]);
   const parsed = repo.trim() ? parseRepo(repo) : null;
   const repoBad = !!repo.trim() && !parsed;
   return (
@@ -25,7 +76,8 @@ export default function EnvironmentsPage() {
             {d.environments.length ? (
               <div className="table">
                 {d.environments.map((e) => (
-                  <div key={e.id} className="table-row static">
+                  <div key={e.id} className="env-row">
+                  <div className="table-row static">
                     <Dot status={e.status} />
                     <span className="grow ellipsis">
                       <strong>{e.name}</strong>
@@ -35,12 +87,25 @@ export default function EnvironmentsPage() {
                     <span className="tag">{e.size.toUpperCase()}</span>
                     <span className="muted small cell-status">{e.status}</span>
                     <span className="muted small">{e.snapshot ? `built ${dateTime(e.snapshot.builtAt)}` : "not built"}</span>
+                    {e.snapshot && (
+                      <Link className="btn sm primary" to={`/?environment=${e.id}`}>
+                        New thread
+                      </Link>
+                    )}
+                    {e.build && (
+                      <button type="button" className={`btn sm${open === e.id ? " on" : ""}`} onClick={() => setOpen(open === e.id ? null : e.id)}>
+                        Log
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn sm"
                       disabled={act.pending || e.status === "building"}
                       onClick={async () => {
-                        if (await act.run(() => api.build(e.id))) invalidate("environments");
+                        if (await act.run(() => api.build(e.id))) {
+                          setOpen(e.id);
+                          invalidate("environments");
+                        }
                       }}
                     >
                       Rebuild
@@ -55,6 +120,8 @@ export default function EnvironmentsPage() {
                     >
                       Delete
                     </button>
+                  </div>
+                  {(open === e.id || (open === null && e.status === "building")) && e.build && <BuildLog environmentId={e.id} buildId={e.build.id} onDone={() => invalidate("environments")} />}
                   </div>
                 ))}
               </div>

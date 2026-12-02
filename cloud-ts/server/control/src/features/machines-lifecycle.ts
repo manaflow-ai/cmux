@@ -469,7 +469,12 @@ export function machinesLifecycle(): MachinesLifecycle {
           const until = old.keep ? keepUntil(old.id) : null;
           if (until) ctx.sql.run("INSERT OR REPLACE INTO lifecycle_keep (machine_id, keep_until) VALUES (?, ?)", m.id, until);
           const machine = control.updateMachine(m.id, { keep: old.keep, ttlAt: old.ttlAt, idlePauseMs: old.idlePauseMs, environmentId: old.environmentId });
-          if (!b.keepOriginal) await control.deleteMachine(old.id);
+          if (!b.keepOriginal) {
+            // The replacement is the same machine to its people: its threads and snapshots follow it to the new id.
+            for (const t of control.listThreads()) if (t.machineId === old.id) control.updateThread(t.id, { machineId: m.id });
+            ctx.sql.run("UPDATE lifecycle_snapshots SET machine_id = ? WHERE machine_id = ?", m.id, old.id);
+            await control.deleteMachine(old.id);
+          }
           return json({ machine, replaced: b.keepOriginal ? null : old.id });
         }),
 

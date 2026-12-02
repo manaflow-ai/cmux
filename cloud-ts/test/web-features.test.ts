@@ -1,18 +1,19 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ThreadInfo } from "@cloud-ts/protocol";
 import { contextFor, filesFor, slugify } from "../server/control/src/features/knowledge.ts";
 import { start } from "../server/control/src/main.ts";
 import { makeRepo } from "./repo-fixture.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
 // The web workstream's features (projects, activity, knowledge) and the page shell, against a
 // real control plane with the local driver and the echo agent.
 
 let app: Awaited<ReturnType<typeof start>>;
-const dataDir = `/tmp/cloud-ts-webfeat-${process.pid}`;
+const root = tempDir("webfeat");
+const dataDir = join(root, "data");
 // A thread's repo is really cloned on its machine (features/repos.ts), so the repo is a real one.
-const site = makeRepo(`${dataDir}-src`, "acme", "site");
+const site = makeRepo(join(root, "src"), "acme", "site");
 
 beforeAll(async () => {
   site.commit("README.md", "site\n");
@@ -20,8 +21,7 @@ beforeAll(async () => {
 });
 afterAll(() => {
   app.stop();
-  rmSync(dataDir, { recursive: true, force: true });
-  rmSync(`${dataDir}-src`, { recursive: true, force: true });
+  removeDir(root);
 });
 
 const api = async <T>(method: string, path: string, body?: unknown) => {

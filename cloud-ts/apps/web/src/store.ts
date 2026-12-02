@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { CreateThreadRequest, Ext, FromControl, MachineInfo, QueuedPrompt, ThreadInfo, ToControl } from "@cloud-ts/protocol";
+import type { CreateThreadRequest, Ext, FromControl, MachineInfo, PromptPart, QueuedPrompt, SlashCommand, ThreadInfo, ToControl } from "@cloud-ts/protocol";
 import { addPending, apply, applyAll, emptyTranscript, type Item, markAnswered, markQuestion, revive, type Transcript } from "./transcript.ts";
 
 // The app's live state: one socket for the thread list, the machine list and the open thread's
@@ -38,6 +38,8 @@ export type ThreadView = {
   loadMs?: number;
   /** The server's queue (the latest `queue` event), then what this browser still holds (`held`). */
   queue: (QueuedPrompt & { held?: boolean })[];
+  /** The harness's slash commands (the latest `commands` event). */
+  commands: SlashCommand[];
 };
 
 export type Transport = {
@@ -51,10 +53,26 @@ type KV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const LISTS_KEY = "cloud-ts.lists";
 const INDEX_KEY = "cloud-ts.t.index";
 const T_KEY = (id: string) => `cloud-ts.t.${id}`;
+
+let saving = true;
+/** After this the page writes no more copies: used with forgetSavedThreads just before the page is left. */
+export function stopSaving(): void {
+  saving = false;
+}
+
+/** Drops the copies of thread lists and transcripts a browser keeps. Called when the person signs out or enters
+ *  another team, so the next person at this browser never sees them. Drafts go too. */
+export function forgetSavedThreads(kv: Pick<Storage, "removeItem"> & { length: number; key(i: number): string | null }, drafts?: typeof kv): void {
+  for (const store of drafts ? [kv, drafts] : [kv]) {
+    const keys: string[] = [];
+    for (let i = 0; i < store.length; i++) keys.push(store.key(i) ?? "");
+    for (const k of keys) if (k.startsWith("cloud-ts.t.") || k === LISTS_KEY || k.startsWith("cloud-ts.draft.")) store.removeItem(k);
+  }
+}
 const MAX_CACHED_THREADS = 20;
 const MAX_CACHED_BYTES = 400_000;
 
-const EMPTY_VIEW: ThreadView = { items: [], working: false, busy: false, loaded: false, fromCache: false, queue: [] };
+const EMPTY_VIEW: ThreadView = { items: [], working: false, busy: false, loaded: false, fromCache: false, queue: [], commands: [] };
 const isLocal = (id: string) => id.startsWith("local_");
 const now = () => (typeof performance === "undefined" ? Date.now() : performance.now());
 
@@ -65,7 +83,7 @@ export class Store {
   private views = new Map<string, ThreadView>();
   private meta = new Map<string, { loaded: boolean; fromCache: boolean; loadMs?: number; subAt?: number; open: number }>();
   private threadListeners = new Map<string, Set<() => void>>();
-  private held = new Map<string, QueuedPrompt[]>(); // typed before the thread could take a prompt
+  private held = new Map<string, (QueuedPrompt & { content?: PromptPart[] })[]>(); // typed before the thread could take a prompt
   private heldN = 0;
   private awaiting = new Set<string>(); // a prompt was sent and its turn has not begun
   private extListeners = new Map<string, Set<(m: Ext) => void>>();
@@ -245,7 +263,8 @@ export class Store {
       loaded: !!meta?.loaded,
       fromCache: !!meta?.fromCache,
       loadMs: meta?.loadMs,
-      queue: [...(t?.queue ?? []), ...(held ?? []).map((h) => ({ ...h, held: true }))],
+      queue: [...(t?.queue ?? []), ...(held ?? []).map((h) => ({ id: h.id, text: h.text, held: true }))],
+      commands: t?.commands ?? [],
     };
     this.views.set(id, v);
     return v;
@@ -264,15 +283,26 @@ export class Store {
     if (meta.open++ > 0 || isLocal(id)) return;
     let t = this.transcripts.get(id);
     if (!t) {
-      const cached = this.read<{ lastSeq: number; items: Item[] }>(T_KEY(id));
+      const cached = this.read<{ lastSeq: number; items: Item[]; commands?: SlashCommand[] }>(T_KEY(id));
       if (cached?.items) {
         this.transcripts.set(id, (t = revive(cached.items, cached.lastSeq)));
+        t.commands = cached.commands ?? [];
         meta.fromCache = true;
         this.touch(id);
       }
     }
     meta.subAt = now();
     this.transport.send({ op: "sub", threadId: id, since: t?.lastSeq ?? 0 });
+  }
+
+  /** The server's list has no such thread for this account: drop this browser's copy of it, shown or saved. */
+  forget(id: string) {
+    this.transcripts.delete(id);
+    this.metaOf(id).fromCache = false;
+    try {
+      this.kv?.removeItem(T_KEY(id));
+    } catch {}
+    this.touch(id);
   }
 
   close(id: string) {
@@ -308,32 +338,33 @@ export class Store {
   /**
    * Sends the prompt. While a turn runs the server queues it (or, with `steer`, puts it into
    * the running turn). Returns "held" when the thread cannot take it yet: it goes out by
-   * itself once it can.
+   * itself once it can. `content` is the prompt's images and files.
    */
-  prompt(threadId: string, text: string, steer = false): "held" | "sent" {
+  prompt(threadId: string, text: string, steer = false, content?: PromptPart[]): "held" | "sent" {
     const id = this.resolve(threadId);
+    const parts = content?.length ? content : undefined;
     if (!this.sendable(id)) {
-      this.held.set(id, [...(this.held.get(id) ?? []), { id: `held_${++this.heldN}`, text }]);
+      this.held.set(id, [...(this.held.get(id) ?? []), { id: `held_${++this.heldN}`, text, ...(parts ? { content: parts } : {}) }]);
       this.touch(id);
       return "held";
     }
-    this.sendPrompt(id, text, steer);
+    this.sendPrompt(id, text, steer, parts);
     return "sent";
   }
 
-  private sendPrompt(id: string, text: string, steer = false) {
-    addPending(this.transcript(id), text);
+  private sendPrompt(id: string, text: string, steer = false, content?: PromptPart[]) {
+    addPending(this.transcript(id), text, content);
     this.awaiting.add(id);
     this.touch(id);
-    this.transport.send({ op: "prompt", threadId: id, text, ...(steer ? { steer: true } : {}) });
+    this.transport.send({ op: "prompt", threadId: id, text, ...(content ? { content } : {}), ...(steer ? { steer: true } : {}) });
   }
 
   /**
    * Sends this into the running turn. A harness that cannot take a prompt mid-turn has its
    * turn stopped by the machine and runs this next, ahead of the queue.
    */
-  steer(threadId: string, text: string) {
-    return this.prompt(threadId, text, true);
+  steer(threadId: string, text: string, content?: PromptPart[]) {
+    return this.prompt(threadId, text, true, content);
   }
 
   /** Drops a queued prompt: the server's by its prompt id, or one still held here. */
@@ -354,7 +385,7 @@ export class Store {
     const held = this.held.get(id);
     if (!held?.length || !this.sendable(id)) return;
     this.held.delete(id);
-    for (const h of held) this.sendPrompt(id, h.text);
+    for (const h of held) this.sendPrompt(id, h.text, false, h.content);
   }
 
   cancel(threadId: string) {
@@ -389,7 +420,7 @@ export class Store {
     const id = `local_${++this.localN}_${Date.now().toString(36)}`;
     const thread: ThreadInfo = {
       id,
-      title: req.title ?? (req.prompt ? req.prompt.replace(/<attachment[\s\S]*?<\/attachment>\s*/g, "").slice(0, 60) : "New thread"),
+      title: req.title ?? (req.prompt ? req.prompt.replace(/<attachment[\s\S]*?<\/attachment>\s*/g, "").slice(0, 60) : (req.content?.map((c) => ("name" in c ? c.name : "image")).join(", ").slice(0, 60) ?? "New thread")),
       machineId: req.machineId ?? null,
       sessionId: "",
       agent: req.agent ?? "claude",
@@ -403,7 +434,7 @@ export class Store {
       repo: req.repo ?? null,
       projectId: req.projectId ?? null,
     };
-    if (req.prompt) addPending(this.transcript(id), req.prompt);
+    if (req.prompt || req.content?.length) addPending(this.transcript(id), req.prompt ?? "", req.content);
     this.metaOf(id);
     this.setThread(thread);
     this.touch(id);
@@ -415,7 +446,7 @@ export class Store {
         threads[real.id] = threads[real.id] ?? real;
         const t = this.transcripts.get(id);
         if (t && !this.transcripts.has(real.id)) this.transcripts.set(real.id, t);
-        else if (t && req.prompt && !this.transcripts.get(real.id)!.items.length) addPending(this.transcript(real.id), req.prompt);
+        else if (t && (req.prompt || req.content?.length) && !this.transcripts.get(real.id)!.items.length) addPending(this.transcript(real.id), req.prompt ?? "", req.content);
         this.transcripts.delete(id);
         const held = this.held.get(id);
         if (held) this.held.set(real.id, held);
@@ -447,6 +478,7 @@ export class Store {
   }
 
   private write(key: string, v: unknown): boolean {
+    if (!saving) return false;
     try {
       this.kv?.setItem(key, JSON.stringify(v));
       return true;
@@ -457,8 +489,8 @@ export class Store {
 
   private persist(id: string) {
     const t = this.transcripts.get(id);
-    if (!this.kv || !t || !t.lastSeq || isLocal(id)) return;
-    const s = JSON.stringify({ lastSeq: t.lastSeq, items: t.items.filter((i) => !(i.k === "user" && i.pending)) });
+    if (!saving || !this.kv || !t || !t.lastSeq || isLocal(id)) return;
+    const s = JSON.stringify({ lastSeq: t.lastSeq, items: t.items.filter((i) => !(i.k === "user" && i.pending)), commands: t.commands });
     const index = (this.read<string[]>(INDEX_KEY) ?? []).filter((x) => x !== id);
     if (s.length > MAX_CACHED_BYTES) {
       this.kv.removeItem(T_KEY(id));

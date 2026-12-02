@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { Ext, MachineInfo, ThreadInfo } from "@cloud-ts/protocol";
 import { modelRouteExt } from "../apps/machine/src/ext/model-route.ts";
 import type { ModelUsageResponse } from "@cloud-ts/protocol/ext/model-route";
@@ -8,6 +7,7 @@ import { MODEL_ROUTE_NS, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ex
 import { modelRoute } from "../server/control/src/features/model-route.ts";
 import { UsageMeter } from "../server/control/src/features/model-route/meter.ts";
 import { start } from "../server/control/src/main.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
 // The model route against a fake upstream: pass-through streaming, added latency, backpressure,
 // cancel, credentials (platform and own), usage, token lease/rotation/revocation, and secrecy.
@@ -112,7 +112,8 @@ let printed = "";
 const realWrite = { out: process.stdout.write.bind(process.stdout), err: process.stderr.write.bind(process.stderr) };
 const realConsole = { log: console.log, warn: console.warn, error: console.error };
 
-const dataDir = `/tmp/cloud-ts-model-route-test-${process.pid}`;
+const dataDir = tempDir("model-route");
+const keptState = process.env.FAKE_ACP_STATE;
 const mr = modelRoute();
 const env: Record<string, string | undefined> = {
   CLOUD_TS_ANTHROPIC_API_KEY: PLATFORM_ANTHROPIC,
@@ -136,6 +137,7 @@ beforeAll(async () => {
   process.stdout.write = ((s: string | Uint8Array, ...r: never[]) => ((printed += String(s)), realWrite.out(s, ...r))) as typeof process.stdout.write;
   process.stderr.write = ((s: string | Uint8Array, ...r: never[]) => ((printed += String(s)), realWrite.err(s, ...r))) as typeof process.stderr.write;
   process.env.CLOUD_TS_CLAUDE_ACP = `bun ${resolve(import.meta.dir, "fake-acp.ts")}`; // machines inherit it
+  process.env.FAKE_ACP_STATE = join(dataDir, "fake-acp");
   app = await start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [mr], env });
   env.CLOUD_TS_MODEL_ROUTE_URL = app.url;
   A = `${app.url}/v1/model/anthropic`;
@@ -150,7 +152,9 @@ afterAll(() => {
   Object.assign(console, realConsole);
   process.stdout.write = realWrite.out;
   process.stderr.write = realWrite.err;
-  rmSync(dataDir, { recursive: true, force: true });
+  if (keptState === undefined) delete process.env.FAKE_ACP_STATE;
+  else process.env.FAKE_ACP_STATE = keptState;
+  removeDir(dataDir);
 });
 
 async function until<T>(f: () => T | undefined | false | null | Promise<T | undefined | false | null>, ms = 10_000): Promise<T> {

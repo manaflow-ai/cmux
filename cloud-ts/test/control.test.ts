@@ -2,12 +2,20 @@ import { expect, test } from "bun:test";
 import { compact } from "../server/control/src/db.ts";
 import { start } from "../server/control/src/main.ts";
 import { controlSuite } from "./control-suite.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
 // The shared suite on the Bun runtime. The edge runtime runs the same suite from
 // server/edge/test/edge.test.ts.
 controlSuite("control plane on bun", async () => {
-  const app = await start({ port: 0, dataDir: `/tmp/cloud-ts-test-${process.pid}`, pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false });
-  return { url: app.url, stop: () => app.stop() };
+  const dataDir = tempDir("test-control");
+  const app = await start({ port: 0, dataDir, pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false });
+  return {
+    url: app.url,
+    stop: () => {
+      app.stop();
+      removeDir(dataDir);
+    },
+  };
 });
 
 test("compact keeps the last seq of each merged run", () => {

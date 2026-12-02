@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import type { AgentKind, CreateThreadRequest, Effort, MachineSize, PermissionMode } from "@cloud-ts/protocol";
+import type { AgentKind, CreateThreadRequest, Effort, MachineSize, PermissionMode, PromptPart } from "@cloud-ts/protocol";
 import * as environments from "../api/environments.ts";
 import { projects } from "../api/features.ts";
 import * as github from "../api/github.ts";
 import * as harnesses from "../api/harnesses.ts";
-import { useResource } from "../api/http.ts";
+import { invalidate, useResource } from "../api/http.ts";
 import { type Choice, effortChoices, harnessChoices, loadDefaults, modeChoices, modelChoices, parseRepo, SIZE_CHOICES, valid } from "../catalog.ts";
 import { Composer } from "../composer.tsx";
 import { navigate } from "../router.tsx";
@@ -41,7 +41,7 @@ export function NewThreadPage() {
   const [mode, setMode] = useState<PermissionMode>(d.mode);
   const [size, setSize] = useState<MachineSize>(d.size);
   const [repo, setRepo] = useState(q.get("repo") ?? "");
-  const [environmentId, setEnvironmentId] = useState(d.environmentId);
+  const [environmentId, setEnvironmentId] = useState(q.get("environment") ?? d.environmentId);
   const [machineId, setMachineId] = useState(q.get("machine") ?? "");
   const [projectId, setProjectId] = useState(q.get("project") ?? "");
 
@@ -59,7 +59,25 @@ export function NewThreadPage() {
   // Until the route answers, or for a harness with no report yet, the built-in lists (catalog.ts).
   const reported = useResource(`harnesses:${machineId}`, () => harnesses.list(machineId || undefined), 30_000);
   const agents = useMemo(() => harnessChoices(reported.data?.harnesses, agent), [reported.data, agent]);
-  const options = reported.data?.harnesses.find((h) => h.id === agent)?.options;
+  const chosen = reported.data?.harnesses.find((h) => h.id === agent);
+  const options = chosen?.options;
+
+  // A harness reports its models, efforts and modes once a machine has started it. One that is
+  // installed but was never started is started once now (a probe), and the lists fill in.
+  const needsProbe = !!chosen?.available && !chosen.options && !chosen.error;
+  useEffect(() => {
+    if (!needsProbe) return;
+    let live = true;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    void harnesses.probe(agent, machineId || undefined).then((r) => {
+      if (!r.ok || !live) return;
+      for (const ms of [400, 1200, 3000, 7000, 15000]) timers.push(setTimeout(() => invalidate(`harnesses:${machineId}`), ms));
+    });
+    return () => {
+      live = false;
+      for (const t of timers) clearTimeout(t);
+    };
+  }, [needsProbe, agent, machineId]);
   const models: Choice[] = useMemo(() => {
     const base = modelChoices(agent, options);
     return [...base, ...(model && !base.some((c) => c.value === model) ? [{ value: model, label: model }] : []), { value: CUSTOM, label: "Other…" }];
@@ -74,8 +92,9 @@ export function NewThreadPage() {
   const parsedRepo = repo.trim() ? parseRepo(repo) : null;
   const repoBad = !!repo.trim() && !parsedRepo;
 
-  function send(prompt: string) {
+  function send(prompt: string, _how: "send" | "steer", content: PromptPart[]) {
     const req: CreateThreadRequest = { prompt, agent, mode: modeNow };
+    if (content.length) req.content = content;
     if (model) req.model = model;
     if (effortNow) req.effort = effortNow;
     if (machineId) req.machineId = machineId;
@@ -90,7 +109,7 @@ export function NewThreadPage() {
     <div className="page new-thread">
       <div className="new-thread-inner">
         <h1>What should the agent do?</h1>
-        <Composer placeholder="Describe a task, paste an error, or ask a question" autoFocus draftKey="new" sendLabel="Start" disabled={repoBad} onSend={send}>
+        <Composer placeholder="Describe a task, paste an error, or ask a question" autoFocus draftKey="new" sendLabel="Start" disabled={repoBad} images={chosen?.caps?.images} onSend={send}>
           <Pick
             label="Agent"
             value={agent}

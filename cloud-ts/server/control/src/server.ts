@@ -5,6 +5,7 @@ import { type Control, type Subscriber, visibleTo } from "./control.ts";
 import { binFrame } from "@cloud-ts/protocol/ext/bin";
 import { authenticate, buildRoutes, dispatch } from "./http.ts";
 import { handleLive } from "./live.ts";
+import { serveWeb, webBuild } from "./web.ts";
 import webIndex from "../../../apps/web/index.html";
 
 type WsData =
@@ -15,9 +16,14 @@ export { handleLive };
 
 export type ServerOpts = { port: number; hostname?: string; apiToken?: string; development?: boolean };
 
-/** HTTP + WebSocket front of the control plane on Bun. Serves the web app too (HMR in development). */
+/**
+ * HTTP + WebSocket front of the control plane on Bun. Serves the web app too: Bun's HTML import
+ * with hot reload in development, the code-split minified build otherwise (web.ts).
+ */
 export function serve(control: Control, o: ServerOpts) {
   const compiled = buildRoutes(control, control.ctx);
+  // Build the web app now, so the first page request does not wait for it. A failure shows on that request.
+  if (!o.development) void webBuild().catch(() => {});
 
   const server = Bun.serve({
     port: o.port,
@@ -26,7 +32,7 @@ export function serve(control: Control, o: ServerOpts) {
     // A held request may be quiet for a while (exec of a slow command). 255 s is Bun's ceiling;
     // /mcp, whose waits run longer, keeps its response alive itself (features/mcp.ts).
     idleTimeout: 255,
-    routes: { "/": webIndex, "/t/:id": webIndex, "/app/*": webIndex },
+    ...(o.development ? { routes: { "/": webIndex, "/t/:id": webIndex, "/app/*": webIndex } } : {}),
     async fetch(req, srv) {
       const url = new URL(req.url);
       if (url.pathname === "/v1/machine") {
@@ -44,6 +50,10 @@ export function serve(control: Control, o: ServerOpts) {
         const headers = offered ? { "sec-websocket-protocol": offered } : undefined;
         if (srv.upgrade(req, { data: { kind: "live" as const, principal }, headers })) return undefined;
         return new Response("upgrade failed", { status: 400 });
+      }
+      if (!o.development) {
+        const page = await serveWeb(req, url.pathname);
+        if (page) return page;
       }
       return (await dispatch(compiled, control, req, o.apiToken, (r, s) => srv.timeout(r, s))) ?? new Response("not found", { status: 404 });
     },

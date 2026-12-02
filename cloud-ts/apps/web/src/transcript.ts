@@ -1,4 +1,4 @@
-import type { QuestionField, QueuedPrompt, StoredEvent, ThreadInfo } from "@cloud-ts/protocol";
+import type { PromptPart, QuestionField, QueuedPrompt, SlashCommand, StoredEvent, ThreadInfo } from "@cloud-ts/protocol";
 import { type FileDiff, looksLikeDiff, parseUnifiedDiff } from "./diff.ts";
 
 // The chat view's model: a thread's event log folded into the items a person sees. Pure and
@@ -9,8 +9,10 @@ import { type FileDiff, looksLikeDiff, parseUnifiedDiff } from "./diff.ts";
 // older or newer server does not break the view: a tool's diffs come from its `content` (or
 // the older `diffs`/`detail`), a `question` is a form of `fields`, `resolved` closes a
 // permission or question card, `queue` lists the prompts waiting behind the running turn and
-// `turn_start` says which prompt a turn is for. Events with nothing to show (`config`,
-// `usage`, `commands`: the thread record carries those) and unknown ones are skipped.
+// `turn_start` says which prompt a turn is for, `tool_output` is the terminal output of a tool
+// call as it runs, `commands` is the harness's slash-command list (the composer offers it) and
+// `resumed` says the agent was restarted. Events with nothing to show here (`config` and
+// `usage`: the thread record carries those) and unknown ones are skipped.
 
 export type Attachment = { name: string; text?: string; url?: string; mime?: string };
 export type PlanEntry = { content: string; status: "pending" | "in_progress" | "completed"; priority?: string };
@@ -24,13 +26,16 @@ export type Item =
   | { k: "user"; key: string; ts: number; text: string; attachments: Attachment[]; pending?: boolean; id?: string; q?: "queued" | "left" }
   | { k: "text"; key: string; text: string }
   | { k: "thinking"; key: string; text: string }
-  | { k: "tool"; key: string; id: string; title: string; status: ToolStatus; kind?: string; input?: string; output?: string; diffs: FileDiff[] }
+  // `term`: the terminal output of the call so far (`tool_output` deltas); `exit`: its exit code.
+  | { k: "tool"; key: string; id: string; title: string; status: ToolStatus; kind?: string; input?: string; output?: string; term?: string; exit?: number | null; diffs: FileDiff[] }
   | { k: "plan"; key: string; entries: PlanEntry[] }
-  | { k: "permission"; key: string; id: string; title: string; options: Option[]; answered?: string; stale: boolean }
+  // `input` and `diffs`: what the tool call would do, when the harness says.
+  | { k: "permission"; key: string; id: string; title: string; options: Option[]; answered?: string; stale: boolean; input?: string; diffs?: FileDiff[] }
   // `outcome`: accept, decline or cancel once answered (here, or by a `resolved` event).
   | { k: "question"; key: string; id: string; message: string; fields: QuestionField[]; url?: string; outcome?: string; values?: Record<string, unknown>; stale: boolean }
   | { k: "attachment"; key: string; file: Attachment }
   | { k: "error"; key: string; message: string }
+  | { k: "note"; key: string; text: string }
   | { k: "stop"; key: string; stop: string };
 
 export type Transcript = {
@@ -44,10 +49,12 @@ export type Transcript = {
   pendingN: number;
   /** The prompts waiting behind the running turn, from the latest `queue` event. */
   queue: QueuedPrompt[];
+  /** The harness's slash commands, from the latest `commands` event. */
+  commands: SlashCommand[];
 };
 
 export function emptyTranscript(): Transcript {
-  return { items: [], lastSeq: 0, working: false, tools: new Map(), plan: -1, pendingN: 0, queue: [] };
+  return { items: [], lastSeq: 0, working: false, tools: new Map(), plan: -1, pendingN: 0, queue: [], commands: [] };
 }
 
 type Loose = { t: string } & Record<string, unknown>;
@@ -95,15 +102,31 @@ function toDiffs(ev: Loose): { diffs: FileDiff[]; output?: string } {
   return { diffs, output };
 }
 
+const exitOf = (ev: Loose): number | null | undefined => (ev.exit && typeof ev.exit === "object" ? ((ev.exit as { code?: number | null }).code ?? null) : undefined);
+
 /** A tool's input or output: text as it is, anything else as JSON. */
 const shown = (v: unknown): string | undefined => (typeof v === "string" ? v || undefined : v == null ? undefined : JSON.stringify(v, null, 2));
 
+/** Terminal bytes as plain text: colour and cursor sequences removed, carriage returns folded. */
+export function plainTerminal(s: string): string {
+  return s
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/[^\n]*\r(?!\n)/g, "");
+}
+
+const MAX_TERM_CHARS = 200_000;
+
 /** The images and files of a prompt (PromptPart), as attachments. */
-function partsOf(content: unknown): Attachment[] {
+export function partsOf(content: unknown): Attachment[] {
   const out: Attachment[] = [];
   for (const p of (Array.isArray(content) ? content : []) as Record<string, unknown>[]) {
     if (p?.type === "image") out.push({ name: str(p.uri)?.split("/").pop() ?? "image", url: `data:${p.mimeType};base64,${p.data}`, mime: str(p.mimeType) });
-    else if (p?.type === "file") out.push({ name: String(p.name ?? "file"), text: str(p.text), mime: str(p.mimeType) });
+    else if (p?.type === "file") {
+      const mime = str(p.mimeType);
+      // A binary file can be opened again from its bytes; a text file shows inline.
+      out.push({ name: String(p.name ?? "file"), text: str(p.text), mime, ...(str(p.data) ? { url: `data:${mime ?? "application/octet-stream"};base64,${p.data}` } : {}) });
+    }
   }
   return out;
 }
@@ -171,14 +194,33 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
           kind: str(ev.kind) ?? prev.kind,
           input: shown(ev.input) ?? prev.input,
           output: output ?? prev.output,
+          exit: exitOf(ev) ?? prev.exit,
           diffs: diffs.length ? diffs : prev.diffs,
         };
       } else {
         t.tools.set(id, items.length);
-        items.push({ k: "tool", key, id, title: str(ev.title) ?? "Tool", status: toolStatus(ev.status), kind: str(ev.kind), input: shown(ev.input), output, diffs });
+        items.push({ k: "tool", key, id, title: str(ev.title) ?? "Tool", status: toolStatus(ev.status), kind: str(ev.kind), input: shown(ev.input), output, exit: exitOf(ev), diffs });
       }
       return true;
     }
+    case "tool_output": {
+      const at = t.tools.get(String(ev.id ?? ""));
+      const prev = at === undefined ? undefined : items[at];
+      const data = plainTerminal(String(ev.data ?? ""));
+      if (!prev || prev.k !== "tool" || !data) return false;
+      items[at!] = { ...prev, term: ((prev.term ?? "") + data).slice(-MAX_TERM_CHARS) };
+      return true;
+    }
+    case "commands":
+      t.commands = ((Array.isArray(ev.commands) ? ev.commands : []) as Record<string, unknown>[])
+        .filter((c) => c && typeof c.name === "string")
+        .map((c) => ({ name: c.name as string, description: str(c.description), hint: str(c.hint) }));
+      return true;
+    case "resumed":
+      // "resume" and "load" kept the conversation: nothing a reader needs to know.
+      if (ev.how !== "new") return false;
+      items.push({ k: "note", key, text: `The agent was restarted and lost its memory of this conversation${str(ev.reason) ? ` (${ev.reason})` : ""}.` });
+      return true;
     case "plan": {
       const entries: PlanEntry[] = (Array.isArray(ev.entries) ? ev.entries : []).map((p: Record<string, unknown>) => ({
         content: String(p.content ?? ""),
@@ -199,7 +241,9 @@ export function apply(t: Transcript, e: StoredEvent): boolean {
         label: String(o.label ?? o.id ?? ""),
         description: str(o.description),
       }));
-      items.push({ k: "permission", key, id: String(ev.id ?? key), title: str(ev.title) ?? "Permission", options, stale: false });
+      const tool = (ev.tool && typeof ev.tool === "object" ? ev.tool : {}) as Loose;
+      const detail = toDiffs(tool);
+      items.push({ k: "permission", key, id: String(ev.id ?? key), title: str(ev.title) ?? "Permission", options, stale: false, input: shown(tool.input), diffs: detail.diffs });
       return true;
     }
     case "question":
@@ -279,8 +323,9 @@ export function applyAll(t: Transcript, events: StoredEvent[]): boolean {
 }
 
 /** A message shown before the server has stored it; the stored `user` event takes its place. */
-export function addPending(t: Transcript, raw: string) {
+export function addPending(t: Transcript, raw: string, content?: PromptPart[]) {
   const { text, attachments } = splitAttachments(raw);
+  attachments.push(...partsOf(content));
   t.items.push({ k: "user", key: `p${++t.pendingN}:${raw}`, ts: Date.now(), text, attachments, pending: true });
 }
 

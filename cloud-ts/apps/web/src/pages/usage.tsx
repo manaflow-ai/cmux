@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { ThreadInfo } from "@cloud-ts/protocol";
 import { useResource } from "../api/http.ts";
 import * as api from "../api/usage.ts";
-import { HARNESSES } from "../catalog.ts";
+import { harnessName } from "../catalog.ts";
 import { Link } from "../router.tsx";
 import { useLists } from "../store.ts";
 import { Loaded, num, Page, Section } from "../ui.tsx";
@@ -58,7 +58,7 @@ export default function UsagePage() {
   const since = Date.now() - days * 86_400_000;
   const recent = threads.filter((t) => t.createdAt >= since);
   const perDay = useMemo(() => threadsPerDay(threads, Math.min(days, 30)), [threads, days]);
-  const byAgent = HARNESSES.map((h) => ({ label: h.label, n: recent.filter((t) => t.agent === h.value).length })).filter((x) => x.n);
+  const byAgent = [...new Set(recent.map((t) => t.agent))].map((a) => ({ label: harnessName(undefined, a), n: recent.filter((t) => t.agent === a).length })).sort((a, b) => b.n - a.n);
   const machines = Object.values(lists.machines).filter((m) => !m.pooled && m.state !== "deleted");
 
   return (

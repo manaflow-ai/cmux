@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { profileToml } from "../apps/cmux-bridge/src/cli.ts";
 import { start } from "../server/control/src/main.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
 // The whole path a composer chat takes, minus the page's pixels: a real cmux agent daemon
 // (acpmux) with its own home, spoken to in the page's own JSON-RPC, running the bridge as the
@@ -14,7 +15,8 @@ import { start } from "../server/control/src/main.ts";
 //   CMUX_ACPMUX_BIN=".../Contents/Resources/bin/acpmux" bun test test/cmux-daemon.test.ts
 
 const BIN = process.env.CMUX_ACPMUX_BIN;
-const dir = `/tmp/cv2d-${process.pid}`;
+// Short, straight under /tmp: the daemon's unix socket lives inside. Made only when the test runs.
+const dir = BIN ? tempDir("cv2d", { short: true }) : "/nonexistent";
 const home = join(dir, "home");
 const work = join(dir, "work");
 const xdg = join(dir, "xdg");
@@ -122,7 +124,7 @@ afterAll(async () => {
   else process.env.ECHO_TOKEN_MS = kept;
   delete process.env.CLOUD_TS_PI_ACP;
   delete process.env.FAKE_ACP_STATE;
-  rmSync(dir, { recursive: true, force: true });
+  removeDir(dir);
 });
 
 test.skipIf(!BIN)(

@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { MCP_TOOLS } from "../packages/client/src/mcp.ts";
 import { FEATURES } from "../server/control/src/features/index.ts";
 import { start } from "../server/control/src/main.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
 // The CLI as a subprocess, and the MCP server over stdio and HTTP, against a real control
 // plane with the local driver and the echo agent.
@@ -14,8 +14,8 @@ const LONG = Array.from({ length: 400 }, (_, i) => `w${i}`).join(" ");
 
 let app: Awaited<ReturnType<typeof start>>;
 let locked: Awaited<ReturnType<typeof start>>; // a second control plane that wants a token
-const cfg = mkdtempSync(join(tmpdir(), "cloud-ts-cli-test-"));
-const data = `/tmp/cloud-ts-cli-test-${process.pid}`;
+const cfg = tempDir("cli-cfg");
+const data = join(tempDir("cli-data"), "d");
 const slow = process.env.ECHO_TOKEN_MS;
 
 beforeAll(async () => {
@@ -28,7 +28,7 @@ afterAll(() => {
   locked.stop();
   if (slow === undefined) delete process.env.ECHO_TOKEN_MS;
   else process.env.ECHO_TOKEN_MS = slow;
-  for (const d of [cfg, `${data}-a`, `${data}-b`]) rmSync(d, { recursive: true, force: true });
+  removeDir(cfg, dirname(data));
 });
 
 type Ran = { code: number; stdout: string; stderr: string; json: <T = Record<string, unknown>>() => T };
@@ -166,7 +166,7 @@ test("a verb whose feature the server lacks says so and exits 6", async () => {
     await cli(["machine", "rm", m.machine_id, "--yes"], { url: bare.url });
   } finally {
     bare.stop();
-    rmSync(`${data}-c`, { recursive: true, force: true });
+    removeDir(`${data}-c`);
   }
 });
 

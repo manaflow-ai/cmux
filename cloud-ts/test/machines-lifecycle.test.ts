@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
 import type { MachineInfo, ThreadInfo } from "@cloud-ts/protocol";
 import type {
   LimitsResponse,
@@ -11,15 +10,15 @@ import type {
 import type { LocalDriver } from "../server/control/src/drivers/local.ts";
 import { SPARE_TEAM, machinesLifecycle } from "../server/control/src/features/machines-lifecycle.ts";
 import { start } from "../server/control/src/main.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
 type App = Awaited<ReturnType<typeof start>>;
 let app: App; // paused spares, no running pool, no idle pause
 let idle: App; // idle pause on, for keep
-const dirs = [`/tmp/cloud-ts-lifecycle-${process.pid}`, `/tmp/cloud-ts-lifecycle-idle-${process.pid}`] as const;
+const dirs = [tempDir("lifecycle"), tempDir("lifecycle-idle")] as const;
 const feature = machinesLifecycle();
 
 beforeAll(async () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
   const env = { ...process.env, CLOUD_TS_WARM: "", CLOUD_TS_LIFECYCLE_SWEEP_MS: "20", CLOUD_TS_API_TOKEN: undefined };
   app = await start({
     port: 0,
@@ -36,7 +35,7 @@ beforeAll(async () => {
 afterAll(() => {
   app.stop();
   idle.stop();
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  removeDir(...dirs);
 });
 
 async function until<T>(f: () => T | undefined | false | null, ms = 10_000): Promise<T> {
@@ -174,6 +173,8 @@ test("snapshot, list, create from a snapshot, fork, restore and delete", async (
 
   // Restore: a machine from the snapshot takes the original's place, keeping its name and settings.
   await call(app, "PATCH", `/v1/machines/${m.id}`, { keep: true });
+  const chat = (await call<{ thread: ThreadInfo }>(app, "POST", "/v1/threads", { machineId: m.id, agent: "echo", prompt: "before the restore" })).body.thread;
+  await until(() => app.control.getThread(chat.id)?.status === "idle");
   const restored = await call<RestoreMachineResponse>(app, "POST", `/v1/machines/${m.id}/restore`, { snapshotId: snap.id });
   expect(restored.status).toBe(200);
   expect(restored.body.replaced).toBe(m.id);
@@ -181,6 +182,12 @@ test("snapshot, list, create from a snapshot, fork, restore and delete", async (
   expect(app.control.getMachine(m.id)).toBeUndefined();
   await ready(app, restored.body.machine.id);
   expect(await sh(app, restored.body.machine.id, "cat marker.txt")).toBe("one\n");
+  // The machine's threads and snapshots follow it to its new id, and a thread still takes a prompt there.
+  expect(app.control.getThread(chat.id)?.machineId).toBe(restored.body.machine.id);
+  expect((await call<{ snapshots: SnapshotInfo[] }>(app, "GET", `/v1/machines/${restored.body.machine.id}/snapshots`)).body.snapshots.map((x) => x.id)).toContain(snap.id);
+  const before = app.control.getThread(chat.id)!.lastSeq;
+  expect((await call(app, "POST", `/v1/threads/${chat.id}/prompt`, { text: "after the restore" })).status).toBe(200);
+  await until(() => app.control.getThread(chat.id)!.lastSeq > before && app.control.getThread(chat.id)?.status === "idle");
 
   expect((await call(app, "POST", `/v1/machines/${restored.body.machine.id}/restore`, { snapshotId: "snap_missing" })).status).toBe(404);
   expect((await call(app, "POST", "/v1/snapshots/snap_missing/machines", {})).status).toBe(404);
@@ -225,9 +232,10 @@ test("TTL: a machine is deleted once its ttlAt passes, and a cleared TTL spares 
 
 test("keep: a kept machine is not idle-paused, until its keep expires", async () => {
   const kept = await newMachine(idle, "kept");
-  const plain = await newMachine(idle, "plain");
-  // A keep that outlasts any slow run of this test: what follows cannot race its expiry.
+  // A keep that outlasts any slow run of this test: what follows cannot race its expiry. It is set before
+  // the second machine boots, so a slow boot cannot let the idle pause reach this one first.
   const long = await call<MachineLifecycleResponse>(idle, "PATCH", `/v1/machines/${kept.id}`, { keepForMs: 3_600_000 });
+  const plain = await newMachine(idle, "plain");
   expect(long.status).toBe(200);
   expect(long.body.machine.keep).toBe(true);
   expect(long.body.keepUntil).toBeGreaterThan(Date.now() + 3_000_000);

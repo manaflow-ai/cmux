@@ -3,8 +3,6 @@ import { NewThreadPage } from "./pages/new-thread.tsx";
 import { Link, match, navigate, usePath } from "./router.tsx";
 import { searchThreads } from "./search.ts";
 import { store, useLists } from "./store.ts";
-import { Files } from "./files.tsx";
-import { Terminals } from "./terminal.tsx";
 import { ago, Dot, type Slots, SlotsContext } from "./ui.tsx";
 
 // The page shell: sidebar (navigation, thread search, recent threads) and the routed page.
@@ -15,9 +13,21 @@ import { ago, Dot, type Slots, SlotsContext } from "./ui.tsx";
 // The thread view and the machine page render whatever is here (props: ui.tsx `TerminalProps`
 // and `FilesProps`). The terminal lists and creates the machine's PTYs itself, over its own
 // socket of binary frames (namespace "term"); no page opens one with the core `term.open`.
+// Both are their own chunks: the terminal emulator is several times the size of the rest of
+// the app, and the first paint must not carry it.
+const Terminals = lazy(() => import("./terminal.tsx").then((m) => ({ default: m.Terminals })));
+const Files = lazy(() => import("./files.tsx").then((m) => ({ default: m.Files })));
 const SLOTS: Slots = {
-  Terminal: (p) => <Terminals machineId={p.machineId} onClose={p.onClose} />,
-  Files: (p) => <Files machineId={p.machineId} path={p.cwd ?? undefined} />,
+  Terminal: (p) => (
+    <Suspense fallback={<div className="skeleton" aria-busy="true" />}>
+      <Terminals machineId={p.machineId} cwd={p.cwd ?? undefined} onClose={p.onClose} />
+    </Suspense>
+  ),
+  Files: (p) => (
+    <Suspense fallback={<div className="skeleton" aria-busy="true" />}>
+      <Files machineId={p.machineId} path={p.cwd ?? undefined} />
+    </Suspense>
+  ),
 };
 // ────────────────────────────────────────────────────────────────────────────────────────────
 

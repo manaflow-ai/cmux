@@ -1,14 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
 import type { FromControl } from "@cloud-ts/protocol";
 import { apiOf, controlSuite, textOf, until } from "../../../test/control-suite.ts";
+import { removeDir, tempDir } from "../../../test/tmp.ts";
 import { type EdgeStack, startEdge } from "../scripts/stack.ts";
 
 // The edge build (Worker + per-team Durable Object) in the platform's local simulator.
 // First the suite shared with the Bun runtime, then what only matters on the edge: memory
 // is dropped while sockets stay connected, and timers are alarms.
 
-const root = `/tmp/cloud-ts-edge-test-${process.pid}`;
+const root = tempDir("edge-test");
 const base = { CLOUD_TS_POOL: "sm:1", CLOUD_TS_WARM: "echo:0" };
 const HIBERNATE_MS = 10_000; // the platform drops an idle object's memory after this long
 
@@ -23,7 +23,7 @@ for (const p of Object.values(stacks)) p.catch(() => {});
 // Stop every stack here, not per describe: a filtered or failed run must not leave one running.
 afterAll(async () => {
   await Promise.all(Object.values(stacks).map((p) => p.then((s) => s.stop()).catch(() => {})));
-  rmSync(root, { recursive: true, force: true });
+  removeDir(root);
 });
 
 type Status = {

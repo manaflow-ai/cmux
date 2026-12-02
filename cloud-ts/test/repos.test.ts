@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ThreadInfo } from "@cloud-ts/protocol";
 import { defaultRepoDir, ensureRepo } from "../apps/machine/src/ext/repo.ts";
@@ -164,7 +164,7 @@ test("a token is used through the credential helper and never written to disk", 
   const token = "s3cr3t-token-value";
   const http = serveWithAuth(token);
   try {
-    const home = tmp("cloud-ts-home-");
+    const home = mkdtempSync(join(root, "home-"));
     await expect(ensureRepo({ url: http.url }, home)).rejects.toThrow(/clone failed/);
     expect(http.authed()).toBe(0);
 
@@ -205,7 +205,7 @@ test("a token is used through the credential helper and never written to disk", 
 });
 
 test("update fast-forwards a reused checkout; a second repo with the same owner/name gets its own folder", async () => {
-  const home = tmp("cloud-ts-home-");
+  const home = mkdtempSync(join(root, "home-"));
   const up = makeRepo(join(root, "up"), "acme", "moving");
   const a = await ensureRepo({ url: up.url }, home);
   const next = up.commit("next.txt", "next\n");
@@ -228,7 +228,7 @@ test("update fast-forwards a reused checkout; a second repo with the same owner/
 });
 
 test("shallow mode clones one commit, also for a branch that is not the default", async () => {
-  const home = tmp("cloud-ts-home-");
+  const home = mkdtempSync(join(root, "home-"));
   const r = await ensureRepo({ url: src.url, mode: "shallow", ref: "feature", dir: "shallow" }, home);
   expect(r.branch).toBe("feature");
   expect(git(r.cwd, "rev-list", "--count", "HEAD")).toBe("1");

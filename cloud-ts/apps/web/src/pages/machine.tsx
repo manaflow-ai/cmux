@@ -55,6 +55,18 @@ export default function MachinePage({ params }: { params: Record<string, string>
           <Link className="btn" to={`/?machine=${m.id}`}>
             New thread here
           </Link>
+          <button
+            type="button"
+            className="btn"
+            disabled={snap.pending}
+            title="A new machine with a copy of this one's disk"
+            onClick={async () => {
+              const r = await snap.run(() => api.fork(id));
+              if (r) navigate(`/app/machines/${r.machine.id}`);
+            }}
+          >
+            Fork
+          </button>
           <MachineActions m={m} onDeleted={() => navigate("/app/machines")} />
         </>
       }
@@ -168,6 +180,13 @@ export default function MachinePage({ params }: { params: Record<string, string>
                     if (r) navigate(`/app/machines/${r.machine.id}`);
                   }}>
                     New machine from this
+                  </button>
+                  <button type="button" className="btn sm" disabled={snap.pending} title="Puts this machine's disk back to the snapshot. The machine gets a new id; its threads stay in the list." onClick={async () => {
+                    if (!window.confirm(`Restore ${m.name} to this snapshot? Everything on its disk since then is lost.`)) return;
+                    const r = await snap.run(() => api.restore(id, s.id));
+                    if (r) navigate(`/app/machines/${r.machine.id}`, { replace: true });
+                  }}>
+                    Restore
                   </button>
                   <button type="button" className="btn sm ghost" disabled={snap.pending} onClick={async () => {
                     if (await snap.run(() => api.deleteSnapshot(s.id))) invalidate(`machines.snapshots.${id}`);

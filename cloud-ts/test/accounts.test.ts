@@ -1,18 +1,17 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { FromControl, MachineInfo, Principal, ThreadInfo, ToControl } from "@cloud-ts/protocol";
 import { deviceSignIn, SignInError } from "../packages/client/src/auth.ts";
 import type * as A from "@cloud-ts/protocol/ext/auth";
 import { start } from "../server/control/src/main.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
 const ISSUER = "https://idp.test/projects/p1";
 const AUDIENCE = "p1";
 const OPERATOR = "operator-token";
 
 let app: Awaited<ReturnType<typeof start>>;
+const dataDir = tempDir("accounts");
 let jwks: ReturnType<typeof Bun.serve>;
 let idpKey: CryptoKeyPair;
 let otherKey: CryptoKeyPair;
@@ -40,7 +39,7 @@ beforeAll(async () => {
   });
   app = await start({
     port: 0,
-    dataDir: mkdtempSync(join(tmpdir(), "cloud-ts-accounts-")),
+    dataDir,
     pool: { sm: 1 },
     warmAgents: "",
     idlePauseMs: 0,
@@ -58,6 +57,7 @@ beforeAll(async () => {
 afterAll(() => {
   app.stop();
   jwks.stop(true);
+  removeDir(dataDir);
 });
 
 type Cred = { cookie?: string; token?: string; team?: string; origin?: string };
@@ -533,8 +533,9 @@ test("a live ticket opens one socket, as the person and team that asked for it",
 
 test("CLOUD_TS_AUTH_REQUIRED turns off the open local admin when no operator token is set", async () => {
   const opts = { port: 0, pool: {}, warmAgents: "", idlePauseMs: 0, development: false } as const;
-  const open = await start({ ...opts, dataDir: mkdtempSync(join(tmpdir(), "cloud-ts-open-")), env: {} });
-  const closed = await start({ ...opts, dataDir: mkdtempSync(join(tmpdir(), "cloud-ts-closed-")), env: { CLOUD_TS_AUTH_REQUIRED: "1" } });
+  const dirs = [tempDir("open"), tempDir("closed")] as const;
+  const open = await start({ ...opts, dataDir: dirs[0], env: {} });
+  const closed = await start({ ...opts, dataDir: dirs[1], env: { CLOUD_TS_AUTH_REQUIRED: "1" } });
   try {
     expect((await fetch(`${open.url}/v1/threads`)).status).toBe(200);
     expect((await fetch(`${closed.url}/v1/threads`)).status).toBe(401);
@@ -548,5 +549,6 @@ test("CLOUD_TS_AUTH_REQUIRED turns off the open local admin when no operator tok
   } finally {
     open.stop();
     closed.stop();
+    removeDir(...dirs);
   }
 });

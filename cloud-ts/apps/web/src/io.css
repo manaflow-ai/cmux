@@ -27,3 +27,6 @@
 .io-preview { border-top: 1px solid var(--line); max-height: 45%; overflow: auto; margin: 0; padding: 8px 10px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; }
 .io-note { padding: 6px 10px; color: var(--muted); font-size: 12px; }
 .io-note.error { color: #d33; }
+
+.io-preview-bar { border-top: 1px solid var(--line); }
+textarea.io-edit { width: 100%; min-height: 220px; resize: vertical; border: 0; outline: 0; background: transparent; color: inherit; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; box-sizing: border-box; }

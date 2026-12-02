@@ -41,10 +41,30 @@ export const processRuntime: Runtime = {
   name: "bun",
   timers: {
     every(ms, fn, opts) {
+      // A sweep that throws (its database went away under it, a driver call failed) must not take the
+      // process down with an uncaught error, and a tick already queued when the task is cancelled must
+      // not run against a store that is closing.
+      let live = true;
+      let said = false;
+      const failed = (e: unknown) => {
+        if (said) return;
+        said = true;
+        console.error(`a periodic task failed (reported once): ${e instanceof Error ? e.message : String(e)}`);
+      };
       const t = setInterval(() => {
-        if (!opts?.when || opts.when()) void fn();
+        if (!live) return;
+        try {
+          if (opts?.when && !opts.when()) return;
+          const r = fn();
+          if (r) r.catch(failed);
+        } catch (e) {
+          failed(e);
+        }
       }, ms);
-      return () => clearInterval(t);
+      return () => {
+        live = false;
+        clearInterval(t);
+      };
     },
   },
   waitUntil() {},
