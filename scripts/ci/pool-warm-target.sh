@@ -147,7 +147,7 @@ restore_pool() {
     echo "pool warm target: miss (the kept tree has no recorded build, is over $max_gib GiB or $here exists); moving it out"
     discard "$slot"
   else
-    echo "pool warm target: miss (nothing kept for this VM yet); R2 restore, and record keeps this job's tree"
+    echo "pool warm target: miss (nothing kept for this VM yet); the R2 cargo build restores instead, and record keeps this job's tree"
   fi
 }
 
