@@ -292,6 +292,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var rowsReconfigured = 0
     /// Event cells the cell provider bound to a layout.
     private(set) var cellsConfigured = 0
+    /// Whether the list moves at once, not animated (Reduce Motion); a test sets it.
+    var reducesMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
     /// A snapshot or a layout batch is still on its way, or a change waits for rest (rows, a header
     /// re-measure, web body heights): the list does not show what it was given yet. Tests wait for it; no
     /// product code reads it. A change waits for rest while UIKit moves the offset, a finger is down, or
@@ -797,7 +799,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             // The cells from the list's own record, never the table's (``shownCells``).
             for cell in visibleCells { if let id = cell.layout?.key.item.id { cell.leadsStack = stackHeads.contains(id) } }
         }
-        let animated = animatesNextCommit && !UIAccessibility.isReduceMotionEnabled && mounted == nil
+        let animated = animatesNextCommit && !reducesMotion() && mounted == nil
         animatesNextCommit = false
         guard !plan.isEmpty || mounted != nil || dataSource.snapshot().numberOfSections == 0 else { return }
         listPlaced = true
@@ -1332,8 +1334,14 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // In the list's order: the reader's place is kept from the first changed row on screen.
         let present = ids.filter { shownKeys[$0] != nil && items[$0] != nil }
             .compactMap { id in dataSource.indexPath(for: id).map { (id, $0) } }.sorted { $0.1 < $1.1 }.map(\.0)
-        guard !present.isEmpty else { return }
+        // No row to update: no update to wait for.
+        guard !present.isEmpty else { then?(); return }
         listPlaced = true
+        // Lines faster than the table (a burst of keys, a held Return): the update in flight ends here, on
+        // purpose, before the place kept and the field's move are read. The table's own cell lookup ends it
+        // (the list's ``cell(_:)`` reads its own record and ends nothing); its end puts back the offset it began
+        // with and keeps its own place again (``restoreAfterUpdate``).
+        if let reveal, let path = dataSource.indexPath(for: reveal) { _ = collectionView.cellForRow(at: path) }
         // The new layouts first: the reader's place depends on where a row's change starts.
         var keys: [String: FeedRowKey] = [:]
         for id in present {
@@ -1372,7 +1380,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // One batch update reconfigures the rows and reads their new heights; animated, the table moves
         // the rows to them (Reduce Motion: at once). A change above the screen is made at once: nothing
         // the reader sees moves, so nothing animates.
-        let animate = animated && shift == 0 && !UIAccessibility.isReduceMotionEnabled
+        let animate = animated && shift == 0 && !reducesMotion()
         let resize = {
             self.moveForChangesAbove(shift)
             // Animated, the table moves the rows itself and its end puts back nothing to keep.
@@ -1414,7 +1422,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             }
         }
         guard !newRows.isEmpty else { return }
-        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        let reduceMotion = reducesMotion()
         for row in newRows {
             row.alpha = 0
             if !reduceMotion { row.transform = CGAffineTransform(translationX: 0, y: -min(row.bounds.height * 0.4, 28)) }
@@ -1787,7 +1795,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard let collectionView else { return }
         let top = CGPoint(x: 0, y: -collectionView.adjustedContentInset.top)
         // Reduce Motion: the list is at its top at once, and lands the same way.
-        let animates = animated && !UIAccessibility.isReduceMotionEnabled && abs(collectionView.contentOffset.y - top.y) > 0.25
+        let animates = animated && !reducesMotion() && abs(collectionView.contentOffset.y - top.y) > 0.25
         landingTries = 0
         jumpingToTop = true
         trace("jump from \(Int(collectionView.contentOffset.y)) to \(Int(top.y)) animated=\(animates)")
@@ -2451,13 +2459,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // the row's update ends, the field is shown again: that end puts back the offset the update
         // began with, and a keyboard already up (another row's reply) posts no frame. The field opens and
         // closes below the text being read, so the row keeps its top (``readerAnchor``).
+        replyAsk.ask(opening ? id : nil)
         mutateState(id) { $0.replying = opening } then: { [weak self] in
             guard let self else { return }
             self.replyAsk.updateEnded(id)
             guard opening else { return }
             self.withKeyboardAnimation { self.revealReply(id, "opened") }
         }
-        replyAsk.ask(opening ? id : nil)
         guard opening else { return }
         replyKeyboardDocked = nil
         cell(id)?.focusComposer()
@@ -2494,8 +2502,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     /// The list's move for row `id`'s grown reply field, made inside the row's update; how far it moved.
     /// Lines faster than the table (a burst of keys, a held Return) start an update while the last one is
-    /// in flight: that one's end puts back the offset it began with, from before this move, and the place
-    /// this update keeps (the moved one) goes back then (``restoreAfterUpdate``). The table has the row's old height until
+    /// in flight: ``refreshRows`` ends that one first, so this move comes after its end put back the offset it
+    /// began with, and the place this update keeps (the moved one) goes back when this one ends
+    /// (``restoreAfterUpdate``). The table has the row's old height until
     /// the update: the list's end it may move to is the one the row's growth makes (a pasted draft on the
     /// last row grows past the room below its field, and a move capped at the old end left it under the keyboard).
     private func revealGrownReply(_ id: String) -> CGFloat {
@@ -2544,10 +2553,14 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // With no docked keyboard (a hardware keyboard, a floating one) the field that has the keyboard
         // still shows, above the list's bottom.
         let focused = visibleCells.first(where: \.replyFocused)?.layout?.key.item.id
+        let updating = replyAsk.updating
         let reply = replyAsk.keyboardFrame(docked: up, focused: focused) { states[$0]?.replying == true }
         withKeyboardAnimation {
             self.applyBottomInset()
-            if let reply { self.revealReply(reply, "keyboard") }
+            // A row whose Reply update is in flight shows its field once the update ends (``rowToggleReply``):
+            // that end puts back the offset the update began with, so a move made now went back and then came
+            // again (Reduce Motion, the keyboard's frame before the update's end).
+            if let reply, reply != updating { self.revealReply(reply, "keyboard") }
         }
     }
 
@@ -2611,7 +2624,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             minOffset: -inset.top, maxOffset: list.contentSize.height + grown + inset.bottom - list.bounds.height
         ) else { return }
         trace("reply \(id) (\(why)) field \(Int(field.minY - list.contentOffset.y))-\(Int(field.maxY - list.contentOffset.y)) keyboard \(top.map { "\(Int($0 - list.contentOffset.y))" } ?? "none") offset \(Int(list.contentOffset.y))->\(Int(y))")
-        // The list places its rows (``keepReader(during:)`` keeps them there), and its own move is no motion.
+        // The list places its rows (``keepReader(during:)`` keeps them there), and its own move is no motion:
+        // a move the person asked for (SH-11 c), not a shift.
         listPlaced = true
         restoringOffset = true
         #if DEBUG

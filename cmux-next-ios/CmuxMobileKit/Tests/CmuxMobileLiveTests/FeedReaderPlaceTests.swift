@@ -81,8 +81,8 @@ import UIKit
         /// The list's DEBUG trace (what moved it), oldest first.
         var trace: [String] { (table.accessibilityValue ?? "").split(separator: "\n").map(String.init) }
 
-        /// Layout passes until nothing is pending and the table's animations (Show more's) have ended;
-        /// `sample` runs after each.
+        /// Layout passes until nothing is pending (``FeedListController/hasPendingWork``: held web heights and a
+        /// settle batch being laid out too) and the table's animations (Show more's) have ended; `sample` runs after each.
         func settle(_ minimum: Duration = .milliseconds(600), sample: () -> Void = {}) async {
             let start = ContinuousClock.now
             var quiet = 0
@@ -428,6 +428,61 @@ import UIKit
         print("FEEDLINES \(lines.rawValue): layout passes \(host.list.layoutPasses - passes), list moves \(replyMoves.count): \(replyMoves + shown)")
     }
 
+    /// Reply on a row low on the screen with Reduce Motion on (the row's update made at once) and the
+    /// keyboard's frame coming before that update ends, as a device can post it when the field takes focus:
+    /// the list moves once for the field, and no frame shows the row going back down. The update's end puts
+    /// back the offset it began with, so a move made for the keyboard before then was undone and made again
+    /// (review r7 M2).
+    @Test func replyWithReduceMotionAndAnEarlyKeyboardMovesTheListOnce() async {
+        let host = Self.host()
+        defer { host.close() }
+        await host.settle()
+        host.list.setBottomRoom(68)
+        host.list.reducesMotion = { true }
+        let id = Self.reply
+        await host.place(id, above: 0)
+        // The row's footer (where its field opens) 20 pt under where the keyboard's top will be.
+        let keyboardTop = UIScreen.main.bounds.maxY - 336
+        let tableTop = host.table.superview!.convert(host.table.frame.origin, to: host.window).y
+        host.table.contentOffset.y = host.table.rectForRow(at: host.indexPath(id)).maxY + tableTop - (keyboardTop + 20)
+        await host.settle()
+        host.list.recordShownFrames()
+        await Self.frames(3)
+        let traced = Set(host.trace)
+        host.list.rowToggleReply(id)
+        host.window.endEditing(true)
+        let keyboard = Self.raiseKeyboard(duration: 0.25)
+        await host.settle()
+        await Self.frames(3)
+        let moves = host.trace.filter { !traced.contains($0) }
+        let state = "trace \(moves)"
+        let replyMoves = moves.filter { $0.contains(" reply \(id) (") }
+        #expect(replyMoves.count == 1, "the list moved \(replyMoves.count) times for the field, not once (\(state))")
+        let shown = moves.filter { $0.contains(" shown \(id) ") }
+        #expect(!shown.isEmpty, "no frame recorded (\(state))")
+        // Each series on its own: what each turn committed (where the move ends) and what each display frame
+        // showed (the move on its way, the keyboard's animation).
+        for kind in [" (commit)", " (frame)"] {
+            var lastRow: Int?
+            for line in shown where line.hasSuffix(kind) {
+                guard let frame = Self.shownFrame(line) else { continue }
+                if let lastRow {
+                    #expect(frame.row <= lastRow, "a frame shows the row going down \(frame.row - lastRow) pt: \(line) (\(state))")
+                }
+                lastRow = frame.row
+            }
+        }
+        if let composer = host.layout(id)?.composer {
+            let row = host.table.rectForRow(at: host.indexPath(id))
+            let bottom = host.table.convert(CGRect(x: 0, y: row.minY + composer.maxY, width: 1, height: 1), to: host.window).minY
+            #expect(bottom <= keyboard.minY - FeedReplyReveal.gap + 0.5,
+                    "settled, the field's bottom is \(bottom - keyboard.minY) pt from the keyboard's top (\(state))")
+        } else {
+            Issue.record("no reply field (\(state))")
+        }
+        print("FEEDREDUCEMOTION list moves \(replyMoves.count): \(replyMoves + shown)")
+    }
+
     /// A `shown` trace line's row top, field bottom and keyboard top.
     static func shownFrame(_ line: String) -> (row: Int, fieldBottom: Int, keyboard: Int?)? {
         let words = line.split(separator: " ").map(String.init)
@@ -436,13 +491,13 @@ import UIKit
         return (row, bottom, after("keyboard").flatMap(Int.init))
     }
 
-    /// Posts a docked keyboard's frame (336 pt, no animation), as the keyboard does when it rises.
-    @discardableResult static func raiseKeyboard() -> CGRect {
+    /// Posts a docked keyboard's frame (336 pt, no animation unless `duration`), as the keyboard does when it rises.
+    @discardableResult static func raiseKeyboard(duration: Double = 0) -> CGRect {
         let screen = UIScreen.main.bounds
         let keyboard = CGRect(x: 0, y: screen.maxY - 336, width: screen.width, height: 336)
         NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
             UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: keyboard),
-            UIResponder.keyboardAnimationDurationUserInfoKey: 0.0,
+            UIResponder.keyboardAnimationDurationUserInfoKey: duration,
             UIResponder.keyboardAnimationCurveUserInfoKey: 7,
         ])
         return keyboard

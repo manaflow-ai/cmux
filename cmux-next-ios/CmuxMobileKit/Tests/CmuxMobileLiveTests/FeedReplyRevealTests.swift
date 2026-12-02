@@ -132,6 +132,23 @@ import Testing
         #expect(ask.keyboardFrame(docked: true, focused: nil) { _ in true } == nil)
     }
 
+    @Test func theRowsUpdateLastsPastTheKeyboardsFrame() {
+        // The keyboard's frame before the row's update ended: the field shows when the update ends, so the
+        // update is still in flight after the frame used up the ask.
+        var ask = FeedReplyAsk()
+        ask.ask("a")
+        #expect(ask.keyboardFrame(docked: true, focused: nil) { _ in true } == "a")
+        #expect(ask.updating == "a")
+        ask.updateEnded("b")
+        #expect(ask.updating == "a")
+        ask.updateEnded("a")
+        #expect(ask.updating == nil)
+        // Closing a reply ends it too.
+        ask.ask("a")
+        ask.ask(nil)
+        #expect(ask.updating == nil)
+    }
+
     @Test func aClosedReplyIsNeverShown() {
         // Reply, then Reply again (cancelled) before the keyboard's frame: the frame shows nothing.
         var ask = FeedReplyAsk()

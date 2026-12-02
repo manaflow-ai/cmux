@@ -73,13 +73,20 @@ enum FeedReplyReveal {
 /// moves the list back to the row.
 struct FeedReplyAsk {
     private(set) var row: String?
+    /// The row whose Reply opened its field in a table update that has not ended: its field shows when the
+    /// update ends, not before (the end puts back the offset the update began with).
+    private(set) var updating: String?
 
     /// Reply opened row `id`'s field; nil: a reply closed.
-    mutating func ask(_ id: String?) { row = id }
+    mutating func ask(_ id: String?) {
+        row = id
+        updating = id
+    }
 
     /// Row `id`'s table update ended: the keyboard's first frame has come by now, if one comes.
     mutating func updateEnded(_ id: String) {
         if row == id { row = nil }
+        if updating == id { updating = nil }
     }
 
     /// A keyboard frame (`docked`: it covers the list): the reply whose field it shows, `focused` (the field
