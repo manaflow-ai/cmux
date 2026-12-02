@@ -35,6 +35,7 @@
 # Environment: XC_ROOT (default $RUNNER_TEMP/macos-cross or $HOME/xc), LLVM_VERSION (default 19),
 #   XC_TARGETS (default: both macOS targets; one target for a per-target package job),
 #   XC_CARGO_TARGET_DIR (default: one directory per command under XC_ROOT).
+# bash32-parse: skip (it builds the macOS binaries on Linux, with no Apple SDK; no Mac job runs it; declare -A)
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

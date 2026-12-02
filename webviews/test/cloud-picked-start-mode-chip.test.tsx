@@ -485,3 +485,45 @@ test("with Cloud picked and nothing held on the page, the chips show Cloud's las
     { agent: "codex", place: "cloud" },
   ]);
 });
+
+// After the first Cloud send the page holds the Cloud chat's session (`cloudPicked` ends, so no
+// `startsOnCloud`) while Claude still starts on the machine and has reported no modes: the chip read a
+// bare "Mode" until Claude started, though the send carried the picked mode (2026-12-01).
+async function startingCloudChat(sessionId: string, turnCount = 1): Promise<Snapshot> {
+  const chat = await newChat(false);
+  return {
+    ...chat,
+    origin: "remote",
+    sessionId,
+    summary: { ...chat.summary!, sessionId, hostKind: "cloud", host: "cloud-machine", turnCount } as Summary,
+  } as Snapshot;
+}
+
+test("a Cloud chat whose agent is still starting names the mode its send picked, not Mode", async () => {
+  const { holdCloudModePick } = await import("../src/agent-session/acpmux/cloudModePick");
+  holdCloudModePick("claude", "bypassPermissions");
+  await render(await startingCloudChat("cloud-new"));
+  expect(chipText()).toBe("Bypass permissions");
+});
+
+test("a Cloud chat with no pick names the Cloud start default while its agent starts", async () => {
+  await render(await startingCloudChat("cloud-default"));
+  expect(chipText()).toBe("Auto");
+});
+
+test("a Cloud chat reopened while its machine connects names the mode it last reported", async () => {
+  const { rememberChatMode } = await import("../src/agent-session/acpmux/chatChipMemory");
+  rememberChatMode("cloud-old", { harness: "claude", mode: "default" });
+  // Cloud's last pick differs and the chat is past its first turn: the chat's own mode wins.
+  const { holdCloudModePick } = await import("../src/agent-session/acpmux/cloudModePick");
+  holdCloudModePick("claude", "bypassPermissions");
+  await render(await startingCloudChat("cloud-old", 4));
+  expect(chipText()).toBe("Manual");
+});
+
+test("an older Cloud chat never seen here keeps the placeholder, not Cloud's last pick", async () => {
+  const { holdCloudModePick } = await import("../src/agent-session/acpmux/cloudModePick");
+  holdCloudModePick("claude", "bypassPermissions");
+  await render(await startingCloudChat("cloud-unknown", 4));
+  expect(chipText()).not.toBe("Bypass permissions");
+});
