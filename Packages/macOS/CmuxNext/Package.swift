@@ -424,6 +424,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDevices",
                 "CmuxNextDictation",
                 "CmuxNextDiff",
+                "CmuxNextEngine",
                 "CmuxNextErrorJournal",
                 "CmuxNextFavicons",
                 "CmuxNextFeedClient",

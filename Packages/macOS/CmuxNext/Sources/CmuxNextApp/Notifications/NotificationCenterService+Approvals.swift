@@ -2,10 +2,17 @@ import CmuxNextAgentPane
 import CmuxNextDaemon
 import CmuxNextSettings
 
-/// Wiring of agent chat approval banners (cx-kz6m0.2, ``AgentApprovalBanners``). No agent daemon
-/// answers approvals now (``AgentApprovalBanners/answerer`` stays nil), so every banner is a plain one.
+/// Wiring of agent chat approval banners (cx-kz6m0.2, ``AgentApprovalBanners``): the engine's chats
+/// (``EngineChats``) post their own notifications, and an approval one gets Allow once and Deny,
+/// answered on the engine (``EngineApprovalAnswerer``). A build without the engine posts plain banners.
 extension NotificationCenterService {
     func followApprovals(_ services: AppServices) {
+        // The agent tabs resolve the engine (``AgentTabPaneSource/resolvePane(build:environment:showcase:)``).
+        _ = services.agentTabs
+        if approvals.answerer == nil, let chats = EngineChats.shared {
+            approvals.answerer = EngineApprovalAnswerer(chats: chats)
+            chats.followNotifications(services)
+        }
         localAgentHost = { [weak services] in services?.agentTabs.localHost }
         desktop.onApprove = { [weak self] id, surface, allow, always in
             self?.answerApproval(banner: id, surface: surface.map(SurfaceID.init(rawValue:)), allow: allow, always: always)
