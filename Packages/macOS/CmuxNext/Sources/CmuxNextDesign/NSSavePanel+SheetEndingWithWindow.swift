@@ -18,18 +18,52 @@ extension NSSavePanel {
     public func beginSheet(endingWith window: NSWindow,
                            completionHandler: @escaping @MainActor (NSApplication.ModalResponse) -> Void,
                            stuck: @escaping @MainActor () -> Void = {}) {
+        SheetEndingWithWindow.begin(self, on: window, completionHandler: completionHandler, stuck: stuck)
+    }
+}
+
+/// The three things a sheet that ends with its window asks of its panel: `NSSavePanel`'s own, or a test's stand-in
+/// (a test host cannot make a real panel without its view service, `MadeAheadPanelStoreTests`).
+@MainActor
+protocol SheetEndingWithWindowPanel: AnyObject {
+    /// Shows the sheet on `window`; `answer` runs when it ends.
+    func showSheet(over window: NSWindow, answer: @escaping @MainActor (NSApplication.ModalResponse) -> Void)
+    /// The panel's Cancel.
+    func cancelShownSheet()
+    /// Ends the sheet on `window` with cancel.
+    func endShownSheet(in window: NSWindow)
+}
+
+extension NSSavePanel: SheetEndingWithWindowPanel {
+    func showSheet(over window: NSWindow, answer: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
+        beginSheetModal(for: window) { response in answer(response) }
+    }
+
+    func cancelShownSheet() { cancel(nil) }
+
+    func endShownSheet(in window: NSWindow) { window.endSheet(self, returnCode: .cancel) }
+}
+
+/// ``NSSavePanel/beginSheet(endingWith:completionHandler:stuck:)`` for any ``SheetEndingWithWindowPanel``.
+@MainActor
+enum SheetEndingWithWindow {
+    static func begin<Panel: SheetEndingWithWindowPanel>(
+        _ panel: Panel, on window: NSWindow,
+        completionHandler: @escaping @MainActor (NSApplication.ModalResponse) -> Void,
+        stuck: @escaping @MainActor () -> Void
+    ) {
         let sheet = SheetWithWindow(completionHandler)
         // `close()` posts it on the main thread, before the window and its sheet order out: delivered in that call.
         sheet.observer = MainActorObservation(NSWindow.willCloseNotification, object: window, atOnce: true,
-                                              read: { _ in }) { [weak self, weak window] _ in
+                                              read: { _ in }) { [weak panel, weak window] _ in
             guard !sheet.answered else { return }
-            self?.cancel(nil)
-            if !sheet.answered, let self, let window { window.endSheet(self, returnCode: .cancel) }
+            panel?.cancelShownSheet()
+            if !sheet.answered, let panel, let window { panel.endShownSheet(in: window) }
             guard !sheet.answered else { return }
             sheet.answer(.cancel)
             stuck()
         }
-        beginSheetModal(for: window) { response in sheet.answer(response) }
+        panel.showSheet(over: window) { response in sheet.answer(response) }
     }
 }
 
