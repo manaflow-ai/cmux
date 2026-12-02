@@ -150,6 +150,7 @@ export async function dispatch(
   control: Control,
   req: Request,
   apiToken: string | undefined,
+  setIdleTimeout?: (req: Request, seconds: number) => void,
 ): Promise<Response | null> {
   const url = new URL(req.url);
   const parts = url.pathname.split("/").filter(Boolean);
@@ -161,7 +162,7 @@ export async function dispatch(
     const r = req as RouteRequest;
     Object.defineProperty(r, "params", { value: params, configurable: true });
     try {
-      return await c.handler(r, { principal, url });
+      return await c.handler(r, { principal, url, setIdleTimeout: setIdleTimeout && ((s) => setIdleTimeout(req, s)) });
     } catch (e) {
       return json({ error: (e as Error).message }, 500);
     }

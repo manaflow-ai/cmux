@@ -4,6 +4,8 @@ export type Emit = (ev: ChatEvent) => void;
 
 export interface AgentSession {
   readonly cwd: string;
+  /** The harness's own session id (ACP sessionId), when it has one; it names the transcript. */
+  readonly agentSessionId?: string;
   prompt(text: string): Promise<void>;
   cancel(): void;
   answerPermission(requestId: string, optionId: string): void;
@@ -17,7 +19,16 @@ export type StartOpts = {
   mode?: PermissionMode;
   cwd?: string;
   env?: Record<string, string>;
+  /**
+   * Resume an existing harness session (ACP session/load) in `cwd` instead of creating one.
+   * The harness replays its history; the first `skipUserTurns` user turns of the replay are
+   * dropped (the thread's log already has them) and the rest is emitted as chat events.
+   */
+  load?: { agentSessionId: string; skipUserTurns?: number };
 };
+
+/** A stdio MCP server entry, as ACP's session/new and session/load take it. */
+export type McpServerEntry = { name: string; command: string; args: string[]; env: { name: string; value: string }[] };
 
 /**
  * One harness kind on this machine. `start` takes a pre-warmed instance when one is ready

@@ -1,264 +1,180 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { AgentKind, FromControl, MachineInfo, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
+import { type ComponentType, lazy, type LazyExoticComponent, Suspense, useEffect, useMemo, useState } from "react";
+import { NewThreadPage } from "./pages/new-thread.tsx";
+import { Link, match, navigate, usePath } from "./router.tsx";
+import { searchThreads } from "./search.ts";
+import { store, useLists } from "./store.ts";
+import { PlainTerminal } from "./terminal-plain.tsx";
+import { ago, Dot, type Slots, SlotsContext } from "./ui.tsx";
 
-// One socket for everything: thread list, machine list, the open thread's stream, terminals.
-// Opening a thread is a `sub` on the already-open socket: snapshot + live tail in one message.
+// The page shell: sidebar (navigation, thread search, recent threads) and the routed page.
+// The shell and the new-thread page are in the first bundle; every other page is its own
+// chunk, fetched when first opened and warmed up while the browser is idle.
 
-type State = {
-  threads: Record<string, ThreadInfo>;
-  machines: Record<string, MachineInfo>;
-  events: Record<string, StoredEvent[]>;
-  loadMs: Record<string, number>;
-};
-type Action = { m: FromControl; at: number };
+// ─── MOUNT POINT for the terminals/files workstream ─────────────────────────────────────────
+// Swap `PlainTerminal` for the real <Terminal> (same props: ui.tsx `TerminalProps`) and set
+// `Files` to the <Files> component (ui.tsx `FilesProps`). The thread view and the machine page
+// render whatever is here; nothing else changes.
+const SLOTS: Slots = { Terminal: PlainTerminal, Files: null };
+// ────────────────────────────────────────────────────────────────────────────────────────────
 
-const subAt = new Map<string, number>();
+type PageProps = { params: Record<string, string> };
+type Loader = () => Promise<{ default: ComponentType<PageProps> }>;
 
-function reduce(s: State, { m, at }: Action): State {
-  switch (m.op) {
-    case "thread":
-      return { ...s, threads: { ...s.threads, [m.thread.id]: m.thread } };
-    case "machine":
-      return { ...s, machines: { ...s.machines, [m.machine.id]: m.machine } };
-    case "snapshot": {
-      const t0 = subAt.get(m.threadId);
-      const prev = s.events[m.threadId] ?? [];
-      const last = prev[prev.length - 1]?.seq ?? 0;
-      const merged = [...prev, ...m.events.filter((e) => e.seq > last)];
-      return {
-        ...s,
-        threads: { ...s.threads, [m.threadId]: m.thread },
-        events: { ...s.events, [m.threadId]: merged },
-        loadMs: t0 ? { ...s.loadMs, [m.threadId]: Math.round(at - t0) } : s.loadMs,
-      };
-    }
-    case "event": {
-      const prev = s.events[m.threadId] ?? [];
-      return { ...s, events: { ...s.events, [m.threadId]: [...prev, m.e] } };
-    }
-    default:
-      return s;
+const loaders = {
+  thread: () => import("./pages/thread.tsx"),
+  threads: () => import("./pages/threads.tsx"),
+  machines: () => import("./pages/machines.tsx"),
+  machine: () => import("./pages/machine.tsx"),
+  projects: () => import("./pages/projects.tsx"),
+  activity: () => import("./pages/activity.tsx"),
+  knowledge: () => import("./pages/knowledge.tsx"),
+  environments: () => import("./pages/environments.tsx"),
+  usage: () => import("./pages/usage.tsx"),
+  integrations: () => import("./pages/integrations.tsx"),
+  settings: () => import("./pages/settings.tsx"),
+  signIn: () => import("./pages/sign-in.tsx"),
+} satisfies Record<string, Loader>;
+
+const pages = Object.fromEntries(Object.entries(loaders).map(([k, l]) => [k, lazy(l as Loader)])) as Record<keyof typeof loaders, LazyExoticComponent<ComponentType<PageProps>>>;
+
+const ROUTES: [string, keyof typeof loaders, Record<string, string>?][] = [
+  ["/t/:id", "thread"],
+  ["/app/threads", "threads"],
+  ["/app/machines", "machines"],
+  ["/app/machines/:id", "machine"],
+  ["/app/projects", "projects"],
+  ["/app/projects/:id", "projects"],
+  ["/app/activity", "activity"],
+  ["/app/knowledge", "knowledge", { kind: "doc" }],
+  ["/app/knowledge/:id", "knowledge", { kind: "doc" }],
+  ["/app/skills", "knowledge", { kind: "skill" }],
+  ["/app/skills/:id", "knowledge", { kind: "skill" }],
+  ["/app/environments", "environments"],
+  ["/app/usage", "usage"],
+  ["/app/integrations", "integrations"],
+  ["/app/settings", "settings"],
+  ["/app/settings/:tab", "settings"],
+  ["/app/sign-in", "signIn"],
+];
+
+const NAV: { label: string; items: { to: string; label: string; page: keyof typeof loaders }[] }[] = [
+  {
+    label: "Work",
+    items: [
+      { to: "/app/threads", label: "Threads", page: "threads" },
+      { to: "/app/projects", label: "Projects", page: "projects" },
+      { to: "/app/machines", label: "Machines", page: "machines" },
+      { to: "/app/environments", label: "Environments", page: "environments" },
+      { to: "/app/activity", label: "Activity", page: "activity" },
+    ],
+  },
+  {
+    label: "Team",
+    items: [
+      { to: "/app/knowledge", label: "Knowledge", page: "knowledge" },
+      { to: "/app/skills", label: "Skills", page: "knowledge" },
+      { to: "/app/usage", label: "Usage", page: "usage" },
+      { to: "/app/integrations", label: "Integrations", page: "integrations" },
+      { to: "/app/settings", label: "Settings", page: "settings" },
+    ],
+  },
+];
+
+export function resolveRoute(path: string): { page: keyof typeof loaders | "new"; params: Record<string, string> } {
+  for (const [pattern, page, extra] of ROUTES) {
+    const params = match(pattern, path);
+    if (params) return { page, params: { ...params, ...extra } };
   }
+  return { page: "new", params: {} };
 }
 
-function useLive() {
-  const [state, dispatch] = useReducer(reduce, { threads: {}, machines: {}, events: {}, loadMs: {} });
-  const ws = useRef<WebSocket | null>(null);
-  const queue = useRef<string[]>([]);
-  const termSinks = useRef(new Map<string, (d: string) => void>());
-  useEffect(() => {
-    let closed = false;
-    const open = () => {
-      const sock = new WebSocket(`${location.origin.replace(/^http/, "ws")}/v1/live${location.search}`);
-      ws.current = sock;
-      sock.onopen = () => {
-        sock.send(JSON.stringify({ op: "sub", threadId: "*" } satisfies ToControl));
-        for (const q of queue.current.splice(0)) sock.send(q);
-      };
-      sock.onmessage = (e) => {
-        const m = JSON.parse(e.data) as FromControl;
-        if (m.op === "term.data") return termSinks.current.get(m.termId)?.(fromB64(m.data));
-        dispatch({ m, at: performance.now() });
-      };
-      sock.onclose = () => !closed && setTimeout(open, 300);
-    };
-    open();
-    void fetch(`/v1/threads${location.search}`)
-      .then((r) => r.json())
-      .then((j: { threads: ThreadInfo[] }) => j.threads.forEach((thread) => dispatch({ m: { op: "thread", thread }, at: 0 })));
-    void fetch(`/v1/machines${location.search}`)
-      .then((r) => r.json())
-      .then((j: { machines: MachineInfo[] }) => j.machines.forEach((machine) => dispatch({ m: { op: "machine", machine }, at: 0 })));
-    return () => {
-      closed = true;
-      ws.current?.close();
-    };
-  }, []);
-  const send = (m: ToControl) => {
-    if (m.op === "sub") subAt.set(m.threadId, performance.now());
-    const s = JSON.stringify(m);
-    if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(s);
-    else queue.current.push(s);
-  };
-  return { state, send, termSinks: termSinks.current };
+function Sidebar({ path, onNavigate }: { path: string; onNavigate: () => void }) {
+  const lists = useLists();
+  const [q, setQ] = useState("");
+  const threads = useMemo(() => Object.values(lists.threads).sort((a, b) => b.createdAt - a.createdAt), [lists.threads]);
+  const shown = useMemo(() => searchThreads(threads, q).slice(0, 60), [threads, q]);
+  const openId = match("/t/:id", path)?.id;
+  const current = openId ? store().resolve(openId) : null;
+  return (
+    <aside className="side" onClick={(e) => (e.target as HTMLElement).closest("a") && onNavigate()}>
+      <div className="brand">
+        <Link to="/">cmux cloud</Link>
+      </div>
+      <div className="side-top">
+        <Link to="/" className={`btn primary block${path === "/" ? " on" : ""}`}>
+          New thread
+        </Link>
+      </div>
+      <nav>
+        {NAV.map((g) => (
+          <div key={g.label} className="nav-group">
+            <div className="nav-label">{g.label}</div>
+            {g.items.map((i) => (
+              <Link key={i.to} to={i.to} className={`nav-item${path === i.to || path.startsWith(`${i.to}/`) ? " on" : ""}`} onPointerEnter={() => void loaders[i.page]()}>
+                {i.label}
+              </Link>
+            ))}
+          </div>
+        ))}
+      </nav>
+      <div className="nav-label">Recent threads</div>
+      <input className="input side-search" type="search" placeholder="Search threads" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search threads" />
+      <div className="side-threads">
+        {shown.map((t) => (
+          <Link key={t.id} to={`/t/${t.id}`} className={`thread-row${t.id === current || t.id === openId ? " on" : ""}`} title={t.title}>
+            <Dot status={t.status} />
+            <span className="thread-title">{t.title}</span>
+            <span className="muted small">{ago(t.createdAt)}</span>
+          </Link>
+        ))}
+        {!shown.length && <div className="muted small pad">{q ? "No thread matches." : lists.loaded ? "No threads yet." : ""}</div>}
+      </div>
+    </aside>
+  );
 }
 
 export function App() {
-  const { state, send, termSinks } = useLive();
-  const [sel, setSel] = useState<string | null>(() => location.pathname.match(/^\/t\/(.+)$/)?.[1] ?? null);
-  const [agent, setAgent] = useState<AgentKind>("echo");
-  const [draft, setDraft] = useState("");
-  const [term, setTerm] = useState<{ machineId: string; termId: string } | null>(null);
+  const path = usePath();
+  const lists = useLists();
+  const [menu, setMenu] = useState(false);
+  const route = resolveRoute(path);
 
   useEffect(() => {
-    if (!sel) return;
-    const last = state.events[sel]?.at(-1)?.seq ?? 0;
-    send({ op: "sub", threadId: sel, since: last });
-    history.replaceState(null, "", `/t/${sel}${location.search}`);
-    return () => send({ op: "unsub", threadId: sel });
-  }, [sel]);
+    if (lists.unauthorized && route.page !== "signIn") navigate("/app/sign-in", { replace: true });
+  }, [lists.unauthorized, route.page]);
 
-  const threads = useMemo(() => Object.values(state.threads).sort((a, b) => b.createdAt - a.createdAt), [state.threads]);
-  const machines = Object.values(state.machines).filter((m) => m.state !== "deleted");
-  const thread = sel ? state.threads[sel] : null;
-  const events = sel ? compactView(state.events[sel] ?? []) : [];
+  // Warm the chat view's chunk once the first paint is done, so opening a thread never waits on it.
+  useEffect(() => {
+    const idle = (window as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback ?? ((f: () => void) => setTimeout(f, 300));
+    idle(() => void loaders.thread());
+  }, []);
 
-  async function submit() {
-    const text = draft.trim();
-    if (!text) return;
-    setDraft("");
-    if (thread) return send({ op: "prompt", threadId: thread.id, text });
-    const r = await fetch(`/v1/threads${location.search}`, { method: "POST", body: JSON.stringify({ prompt: text, agent }) });
-    const j = (await r.json()) as { thread: ThreadInfo };
-    setSel(j.thread.id);
+  const Lazy = route.page === "new" ? null : pages[route.page];
+  if (route.page === "signIn") {
+    return (
+      <Suspense fallback={null}>
+        <pages.signIn params={route.params} />
+      </Suspense>
+    );
   }
-
   return (
-    <div className="app">
-      <div className="side">
-        <button onClick={() => setSel(null)} style={{ width: "100%" }}>
-          New thread
-        </button>
-        <h3>Threads</h3>
-        {threads.map((t) => (
-          <div key={t.id} className={`row ${t.id === sel ? "sel" : ""}`} onClick={() => setSel(t.id)}>
-            {t.title}
-            <small>{t.status}</small>
-          </div>
-        ))}
-        <h3>Machines</h3>
-        {machines.map((m) => (
-          <div key={m.id} className="row" title={m.id}>
-            {m.name}
-            <small>
-              {m.size} · {m.pooled ? "spare" : m.state}
-            </small>
-            {!m.pooled && m.state === "ready" && (
-              <button style={{ marginLeft: 6, padding: "0 6px" }} onClick={() => setTerm({ machineId: m.id, termId: `t${Date.now()}` })}>
-                ›_
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
-      <div className="main">
-        {thread && (
-          <div className="marks">
-            {thread.agent} · {thread.marks.path ?? "…"} · {Object.entries(thread.marks).filter(([k]) => k !== "path").map(([k, v]) => `${k}=${v}`).join(" ")}
-            {state.loadMs[thread.id] !== undefined && ` · chat load ${state.loadMs[thread.id]}ms`}
-          </div>
-        )}
-        <div className="log">
-          {!thread && <p style={{ color: "var(--muted)" }}>Start a thread. It opens on a warm spare machine with its agent already running.</p>}
-          {events.map((e) => (
-            <EventView key={e.seq} e={e} onPermission={(rid, oid) => send({ op: "permission", threadId: thread!.id, requestId: rid, optionId: oid })} />
-          ))}
-        </div>
-        {term && <Terminal {...term} send={send} sinks={termSinks} onClose={() => setTerm(null)} />}
-        <div className="composer">
-          {!thread && (
-            <select value={agent} onChange={(e) => setAgent(e.target.value as AgentKind)}>
-              <option value="echo">echo</option>
-              <option value="claude">claude</option>
-              <option value="codex">codex</option>
-            </select>
+    <SlotsContext value={SLOTS}>
+      <div className={`shell${menu ? " menu-open" : ""}`}>
+        <Sidebar path={path} onNavigate={() => setMenu(false)} />
+        <main className="main">
+          <button type="button" className="btn ghost menu-btn" onClick={() => setMenu((m) => !m)} aria-label="Menu">
+            ☰
+          </button>
+          {Lazy ? (
+            <Suspense fallback={<div className="page" aria-busy="true" />}>
+              {/* Keyed by the page, not its params: moving between threads keeps the view mounted. */}
+              <Lazy key={route.page} params={route.params} />
+            </Suspense>
+          ) : (
+            <NewThreadPage />
           )}
-          <textarea
-            rows={2}
-            value={draft}
-            placeholder={thread ? "Reply…" : "What should the agent do?"}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void submit();
-              }
-            }}
-          />
-          {thread?.status === "working" ? <button onClick={() => send({ op: "cancel", threadId: thread.id })}>Stop</button> : <button onClick={() => void submit()}>Send</button>}
-        </div>
+        </main>
       </div>
-    </div>
+    </SlotsContext>
   );
-}
-
-function compactView(events: StoredEvent[]): StoredEvent[] {
-  const out: StoredEvent[] = [];
-  for (const e of events) {
-    const last = out[out.length - 1];
-    if (last && (e.ev.t === "text" || e.ev.t === "thinking") && last.ev.t === e.ev.t) out[out.length - 1] = { ...e, ev: { t: e.ev.t, text: last.ev.text + e.ev.text } };
-    else if (e.ev.t === "status") continue;
-    else out.push(e);
-  }
-  return out;
-}
-
-function EventView({ e, onPermission }: { e: StoredEvent; onPermission: (rid: string, oid: string) => void }) {
-  const ev = e.ev;
-  switch (ev.t) {
-    case "user":
-    case "text":
-    case "thinking":
-      return <div className={`ev ${ev.t}`}>{ev.text}</div>;
-    case "tool":
-      return <div className="ev tool">⚙ {ev.title} · {ev.status}</div>;
-    case "permission":
-      return (
-        <div className="ev">
-          {ev.title}{" "}
-          {ev.options.map((o) => (
-            <button key={o.id} onClick={() => onPermission(ev.id, o.id)}>
-              {o.label}
-            </button>
-          ))}
-        </div>
-      );
-    case "error":
-      return <div className="ev error">{ev.message}</div>;
-    case "turn_end":
-      return null;
-    default:
-      return null;
-  }
-}
-
-function Terminal(p: { machineId: string; termId: string; send: (m: ToControl) => void; sinks: Map<string, (d: string) => void>; onClose: () => void }) {
-  const [out, setOut] = useState("");
-  const [line, setLine] = useState("");
-  useEffect(() => {
-    p.sinks.set(p.termId, (d) => setOut((o) => (o + d).slice(-20000)));
-    p.send({ op: "term.open", machineId: p.machineId, termId: p.termId, cols: 120, rows: 30 });
-    return () => {
-      p.sinks.delete(p.termId);
-      p.send({ op: "term.close", termId: p.termId });
-    };
-  }, [p.termId]);
-  // A plain line terminal until a VT renderer is wired in (parity item: terminals).
-  return (
-    <div style={{ borderTop: "1px solid var(--line)" }}>
-      <pre className="term">{out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")}</pre>
-      <input
-        style={{ width: "100%", font: "12px ui-monospace, monospace", boxSizing: "border-box" }}
-        value={line}
-        onChange={(e) => setLine(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            p.send({ op: "term.input", termId: p.termId, data: toB64(`${line}\n`) });
-            setLine("");
-          }
-          if (e.key === "Escape") p.onClose();
-        }}
-        placeholder="command, Enter to run, Esc to close"
-      />
-    </div>
-  );
-}
-
-// UTF-8 safe base64 for terminal bytes (btoa/atob only take Latin-1).
-const dec = new TextDecoder();
-function fromB64(b64: string): string {
-  return dec.decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), { stream: true });
-}
-function toB64(s: string): string {
-  return btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 }

@@ -18,7 +18,12 @@ import type { SqlDb } from "../sql.ts";
 // server.ts or another feature; it uses only this interface.
 
 export type RouteRequest = Request & { params: Record<string, string> };
-export type RequestCtx = { principal: Principal | null; url: URL };
+export type RequestCtx = {
+  principal: Principal | null;
+  url: URL;
+  /** Set this request's idle timeout in seconds (0: none), for a long or streamed answer. Absent when the server has none. */
+  setIdleTimeout?(seconds: number): void;
+};
 export type RouteHandler = (req: RouteRequest, rc: RequestCtx) => Response | Promise<Response>;
 /** Key: "METHOD /path/:param". Plain handlers need a principal (401 without one). */
 export type Routes = Record<string, RouteHandler | { public: true; handler: RouteHandler }>;
@@ -66,14 +71,20 @@ export interface Feature {
    * (e.g. boot from an environment's snapshot). Return null to fall through.
    */
   placeThread?(req: CreateThreadRequest, principal: Principal | null, ctx: FeatureCtx): Promise<{ machineId: string } | null>;
-  /** Runs after the machine is linked, before session.start (e.g. clone the repo). */
+  /**
+   * Runs after the machine is linked, before session.start (e.g. clone the repo). `context` is
+   * text put in front of the first prompt (e.g. team knowledge); the stored user event keeps
+   * the person's own words.
+   */
   beforeSessionStart?(
     a: { thread: ThreadInfo; machine: MachineInfo; req: CreateThreadRequest },
     ctx: FeatureCtx,
-  ): Promise<{ cwd?: string; env?: Record<string, string> } | void>;
+  ): Promise<{ cwd?: string; env?: Record<string, string>; context?: string } | void>;
   onThreadCreated?(thread: ThreadInfo, principal: Principal | null, ctx: FeatureCtx): void;
   onThreadEvent?(thread: ThreadInfo, e: StoredEvent, ctx: FeatureCtx): void;
   onMachineExt?(machineId: string, msg: Ext, ctx: FeatureCtx): void;
   onClientExt?(client: LiveClient, msg: Ext, ctx: FeatureCtx): void;
+  /** A live client socket closed. */
+  onClientClose?(client: LiveClient, ctx: FeatureCtx): void;
   shutdown?(ctx: FeatureCtx): void;
 }

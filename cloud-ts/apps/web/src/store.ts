@@ -1,0 +1,482 @@
+import { useSyncExternalStore } from "react";
+import type { CreateThreadRequest, Ext, FromControl, MachineInfo, ThreadInfo, ToControl } from "@cloud-ts/protocol";
+import { addPending, apply, applyAll, emptyTranscript, type Item, markAnswered, revive, type Transcript } from "./transcript.ts";
+
+// The app's live state: one socket for the thread list, the machine list, the open thread's
+// stream and terminals. Lists and each thread's transcript have separate subscribers, so a
+// token stream re-renders the chat view and nothing else, at most once per frame.
+//
+// Three things here make the app feel instant:
+// - lists and recent transcripts are kept in this browser, so a reload paints them before the
+//   socket is open, then `sub` with `since` fetches only what is new;
+// - a new thread exists locally before the server answers (`createThread` returns at once);
+// - a message sent while the agent works is queued here and sent when the turn ends.
+
+export type Lists = {
+  threads: Record<string, ThreadInfo>;
+  machines: Record<string, MachineInfo>;
+  /** Lists came from the server (not only from this browser's copy). */
+  loaded: boolean;
+  unauthorized: boolean;
+  /** local id -> server id, for threads made in this session. */
+  aliases: Record<string, string>;
+};
+
+export type ThreadView = {
+  items: Item[];
+  working: boolean;
+  /** A message sent now would be queued (a turn is running or the agent is still starting). */
+  busy: boolean;
+  /** The server's snapshot has arrived. */
+  loaded: boolean;
+  /** Painted from this browser's copy before the snapshot arrived. */
+  fromCache: boolean;
+  loadMs?: number;
+  queue: string[];
+};
+
+export type Transport = {
+  send(m: ToControl): void;
+  createThread(req: CreateThreadRequest): Promise<ThreadInfo>;
+  lists(): Promise<{ threads: ThreadInfo[]; machines: MachineInfo[] } | { unauthorized: true } | null>;
+};
+
+type KV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+const LISTS_KEY = "cloud-ts.lists";
+const INDEX_KEY = "cloud-ts.t.index";
+const T_KEY = (id: string) => `cloud-ts.t.${id}`;
+const MAX_CACHED_THREADS = 20;
+const MAX_CACHED_BYTES = 400_000;
+
+const EMPTY_VIEW: ThreadView = { items: [], working: false, busy: false, loaded: false, fromCache: false, queue: [] };
+const isLocal = (id: string) => id.startsWith("local_");
+const now = () => (typeof performance === "undefined" ? Date.now() : performance.now());
+
+export class Store {
+  lists: Lists = { threads: {}, machines: {}, loaded: false, unauthorized: false, aliases: {} };
+  readonly termSinks = new Map<string, (d: string) => void>();
+  private listListeners = new Set<() => void>();
+  private transcripts = new Map<string, Transcript>();
+  private views = new Map<string, ThreadView>();
+  private meta = new Map<string, { loaded: boolean; fromCache: boolean; loadMs?: number; subAt?: number; open: number }>();
+  private threadListeners = new Map<string, Set<() => void>>();
+  private queues = new Map<string, string[]>();
+  private awaiting = new Set<string>(); // a prompt was sent and its turn has not begun
+  private extListeners = new Map<string, Set<(m: Ext) => void>>();
+  private dirty = new Set<string>();
+  private scheduled = false;
+  private localN = 0;
+  private saveListsTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(
+    private readonly transport: Transport,
+    private readonly kv: KV | null = null,
+    private readonly schedule: (f: () => void) => void = typeof requestAnimationFrame === "undefined" ? (f) => setTimeout(f, 0) : (f) => requestAnimationFrame(f),
+  ) {
+    const cached = this.read<{ threads: ThreadInfo[]; machines: MachineInfo[] }>(LISTS_KEY);
+    if (cached) {
+      this.lists = {
+        ...this.lists,
+        threads: Object.fromEntries((cached.threads ?? []).map((t) => [t.id, t])),
+        machines: Object.fromEntries((cached.machines ?? []).map((m) => [m.id, m])),
+      };
+    }
+  }
+
+  /** Subscribes to everything and loads the lists. Never awaited by the first paint. */
+  start() {
+    this.transport.send({ op: "sub", threadId: "*" });
+    void this.refreshLists();
+  }
+
+  async refreshLists() {
+    const r = await this.transport.lists();
+    if (!r) return;
+    if ("unauthorized" in r) return this.setLists({ unauthorized: true });
+    // The server's lists replace this browser's copy; threads not yet acknowledged stay.
+    const threads: Record<string, ThreadInfo> = {};
+    for (const [id, t] of Object.entries(this.lists.threads)) if (isLocal(id)) threads[id] = t;
+    for (const t of r.threads) threads[t.id] = this.lists.threads[t.id]?.lastSeq! > t.lastSeq ? this.lists.threads[t.id]! : t;
+    this.setLists({ threads, machines: Object.fromEntries(r.machines.map((m) => [m.id, m])), loaded: true, unauthorized: false });
+  }
+
+  // ---------- lists ----------
+
+  subscribeLists = (l: () => void) => {
+    this.listListeners.add(l);
+    return () => void this.listListeners.delete(l);
+  };
+
+  private setLists(patch: Partial<Lists>) {
+    this.lists = { ...this.lists, ...patch };
+    for (const l of this.listListeners) l();
+    if (this.kv && !this.saveListsTimer) {
+      this.saveListsTimer = setTimeout(() => {
+        this.saveListsTimer = null;
+        const threads = Object.values(this.lists.threads)
+          .filter((t) => !isLocal(t.id))
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .slice(0, 200);
+        this.write(LISTS_KEY, { threads, machines: Object.values(this.lists.machines) });
+      }, 500);
+    }
+  }
+
+  private setThread(t: ThreadInfo) {
+    const prev = this.lists.threads[t.id];
+    this.setLists({ threads: { ...this.lists.threads, [t.id]: t } });
+    if (t.status === "working" || t.status === "error") this.awaiting.delete(t.id);
+    if (prev?.status !== t.status || this.meta.has(t.id)) this.touch(t.id);
+    this.flushQueue(t.id);
+  }
+
+  /** The server id of a thread made in this session, or the id itself. */
+  resolve(id: string): string {
+    return this.lists.aliases[id] ?? id;
+  }
+
+  // ---------- incoming ----------
+
+  receive(m: FromControl) {
+    switch (m.op) {
+      case "thread":
+        return this.setThread(m.thread);
+      case "machine": {
+        const machines = { ...this.lists.machines };
+        if (m.machine.state === "deleted") delete machines[m.machine.id];
+        else machines[m.machine.id] = m.machine;
+        return this.setLists({ machines });
+      }
+      case "snapshot": {
+        const t = this.transcript(m.threadId);
+        const meta = this.metaOf(m.threadId);
+        applyAll(t, m.events);
+        if (!meta.loaded && meta.subAt !== undefined) meta.loadMs = Math.round((now() - meta.subAt) * 10) / 10;
+        meta.loaded = true;
+        this.touch(m.threadId);
+        this.setThread(m.thread);
+        if (!t.working) this.persist(m.threadId);
+        return;
+      }
+      case "event": {
+        const t = this.transcript(m.threadId);
+        if (!apply(t, m.e)) return;
+        this.touch(m.threadId);
+        const k = m.e.ev.t;
+        if (k === "status" && t.working) this.awaiting.delete(m.threadId);
+        if (k === "turn_end" || k === "error") {
+          this.awaiting.delete(m.threadId);
+          this.persist(m.threadId);
+          this.flushQueue(m.threadId);
+        }
+        return;
+      }
+      case "term.data":
+        return this.termSinks.get(m.termId)?.(decodeTerm(m.data));
+      case "term.exit":
+        return this.termSinks.get(m.termId)?.(`\n[exited${m.code === null ? "" : ` with ${m.code}`}]\n`);
+      case "error":
+        // A prompt the server refused will never start a turn.
+        this.awaiting.clear();
+        return;
+      case "ext":
+        for (const l of this.extListeners.get(m.ns) ?? []) l(m);
+        return;
+    }
+  }
+
+  onExt(ns: string, l: (m: Ext) => void) {
+    let set = this.extListeners.get(ns);
+    if (!set) this.extListeners.set(ns, (set = new Set()));
+    set.add(l);
+    return () => void set.delete(l);
+  }
+
+  send(m: ToControl) {
+    this.transport.send(m);
+  }
+
+  // ---------- transcripts ----------
+
+  private transcript(id: string): Transcript {
+    let t = this.transcripts.get(id);
+    if (!t) this.transcripts.set(id, (t = emptyTranscript()));
+    return t;
+  }
+
+  private metaOf(id: string) {
+    let m = this.meta.get(id);
+    if (!m) this.meta.set(id, (m = { loaded: false, fromCache: false, open: 0 }));
+    return m;
+  }
+
+  private touch(id: string) {
+    this.dirty.add(id);
+    if (this.scheduled) return;
+    this.scheduled = true;
+    this.schedule(() => this.flush());
+  }
+
+  /** Publishes changed transcripts to their subscribers. Runs once per frame at most. */
+  flush() {
+    this.scheduled = false;
+    const ids = [...this.dirty];
+    this.dirty.clear();
+    for (const id of ids) {
+      this.views.delete(id);
+      for (const l of this.threadListeners.get(id) ?? []) l();
+    }
+  }
+
+  view(id: string): ThreadView {
+    let v = this.views.get(id);
+    if (v) return v;
+    const t = this.transcripts.get(id);
+    const meta = this.meta.get(id);
+    const queue = this.queues.get(id);
+    if (!t && !meta && !queue) return EMPTY_VIEW;
+    const status = this.lists.threads[id]?.status;
+    v = {
+      items: t ? t.items.slice() : [],
+      working: !!t?.working || status === "working" || this.awaiting.has(id),
+      busy: this.busy(id),
+      loaded: !!meta?.loaded,
+      fromCache: !!meta?.fromCache,
+      loadMs: meta?.loadMs,
+      queue: queue ? queue.slice() : [],
+    };
+    this.views.set(id, v);
+    return v;
+  }
+
+  subscribeThread(id: string, l: () => void) {
+    let set = this.threadListeners.get(id);
+    if (!set) this.threadListeners.set(id, (set = new Set()));
+    set.add(l);
+    return () => void set.delete(l);
+  }
+
+  /** Opens a thread's stream: paints what this browser has, then asks for what is newer. */
+  open(id: string) {
+    const meta = this.metaOf(id);
+    if (meta.open++ > 0 || isLocal(id)) return;
+    let t = this.transcripts.get(id);
+    if (!t) {
+      const cached = this.read<{ lastSeq: number; items: Item[] }>(T_KEY(id));
+      if (cached?.items) {
+        this.transcripts.set(id, (t = revive(cached.items, cached.lastSeq)));
+        meta.fromCache = true;
+        this.touch(id);
+      }
+    }
+    meta.subAt = now();
+    this.transport.send({ op: "sub", threadId: id, since: t?.lastSeq ?? 0 });
+  }
+
+  close(id: string) {
+    const meta = this.metaOf(id);
+    if (--meta.open > 0 || isLocal(id)) return;
+    meta.open = 0;
+    meta.loaded = false; // the next open asks again; events missed meanwhile come with `since`
+    this.transport.send({ op: "unsub", threadId: id });
+    this.persist(id);
+  }
+
+  // ---------- actions ----------
+
+  private busy(id: string): boolean {
+    const th = this.lists.threads[id];
+    const t = this.transcripts.get(id);
+    // A thread started without a prompt stays "starting" with its agent ready: that one is free.
+    const starting = th?.status === "starting" && (th.marks.session_ready === undefined || !!t?.items.some((i) => i.k === "user"));
+    return starting || th?.status === "working" || !!t?.working || this.awaiting.has(id) || isLocal(id);
+  }
+
+  /** Sends now, or queues when a turn is running. Returns "queued" or "sent". */
+  prompt(threadId: string, text: string): "queued" | "sent" {
+    const id = this.resolve(threadId);
+    if (this.busy(id)) {
+      this.queues.set(id, [...(this.queues.get(id) ?? []), text]);
+      this.touch(id);
+      return "queued";
+    }
+    this.sendPrompt(id, text);
+    return "sent";
+  }
+
+  private sendPrompt(id: string, text: string) {
+    addPending(this.transcript(id), text);
+    this.awaiting.add(id);
+    this.touch(id);
+    this.transport.send({ op: "prompt", threadId: id, text });
+  }
+
+  /** Stops the running turn and sends this next, ahead of anything queued. */
+  steer(threadId: string, text: string) {
+    const id = this.resolve(threadId);
+    this.queues.set(id, [text, ...(this.queues.get(id) ?? [])]);
+    this.touch(id);
+    if (this.busy(id)) this.transport.send({ op: "cancel", threadId: id });
+    else this.flushQueue(id);
+  }
+
+  unqueue(threadId: string, index: number): string | undefined {
+    const id = this.resolve(threadId);
+    const q = [...(this.queues.get(id) ?? [])];
+    const [text] = q.splice(index, 1);
+    this.queues.set(id, q);
+    this.touch(id);
+    return text;
+  }
+
+  private flushQueue(id: string) {
+    const q = this.queues.get(id);
+    if (!q?.length || this.busy(id)) return;
+    if (this.lists.threads[id]?.status === "error" && !this.lists.threads[id]?.machineId) return; // nothing to send to
+    const [next, ...rest] = q;
+    this.queues.set(id, rest);
+    this.sendPrompt(id, next!);
+  }
+
+  cancel(threadId: string) {
+    this.transport.send({ op: "cancel", threadId: this.resolve(threadId) });
+  }
+
+  answer(threadId: string, requestId: string, optionId: string) {
+    const id = this.resolve(threadId);
+    markAnswered(this.transcript(id), requestId, optionId);
+    this.touch(id);
+    this.transport.send({ op: "permission", threadId: id, requestId, optionId });
+  }
+
+  /**
+   * Makes the thread locally and returns its id at once, so the chat view is on screen before
+   * the server answers. The local id becomes an alias of the server's when it arrives.
+   */
+  createThread(req: CreateThreadRequest): string {
+    const id = `local_${++this.localN}_${Date.now().toString(36)}`;
+    const thread: ThreadInfo = {
+      id,
+      title: req.title ?? (req.prompt ? req.prompt.replace(/<attachment[\s\S]*?<\/attachment>\s*/g, "").slice(0, 60) : "New thread"),
+      machineId: req.machineId ?? null,
+      sessionId: "",
+      agent: req.agent ?? "claude",
+      model: req.model ?? null,
+      createdAt: Date.now(),
+      lastSeq: 0,
+      status: "starting",
+      marks: {},
+      effort: req.effort ?? null,
+      mode: req.mode ?? null,
+      repo: req.repo ?? null,
+      projectId: req.projectId ?? null,
+    };
+    if (req.prompt) addPending(this.transcript(id), req.prompt);
+    this.metaOf(id);
+    this.setThread(thread);
+    this.touch(id);
+    this.transport.createThread(req).then(
+      (real) => {
+        const threads = { ...this.lists.threads };
+        delete threads[id];
+        // A `thread` message may have arrived first; keep whichever is newer.
+        threads[real.id] = threads[real.id] ?? real;
+        const t = this.transcripts.get(id);
+        if (t && !this.transcripts.has(real.id)) this.transcripts.set(real.id, t);
+        else if (t && req.prompt && !this.transcripts.get(real.id)!.items.length) addPending(this.transcript(real.id), req.prompt);
+        this.transcripts.delete(id);
+        const q = this.queues.get(id);
+        if (q) this.queues.set(real.id, q);
+        this.queues.delete(id);
+        this.setLists({ threads, aliases: { ...this.lists.aliases, [id]: real.id } });
+        this.touch(id);
+        this.touch(real.id);
+      },
+      (e: Error) => {
+        const t = this.transcript(id);
+        t.items.push({ k: "error", key: "create-error", message: e.message || "The thread could not be created" });
+        this.setThread({ ...thread, status: "error" });
+        this.touch(id);
+      },
+    );
+    return id;
+  }
+
+  // ---------- this browser's copy ----------
+
+  private read<T>(key: string): T | null {
+    try {
+      const s = this.kv?.getItem(key);
+      return s ? (JSON.parse(s) as T) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private write(key: string, v: unknown): boolean {
+    try {
+      this.kv?.setItem(key, JSON.stringify(v));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private persist(id: string) {
+    const t = this.transcripts.get(id);
+    if (!this.kv || !t || !t.lastSeq || isLocal(id)) return;
+    const s = JSON.stringify({ lastSeq: t.lastSeq, items: t.items.filter((i) => !(i.k === "user" && i.pending)) });
+    const index = (this.read<string[]>(INDEX_KEY) ?? []).filter((x) => x !== id);
+    if (s.length > MAX_CACHED_BYTES) {
+      this.kv.removeItem(T_KEY(id));
+      return void this.write(INDEX_KEY, index);
+    }
+    index.unshift(id);
+    for (const old of index.splice(MAX_CACHED_THREADS)) this.kv.removeItem(T_KEY(old));
+    try {
+      this.kv.setItem(T_KEY(id), s);
+      this.write(INDEX_KEY, index);
+    } catch {
+      // Over this browser's quota: drop the oldest copies and go on without this one.
+      for (const old of index.splice(1)) this.kv.removeItem(T_KEY(old));
+      this.write(INDEX_KEY, []);
+    }
+  }
+}
+
+// UTF-8 safe base64 for terminal bytes (btoa/atob only take Latin-1).
+const termDecoder = new TextDecoder();
+export function decodeTerm(b64: string): string {
+  return termDecoder.decode(
+    Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)),
+    { stream: true },
+  );
+}
+export function encodeTerm(s: string): string {
+  return btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+}
+
+// ---------- hooks ----------
+
+let current: Store | null = null;
+export function setStore(s: Store) {
+  current = s;
+}
+export function store(): Store {
+  if (!current) throw new Error("store not started");
+  return current;
+}
+
+export function useLists(): Lists {
+  const s = store();
+  return useSyncExternalStore(s.subscribeLists, () => s.lists);
+}
+
+export function useThreadView(id: string): ThreadView {
+  const s = store();
+  return useSyncExternalStore(
+    (l) => s.subscribeThread(id, l),
+    () => s.view(id),
+  );
+}

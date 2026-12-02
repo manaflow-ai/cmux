@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { AgentKind, ChatEvent } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
-import type { AgentHost, AgentSession, Emit, StartOpts } from "./types.ts";
+import type { AgentHost, AgentSession, Emit, McpServerEntry, StartOpts } from "./types.ts";
 
 // A minimal ACP (JSON-RPC 2.0 over ndjson stdio) client. ACP is the harness boundary the
 // current Cloud uses too (claude-agent-acp, codex-acp), so every harness it hosts works here.
@@ -131,6 +131,8 @@ export class AcpHost implements AgentHost {
     readonly kind: Exclude<AgentKind, "echo">,
     private readonly chatsDir: string,
     private readonly env: Record<string, string | undefined> = process.env,
+    /** MCP servers every session of this host is configured with (machine extensions add them). */
+    private readonly mcpServers: (cwd: string) => McpServerEntry[] = () => [],
   ) {}
 
   get ready() {
@@ -151,12 +153,13 @@ export class AcpHost implements AgentHost {
     }
   }
 
-  private async spawnInitialized(cwd: string): Promise<AcpProcess> {
+  private async spawnInitialized(cwd: string, caps?: { loadSession?: boolean }): Promise<AcpProcess> {
     const acp = new AcpProcess(COMMANDS[this.kind](), { ...this.env }, cwd);
-    await acp.request("initialize", {
+    const r = await acp.request<{ agentCapabilities?: { loadSession?: boolean } }>("initialize", {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
     });
+    if (caps) caps.loadSession = !!r?.agentCapabilities?.loadSession;
     return acp;
   }
 
@@ -165,7 +168,7 @@ export class AcpHost implements AgentHost {
     mkdirSync(cwd, { recursive: true });
     const t = performance.now();
     const acp = await this.spawnInitialized(cwd);
-    const r = await acp.request<{ sessionId: string }>("session/new", { cwd, mcpServers: [] });
+    const r = await acp.request<{ sessionId: string }>("session/new", { cwd, mcpServers: this.mcpServers(cwd) });
     return { acp, acpSessionId: r.sessionId, cwd, startedAt: performance.now() - t };
   }
 
@@ -173,15 +176,32 @@ export class AcpHost implements AgentHost {
     let w: Warm | undefined;
     let warmHit = false;
     // A warm session is usable when no cwd/model/env is asked for that differs from it.
-    if (!opts.cwd && !opts.env) {
+    if (!opts.cwd && !opts.env && !opts.load) {
       while ((w = this.warm.shift()) && w.acp.exited) {}
       warmHit = !!w;
+    }
+    if (!w && opts.load) {
+      // Resume a moved session: the harness reads its own transcript and replays the history.
+      const cwd = opts.cwd ?? join(this.chatsDir, opts.sessionId);
+      mkdirSync(cwd, { recursive: true });
+      const caps: { loadSession?: boolean } = {};
+      const acp = await this.spawnInitialized(cwd, caps);
+      try {
+        if (!caps.loadSession) throw new Error(`the ${this.kind} harness cannot load a session`);
+        acp.onNotify = replayFilter(emit, opts.load.skipUserTurns ?? 0);
+        await acp.request("session/load", { sessionId: opts.load.agentSessionId, cwd, mcpServers: this.mcpServers(cwd) });
+      } catch (e) {
+        acp.kill();
+        throw e;
+      }
+      w = { acp, acpSessionId: opts.load.agentSessionId, cwd, startedAt: 0 };
+      emit({ t: "status", status: "ready" });
     }
     if (!w) {
       const cwd = opts.cwd ?? join(this.chatsDir, opts.sessionId);
       mkdirSync(cwd, { recursive: true });
       const acp = await this.spawnInitialized(cwd);
-      const r = await acp.request<{ sessionId: string }>("session/new", { cwd, mcpServers: [] });
+      const r = await acp.request<{ sessionId: string }>("session/new", { cwd, mcpServers: this.mcpServers(cwd) });
       w = { acp, acpSessionId: r.sessionId, cwd, startedAt: 0 };
     }
     this.fill(this.target); // refill in the background
@@ -209,6 +229,7 @@ export class AcpHost implements AgentHost {
     };
     const session: AgentSession = {
       cwd,
+      agentSessionId: acpSessionId,
       async prompt(text: string) {
         emit({ t: "status", status: "working" });
         try {
@@ -243,6 +264,28 @@ export class AcpHost implements AgentHost {
     for (const w of this.warm) w.acp.kill();
     this.warm = [];
   }
+}
+
+/**
+ * The notify handler for a session/load replay. It turns the replayed history into chat events
+ * (user turns included) and drops the first `skipUserTurns` user turns with their answers.
+ */
+function replayFilter(emit: Emit, skipUserTurns: number): (method: string, params: Json) => void {
+  let turns = 0;
+  let user: string | null = null;
+  return (method, params) => {
+    if (method !== "session/update") return;
+    const u = params.update as Json | undefined;
+    if (u?.sessionUpdate === "user_message_chunk") {
+      if (user === null) turns++;
+      user = (user ?? "") + contentText(u.content);
+      return;
+    }
+    if (user !== null && turns > skipUserTurns) emit({ t: "user", text: user });
+    user = null;
+    const ev = mapUpdate(u);
+    if (ev && turns > skipUserTurns) emit(ev);
+  };
 }
 
 function contentText(c: unknown): string {

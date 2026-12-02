@@ -1,0 +1,160 @@
+import { useEffect, useMemo, useState } from "react";
+import type { AgentKind, CreateThreadRequest, Effort, MachineSize, PermissionMode } from "@cloud-ts/protocol";
+import * as environments from "../api/environments.ts";
+import { projects } from "../api/features.ts";
+import * as github from "../api/github.ts";
+import { useResource } from "../api/http.ts";
+import * as usage from "../api/usage.ts";
+import { type Choice, EFFORTS, HARNESSES, loadDefaults, MODELS, MODES, parseRepo, SIZE_CHOICES } from "../catalog.ts";
+import { Composer } from "../composer.tsx";
+import { navigate } from "../router.tsx";
+import { store, useLists } from "../store.ts";
+
+// The landing page: one box and the choices for the run. Sending makes the thread locally and
+// opens the chat view in the same frame; the server's answer and the machine catch up there.
+
+function Pick<T extends string>(p: { label: string; value: T; choices: Choice<T>[]; onChange: (v: T) => void; disabled?: boolean; title?: string }) {
+  return (
+    <label className="pick" title={p.title ?? p.choices.find((c) => c.value === p.value)?.hint}>
+      <span>{p.label}</span>
+      <select value={p.value} disabled={p.disabled} onChange={(e) => p.onChange(e.target.value as T)}>
+        {p.choices.map((c) => (
+          <option key={c.value} value={c.value}>
+            {c.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+const CUSTOM = "__custom__";
+
+export function NewThreadPage() {
+  const q = useMemo(() => new URLSearchParams(location.search), []);
+  const d = useMemo(loadDefaults, []);
+  const lists = useLists();
+  const [agent, setAgent] = useState<AgentKind>(d.agent);
+  const [model, setModel] = useState(d.model);
+  const [customModel, setCustomModel] = useState(false);
+  const [effort, setEffort] = useState<Effort | "">(d.effort);
+  const [mode, setMode] = useState<PermissionMode>(d.mode);
+  const [size, setSize] = useState<MachineSize>(d.size);
+  const [repo, setRepo] = useState(q.get("repo") ?? "");
+  const [environmentId, setEnvironmentId] = useState(d.environmentId);
+  const [machineId, setMachineId] = useState(q.get("machine") ?? "");
+  const [projectId, setProjectId] = useState(q.get("project") ?? "");
+
+  useEffect(() => {
+    document.title = "New thread · cmux cloud";
+  }, []);
+
+  // Optional data: each fills its picker when the server has the route, and is skipped otherwise.
+  const envs = useResource("environments", environments.list, 30_000);
+  const repos = useResource("github.repos", () => github.repos(), 60_000);
+  const catalog = useResource("models", usage.models, 300_000);
+  const projectList = useResource("projects", projects.list);
+
+  const models: Choice[] = useMemo(() => {
+    const served = catalog.data?.models.filter((m) => m.agent === agent).map((m) => ({ value: m.id, label: m.label }));
+    const base = served?.length ? [{ value: "", label: "Default" }, ...served] : MODELS[agent];
+    return [...base, ...(model && !base.some((c) => c.value === model) ? [{ value: model, label: model }] : []), { value: CUSTOM, label: "Other…" }];
+  }, [catalog.data, agent, model]);
+
+  const machines = Object.values(lists.machines).filter((m) => !m.pooled && m.state !== "deleted" && m.state !== "error");
+  const parsedRepo = repo.trim() ? parseRepo(repo) : null;
+  const repoBad = !!repo.trim() && !parsedRepo;
+
+  function send(prompt: string) {
+    const req: CreateThreadRequest = { prompt, agent, mode };
+    if (model) req.model = model;
+    if (effort) req.effort = effort;
+    if (machineId) req.machineId = machineId;
+    else req.size = size;
+    if (parsedRepo) req.repo = parsedRepo;
+    if (environmentId && !machineId) req.environmentId = environmentId;
+    if (projectId) req.projectId = projectId;
+    navigate(`/t/${store().createThread(req)}`);
+  }
+
+  return (
+    <div className="page new-thread">
+      <div className="new-thread-inner">
+        <h1>What should the agent do?</h1>
+        <Composer placeholder="Describe a task, paste an error, or ask a question" autoFocus draftKey="new" sendLabel="Start" disabled={repoBad} onSend={send}>
+          <Pick
+            label="Agent"
+            value={agent}
+            choices={HARNESSES}
+            onChange={(a) => {
+              setAgent(a);
+              setModel("");
+              setCustomModel(false);
+            }}
+          />
+          {customModel ? (
+            <label className="pick">
+              <span>Model</span>
+              <input className="input sm" autoFocus value={model} placeholder="model id" onChange={(e) => setModel(e.target.value.trim())} onBlur={() => setCustomModel(false)} />
+            </label>
+          ) : (
+            <Pick label="Model" value={model} choices={models} onChange={(v) => (v === CUSTOM ? (setModel(""), setCustomModel(true)) : setModel(v))} />
+          )}
+          <Pick label="Effort" value={effort} choices={EFFORTS} onChange={setEffort} />
+          <Pick label="Mode" value={mode} choices={MODES} onChange={setMode} />
+        </Composer>
+
+        <div className="new-thread-where">
+          <label className="pick">
+            <span>Repository</span>
+            <input
+              className={`input sm${repoBad ? " bad" : ""}`}
+              list="repo-list"
+              value={repo}
+              placeholder="owner/name (optional)"
+              onChange={(e) => setRepo(e.target.value)}
+              aria-invalid={repoBad}
+            />
+            <datalist id="repo-list">{repos.data?.repos.map((r) => <option key={`${r.owner}/${r.name}`} value={`${r.owner}/${r.name}`} />)}</datalist>
+          </label>
+          <Pick
+            label="Machine"
+            value={machineId}
+            choices={[{ value: "", label: "New machine" }, ...machines.map((m) => ({ value: m.id, label: `${m.name} (${m.state})` }))]}
+            onChange={setMachineId}
+          />
+          <Pick label="Size" value={size} choices={SIZE_CHOICES} onChange={setSize} disabled={!!machineId} title={machineId ? "The chosen machine keeps its size" : undefined} />
+          {envs.data ? (
+            <Pick
+              label="Environment"
+              value={environmentId}
+              disabled={!!machineId}
+              choices={[{ value: "", label: "None" }, ...envs.data.environments.map((e) => ({ value: e.id, label: e.status === "ready" ? e.name : `${e.name} (${e.status})` }))]}
+              onChange={setEnvironmentId}
+            />
+          ) : (
+            <label className="pick" title={envs.unavailable ? "Environments are not available on this server" : undefined}>
+              <span>Environment</span>
+              <select disabled value="">
+                <option value="">{envs.unavailable ? "Not available" : "None"}</option>
+              </select>
+            </label>
+          )}
+          {!!projectList.data?.projects.length && (
+            <Pick
+              label="Project"
+              value={projectId}
+              choices={[{ value: "", label: parsedRepo ? "From repository" : "None" }, ...projectList.data.projects.map((p) => ({ value: p.id, label: p.name }))]}
+              onChange={setProjectId}
+            />
+          )}
+        </div>
+        {repoBad && <p className="small bad-text">Write the repository as owner/name, or paste its GitHub URL.</p>}
+        <p className="muted small">
+          {machineId ? "Starts on the chosen machine." : "Starts on a warm spare when one is ready, so the first answer does not wait for a machine to boot."} Enter sends, Shift+Enter makes a new
+          line.
+        </p>
+      </div>
+    </div>
+  );
+}
