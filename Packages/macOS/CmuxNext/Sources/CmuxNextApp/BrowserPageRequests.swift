@@ -125,10 +125,18 @@ final class BrowserPageRequests: BrowserTabDelegate {
         switch intent {
         case .devTools(let command):
             id = ActionID(rawValue: command.actionID); implied = [.browserFocused, .webViewFocused]; arguments = [:]
-            direct = { if let placement = command.placement { (page as? any BrowserDevToolsHosting)?.performDevTools(placement) } }
+            direct = {
+                if let placement = command.placement { (page as? any BrowserDevToolsHosting)?.performDevTools(placement) }
+                // The Reload menu's Empty Cache and Hard Reload where the action does not run: at least the hard reload.
+                if command == .emptyCacheAndHardReload { (page as? any BrowserCacheBypassingReload)?.reloadBypassingCache() }
+            }
         case .goToHistoryEntry(let offset):
             id = "browser.goToHistoryEntry"; implied = .browserFocused; arguments = ["entry": .string(String(offset))]
             direct = { (page as? any BrowserBackForwardListing)?.goToEntry(offset: offset) }
+        case .showHistory:
+            // The Back or Forward menu's Show Full History. A page the palette cannot name has no history page to show.
+            id = "browserShowHistory"; implied = .browserFocused; arguments = [:]
+            direct = {}
         default:
             return false
         }
@@ -245,7 +253,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
             services.verificationAutofill.pageWaiting(page)
         case .designMode(let message):
             services.designMode.receive(message, from: page)
-        case .devTools, .goToHistoryEntry:
+        case .devTools, .goToHistoryEntry, .showHistory:
             break // run above (`runMenuRow`)
         case .protectedMediaUnavailable(let media):
             reopenInWebKit(page, for: media, tab: openerTab, pane: pane)
