@@ -1698,8 +1698,10 @@ class GoldenCopyTest(unittest.TestCase):
             "print(hashlib.sha256((root / 'webviews/page.ts').read_bytes()).hexdigest())\n")
         (tree / "webviews").mkdir()
         (tree / "webviews/page.ts").write_text("one\n")
-        for argv in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"]):
-            subprocess.run(["git", "-C", str(tree), *argv], check=True)
+        git_fixture_env.init_repo(tree)
+        subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"],
+                       check=True)
         runs = lambda: len(counter.read_text()) if counter.exists() else 0
         with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(self.root / "cache")}), \
                 unittest.mock.patch.object(hv, "fetch_json", return_value={"published": True}):
