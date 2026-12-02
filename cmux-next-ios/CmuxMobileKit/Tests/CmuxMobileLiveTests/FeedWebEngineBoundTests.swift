@@ -105,74 +105,20 @@ import UIKit
     /// frame or more after it. A test that counts the web views something makes starts from here. False if that does
     /// not happen in `seconds`.
     @discardableResult
-    static func restingWithRowsShown(_ rig: Rig, seconds: Double = 8) async -> Rest {
-        let start = Date()
-        var rest = Rest()
-        var failedChecks: [String: Int] = [:]
-        var checks = 0
+    static func restingWithRowsShown(_ rig: Rig, seconds: Double = 8) async -> Bool {
+        var resting = false
         await wait(seconds: seconds, in: rig.window) {
-            rest.blockers = restBlockers(rig)
-            checks += 1
-            // Each condition once per check, however many rows it blocks.
-            for name in Set(rest.blockers.map { String($0.prefix { $0 != "=" && $0 != "[" }) }) { failedChecks[name, default: 0] += 1 }
-            guard rest.blockers.isEmpty else { return false }
-            rest.rested = true
-            rest.seconds = Date().timeIntervalSince(start)
-            return true
+            let table = rig.table
+            let paths = (table.indexPathsForVisibleRows ?? [])
+                .filter { $0.section == 1 && table.bounds.intersects(table.rectForRow(at: $0)) }
+            let cells = paths.compactMap { table.cellForRow(at: $0) }
+            resting = rig.list.rowsSettled && heldHeights(rig.list) == 0 && renderer.census.waiting == 0
+                && cells.count == paths.count
+                && cells.allSatisfy { cell in webHost(in: cell).map { $0.isShowing && $0.isPainted } ?? true }
+            return resting
         }
-        rest.failedChecks = failedChecks.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)/\(checks)" }.joined(separator: ", ")
-        return rest
+        return resting
     }
-
-    /// Whether the Feed came to rest (false until a check finds it there) and how long that took, or else what
-    /// still stood in the way at the end of the wait and in how many of the wait's checks each condition failed.
-    struct Rest {
-        var rested = false
-        var seconds: Double?
-        var blockers: [String] = []
-        var failedChecks = ""
-        var why: String { rested ? "" : "\(blockers.joined(separator: " ")) (failed checks: \(failedChecks))" }
-        /// For the log: `yes(1.23s)` or `none`.
-        var line: String { rested ? String(format: "yes(%.2fs)", seconds ?? 0) : "none" }
-        /// cmux#72002's state: every row on screen holds its web view and nothing waits, but the Feed is not at rest
-        /// (it is still marked moving, a height has not gone in, or a held web view's drawing does not show). Not
-        /// it: a host waiting for a web view, a row on screen with no cell, or a row on screen holding none.
-        var is72002: Bool {
-            !rested && !blockers.isEmpty && blockers.allSatisfy { blocker in
-                blocker == "notSettled" || blocker.hasPrefix("heldHeights=")
-                    || (blocker.hasPrefix("unshown[") && blocker.contains(" holds=true "))
-            }
-        }
-    }
-
-    /// Each rest condition that fails now. A row on screen whose drawing does not show names its web view's state:
-    /// whether it holds one, whether that one painted, the fallback, and the drawn height against the body's (a
-    /// drawing taller than its body stays hidden, `WebMarkdownUIView.updateReveal`).
-    static func restBlockers(_ rig: Rig) -> [String] {
-        let table = rig.table
-        var blockers: [String] = []
-        if !rig.list.rowsSettled { blockers.append("notSettled") }
-        if heldHeights(rig.list) > 0 { blockers.append("heldHeights=\(heldHeights(rig.list))") }
-        if renderer.census.waiting > 0 { blockers.append("waiting=\(renderer.census.waiting)") }
-        let paths = (table.indexPathsForVisibleRows ?? [])
-            .filter { $0.section == 1 && table.bounds.intersects(table.rectForRow(at: $0)) }
-        let cells = paths.compactMap { table.cellForRow(at: $0) }
-        if cells.count != paths.count { blockers.append("cells=\(cells.count)/\(paths.count)") }
-        for cell in cells {
-            guard let host = webHost(in: cell), !(host.isShowing && host.isPainted) else { continue }
-            let id = (cell as? FeedRowCell)?.layout?.key.item.id ?? "?"
-            let web = heldView(host) as? PooledWebView
-            let drawn = drawnHeight(host).map { String(format: "%.1f", $0) } ?? "nil"
-            // The height a drawing must fit to show: the web view's, max(content height, the body's bounds).
-            let fits = web.map { String(format: "%.1f", max($0.contentHeight, host.bounds.height)) } ?? "nil"
-            blockers.append("unshown[\(id) y=\(Int(cell.frame.minY)) holds=\(host.isShowing) webPainted=\(web?.isPainted == true) "
-                + "fallback=\(host.isShowingFallback) drawn=\(drawn) fits=\(fits)]")
-        }
-        return blockers
-    }
-
-    /// The event a row cell shows.
-    static func rowID(_ cell: UITableViewCell) -> String? { (cell as? FeedRowCell)?.layout?.key.item.id }
 
     /// Event rows the table shows on screen (every row here has a web body).
     static func visibleWebRows(_ table: UITableView) -> Int { onScreenCells(table).count }
@@ -296,14 +242,9 @@ import UIKit
         let n = 48
         await Self.withRig(rows: n, "ax-walk") { rig in
             // From a Feed whose rows on screen all hold theirs: a row still taking one is not the walk making one.
-            // On CI, beside the other suites, the Feed did not come to rest in 6 of 15 runs (alone it rests in under 11 s);
-            // cmux#72002 tracks whether that is load or a loop. A Feed not at rest after 30 s still counts, by the rows
-            // on screen that take a web view during the walk (`tookOnScreen`). At rest the walk makes none, as before.
-            let rest = await Self.restingWithRowsShown(rig, seconds: 30)
-            let rested = rest.rested
+            let rested = await Self.restingWithRowsShown(rig)
             Self.renderer.resetPeak()
             let before = Self.renderer.census
-            let holdingBefore = Set(Self.onScreenCells(rig.table).filter(Self.holdsWebView).compactMap(Self.rowID))
             var kept: [UITableViewCell] = []
             // A cell the walk is handed holds no web view, then or later: each one made starts a WebContent
             // process, whatever takes it back afterwards.
@@ -322,29 +263,12 @@ import UIKit
             let offScreenHolders = kept.filter { !onScreen.contains(ObjectIdentifier($0)) && Self.holdsWebView($0) }.count
             let visible = Self.visibleWebRows(rig.table)
             let shownHolding = Self.onScreenCells(rig.table).filter(Self.holdsWebView).count
-            // Rows (by event, not by cell) on screen that held no web view before the walk and hold one now. A row the
-            // walk gave a new cell, which took a new web view, held one before: it is not counted.
-            let tookOnScreen = Set(Self.onScreenCells(rig.table).filter(Self.holdsWebView).compactMap(Self.rowID))
-                .subtracting(holdingBefore).count
-            let made = after.created - before.created
             let rows = Self.holders(rig.table)
-            // "rest=none": the Feed was not at rest within 30 s, and the walk was judged by `tookOnScreen`.
-            Self.report("ax-walk", "rows=\(n) rest=\(rest.line) restWhy=[\(rest.why)] visible=\(visible) shownHolding=\(shownHolding) tookOnScreen=\(tookOnScreen) kept=\(kept.count) heldWhenMade=\(heldWhenMade) made=\(made) offScreenHolders=\(offScreenHolders) feedHosts=\(Self.feedHosts) before{\(before)} after{\(after)} \(rows) hosts: \(Self.hostPlaces(rig.table))")
-            // Not at rest in cmux#72002's state (every row on screen holding its web view, nothing waiting): a known
-            // issue until that is settled. Any other way of not resting (a host waiting, a row on screen holding none)
-            // fails.
-            if rest.is72002 {
-                withKnownIssue("The Feed did not come to rest with its rows on screen holding their web views (cmux#72002)") {
-                    #expect(rested, "before the walk, the Feed was not at rest within 30 s: \(rest.why)")
-                }
-            } else {
-                #expect(rested, "before the walk, the Feed was not at rest within 30 s: \(rest.why)")
-            }
+            Self.report("ax-walk", "rows=\(n) rested=\(rested) visible=\(visible) shownHolding=\(shownHolding) kept=\(kept.count) heldWhenMade=\(heldWhenMade) made=\(after.created - before.created) offScreenHolders=\(offScreenHolders) feedHosts=\(Self.feedHosts) before{\(before)} after{\(after)} \(rows) hosts: \(Self.hostPlaces(rig.table))")
+            #expect(rested, "before the walk, a row on screen showed no painted web view at rest within 8 s")
             #expect(kept.count == n, "the walk got \(kept.count) cells for \(n) rows")
             #expect(heldWhenMade == 0, "\(heldWhenMade) cells the walk was handed for rows off screen held a web view")
-            // At rest the walk makes none. Not at rest, at most one for each row on screen that took one during it.
-            #expect(rested ? made == 0 : made <= tookOnScreen,
-                    "the walk made \(made) web views (one WebContent process each); rows on screen took \(tookOnScreen) (rest=\(rest.line))")
+            #expect(after.created == before.created, "the walk made \(after.created - before.created) web views (one WebContent process each)")
             #expect(offScreenHolders == 0, "\(offScreenHolders) cells the walk built for rows off screen hold a web view")
             #expect(Self.feedHosts <= visible, "\(Self.feedHosts) Feed rows hold a web view with \(visible) web rows on screen: \(after) \(rows)")
             #expect(shownHolding == visible, "\(shownHolding) of \(visible) rows on screen hold a web view after the walk")
