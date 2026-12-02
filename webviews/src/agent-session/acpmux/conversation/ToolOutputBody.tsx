@@ -1,36 +1,38 @@
-// The one readable body for non-shell tool results. Both rendered Markdown and Raw have a
-// compact, scrollable viewport and the same all-lines disclosure; copy always takes the full text.
+// The one readable body for non-shell tool results. Both rendered Markdown and Raw draw whole up to
+// `OUTPUT_BOX_LINES` lines and scroll inside a box that tall past them (outputScrollBox.css), never
+// behind a Show all button; copy always takes the full text.
 import { memo, useCallback, useId, useMemo, useState } from "react";
 import { useT } from "../i18n";
 import { experimentArm } from "../../../experiments/experiment";
 import { hoverActions } from "../../../ui/hoverActions.experiment";
 import { outputWraps, useBlockWrap } from "./blockWrap";
 import { Lines, WrapButton } from "./BlockParts";
-import { lineCount, SIDEWAYS_SCROLLER, usePreview, useSidewaysRef } from "./blockPartsModel";
+import { lineCount, OUTPUT_BOX_LINES, OUTPUT_SCROLL_BOX, SIDEWAYS_SCROLLER, useSidewaysRef } from "./blockPartsModel";
 import { useLineWindow } from "./lineWindow";
 import { CopyButton } from "./CopyButton";
 import { ChevronRight } from "./icons";
 import { Markdown } from "./Markdown";
 import { menuPartRef } from "./menuParts";
 import { watchOutputViewport } from "./outputViewport";
-import { OutputMore } from "./toolOutput";
 import { useOutput } from "./toolOutputModel";
 import type { ToolResult } from "./toolResult";
 import { wholeBlocksAfter } from "./markdownCut";
+import "./outputScrollBox.css";
 
 /// Its own component keeps the sideways watcher mounted with the Raw body when a reader switches
 /// renderers. Markdown never mounts that watcher, and no renderer runs a tool's fences.
 function MonoOutput({
   text,
   cut,
-  preview,
   lang,
   viewport,
   shaped,
+  whole,
 }: {
   text: string;
   cut: boolean;
-  preview?: string;
+  /** Find in Chat revealed it: every line mounted, so its matches are. */
+  whole: boolean;
   lang: ToolResult["lang"];
   viewport: (node: HTMLElement | null) => (() => void) | undefined;
   /** Whether this output wraps until the viewer picks (blockWrap.ts `outputWraps`). */
@@ -39,9 +41,10 @@ function MonoOutput({
   const t = useT();
   const [wrap] = useBlockWrap("output", shaped);
   const sideways = useSidewaysRef<HTMLPreElement>();
-  // Cut to its box, it mounts only the lines in the box's view (lineWindow.ts).
+  // Past its box, it mounts only the lines in the box's view (lineWindow.ts); Find in Chat draws it whole.
   const lines = useMemo(() => text.split("\n").length, [text]);
-  const lineWindow = useLineWindow(sideways, lines, preview === "cut", t("handoff.tool_output"), lineCount(text));
+  const windowed = !whole && lines > OUTPUT_BOX_LINES;
+  const lineWindow = useLineWindow(sideways, lines, windowed, t("handoff.tool_output"), lineCount(text));
   const ref = useCallback(
     (node: HTMLPreElement | null) => {
       sideways.current = node;
@@ -52,10 +55,9 @@ function MonoOutput({
   return (
     <pre
       ref={ref}
-      className="cv-tool-output selectable"
+      className={`cv-tool-output ${OUTPUT_SCROLL_BOX} selectable`}
       data-output-viewport=""
       data-wrap={wrap}
-      data-preview={preview}
       data-lang={lang === "json" ? "json" : undefined}
       // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus the scroll body to read it with arrow keys.
       tabIndex={0}
@@ -67,7 +69,7 @@ function MonoOutput({
           …{"\n"}
         </span>
       )}
-      {text && <Lines text={text} lineWindow={preview === "cut" ? lineWindow : undefined} />}
+      {text && <Lines text={text} lineWindow={windowed ? lineWindow : undefined} />}
     </pre>
   );
 }
@@ -95,14 +97,10 @@ export const ToolOutput = memo(function ToolOutput({
     setRevealed(reveal);
     if (reveal > 0) setRawShown(false);
   }
-  const [overflows, setOverflows] = useState(false);
-  const preview = usePreview(lineCount(raw.text), reveal, overflows);
+  const shown = raw;
   const markdown = result.lang === "markdown";
   const rendered = markdown && !rawShown;
-  const viewport = useCallback(
-    (node: HTMLElement | null) => (node ? watchOutputViewport(node, setOverflows) : undefined),
-    [],
-  );
+  const viewport = useCallback((node: HTMLElement | null) => (node ? watchOutputViewport(node) : undefined), []);
   return (
     <div id={id} className="cv-tool-output-card" ref={menuPartRef({ output: raw.text })}>
       <div className="cv-tool-output__box" id={bodyId}>
@@ -115,29 +113,27 @@ export const ToolOutput = memo(function ToolOutput({
         {rendered ? (
           <div
             ref={viewport}
-            className="cv-tool-output__markdown selectable"
+            className={`cv-tool-output__markdown ${OUTPUT_SCROLL_BOX} selectable`}
             data-output-viewport=""
-            data-preview={preview.attribute}
             // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus the scroll body to read it with arrow keys.
             tabIndex={0}
             aria-label={t("handoff.tool_output")}
           >
             {/* A cut tail starts at its first whole block: never inside a fence or a span (markdownCut.ts). */}
-            {raw.shown && <Markdown plainCode>{(raw.cut && wholeBlocksAfter(raw.shown)) || raw.shown}</Markdown>}
+            {shown.shown && (
+              <Markdown plainCode>{(shown.cut && wholeBlocksAfter(shown.shown)) || shown.shown}</Markdown>
+            )}
           </div>
         ) : (
           <MonoOutput
-            text={raw.shown ?? ""}
-            cut={raw.cut}
-            preview={preview.attribute}
+            text={shown.shown ?? ""}
+            cut={shown.cut}
+            whole={shown.all}
             lang={result.lang}
             viewport={viewport}
             shaped={shaped}
           />
         )}
-        {/* Show all output / Show less, for an output long enough that only its end is drawn, is the
-            box's whole bottom row, on its own fill (ExpandRow.tsx). */}
-        <OutputMore output={raw} />
       </div>
       {markdown && (
         <div className="cv-tool-output__controls" data-find-skip="">

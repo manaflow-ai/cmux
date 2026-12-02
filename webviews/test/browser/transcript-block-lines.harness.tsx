@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture output, not shipped UI.
 // Long blocks inside a transcript column (transcript-block-lines-window-browser.test.ts): a finished
 // Shell block whose output wraps, a call's output and a read past the highlight limits, each in its
-// own eight-line box, with a reader's row under them in a scrolling column, as a transcript holds
+// own scroll box, with a reader's row under them in a scrolling column, as a transcript holds
 // them. `window.__blockLines.draw(kind, lines)` draws one; the test scrolls its box and reads the
 // page back.
 import { createRoot } from "react-dom/client";
@@ -22,7 +22,7 @@ export const sourceLine = (index: number) =>
   index % 7 === 3 ? `line ${index} ${"wrapped words ".repeat(14)}`.trimEnd() : `line ${index}`;
 const source = (lines: number) => Array.from({ length: lines }, (_, index) => sourceLine(index)).join("\n");
 
-/// `reveal` is Find in Chat's: a new one opens the block whole (blockPartsModel.ts `usePreview`).
+/// `reveal` is Find in Chat's: a new one draws the block whole (toolOutputModel.ts `useOutput`).
 function Block({ kind, lines, reveal }: { kind: BlockKind; lines: number; reveal: number }) {
   const text = source(lines);
   if (kind === "shell") return <ShellBlock command="seq" output={`${text}\n`} reveal={reveal} />;

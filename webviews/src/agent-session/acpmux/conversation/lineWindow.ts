@@ -1,6 +1,6 @@
 // The lines a long block draws inside its own fixed-height box (a Shell block's output, a call's
 // output, a read's lines; BlockParts.tsx `Lines`, StreamingCode.tsx `PlainCodeLines`): the box is
-// eight lines tall however long the text is (blockPartsModel.ts `PREVIEW_LINES`), so only the lines
+// `OUTPUT_BOX_LINES` tall however long the text is (blockPartsModel.ts, outputScrollBox.css), so only the lines
 // in its viewport and one box height past each edge are mounted, whole chunks of `WINDOW_CHUNK`.
 // Two empty spacers stand for the rest. Leo 2026-11-18: "we draw the visible area, right?"
 //
@@ -12,7 +12,7 @@
 //
 // A selection that touches the block keeps every line between its ends mounted for as long as it
 // is held, so a drag across lines (and Select All) copies what the page would have copied whole.
-// Find in Chat opens a block it reveals whole (blockPartsModel.ts `usePreview` "all"), where the
+// Find in Chat draws a block it reveals whole (toolOutputModel.ts `useOutput` `all`), where the
 // caller turns the window off: its counts and highlights read every line, as before.
 //
 // A screen reader meets the box as one region named with its true line count ("Shell, 400 lines"),
@@ -20,12 +20,12 @@
 // (aria-posinset / aria-setsize); scrolling it, by key or by the reader's own scroll, mounts the
 // next lines, so every line stays reachable in order.
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { PREVIEW_LINES } from "./blockPartsModel";
+import { OUTPUT_BOX_LINES } from "./blockPartsModel";
 import { useT } from "../i18n";
 import { intl } from "../../../ui/intl";
 
 /// Lines mounted and dropped together: one box of them.
-export const WINDOW_CHUNK = PREVIEW_LINES;
+export const WINDOW_CHUNK = OUTPUT_BOX_LINES;
 /// Box heights mounted past each edge of the viewport.
 export const WINDOW_OVERSCAN = 1;
 /// A block with no more lines than this draws whole: the window would mount most of it anyway.

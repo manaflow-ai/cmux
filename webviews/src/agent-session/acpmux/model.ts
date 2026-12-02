@@ -2205,11 +2205,12 @@ function noticeHeight(text: string, width: number): number {
   return Math.max(line, lines + line - 22 * chromeScale);
 }
 
-/// An opened shell call (`useRowDisclosure`, ToolRow.tsx): the fold's gap over its Shell card (ShellBlock.tsx,
-/// conversation.css `.cv-shell`): 4px above, 8px below, 12px padding, 20px "Shell" label, the command's 18px lines
-/// 8px under it, a failed exit code's 20px line 8px under that, then output's 18px lines 8px under, at most
-/// PREVIEW_LINES before the box scrolls; a long output's Show all (toolOutputModel.ts `outputTail`, ShellBlock.tsx
-/// `OutputMore`) is 4px over a 16px line, same height shown or not. Closed: nothing.
+/// A shell call the reader opened (`useRowDisclosure`, ToolRow.tsx): the fold's gap over its Shell
+/// card (ShellBlock.tsx, conversation.css `.cv-shell`): 4px above and 8px below it, 12px of padding,
+/// the 20px "Shell" label, the command's 18px lines 8px under it (8px and the rule below them), the
+/// exit code's 20px line 8px under that when it failed, and its output's 18px lines 8px under that,
+/// at most OUTPUT_BOX_LINES of them before the box scrolls (outputScrollBox.css); nothing sits under
+/// the box. Closed, nothing.
 const SHELL_LINE = 18;
 function openShellBody(tool: NonNullable<AcpmuxActivity["tool"]>, width: number, sessionId?: string): number {
   if (!tool.command || !disclosureOpen(sessionId, callDisclosureKey(tool.id))) return 0;
@@ -2220,11 +2221,10 @@ function openShellBody(tool: NonNullable<AcpmuxActivity["tool"]>, width: number,
     .split("\n")
     .reduce((sum, line) => sum + Math.max(1, Math.ceil((line.length + 2) / perLine)), 0);
   const output = tool.output?.replace(/\n$/, "") ?? "";
-  const lines = output ? Math.min(PREVIEW_LINES, output.split("\n").length) : 0;
+  const lines = output ? Math.min(OUTPUT_BOX_LINES, output.split("\n").length) : 0;
   const failed = tool.exitCode !== undefined && tool.exitCode !== 0;
   const card = 12 + 20 + 8 + command * SHELL_LINE + 9 + (failed ? 28 : 0) + (lines ? 8 + lines * SHELL_LINE : 0) + 12;
-  const more = output && outputTail(stripAnsi(output)) !== undefined ? gridLength("base") + 16 : 0;
-  return (gridLength("base") + 4 + 8 + more) * chromeScale + card;
+  return (gridLength("base") + 4 + 8) * chromeScale + card;
 }
 
 /// An opened `acpmux send` (SentMessageLine.tsx, its `send:` disclosure): the whole message in a card under its line
@@ -2336,12 +2336,13 @@ function openEditsBody(
   );
 }
 
-/// One changed file's diff card (EditDiff.tsx, `.cv-edit-diff`), at the lengths conversation/editDiffBox.ts gives
-/// for the chat's text, code size and Interface Size: room above and below, head, and body: edit rows, the
-/// separator Pierre draws before a hunk that skips lines (EditDiffLoading.tsx `editParts`, whose placeholder
-/// matches the rendered height), and the scrollbar lane under unwrapped rows (`--cv-edit-diff-lane`, padded in every
-/// engine). Past PREVIEW_LINES rows the body is cut to that many plus the lane (`--cv-block-cut`). An edit with no
-/// line changes is its note. Wrapped (prose files, by default), a row takes as many lines as its text needs.
+/// One changed file's diff card (EditDiff.tsx, conversation.css `.cv-edit-diff`), at the lengths the card draws
+/// with (conversation/editDiffBox.ts, at the chat's text and code size and the Interface Size): the room above and
+/// below it, its head, and its body: the edits' rows, with the separator Pierre draws before a hunk that skips
+/// lines of the file (EditDiffLoading.tsx `editParts`, whose placeholder is drawn at the rendered diff's height),
+/// and the scrollbar lane under unwrapped rows (`--cv-edit-diff-lane`, padded in every engine). Past OUTPUT_BOX_LINES rows the body is cut to that many
+/// and the lane (`--cv-block-cut`). An edit with no line changes is its note. Wrapped (a prose file, by default), a
+/// row takes as many lines as its text needs at the card's width.
 function editDiffHeight(file: TurnFile, width: number): number {
   const box = editDiffBox(drawnFontSize(chatDisplay()), chatCodeBlock(), chromeScale);
   const wrap = blockWrapOf(fileBlockKind(file.path));
@@ -2370,7 +2371,7 @@ function editDiffHeight(file: TurnFile, width: number): number {
       }
     }
   }
-  if (rows > PREVIEW_LINES) body = PREVIEW_LINES * box.row + (wrap ? 0 : EDIT_DIFF_LANE);
+  if (rows > OUTPUT_BOX_LINES) body = OUTPUT_BOX_LINES * box.row + (wrap ? 0 : EDIT_DIFF_LANE);
   else if (!wrap && rows) body += EDIT_DIFF_LANE;
   return box.margins + box.head + body;
 }
@@ -4811,7 +4812,7 @@ import {
 } from "./conversation/transcriptDisclosureModel";
 import { groupDisclosureKey, runDisclosureKey, runLinks, thoughtIds } from "./conversation/turnRowsModel";
 import { thoughtChoices } from "./conversation/thoughtChoices";
-import { PREVIEW_LINES } from "./conversation/blockPartsModel";
+import { OUTPUT_BOX_LINES } from "./conversation/blockPartsModel";
 import { blockWrapOf, fileBlockKind } from "./conversation/blockWrap";
 import { toolFiles, type TurnFile } from "./diff";
 import { cardOpen } from "./turnChanges/openStore";
