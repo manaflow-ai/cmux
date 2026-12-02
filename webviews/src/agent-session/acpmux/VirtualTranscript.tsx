@@ -4977,6 +4977,16 @@ function TranscriptView({
       return;
     }
     acpmuxPerf.render("transcript:anchor-pass");
+    // Where this commit placed the rows, for the glide and the pin (`placedRows` below), built once so the glide's
+    // reads taken before the chase writes (`tailGlide.read`) match the pass that places.
+    const placedGeometry = layout.geometry;
+    const passPlaced: PlacedRows = {
+      idAt: (index) => rows[index]?.id,
+      indexOf: (id) => mountedIndexOf(rows, mountedRanges, id),
+      topAt: (index) => THREAD_TOP + placedGeometry.topAt(index),
+      heightAt: (index) => placedGeometry.heightAt(index),
+      mounted: mountedRanges,
+    };
     // What the pinned live line is drawn held back by, before this pass's chase moves the thread.
     notePinPass(thread.current);
     // A send whose prompt's rows came in their own commit (a loaded host draws the composer's collapse and
@@ -5488,6 +5498,10 @@ function TranscriptView({
             tailAnchor = chaseAnchor.current?.id;
             // A send's own rows rise on the send motion, one clock with the bubble's entrance; later rows use the arrival step.
             const sentClock = sentRows && (sends !== seenSends.current || now < sendClockUntil.current);
+            // The glide's reads first, with the chase's own (`chaseFollow` reads, then writes the thread's translate):
+            // after that write each was a forced style recalc and layout of its own (`tailGlide.read`). Flowing rows read the page in `place`.
+            if (!thread.current?.classList.contains(FLOW_CLASS))
+              tailGlide.current?.read(thread.current, passPlaced, followingRef.current);
             chaseFollow(node, layout, rows, below, atOnce, held, arrived, sentClock && !steered);
             // In a send's window the steady arm's live line moves with the rows it chases: its own glide under a newly arrived reply segment drew it above that row for two frames
             // (turn-transition-jumps.test.ts, steer-tools).
@@ -5656,16 +5670,7 @@ function TranscriptView({
       // chromium latest message).
       !(sends !== seenSends.current || performance.now() < sendClockUntil.current);
     // The glide and the pin read where rows lie from this placement (each frame's `top` derives from it), not every mounted row's box. Flowing rows (live resize) lie where the page puts them: read.
-    const placedGeometry = layout.geometry;
-    const placedRows: PlacedRows | undefined = thread.current?.classList.contains(FLOW_CLASS)
-      ? undefined
-      : {
-          idAt: (index) => rows[index]?.id,
-          indexOf: (id) => mountedIndexOf(rows, mountedRanges, id),
-          topAt: (index) => THREAD_TOP + placedGeometry.topAt(index),
-          heightAt: (index) => placedGeometry.heightAt(index),
-          mounted: mountedRanges,
-        };
+    const placedRows: PlacedRows | undefined = thread.current?.classList.contains(FLOW_CLASS) ? undefined : passPlaced;
     const carry = pinLiveLine(thread.current, pinLive, !followingRef.current, placedRows);
     tailGlide.current?.place(
       thread.current,
