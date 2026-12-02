@@ -148,6 +148,9 @@ jobs:
       - name: Validate build graph health tooling
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_build_graph_health.py
+      - name: Validate moved crates stay private
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: python3 tests/test_algo_stays_private.py
 
       - name: Validate Zig-free fleet step lockfiles
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -781,6 +784,10 @@ jobs:
       - name: Validate reload --release builds the Release configuration
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_release_configuration.sh
+
+      - name: Validate reload logs per account, so another account's log can't end it
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_log_per_account.sh
 
       - name: Validate reload signs ad hoc unless CMUX_DEV_SIGN_IDENTITY names a present identity
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -1915,6 +1922,54 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_swift_linux_reach.py
 
+      - name: Validate the app platform generator's inputs
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_app_platform_gen_inputs.py
+
+      - name: Validate the compile-rust inputs key
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_compile_rust_inputs_key.py
+
+      - name: Validate a merge past a red is named
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_merged_past_red.py
+
+      - name: Validate every nightly network fetch retries
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_nightly_network_fetch_retry.py
+
+      - name: Validate the CI reach map
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_reach_map.py
+
+      - name: Validate the same-head compile wait
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_same_head_compile_wait.py
+
+      - name: Validate a mirror checkout keeps history
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_mirror_checkout_keeps_history.py
+
+      - name: Validate the nightly-next package runs in one step
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_next_pkg_in_one.py
+
+      - name: Validate the advisory checks stay off the PR head
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_advisory_off_head.py
+
+      - name: Validate the PR plan shadow
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_pr_plan_shadow.py
+
+      - name: Validate a fleet-down verdict is infra
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_fleet_down_verdict_infra.py
+
+      - name: Validate the fast tier seed timeout
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cmux_next_fast_tier_seed_timeout.py
+
       - name: Validate registered ci cmux next compile revert
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_cmux_next_compile_revert.py
@@ -2018,6 +2073,14 @@ jobs:
       - name: Validate registered ios sim bundles
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_sim_bundles.py
+
+      - name: Validate the iOS sim step's kept DerivedData and its kit retry
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_sim_warm_dd.py
+
+      - name: Validate the kit test width cap
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_kit_test_width.py
 
       - name: Validate registered nightly pr build
         if: ${{ !cancelled() && matrix.group == 'ci' }}

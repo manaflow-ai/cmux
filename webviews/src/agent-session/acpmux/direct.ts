@@ -133,7 +133,7 @@ import {
 import { initializeParams } from "./initializeParams";
 export { SETTLED_ATTACH_CAPABILITY, attachedDetail, settledAttachFailed } from "./attachParams";
 import { ChatSource, HOLD_ATTACH_CAPABILITY } from "./rows/chatSource";
-import { holdAttach, holdAttachRefused, holdReads } from "./rows/holdKinds";
+import { HOLD_RECORDS_PER_KIND, holdAttach, holdAttachRefused, holdReads } from "./rows/holdKinds";
 import {
   forgetTail,
   keptEvents,
@@ -7675,6 +7675,10 @@ export class AcpmuxDirectClient {
   /// A replay, which can seek, keeps every one.
   private holdLive(event: EventRecord): void {
     this.events.push(event);
+    // A chat on the hold streams page state only, never a row or a turn's end, so no shed ever runs for
+    // it: the newest few of each kind stay (`HOLD_RECORDS_PER_KIND`).
+    if (event.sessionId && this.replayThrough === undefined && this.chatRows.holds(event.sessionId))
+      return this.keepNewestOfKind(event.sessionId, event.kind);
     // A prompt or turn start/end ends prior calls: unfinished ones stop being tracked; a reused id is a new call.
     if (endsStreamedCalls(event)) this.streamedOutputs.clear();
     const callId = this.replayThrough === undefined ? streamedCallKey(event) : undefined;
@@ -7698,6 +7702,19 @@ export class AcpmuxDirectClient {
       call.last = event.seq;
     }
     if (update?.status === "completed" || update?.status === "failed") this.streamedOutputs.delete(callId);
+  }
+
+  /// Lets go of the held chat's oldest record of `kind` once more than `HOLD_RECORDS_PER_KIND` are held.
+  /// The record just held is the only one over, so one walk from the newest finds the one to drop; another
+  /// chat's records of the same kind are never counted or dropped.
+  private keepNewestOfKind(sessionId: string, kind: string): void {
+    let seen = 0;
+    for (let index = this.events.length - 1; index >= 0; index -= 1) {
+      const held = this.events[index]!;
+      if (held.sessionId !== sessionId || held.kind !== kind || ++seen <= HOLD_RECORDS_PER_KIND) continue;
+      this.events.splice(index, 1);
+      return;
+    }
   }
 
   /// The newest record the selected chat's stream brought (`streamGap`), whatever the page did with it.
