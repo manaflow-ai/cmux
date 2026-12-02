@@ -21,6 +21,15 @@ case "${1:-}" in
       printf '%s\n' "$STORE_SIGNING_KEY" > "$dir/key.pem"
     )
     chmod 600 "$dir/key.pem"
+    # A malformed or rotated secret must take the same keyless path as an unset
+    # secret. The build can still publish an unsigned package, while the warning
+    # below makes the signing outage visible without leaking the key contents.
+    if ! openssl pkey -in "$dir/key.pem" -pubout -outform DER 2>/dev/null |
+         openssl pkey -pubin -inform DER -noout 2>/dev/null; then
+      echo "::warning title=Store signing key::CMUX_STORE_SIGNING_KEY is not a readable private key; the store packages ship unsigned (Unverified)"
+      rm -rf "$dir"
+      exit 0
+    fi
     echo "store signing key: written for this step (0600)"
     ;;
   stop)
