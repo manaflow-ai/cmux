@@ -1,3 +1,4 @@
+#if DEBUG || CMUX_BENCH_HOOKS // a Release build keeps no step times (`ResizeStepTimes.record` does nothing there)
 @testable import CmuxNextDesign
 import Testing
 
@@ -11,8 +12,8 @@ import Testing
     static var shared = ResizeStepTimes()
 
     /// The fix: a phase takes its start with no access held, and records in one short write after its work, so the
-    /// root's record inside `setFrame`'s never overlaps it. The red is this suite at the commit before (the nested
-    /// closure-taking `measure`, which trapped).
+    /// root's record inside `setFrame`'s never overlaps it. The red was this suite at db2b1386 (the nested
+    /// closure-taking `measure`, which trapped); feat-cmux-next has the same two-call API, so this now guards it there.
     @Test func aMeasureInsideAnotherOnTheSameValueRecordsBoth() {
         Self.shared.reset()
         // The shape of setFrame (outer) and the root's layout inside it (inner), on one shared value.
@@ -42,3 +43,4 @@ import Testing
         ResizeStepTimes.live.reset()
     }
 }
+#endif

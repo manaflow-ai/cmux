@@ -146,8 +146,8 @@ public final class WindowOverlayHost {
         return host
     }
 
-    /// In-tree pages turned off at launch (an engine without the in-tree calls, ``InTreePages/engineResolved(_:)``):
-    /// every open window's overlays go back to its panel.
+    /// In-tree pages came on or went off once Chromium reported its engine's support
+    /// (``InTreePages/engineResolved(_:)``): every open window's overlays move onto the window or back to its panel.
     static func inTreePagesActiveDidChange() {
         for host in Array(hosts.values) where host.window != nil && !host.isTearingDown { host.syncPanel() }
     }
@@ -262,13 +262,20 @@ public final class WindowOverlayHost {
             // In-tree pages: the overlays are views on top of the window's content (WindowOverlayHost+InWindow). A panel
             // left from a page window that showed (``servesPageWindows``) leaves first: its root comes off it below.
             if panel.parent === window, !detachPending { detachAfterEmptyFrame() }
+            // A modal keyed on the panel (beginModal's panel half) that moves with the root keeps the keyboard on the
+            // window, as one shown in-window takes it. Only that move: a modal being presented takes it in beginModal.
+            let movesKeyedModal = panel.acceptsKey && !isRootInWindow
             syncInWindowRoot(wanted: wanted)
+            if movesKeyedModal, isRootInWindow, let top = handles.last(where: { $0.options.isModal }) {
+                makeOverlayFirstResponder(Self.firstKeyView(in: top.content) ?? top.content)
+            }
             placeAgentCursor()
             updateMouseRouting()
             onPanelChange?()
             return
         }
-        // The window backend went off (the engine lacks the in-tree calls): the root is the panel's again.
+        // The window backend is off (the mode is off, the engine lacks the calls, or a page window shows): the root is
+        // the panel's again.
         returnRootToPanel()
         if wanted {
             if panel.frame != window.frame { panel.setFrame(window.frame, display: false) }
@@ -434,7 +441,8 @@ extension WindowOverlayHost {
             guard let window, panel.parent === window else { return }
             window.removeChildWindow(panel)
             panel.orderOut(nil)
-            stopObservingWindow()
+            // The root that moved onto the window meanwhile keeps the panel's observers: it follows resizes too.
+            if !isRootInWindow { stopObservingWindow() }
             onPanelChange?()
         }
     }

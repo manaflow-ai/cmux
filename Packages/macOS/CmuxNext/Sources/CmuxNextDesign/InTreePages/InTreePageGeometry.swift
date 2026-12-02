@@ -79,11 +79,10 @@ extension InTreePageContainer {
                 "geometry": inTreeGeometry]
     }
 
-    /// ``InTreePageGeometry/report(_:)`` of this container as JSON text (`debug.layers` `page_views[].geometry`).
-    public var inTreeGeometry: String {
+    /// ``InTreePageGeometry/report(_:)`` of this container as plain Foundation values (`debug.layers`
+    /// `page_views[].geometry`, an object): the reply's own encode writes it, so the main actor encodes no JSON here.
+    public var inTreeGeometry: [String: Any] {
         let report = InTreePageGeometry.report(self)
-        guard JSONSerialization.isValidJSONObject(report),
-              let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]) else { return "{}" }
-        return String(decoding: data, as: UTF8.self)
+        return JSONSerialization.isValidJSONObject(report) ? report : [:]
     }
 }

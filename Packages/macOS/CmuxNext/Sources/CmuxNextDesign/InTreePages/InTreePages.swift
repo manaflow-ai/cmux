@@ -11,8 +11,8 @@ public import CmuxNextDesignTokens
 /// - ``isRequested``: the switch, from `CMUX_IN_TREE_PAGES` (`1` or `0`, for benches), else the Debug Settings file's
 ///   `browser.inTreePages`, else on. A build without Debug Settings (Release, RC) reads no file, so only
 ///   `CMUX_IN_TREE_PAGES=0` turns it off there.
-/// - ``isActive``: requested, and the engine has the fork's in-tree API (API 39). With an older engine the mode falls
-///   back to child-window pages (``engine`` says why) and every window-side part goes back to today's path too.
+/// - ``isActive``: requested, and the loaded engine reported the fork's in-tree API (API 39). Until it does, and with
+///   an older engine, pages are child windows (``engine`` says why) and every window-side part takes today's path too.
 ///
 /// What reads it: the overlay host (in-window overlays, no `OverlayHostPanel`), the divider handles (scroll goes to the
 /// pane beside the divider), the window's responder gate (``InTreePageFocus``), and the browser (pages in the tree).
@@ -25,7 +25,7 @@ public final class InTreePages {
 
     /// Whether the engine can host pages in the tree.
     public enum Engine: Equatable, Sendable {
-        /// Chromium has not loaded yet: no page exists, so nothing differs.
+        /// Chromium has not loaded yet: no page exists, and nothing in-tree runs (``isActive`` is false).
         case unknown
         /// The engine has the in-tree calls (fork API 39).
         case supported
@@ -47,7 +47,10 @@ public final class InTreePages {
         descriptor: TunableDescriptor(
             key: key, section: section, label: "Pages in the window's view tree",
             help: "Chromium pages draw as views inside their pane, with overlays and dividers as plain views: no page, overlay or divider windows. Applies at the next launch. Needs fork API 39; an older engine keeps child-window pages. The default is On (the CMUX_IN_TREE_PAGES environment variable decides first: 0 turns it off).",
-            kind: .bool, defaultSource: .derived { .bool(InTreePages.shared.buildDefault) }, codeName: "InTreePages.tunable"),
+            kind: .bool, defaultSource: .derived { .bool(InTreePages.shared.buildDefault) }, codeName: "InTreePages.tunable",
+            // Latched once at launch (`latch`, which reads the file through `settledOverride`): Debug Settings shows
+            // "Needs relaunch" and `debug.tunables` reports `applies: false` for a change this launch did not take.
+            readCadence: .launch),
         defaultValue: true)
 
     public static var all: [TunableDescriptor] { [tunable.descriptor] }
@@ -115,15 +118,14 @@ public final class InTreePages {
         return latched ?? true
     }
 
-    /// Whether pages are in the tree in this process: requested, and the engine did not turn out to lack the calls.
-    public var isActive: Bool {
-        guard isRequested else { return false }
-        if case .unsupported = engine { return false }
-        return true
-    }
+    /// Whether pages are in the tree in this process: requested, and the loaded engine has the calls. Until Chromium
+    /// loads and reports its support (``engineResolved(_:)``) nothing in-tree runs, so a launch whose engine lacks the
+    /// calls, or where Chromium never starts, behaves as with the switch off from its first window on.
+    public var isActive: Bool { isRequested && engine == .supported }
 
-    /// The browser read the engine's support once Chromium loaded. When that changes ``isActive`` (the engine turned out
-    /// to lack the calls), the overlay hosts are told directly: their overlays go back to their panels.
+    /// The browser read the engine's support once Chromium loaded. When that changes ``isActive`` (the engine has the
+    /// calls, or turned out to lack them), the overlay hosts are told directly: their overlays move into the window or
+    /// go back to their panels.
     public func engineResolved(_ resolved: Engine) {
         guard engine != resolved else { return }
         let was = isActive
@@ -131,8 +133,8 @@ public final class InTreePages {
         if isActive != was { WindowOverlayHost.inTreePagesActiveDidChange() }
     }
 
-    /// `debug.cef` / `debug.layers` `in_tree`: `off`, `on`, `pending` (on, the engine not loaded yet) or
-    /// `unsupported_fork: <reason>`.
+    /// `debug.cef` / `debug.layers` `in_tree`: `off`, `on`, `pending` (requested, the engine not loaded yet: nothing
+    /// in-tree runs) or `unsupported_fork: <reason>`.
     public var status: String {
         guard isRequested else { return "off" }
         switch engine {

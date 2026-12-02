@@ -26,6 +26,12 @@ import Testing
         #expect(InTreePages.tunable.descriptor.defaultValue == .bool(true))
     }
 
+    /// The switch is latched once at launch, so its descriptor says so: with `.live`, Debug Settings hid "Needs relaunch"
+    /// and `debug.tunables` reported `applies: true` for a change the running app never took.
+    @Test func theSwitchIsReadOnceAtLaunch() {
+        #expect(InTreePages.tunable.descriptor.readCadence == .launch)
+    }
+
     /// The environment decides before the file: the row's default follows it.
     @Test func theEnvironmentDecidesTheDefault() {
         defer { InTreePages.shared.setForTesting(requested: nil) }

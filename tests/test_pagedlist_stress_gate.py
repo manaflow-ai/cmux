@@ -60,7 +60,7 @@ class GateTest(unittest.TestCase):
             suite = Path(tmp) / "s.swift"
             suite.write_text(SUITE)
             self.assertEqual(gate.expected_cases(suite), ["STRESS-down-slow-flood", "STRESS-up-fast-huge"])
-        self.assertEqual(len(gate.expected_cases(gate.SUITE)), 22)
+        self.assertEqual(len(gate.expected_cases(gate.SUITE)), 24)
 
     def test_green_when_nothing_shifts(self):
         code, out = self.run_gate(self.both())

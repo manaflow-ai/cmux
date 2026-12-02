@@ -144,7 +144,9 @@ final class CEFLayerHosting {
     private var fork: Fork?
     private var pending = Pending.none
     private let isEnabled: () -> Bool
-    private let schedule: Scheduler
+    /// Runs a block at the end of this run-loop turn (``atEndOfTurn(_:)``); a test sets its own on a host view's hosting
+    /// (`CEFHostView.layerHosting`) before the page window is created, and runs the blocks when it chooses.
+    var schedule: Scheduler
     /// This turn's window fences (``CEFRuntime/resizeFences``) and whether resizes join them (``resizeFenceAllowed``).
     private let resizeFences: CEFResizeFences, joinsFences: Bool
     private let makePage: (CGRect) -> CEFHostedPageView

@@ -21,6 +21,7 @@ parser.add_argument("--tag", required=True)
 parser.add_argument("--idle", type=float, default=10.0)
 parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.mkdtemp(prefix="overlay-live-"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build_names  # noqa: E402
 import in_tree_mode  # noqa: E402
 in_tree_mode.add_argument(parser)
 opts = parser.parse_args()
@@ -31,7 +32,10 @@ if not APP:
     sys.exit(f"no tagged app for {opts.tag}")
 with open(os.path.join(APP, "Contents/Info.plist"), "rb") as f:
     BINARY = os.path.join(APP, "Contents/MacOS", plistlib.load(f)["CFBundleExecutable"])
-SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
+# The app's control socket as its own identity names it (build_names: its state folder first, then the link it keeps):
+# the app runs with this HOME.
+HOME = os.environ["HOME"]
+SOCKETS = build_names.socket_paths(build_names.of_app(APP, HOME)["socket"], HOME)
 TITLE = "overlay live page"
 
 
@@ -53,22 +57,30 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
 def rpc(method, params=None):
-    try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(60)
-        conn.connect(SOCKET)
-        conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
-        buf = b""
-        while not buf.endswith(b"\n"):
-            chunk = conn.recv(1 << 22)
-            if not chunk:
-                break
-            buf += chunk
-        conn.close()
-        reply = json.loads(buf)
-        return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
-    except (OSError, ValueError) as error:
-        return {"error": str(error)}
+    error = "no control socket"
+    for path in SOCKETS:
+        try:
+            conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            conn.settimeout(60)
+            conn.connect(path)
+        except OSError as failed:
+            error = str(failed)
+            continue
+        try:
+            conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
+            buf = b""
+            while not buf.endswith(b"\n"):
+                chunk = conn.recv(1 << 22)
+                if not chunk:
+                    break
+                buf += chunk
+            reply = json.loads(buf)
+            return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
+        except (OSError, ValueError) as failed:
+            return {"error": str(failed)}
+        finally:
+            conn.close()
+    return {"error": error}
 
 
 def wait(predicate, seconds, step=0.5):
@@ -87,8 +99,9 @@ def window_layers():
     return (windows or [{}])[0], layers
 
 
-if os.path.exists(SOCKET):
-    os.unlink(SOCKET)
+for stale in SOCKETS:
+    if os.path.lexists(stale):
+        os.unlink(stale)
 config = os.path.join(opts.out, "cmux.json")
 with open(config, "w") as f:
     f.write("{}\n")
@@ -101,7 +114,7 @@ app = subprocess.Popen([BINARY], env=env, stdout=log, stderr=log, stdin=subproce
 report = {"pid": app.pid}
 failures = []
 try:
-    if not wait(lambda: os.path.exists(SOCKET) and "error" not in rpc("debug.focus"), 90):
+    if not wait(lambda: any(os.path.exists(path) for path in SOCKETS) and "error" not in rpc("debug.focus"), 90):
         sys.exit("app did not come up")
     page = f"http://127.0.0.1:{server.server_address[1]}/"
     report["open"] = rpc("action.run", {"action": "openBrowser.chromium", "args": {"url": page}, "focus": True})

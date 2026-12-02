@@ -65,9 +65,11 @@ before the first window:
 Release and RC builds read no file and have no Debug Settings: only `CMUX_IN_TREE_PAGES=0` in the app's environment
 turns the mode off there. There is no remote or in-app kill switch; taking the default back is a release.
 
-At CEF ready the engine is checked (`CEFInTreeCalls.support`): without the three shim symbols or with a fork API
-below 39 the mode turns off (`unsupported_fork: ...` in `debug.cef in_tree`), pages stay child windows and overlays go
-back to the panel (`InTreePages.activeDidChange`).
+Nothing in-tree runs until Chromium loads and reports its support (`pending` in `debug.cef in_tree`). At CEF ready
+the engine is checked (`CEFInTreeCalls.support`): with the shim symbols and fork API 39 the mode becomes active and
+the overlays move into the windows (`InTreePages.engineResolved`); without them, or below fork API 39 (an engine
+before cmux.58, and x86_64, which stays on an older engine), the mode stays inactive (`unsupported_fork: ...`), pages
+stay child windows and overlays stay in the panel. So on by default means on where the engine has the calls.
 
 With the switch off every changed path takes today's branch: no in-tree call is made, overlays use the panel, the
 divider catchers and cross-window guards run as before.
