@@ -28,6 +28,7 @@ import { apiKeyFromEnv, FreestyleDriver } from "../control/src/drivers/freestyle
 import { machinesLifecycleFeature } from "../control/src/features/machines-lifecycle.ts";
 import { modelRouteFeature } from "../control/src/features/model-route.ts";
 import { start } from "../control/src/main.ts";
+import { openTunnel, type Tunnel } from "./tunnel.ts";
 
 const { values: a } = parseArgs({
   options: {
@@ -58,36 +59,11 @@ const paths = a.paths!.split(",");
 // ---- a public URL for this process's control plane ----
 const port = 20_000 + Math.floor(Math.random() * 20_000);
 let publicWs = a["public-ws"];
-let tunnel: ReturnType<typeof Bun.spawn> | null = null;
+let tunnel: Tunnel | null = null;
 if (!publicWs) {
   if (!a.tunnel) throw new Error("give --public-ws wss://…/v1/machine or --tunnel <cloudflared binary>");
-  let host = "";
-  // The quick-tunnel service rate-limits: try a few times.
-  for (let attempt = 0; !host && attempt < 6; attempt++) {
-    if (attempt) await Bun.sleep(15_000);
-    const proc = Bun.spawn([a.tunnel, "tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${port}`], { stdout: "ignore", stderr: "pipe" });
-    const r = (proc.stderr as ReadableStream<Uint8Array>).getReader();
-    const dec = new TextDecoder();
-    let buf = "";
-    let over = false;
-    const drain = async () => {
-      for (;;) {
-        const { value, done } = await r.read();
-        if (done) return void (over = true);
-        if (!host) {
-          buf += dec.decode(value);
-          host = /https:\/\/([a-z0-9-]+\.trycloudflare\.com)/.exec(buf)?.[1] ?? "";
-          if (/provisioning failed/.test(buf)) over = true;
-        }
-      }
-    };
-    void drain();
-    for (let i = 0; !host && !over && i < 300; i++) await Bun.sleep(100);
-    if (host) tunnel = proc;
-    else proc.kill();
-  }
-  if (!host) throw new Error("the tunnel printed no URL");
-  publicWs = `wss://${host}/v1/machine`;
+  tunnel = await openTunnel(a.tunnel, port);
+  publicWs = `${tunnel.origin.replace(/^http/, "ws")}/v1/machine`;
 }
 
 // ---- control plane with the provider driver ----
@@ -147,7 +123,7 @@ async function cleanup() {
     appendFileSync(a.ledger!, `deleted ${id}\n`);
   }
   app.stop();
-  tunnel?.kill();
+  tunnel?.stop();
 }
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void cleanup().then(() => process.exit(1)));
 
@@ -174,21 +150,28 @@ const links = () => (app.control as unknown as { links: Map<string, { warm: Reco
 const warmReady = (mid: string) => agent === "echo" || (links().get(mid)?.warm[agent] ?? 0) > 0;
 
 async function run(body: Record<string, unknown>): Promise<ThreadInfo> {
+  runStartedAt = Date.now();
   const r = (await fetch(`${app.url}/v1/threads`, {
     method: "POST",
     headers: auth,
     body: JSON.stringify({ prompt: a["no-prompt"] ? undefined : a.prompt, agent, model: a.model, ...body }),
   }).then((x) => x.json())) as { thread: ThreadInfo };
+  // A run that does not end in 100 s is kept as it is (push flags it); the bench goes on.
   const t = await until(
     () => {
       const t = app.control.getThread(r.thread.id)!;
       if (t.status === "error") throw new Error(`thread error: ${JSON.stringify(app.store.events(t.id).slice(-2))}`);
       return (a["no-prompt"] ? t.marks.session_ready !== undefined : t.marks.turn_end !== undefined) && t;
     },
-    240_000,
+    100_000,
     "the thread's last mark",
-  );
-  if (!a["no-prompt"] && (a.expect || a.prompt!.startsWith("Reply with exactly: "))) {
+  ).catch((e) => {
+    const t = app.control.getThread(r.thread.id)!;
+    if (t.status === "error") throw e;
+    return t;
+  });
+  const ended = a["no-prompt"] ? t.marks.session_ready !== undefined : t.marks.turn_end !== undefined;
+  if (ended && !a["no-prompt"] && (a.expect || a.prompt!.startsWith("Reply with exactly: "))) {
     const got = app.store
       .events(t.id)
       .filter((e) => e.ev.t === "text")
@@ -201,16 +184,27 @@ async function run(body: Record<string, unknown>): Promise<ThreadInfo> {
   return t;
 }
 
-const results: Record<string, StartMarks[]> = {};
+type Row = StartMarks & { tunnel_drop?: true; stalled?: true };
+const results: Record<string, Row[]> = {};
+let runStartedAt = Date.now();
 const push = (k: string, m: StartMarks) => {
-  (results[k] ??= []).push(m);
-  console.log(`${k.padEnd(8)} ${JSON.stringify(m)}`);
+  // A run during which the tunnel lost its connection measured the tunnel: kept, flagged, and left out of the percentiles.
+  // So did one whose model call sat for 20 s or more with the upstream answering in about one:
+  // the harness was retrying requests that never reached this process. Both stay in the file.
+  const last = a["no-prompt"] ? m.session_ready : m.first_text;
+  const row: Row = { ...m };
+  if (tunnel?.drops.some((d) => d >= runStartedAt - 2000)) row.tunnel_drop = true;
+  if (last === undefined || last - (m.session_ready ?? m.machine_ready ?? 0) > 20_000) row.stalled = true;
+  (results[k] ??= []).push(row);
+  console.log(`${k.padEnd(8)} ${JSON.stringify(row)}`);
 };
 const rtt: number[] = [];
 
 let failed: unknown = null;
 try {
-  for (let i = 0; i < N; i++) {
+  const good = (k: string) => (results[k] ?? []).filter((r) => !r.tunnel_drop && !r.stalled).length;
+  const perMachine = paths.filter((p) => ["restore", "warm", "resume", "cold"].includes(p));
+  for (let i = 0; i < 2 * N && perMachine.some((p) => good(p) < N); i++) {
     let mid = "";
     if (paths.includes("restore")) {
       const t = await run({ usePool: false });
@@ -259,27 +253,30 @@ try {
     // Spares from the same snapshot, running and linked: a claim is a map lookup.
     (app.control as unknown as { o: { pool: Record<string, number> } }).o.pool.sm = 1;
     app.control.refillPool();
-    for (let i = 0; i < N; i++) {
+    for (let i = 0; i < 2 * N && good("pool") < N; i++) {
       await until(() => app.control.listMachines().find((m) => m.pooled && m.state === "ready" && warmReady(m.id)), 180_000, "a ready spare");
       const t = await run({});
       push("pool", t.marks);
-      if (i === N - 1) (app.control as unknown as { o: { pool: Record<string, number> } }).o.pool.sm = 0;
+      if (good("pool") >= N || i === 2 * N - 1) (app.control as unknown as { o: { pool: Record<string, number> } }).o.pool.sm = 0;
       await app.control.deleteMachine(t.machineId!);
     }
+    (app.control as unknown as { o: { pool: Record<string, number> } }).o.pool.sm = 0;
+    for (const m of app.control.listMachines()) if (m.pooled) await app.control.deleteMachine(m.id);
   }
 
   if (paths.includes("spare")) {
     // Paused spares: made from the snapshot, harness warm, then paused. A claim resumes one.
     const spares = async () => ((await (await fetch(`${app.url}/v1/spares`, { headers: auth })).json()) as { spares: Record<string, { paused: number }> }).spares.sm?.paused ?? 0;
     env.CLOUD_TS_PAUSED_POOL = "sm:1";
-    for (let i = 0; i < N; i++) {
+    for (let i = 0; i < 2 * N && good("spare") < N; i++) {
       for (const end = Date.now() + 240_000; (await spares()) < 1; await Bun.sleep(200)) if (Date.now() > end) throw new Error("timeout waiting for a paused spare");
       await Bun.sleep(2500); // a claim right after the pause is not what a real claim looks like
-      if (i === N - 1) env.CLOUD_TS_PAUSED_POOL = "";
       const t = await run({});
       push("spare", t.marks);
-      await app.control.deleteMachine(t.machineId!);
+      if (good("spare") >= N || i === 2 * N - 1) env.CLOUD_TS_PAUSED_POOL = "";
+      if (t.machineId) await app.control.deleteMachine(t.machineId);
     }
+    env.CLOUD_TS_PAUSED_POOL = "";
   }
 } catch (e) {
   failed = e;
@@ -301,8 +298,11 @@ const pct = (xs: number[], p: number) => {
 const fmt = (x: number) => (Number.isNaN(x) ? "-" : x < 100 ? x.toFixed(1) : Math.round(x).toString());
 console.log(`\ncloud-ts start paths on real VMs, agent=${agent}, n=${N} (ms since request; p50/p95)\n`);
 console.log(["path".padEnd(8), ...KEYS.map((k) => k.padStart(18))].join(""));
-for (const [path, rows] of Object.entries(results))
+for (const [path, all] of Object.entries(results)) {
+  const rows = all.filter((r) => !r.tunnel_drop && !r.stalled);
+  if (rows.length < all.length) console.log(`${path}: ${all.length - rows.length} of ${all.length} runs overlapped a tunnel drop or stalled behind one, and are left out`);
   console.log([path.padEnd(8), ...KEYS.map((k) => `${fmt(pct(rows.map((r) => r[k] ?? NaN), 50))}/${fmt(pct(rows.map((r) => r[k] ?? NaN), 95))}`.padStart(18))].join(""));
+}
 
 // Provider calls by what they do, without the provider's names.
 const NAMES: Record<string, string> = {

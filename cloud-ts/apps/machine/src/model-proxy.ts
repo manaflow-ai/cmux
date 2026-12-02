@@ -45,6 +45,10 @@ export function startModelProxy(env: Record<string, string | undefined> = proces
   return (active = start(env));
 }
 
+const dbg = (s: string) => {
+  if (process.env.CLOUD_TS_DEBUG) process.stderr.write(`[model-proxy ${new Date().toISOString().slice(11, 23)}] ${s}\n`);
+};
+
 let active: ModelProxy | null = null;
 /** The relay of this process, when it runs one. */
 export const modelProxy = () => active;
@@ -72,6 +76,8 @@ function start(env: Record<string, string | undefined>): ModelProxy {
       headers.set("authorization", `Bearer ${token}`);
       headers.set("accept-encoding", "identity");
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+      const t = performance.now();
+      dbg(`${req.method} ${url.pathname} in${Date.now() < freshUntil ? " (fresh connection)" : ""}`);
       let up: Response;
       try {
         up = await fetch(base + url.pathname.slice(f.prefix.length) + url.search, {
@@ -82,9 +88,11 @@ function start(env: Record<string, string | undefined>): ModelProxy {
           redirect: "manual",
           ...(Date.now() < freshUntil ? { keepalive: false } : {}),
         });
-      } catch {
+      } catch (e) {
+        dbg(`${url.pathname} failed after ${Math.round(performance.now() - t)} ms: ${(e as Error).name}`);
         return Response.json({ type: "error", error: { type: "api_error", message: "This machine could not reach its model route." } }, { status: 502 });
       }
+      dbg(`${url.pathname} ${up.status} headers after ${Math.round(performance.now() - t)} ms`);
       const out = new Headers();
       up.headers.forEach((v, k) => {
         if (!DROP_RESPONSE.has(k)) out.set(k, v);
