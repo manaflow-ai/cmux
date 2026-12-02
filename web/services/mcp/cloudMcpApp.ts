@@ -152,17 +152,52 @@ const APP_SCRIPT = String.raw`
     render();
   }
 
-  async function readTerminal() {
-    const t = state.terminal; if (!t) return;
-    try {
-      const result = await request("tools/call", { name: "read_terminal", arguments: { machine_id: t.machineId, terminal_id: t.terminalId } });
-      if (state.terminal !== t) return;
-      if (result && !result.isError) { t.text = textOf(result); render(); }
-    } catch {}
+  // Every machine call resumes a paused machine, so the terminal view reads
+  // only while its machine is running, backs off while the text is unchanged,
+  // and stops after repeated errors or a long quiet spell.
+  const POLL_MIN_MS = 2500, POLL_MAX_MS = 30000, POLL_MAX_ERRORS = 3, POLL_QUIET_STOP_MS = 10 * 60 * 1000;
+
+  function machineRunning(machineId) {
+    const machine = state.machines.find((m) => m.id === machineId);
+    return !machine || machine.status === "running";
   }
 
-  function startPolling() { stopPolling(); state.poll = setInterval(() => { if (!document.hidden) readTerminal(); }, 2500); }
-  function stopPolling() { if (state.poll) clearInterval(state.poll); state.poll = null; }
+  async function readTerminal() {
+    const t = state.terminal; if (!t) return false;
+    if (!machineRunning(t.machineId)) return false;
+    try {
+      const result = await request("tools/call", { name: "read_terminal", arguments: { machine_id: t.machineId, terminal_id: t.terminalId } });
+      if (state.terminal !== t) return false;
+      if (!result || result.isError) { t.errors = (t.errors || 0) + 1; return t.errors < POLL_MAX_ERRORS; }
+      t.errors = 0;
+      const text = textOf(result);
+      if (text !== t.text) { t.text = text; t.changedAt = Date.now(); render(); }
+      return true;
+    } catch {
+      t.errors = (t.errors || 0) + 1;
+      return t.errors < POLL_MAX_ERRORS;
+    }
+  }
+
+  function startPolling() {
+    stopPolling();
+    const t = state.terminal; if (!t) return;
+    t.changedAt = Date.now();
+    let delay = POLL_MIN_MS;
+    const tick = async () => {
+      state.poll = null;
+      if (state.terminal !== t) return;
+      if (!document.hidden) {
+        const before = t.text;
+        if (!(await readTerminal())) return;
+        if (Date.now() - t.changedAt > POLL_QUIET_STOP_MS) return;
+        delay = t.text === before ? Math.min(delay * 2, POLL_MAX_MS) : POLL_MIN_MS;
+      }
+      if (state.terminal === t) state.poll = setTimeout(tick, delay);
+    };
+    state.poll = setTimeout(tick, delay);
+  }
+  function stopPolling() { if (state.poll) clearTimeout(state.poll); state.poll = null; }
 
   function h(tag, props, ...children) {
     const el = document.createElement(tag);

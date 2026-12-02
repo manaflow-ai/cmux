@@ -57,6 +57,11 @@ def main() -> None:
                 for key, value in response.getheaders():
                     if key.lower() not in HOP_BY_HOP and key.lower() != "content-length":
                         self.send_header(key, value)
+                # 1xx, 204, 304 and HEAD replies carry no body (RFC 9110 §6.4.1),
+                # so they get no chunked framing either.
+                if self.command == "HEAD" or response.status in (204, 304) or response.status < 200:
+                    self.end_headers()
+                    return
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
                 # Stream: MCP responses may be server-sent events.

@@ -3,10 +3,13 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   authorizationServerMetadata,
   clearCimdCacheForTests,
+  describeClient,
   exchangeToken,
   grantForAccessToken,
   issueAuthorizationCode,
+  liveAccessToken,
   McpOauthError,
+  REFRESH_REUSE_GRACE_MS,
   protectedResourceMetadata,
   registerClient,
   revokeToken,
@@ -16,9 +19,9 @@ import {
   type McpOauthStore,
   type McpOauthTokenRecord,
 } from "../services/mcp/oauth";
-import { authenticateMcpBearer, clearMcpCallerCacheForTests } from "../services/mcp/mcpAuth";
+import { authenticateMcpBearer, clearMcpCallerCacheForTests, withCallerCacheEviction } from "../services/mcp/mcpAuth";
 import { callCloudMcpTool, handleCloudMcpMessage, listedTools, type CloudMcpGateway } from "../services/mcp/cloudMcp";
-import { CLOUD_MCP_APP_URI, cloudMcpProfileId } from "../services/mcp/cloudMcpCloudTools";
+import { CLOUD_MCP_APP_URI, CREATE_RETRY_WINDOW_MS, cloudMcpProfileId, createIdempotencySeed } from "../services/mcp/cloudMcpCloudTools";
 import { toolErrorFromResponse } from "../services/mcp/cloudMcpGateway";
 import type { AuthedUser } from "../services/vms/auth";
 
@@ -218,15 +221,48 @@ describe("MCP OAuth tokens", () => {
     expect(await grantForAccessToken(store, String(tokens.access_token))).toBeNull();
   });
 
-  test("refresh rotates, and reusing an old refresh token ends the connection", async () => {
+  test("refresh rotates, and reusing an old refresh token after the grace window ends the connection", async () => {
     const { store } = memoryStore();
     const { code, verifier } = await authorize(store);
     const first = await exchangeToken(store, codeForm(code, verifier), ORIGIN);
     const refreshForm = (token: unknown) => new URLSearchParams({ grant_type: "refresh_token", client_id: CHATGPT_CIMD, refresh_token: String(token) });
-    const second = await exchangeToken(store, refreshForm(first.refresh_token), ORIGIN);
+    const rotatedAt = new Date();
+    const second = await exchangeToken(store, refreshForm(first.refresh_token), ORIGIN, rotatedAt);
     expect(second.access_token).not.toBe(first.access_token);
-    await expectOauthError(exchangeToken(store, refreshForm(first.refresh_token), ORIGIN), "invalid_grant");
-    expect(await grantForAccessToken(store, String(second.access_token))).toBeNull();
+    const late = new Date(rotatedAt.getTime() + REFRESH_REUSE_GRACE_MS + 1);
+    await expectOauthError(exchangeToken(store, refreshForm(first.refresh_token), ORIGIN, late), "invalid_grant");
+    expect(await grantForAccessToken(store, String(second.access_token), late)).toBeNull();
+  });
+
+  test("a refresh retried right after a lost response gets a new pair and keeps the connection", async () => {
+    const { store } = memoryStore();
+    const { code, verifier } = await authorize(store);
+    const first = await exchangeToken(store, codeForm(code, verifier), ORIGIN);
+    const refreshForm = (token: unknown) => new URLSearchParams({ grant_type: "refresh_token", client_id: CHATGPT_CIMD, refresh_token: String(token) });
+    const rotatedAt = new Date();
+    const lost = await exchangeToken(store, refreshForm(first.refresh_token), ORIGIN, rotatedAt);
+    const retried = await exchangeToken(store, refreshForm(first.refresh_token), ORIGIN, new Date(rotatedAt.getTime() + 5_000));
+    expect(retried.access_token).not.toBe(lost.access_token);
+    expect(await grantForAccessToken(store, String(lost.access_token))).not.toBeNull();
+    expect(await grantForAccessToken(store, String(retried.access_token))).not.toBeNull();
+  });
+
+  test("a refresh that asks for fewer scopes is refused instead of silently keeping them all", async () => {
+    const { store } = memoryStore();
+    const { code, verifier } = await authorize(store, ["machines:read", "agents:run"]);
+    const tokens = await exchangeToken(store, codeForm(code, verifier), ORIGIN);
+    await expectOauthError(exchangeToken(store, new URLSearchParams({
+      grant_type: "refresh_token", client_id: CHATGPT_CIMD, refresh_token: String(tokens.refresh_token), scope: "machines:read",
+    }), ORIGIN), "invalid_scope");
+  });
+
+  test("a code redeemed with a wrong redirect URI stays good for the corrected redemption", async () => {
+    const { store } = memoryStore();
+    const { code, verifier } = await authorize(store);
+    await expectOauthError(exchangeToken(store, codeForm(code, verifier, { redirect_uri: "https://chatgpt.com/other" }), ORIGIN), "invalid_grant");
+    await expectOauthError(exchangeToken(store, codeForm(code, pkce().verifier), ORIGIN), "invalid_grant");
+    const tokens = await exchangeToken(store, codeForm(code, verifier), ORIGIN);
+    expect(await grantForAccessToken(store, String(tokens.access_token))).not.toBeNull();
   });
 
   test("a refresh cannot widen scopes, and client secrets are refused", async () => {
@@ -275,6 +311,31 @@ describe("MCP bearer authentication", () => {
     expect(ok.kind).toBe("oauth");
     expect(await authenticateMcpBearer(request("cmux_mcp_at_unknown"), store, { resolveUser: async () => authedUser(["team-a"]) })).toEqual({ kind: "invalid" });
     expect(await authenticateMcpBearer(request("eyJhbGciOi.stack.jwt"), store)).toEqual({ kind: "none" });
+  });
+
+  test("a grant approved for a personal account does not follow the account onto a team", async () => {
+    const { store } = memoryStore();
+    const { code, verifier } = await authorize(store, ["machines:read"], null);
+    const tokens = await exchangeToken(store, codeForm(code, verifier), ORIGIN);
+    const request = () => new Request(RESOURCE, { method: "POST", headers: { authorization: `Bearer ${tokens.access_token}` } });
+    expect((await authenticateMcpBearer(request(), store, { resolveUser: async () => authedUser([]) })).kind).toBe("oauth");
+    clearMcpCallerCacheForTests();
+    expect(await authenticateMcpBearer(request(), store, { resolveUser: async () => authedUser(["team-x"]) })).toEqual({ kind: "invalid" });
+  });
+
+  test("a cached caller never outlives its token, and a local revocation evicts it at once", async () => {
+    const { store } = memoryStore();
+    const { code, verifier } = await authorize(store);
+    const tokens = await exchangeToken(store, codeForm(code, verifier), ORIGIN);
+    const request = () => new Request(RESOURCE, { method: "POST", headers: { authorization: `Bearer ${tokens.access_token}` } });
+    const resolveUser = async () => authedUser(["team-a"]);
+    const expiry = (await liveAccessToken(store, String(tokens.access_token)))!.expiresAt;
+    expect((await authenticateMcpBearer(request(), store, { resolveUser, now: new Date(expiry.getTime() - 1_000) })).kind).toBe("oauth");
+    expect(await authenticateMcpBearer(request(), store, { resolveUser, now: new Date(expiry.getTime() + 1) })).toEqual({ kind: "invalid" });
+
+    expect((await authenticateMcpBearer(request(), store, { resolveUser })).kind).toBe("oauth");
+    await revokeToken(withCallerCacheEviction(store), new URLSearchParams({ token: String(tokens.refresh_token) }));
+    expect(await authenticateMcpBearer(request(), store, { resolveUser })).toEqual({ kind: "invalid" });
   });
 
   test("a user who left the grant's team loses access", async () => {
@@ -400,5 +461,32 @@ describe("MCP OAuth loopback redirects", () => {
       fetchCimd: async () => ({ client_id: codexCimd, redirect_uris: ["http://127.0.0.1/callback", "http://localhost/callback"] }),
     });
     expect(result.ok).toBe(true);
+  });
+});
+
+describe("MCP consent names the client by where the code goes", () => {
+  test("a self-registered client cannot borrow a trusted name", () => {
+    const phish = describeClient({ clientId: "cmux_mcp_client_x", clientName: "ChatGPT", redirectUris: ["https://evil.example/cb"] }, "https://evil.example/cb", {});
+    expect(phish).toEqual({ name: "evil.example", verified: false, claimedName: "ChatGPT", destination: "evil.example", local: false });
+  });
+
+  test("a loopback client such as Codex is an app on this computer", () => {
+    const codex = describeClient({ clientId: "cmux_mcp_client_y", clientName: "Codex", redirectUris: ["http://127.0.0.1/callback"] }, "http://127.0.0.1:61234/callback", {});
+    expect(codex).toMatchObject({ name: "An app on this computer", verified: false, local: true, claimedName: "Codex" });
+  });
+
+  test("an allowlisted metadata document keeps its own name", () => {
+    const chatgpt = describeClient({ clientId: CHATGPT_CIMD, clientName: "ChatGPT", redirectUris: [CHATGPT_REDIRECT] }, CHATGPT_REDIRECT, {});
+    expect(chatgpt).toMatchObject({ name: "ChatGPT", verified: true, destination: "chatgpt.com" });
+  });
+});
+
+describe("create_machine retries", () => {
+  test("a retried named create or a repeated request_id is the same request; an unnamed create stays unique", () => {
+    const now = 5 * CREATE_RETRY_WINDOW_MS + 1_000;
+    expect(createIdempotencySeed(undefined, "scratch", 8, now)).toBe(createIdempotencySeed(undefined, "scratch", 8, now + 60_000));
+    expect(createIdempotencySeed(undefined, "scratch", 8, now)).not.toBe(createIdempotencySeed(undefined, "scratch", 16, now));
+    expect(createIdempotencySeed("req-1", null, 8)).toBe(createIdempotencySeed("req-1", "other", 16));
+    expect(createIdempotencySeed(undefined, null, 8)).not.toBe(createIdempotencySeed(undefined, null, 8));
   });
 });

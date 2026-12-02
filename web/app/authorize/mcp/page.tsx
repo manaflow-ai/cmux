@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 
 import { directDevBackendOrigin } from "../../lib/direct-dev-backend-origin";
 import { devTunnelIssuerForResource, mcpIssuerFor, mcpPublicOrigin } from "../../../services/mcp/oauthRoutes";
-import { authorizationRedirect, MCP_AUTHORIZE_PATH } from "../../../services/mcp/oauth";
+import { authorizationRedirect, describeClient, MCP_AUTHORIZE_PATH } from "../../../services/mcp/oauth";
 import {
   AUTHORIZATION_PARAM_NAMES,
   authorizationParams,
@@ -31,15 +31,6 @@ function searchParamsFrom(raw: Record<string, string | string[] | undefined>): U
     if (first !== undefined) params.set(key, first);
   }
   return authorizationParams(params);
-}
-
-function clientLabel(clientId: string, clientName: string | null): string {
-  if (clientName) return clientName;
-  try {
-    return new URL(clientId).hostname;
-  } catch {
-    return "An MCP client";
-  }
 }
 
 function ErrorCard({ message }: { message: string }) {
@@ -78,7 +69,12 @@ async function McpAuthorizeContent({ searchParams }: McpAuthorizePageProps) {
     redirect(`/handler/sign-in?after_auth_return_to=${encodeURIComponent(returnTo)}`);
   }
   const { request } = validated;
-  const client = clientLabel(request.client.clientId, request.client.clientName);
+  const identity = describeClient(request.client, request.redirectUri);
+  const client = identity.name;
+  // A self-registered client that sends the code to a remote host is named by
+  // that host; nothing is pre-approved, so a phishing link cannot ride on a
+  // familiar name and a reflexive click.
+  const preapproved = identity.verified || identity.local;
   const defaultTeamId = user.selectedTeamId ?? user.teams[0]?.id;
   const switchAccount = `/handler/sign-out-and-sign-in?after_auth_return_to=${encodeURIComponent(
     `/handler/sign-in?after_auth_return_to=${encodeURIComponent(`${MCP_AUTHORIZE_PATH}?${params.toString()}`)}`,
@@ -93,6 +89,13 @@ async function McpAuthorizeContent({ searchParams }: McpAuthorizePageProps) {
           Signed in as <bdi className="text-neutral-200">{user.email ?? user.name ?? user.id}</bdi>.{" "}
           <a className="underline underline-offset-2 hover:text-neutral-200" href={switchAccount}>Use another account</a>
         </p>
+        {identity.verified ? null : (
+          <p className="mt-4 rounded-md border border-neutral-800 px-3 py-2 text-sm leading-6 text-neutral-300">
+            cmux has not verified this app{identity.claimedName ? <> (it calls itself <bdi className="text-neutral-100">{identity.claimedName}</bdi>)</> : null}.
+            {" "}Approving sends access to <bdi className="text-neutral-100">{identity.destination}</bdi>.
+            {" "}Continue only if you started this connection yourself.
+          </p>
+        )}
         <form action="/api/oauth/authorize" className="mt-8 space-y-6" method="post">
           {AUTHORIZATION_PARAM_NAMES.map((name) => {
             const value = params.get(name);
@@ -117,7 +120,7 @@ async function McpAuthorizeContent({ searchParams }: McpAuthorizePageProps) {
             <div className="mt-2 space-y-2">
               {request.scopes.map((scope) => (
                 <label className="flex items-start gap-3 text-sm text-neutral-300" key={scope}>
-                  <input className="mt-1" defaultChecked name="approved_scope" type="checkbox" value={scope} />
+                  <input className="mt-1" defaultChecked={preapproved} name="approved_scope" type="checkbox" value={scope} />
                   <span>{MCP_SCOPE_DESCRIPTIONS[scope]}</span>
                 </label>
               ))}

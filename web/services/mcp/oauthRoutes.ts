@@ -9,6 +9,7 @@ import {
   registerClient,
   revokeToken,
 } from "./oauth";
+import { withCallerCacheEviction } from "./mcpAuth";
 import { mcpOauthDbStore } from "./oauthStore";
 
 const HOST_PATTERN = /^[A-Za-z0-9.-]+(?::[0-9]{1,5})?$/;
@@ -129,7 +130,7 @@ async function oauthRoute(operation: () => Promise<Response>): Promise<Response>
 export function tokenRoute(request: Request): Promise<Response> {
   return oauthRoute(async () => {
     const form = await formFrom(request);
-    return oauthJsonResponse(await exchangeToken(mcpOauthDbStore(), form, mcpIssuer(request)));
+    return oauthJsonResponse(await exchangeToken(withCallerCacheEviction(mcpOauthDbStore()), form, mcpIssuer(request)));
   });
 }
 
@@ -149,7 +150,7 @@ export function registerRoute(request: Request): Promise<Response> {
 
 export function revokeRoute(request: Request): Promise<Response> {
   return oauthRoute(async () => {
-    await revokeToken(mcpOauthDbStore(), await formFrom(request));
+    await revokeToken(withCallerCacheEviction(mcpOauthDbStore()), await formFrom(request));
     return new Response(null, { status: 200 });
   });
 }

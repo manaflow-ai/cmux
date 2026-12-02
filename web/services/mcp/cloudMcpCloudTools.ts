@@ -196,6 +196,10 @@ export const CLOUD_MCP_CLOUD_TOOLS = [
       properties: {
         name: { type: "string", description: `Optional display name, up to ${MAX_DISPLAY_NAME_LENGTH} characters.` },
         size_gb: { type: "integer", enum: [...CLOUD_MCP_MACHINE_SIZES_GB], description: "Memory in GB. Omit to use the default size from settings." },
+        request_id: {
+          type: "string",
+          description: "Optional. A value unique to this request; pass the same value when you retry it, so a retry never creates a second machine.",
+        },
       },
       additionalProperties: false,
     },
@@ -372,8 +376,29 @@ async function openCloud(gateway: CloudMcpGateway): Promise<ToolResult> {
   );
 }
 
+/** How long a retried create without a request_id still finds the machine its first try made. */
+export const CREATE_RETRY_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * The idempotency seed for create_machine (the gateway scopes it to the caller).
+ * A host that times out and retries must not create a second billed machine:
+ * an explicit request_id names the request; without one, a named create is the
+ * same request for CREATE_RETRY_WINDOW_MS. An unnamed create without a
+ * request_id cannot be told apart from a deliberate second machine, so it stays unique.
+ */
+export function createIdempotencySeed(requestId: unknown, name: string | null, sizeGb: number, now = Date.now()): string {
+  if (requestId !== undefined) {
+    if (typeof requestId !== "string" || requestId.trim().length === 0 || requestId.length > 200) {
+      throw new CloudMcpToolError("invalid_arguments", "`request_id` must be 1 to 200 characters.");
+    }
+    return `request:${requestId.trim()}`;
+  }
+  if (name) return `name:${sizeGb}:${Math.floor(now / CREATE_RETRY_WINDOW_MS)}:${name}`;
+  return `once:${randomUUID()}`;
+}
+
 async function createMachine(gateway: CloudMcpGateway, args: JsonObject): Promise<ToolResult> {
-  rejectUnknown(args, ["name", "size_gb"]);
+  rejectUnknown(args, ["name", "size_gb", "request_id"]);
   const name = args.name;
   if (name !== undefined && (typeof name !== "string" || name.trim().length === 0 || name.length > MAX_DISPLAY_NAME_LENGTH)) {
     throw new CloudMcpToolError("invalid_arguments", `\`name\` must be 1 to ${MAX_DISPLAY_NAME_LENGTH} characters.`);
@@ -386,7 +411,7 @@ async function createMachine(gateway: CloudMcpGateway, args: JsonObject): Promis
   const machine = await gateway.createMachine({
     displayName: typeof name === "string" ? name.trim() : null,
     memoryMb: (sizeGb as number) * 1024,
-    idempotencyKey: randomUUID(),
+    idempotencyKey: createIdempotencySeed(args.request_id, typeof name === "string" ? name.trim() : null, sizeGb as number),
   });
   return success({ view: "machine", machine: machineStructure(machine) }, `Created machine ${machine.name ?? machine.id} (${machine.id}), status ${machine.status}.`);
 }

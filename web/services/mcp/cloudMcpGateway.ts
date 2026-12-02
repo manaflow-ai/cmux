@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { cmuxTuiRunCommand } from "../vms/drivers/cmuxTuiDaemon";
 import type { VmRouteResult } from "../vms/routeWorkflow";
 import { execVm, listUserVms, type VmModelPlaneRevoker, type VmWorkflowProgram } from "../vms/workflows";
@@ -124,7 +125,8 @@ export function cloudMcpGatewayFor(
         method: "POST",
         path: "/api/vm",
         body: { ...(input.displayName ? { displayName: input.displayName } : {}), memoryMb: input.memoryMb },
-        idempotencyKey: input.idempotencyKey,
+        // A key is unique per billing team; scope it to this caller so two members' seeds never meet.
+        idempotencyKey: createHash("sha256").update(`cloud-mcp:${caller.userId}:${input.idempotencyKey}`).digest("hex"),
       });
       const machine = machineFrom(created, "running");
       // The create reply has no status; read it once so the caller sees the real state.

@@ -31,6 +31,8 @@ export type McpScope = (typeof MCP_SCOPES)[number];
 
 export const ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000;
 export const REFRESH_TOKEN_TTL_MS = 60 * 24 * 60 * 60 * 1000;
+/** A rotated refresh token presented again within this window gets a new pair instead of revoking the grant. */
+export const REFRESH_REUSE_GRACE_MS = 60_000;
 export const AUTHORIZATION_CODE_TTL_MS = 5 * 60 * 1000;
 
 const ACCESS_TOKEN_PREFIX = "cmux_mcp_at_";
@@ -500,17 +502,24 @@ async function exchangeAuthorizationCode(
     throw new McpOauthError("invalid_grant", "The authorization code is invalid or expired.");
   }
   const grant = await liveGrantFor(store, record, clientId);
-  if (record.consumedAt || !(await store.consumeToken(record.tokenHash, now))) {
+  if (record.consumedAt) {
     // A replayed code may mean it leaked: end everything issued from it.
     await store.revokeGrant(grant.id, now);
     throw new McpOauthError("invalid_grant", "The authorization code was already used.");
   }
+  // Check the request before spending the code, so a mistaken redemption
+  // leaves the code usable for the corrected one.
   const redirectUri = form.get("redirect_uri");
   if (redirectUri !== null && redirectUri !== record.redirectUri) {
     throw new McpOauthError("invalid_grant", "redirect_uri does not match the authorization request.");
   }
   if (pkceChallengeFor(verifier) !== record.codeChallenge) {
     throw new McpOauthError("invalid_grant", "code_verifier does not match the code challenge.");
+  }
+  if (!(await store.consumeToken(record.tokenHash, now))) {
+    // Two redemptions raced: the other one won, so this one is a replay.
+    await store.revokeGrant(grant.id, now);
+    throw new McpOauthError("invalid_grant", "The authorization code was already used.");
   }
   return issueTokenPair(store, grant, now);
 }
@@ -528,13 +537,26 @@ async function exchangeRefreshToken(
     throw new McpOauthError("invalid_grant", "The refresh token is invalid or expired.");
   }
   const grant = await liveGrantFor(store, record, clientId);
-  if (record.consumedAt || !(await store.consumeToken(record.tokenHash, now))) {
+  const requested = form.get("scope");
+  if (requested) {
+    const scopes = parseScopes(requested);
+    if (scopes.some((scope) => !grant.scopes.includes(scope))) {
+      throw new McpOauthError("invalid_scope", "A refresh cannot add scopes.");
+    }
+    // Tokens carry the grant's whole scope set; a narrower token would be a
+    // promise this server does not keep, so say so instead of ignoring it.
+    if (scopes.length < grant.scopes.length) {
+      throw new McpOauthError("invalid_scope", "A refresh cannot narrow scopes; connect again with the scopes you want.");
+    }
+  }
+  const consumed = record.consumedAt ?? (await store.consumeToken(record.tokenHash, now) ? null : now);
+  if (consumed) {
+    // A retry after a lost response, or two processes of one client refreshing
+    // at once, reuses the token moments after it rotated: answer it with a new
+    // pair. Reuse after the grace window may mean the token leaked.
+    if (now.getTime() - consumed.getTime() <= REFRESH_REUSE_GRACE_MS) return issueTokenPair(store, grant, now);
     await store.revokeGrant(grant.id, now);
     throw new McpOauthError("invalid_grant", "The refresh token was already used; the connection was revoked.");
-  }
-  const requested = form.get("scope");
-  if (requested && parseScopes(requested).some((scope) => !grant.scopes.includes(scope))) {
-    throw new McpOauthError("invalid_scope", "A refresh cannot add scopes.");
   }
   return issueTokenPair(store, grant, now);
 }
@@ -573,14 +595,64 @@ export async function revokeToken(store: McpOauthStore, form: URLSearchParams, n
   await store.revokeGrant(grant.id, now);
 }
 
-/** The grant behind a bearer access token, or null when the token is not live. */
-export async function grantForAccessToken(store: McpOauthStore, accessToken: string, now = new Date()): Promise<McpOauthGrant | null> {
+/** The grant behind a live bearer access token and when the token expires, or null. */
+export async function liveAccessToken(
+  store: McpOauthStore,
+  accessToken: string,
+  now = new Date(),
+): Promise<{ readonly grant: McpOauthGrant; readonly expiresAt: Date } | null> {
   if (!isMcpAccessToken(accessToken)) return null;
   const record = await store.findToken(hashToken(accessToken));
   if (!record || record.kind !== "access" || record.expiresAt <= now) return null;
   const grant = await store.findGrant(record.grantId);
   if (!grant || grant.revokedAt) return null;
-  return grant;
+  return { grant, expiresAt: record.expiresAt };
+}
+
+/** The grant behind a bearer access token, or null when the token is not live. */
+export async function grantForAccessToken(store: McpOauthStore, accessToken: string, now = new Date()): Promise<McpOauthGrant | null> {
+  return (await liveAccessToken(store, accessToken, now))?.grant ?? null;
+}
+
+export type McpClientIdentity = {
+  /** What the consent page calls the client. */
+  readonly name: string;
+  /** True only for a client whose identity this server checked: an allowlisted metadata document. */
+  readonly verified: boolean;
+  /** The name a self-registered client gave itself, shown only as a claim. */
+  readonly claimedName: string | null;
+  /** Where the authorization code goes. */
+  readonly destination: string;
+  /** A loopback redirect: the code stays on the user's own computer. */
+  readonly local: boolean;
+};
+
+/**
+ * How the consent page names a client. Anyone can register a client with any
+ * `client_name`, so a self-registered client is named by where the code goes
+ * (its redirect host), and its own name is shown only as an unverified claim.
+ */
+export function describeClient(
+  client: McpOauthClient,
+  redirectUri: string,
+  env: Record<string, string | undefined> = process.env,
+): McpClientIdentity {
+  const host = hostnameOf(redirectUri) ?? redirectUri;
+  const local = isLoopbackHost(host);
+  const destination = local ? "an app on this computer" : host;
+  if (isCimdClientId(client.clientId, env)) {
+    const name = client.clientName ?? hostnameOf(client.clientId) ?? client.clientId;
+    return { name, verified: true, claimedName: null, destination, local };
+  }
+  return { name: local ? "An app on this computer" : host, verified: false, claimedName: client.clientName, destination, local };
+}
+
+function hostnameOf(url: string): string | null {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
 }
 
 export function oauthErrorResponse(error: McpOauthError): Response {
