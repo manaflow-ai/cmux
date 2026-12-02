@@ -93,7 +93,11 @@ import UIKit
         }
         try #require(rows.numberOfItems(inSection: 0) >= 61, "the new subagent is listed")
         let after = try #require(Self.top(rows, read + 1), "the row being read is laid out")
-        Attachment.record("row \(read) (now \(read + 1)) moved \(after - before) pt; worst \(worst) pt", named: "subagents-shift.txt")
+        // The new row's height: the old List's was 82 pt (its shift on base), the rows keep it.
+        let height = rows.layoutAttributesForItem(at: IndexPath(item: 12, section: 0))?.frame.height ?? -1
+        let note = "row \(read) (now \(read + 1)) moved \(after - before) pt; worst \(worst) pt; the new row is \(height) pt"
+        print("SUBAGENTS-SHIFT \(note)")
+        Attachment.record(note, named: "subagents-shift.txt")
         #expect(abs(after - before) <= 0.5, "the row being read moved \(after - before) pt when a subagent started above it")
         #expect(worst <= 0.5, "the row being read moved up to \(worst) pt in a frame")
     }

@@ -8,8 +8,9 @@ import UIKit
 /// SwiftUI lazy stack did not do (it reset the transcript to its top, and a 15,000 pt answer
 /// stalled its layout). This host does only what the chat's controller does that a subagent
 /// screen needs, without its composer and keyboard: where the transcript opens, and following
-/// its end while the subagent runs (`SubagentFollow`). Holding the reader stays in the list's
-/// layout.
+/// its end while the subagent runs (`SubagentFollow`), and the "↓ N new" pill for rows that
+/// arrive while the reader is away from it (`SubagentUnseen`). Holding the reader stays in the
+/// list's layout.
 @MainActor
 final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     let list: ChatTranscriptList
@@ -24,12 +25,29 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     let probe: FollowProbe?
     /// Within this of the end counts as on it (a fling that stops just short while a row lands).
     static let endBand: CGFloat = 60
+    /// The transcript's rows (the list's own, from the same memo).
+    private let rows: () -> [TurnRow]
+    /// The pill's count and jump, which the screen draws.
+    let newRows: SubagentNewRows
+    private var unseen = SubagentUnseen()
+    /// The pill's jump is sliding to the end: the layout pass leaves the slide alone (it put the end
+    /// back at once), and the pill stays until it lands, so a second tap on its place never reaches
+    /// a row moving under it.
+    private(set) var jumping = false
+    /// Whether Reduce Motion is on (tests set it).
+    var reducesMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
 
-    init(store: AgentChatStore, subagentID: String, probe: FollowProbe? = nil) {
+    init(store: AgentChatStore, subagentID: String, probe: FollowProbe? = nil, newRows: SubagentNewRows = SubagentNewRows()) {
         let source = ChatTranscriptSource.subagent(subagentID, store: store)
         let running = { source.runningTurn() != nil }
         self.running = running
         self.probe = probe
+        self.newRows = newRows
+        rows = { [unowned store] in
+            guard let agent = store.subagent(subagentID) else { return [] }
+            let turn = ChatTranscriptSource.turn(of: agent)
+            return source.turnRows?(turn) ?? turn.rows
+        }
         // Its own surface: following and disclosures are this transcript's, not the chat's.
         let surface = AgentChatSurface()
         // Laid out at once by this host: nothing is built before the width comes.
@@ -48,6 +66,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
             return self.follow.sizeChangeAnchor(running: self.running()) == .bottom
         }
         list.collectionView.didLayout = { [weak self] in self?.laidOut() }
+        newRows.jump = { [weak self] in self?.jumpToEnd() }
         syncFollowing()
     }
 
@@ -66,17 +85,21 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     private func syncFollowing() {
         let follows = follows
         if list.surface.following != follows { list.surface.following = follows }
+        countUnseen()
     }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        let collectionView = list.collectionView
-        collectionView.frame = view.bounds
-        collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        collectionView.contentInsetAdjustmentBehavior = .always
-        collectionView.contentInset = UIEdgeInsets(top: 16, left: 0, bottom: 16, right: 0)
-        collectionView.alwaysBounceVertical = true
-        view.addSubview(collectionView)
+    /// The pill's count: rows after the newest one the reader saw before leaving the end, cleared
+    /// back on it (once a jump has landed).
+    private func countUnseen() {
+        guard unseen.update(rows: rows(), following: follow.follows && !jumping) else { return }
+        newRows.count = unseen.count
+    }
+
+    /// The pill's tap: the end, followed again. The slide is the chat's Jump to Bottom (a long way
+    /// cuts to one screen short first, then slides the last screen); with Reduce Motion it lands at
+    /// once.
+    func jumpToEnd() {
+        // Gap 6, red step: the jump is not made yet.
     }
 
     override func viewDidLayoutSubviews() {
@@ -113,7 +136,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
         // At rest the reader's place decides whether the end is followed; while it is, the end is
         // kept exactly (rows measured after the first layout grow the content below it).
         _ = follow.changed(atEnd: onEnd, grew: grew, scrolling: false, running: running())
-        if follows, abs(scrollView.contentOffset.y - bottomOffset) > 0.5 {
+        if follows, !jumping, abs(scrollView.contentOffset.y - bottomOffset) > 0.5 {
             scrollView.contentOffset.y = bottomOffset
         }
         if let probe, follows {
@@ -142,12 +165,14 @@ struct SubagentTranscriptRepresentable: UIViewControllerRepresentable {
     let store: AgentChatStore
     let subagentID: String
     var probe: FollowProbe?
+    /// The "↓ N new" pill's state, drawn by the screen.
+    let newRows: SubagentNewRows
     var openFile = OpenFileAction { _, _ in }
     /// A subagent row tapped in a nested-subagent card.
     let open: (String) -> Void
 
     func makeUIViewController(context: Context) -> SubagentTranscriptHost {
-        let host = SubagentTranscriptHost(store: store, subagentID: subagentID, probe: probe)
+        let host = SubagentTranscriptHost(store: store, subagentID: subagentID, probe: probe, newRows: newRows)
         host.list.context.openFile = openFile
         host.list.context.openSubagent = open
         return host
