@@ -350,6 +350,10 @@ SCANNERS = (
     # Leo 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge".
     ("Test arguments read no main-actor value", ["python3", "-I", "{s}/check-test-arguments-isolation.py", "--root", "{root}"],
      (PKG + "/", "Packages/Shared/", "scripts/cmux-next/check-test-arguments-isolation.py")),
+    # Nightly 1.0.0-nightly.4675756871301 (cmux#71504/#72356): MenuFieldEditor trapped in _swift_stdlib_reportUnimplementedInitializer.
+    ("AppKit subclasses carry no unimplemented-initializer traps",
+     ["python3", "-I", "{s}/check-appkit-init-traps.py", "--root", "{root}"],
+     ("Packages/macOS/", "scripts/cmux-next/check-appkit-init-traps.py")),
     ("String tables (21 languages)", ["/bin/bash", "{s}/check-l10n.sh", "{root}"], (PKG + "/",)),
     ("Module resource bundles", ["/bin/bash", "{s}/check-module-resources.sh", "{pkg}"], (PKG + "/",)),
     ("Capability texts never say update the app", ["python3", "-I", "{s}/check-capability-text.py", "--root", "{root}"], ("cmux-tui/",)),

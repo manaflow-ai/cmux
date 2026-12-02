@@ -1665,6 +1665,7 @@ inputs = [
   "**/*.swift",
   "cmux-tui/crates/*/src/**/*.rs",
   "scripts/cmux-next/check-crash-safety.sh",
+  "scripts/cmux-next/check-appkit-init-traps.py",
   "scripts/cmux-next/crash_ratchet.py",
   "scripts/cmux-next/crash-safety-baseline.json",
   "scripts/cmux-next/crash-allowlist.json",
