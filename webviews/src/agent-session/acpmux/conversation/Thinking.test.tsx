@@ -425,3 +425,19 @@ test("reconnecting replaces a stale Waiting on the model line and hides the fake
   expect(container.querySelector("[data-reconnecting]")?.textContent).toContain("Reconnecting to cloud-chats-5");
   expect(container.querySelector(".cv-worked__time")).toBeNull();
 });
+
+test("under a Working for header, Reconnecting is said once: the header says it, the live line does not", () => {
+  const T0 = 1_000_000;
+  const now = () => T0 + 120_000;
+  const row: AcpmuxRow = { id: "working", version: 1, at: T0, kind: "working", thinkingNow: true };
+  act(() =>
+    root!.render(
+      <LiveReconnectingContext.Provider value="Reconnecting…">
+        <WorkingFor row={row} now={now} />
+        <Thinking since={T0} now={now} heardAt={T0} heardKey="h:1" turnTotal headed />
+      </LiveReconnectingContext.Provider>,
+    ),
+  );
+  expect(container.querySelectorAll("[data-reconnecting]")).toHaveLength(1);
+  expect(container.textContent?.match(/Reconnecting/g)).toHaveLength(1);
+});
