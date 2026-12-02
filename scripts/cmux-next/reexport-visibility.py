@@ -137,37 +137,56 @@ def bindings(text: str) -> dict[str, list[str | None]]:
     name when any of its bindings is wide enough. A name only a `use` binds is left out, as before: what that
     `use` names is not resolved, so it is not judged.
 
-    A second binding under a `#[cfg(...)]` is not counted (`#[cfg(test)] pub(crate) fn f()` after a private `fn f()`,
-    or `#[cfg(test)] pub(crate) use t::f;`): the build that has the wider one is not the build that has the first, so
-    the first is judged alone, as before."""
-    found: dict[str, list[str | None]] = {}
+    A later binding counts only when its `#[cfg(...)]` attributes are the first one's: `#[cfg(test)] pub(crate) fn f()`
+    after a private `fn f()` is in another build, so the first is judged alone, as before; `#[cfg(unix)] mod x;` beside
+    `#[cfg(unix)] pub use x::x;` (cmux-tui-core server.rs) is one build, so both count."""
     pattern = re.compile(r"^\s*(?:#\[[^\]]*\]\s*)*" + VIS + QUALIFIERS + ITEM_KINDS + r"\s+(\w+)")
-    cfg = re.compile(r"#\s*\[\s*cfg\s*\(")
     lines = text.split("\n")
-    starts, top, gated = [], set(), set()
-    depth = offset = 0
+    starts, cfg_of = [], {}  # cfg_of: top-level line -> its attribute block's cfgs
+    depth = offset = balance = 0
+    pending = ""
     for index, line in enumerate(lines):
         starts.append(offset)
         offset += len(line) + 1
+        stripped = line.strip()
         if depth == 0:
-            top.add(index)
-            above = index - 1
-            while above >= 0 and lines[above].strip().startswith("#["):
-                above -= 1
-            if any(cfg.search(lines[i]) for i in range(above + 1, index)) or cfg.match(line.lstrip()):
-                gated.add(index)
-            m = pattern.match(line)
-            if m and not (m.group(2) in found and index in gated):
-                found.setdefault(m.group(2), []).append(m.group(1).strip() if m.group(1) else None)
+            if balance > 0 or (stripped.startswith("#[") and not pattern.match(line) and not USE.match(line)):
+                # An attribute line, or the next line of one rustfmt wrapped: it belongs to the item below it.
+                pending += " " + stripped
+                balance = max(balance + stripped.count("[") - stripped.count("]"), 0)
+            elif stripped:  # a blank line, or a comment (stripped to one), keeps the attributes for the item below
+                cfg_of[index] = _cfgs(pending + " " + stripped)
+                pending = ""
         depth = max(depth + line.count("{") - line.count("}"), 0)
+    found: dict[str, list[tuple[str | None, str]]] = {}
+    for index, line in enumerate(lines):
+        m = pattern.match(line) if index in cfg_of else None
+        if m:
+            found.setdefault(m.group(2), []).append((m.group(1).strip() if m.group(1) else None, cfg_of[index]))
     for m in USE.finditer(text):
-        index = bisect.bisect_right(starts, m.start()) - 1
-        if index not in top or index in gated:
-            continue  # a `use` inside an inline `mod`, a fn or an impl binds nothing here; a cfg'd one is not counted
+        index = bisect.bisect_right(starts, m.start(1)) - 1
+        if index not in cfg_of:
+            continue  # a `use` inside an inline `mod`, a fn or an impl binds nothing in this file's module
         for _, _, bound in _expand(m.group(2)):
             if bound in found:
-                found[bound].append(m.group(1))
-    return found
+                found[bound].append((m.group(1), cfg_of[index]))
+    return {name: [vis for vis, cfg in seen if cfg == seen[0][1]] for name, seen in found.items()}
+
+
+def _cfgs(attrs: str) -> str:
+    """The `cfg(...)` attributes among ATTRS (attribute text, then the item's own line), whitespace dropped and
+    sorted: "" when there are none."""
+    out, depth, start = [], 0, 0
+    for i, ch in enumerate(attrs):
+        if ch == "[":
+            start = i if depth == 0 else start
+            depth += 1
+        elif ch == "]" and depth:
+            depth -= 1
+            unit = re.sub(r"\s+", "", attrs[start + 1:i]) if depth == 0 else ""
+            if unit.startswith("cfg("):
+                out.append(unit)
+    return "&".join(sorted(out))
 
 
 def expand(tree: str) -> list[tuple[list[str], str]]:
@@ -213,6 +232,7 @@ def check(path: Path) -> list[str]:
     module = module_of(path, src)
     text = strip_comments(path.read_text(errors="replace"))
     own = top_level_items(text)
+    parsed: dict[Path, dict[str, list[str | None]]] = {}  # each target file is read once per check
     findings = []
     for m in USE.finditer(text):
         reexport_scope = scope(m.group(1), module)
@@ -227,7 +247,9 @@ def check(path: Path) -> list[str]:
             target = file_of(target_module, src)
             if target is None or target == path:
                 continue
-            items = bindings(strip_comments(target.read_text(errors="replace")))
+            if target not in parsed:
+                parsed[target] = bindings(strip_comments(target.read_text(errors="replace")))
+            items = parsed[target]
             if name not in items:
                 continue
             scopes = [(vis, scope(vis, target_module)) for vis in items[name]]
