@@ -102,7 +102,7 @@ public final class PagedListEngineList<Item: Identifiable & Equatable> where Ite
 
     /// Asks for the older page: the list calls it while the reader is within ``readAheadScreens``
     /// of the older end and the edge is `.more`.
-    public var loadMore: @MainActor () -> Void {
+    public var loadMore: () -> Void {
         get { controller.loadMore }
         set { controller.loadMore = newValue }
     }
@@ -116,7 +116,7 @@ public final class PagedListEngineList<Item: Identifiable & Equatable> where Ite
     /// Whether the host follows the newest row (it keeps it on the bottom edge itself): the list keeps
     /// no reader's place and counts no arrivals then. Read on each update, layout pass and scroll
     /// step; when it turns true the arrivals counted so far are cleared.
-    public var follows: (@MainActor () -> Bool)? {
+    public var follows: (() -> Bool)? {
         get { controller.hostFollowing }
         set {
             controller.hostFollowing = newValue
