@@ -25,7 +25,9 @@ per_agent=${ACP_CONFORMANCE_AGENT_TIMEOUT:-600}
 commit=$(git -C "$here" rev-parse HEAD)
 
 if [ "$#" -eq 0 ]; then
-  mapfile -t ids < <(python3 -I -c 'import json,sys; print("\n".join(a["id"] for a in json.load(open(sys.argv[1]))["agents"]))' "$registry")
+  # A read loop, not mapfile: macOS /bin/bash 3.2 has none.
+  ids=()
+  while IFS= read -r id; do ids+=("$id"); done < <(python3 -I -c 'import json,sys; print("\n".join(a["id"] for a in json.load(open(sys.argv[1]))["agents"]))' "$registry")
 else
   ids=("$@")
 fi
