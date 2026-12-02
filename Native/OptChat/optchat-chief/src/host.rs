@@ -992,19 +992,15 @@ fn start(
     // compactor runs without acpmux.
     let uses_acpmux = !(engine_choice.as_deref() == Some("native") && route == CompactRoute::Api);
     // The Chief's agents run on the cmux engine the app gave it
-    // (engine_port::discovery). acpmux is removed, so a host whose turns need
-    // agents and has no engine endpoint stops here with that cause.
-    let engine_source = crate::engine_port::Source::from_env();
-    if uses_acpmux && engine_source.is_none() {
-        return Err(format!(
-            "the Chief's agents run on the cmux engine, but no engine endpoint is configured ({}, \
-             $CMUX_CHIEF_HOME/state/{}, or {} with {})",
-            crate::engine_port::discovery::ENDPOINT_FILE_ENV,
-            crate::engine_port::discovery::ENDPOINT_FILE_NAME,
-            crate::engine_port::discovery::WS_URL_ENV,
-            crate::engine_port::discovery::TOKEN_FILE_ENV,
-        ));
-    }
+    // (engine_port::discovery). A host whose turns need agents waits for the
+    // engine (its endpoint file, then an answer): the app may start the host
+    // before its engine is ready, and nothing starts the host again when the
+    // file appears.
+    let engine_source = if uses_acpmux {
+        Some(crate::engine_port::Source::for_home(home))
+    } else {
+        crate::engine_port::Source::from_env()
+    };
     let mut families = BTreeMap::new();
     let mut profiles_by_name: BTreeMap<String, String> = BTreeMap::new();
     // The open-source brains (brain_home.rs): each one's state, and its home written for an
@@ -1017,8 +1013,7 @@ fn start(
         (uses_acpmux, engine_source.as_ref())
     {
         // The cmux engine's agents (engine_port), in acpmux's harness shape.
-        let answer = crate::engine_port::query_catalog(source)
-            .map_err(|e| format!("reading the cmux engine's agents: {e}"))?;
+        let answer = crate::engine_port::wait_for_catalog(source, &|line| log(line));
         let plan = |name: &str, role: &str| {
             let plan = crate::harness_gate::plan(&answer, name);
             match &plan.admitted {
@@ -1431,7 +1426,10 @@ fn start(
             log(format!("agents: {}", port.describe()));
             (Some(port), None)
         }
-        None => (None, Some(Acpmux::new(acpmux_socket.clone(), preset, required))),
+        None => (
+            None,
+            Some(Acpmux::new(acpmux_socket.clone(), preset, required)),
+        ),
     };
     let agents: Arc<dyn AgentPort> = match (&engine_port, &acpmux_agents) {
         (Some(port), _) => port.clone(),
@@ -1458,19 +1456,19 @@ fn start(
         let first_link = first_link.clone();
         let link_log: crate::brain::Log = Arc::new(|line: &str| log(line));
         let sink: Arc<dyn Fn(AgentEvent) + Send + Sync> = Arc::new(move |event| {
-                let event = match &placed {
-                    Some(port) => port.home_event(event),
-                    None => event,
-                };
-                if matches!(event, AgentEvent::Up(_) | AgentEvent::Down) {
-                    *first_link
-                        .0
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
-                    first_link.1.notify_all();
-                }
-                let _ = tx.send(Input::from(event));
-            });
+            let event = match &placed {
+                Some(port) => port.home_event(event),
+                None => event,
+            };
+            if matches!(event, AgentEvent::Up(_) | AgentEvent::Down) {
+                *first_link
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+                first_link.1.notify_all();
+            }
+            let _ = tx.send(Input::from(event));
+        });
         match (&engine_port, &acpmux_agents) {
             (Some(port), _) => port.spawn_link(sink, link_log),
             (None, Some(port)) => port.spawn_link(sink, link_log),

@@ -1722,6 +1722,9 @@ pub fn serve_with(
 
 /// Serves the memory, the subagent tools and the settings control on `path`.
 pub fn serve_all(path: &Path, served: Served) -> std::io::Result<()> {
+    // A long home's socket is a short alias (`Paths::tools_socket`): its
+    // directory is made, and checked, here.
+    optchat_host::short_socket::prepare(path)?;
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     std::thread::Builder::new()

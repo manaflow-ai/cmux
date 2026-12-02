@@ -101,10 +101,9 @@ impl Connection {
         request.headers_mut().insert("Authorization", bearer);
         // The error never carries the request, so the token stays out of logs.
         let (ws, _) = tungstenite::connect(request).map_err(|e| match e {
-            tungstenite::Error::Http(response) => format!(
-                "engine refused the connection (HTTP {})",
-                response.status()
-            ),
+            tungstenite::Error::Http(response) => {
+                format!("engine refused the connection (HTTP {})", response.status())
+            }
             other => format!("connecting to the engine: {other}"),
         })?;
         set_read_timeout(&ws, POLL);
@@ -128,9 +127,9 @@ impl Connection {
                         Pending::Unary(tx) => {
                             let _ = tx.send(Err(format!("engine connection closed: {why}")));
                         }
-                        Pending::Stream(mut sink) => {
-                            sink(StreamItem::End(Err(format!("engine connection closed: {why}"))))
-                        }
+                        Pending::Stream(mut sink) => sink(StreamItem::End(Err(format!(
+                            "engine connection closed: {why}"
+                        )))),
                     }
                 }
                 let _ = closed_tx.send(why);
@@ -153,7 +152,8 @@ impl Connection {
     }
 
     fn send_request(&self, id: &str, tag: &str, payload: Value) -> Result<(), String> {
-        let frame = json!({"_tag": "Request", "id": id, "tag": tag, "payload": payload, "headers": []});
+        let frame =
+            json!({"_tag": "Request", "id": id, "tag": tag, "payload": payload, "headers": []});
         self.out
             .send(Outgoing::Frame(frame.to_string()))
             .map_err(|_| "engine connection closed".to_owned())
@@ -330,7 +330,9 @@ fn handle(message: Value, pending: &Mutex<HashMap<String, Pending>>) -> Option<S
                     for value in values {
                         sink(StreamItem::Value(value));
                     }
-                    lock(pending).entry(id.clone()).or_insert(Pending::Stream(sink));
+                    lock(pending)
+                        .entry(id.clone())
+                        .or_insert(Pending::Stream(sink));
                 }
                 Some(other) => {
                     lock(pending).insert(id.clone(), other);
@@ -386,7 +388,10 @@ pub fn exit_result(exit: &Value) -> Result<Value, String> {
                     .map(|c| match c.get("_tag").and_then(Value::as_str) {
                         Some("Fail") => failure_text(c.get("error").unwrap_or(&Value::Null)),
                         Some("Die") => {
-                            format!("defect: {}", failure_text(c.get("defect").unwrap_or(&Value::Null)))
+                            format!(
+                                "defect: {}",
+                                failure_text(c.get("defect").unwrap_or(&Value::Null))
+                            )
                         }
                         Some("Interrupt") => "interrupted".to_owned(),
                         _ => c.to_string(),
@@ -396,7 +401,11 @@ pub fn exit_result(exit: &Value) -> Result<Value, String> {
                 Some(other) => failure_text(other),
                 None => exit.to_string(),
             };
-            Err(if text.is_empty() { "failed".into() } else { text })
+            Err(if text.is_empty() {
+                "failed".into()
+            } else {
+                text
+            })
         }
     }
 }

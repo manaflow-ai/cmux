@@ -153,7 +153,11 @@ impl Paths {
             memory_db: root.join("memory.sqlite3"),
             session: root.join("session"),
             state: root.join("host.json"),
-            tools_socket: root.join("tools.sock"),
+            // A long home's socket path does not fit sun_path: a short alias
+            // (optchat_host::short_socket), named from the path as written, so
+            // every client must spell the home as the host was given it
+            // (`--mux-home`); the app and the daemon apply the same rule.
+            tools_socket: optchat_host::short_socket::path(&root.join("tools.sock")),
             bin: root.join("bin"),
             claude_config: root.join("claude"),
             compactor_config: root.join("compactor-claude"),

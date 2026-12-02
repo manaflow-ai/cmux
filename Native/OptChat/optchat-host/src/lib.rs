@@ -18,6 +18,8 @@ mod lock;
 mod model;
 pub mod rate;
 mod report;
+/// Unix socket paths that fit `sun_path` (a short alias for a long one).
+pub mod short_socket;
 
 pub use anthropic::{session_key, AnthropicModel, AGENT_HEADER, SESSION_HEADER};
 pub use cap::cap_tool_result;

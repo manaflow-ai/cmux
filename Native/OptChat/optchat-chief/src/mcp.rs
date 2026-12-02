@@ -53,8 +53,9 @@ pub trait Backend {
     }
 }
 
-/// The host socket; `subagent` marks a subagent's server (no spawn, tell).
-pub struct SocketBackend(pub PathBuf, pub bool);
+/// The host socket; `subagent` marks a subagent's server (no spawn, tell);
+/// the Chief home when the caller named it (`--mux-home`).
+pub struct SocketBackend(pub PathBuf, pub bool, pub Option<PathBuf>);
 
 impl Backend for SocketBackend {
     fn call(&self, call: Call) -> Result<String, String> {
@@ -65,8 +66,15 @@ impl Backend for SocketBackend {
         self.1
     }
 
-    /// `<home>/optchat/tools.sock`: the home is two levels up.
+    /// The named home; else `<home>/optchat/tools.sock`: two levels up. A
+    /// long home's socket is a short alias that says nothing of the home.
     fn home(&self) -> Option<PathBuf> {
+        if let Some(home) = &self.2 {
+            return Some(home.clone());
+        }
+        if optchat_host::short_socket::is_alias(&self.0) {
+            return None;
+        }
         self.0.parent()?.parent().map(Path::to_path_buf)
     }
 
@@ -186,13 +194,14 @@ pub fn serve(
     Ok(())
 }
 
-/// The `mcp` subcommand (`--subagent`: a subagent's server).
-pub fn run(socket: &Path, subagent: bool) -> std::io::Result<()> {
+/// The `mcp` subcommand (`--subagent`: a subagent's server; `home`: its
+/// `--mux-home`).
+pub fn run(socket: &Path, subagent: bool, home: Option<&Path>) -> std::io::Result<()> {
     let stdin = std::io::stdin();
     serve(
         stdin.lock(),
         std::io::stdout().lock(),
-        &SocketBackend(socket.to_owned(), subagent),
+        &SocketBackend(socket.to_owned(), subagent, home.map(Path::to_path_buf)),
     )
 }
 

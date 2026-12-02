@@ -121,6 +121,9 @@ pub fn mcp_json_for(setup: &SessionSetup, paths: &Paths, subagent: bool) -> Valu
         "mcp".to_owned(),
         "--socket".to_owned(),
         paths.tools_socket.to_string_lossy().into_owned(),
+        // The home by name: a long home's socket is a short alias (the `move` tool needs it).
+        "--mux-home".to_owned(),
+        paths.home.to_string_lossy().into_owned(),
     ];
     if subagent {
         args.extend(["--role".to_owned(), "subagent".to_owned()]);

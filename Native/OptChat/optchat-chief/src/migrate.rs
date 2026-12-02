@@ -45,6 +45,7 @@ pub const MOVED_EXIT: i32 = 3;
 /// pids, logs, the move's own markers, live terminal handles.
 const LOCAL_NAMES: &[&str] = &[
     "lock",
+    "lock.alias",
     "writer.lock",
     "host.stopping",
     "shutdown",

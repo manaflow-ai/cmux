@@ -11,6 +11,13 @@
 //! the flock a stale socket is deleted and rebound with no gap anyone else can
 //! use. The socket stays the lifetime lock, as the spec says; the flock is
 //! never held for the chat's life.
+//!
+//! A chat directory whose `lock` path does not fit `sun_path` (a long home:
+//! a long user name, build tag or bundle id) binds the socket at its short
+//! alias (short_socket.rs), named from the directory's canonical path, so
+//! every spelling of one directory reaches one socket. The takeover flock
+//! stays in the chat directory. `lock.alias` there names the alias, for a
+//! person reading the folder; nothing reads it.
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -33,6 +40,9 @@ pub enum LockError {
 /// The held lock. Dropping it closes the socket and removes its file (a
 /// crashed owner leaves the file for the next owner to find stale).
 pub struct ChatLock {
+    /// The chat directory (its takeover flock).
+    dir: PathBuf,
+    /// The socket: `<dir>/lock`, or its short alias.
     path: PathBuf,
     /// The bound socket file's (device, inode): drop removes only its own.
     id: (u64, u64),
@@ -66,12 +76,23 @@ impl Guard {
 
 impl ChatLock {
     pub fn acquire(dir: &Path) -> Result<ChatLock, LockError> {
-        let path = dir.join("lock");
         let _guard = Guard::take(&dir.join("takeover.flock")).map_err(LockError::Io)?;
+        let path = socket_path(dir);
+        crate::short_socket::prepare(&path).map_err(LockError::Io)?;
+        if crate::short_socket::is_alias(&path) {
+            // A host from before the alias binds `<dir>/lock` by the spelling
+            // it was given, when that fits: a live one there holds the chat.
+            let plain = dir.join("lock");
+            if crate::short_socket::fits(&plain) && UnixStream::connect(&plain).is_ok() {
+                return Err(LockError::Held);
+            }
+            // Best effort: only a person reads it.
+            let _ = fs::write(dir.join("lock.alias"), format!("{}\n", path.display()));
+        }
         loop {
             // bind creates the socket file and fails if the path exists.
             match UnixListener::bind(&path) {
-                Ok(listener) => return ChatLock::hold(path, listener),
+                Ok(listener) => return ChatLock::hold(dir.to_owned(), path, listener),
                 Err(e) if e.kind() == io::ErrorKind::AddrInUse => {}
                 Err(e) => return Err(LockError::Io(e)),
             }
@@ -91,7 +112,7 @@ impl ChatLock {
         }
     }
 
-    fn hold(path: PathBuf, listener: UnixListener) -> Result<ChatLock, LockError> {
+    fn hold(dir: PathBuf, path: PathBuf, listener: UnixListener) -> Result<ChatLock, LockError> {
         let meta = fs::symlink_metadata(&path).map_err(LockError::Io)?;
         let id = (meta.dev(), meta.ino());
         let stop = Arc::new(AtomicBool::new(false));
@@ -113,6 +134,7 @@ impl ChatLock {
             // the chat would look stale to the next opener: fail instead.
             .map_err(LockError::Io)?;
         Ok(ChatLock {
+            dir,
             path,
             id,
             stop,
@@ -136,10 +158,7 @@ impl Drop for ChatLock {
         // that copy: the closed chat would look taken. Removing the file
         // frees the name at once. Under the takeover flock, and only our own
         // socket file: no acquirer can bind in between.
-        let Some(dir) = self.path.parent() else {
-            return;
-        };
-        if let Ok(_guard) = Guard::take(&dir.join("takeover.flock")) {
+        if let Ok(_guard) = Guard::take(&self.dir.join("takeover.flock")) {
             if let Ok(meta) = fs::symlink_metadata(&self.path) {
                 if (meta.dev(), meta.ino()) == self.id {
                     let _ = fs::remove_file(&self.path);
@@ -147,4 +166,12 @@ impl Drop for ChatLock {
             }
         }
     }
+}
+
+/// The lock socket of chat directory `dir`: `<dir>/lock` by the directory's
+/// canonical path, so a symlinked spelling and the real one pick the same
+/// socket (one holder); its short alias when that does not fit `sun_path`.
+fn socket_path(dir: &Path) -> PathBuf {
+    let real = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned());
+    crate::short_socket::path(&real.join("lock"))
 }
