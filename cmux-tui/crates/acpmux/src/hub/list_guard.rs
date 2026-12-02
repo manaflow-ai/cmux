@@ -636,6 +636,15 @@ impl PageRow for BuiltRow {
             Self::Peer(_, r) => r.summary.top_level(),
         }
     }
+
+    fn searched(&self, search: &crate::session_list_search::ListSearch) -> bool {
+        match self {
+            Self::Tree(row) => search.admits_summary(row),
+            Self::Peer(text, _) => {
+                serde_json::from_str::<Value>(text).is_ok_and(|row| search.admits_summary(&row))
+            }
+        }
+    }
 }
 
 /// A row [`serialize_in_order`] writes: its text, and its paging keys.

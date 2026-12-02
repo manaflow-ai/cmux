@@ -1275,6 +1275,9 @@
     "session-list-pending-v1": [
       "method:_acpmux/sessions"
     ],
+    "session-list-query-v1": [
+      "method:_acpmux/sessions"
+    ],
     "session-list-top-level-v1": [
       "method:_acpmux/sessions"
     ],

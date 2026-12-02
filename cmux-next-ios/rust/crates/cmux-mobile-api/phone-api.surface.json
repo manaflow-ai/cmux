@@ -18705,6 +18705,10 @@
       }
     },
     "request:acpmux/_acpmux/sessions": {
+      "/archived": {
+        "ty": "boolean",
+        "nullable": true
+      },
       "/cursor": {
         "ty": "string",
         "nullable": true
@@ -18715,6 +18719,10 @@
       },
       "/excludeStatus/*": {
         "ty": "string"
+      },
+      "/idsOnly": {
+        "ty": "boolean",
+        "nullable": true
       },
       "/limit": {
         "ty": "uint64",
@@ -18734,6 +18742,10 @@
       },
       "/pendingOnly": {
         "ty": "boolean",
+        "nullable": true
+      },
+      "/query": {
+        "ty": "string",
         "nullable": true
       },
       "/status": {
@@ -26290,6 +26302,13 @@
         "ty": "boolean",
         "nullable": true
       },
+      "/data/sessionIds": {
+        "ty": "array",
+        "nullable": true
+      },
+      "/data/sessionIds/*": {
+        "ty": "string"
+      },
       "/data/sessions": {
         "ty": "array",
         "required": true
@@ -27613,6 +27632,13 @@
       "/data/reset": {
         "ty": "boolean",
         "nullable": true
+      },
+      "/data/sessionIds": {
+        "ty": "array",
+        "nullable": true
+      },
+      "/data/sessionIds/*": {
+        "ty": "string"
       },
       "/data/sessions": {
         "ty": "array",

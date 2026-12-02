@@ -160,3 +160,75 @@ async fn a_closed_local_chat_resolves_through_the_request_with_a_connected_peer(
     assert_eq!(reply["result"]["session"]["name"], OWN);
     assert_eq!(reply["result"]["session"]["host"], crate::pairing::machine_name());
 }
+
+/// `_acpmux/sessions` requests on one connection, each answered in turn: their replies.
+async fn listed(hub: &Arc<crate::hub::Hub>, origin: Origin, reads: &[Value]) -> Vec<Value> {
+    let (input, incoming) = mpsc::channel(64);
+    let (output, mut outgoing) = mpsc::channel(64);
+    tokio::spawn(serve_connection_with(hub.clone(), incoming, output, origin));
+    let hello = json!({"protocolVersion": 1, "clientCapabilities": {},
+        "clientInfo": {"name": "test", "version": "0"}});
+    let mut requests = vec![(method::INITIALIZE, hello)];
+    requests.extend(reads.iter().map(|params| (method::MUX_SESSIONS, params.clone())));
+    let mut replies = Vec::new();
+    for (id, (m, params)) in (1_u64..).zip(requests) {
+        input.send(Message::request(id, m, params).to_line()).await.unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let line = outgoing.recv().await.unwrap();
+                let reply: Value = serde_json::from_str(&line).unwrap();
+                if reply["id"] == id {
+                    return reply;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        if id > 1 {
+            replies.push(reply);
+        }
+    }
+    replies
+}
+
+/// `idsOnly` (CHATS-SEARCH, the phone's Workspaces search hop): a page's ids alone, in the list's
+/// order, with `more` and the cursor of the rest, and no row; a search's ids are its matches. It
+/// takes a `limit` of at most 4096, and no `pendingOnly`.
+#[tokio::test]
+async fn an_ids_only_page_is_its_ids_in_order_and_no_row() {
+    let hub = hub_with_a_mirrored_row().await;
+    let replies = listed(
+        &hub,
+        Origin::Local,
+        &[
+            json!({"idsOnly": true, "limit": 10}),
+            json!({"idsOnly": true, "limit": 1}),
+            json!({"idsOnly": true, "limit": 10, "localOnly": true}),
+            json!({"idsOnly": true, "limit": 10, "query": "zebra"}),
+            json!({"idsOnly": true}),
+            json!({"idsOnly": true, "limit": 5000}),
+            json!({"idsOnly": true, "pendingOnly": true}),
+        ],
+    )
+    .await;
+    let result = |at: usize| replies[at]["result"].clone();
+    let ids = |at: usize| result(at)["sessionIds"].clone();
+    // The peer's row is newer (updatedAt 5) than this daemon's (1).
+    assert_eq!(ids(0), json!(["m1", OWN]), "{}", replies[0]);
+    assert_eq!(result(0)["sessions"], json!([]));
+    assert_eq!(
+        (result(0)["more"].clone(), result(0)["nextCursor"].clone()),
+        (json!(false), Value::Null)
+    );
+    assert_eq!(ids(1), json!(["m1"]));
+    assert_eq!(result(1)["more"], json!(true));
+    let next = result(1)["nextCursor"].as_str().expect("a cursor for the rest").to_owned();
+    assert_eq!(ids(2), json!([OWN]));
+    assert_eq!((ids(3), result(3)["more"].clone()), (json!([]), json!(false)));
+    for refused in &replies[4..7] {
+        assert!(refused.get("error").is_some(), "{refused}");
+    }
+    let rest =
+        listed(&hub, Origin::Local, &[json!({"idsOnly": true, "limit": 1, "cursor": next})]).await;
+    assert_eq!(rest[0]["result"]["sessionIds"], json!([OWN]), "{}", rest[0]);
+}

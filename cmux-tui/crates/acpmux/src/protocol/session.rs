@@ -1101,6 +1101,21 @@ pub struct SessionsParams {
     /// Takes no other filter; the reply is never paged (capability `session-list-pending-v1`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_only: Option<bool>,
+    /// `_acpmux/sessions` only (a watch refuses it): only the chats with every word of it (any
+    /// case and order) in their title, last prompt, folder or harness, before pagination, in the
+    /// list's order (capability `session-list-query-v1`). Empty is no filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    /// `_acpmux/sessions` only (a watch refuses it): `true` only the chats archived on this
+    /// machine (an `archived` tag), `false` only the others, before pagination (capability
+    /// `session-list-query-v1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
+    /// `_acpmux/sessions` only (a watch refuses it), with `limit` (at most 4096): the page's ids
+    /// alone, in its order, as `sessionIds` with `more` and `nextCursor`, no row built or sent
+    /// (capability `session-list-query-v1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ids_only: Option<bool>,
 }
 
 /// `_acpmux/usage` (capability `session-usage-v1`): what Session Info's Usage reads.
@@ -1153,6 +1168,10 @@ pub struct SessionsResult {
     /// client follows again from there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more: Option<bool>,
+    /// With `idsOnly`: the page's ids, in its order (`sessions` is then empty); `more` says
+    /// whether its `nextCursor` reads more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_ids: Option<Vec<String>>,
     /// With `follow`: the rows that went since `afterSeq`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gone: Option<Vec<GoneRow>>,

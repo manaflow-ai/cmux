@@ -30,6 +30,16 @@ public final class AgentChatsModel {
     public private(set) var refreshing = false
     public var scope: AgentChatScope = .chats
     public var query = ""
+    /// The Mac's answer to the last search it was asked (CHATS-SEARCH, ``searchOnMac(refresh:)``):
+    /// its matches over every chat it has, a page at a time. The list shows them while it shows that
+    /// search; nil when no search is shown.
+    public private(set) var found: AgentChatsFound?
+    /// The search the Mac is being asked now (its first page): the list's edge says it loads, and
+    /// "No Results" waits for the answer.
+    public private(set) var searchingFor: AgentChatSearch?
+    /// Moves on each search asked: an older search's answer, landing after a newer one was asked,
+    /// is dropped (the latest query wins).
+    @ObservationIgnored private var searchGeneration = 0
     /// The chat being opened or archived (its row shows progress; others wait).
     public private(set) var busyID: String?
     /// A refusal to show (an alert).
@@ -80,10 +90,19 @@ public final class AgentChatsModel {
         memory?.keep(AgentChatPage(chats: chats, nextCursor: nextCursor), for: macID)
     }
 
-    /// The rows the list shows now.
-    public var visible: [AgentChatListing] { AgentChatListing.filter(chats, scope: scope, query: query) }
+    /// The rows the list shows now: the Mac's matches once it answered the search shown, else the
+    /// rows this phone holds, filtered (a plain list, a Mac that can't search, or the search's first
+    /// page still on its way).
+    public var visible: [AgentChatListing] {
+        if let search = shownSearch, let found, found.search == search {
+            // A chat archived or unarchived since moves to the other scope.
+            return found.chats.filter { $0.archived == search.archived }
+        }
+        return AgentChatListing.filter(chats, scope: scope, query: query)
+    }
 
     /// The first page (again, for pull to refresh: `pulled`, whose own control shows progress).
+    /// A search shown is asked again too.
     public func load(pulled: Bool = false) async {
         // Asked for by the person (or the screen opening): the patience starts over.
         retryTask?.cancel()
@@ -91,6 +110,7 @@ public final class AgentChatsModel {
         interruptedSince = nil
         retryAttempt = 0
         await loadFirstPage(pulled: pulled)
+        if let search = shownSearch, found?.search == search { await searchOnMac(refresh: true) }
     }
 
     private func loadFirstPage(pulled: Bool) async {
@@ -167,6 +187,11 @@ public final class AgentChatsModel {
 
     /// The next page, after the ones loaded.
     public func loadMore() async {
+        // A search the Mac answers pages its own matches; one on its way reads no page of the list.
+        if let search = shownSearch, found?.search == search || searchingFor == search {
+            await loadMoreFound(search)
+            return
+        }
         guard let backend, let cursor = nextCursor, !loadingMore, !loadingFirstPage else { return }
         loadingMore = true
         moreFailure = nil
@@ -192,6 +217,7 @@ public final class AgentChatsModel {
 
     /// The list's paging edge: older chats are read as the reader scrolls near the end.
     public var edge: PagedListEdge {
+        if let foundEdge { return foundEdge }
         if loadingMore { return .loading }
         if let moreFailure { return .failed(moreFailure) }
         return nextCursor == nil ? .end : .more
@@ -223,6 +249,7 @@ public final class AgentChatsModel {
         do {
             let now = try await backend.setAgentChatArchived(chat, archived: archived, on: macID)
             if let index = chats.firstIndex(where: { $0.id == chat.id }) { chats[index] = now }
+            if let index = found?.chats.firstIndex(where: { $0.id == chat.id }) { found?.chats[index] = now }
             remember()
             theme.haptics.success()
         } catch {
@@ -241,6 +268,109 @@ public final class AgentChatsModel {
 
     static func message(_ error: any Error) -> String {
         UserFacingError.message(error)
+    }
+
+    // MARK: Search (CHATS-SEARCH)
+
+    /// How long typing pauses before its words are sent to the Mac: a word typed in a burst asks once.
+    static let typingPause: Duration = .milliseconds(200)
+
+    /// The search the list shows (its words, or the Archived scope); nil for the plain Chats list.
+    var shownSearch: AgentChatSearch? { AgentChatSearch(query: query, scope: scope) }
+
+    /// Asks the Mac for the search shown (the screen runs it each time the words or the scope
+    /// change): the first page of its matches over every chat it has. The list says "No Results"
+    /// once the Mac answered none, one round trip, never after reading every chat; a match far down
+    /// the list shows at once. Typing waits for a pause first, and the answer to an older search,
+    /// landing after a newer one was asked, is dropped: the latest query wins. A Mac that can't
+    /// search (an older acpmux) is asked nothing: the list filters the rows it holds, as before.
+    /// `refresh`: asked again (a pull, or Try Again), at once.
+    public func searchOnMac(refresh: Bool = false) async {
+        guard let search = shownSearch, let backend, backend.searchesAgentChats(on: macID) else {
+            // No search shown: its matches are let go, and an answer still on its way with them.
+            searchGeneration &+= 1
+            found = nil
+            searchingFor = nil
+            return
+        }
+        if !refresh, let found, found.search == search, found.failure == nil { return }
+        searchGeneration &+= 1
+        let generation = searchGeneration
+        searchingFor = search
+        defer {
+            if generation == searchGeneration { searchingFor = nil }
+        }
+        if !refresh, !search.query.isEmpty {
+            do { try await pause(Self.typingPause) } catch { return }
+        }
+        do {
+            let page = try await backend.agentChats(on: macID, matching: search, cursor: nil)
+            guard generation == searchGeneration else { return }
+            found = AgentChatsFound(search: search, chats: page.chats, nextCursor: page.nextCursor)
+        } catch is CancellationError {
+        } catch {
+            guard generation == searchGeneration else { return }
+            found = AgentChatsFound(search: search, chats: [], nextCursor: nil, failure: Self.message(error))
+        }
+    }
+
+    /// The next page of the Mac's matches, or the first again after it failed (the edge's Try Again).
+    private func loadMoreFound(_ search: AgentChatSearch) async {
+        guard let backend, let now = found, now.search == search else { return }
+        if now.failure != nil {
+            await searchOnMac(refresh: true)
+            return
+        }
+        guard let cursor = now.nextCursor, !now.loadingMore else { return }
+        found?.loadingMore = true
+        found?.moreFailure = nil
+        let generation = searchGeneration
+        defer {
+            if found?.search == search { found?.loadingMore = false }
+        }
+        do {
+            let page = try await backend.agentChats(on: macID, matching: search, cursor: cursor)
+            guard generation == searchGeneration, let held = found, held.search == search else { return }
+            let known = Set(held.chats.map(\.id))
+            found?.chats += page.chats.filter { !known.contains($0.id) }
+            found?.nextCursor = page.nextCursor
+        } catch {
+            guard generation == searchGeneration, found?.search == search else { return }
+            found?.moreFailure = Self.message(error)
+        }
+    }
+
+    /// The edge of the Mac's matches for the search shown (`.loading` while its first page is on its
+    /// way, so the list reads no page of its own to look for one); nil when the list shows its own
+    /// pages.
+    private var foundEdge: PagedListEdge? {
+        guard let search = shownSearch else { return nil }
+        if let found, found.search == search {
+            if found.loadingMore { return .loading }
+            if let failure = found.failure ?? found.moreFailure { return .failed(failure) }
+            return found.nextCursor == nil ? .end : .more
+        }
+        return searchingFor == search ? .loading : nil
+    }
+}
+
+/// The Mac's matches for a search of its chats (``AgentChatsModel/found``), a page at a time.
+public struct AgentChatsFound: Equatable {
+    public var search: AgentChatSearch
+    public var chats: [AgentChatListing]
+    public var nextCursor: String?
+    /// The first page failed (the edge offers Try Again, which asks again).
+    public var failure: String?
+    /// The next page is being read.
+    public var loadingMore = false
+    /// The last later page failed.
+    public var moreFailure: String?
+
+    public init(search: AgentChatSearch, chats: [AgentChatListing], nextCursor: String?, failure: String? = nil) {
+        self.search = search
+        self.chats = chats
+        self.nextCursor = nextCursor
+        self.failure = failure
     }
 }
 
@@ -291,6 +421,9 @@ struct AgentChatsScreen: View {
                 }
             }
             .task { await model.load() }
+            // The Mac searches every chat it has: each change of the words or the scope asks it once
+            // (a change cancels the search before it, which the model drops if it lands anyway).
+            .task(id: model.shownSearch) { await model.searchOnMac() }
             .confirmationDialog(stopAllTitle, isPresented: $confirmingStopAll, titleVisibility: .visible) {
                 Button("Stop All Agents", role: .destructive) { Task { await model.stopAll() } }
                 Button("Cancel", role: .cancel) {}

@@ -230,6 +230,10 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
     public func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage {
         try await backend(macID).agentChats(on: macID, cursor: cursor)
     }
+    public func searchesAgentChats(on macID: String) -> Bool { on(macID)?.searchesAgentChats(on: macID) ?? false }
+    public func agentChats(on macID: String, matching search: AgentChatSearch, cursor: String?) async throws -> AgentChatPage {
+        try await backend(macID).agentChats(on: macID, matching: search, cursor: cursor)
+    }
     public func openAgentChat(_ chat: AgentChatListing, in workspace: Workspace) async throws -> WorkspaceTab {
         try await backend(workspace.macID).openAgentChat(chat, in: workspace)
     }
