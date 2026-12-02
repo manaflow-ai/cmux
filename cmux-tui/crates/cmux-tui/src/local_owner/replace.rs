@@ -244,7 +244,7 @@ pub(crate) fn replace_if_state_changed(spec: &OwnerSpec) -> Result<Option<Replac
 /// builds. Read the registry at that path: the caller's different registry
 /// says nothing about whether this owner's state is still intact.
 fn owner_registry_is_gone(identity: &serde_json::Value) -> bool {
-    use cmux_tui_core::server::LAUNCH_SNAPSHOT_FILE;
+    use cmux_tui_core::LAUNCH_SNAPSHOT_FILE;
     use std::path::Path;
 
     let Some(running) =
