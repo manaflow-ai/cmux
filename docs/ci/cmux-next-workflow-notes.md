@@ -1344,17 +1344,7 @@ Release step), so a push keeps it.
 
 Above `path_route: EVENT_LABELS` in `.github/workflows/cmux-next.yml`.
 
-The first attempt for an unlabeled opening into `feat-cmux-next` uses the
-event labels when the PR fast tier and one-shot full CI are enabled. Other
-PR runs still read live labels, with the event as a fallback. The path
-router exports the result as `needs.path_route.outputs.labels` (`,a,b,`).
-
-On 2026-11-25 (cmux#56909) a delayed synchronize event carried an older
-label snapshot and cancelled the full-ci run in the shared concurrency
-group. Full-ci and ready-to-land additions now queue in separate groups
-keyed by label and head. A later opening or synchronize can no longer
-cancel either handoff. Reruns still read live labels so a dev-build request
-added after opening is picked up.
+See [PR label routing and concurrency](cmux-next-workflow-notes/2026-12-02-pr-label-routing.md).
 
 ## note-98
 
