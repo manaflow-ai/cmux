@@ -1496,7 +1496,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 }
             };
             let v = match crate::cli::slow_notice::noted("the session's details", read).await {
-                Ok(record) => crate::collate::with_session_cost(record), // + collation's cost, while on
+                Ok(record) => record,
                 // A row only the send relay lists: its details are the relay's row, `via: relay`.
                 Err(e) => match crate::send_relay::relayed_row(&e) {
                     Some(row) => row.clone(),
