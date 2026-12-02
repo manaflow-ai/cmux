@@ -122,7 +122,7 @@ final class HostPressurePopoverView: NSView {
             name.lineBreakMode = .byTruncatingMiddle
             name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             grid.addRow(with: [name, label(session.turns.formatted(), font: Typography.caption, ink: .secondary),
-                               label(session.processes.formatted(), font: Typography.caption, ink: .secondary), stop])
+                               label(session.processes.map { $0.formatted() } ?? "–", font: Typography.caption, ink: .secondary), stop])
         }
         grid.columnSpacing = Metrics.space3
         grid.rowSpacing = Metrics.space1

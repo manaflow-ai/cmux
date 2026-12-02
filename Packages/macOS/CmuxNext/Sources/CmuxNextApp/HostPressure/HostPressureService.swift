@@ -31,7 +31,7 @@ final class HostPressureService {
     /// The level the windows show: Debug Settings' forced level, else the monitor's.
     var level: HostPressureLevel { forced?.level ?? monitored }
     /// The numbers behind it (the popover's), nil until the first read.
-    var verdict: HostBudgetVerdict? { forced.flatMap { $0.level.map(Self.sample) } ?? monitoredVerdict }
+    var verdict: HostBudgetVerdict? { forced.flatMap { $0.level.map(Self.sample) } ?? monitoredVerdict.map(withEngineLoad) }
 
     /// Counts the times the shown level entered critical (a forced level included). A window that
     /// closed its banner keeps it closed while this stays the same: until the level falls below
@@ -40,6 +40,10 @@ final class HostPressureService {
     @ObservationIgnored private var lastLevel = HostPressureLevel.normal
     private var monitored = HostPressureLevel.normal
     private var monitoredVerdict: HostBudgetVerdict?
+    /// The agent engine's running chats (each with a Stop) and its process count, read again with each
+    /// verdict above normal (``readEngineLoad()``); nil at normal or without the engine.
+    private var engineLoad: EngineLoad?
+    @ObservationIgnored private var engineRead: Task<Void, Never>?
     private var forced: HostPressureForce?
     @ObservationIgnored private let monitor: HostPressureMonitor
     @ObservationIgnored private var forceObservation: Task<Void, Never>?
@@ -111,6 +115,7 @@ final class HostPressureService {
                     self?.monitored = level
                     self?.monitoredVerdict = verdict
                     self?.noteLevel()
+                    self?.readEngineLoad()
                 }
             }
         } else if subscribers == 0, running {
@@ -160,6 +165,50 @@ final class HostPressureService {
             return true
         } catch {
             return false
+        }
+    }
+
+    struct EngineLoad: Equatable {
+        var sessions: [HostBudgetSession]
+        /// The processes under the engine (its agents and their tools), the engine itself left out.
+        var processes: Int?
+    }
+
+    private nonisolated struct ProcessTree: Decodable, Sendable {
+        nonisolated struct Entry: Decodable, Sendable { let pid: Int }
+        let serverPid: Int
+        let processes: [Entry]
+    }
+
+    /// The monitor's verdict with the engine's running chats as its sessions: the engine has no
+    /// per-chat process count on macOS (its per-chat attribution is Linux cgroups), so each chat's
+    /// process column is unknown and the engine's whole process count shows beside the turns.
+    private func withEngineLoad(_ verdict: HostBudgetVerdict) -> HostBudgetVerdict {
+        guard let engineLoad else { return verdict }
+        var merged = verdict
+        merged.top = engineLoad.sessions.isEmpty ? nil : engineLoad.sessions
+        merged.localTurns = engineLoad.sessions.count
+        merged.backgroundProcesses = engineLoad.processes
+        return merged
+    }
+
+    /// Reads the engine's running chats and process tree once per verdict above normal (one read at
+    /// a time); never starts the engine.
+    private func readEngineLoad() {
+        guard monitored != .normal, let chats = EngineChats.shared else {
+            engineLoad = nil
+            return
+        }
+        guard engineRead == nil else { return }
+        // task-owner: one bounded engine read per verdict; the next verdict starts the next one
+        engineRead = Task { [weak self] in
+            let tree = try? await chats.call("server.getProcessDiagnostics", EngineEmptyPayload(), as: ProcessTree.self)
+            guard let self else { return }
+            let sessions = chats.liveRows().map {
+                HostBudgetSession(sessionId: $0.id, name: $0.title.isEmpty ? EngineChatStrings.untitledChat : $0.title, turns: 1, processes: nil)
+            }
+            engineLoad = EngineLoad(sessions: sessions, processes: tree.map { tree in tree.processes.filter { $0.pid != tree.serverPid }.count })
+            engineRead = nil
         }
     }
 

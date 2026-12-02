@@ -91,6 +91,17 @@ final class EngineChats {
         _ = try await rpc.call(tag, payload)
     }
 
+    /// What pending approval `request` of `thread` asks; nil when it no longer waits.
+    func approvalDetail(thread: String, request: String) async throws -> EngineApprovalDetail? {
+        try await requireEngine()
+        return try await rpc.approvalDetail(thread: thread, request: request)
+    }
+
+    /// The chats with a run under way, the Chief's own left out (their Stop is the Chief's).
+    func liveRows() -> [EngineThreadRow] {
+        rows.values.filter { $0.isLive && !$0.isChief }.sorted { ($0.title, $0.id) < ($1.title, $1.id) }
+    }
+
     private func requireEngine() async throws {
         guard await threads.engineIsReady() else { throw EngineCallFailure(EngineChatStrings.noEngine) }
     }
@@ -137,11 +148,15 @@ final class EngineChats {
     }
 }
 
-/// Answers an engine chat's approval from its banner (Allow once, Deny): the chat's pending tool
-/// approval, answered with `runtime-request.respond` while it is still the one pending.
+/// Answers an engine chat's approval from its banner: Allow once (`accept`), Deny (`decline`) and,
+/// where the request offers one, Always allow (its `acceptAlways`, else `acceptForSession`), the
+/// same answers the engine pane offers. The banner's body is what the agent asks to do: the
+/// request's own prompt (the command, or the files and the tool), with secrets redacted.
 @MainActor
 final class EngineApprovalAnswerer: AgentApprovalAnswering {
     private let chats: EngineChats
+    /// The detail each offered banner was made from, by request id (its Always allow answer).
+    private var offered: [String: EngineApprovalDetail] = [:]
 
     init(chats: EngineChats) {
         self.chats = chats
@@ -149,15 +164,38 @@ final class EngineApprovalAnswerer: AgentApprovalAnswering {
 
     func pendingApproval(session: String) async -> AgentApproval? {
         guard let row = chats.row(session), row.waitsOnApproval, let request = row.pendingRuntimeRequest else { return nil }
+        let detail: EngineApprovalDetail
+        do {
+            guard let read = try await chats.approvalDetail(thread: session, request: request.id) else { return nil }
+            detail = read
+        } catch {
+            EngineChats.logger.error("approval read failed: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+        // Buttons only for what the request offers and only while its provider still waits.
+        guard detail.live, detail.decisions.contains("accept"), detail.decisions.contains("decline") else { return nil }
+        // Forget answered or ended requests (their banners can no longer answer).
+        let pending = Set(chats.pendingRows().compactMap { $0.pendingRuntimeRequest?.id })
+        offered = offered.filter { pending.contains($0.key) }
+        offered[request.id] = detail
         return AgentApproval(session: session, permission: request.id, digest: request.id,
-                             summary: EngineChatStrings.approvalSummary(kind: request.kind), alwaysOffered: false)
+                             summary: EngineChatStrings.approvalBody(detail), alwaysOffered: detail.alwaysDecision != nil)
     }
 
     func answer(_ approval: AgentApproval, allow: Bool) async -> Bool {
+        await respond(approval, decision: allow ? "accept" : "decline")
+    }
+
+    func answerAlways(_ approval: AgentApproval) async -> Bool {
+        guard let decision = offered[approval.permission]?.alwaysDecision else { return false }
+        return await respond(approval, decision: decision)
+    }
+
+    private func respond(_ approval: AgentApproval, decision: String) async -> Bool {
         guard let row = chats.row(approval.session), row.pendingRuntimeRequest?.id == approval.permission else { return false }
         do {
-            try await chats.dispatch(EngineThreadCommand.respond(thread: approval.session, request: approval.permission,
-                                                                 decision: allow ? "accept" : "decline"))
+            try await chats.dispatch(EngineThreadCommand.respond(thread: approval.session, request: approval.permission, decision: decision))
+            offered[approval.permission] = nil
             return true
         } catch {
             EngineChats.logger.error("approval answer failed: \(String(describing: error), privacy: .public)")
