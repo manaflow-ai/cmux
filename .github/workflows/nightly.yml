@@ -1380,7 +1380,8 @@ jobs:
         env:
           # Why: docs/ci/nightly-workflow-notes/2026-11-28-resolve-nightly-ghostty-cli-helper-comments.md
           GH_TOKEN: ${{ secrets.NIGHTLY_HELPER_LOOKUP_TOKEN || github.token }}
-          GH_TOKEN_SPARES: ${{ github.token }}
+          # Run 46825227641 (06:30Z) got a 403 on the 5,000/h GITHUB_TOKEN hour here and the nightly did not publish: spill to the read pool, then the CI pool.
+          GH_TOKEN_SPARES: ${{ github.token }} ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           CMUX_ARTIFACT_RETRY_BUDGET_SECONDS: '240'
           BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
