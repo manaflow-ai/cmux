@@ -64,7 +64,8 @@ class RouterAnswersThePlan(unittest.TestCase):
         # A failure leaves the answer empty and the callee's plan job answers: it never fails the router.
         self.assertTrue(step["continue-on-error"])
         self.assertLess(step["timeout-minutes"], route["timeout-minutes"])
-        sparse = route["steps"][0]["with"]["sparse-checkout"].split()
+        checkout = next(s for s in route["steps"] if "sparse-checkout" in s.get("with", {}))
+        sparse = checkout["with"]["sparse-checkout"].split()
         for path in READS:
             self.assertIn(path, sparse)
         for name in INPUTS:
