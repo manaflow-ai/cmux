@@ -1521,6 +1521,33 @@ PYTHON
     fi
     printf '%s\n' "$text"
   }
+  # The trusted signer's label alone (#70704): nightly.yml's signing jobs that take any idle signer, not a pick's pin,
+  # name glaeda-trusted-next-signing as a literal, so no variable chooses where signing secrets go
+  # (tests/test_nightly_next_one_job.py pins that value). The label is trusted-only and its hook admits no pull
+  # request job. Accepted only as this whole runs-on value in nightly.yml; any other label in that form, the same
+  # value in another workflow, or the label without the hosted repository_owner branch stays refused.
+  local nightly_signer_literal="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}"
+  strip_nightly_signer_literal() {
+    local workflow="$1" text="$2" trimmed
+    trimmed="${text#"${text%%[![:space:]]*}"}"
+    if [[ "$workflow" == "$ROOT_DIR/.github/workflows/nightly.yml" && "$trimmed" == "$nightly_signer_literal" ]]; then
+      text="runs-on:"
+    fi
+    printf '%s\n' "$text"
+  }
+  if printf '%s\n' "$(strip_nightly_signer_literal "$ROOT_DIR/.github/workflows/nightly.yml" "    $nightly_signer_literal" | sed -E "s/$fork_branch//g; s/($allowed)//g")" | grep -Eiq "($fleet)"; then
+    echo "FAIL: fleet-runner guard self-test refused nightly.yml's trusted signer literal: $nightly_signer_literal"
+    exit 1
+  fi
+  for probe in "$ROOT_DIR/.github/workflows/cmux-next.yml|    $nightly_signer_literal" \
+               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-std-xcode-26.6' }}" \
+               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: \${{ 'glaeda-trusted-next-signing' }}" \
+               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' || 'mac-mini' }}"; do
+    if ! printf '%s\n' "$(strip_nightly_signer_literal "${probe%%|*}" "${probe#*|}" | sed -E "s/$fork_branch//g; s/($allowed)//g")" | grep -Eiq "($fleet)"; then
+      echo "FAIL: fleet-runner guard self-test let a signer-shaped value through outside nightly.yml's exact literal: $probe"
+      exit 1
+    fi
+  done
   local tail_probe="    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.x.outputs.y || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
   if printf '%s\n' "$(strip_owned_pool_selection "$(strip_nightly_only_tail "$ROOT_DIR/.github/workflows/nightly.yml" "$tail_probe")" 0 | sed -E "s/$fork_branch//g; s/($allowed)//g")" | grep -Eiq "($fleet)"; then
     echo "FAIL: fleet-runner guard self-test refused nightly.yml's owned nightly-only pool tail: $tail_probe"
@@ -1568,6 +1595,7 @@ PYTHON
       content="$(printf '%s\n' "$content" | sed -E "s/$nightly_hosted//g")"
     fi
     content="$(strip_nightly_only_tail "${line%%:*}" "$content")"
+    content="$(strip_nightly_signer_literal "${line%%:*}" "$content")"
     if [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly.yml" ]]; then
       content="${content/"$nightly_only_selector"/}"
       content="${content/"$nightly_only_bootstrap"/}"

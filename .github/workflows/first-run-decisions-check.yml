@@ -153,7 +153,13 @@ jobs:
             scripts/measure/cu-driver-eval/tcc-grant.sh
             scripts/cmux-next/
             .gitmodules
+            .xcode-version
+            scripts/select-ci-xcode.sh
+            scripts/ci/xcode-pins.txt
           sparse-checkout-cone-mode: false
+      # The walk compiles its reader with xcrun swiftc (scripts/measure/first-run-setup-walk.sh); pin the toolchain.
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: first-run-decisions-app-${{ github.run_id }}-${{ github.run_attempt }}

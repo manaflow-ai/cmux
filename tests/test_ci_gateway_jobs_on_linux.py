@@ -72,6 +72,12 @@ GATEWAY_MAC = frozenset({
     "nightly-pr-build.yml#swift-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
     "cmux-next.yml#release-compile-fleet",
+    # Already on the gateway by vars.CI_EVAL_STEP_GATEWAY (the fleet controller is tailnet-only; cmux-linux has no route);
+    # #68646 (linux-pickers ratchet) and #68742 froze the picker to the literal label, so no Mac hold is new.
+    "cmux-next-cef-shim-compile.yml#shim-compile-fleet",
+    "cmux-next.yml#daemon-test-fleet",
+    "cmux-next.yml#dev-release-fleet",
+    "cmux-next.yml#swift-test-fleet",
 })
 
 MOVED = {

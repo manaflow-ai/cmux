@@ -47,6 +47,9 @@ SIDE_LABEL = "glaeda-side-std-xcode-26.6"
 # that copy reads the array too; an entry whose copy is gone fails, so the list only shrinks.
 ENV_COPY = {
     "ci-macos.yml#release-build": "CMUX_PRODUCT_RUNNER",
+    # #70115's Blacksmith off switch gave compile admission a side-lane route; CMUX_PRODUCT_RUNNER restates its
+    # runs-on as one label for the consumers (tests/test_ci_change_areas.py product_consumer_route_violations).
+    "ci-macos.yml#macos-compile-admission": "CMUX_PRODUCT_RUNNER",
     "cmux-next.yml#swift-canary": "CMUX_NEXT_RUNNER",
     "cmux-next.yml#swift-test": "CMUX_NEXT_RUNNER",
     "cmux-next.yml#daemon-test": "CMUX_NEXT_RUNNER",

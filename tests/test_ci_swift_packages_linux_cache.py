@@ -249,7 +249,16 @@ class SwiftPackagesLinuxExecutionTests(unittest.TestCase):
         plan, mac = jobs["fallback-plan"], jobs["mac-fallback"]
         self.assertEqual(plan["needs"], JOB)
         self.assertIn("needs.fallback-plan.outputs.needed == '1'", mac["if"])
-        self.assertIn("macos_15", mac["runs-on"])
+        # Our runs: the job only waits on cmux-linux and sends each handed row to a fleet Mac as one step
+        # (linux-pickers-gone; Leo, 2026-11-29: a single-label runner must never take over a whole Mac). Forks keep
+        # a hosted Mac.
+        self.assertTrue(mac["runs-on"].endswith("|| 'cmux-linux' }}"), mac["runs-on"])
+        self.assertIn("'macos-15'", mac["runs-on"])
+        fleet = next(s for s in mac["steps"] if s.get("name") == "Rerun the Linux failures on a fleet Mac")
+        self.assertEqual(fleet["if"], "env.VIA_STEP == '1'")
+        self.assertIn("--kinds mac", fleet["run"])
+        self.assertIn("--script scripts/ci/swift-mac-fallback-rerun.sh", fleet["run"])
+        self.assertIn("::warning title=linux-fallback::", fleet["run"])
         handoff = next(s for s in jobs[JOB]["steps"] if s.get("id") == "handoff")
         self.assertIn("env.MAC_FALLBACK == '1'", handoff["if"])
         self.assertIn("::warning title=linux-fallback::", handoff["run"])

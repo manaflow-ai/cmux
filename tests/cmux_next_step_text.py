@@ -42,11 +42,43 @@ def step_run(step: dict) -> str:
 STEP_CALL_LINE = re.compile(r"^( *)run: bash -e (?:\.\./)*(scripts/ci/cmux-next-steps/[A-Za-z0-9_.-]+\.sh)$", re.MULTILINE)
 
 
+ANCHORED_KEY = re.compile(r"^( *)([A-Za-z0-9_-]+): &([A-Za-z0-9_-]+)\n", re.MULTILINE)
+ALIASED_KEY = re.compile(r"^( *)([A-Za-z0-9_-]+): \*([A-Za-z0-9_-]+)$", re.MULTILINE)
+
+
+def expand_aliases(text: str) -> str:
+    """TEXT with each block-mapping alias (`with: *name`) replaced by the block its anchor (`with: &name`) holds.
+
+    To keep cmux-next.yml under GitHub's size limit, a step repeated in two jobs reads its `with:` or `env:` block
+    from the first copy by a YAML anchor; a text check of the second copy reads the block it resolves to."""
+    blocks = {}
+    for match in ANCHORED_KEY.finditer(text):
+        indent = len(match.group(1))
+        lines = []
+        for line in text[match.end():].splitlines(keepends=True):
+            if line.strip() and len(line) - len(line.lstrip(" ")) <= indent:
+                break
+            lines.append(line)
+        while lines and not lines[-1].strip():
+            lines.pop()
+        blocks[match.group(3)] = (indent, lines)
+
+    def expand(match: re.Match) -> str:
+        if match.group(3) not in blocks:
+            return match.group(0)
+        indent, lines = blocks[match.group(3)]
+        shift = len(match.group(1)) - indent
+        body = "".join((" " * shift + line if shift >= 0 else line[-shift:]) if line.strip() else line for line in lines)
+        return f"{match.group(1)}{match.group(2)}:\n{body.rstrip(chr(10))}"
+    return ALIASED_KEY.sub(expand, text)
+
+
 def inline_steps(text: str) -> str:
-    """Workflow TEXT with each moved step's script put back as the `run: |` block it was."""
+    """Workflow TEXT with each moved step's script put back as the `run: |` block it was, and each block-mapping
+    alias expanded to its anchor's block."""
     def inline(match: re.Match) -> str:
         indent = match.group(1) + "  "
         body = "".join(indent + line if line.strip() else line
                        for line in step_body(match.group(2)).splitlines(keepends=True))
         return f"{match.group(1)}run: |\n{body.rstrip(chr(10))}"
-    return STEP_CALL_LINE.sub(inline, text)
+    return expand_aliases(STEP_CALL_LINE.sub(inline, text))
