@@ -38,9 +38,8 @@ for ref in "${list[@]}"; do
   if ! warm="$(check "$dir" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)"; then echo "$warm" | tail -n 60 >&2; exit 1; fi
   echo "$warm" | tail -n 1
   start="$(date +%s%N)"
-  out="$(check "$dir" bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb || true)"
+  if ! out="$(check "$dir" bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)"; then echo "$out" | tail -n 60 >&2; exit 1; fi
   wall_ms=$(( ($(date +%s%N) - start) / 1000000 ))
-  if echo "$out" | grep -qE '^error'; then echo "$out" | tail -n 60 >&2; exit 1; fi
   crates="$(echo "$out" | sed -nE 's/^ *(Checking|Compiling) ([^ ]+) .*/\2/p' | paste -sd, -)"
   printf 'STAMP-RECOMPILE ref=%s wall_s=%d.%03d crates=%s\n' "$sha" $((wall_ms/1000)) $((wall_ms%1000)) "${crates:-none}"
   [ "$dir" = "$root" ] || git worktree remove --force "$dir"

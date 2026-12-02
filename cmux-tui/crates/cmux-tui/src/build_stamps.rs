@@ -5,11 +5,9 @@
 //!
 //! Release and channel builds set a new value for every commit, and Cargo
 //! recompiles any crate whose `option_env!` reads one. The library (the
-//! cmux-tui-lib package, the whole program) used to read them itself, so every
-//! machine channel build recompiled it from scratch even when no source under
-//! cmux-tui changed: 350 s of the x86_64 leg's 362 s cargo group (run
-//! 46572819220, job 142390038774, delta base cad11d20 with no cmux-tui diff to
-//! c422a934). The cmux-tui binary expands [`compiled_stamps!`] instead, so the
+//! cmux-tui-lib package, the whole program) used to read them itself, so a new
+//! stamp recompiled it even on a warm build with identical sources. The
+//! cmux-tui binary expands [`compiled_stamps!`] instead, so the
 //! reads compile in that small crate, and calls [`install`] before
 //! [`crate::main`]. Builds with no such binary (the Windows DLL, the
 //! `hotpatch` binary, the library's unit tests) compile the reads in here.
