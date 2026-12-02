@@ -18,7 +18,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Pane/RemoteStateCard.swift: l
 Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Tab/RemoteViewUnavailableView.swift: private let surface = Glass.makeOverlayPanel(cornerRadius: 16)
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarNowPlayingCardView.swift: let surface = CardSurfaceView()
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Share/ShareCmuxView.swift: surface = Glass.makeOverlayPanel(interactive: true, tone: .neutralGlass(.transient))
-webviews/src/agent-session/acpmux/backgroundTasks/backgroundTaskCard.css: .acpmux-bg-card { border-radius: var(--grid-cards-radius) }
 webviews/src/agent-session/acpmux/backgroundTasks/backgroundTasks.css: .acpmux-bg__prompt { border-radius: var(--grid-cards-radius) }
 webviews/src/agent-session/acpmux/cloudStart.css: .acpmux-cloud-start__card { border-radius: 14px }
 webviews/src/agent-session/acpmux/composer/dropOverlay.css: .acpmux-drop-sheet { border-radius: var(--acpmux-drop-ring-radius, var(--ds-radius-composer)) }

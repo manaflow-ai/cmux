@@ -115,6 +115,8 @@ private struct Timeline {
                 pending.append((now + outcome.after, result))
             case .scheduleRetry(let generation, let after):
                 pending.append((now + after, .retryDue(generation: generation)))
+            case .dialDeadline(let generation, let after):
+                pending.append((now + after, .dialStalled(generation: generation)))
             case .keepStandby:
                 guard let generation = machine.standby else { break }
                 pending.append(standbyOutcome(generation: generation, world: world))
@@ -344,7 +346,8 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
             }
             var timeline = Timeline()
             if variant == "before" { timeline.machine.backoff = [1, 2, 4, 8, 15, 30] }
-            // fgcap: today's backoff capped at 5 s in the foreground, jittered +-20%.
+            // fgcap: today's backoff capped at 5 s in the foreground, jittered +-20%, and a dial
+            // with no answer after 4 s (then 8, 16) abandoned and redialed.
             if variant == "fgcap" { timeline.machine.useFastForegroundRetry(seed: UInt64(seed)) }
             timeline.run(world: world, external: external, until: end)
             var samples: [Bool: [Double]] = [true: [], false: []]
@@ -380,12 +383,12 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
         let probe = summary["probe_no_path"] ?? [:]
         #expect((probe["max_ms"] ?? .infinity) <= 2000, "no path change with the return watch, worst: \(probe)")
         #expect((probe["p95_ms"] ?? .infinity) < (after["p95_ms"] ?? 0), "return watch p95: \(probe) vs \(after)")
-        // The foreground cap: no path change and no return signal, the long tail shrinks.
+        // Fast foreground retry: no path change and no return signal, the long tail shrinks. The
+        // tail was a dial sent while the network was down and hung to its 25 s timeout; the stall
+        // bound abandons it and redials, so both the p95 and the worst beat today's.
         let fgcap = summary["fgcap_no_path"] ?? [:]
-        #expect((fgcap["p95_ms"] ?? .infinity) <= (after["p95_ms"] ?? 0), "fgcap p95: \(fgcap) vs \(after)")
-        // The worst return is a dial hung to its 25 s timeout; the cap can't shorten that and the
-        // jitter moves where it lands, so the worst case is after's bound plus one jitter step.
-        #expect((fgcap["max_ms"] ?? .infinity) <= 30_000 + 5 * 0.2 * 1000, "fgcap worst: \(fgcap) vs \(after)")
+        #expect((fgcap["p95_ms"] ?? .infinity) < (after["p95_ms"] ?? 0), "fgcap p95: \(fgcap) vs \(after)")
+        #expect((fgcap["max_ms"] ?? .infinity) < (after["max_ms"] ?? 0), "fgcap worst: \(fgcap) vs \(after)")
     }
 
     /// Wi-Fi to cellular: the link drops when the old path dies; one redial

@@ -34,7 +34,10 @@ function recordAt(seq: number, detail = "") {
       method: "session/update",
       params: {
         sessionId: "agent-1",
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Answer ${turn}: green.${detail}` } },
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: `Answer ${turn}: green.${detail}` },
+        },
       },
     },
   };
@@ -42,16 +45,14 @@ function recordAt(seq: number, detail = "") {
 
 /// A stand-in acpmux for one chat of `records` records that compresses as acpmux does: once the
 /// connection's `initialize` lists `zlib`, every message of `MIN_BYTES` or more goes as Binary.
-/// With `longNewest`, the newest answer runs past `MIN_BYTES` on its own: the open's first attach page is a
-/// screenful within `maxBytes` (#64821), and only a record past it (a page holds one at least) still makes
-/// that reply one acpmux compresses.
-function daemon(
-  records: number,
-  local: boolean,
-  options: { closeAfterAttach?: boolean; longNewest?: boolean } = {},
-) {
-  const at = (seq: number) =>
-    recordAt(seq, options.longNewest && seq === records ? " The retry path holds.".repeat(1_000) : "");
+/// With `longNewest`, the newest answer is long: the open's first attach page is a screenful whose records
+/// fit `maxBytes` (#64821's 16 KiB), so the newest turn's question and answer just fill it, and the reply
+/// around them (session, `lastSeq`) is what takes it to `MIN_BYTES`, the size acpmux compresses.
+function daemon(records: number, local: boolean, options: { closeAfterAttach?: boolean; longNewest?: boolean } = {}) {
+  const size = (record: unknown) => JSON.stringify(record).length;
+  const fill = MIN_BYTES - 64 - size(recordAt(records - 1)) - size(recordAt(records));
+  const long = options.longNewest ? " ".padEnd(fill, "The retry path holds. ") : "";
+  const at = (seq: number) => recordAt(seq, seq === records ? long : "");
   const seen = { offered: undefined as unknown, binary: 0, textBytes: 0, binaryBytes: 0, opens: 0 };
   const session = {
     sessionId: CHAT,
@@ -71,9 +72,9 @@ function daemon(
     let from = before;
     while (from > 1 && events.length < limit) {
       const record = at(from - 1);
-      const size = JSON.stringify(record).length;
-      if (events.length > 0 && bytes + size > maxBytes) break;
-      bytes += size;
+      const bytes1 = size(record);
+      if (events.length > 0 && bytes + bytes1 > maxBytes) break;
+      bytes += bytes1;
       events.unshift(record);
       from -= 1;
     }
@@ -118,11 +119,20 @@ function daemon(
     seen.opens += 1;
     // With `closeAfterAttach`, a reconnect never opens: only the first socket's frames can draw the chat.
     if (options.closeAfterAttach && seen.opens > 1) return { readyState: 0, send() {}, close() {} } as any as WebSocket;
+    let listed = false;
+    let held: (() => void) | undefined;
     const socket: any = {
       readyState: 1,
       send(raw: string) {
         const message = JSON.parse(raw);
         if (message.id === undefined) return;
+        // The attach rides with the handshake (#55175), before the pane asks for the list, and a remote
+        // pane opens on the list: a link that drops before the list is answered opens nothing, compressed
+        // or not. So a dropping link answers the attach last, once the list is answered.
+        if (options.closeAfterAttach && message.method === "_acpmux/attach" && !listed) {
+          held = () => socket.send(raw);
+          return;
+        }
         queueMicrotask(() => {
           const text = JSON.stringify({
             jsonrpc: "2.0",
@@ -137,6 +147,11 @@ function daemon(
           } else {
             seen.textBytes += text.length;
             socket.onmessage?.({ data: text });
+          }
+          if (message.method === "_acpmux/watch" && !listed) {
+            listed = true;
+            held?.();
+            held = undefined;
           }
           // The link drops right after the attach reply fully arrived: a compressed one is still inflating.
           if (options.closeAfterAttach && message.method === "_acpmux/attach") {
