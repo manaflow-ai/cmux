@@ -18,6 +18,7 @@
 #    find; the push goes on, and CI's `web lint` job checks it (lint never stops a push). CMUX_WEB_LINT_STRICT=1
 #    refuses on a finding, as `scripts/web-lint.sh` by hand always does. Skip once with
 #    CMUX_WEB_LINT_SKIP_REASON="<the failing check and the base SHA where it also fails>".
+#    CMUX_WEB_LINT_REMOTE=1 leaves it to CI's remote web lint jobs and runs nothing here, unless STRICT=1.
 # 2. cmux-next checks (always): scripts/cmux-next/prepush-gate.py runs the static
 #    checks of the "cmux-next checks" CI job, ast-grep, SwiftFormat and SwiftLint
 #    on what the push changes and refuses a push that adds a violation. Skip once with
@@ -207,8 +208,8 @@ if [[ "${CMUX_PREPUSH_PASS_CACHE:-1}" != 0 ]]; then
         PASS_SOURCE="$(cd "$HOOK_DIR" && git hash-object -- pre-push web_lint_prepush.py cmux_next_prepush_gate.py \
             2>/dev/null || echo unreadable)"$'\n'
         PASS_SOURCE+="remote ${1:-} ${2:-}"$'\n'
-        for PASS_VAR in CMUX_WEB_LINT_SKIP_REASON CMUX_NEXT_CHECKS_SKIP_REASON CMUX_LOCAL_HEAVY_CHECKS \
-                CMUX_LOCAL_HEAVY_WHEN_FREE_GB CMUX_FAST_TIER_DISABLED CMUX_NEXT_GATE_LIMIT_SECONDS; do
+        for PASS_VAR in CMUX_WEB_LINT_SKIP_REASON CMUX_WEB_LINT_REMOTE CMUX_NEXT_CHECKS_SKIP_REASON \
+                CMUX_LOCAL_HEAVY_CHECKS CMUX_LOCAL_HEAVY_WHEN_FREE_GB CMUX_FAST_TIER_DISABLED CMUX_NEXT_GATE_LIMIT_SECONDS; do
             PASS_SOURCE+="$PASS_VAR=${!PASS_VAR-<unset>}"$'\n'
         done
         while IFS=' ' read -r PASS_LOCAL_REF PASS_LOCAL_SHA PASS_REMOTE_REF PASS_REMOTE_SHA; do
