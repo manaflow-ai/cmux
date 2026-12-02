@@ -6,10 +6,13 @@ public import AppKit
 /// ended with cmux in front after its give-back. Then it goes to the frontmost app that has a window, else Finder.
 public nonisolated struct NoActivateGiveBackTarget {
     public nonisolated init() {}
-    /// `previous` when it owns one of `windowOwners` (the owners of the on-screen normal windows, front to back), else
-    /// the first owner that is not `me`, else `finder`.
-    public static func choose(previous: pid_t?, windowOwners: [pid_t], me: pid_t, finder: pid_t?) -> pid_t? {
-        if let previous, windowOwners.contains(previous) { return previous }
+    /// `previous` when it owns one of `windowOwners` (the owners of the on-screen normal windows, front to back) or of
+    /// `elsewhere` (the owners of normal windows on another Space, or of a full-screen window cmux's Space hides), else
+    /// the first of `windowOwners` that is not `me`, else `finder`. Activating an app whose window is on another Space
+    /// takes the person back to that Space, as the hand-back did before it looked at windows.
+    public static func choose(previous: pid_t?, windowOwners: [pid_t], elsewhere: Set<pid_t> = [], me: pid_t,
+                              finder: pid_t?) -> pid_t? {
+        if let previous, windowOwners.contains(previous) || elsewhere.contains(previous) { return previous }
         return windowOwners.first { $0 != me } ?? finder
     }
 
@@ -28,13 +31,32 @@ public nonisolated struct NoActivateGiveBackTarget {
                   let layer = window[kCGWindowLayer as String] as? Int else { continue }
             if layer == 0 { owners.append(pid) } else if layer < 0 { desktopOwners.append(pid) }
         }
+        // Read only when the previous app has no window on this Space: its window on another Space, or in full screen,
+        // is not on screen while cmux's Space is (review at f061534e).
+        var elsewhere: Set<pid_t> = []
+        if !owners.contains(previous.processIdentifier) {
+            let options: CGWindowListOption = [.optionAll, .excludeDesktopElements]
+            let all = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+            for window in all where (window[kCGWindowLayer as String] as? Int) == 0 && isNormal(window) {
+                if let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value { elsewhere.insert(pid) }
+            }
+        }
         // Finder draws the desktop (windows below every app's), so its owner is found there, with no process scan.
         let finder = desktopOwners.lazy.compactMap { NSRunningApplication(processIdentifier: $0) }
             .first { $0.bundleIdentifier == "com.apple.finder" }
-        let chosen = choose(previous: previous.processIdentifier, windowOwners: owners,
+        let chosen = choose(previous: previous.processIdentifier, windowOwners: owners, elsewhere: elsewhere,
                             me: ProcessInfo.processInfo.processIdentifier, finder: finder?.processIdentifier)
         guard let chosen, chosen != previous.processIdentifier else { return previous }
         if chosen == finder?.processIdentifier, let finder { return finder }
         return NSRunningApplication(processIdentifier: chosen) ?? previous
+    }
+
+    /// A window a person can be given back to: drawn (alpha above 0) and larger than a sliver. A menu-bar agent's
+    /// off-screen helper window (no alpha, or a 1-point frame) does not count.
+    private static func isNormal(_ window: [String: Any]) -> Bool {
+        let alpha = (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0
+        guard alpha > 0, let bounds = window[kCGWindowBounds as String] as? [String: Any],
+              let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
+        return rect.width >= 40 && rect.height >= 40
     }
 }

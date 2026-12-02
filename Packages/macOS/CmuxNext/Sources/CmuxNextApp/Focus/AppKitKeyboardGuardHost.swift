@@ -18,9 +18,6 @@ nonisolated final class NoActivateApplicationReference: @unchecked Sendable { //
 /// The AppKit host: global input state and cooperative activation.
 @MainActor
 final class AppKitKeyboardGuardHost: NoActivateKeyboardGuard.Host {
-    /// True once the guard stopped (an update relaunch's startup ended): a hand-back still queued
-    /// then does nothing, so it never undoes the click that ended it.
-    var stopped: () -> Bool = { false }
     var mouseButtonDown: Bool { SyntheticInput.hardwareButtons != 0 }
     var commandHeld: Bool { NSEvent.modifierFlags.contains(.command) }
     var isAppActive: Bool { NSApp.isActive }
@@ -31,13 +28,13 @@ final class AppKitKeyboardGuardHost: NoActivateKeyboardGuard.Host {
         intentWait.schedule(after: delay) { @MainActor in body() }
     }
 
-    func giveActivationBack(to app: NSRunningApplication?) {
+    func giveActivationBack(to app: NSRunningApplication?, while applies: @escaping @MainActor @Sendable () -> Bool) {
         // Deactivate synchronously so the guard never retains the keyboard. The handoff is deferred: off the main actor a
         // previous app with no window on screen gives way to one that has one (NoActivateGiveBackTarget), then it activates.
         NSApp.deactivate()
         NoActivateGiveBackTarget.resolve(app) { target in
-            MainDelivery().run { [weak self] in
-                guard self?.stopped() != true, !target.isTerminated else { return }
+            MainDelivery().run {
+                guard applies(), !target.isTerminated else { return }
                 NSApp.yieldActivation(to: target)
                 _ = target.activate(from: .current, options: [])
             }

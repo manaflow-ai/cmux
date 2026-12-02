@@ -10,10 +10,14 @@ struct NoActivateKeyboardGuardTests {
         var isAppActive = true
         var now: ContinuousClock.Instant = .now
         var handedBackTo: NSRunningApplication?
+        /// The last hand-back's check, as the AppKit host reads it when the hand-back runs.
+        var handBackApplies: (@MainActor @Sendable () -> Bool)?
         var scheduled: [(delay: Duration, body: @MainActor @Sendable () -> Void)] = []
 
-        func giveActivationBack(to app: NSRunningApplication?) {
+        func giveActivationBack(to app: NSRunningApplication?,
+                                while applies: @escaping @MainActor @Sendable () -> Bool) {
             handedBackTo = app
+            handBackApplies = applies
         }
 
         func schedule(after delay: Duration, _ body: @escaping @MainActor @Sendable () -> Void) {
@@ -302,5 +306,34 @@ struct NoActivateKeyboardGuardTests {
         #expect(NoActivateGiveBackTarget.choose(previous: universalControl, windowOwners: [me], me: me, finder: finder) == finder,
                 "only cmux has a window: Finder")
         #expect(NoActivateGiveBackTarget.choose(previous: universalControl, windowOwners: [], me: me, finder: finder) == finder)
+        // Review at f061534e: an app whose window is on another Space (or in full screen) has none on cmux's
+        // Space, and still gets the keyboard back; activating it takes the person back to its Space.
+        let elsewhere = NoActivateGiveBackTarget.choose(previous: 7, windowOwners: [me, 9], elsewhere: [7], me: me,
+                                                        finder: finder)
+        #expect(elsewhere == 7, "an app with its window on another Space gave the keyboard to the app in front here")
+    }
+
+    /// Review at f061534e: the hand-back resolves its target off the main actor, so a click on cmux can land
+    /// before it runs. A hand-back resolved across the person's choice of the app does nothing, and so does one
+    /// resolved after the guard stopped.
+    @Test func aHandBackStillOnItsWayDoesNothingOnceThePersonChoseTheApp() throws {
+        let host = Host()
+        let guardian = NoActivateKeyboardGuard(host: host, frontmost: NSRunningApplication.current, frontmostPID: 7)
+        guardian.start() // the launch's activation goes back at once
+        let applies = try #require(host.handBackApplies)
+        #expect(applies(), "a hand-back with nothing after it was dropped")
+
+        guardian.appDidResignActive()
+        host.mouseButtonDown = true // a click on cmux while the hand-back's lookup runs
+        host.now = host.now + .seconds(3)
+        guardian.appDidBecomeActive()
+        #expect(!applies(), "the hand-back resolved after the click took the app away from the person")
+
+        let stopping = Host()
+        let stopped = NoActivateKeyboardGuard(host: stopping, frontmost: NSRunningApplication.current, frontmostPID: 7)
+        stopped.start()
+        let late = try #require(stopping.handBackApplies)
+        stopped.isEnabled = false
+        #expect(!late(), "a hand-back resolved after the guard stopped still ran")
     }
 }
