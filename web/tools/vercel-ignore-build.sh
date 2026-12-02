@@ -8,7 +8,8 @@
 # with "No web build inputs changed": expected for a main commit outside web/.
 # A production deployment cancelled before it clones (no build log) is
 # .github/workflows/classic-deploy-guard.yml refusing the commit instead; its run
-# on that push names why.
+# on that push names why. That guard judges only commits after the one cmux.com
+# serves, so commits already live do not block later deploys.
 
 previous_sha="${VERCEL_GIT_PREVIOUS_SHA:-}"
 current_sha="${VERCEL_GIT_COMMIT_SHA:-HEAD}"
