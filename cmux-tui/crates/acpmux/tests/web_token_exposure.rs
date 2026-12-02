@@ -36,6 +36,7 @@ async fn client(origin: Origin) -> (mpsc::Sender<String>, mpsc::Receiver<String>
     cfg.peers.insert(
         "p".into(),
         PeerConfig {
+            paused: false,
             link_host: None,
             wireguard: None,
             url: format!("ws://127.0.0.1:1/?token={PEER_TOKEN}"),
@@ -50,6 +51,7 @@ async fn client(origin: Origin) -> (mpsc::Sender<String>, mpsc::Receiver<String>
     cfg.peers.insert(
         "q".into(),
         PeerConfig {
+            paused: false,
             link_host: None,
             wireguard: None,
             url: format!("ws://user:{PEER_TOKEN}@127.0.0.1:2/"),

@@ -504,6 +504,8 @@ async fn world(tag: &str, route: Route) -> World {
             let b_service: SocketAddr = "10.77.0.2:4100".parse().unwrap();
             let wg_peer =
                 |key: String, endpoint: SocketAddr, address: SocketAddr, url: String| PeerConfig {
+                    paused: false,
+                    paused: false,
                     link_host: None,
                     url,
                     wireguard: Some(StaticPeer {
