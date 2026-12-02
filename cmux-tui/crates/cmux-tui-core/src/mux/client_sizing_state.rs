@@ -4,6 +4,9 @@ use super::*;
 
 pub(super) type ClientSurfaceSizes = HashMap<SurfaceId, HashMap<u64, (u16, u16)>>;
 
+/// Size-report update payload: (changed, name, kind, previous size).
+pub(crate) type ClientSizeUpdate = (bool, Option<String>, Option<String>, Option<(u16, u16)>);
+
 pub(super) type SurfaceResizeAcceptance = (bool, Option<u64>);
 
 pub(super) type AppliedClientSize =
@@ -23,7 +26,7 @@ pub(super) struct ClientResizeRequest {
 
 pub(super) struct PreparedControlClientResize {
     pub(super) request: ClientResizeRequest,
-    pub(super) attached: Option<crate::server::ClientSizeUpdate>,
+    pub(super) attached: Option<ClientSizeUpdate>,
 }
 
 pub(super) enum SurfaceResizeRestore {
@@ -51,7 +54,7 @@ pub(crate) struct ControlClientResize {
     pub accepted: bool,
     pub reservation_id: Option<u64>,
     pub effective_size: Option<(u16, u16)>,
-    pub attached: Option<crate::server::ClientSizeUpdate>,
+    pub attached: Option<ClientSizeUpdate>,
     pub rollback: ClientSizeRollback,
 }
 
@@ -149,8 +152,10 @@ pub(super) struct ClientSizingState {
     /// The settings revision `host_policy` was read at.
     pub(super) host_policy_revision: Option<u64>,
     /// Placements an agent's layout change may have just shrunk, with when
-    /// (`terminal_sizing/agent_layout_hold.rs`).
-    pub(super) agent_layout_marks: HashMap<SurfaceId, Instant>,
+    /// and the change's number (`terminal_sizing/agent_layout_hold.rs`).
+    pub(super) agent_layout_marks: HashMap<SurfaceId, (Instant, u64)>,
+    /// The number of the last agent layout change that set marks.
+    pub(super) agent_layout_changes: u64,
 }
 
 /// Host participant id of one client's view of one terminal placement. The

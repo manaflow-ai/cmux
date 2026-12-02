@@ -25,14 +25,15 @@ final class PageInfoPanel: NativePopupPanel {
 /// around it (``PopupHostView``).
 final class PageInfoCardView: NSView {
     private let body: OverlayBackingView
-    /// The card's material: glass, or opaque under Reduce Transparency.
+    /// The card's material: the menu glass every cmux menu and popover is (no rim), or opaque
+    /// under Reduce Transparency.
     let glass: OverlaySurfaceView
     private var content: NSView?
 
     override init(frame: NSRect) {
         let body = OverlayBackingView()
         self.body = body
-        glass = Glass.makeOverlayPanel(content: body, cornerRadius: PageInfoStyle.cornerRadius, tone: .neutralGlass(.transient))
+        glass = Glass.makeMenuPanel(content: body, cornerRadius: PageInfoStyle.cornerRadius)
         super.init(frame: frame)
         glass.translatesAutoresizingMaskIntoConstraints = true
         glass.autoresizingMask = [.width, .height]
@@ -50,7 +51,13 @@ final class PageInfoCardView: NSView {
     /// The glass tint of the bubble's theme scope (the panel adopts the omnibar's scope when it
     /// opens).
     private func applyColors() {
-        performWithTheme { glass.applyTheme() }
+        performWithTheme {
+            glass.applyTheme()
+            // Chrome's bubble is opaque (`kColorBubbleBackground`): its surface over the glass, in the card's corner.
+            body.layer?.backgroundColor = PageInfoStyle.chromeSurface?.cgColor
+            body.layer?.cornerRadius = PageInfoStyle.cornerRadius
+            body.layer?.cornerCurve = .continuous
+        }
     }
 
     @available(*, unavailable)

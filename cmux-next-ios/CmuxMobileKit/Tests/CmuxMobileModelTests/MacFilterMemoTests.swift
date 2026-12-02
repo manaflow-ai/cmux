@@ -33,6 +33,8 @@ import Testing
         #expect(memo.nameComputations == 2)
     }
 
+    // Rust's reachability rules link on iOS only.
+    #if os(iOS)
     @Test func filterRowsMatchTheMenuTextOnlineFirst() {
         let entries = MacFilterMemo().entries(input())
         #expect(entries.map(\.id) == ["bbbb-2222", "cccc-3333", "aaaa-1111"])
@@ -40,6 +42,7 @@ import Testing
         #expect(entries[1].detail == "Online · Not connected")
         #expect(entries[2] == .init(id: "aaaa-1111", title: "Aziz's MacBook Pro 1111", detail: "Last seen 4m ago"))
     }
+    #endif
 
     @Test func filterRowsRecomputeOnlyWhenTheirInputsChange() {
         let memo = MacFilterMemo()

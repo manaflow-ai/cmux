@@ -28,6 +28,7 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use cmux_rd_link::dlink::TurnName;
+use cmux_remote::provider::BoundCredential;
 use serde_json::{Value, json};
 use url::Url;
 use zeroize::Zeroizing;
@@ -66,6 +67,40 @@ pub(super) struct CarrierAnswer {
     /// `ssh`: the ssh backup carrier's candidate, when the platform sent a
     /// well-formed one.
     pub ssh: Option<SshCandidate>,
+    /// The platform's own split of the ask, from its `server-timing` header
+    /// (POST /carrier: auth, resume, scope, sign) as `name:ms,...`
+    /// ([`ticket_split`]); `None` for a handed-over answer or a platform
+    /// that sends none. Durations only.
+    pub server_timing: Option<String>,
+}
+
+/// The longest `server-timing` split kept, in steps.
+const SPLIT_MAX_STEPS: usize = 8;
+
+/// A `server-timing` header (`auth;dur=3, scope;dur=1400`) as `auth:3,scope:1400`: each
+/// entry whose name is 1 to 16 lowercase letters or `_` and whose `dur` is a number (its
+/// whole ms), at most [`SPLIT_MAX_STEPS`]; `None` when none is. Nothing else of the header
+/// is kept, so the phases line it goes on stays one token.
+pub(super) fn ticket_split(header: &str) -> Option<String> {
+    let steps: Vec<String> = header
+        .split(',')
+        .filter_map(|entry| {
+            let mut parts = entry.trim().split(';');
+            let name = parts.next()?.trim();
+            if name.is_empty()
+                || name.len() > 16
+                || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+            {
+                return None;
+            }
+            let dur = parts.find_map(|p| p.trim().strip_prefix("dur="))?;
+            let whole = dur.trim().split('.').next()?;
+            let ms: u64 = whole.parse().ok()?;
+            Some(format!("{name}:{ms}"))
+        })
+        .take(SPLIT_MAX_STEPS)
+        .collect();
+    (!steps.is_empty()).then(|| steps.join(","))
 }
 
 /// The answer's ssh candidate: the machine's sshd at its team mesh address.
@@ -246,6 +281,7 @@ impl std::fmt::Debug for CarrierAnswer {
             .field("vmk", &self.vmk)
             .field("rd_link", &self.rd_link)
             .field("ssh", &self.ssh)
+            .field("server_timing", &self.server_timing)
             .finish_non_exhaustive()
     }
 }
@@ -265,7 +301,18 @@ impl SourceError {
     pub(super) fn fatal(detail: impl Into<String>) -> Self {
         Self { retryable: false, detail: detail.into() }
     }
+
+    /// ssh-endpoint's 503 `cloud.machine.ssh_mesh_pending` (cmux-platform#2780):
+    /// the VM's mesh access rules do not admit devices yet, so a key would
+    /// time out at the ssh hop; asked again shortly, it is admitted.
+    pub(super) fn is_mesh_pending(&self) -> bool {
+        self.retryable && self.detail.contains(SSH_MESH_PENDING)
+    }
 }
+
+/// cmux-platform's fixed code for a carrier key refused until the mesh's
+/// access rules cover the VM (`SshEndpointRoute.ts` `mesh_pending`).
+pub(super) const SSH_MESH_PENDING: &str = "cloud.machine.ssh_mesh_pending";
 
 /// base64url (no padding) of a 32-byte key, as the platform spells it.
 pub(super) fn key_text(key: &[u8; 32]) -> String {
@@ -352,6 +399,7 @@ pub(super) fn parse_answer(value: &Value) -> Result<CarrierAnswer, String> {
         vmk,
         rd_link,
         ssh,
+        server_timing: None,
     })
 }
 
@@ -402,6 +450,30 @@ pub(super) trait CarrierSource: Send + Sync {
         _timeout: Duration,
     ) -> Result<ExecReply, SourceError> {
         Err(SourceError::fatal("this source runs no command"))
+    }
+
+    /// `machine`'s status (`running`, `paused`, ...) from the platform's
+    /// machine read (`POST /v1/read` `cloud.machine.get`), which wakes no
+    /// machine: what `carrier serve`'s quiet socket reads before it dials
+    /// ([`super::serve_quiet`]). A source without it reads nothing.
+    async fn machine_status(&self, _machine: &str) -> Result<String, SourceError> {
+        Err(SourceError::fatal("this source reads no machine"))
+    }
+}
+
+/// The machine read's answer (`{op, value: {status, ...}, stream, revision}`):
+/// its status, else why there is none.
+pub(super) fn read_machine_status(status: u16, body: &Value) -> Result<String, SourceError> {
+    if status == 200
+        && let Some(text) = body.pointer("/value/status").and_then(Value::as_str)
+    {
+        return Ok(text.to_owned());
+    }
+    let detail = format!("the machine read answered HTTP {status}");
+    if matches!(status, 408 | 429 | 500..=599) {
+        Err(SourceError::retry(detail))
+    } else {
+        Err(SourceError::fatal(detail))
     }
 }
 
@@ -489,10 +561,14 @@ impl HttpSource {
         team: Option<String>,
     ) -> Result<Self, String> {
         let _ = rustls::crypto::ring::default_provider().install_default();
+        let space = cmux_build_space::headers().map_err(|e| e.to_string())?;
         // A black-holed SYN costs 1 s per address, then a new socket (`connect_retry`); the last
-        // try connects with no connect timeout.
+        // try connects with no connect timeout. Both clients carry the space, and go through the
+        // system's proxy when it names one for the platform (macOS PAC included; `cmux-proxy`).
         let clients = cmux_cloud_client::connect_retry::Clients::build(|| {
-            reqwest::Client::builder()
+            cmux_egress::client_builder("cmux_tui::carrier::answer")
+                .proxy(reqwest::Proxy::custom(cmux_proxy::proxy::http_proxy_url))
+                .default_headers(space.clone())
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(FETCH_TIMEOUT)
                 .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
@@ -548,7 +624,20 @@ impl HttpSource {
         body: &Value,
         timeout: Duration,
     ) -> Result<(u16, Value), SourceError> {
+        let (status, body, _) = self.post_timed(path, body, timeout).await?;
+        Ok((status, body))
+    }
+
+    /// [`Self::post_within`], with the answer's `server-timing` header as [`ticket_split`] reads it.
+    async fn post_timed(
+        &self,
+        path: &str,
+        body: &Value,
+        timeout: Duration,
+    ) -> Result<(u16, Value, Option<String>), SourceError> {
         let credential = self.request_credential().await?;
+        // The proxy answer, asked off this thread once; later requests read it cached.
+        cmux_proxy::proxy::warm(&self.api).await;
         let mut request = self
             .clients
             .fast
@@ -564,7 +653,12 @@ impl HttpSource {
             .await
             .map_err(|_| SourceError::retry("cmux-platform did not answer"))?;
         let status = response.status().as_u16();
-        Ok((status, response.json().await.unwrap_or(Value::Null)))
+        let split = response
+            .headers()
+            .get("server-timing")
+            .and_then(|value| value.to_str().ok())
+            .and_then(ticket_split);
+        Ok((status, response.json().await.unwrap_or(Value::Null), split))
     }
 
     /// Who the current credential names, read afresh (a stdin token, else
@@ -616,12 +710,18 @@ impl CarrierSource for HttpSource {
         noise_key: Option<&[u8; 32]>,
     ) -> Result<CarrierAnswer, SourceError> {
         let body = match noise_key {
-            Some(key) => json!({ "noise_key": key_text(key) }),
+            // `bind_grant`: the Connect ticket names this grant, so the relay
+            // admits the Connect only with it (cmuxterm-hq#19075); a platform
+            // that does not bind answers the same unbound ticket.
+            Some(key) => json!({ "noise_key": key_text(key), "bind_grant": true }),
             None => json!({}),
         };
-        let (status, body) =
-            self.post(&format!("/v1/cloud/machines/{machine}/carrier"), &body).await?;
-        read_reply(status, &body)
+        let (status, body, split) = self
+            .post_timed(&format!("/v1/cloud/machines/{machine}/carrier"), &body, FETCH_TIMEOUT)
+            .await?;
+        let mut answer = read_reply(status, &body)?;
+        answer.server_timing = split;
+        Ok(answer)
     }
 
     async fn ssh_endpoint(
@@ -653,6 +753,12 @@ impl CarrierSource for HttpSource {
             .await?;
         read_exec(status, &body)
     }
+
+    async fn machine_status(&self, machine: &str) -> Result<String, SourceError> {
+        let body = json!({ "op": "cloud.machine.get", "params": { "machine": machine } });
+        let (status, body) = self.post("/v1/read", &body).await?;
+        read_machine_status(status, &body)
+    }
 }
 
 pub(super) fn now_unix() -> u64 {
@@ -661,24 +767,61 @@ pub(super) fn now_unix() -> u64 {
 
 /// The relay credential for each control connect and allocation: one
 /// ticket reused until [`TICKET_MARGIN_SECS`] before it expires, then a
-/// fresh ticket-only fetch (no grant is minted for a ticket).
+/// fresh fetch. A ticket that names its grant (`bind_grant`, cmuxterm-hq#19075)
+/// travels with that grant, which the relay spends once per lane, for at most
+/// [`GRANT_LANES`] lanes: after that many allocations, or once it expires, the
+/// pair is fetched afresh with the device key, which mints a new grant. An
+/// unbound ticket is renewed by a ticket-only fetch, as before.
 pub(super) struct TicketCache {
     source: Arc<dyn CarrierSource>,
     machine: String,
-    held: Mutex<Option<(Zeroizing<String>, u64)>>,
+    key: [u8; 32],
+    held: Mutex<Option<Held>>,
+}
+
+/// The lanes the relay admits on one grant (cmux-platform
+/// workers/cmux-remote-relay/src/grant.rs `MAX_GRANT_LANES`).
+pub(super) const GRANT_LANES: u32 = 4;
+
+struct Held {
+    ticket: Zeroizing<String>,
+    grant: Option<Zeroizing<String>>,
+    expires_at: u64,
+    /// Allocations this pair was handed out for (counted only when bound).
+    uses: u32,
+}
+
+impl Held {
+    fn of(answer: CarrierAnswer) -> Self {
+        let grant = answer.grant.filter(|_| ticket_names_grant(&answer.ticket));
+        Self { ticket: answer.ticket, grant, expires_at: answer.expires_at, uses: 0 }
+    }
+}
+
+/// Whether a `v2.<claims>.<mac>` relay ticket's claims name a grant. The
+/// claims are not secret; the relay checks the MAC.
+pub(super) fn ticket_names_grant(ticket: &str) -> bool {
+    let mut parts = ticket.split('.');
+    let (Some("v2"), Some(claims), Some(_), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    URL_SAFE_NO_PAD
+        .decode(claims)
+        .ok()
+        .and_then(|claims| serde_json::from_slice::<Value>(&claims).ok())
+        .is_some_and(|claims| claims.get("grant").is_some_and(Value::is_string))
 }
 
 impl TicketCache {
     pub(super) fn new(
         source: Arc<dyn CarrierSource>,
         machine: String,
+        key: [u8; 32],
         first: &CarrierAnswer,
     ) -> Arc<Self> {
-        Arc::new(Self {
-            source,
-            machine,
-            held: Mutex::new(Some((first.ticket.clone(), first.expires_at))),
-        })
+        Arc::new(Self { source, machine, key, held: Mutex::new(Some(Held::of(first.clone()))) })
     }
 
     /// A ticket that is good for at least the margin at `now` (Unix seconds).
@@ -686,18 +829,49 @@ impl TicketCache {
         now.saturating_add(TICKET_MARGIN_SECS) < expires_at
     }
 
+    /// The ticket alone, for a control socket's authentication: it spends no
+    /// grant.
+    #[cfg(test)]
     pub(super) async fn ticket(&self) -> Result<String, ()> {
-        if let Some((ticket, expires_at)) =
-            self.held.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
-            && Self::usable(*expires_at, now_unix())
+        self.take(false).await.map(|credential| credential.ticket.to_string())
+    }
+
+    /// The ticket and its grant, for one lane's allocation.
+    pub(super) async fn credential(&self) -> Result<BoundCredential, ()> {
+        self.take(true).await
+    }
+
+    async fn take(&self, allocation: bool) -> Result<BoundCredential, ()> {
         {
-            return Ok(ticket.to_string());
+            let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(pair) = held.as_mut()
+                && Self::usable(pair.expires_at, now_unix())
+                && (pair.grant.is_none() || !allocation || pair.uses < GRANT_LANES)
+            {
+                if allocation && pair.grant.is_some() {
+                    pair.uses += 1;
+                }
+                return Ok(BoundCredential {
+                    ticket: pair.ticket.clone(),
+                    grant: pair.grant.clone(),
+                });
+            }
         }
-        let answer = self.source.fetch(&self.machine, None).await.map_err(|_| ())?;
-        let ticket = answer.ticket.to_string();
-        *self.held.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some((answer.ticket, answer.expires_at));
-        Ok(ticket)
+        let bound = self
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|pair| pair.grant.is_some());
+        let key = bound.then_some(&self.key);
+        let answer = self.source.fetch(&self.machine, key).await.map_err(|_| ())?;
+        let mut pair = Held::of(answer);
+        if allocation && pair.grant.is_some() {
+            pair.uses = 1;
+        }
+        let credential = BoundCredential { ticket: pair.ticket.clone(), grant: pair.grant.clone() };
+        *self.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(pair);
+        Ok(credential)
     }
 }
 

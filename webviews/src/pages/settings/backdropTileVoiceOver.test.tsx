@@ -7,7 +7,8 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle } = await import("./testing");
+const { renderCard, settle } = await import("./testing");
+const { Backdrops } = await import("./components/HostCards");
 
 const described = (tile: HTMLElement) =>
   (tile.getAttribute("aria-describedby") ?? "")
@@ -17,7 +18,7 @@ const described = (tile: HTMLElement) =>
     .join(" ");
 
 test("a moving wallpaper's tile says it is a video; a still one says nothing extra", async () => {
-  const page = await renderPage({ path: "/settings/personalization" });
+  const page = await renderCard(<Backdrops />);
   const video = page.container.querySelector<HTMLButtonElement>('[aria-label="Sonoma Graphic"]')!;
   expect(described(video)).toBe("Video");
   const still = page.container.querySelector<HTMLButtonElement>('[aria-label="The Starry Night"]')!;
@@ -29,7 +30,7 @@ test("a moving wallpaper's tile says it is a video; a still one says nothing ext
 });
 
 test("a wallpaper macOS has not downloaded says where a click takes you", async () => {
-  const page = await renderPage({ path: "/settings/personalization" });
+  const page = await renderCard(<Backdrops />);
   await act(async () =>
     page.provider.setHost({
       ...page.provider.host,

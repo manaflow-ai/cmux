@@ -23,6 +23,13 @@ public nonisolated enum GroupColor: String, CaseIterable, Codable, Hashable, Sen
     case cyan
     case orange
 
+    /// A stored workspace color: a palette name in any case, `gray` for `grey` as the sidebar reads
+    /// it. Nil for no color or a name outside the palette.
+    public init?(stored: String?) {
+        guard let name = stored?.lowercased() else { return nil }
+        self.init(rawValue: name == "gray" ? "grey" : name)
+    }
+
     /// A stable palette color for an unbranded harness or session mark. Groups with no
     /// user-chosen color use `GroupTint.none` and never call this fallback.
     public static func unset(id: String) -> GroupColor {
@@ -61,33 +68,30 @@ public nonisolated enum GroupColor: String, CaseIterable, Codable, Hashable, Sen
     public var wash: NSColor { swatch.withAlphaComponent(0.09) }
 
     /// Where a group color draws: the color itself, or a background that carries text.
-    public enum Role: Sendable {
+    public enum Role: String, Sendable {
         case swatch
         case fill
     }
 
     /// The color in its light or dark variant (`swatch`, `fill`), in sRGB: the vibrant palette's color, and for a
-    /// background that carries text, that color taken toward the sidebar's black or white.
+    /// background that carries text, that color taken toward the sidebar's black or white
+    /// (`tokens.group_color_rgb`; the vibrant tables live in cmux-design-core).
     public func rgb(_ role: Role, dark: Bool) -> ThemeRGB {
-        let swatch = ThemeRGB(hex: dark ? Self.vibrantDark[self] ?? 0xA1A1AA : Self.vibrantLight[self] ?? 0x8E8E93)
-        return switch role {
-        case .swatch: swatch
-        case .fill: dark ? swatch.mixed(toward: ThemeRGB(hex: 0x1C1C1E), 0.55) : swatch.mixed(toward: .white, 0.7)
-        }
+        Self.rgbTable[RGBRequest(color: self, role: role.rawValue, dark: dark)] ?? WireColor.neutral.rgb
     }
 
-    /// The vibrant palette on dark glass: OKLCH lightness 0.72 at the most chroma sRGB holds (0.19), yellow and
-    /// orange lighter, since a dark veil turns a darker warm hue brown or olive (the group color gallery, 2026-11-07).
-    static let vibrantDark: [GroupColor: UInt32] = [
-        .grey: 0xA1A1AA, .red: 0xFD7273, .orange: 0xFE843D, .yellow: 0xF5BA14, .green: 0x20C45F,
-        .cyan: 0x14BBC2, .blue: 0x62A7FD, .purple: 0xB28BFD, .pink: 0xF46CBF,
-    ]
+    private nonisolated struct RGBRequest: Encodable, Hashable, Sendable {
+        let color: GroupColor
+        let role: String
+        let dark: Bool
+    }
 
-    /// The vibrant palette on light glass: OKLCH lightness 0.66, chroma 0.16.
-    static let vibrantLight: [GroupColor: UInt32] = [
-        .grey: 0x8E8E93, .red: 0xE36364, .orange: 0xE57431, .yellow: 0xD6A20A, .green: 0x33AC5A,
-        .cyan: 0x10A6AD, .blue: 0x4693F1, .purple: 0x9F79E6, .pink: 0xD465A8,
-    ]
+    /// Every token's colour in both roles and variants, resolved once: the sidebar reads it while drawing.
+    private nonisolated static let rgbTable: [RGBRequest: ThemeRGB] = Dictionary(uniqueKeysWithValues:
+        allCases.flatMap { color in [Role.swatch, .fill].flatMap { role in [false, true].map { dark in
+            let request = RGBRequest(color: color, role: role.rawValue, dark: dark)
+            return (request, runGroupOp("group_color_rgb", request, else: WireColor.neutral).rgb)
+        } } })
 
     /// Hue in degrees and relative chroma. Grey has no chroma.
     private var hueAndChroma: (hue: CGFloat, chroma: CGFloat) {

@@ -4,6 +4,7 @@ import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextLayout
+import CmuxNextTabs
 import CmuxNextWindowRules
 
 /// Pane and split actions (category `.pane` except columns and screens):
@@ -71,6 +72,11 @@ enum PaneHandlers {
     /// that side. A shown workspace focuses the new pane.
     static func split(_ ctx: AppActionContext, _ invocation: ActionInvocation, direction: PaneDirection, insertion: DividerInsertion? = nil) {
         guard let pane = ctx.daemonPane(invocation) else { return }
+        // A person's split of a Cloud tab is a terminal on its machine, never a split of this Mac's pane (cmux#57249);
+        // a divider's Insert New names its place.
+        let splitDirection: SplitDirection = (direction == .down || direction == .up) ? .down : .right
+        if CloudFrontedChats.openOnCloud(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil, cwd: invocation["cwd"]?.stringValue,
+                                         split: splitDirection, services: ctx.services) { return }
         // The pane's own daemon: a CLI run can target a pane of a machine
         // other than the active window's.
         let daemon = ctx.services.daemon(for: pane)
@@ -132,9 +138,7 @@ enum PaneHandlers {
             break
         }
         let axis: SplitAxis = plan.horizontal ? .horizontal : .vertical
-        let sizing = insertion?.sizing ?? controller.flatMap { controller in
-            content?.layoutModel.splitSizingChanges(splitting: controller.layoutPaneID, axis: axis)
-        } ?? []
+        let sizing = insertion?.sizing ?? controller.flatMap { content?.layoutModel.splitSizingChanges(splitting: $0.layoutPaneID, axis: axis) } ?? []
         let daemonDirection = SplitDirection(rawValue: plan.daemonDirection) ?? .right
         let swapTowards = plan.swapTowards.flatMap(PaneDirection.init(rawValue:))
         let intent = content?.beginFocusIntent()
@@ -169,6 +173,7 @@ enum PaneHandlers {
         let work: ActionWork = Task {
             var landed = false
             defer { ctx.services.keyRouter.creationInputCoordinator.resolve(keys, landed: landed, in: window) }
+            defer { content?.layoutModel.settleSplitSizing(shownSizing, landed: landed) } // sent once the split landed, else dropped
             await previous?.value
             do {
                 let created = if let intended {
@@ -179,13 +184,10 @@ enum PaneHandlers {
                 BenchSpans.mark(provisional == nil ? "split.reply" : "split.reply.optimistic")
                 if provisional == nil { content?.expectFocus(on: created.surface, generation: intent) }
                 landed = true
-                if let shownSizing { content?.layoutModel.commitSplitSizing(shownSizing) }
                 return nil
             } catch is PaneSplitCancelled {
-                if let shownSizing { content?.layoutModel.cancelSplitSizing(shownSizing) }
                 return nil // the person closed the new pane first
             } catch {
-                if let shownSizing { content?.layoutModel.cancelSplitSizing(shownSizing) }
                 logger.error("split failed: \(String(describing: error), privacy: .public)")
                 return .create("split", error)
             }

@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// The spare Chromium window and the page made ahead in it (`CEFSpareWindow`), for the warmup that
@@ -63,11 +64,20 @@ extension CEFEngine {
         set { CEFRuntime.shared.arriving.onSettled = newValue }
     }
 
-    /// Memory pressure holds the spare page (`CEFSpareWindow.holdPages`): true closes the waiting one
-    /// and makes none; false lets the next idle moment make it again.
-    public func holdSparePages(_ held: Bool) {
-        CEFRuntime.shared.spareWindow.holdPages(held)
+    /// Memory pressure from `events` holds the spare page (`CEFSpareWindow.follow`: closed, and none made until normal).
+    public func followMemoryPressure(_ events: MemoryPressureEvents) {
+        CEFRuntime.shared.spareWindow.follow(events)
     }
+
+    /// A web tab is likely soon (`ChromiumWarmup.webTabLikely`): a web spare window and page released while no
+    /// web page was live (`CEFSpareWindow.webPagesChanged`) are asked for again at the next idle moment.
+    public func webPageLikely() {
+        CEFRuntime.shared.spareWindow.webPageLikely(runtime: .shared)
+    }
+
+    /// `held`, `pending` (no web page is live; the quiet period runs) or `released` (the web spare window and
+    /// page closed while no web page is live) (`debug.cef` `spare_release`).
+    public var spareReleaseState: String { CEFRuntime.shared.spareWindow.releaseState }
 
     /// `none`, `creating`, `live`, `taken` or `closed` (`debug.cef`).
     public var spareWindowState: String { CEFRuntime.shared.spareWindow.state.rawValue }

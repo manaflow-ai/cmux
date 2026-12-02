@@ -86,6 +86,7 @@ import Testing
         #expect(plan.reconfigure.isEmpty)
     }
 
+    #if os(iOS)
     // MARK: Snapshot edits
 
     @Test func aLiveInsertIsAnEditNotARebuild() {
@@ -106,6 +107,8 @@ import Testing
     @Test func aReSortRebuilds() {
         #expect(FeedSnapshotEdit(old: ["a", "b", "c"], new: ["b", "a", "c"]) == nil)
     }
+
+    #endif
 
     /// Only events never shown before count for the "N new" pill (an undone Done does not).
     @Test func onlyNeverSeenEventsAreNew() {

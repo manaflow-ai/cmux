@@ -44,6 +44,9 @@ extension AppActions {
             guard let chief = routing.chiefConversation else { return registry.refuse(RefusalStrings.homeNotReady) }
             openToWrite(chief, draft: routing.compose(HomeMessageRouting.quoted(text), into: chief), services)
         })
+        // No Send to Chief in menus (Lawrence, 2026-12-01; Send To… reaches Chief). The pinned FFI still
+        // places it until the re-pin carries the catalog removal; step B then deletes both bindings.
+        ActionTargetVisibility.hideFromMenus("home.sendSelectionToChief", in: registry) { true }
         registry.bind("home.sendSelectionTo", invoke: { invocation in
             let routing = services.home.messageRouting
             guard let text = selection(invocation, services) else { return }

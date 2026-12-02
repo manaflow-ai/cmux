@@ -2,23 +2,33 @@
 
 /// Opt-in background installs for hosts that never prompt (cmux-next): found updates download
 /// silently, and the ready update waits for ``installStagedUpdate()``. Off by default, which
-/// keeps the prompt-driven flow and its defaults unchanged. Nothing here writes to defaults.
+/// keeps the prompt-driven flow and its defaults unchanged. NEXT disables Sparkle's automatic
+/// download driver in its host bundle so this app-owned path is always selected.
 extension UpdateController {
     /// Whether found updates download without a prompt and wait staged for the user.
     public var installsUpdatesInBackground: Bool {
         get { driver.installsInBackground }
         set {
             driver.installsInBackground = newValue
-            guard newValue, disableSparkleSilentStagingIfNeeded() else { return }
-            log.append("background install: disabled Sparkle silent staging; using the replaceable app-owned installer")
+            guard newValue else { return }
+            if disablesSparkleSilentStagingPreference {
+                if disableSparkleSilentStagingIfNeeded() {
+                    log.append("background install: disabled Sparkle silent staging; using the replaceable app-owned installer")
+                }
+            }
         }
     }
 
     /// Whether a staged background update should install automatically once ready. A host that
     /// preserves daemon sessions across app relaunches bypasses the relaunch gate entirely.
+    /// A change with an update already staged applies to it (``UpdateDriver/idlePolicyChanged()``).
     public var installsUpdatesWhenIdle: Bool {
         get { driver.installsWhenIdle }
-        set { driver.installsWhenIdle = newValue }
+        set {
+            guard driver.installsWhenIdle != newValue else { return }
+            driver.installsWhenIdle = newValue
+            driver.idlePolicyChanged()
+        }
     }
 
     /// The legacy idle-install wait cap for hosts that opt into ``UpdateRelaunchGate``. cmux-next
@@ -40,9 +50,9 @@ extension UpdateController {
         driver.stagedItem
     }
 
-    /// Sparkle's scheduled background check, now: with `SUAutomaticallyUpdate` on it downloads
-    /// through Sparkle's own silent driver, not this app's driver (the update harness's
-    /// `background` run, and what a scheduled check does).
+    /// Requests a scheduled background check. NEXT's `SUAllowsAutomaticUpdates=false` bundle
+    /// policy keeps the download in this app-owned driver even when the shared
+    /// `SUAutomaticallyUpdate` preference is enabled for classic cmux.
     public func checkInBackground() {
         guard !updater.sessionInProgress else {
             // Sparkle ignores a check while a session runs (the launch probe): run it after.
@@ -54,16 +64,22 @@ extension UpdateController {
         updater.checkForUpdatesInBackground()
     }
 
-    /// Installs the staged update and relaunches. The update is staged either by this app's driver
-    /// (its held ready reply) or by Sparkle's own silent driver: with `SUAutomaticallyUpdate` on
-    /// (a preference the shipped NIGHTLY app shares with this one), a scheduled check never reaches
-    /// this app's driver; it downloads, then hands over Sparkle's immediate-install handler through
-    /// `willInstallUpdateOnQuit`. Both look the same ("Update ready"), so both must install. If the
-    /// app is still running ``installWatchdogTimeout`` after the click, or nothing can install,
-    /// the click ends in a visible error that offers a manual download, never a dead button.
+    /// Installs the staged update and relaunches. The update is staged by this app's driver, which
+    /// owns download and install policy for NEXT. If the app is still running
+    /// ``InstallWatchdog/defaultTimeout`` after the click, or nothing can install, the click ends
+    /// in a visible error that offers a manual download.
     public func installStagedUpdate() {
         if driver.quitInstallCommitted, driver.quitInstall != nil {
-            log.append("background install: click while the app quits for the install; it reopens updated")
+            driver.clicksWhileQuitCommitted += 1
+            // The first click lets the quit run; a repeat click means it stalled (a refused or hung
+            // terminate never reported back): install and relaunch through Sparkle now, never silence.
+            guard driver.clicksWhileQuitCommitted > 1 else {
+                log.append("background install: click while the app quits for the install; it reopens updated (a repeat click installs now)")
+                return
+            }
+            log.append("background install: repeat click while the committed quit stalls; relaunching through Sparkle now")
+            driver.relaunchHeldInstallThroughSparkle()
+            armStagedInstallWatchdog()
             return
         }
         if driver.installStaged() || driver.installQuitInstallNow() {
@@ -120,7 +136,7 @@ extension UpdateController {
         driver.relaunchHeldInstallThroughSparkle()
     }
 
-    /// The app should quit for the installer within ``installWatchdogTimeout``; a click that
+    /// The app should quit for the installer within ``InstallWatchdog/defaultTimeout``; a click that
     /// leaves it running becomes the "couldn't start the update" error with its retry.
     private func armStagedInstallWatchdog() {
         installWatchdog.arm { [weak self] in
@@ -151,20 +167,34 @@ extension UpdateController {
     }
 
     /// With ``installsUpdatesInBackground``: whether a found update downloads at once (true,
-    /// the default) or waits as ``UpdateState/updateAvailable(_:)`` for ``acceptAvailableUpdate()``.
+    /// the default) or waits as ``UpdateState/updateAvailable(_:)`` for ``acceptAvailableUpdate(byPerson:)``.
     public var downloadsUpdatesInBackground: Bool {
         get { driver.downloadsInBackground }
         set { driver.downloadsInBackground = newValue }
     }
 
+    /// Replacing this app needs an administrator's password (``UpdateInstallAuthorization``): only a person who
+    /// is at the Mac may start a download, since Sparkle asks for it on the main thread.
+    public var installNeedsPassword: Bool { driver.installNeedsPassword() }
+
     /// Downloads the update that waits for the user; it then stages like a background download.
-    public func acceptAvailableUpdate() {
-        guard case .updateAvailable(let available) = model.state, !available.reply.isConsumed else { return }
+    /// `byPerson`: the person asked for it (a click, a command). Without one (downloads came on, a
+    /// pulled build's replacement) an update whose install needs an administrator's password keeps
+    /// waiting for a click: Sparkle's password dialog holds the main thread with nobody to answer it
+    /// (``UpdateInstallAuthorization``). Returns true only then: the update waits for a click.
+    @discardableResult
+    public func acceptAvailableUpdate(byPerson: Bool) -> Bool {
+        guard case .updateAvailable(let available) = model.state, !available.reply.isConsumed else { return false }
         if driver.refusesBuild?(available.appcastItem.versionString) == true {
             log.append("not downloading \(available.appcastItem.versionString): the host refuses it")
-            return
+            return false
+        }
+        if !byPerson, driver.installNeedsPassword() {
+            log.append("not downloading \(available.appcastItem.versionString) by itself: installing it needs an administrator's password; it waits for a click")
+            return true
         }
         driver.acceptInBackground(available)
+        return false
     }
 
     /// Sparkle's automatic-check schedule (the `SU*` keys; Sparkle persists them and restarts
@@ -194,7 +224,7 @@ extension UpdateController {
         set { driver.skipsBuildsThrough = newValue }
     }
 
-    /// A found build waits for the person's click (``acceptAvailableUpdate()``) even when updates
+    /// A found build waits for the person's click (``acceptAvailableUpdate(byPerson:)``) even when updates
     /// install in the background: the host sets it while the build the person picked runs.
     public var asksBeforeInstalling: Bool {
         get { driver.asksBeforeInstalling }

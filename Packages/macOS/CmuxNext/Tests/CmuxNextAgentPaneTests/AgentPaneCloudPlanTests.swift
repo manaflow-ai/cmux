@@ -53,6 +53,12 @@ struct AgentPaneCloudPlanTests {
         #expect(await racing.read(account: them, now: start) { racing.forget(); return try await get() } == pro && reads == 5)
         #expect(await racing.read(account: them, now: start + .seconds(1), get) == pro && reads == 6)
 
+        // A cold start's kept list carries the kept active plan (no read), so Runs On shows; none kept: still unknown.
+        let shown = AgentPaneCloudMachines.Inventory(signedIn: true, loaded: true, machines: [])
+        #expect(racing.carrying(shown, account: them).plan == pro && reads == 6)
+        #expect(racing.carrying(shown, account: ["nobody", nil]).plan == .unknown)
+        #expect(AgentPaneCloudPlanReads().carrying(shown, account: them).plan == .unknown)
+
         let machines = AgentPaneCloudMachines()
         machines.list = { .init(signedIn: true, loaded: true, machines: [], plan: pro) }
         let value = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
@@ -81,7 +87,7 @@ struct AgentPaneCloudPlanTests {
 
     @Test func theRefusalsCarryWhatTheCardOffers() throws {
         let required = AgentPaneCloudMachines.Plan.requiredDetails(["teams": [[String: String]](), "canSwitch": false])
-        #expect(required["plans"] as? [String] == ["next_pro", "next_max"] && required["canSwitch"] as? Bool == false)
+        #expect(required["plans"] as? [String] == ["next_plus", "next_pro", "next_max"] && required["canSwitch"] as? Bool == false)
 
         let reply = CloudSizeLocked(upgradePlan: "max", upgradeNamed: true, needed: .xl, folderBytes: 123).reply(planMax: nil)
         let error = try #require(reply["error"] as? [String: Any])
@@ -95,7 +101,7 @@ struct AgentPaneCloudPlanTests {
 
     @Test func subscribeTakesProOrMaxOnAClick() async {
         // cmux NEXT's own plans, and the classic ones a server may still name.
-        for plan in ["next_pro", "next_max", "pro", "max"] {
+        for plan in ["next_plus", "next_pro", "next_max", "pro", "max"] {
             #expect(AgentPaneRequest(body: ["method": "cloud.plan.subscribe", "params": ["plan": plan]]) == .cloudPlanSubscribe(plan: plan))
         }
         for refused: [String: Any] in [["plan": "team"], ["plan": "Pro"], ["plan": 1], [:]] {

@@ -1,7 +1,7 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextDesign
 public import CmuxNextSettings
-import CmuxNextCompat
 import Observation
 import os
 import CmuxNextErrorJournal
@@ -22,8 +22,7 @@ public protocol PageSurface: AnyObject {
 /// engine-neutral bridge (``PageHostBridge`` + ``PageRouter``).
 ///
 /// Absorbs the Settings lead's `SettingsWebPageView` (branch feat-cmux-next-settings-react):
-/// transparency, the scheme-handler origin, the main-frame and origin check, the debug state and
-/// snapshot.
+/// transparency, the scheme-handler origin, the main-frame and origin check, the debug state and snapshot.
 @MainActor
 public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public internal(set) var descriptor: PageDescriptor
@@ -56,6 +55,9 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// Called after the page's effective visibility changes. Owners use this to revoke native
     /// page proofs on hide/detach and rebind them after the Chromium document is visible again.
     public var onVisibilityChanged: (@MainActor (Bool) -> Void)?
+    /// The host keeps the page drawn while no pane shows it (``setDrawnAway(_:)``): to the page and to
+    /// its owner it is hidden, though its engine still draws it, off screen.
+    public internal(set) var isDrawnAway = false
     /// The Chromium host this page started in: told when its Chromium page attached
     /// (``PageChromiumHosting/focusViewChanged(_:)``).
     weak var chromiumFocusHost: (any PageChromiumHosting)?
@@ -67,9 +69,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     var chromiumDragFile: (url: URL, at: Date)?
     /// Shows the Chromium page's context menu at a point of this view (tests capture it).
     var chromiumMenuPresenter: @MainActor (NSMenu, NSPoint, NSView) -> Void = { menu, point, view in
-        // A view in no window cannot anchor a menu (AppKit raises): the page closed meanwhile.
-        guard view.window != nil else { return }
-        menu.popUp(positioning: nil, at: point, in: view)
+        menu.popUpAtPointer(point, in: view)
     }
     /// Making the Chromium page (cancelled when the view closes or falls back).
     var chromiumStart: Task<Void, Never>?
@@ -98,6 +98,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     var shouldFocusOnAttach = false
     /// The page's popup past the window's edge (PageWebView+Popup.swift), made on first use.
     var popupHost: WebPopupHost?
+    /// The App's glass under the page's marked surfaces (PageWebView+HostGlass.swift), made on first report.
+    var hostGlassLayer: PageHostGlassLayer?
     /// The last theme payload sent, so a redraw that changes nothing sends nothing.
     private var appliedTheme: String?
     /// Pushes every color change of this view's scope to the page, shown or hidden, so a page
@@ -172,6 +174,14 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// shows a crash notice for it takes the notice away (a host route, a retarget or a WebKit
     /// fallback can load the page again without the notice's Reload).
     public var onDocumentLoaded: (@MainActor () -> Void)?
+    /// The page's document is about to be replaced or is gone (``PageDocumentChange``): a reload asked for in
+    /// either engine, the renderer ended, or a new document committed. Told before the page acts, so a host
+    /// can keep a picture of the last frame on screen until the new document paints (Leo 2026-11-22: a reload
+    /// of every chat "compLETELY blanked out this agent chat").
+    public var onDocumentWillChange: (@MainActor (PageDocumentChange) -> Void)?
+    /// Who asked for the reload about to start (``PageReloadCause``), for the host's ring line at its
+    /// ``onDocumentWillChange`` `.reload`; the host takes it (``takeReloadCause()``).
+    public internal(set) var reloadCause: PageReloadCause?
     /// Why the last crash reported to ``onCrash`` ended the page's process (WebKit's reason and
     /// pid); nil before any crash.
     public internal(set) var lastTermination: PageTermination?
@@ -185,6 +195,9 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// reloads or restarts such a page by itself: a reload would read the file again and drop them.
     /// They stay in the recovery draft and the quit hook; the person closes or saves the tab.
     public var holdsUnsavedEdits: () -> Bool = { false }
+    /// The daemon tab the page shows (the agent chat's), nil for a page in no tab.
+    public var healthTabKey: @MainActor () -> String? = { nil }
+    public var onLaunchStep: (@MainActor (String) -> Void)? // `chat_page.<step>` launch marks (AgentPanePageHost; chatLaunchMark)
     /// The page's own last word on unsaved edits (its heartbeat's `edits`: an editor that marked
     /// itself `[data-cmux-unsaved-edits]`, the Cloud page's file editor), kept until the next beat.
     public internal(set) var reportsUnsavedEdits = false
@@ -197,7 +210,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public internal(set) var liveDocumentAttributes: [String: String] = [:]
 
     public var themeSurface: SurfaceKind? {
-        didSet { if themeSurface != oldValue { applyTheme() } }
+        didSet { if themeSurface != oldValue { refreshDocumentStartTheme(); applyTheme() } }
     }
     /// File drops the host opens itself (``PageFileDrop``); nil gives every drop to the page.
     public var fileDrop: PageFileDrop? {
@@ -243,6 +256,20 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// the native drop (WebKit's drop has it in dispatch, as `NSApp.currentEvent`). A host checks
     /// that it is the person's before it treats the drop as their gesture. Nil in WebKit.
     public internal(set) var droppedEvent: NSEvent?
+    /// While ``onFilesDropped`` runs for a Chromium page: its own window took the drop, so there is
+    /// no drop event to check (``droppedEvent`` is nil). The host may record where the files are,
+    /// but must not count it as the person's gesture.
+    public internal(set) var droppedOnPageWindow = false
+    /// Whether the drag of `urls` that entered the Chromium page is over natively: no mouse button
+    /// is down and the drag pasteboard (written by the app the drag came from, never by page
+    /// script) still holds every one of them. Tests replace it.
+    var chromiumDragFinished: @MainActor ([URL]) -> Bool = { urls in
+        guard NSEvent.pressedMouseButtons & 1 == 0 else { return false }
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        let held = (NSPasteboard(name: .drag).readObjects(forClasses: [NSURL.self], options: options) as? [URL]) ?? []
+        let paths = Set(held.map { ($0 as NSURL).filePathURL?.standardizedFileURL.path ?? $0.standardizedFileURL.path })
+        return !urls.isEmpty && urls.allSatisfy { paths.contains($0.standardizedFileURL.path) }
+    }
     /// When a real key or mouse event last reached the page (`systemUptime`; page script cannot set
     /// it), the event behind `PageCallContext.userGesture`. A host that grants one action per
     /// gesture (a file page's "Open <path>?" sheet) records the value it used.
@@ -268,6 +295,22 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// The crash clock (tests set it).
     var now: () -> Date = { Date() }
     var crashReloads = PageCrashReloads()
+    /// The clock of a held page's timed retry (``PageWebView/scheduleHeldCrashRetry()``; tests set it).
+    var crashRetryClock: any Clock<Duration> = ContinuousClock()
+    /// Whether a held page may load again now; nil reads ``isShownForHealth`` (tests set it).
+    var isShownForCrashRetry: (@MainActor () -> Bool)?
+    /// The held page's next timed retry; nil when none is pending.
+    var heldCrashTimer: DemandTimer?
+    /// Tries of the held page since its crashes last fell inside ``PageCrashReloads/limit``.
+    var heldCrashRetries = 0
+    /// The held page's backoff ended while it was hidden: it loads again when it shows.
+    var heldCrashRetryWhenShown = false
+    /// The page's process ended and its host holds it for the host's own answer: the crash notice and
+    /// its Reload, or the host's automatic retry (the agent chat's ``reloadsAfterCrash`` false), or the
+    /// notice after ``PageCrashReloads`` ran out. App health's repairs leave such a page alone: they
+    /// reloaded it under the notice and reset its crash count, so a page that crashes as it loads
+    /// loaded again every few minutes forever (hq#27887, class 2). Cleared by ``reloadAfterCrashes()``.
+    public internal(set) var holdsCrash = false
     /// Whether the document an overlay served started (PageWebView+OverlayStart.swift), and the bound
     /// on its first word.
     var overlayStart = OverlayStartCheck()
@@ -416,7 +459,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         bridge = webKitBridge
         let target = PageScriptTarget(webKitBridge)
         scriptTarget = target
-        scripts = PageScriptPipeline { script in target.evaluate(script) }
+        scripts = PageScriptPipeline { envelopeText in target.receive(envelopeText) }
         let decision = Self.engineDecision(for: descriptor, options: options, hosting: chromium)
         engineDecision = pooled || !load ? decision.webKitOnly : decision
         super.init(frame: .zero)
@@ -436,7 +479,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         webView.navigationDelegate = self
         fileChooser = Self.openPanel.map { PageOpenPanel(openPanel: $0) }
         webView.uiDelegate = fileChooser
-        webView.onUserEvent = { [weak self] in self?.noteTouch() }
+        webView.onUserEvent = { [weak self] press in self?.noteTouch(press: press) }
         webView.pageAcceptsFirstMouse = { [weak self] in
             guard let self else { return false }
             return descriptor.acceptsFirstMouse || engineOptions.acceptsFirstMouse
@@ -453,18 +496,16 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         router.didClose = { [weak self] in
             scripts.reset()
             self?.popupHost?.hide()
+            // The page that marked them is gone (closed or bound again): so is its glass.
+            self?.applyHostGlass([])
         }
         router.titleBarDoubleClick = { [weak self] in self?.performTitleBarDoubleClick() }
         router.popup = { [weak self] op, params in self?.popup(op, params: params) ?? .object(["shown": .bool(false)]) }
+        router.hostGlass = { [weak self] surfaces in self?.applyHostGlass(surfaces) }
         router.contextMenu = { [weak self] params in await self?.contextMenu(params) ?? .object(["picked": .null]) }
         router.userGestureEvent = { [weak self] in self?.recentUserGestureEvent() }
         healthFeed = chromium?.healthFeed
-        router.heartbeat = { [weak self] handled, edits, rest in
-            guard let self else { return true }
-            reportsUnsavedEdits = edits
-            healthFeed?.pageBeat(self, handled: handled, resting: rest)
-            return healthFeed?.takesRestBeats ?? true
-        }
+        wireHealthOps()
         #if DEBUG || CMUX_BENCH_HOOKS
         // Automation launches (no activation, a GUI host whose windows macOS reports occluded):
         // WebKit stops drawing an occluded window, so captures saw an empty page. DEBUG only;
@@ -552,7 +593,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         uiScaleObservation?.cancel()
         let chatZoom = followsChatZoom
         uiScaleObservation = Task { [weak self] in
-            for await _ in ObservationStream({ (DesignSettings.shared.uiScale, Typography.pageScale, Typography.pageDensityScale, Typography.pageDensityTextScale, Typography.pageRowTextScale, chatZoom ? DesignSettings.shared.agentPaneZoom : 1) }) {
+            for await _ in ObservationStream({ (DesignSettings.shared.uiScale, Typography.pageScale, Typography.pageDensityScale, Typography.pageDensityTextScale, Typography.pageRowTextScale, chatZoom ? DesignSettings.shared.agentPaneZoom : 1, DesignSettings.shared.pageMetrics) }) {
                 guard let self else { return }
                 self.applyUIScale()
             }
@@ -571,10 +612,10 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         onZoomChange?()
     }
 
-    /// Marks a claimed pooled host as used by real input.
-    func noteTouch() {
+    /// Marks a claimed pooled host as used by real input; health times only a `press` (#66860, ``PageChromiumEvent/userInput(_:press:)``).
+    func noteTouch(press: Bool = false) {
         if countsTouches { touched = true }
-        healthFeed?.pageInput(self)
+        if press { healthFeed?.pageInput(self) }
     }
 
     /// The window's title bar double-click action (System Settings > Desktop & Dock: zoom by
@@ -584,11 +625,9 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     }
 
     /// Makes `webView` transparent: WebKit's opaque backing would hide the window's backdrop.
-    /// macOS has no public switch, so this uses `_setDrawsBackground:` through KVC, checked first.
+    /// macOS has no public switch, so this uses `_setDrawsBackground:` through checked KVC.
     static func clearBackground(of webView: WKWebView) {
-        if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) {
-            webView.setValue(false, forKey: "drawsBackground")
-        }
+        CheckedKVC.set("drawsBackground", to: false, on: webView)
         webView.underPageBackgroundColor = .clear
     }
 
@@ -658,7 +697,22 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     /// When the current document painted its first frame (``PagePaintProbe``), in
     /// `ProcessInfo.systemUptime` seconds; nil until it has.
-    public internal(set) var paintedUptime: TimeInterval?
+    public internal(set) var paintedUptime: TimeInterval? {
+        didSet {
+            guard (oldValue == nil) != (paintedUptime == nil) else { return }
+            // A new document draws again wherever it is; a page out of sight hides once it drew (AwayDrawing).
+            if paintedUptime == nil { awayDrawing.drawnSize = nil }
+            awayDrawing.resetUnpaintedBound()
+            setChromiumVisibility(true)
+        }
+    }
+    /// What lets the page draw while it lies out of sight (`PageWebView+AwayDrawing`).
+    let awayDrawing = PageAwayDrawing()
+    /// Its owner holds it outside the window until it drew where it will show (a moved chat,
+    /// `AgentPaneView.holdsPageAway`): out of sight, it keeps drawing until then.
+    public var drawsWhileAway = false {
+        didSet { if drawsWhileAway != oldValue { setChromiumVisibility(true) } }
+    }
     /// It shows what must never leave the screen (a revealed password): page probes (`debug.page` query,
     /// snapshot, call and list) never reach it, as screen capture never does, and no Web Inspector attaches
     /// to it (one reads the DOM and calls the page's bridge).
@@ -677,9 +731,9 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
             logger.error("page \(self.descriptor.id, privacy: .public) message from an untrusted frame refused: main=\(message.isMainFrame, privacy: .public) url=\(message.frameURL?.absoluteString ?? "-", privacy: .public)")
             return nil
         }
-        // The message conversion stays here: `handle` must start in the order the page posted, and
-        // `message.body` is a non-Sendable WebKit object graph (page messages are small calls).
-        guard let body = JSONValue(foundation: message.body) else { return nil }
+        // A Chromium envelope arrives converted off the main actor. A WebKit one is converted here: `handle` must
+        // start in the order the page posted, and `message.body` is a non-Sendable WebKit object graph.
+        guard let body = message.json ?? JSONValue(foundation: message.body) else { return nil }
         overlayStartSpoke()
         let started = ProcessInfo.processInfo.systemUptime
         let reply = await router.handle(body)
@@ -724,7 +778,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         // Its tab or window closed: the page's popup ends with it.
         if window == nil { popupHost?.dismiss() }
         setChromiumVisibility(true)
-        let visible = window != nil && !isHiddenOrHasHiddenAncestor
+        let visible = window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway
         if !visible { chromiumSession?.questionKeys?.invalidate() }
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
@@ -734,6 +788,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
             shouldFocusOnAttach = false
             focusPage()
         }
+        retryHeldCrashIfShown()
     }
 
     public override func viewDidChangeBackingProperties() {
@@ -753,10 +808,11 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     public override func viewDidUnhide() {
         super.viewDidUnhide()
-        let visible = window != nil && !isHiddenOrHasHiddenAncestor
+        let visible = window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway
         setChromiumVisibility(true)
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
+        retryHeldCrashIfShown()
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -766,15 +822,15 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        themeFollower.rebind()
-        let visible = superview != nil && window != nil && !isHiddenOrHasHiddenAncestor
+        themeFollower.rebind(); if superview != nil { applyTheme() }
+        let visible = superview != nil && window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway
         if !visible { chromiumSession?.questionKeys?.invalidate() }
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
     }
 
     func applyTheme(force: Bool = false) {
-        themeFollower.rebind()
+        themeFollower.rebind(); refreshDocumentStartTheme()
         guard loaded else { return }
         let theme = currentTheme()
         if force || theme.payloadJSON != appliedTheme {
@@ -783,6 +839,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         }
         // After the theme, which sets `data-glass`; a forced push is a new document, which has no still yet.
         glassFeed.refresh(newDocument: force)
+        hostGlassLayer?.applyTheme()
     }
 
     /// The page theme from this view's scope and ``themeSurface``: the surface's override (from

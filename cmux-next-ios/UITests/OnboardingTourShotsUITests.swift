@@ -12,11 +12,11 @@ final class OnboardingTourShotsUITests: UIStateCaptureCase {
         defer { site.stop() }
         let g = "tour"
         capture([
-            Scene(group: g, id: "terminal", args: ["-cmux-mobile-demo", "ws-terminal-idle"], settle: 6),
-            Scene(group: g, id: "agent", args: ["-cmux-mobile-demo", "ws-agent-idle"], settle: 6),
-            Scene(group: g, id: "chief", args: ["-cmux-mobile-demo", "chief-open"], settle: 6),
+            Scene(group: g, id: "terminal", args: ["-cmux-mobile-demo", "ws-terminal-idle"], ready: .clock(6)),
+            Scene(group: g, id: "agent", args: ["-cmux-mobile-demo", "ws-agent-idle"], ready: .clock(6)),
+            Scene(group: g, id: "chief", args: ["-cmux-mobile-demo", "chief-open"], ready: .clock(6)),
             Scene(group: g, id: "browser", args: ["-cmux-mobile-demo", "ws-browser-idle"],
-                  env: ["CMUX_MOBILE_DEMO_BROWSER_URL": site.address], settle: 6),
+                  env: ["CMUX_MOBILE_DEMO_BROWSER_URL": site.address], ready: .clock(6)),
         ])
     }
 }

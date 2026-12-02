@@ -4,9 +4,10 @@ import Foundation
 
 /// The Mac's agent chats from a phone, with lines the phone already sends (no host or
 /// acpmux guard change):
-/// - the list: acpmux `_acpmux/sessions {limit, cursor}` (a read acpmux's remote guard
-///   serves a Web connection), keeping the chats this Mac's acpmux runs that a chat list
-///   shows: no peer's session (another machine's), no side chat, no subagent session;
+/// - the list: acpmux `_acpmux/sessions {topLevelOnly, limit, cursor}` (a read acpmux's remote
+///   guard serves a Web connection): acpmux leaves out side chats and subagent sessions before it
+///   pages, and the phone keeps the chats this Mac's acpmux runs: no peer's session (another
+///   machine's);
 /// - Open in Tab: daemon `new-conversation-tab {pane, agent_session}` (the Mac's
 ///   `agent.openSessionTab`), or the tab that already shows the chat in that workspace;
 /// - Open in New Workspace: `create-workspace {name}`, then `new-conversation-tab
@@ -24,16 +25,51 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     }
 
     public func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage {
-        let acpmux = try readyAcpmux(macID)
-        var params: [String: JSONValue] = ["limit": .number(Double(Self.chatPageSize))]
+        let acpmux: AcpmuxHub
+        do {
+            acpmux = try await readyAcpmux(macID)
+        } catch let error as WorkspaceCreationError where error.isForPerson {
+            // The channel is coming back: the list says it is reconnecting and asks again.
+            throw ConnectionInterrupted()
+        }
+        // acpmux drops side chats and sessions another chat's agent started (`topLevelOnly`)
+        // before it pages; `listing` drops a peer's chats.
+        var params: [String: JSONValue] = ["topLevelOnly": .bool(true), "limit": .number(Double(Self.chatPageSize))]
         if let cursor { params["cursor"] = .string(cursor) }
         let reply: JSONValue
         do {
             reply = try await acpmux.request("_acpmux/sessions", .object(params), timeout: .seconds(20))
         } catch let error as AcpmuxConnection.RPCError {
             throw WorkspaceCreationError(error.message, isForPerson: true)
+        } catch where AcpmuxHub.isChannelFailure(error) {
+            throw ConnectionInterrupted()
         }
         return Self.chatPage(reply)
+    }
+
+    /// The Chats list while it is open (CHATS-LIVE): the hub's `listRevision`, which moves on each
+    /// chat acpmux tells this phone about (`_acpmux/session_changed`, a follow, a page).
+    public func agentChatsRevision(on macID: String) -> Int {
+        guard canManage(on: macID), let acpmux else { return 0 }
+        return acpmux.listRevision
+    }
+
+    public func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges {
+        guard canManage(on: macID), let acpmux else { return AgentChatChanges(revision: revision, ids: []) }
+        return AgentChatChanges(revision: acpmux.listRevision, ids: acpmux.changedSessions(since: revision))
+    }
+
+    public func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive? {
+        guard canManage(on: macID), let session = acpmux?.sessions[id] else { return nil }
+        return Self.live(session)
+    }
+
+    /// The hub's row of a chat as the list's live state, read as ``listing(_:)`` reads a page's row.
+    nonisolated static func live(_ session: AcpmuxSession) -> AgentChatLive {
+        AgentChatLive(id: session.id, title: (session.title ?? session.lastPrompt).map { String($0.prefix(200)) },
+                      status: session.status, updatedAt: session.updatedAt,
+                      lastPrompt: session.lastPrompt.map { String($0.prefix(500)) },
+                      archived: session.archived, local: session.peer == nil)
     }
 
     /// A `_acpmux/sessions` reply as the list's page.
@@ -42,18 +78,16 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         return AgentChatPage(chats: chats, nextCursor: reply["nextCursor"]?.stringValue)
     }
 
-    /// One acpmux `SessionSummary` as a listed chat; nil for one a chat list leaves out: a
-    /// peer's session (it runs on another machine, which this Mac's tab cannot show), a side
-    /// chat (`side` tag) and a session another chat's agent started (`spawnedBy`, or a
-    /// sub-session's `startedBy`, which stays set after its parent closes: it lists under its parent).
+    /// One acpmux `SessionSummary` as a listed chat; nil for one with no id or harness, and for a
+    /// peer's session (it runs on another machine, which this Mac's tab cannot show). acpmux
+    /// leaves out side chats and sessions another chat's agent started (`topLevelOnly`, acpmux
+    /// `session_order::top_level_summary`).
     nonisolated static func listing(_ value: JSONValue) -> AgentChatListing? {
         // A chat with no harness names no agent a tab of it could run.
         guard let id = value["sessionId"]?.stringValue, !id.isEmpty,
               let harness = value["harness"]?.stringValue, !harness.isEmpty else { return nil }
         if let peer = value["peer"]?.stringValue, !peer.isEmpty { return nil }
         let tags = value["tags"]
-        if tags?["side"] != nil { return nil }
-        for parent in ["spawnedBy", "startedBy"] where value[parent]?.stringValue?.isEmpty == false { return nil }
         let archived = tags?["archived"] != nil || value["archived"] == .bool(true)
         let title = value["title"]?.stringValue ?? value["lastPrompt"]?.stringValue
         return AgentChatListing(
@@ -112,7 +146,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     }
 
     public func setAgentChatArchived(_ chat: AgentChatListing, archived: Bool, on macID: String) async throws -> AgentChatListing {
-        let acpmux = try readyAcpmux(macID)
+        let acpmux = try await readyAcpmux(macID)
         let reply: JSONValue
         do {
             reply = try await acpmux.request("_acpmux/archive", .object(["sessionId": .string(chat.id), "archived": .bool(archived)]),
@@ -130,7 +164,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     /// Stop: `session/cancel` as a request, so acpmux's refusal (a chat the Mac started,
     /// `remote.session_cancel_ownership`) comes back instead of being dropped.
     public func stopAgentChat(_ chat: AgentChatListing, on macID: String) async throws {
-        let acpmux = try readyAcpmux(macID)
+        let acpmux = try await readyAcpmux(macID)
         do {
             _ = try await acpmux.request("session/cancel", .object(["sessionId": .string(chat.id)]), timeout: .seconds(20))
         } catch let error as AcpmuxConnection.RPCError where error.reason == "remote.session_cancel_ownership" {
@@ -197,7 +231,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     /// The chat's folder on this Mac: the watched session's, else `_acpmux/info`'s. A chat that
     /// runs on another machine (an acpmux peer's) has its folder there, never typed here.
     private func chatFolder(session: String, macID: String) async throws -> String {
-        let acpmux = try readyAcpmux(macID)
+        let acpmux = try await readyAcpmux(macID)
         // `_acpmux/watch` lists peers' sessions too: a cached one is checked as `_acpmux/info`'s.
         if let watched = acpmux.sessions[session] {
             if watched.peer != nil { throw Self.remoteChatFolder }
@@ -216,9 +250,14 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         return cwd
     }
 
-    private func readyAcpmux(_ macID: String) throws -> AcpmuxHub {
+    /// This Mac's acpmux once it is ready: a channel coming back (a reconnect) is waited for,
+    /// bounded, rather than refused at once.
+    private func readyAcpmux(_ macID: String) async throws -> AcpmuxHub {
         guard canManage(on: macID) else { throw WorkspaceCreationError("Not connected") }
-        guard let acpmux, acpmux.isReady else {
+        guard let acpmux else {
+            throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
+        }
+        if !acpmux.isReady, !(await acpmux.waitUntilReady(timeout: acpmux.readyGrace, clock: ContinuousClock())) {
             throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
         }
         return acpmux
@@ -266,7 +305,7 @@ extension LiveWorkspaceCreationBackend: TerminalChatBackend {
 
     public func openTerminalChat(harness: String, session: String, terminalTabID: String,
                                  on macID: String) async throws -> TerminalChatOpen {
-        let acpmux = try readyAcpmux(macID)
+        let acpmux = try await readyAcpmux(macID)
         let reply: JSONValue
         do {
             reply = try await acpmux.request("session/new", Self.terminalChatParams(

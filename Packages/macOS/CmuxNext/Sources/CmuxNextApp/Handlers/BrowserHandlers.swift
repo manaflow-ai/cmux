@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextDaemon
 import CmuxNextFocus
+import CmuxNextTabs
 
 /// Browser-category actions that act on the focused page or create browser
 /// panes. Back, forward, reload, zoom, and the address bar are bound in
@@ -97,11 +98,11 @@ enum BrowserHandlers {
             entry.state.modes.colorScheme = scheme
             (entry.tab as? any BrowserColorSchemeApplying)?.applyColorScheme(scheme)
         })
-        registry.bind("browserPrint", run: { invocation in
-            guard BrowserPagePrint(try context.page(invocation).tab).run() else {
-                throw ActionFailure(message: MiscHandlerStrings.printUnavailable)
-            }
-        })
+        // Print, and Save Page As, Cast, QR code and Translate: the engine's own page panels (cmux_shim_page_command).
+        registry.bindEffect("browserPrint", requires: nil, effect: { BrowserPagePrint(try context.page($0).tab).run() ? .done : .refused(MiscHandlerStrings.printUnavailable) })
+        for (id, command) in BrowserPageCommand.Command.actions {
+            registry.bindEffect(ActionID(rawValue: id), requires: nil, effect: { try BrowserPageCommand(context.page($0).tab).run(command) ? .done : .refused(BrowserPageCommand.unavailable) })
+        }
         registry.bind("browserScreenshotPage", run: { invocation in
             let tab = try context.page(invocation).tab
             copyScreenshot(context) { try await tab.snapshot() }
@@ -139,7 +140,9 @@ enum BrowserHandlers {
     private static func bindSplits(into registry: ActionRegistry, context: AppActionContext) {
         for (id, direction) in [("splitBrowserRight", SplitDirection.right), ("splitBrowserDown", .down)] {
             registry.bindEffect(ActionID(rawValue: id), requires: DaemonCapability.frontendBrowserTabs.rawValue, daemon: context.daemon, effect: { invocation in
-                try splitBrowser(from: try context.pane(invocation), direction: direction, byPerson: invocation.origin == .user,
+                // A person's browser split from a Cloud tab: a cmux browser bound to that VM's localhost (cmux#57249).
+                if let pane = context.daemonPane(invocation), CloudFrontedChats.openOnCloud(.browser, pane: pane, invocation: invocation, split: direction, services: context.services) { return .done }
+                return try splitBrowser(from: try context.pane(invocation), direction: direction, byPerson: invocation.origin == .user,
                                  context: context)
             })
         }

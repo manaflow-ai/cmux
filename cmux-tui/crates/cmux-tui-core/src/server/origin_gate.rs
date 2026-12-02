@@ -15,6 +15,7 @@ use crate::request_origin::{
     valid_sha256_hex,
 };
 use crate::resource::RequestEnvelope;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// Applies the origin rules to one parsed `cmux.protocol/2` line, then
 /// validates and dispatches the same parse. The origin rules run before
@@ -69,8 +70,8 @@ pub(super) fn handle_resource_line(
 /// with no registry record (a connection detached while its reader still
 /// held a line) has no known role, so it is refused (fail closed).
 fn check(mux: &Mux, client: u64, envelope: &RequestEnvelope) -> Result<Actor, ResourceError> {
-    let now_ms = mux.control_clients.origin_clock.monotonic_ms();
-    let mut state = mux.control_clients.state.lock().recover_poison();
+    let now_ms = mux.control_clients().origin_clock.monotonic_ms();
+    let mut state = mux.control_clients().state.lock().recover_poison();
     let Some(record) = state.clients.get_mut(&client) else {
         return Err(forbidden(
             "the connection is not registered",
@@ -212,7 +213,7 @@ fn check_credential_owner(
         return Ok(());
     }
     let owner = matches!(actor, Actor::Frontend { .. });
-    let local = mux.control_clients.is_unix(client) && !mux.is_remote_client(client);
+    let local = mux.control_clients().is_unix(client) && !mux.is_remote_client(client);
     let principal = mux.conversation_principal(client) == crate::conversation_store::LOCAL_USER;
     if owner && local && principal && !presents_credential {
         return Ok(());
@@ -252,7 +253,7 @@ pub(super) fn is_page(mux: &Mux, client: u64) -> bool {
 
 /// The origin `client` derives; a client with no record is an agent.
 pub(super) fn derived_origin(mux: &Mux, client: u64) -> RequestOrigin {
-    let state = mux.control_clients.state.lock().recover_poison();
+    let state = mux.control_clients().state.lock().recover_poison();
     state.clients.get(&client).map_or(RequestOrigin::Agent, |record| record.origin.derive())
 }
 
@@ -267,11 +268,12 @@ fn check_pairing_accept(
 ) -> Result<(), ResourceError> {
     let accept = envelope.operation == ResourceOperation::PairingRequestResolve
         && envelope.params.get("decision").and_then(Value::as_str) == Some("accept");
-    if !accept || !mux.control_clients.is_unix(client) || matches!(actor, Actor::Frontend { .. }) {
+    if !accept || !mux.control_clients().is_unix(client) || matches!(actor, Actor::Frontend { .. })
+    {
         return Ok(());
     }
     let derived = {
-        let state = mux.control_clients.state.lock().recover_poison();
+        let state = mux.control_clients().state.lock().recover_poison();
         state.clients.get(&client).map_or(RequestOrigin::Agent, |record| record.origin.derive())
     };
     Err(forbidden(
@@ -283,9 +285,9 @@ fn check_pairing_accept(
 /// The actor of a durable mutation that `client` asks for on the legacy
 /// control protocol. A client with no record is never the local user.
 pub(super) fn connection_actor(mux: &Mux, client: u64) -> Actor {
-    if mux.control_clients.input_lane.on() {
+    if mux.input_lane.on() {
         // The published facts, never the registry lock (R-DAEMON-STATE S1).
-        let facts = mux.control_clients.state.load().recover_poison();
+        let facts = mux.control_clients().state.load().recover_poison();
         let Some(connection) = facts.clients.get(&client) else {
             return Actor::Peer { id: "unregistered".to_string() };
         };
@@ -293,7 +295,7 @@ pub(super) fn connection_actor(mux: &Mux, client: u64) -> Actor {
         drop(facts);
         return peer_or_local(mux, client, transport, local);
     }
-    let state = mux.control_clients.state.lock().recover_poison();
+    let state = mux.control_clients().state.lock().recover_poison();
     let Some(record) = state.clients.get(&client) else {
         return Actor::Peer { id: "unregistered".to_string() };
     };
@@ -334,7 +336,7 @@ pub(super) struct AppConnection {
 
 pub(super) fn app_connection(mux: &Mux, client: u64) -> AppConnection {
     let verified_app = {
-        let state = mux.control_clients.state.lock().recover_poison();
+        let state = mux.control_clients().state.lock().recover_poison();
         state
             .clients
             .get(&client)
@@ -355,7 +357,7 @@ pub(super) fn app_process(mux: &Mux, client: u64) -> bool {
     if mux.conversation_principal(client) != crate::conversation_store::LOCAL_USER {
         return false;
     }
-    let state = mux.control_clients.state.lock().recover_poison();
+    let state = mux.control_clients().state.lock().recover_poison();
     let Some(record) = state.clients.get(&client) else { return false };
     if !matches!(record.transport, ClientTransport::Unix) {
         return false;
@@ -379,7 +381,7 @@ pub(super) fn app_process(mux: &Mux, client: u64) -> bool {
 /// A WebSocket connection admitted with a page-bound credential
 /// (`page-credential {page}`): fixed at accept, with its page.
 pub(super) fn set_scoped_page(mux: &Mux, client: u64, page: String) {
-    let mut state = mux.control_clients.state.lock().recover_poison();
+    let mut state = mux.control_clients().state.lock().recover_poison();
     if let Some(record) = state.clients.get_mut(&client) {
         record.origin.page = Some(page);
         record.origin.scoped_page = true;
@@ -408,7 +410,7 @@ static CHANNELS_SCOPED_EVENTS: std::sync::LazyLock<[String; 8]> = std::sync::Laz
 /// connection's (its page's conversation events), or `None` for any other
 /// connection, whose stream stays as it was.
 pub(super) fn page_relay_events(mux: &Mux, client: u64) -> Option<&'static [String]> {
-    let state = mux.control_clients.state.lock().recover_poison();
+    let state = mux.control_clients().state.lock().recover_poison();
     let origin = &state.clients.get(&client)?.origin;
     if origin.scoped_page {
         let channels = origin.page.as_deref() == Some("home-channels");
@@ -427,7 +429,7 @@ pub(super) fn page_relay_events(mux: &Mux, client: u64) -> Option<&'static [Stri
 /// origin `user` (a verified cmux app connection).
 pub(super) fn require_user(mux: &Mux, client: u64) -> Result<(), crate::apps::ApiError> {
     let derived = {
-        let state = mux.control_clients.state.lock().recover_poison();
+        let state = mux.control_clients().state.lock().recover_poison();
         state.clients.get(&client).map_or(RequestOrigin::Agent, |record| record.origin.derive())
     };
     if derived == RequestOrigin::User {
@@ -450,7 +452,7 @@ pub(super) fn set_hello(
     signature_proved: bool,
     page: Option<String>,
 ) -> bool {
-    let mut state = mux.control_clients.state.lock().recover_poison();
+    let mut state = mux.control_clients().state.lock().recover_poison();
     let Some(record) = state.clients.get_mut(&client) else { return false };
     if record.origin.role != HelloRole::Legacy {
         return false;
@@ -490,7 +492,7 @@ fn set_peer_identity_with(
         class_of_local_peer(mux, peer_key.as_deref(), session_for_pid, parent_of);
     let mobile_host = peer_executable(peer_key.as_deref(), peer_token.as_ref())
         .is_some_and(|path| is_bundled_mobile_host_path(&path));
-    let mut state = mux.control_clients.state.lock().recover_poison();
+    let mut state = mux.control_clients().state.lock().recover_poison();
     // A class from the seat of a kept host: one look at that seat under the
     // lock of the client records. A record has such a class only while the
     // seat gives it (`ClientRegistry::kept_seat_ended`).
@@ -521,18 +523,44 @@ const MOBILE_HOST_NAME: &str = "cmux-mobile-host";
 
 /// Whether `path` (a peer's executable) is this build's bundled
 /// `cmux-mobile-host`: by real path, the regular file of that name beside
-/// the daemon's own (canonical) executable. Any lookup failure is false (a
+/// the daemon's own (canonical) executable. In an app that downloads the
+/// host on first use (`tool_packs`), that name is a link to the daemon's own
+/// executable, which is never the host: the host is then the cached copy
+/// whose bytes hash to the app's signed pin. Any lookup failure is false (a
 /// daemon with no hostd beside it, such as a development build run from
 /// another folder, has no phone lane that may write the host policy).
 fn is_bundled_mobile_host_path(path: &Path) -> bool {
-    static SIBLING: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    /// The bundled host beside the daemon: its own file, or a link to the
+    /// daemon in the bin folder given.
+    enum Sibling {
+        File(PathBuf),
+        Linked(PathBuf),
+    }
+    static SIBLING: std::sync::OnceLock<Option<Sibling>> = std::sync::OnceLock::new();
     let sibling = SIBLING.get_or_init(|| {
         let own = std::fs::canonicalize(std::env::current_exe().ok()?).ok()?;
-        let sibling = std::fs::canonicalize(own.parent()?.join(MOBILE_HOST_NAME)).ok()?;
-        std::fs::metadata(&sibling).ok()?.is_file().then_some(sibling)
+        let bin = own.parent()?.to_path_buf();
+        let sibling = std::fs::canonicalize(bin.join(MOBILE_HOST_NAME)).ok()?;
+        if sibling == own {
+            return Some(Sibling::Linked(bin));
+        }
+        std::fs::metadata(&sibling).ok()?.is_file().then_some(Sibling::File(sibling))
     });
-    let Some(sibling) = sibling else { return false };
-    std::fs::canonicalize(path).is_ok_and(|path| &path == sibling)
+    let Ok(path) = std::fs::canonicalize(path) else { return false };
+    match sibling {
+        Some(Sibling::File(sibling)) => &path == sibling,
+        Some(Sibling::Linked(bin)) => {
+            #[cfg(unix)]
+            let host = crate::tool_packs::verified(bin, MOBILE_HOST_NAME);
+            #[cfg(not(unix))]
+            let host: Option<PathBuf> = {
+                let _ = bin;
+                None
+            };
+            host.is_some_and(|host| host == path)
+        }
+        None => false,
+    }
 }
 
 /// The executable of the accepted peer, read so that a process that reused
@@ -567,14 +595,14 @@ fn peer_executable(
 /// Whether `client` is a phone's lane spliced by this build's
 /// cmux-mobile-host (fixed at accept; a client with no record is not).
 pub(super) fn is_mobile_host_lane(mux: &Mux, client: u64) -> bool {
-    let state = mux.control_clients.state.lock().recover_poison();
+    let state = mux.control_clients().state.lock().recover_poison();
     state.clients.get(&client).is_some_and(|record| record.origin.mobile_host)
 }
 
 /// The page a WebSocket connection serves, from its handshake Origin
 /// (`page-router-v1`): fixed at accept, before the connection's first line.
 pub(super) fn set_page(mux: &Mux, client: u64, page: String) {
-    let mut state = mux.control_clients.state.lock().recover_poison();
+    let mut state = mux.control_clients().state.lock().recover_poison();
     if let Some(record) = state.clients.get_mut(&client) {
         record.origin.page = Some(page);
     }
@@ -584,7 +612,7 @@ pub(super) fn set_page(mux: &Mux, client: u64, page: String) {
 /// relay's hello), or `None` (also for a client with no record). For the
 /// audit actor only: an access decision reads [`websocket_admission`].
 pub(super) fn connection_page(mux: &Mux, client: u64) -> Option<String> {
-    let state = mux.control_clients.state.lock().recover_poison();
+    let state = mux.control_clients().state.lock().recover_poison();
     state.clients.get(&client).and_then(|record| record.origin.page.clone())
 }
 
@@ -602,7 +630,7 @@ pub(super) struct WebSocketAdmission {
 }
 
 pub(super) fn websocket_admission(mux: &Mux, client: u64) -> Option<WebSocketAdmission> {
-    let state = mux.control_clients.state.lock().ok()?;
+    let state = mux.control_clients().state.lock().ok()?;
     let record = state.clients.get(&client)?;
     matches!(record.transport, ClientTransport::WebSocket).then(|| WebSocketAdmission {
         person: record.person,
@@ -616,7 +644,7 @@ pub(super) fn websocket_admission(mux: &Mux, client: u64) -> Option<WebSocketAdm
 /// relay (same process, same token) still matches it. False when the client
 /// is gone or is not role main.
 pub(super) fn set_install_proved(mux: &Mux, client: u64, install_id: &str) -> bool {
-    let mut state = mux.control_clients.state.lock().recover_poison();
+    let mut state = mux.control_clients().state.lock().recover_poison();
     let Some(record) = state.clients.get_mut(&client) else { return false };
     if record.origin.role != HelloRole::Main {
         return false;
@@ -673,11 +701,11 @@ fn issue(
     })?;
     let token = mint_token()?;
     // Validity uses the monotonic deadline; expires_at is for display.
-    let now_ms = mux.control_clients.origin_clock.monotonic_ms();
+    let now_ms = mux.control_clients().origin_clock.monotonic_ms();
     let deadline_ms = now_ms.saturating_add(CONFIRMATION_TTL_MS);
     let expires_at_ms =
-        mux.control_clients.origin_clock.wall_ms().saturating_add(CONFIRMATION_TTL_MS);
-    let mut state = mux.control_clients.state.lock().recover_poison();
+        mux.control_clients().origin_clock.wall_ms().saturating_add(CONFIRMATION_TTL_MS);
+    let mut state = mux.control_clients().state.lock().recover_poison();
     let caller = state.clients.get(&client).map(|record| &record.origin);
     let Some(caller) = caller else { return Err(needs_user(RequestOrigin::Agent)) };
     let derived = caller.derive();
@@ -731,7 +759,7 @@ mod test_hooks {
     use crate::request_origin::ConnectionOrigin;
 
     fn with_origin(mux: &Arc<Mux>, client: u64, change: impl FnOnce(&mut ConnectionOrigin)) {
-        let mut state = mux.control_clients.state.lock().recover_poison();
+        let mut state = mux.control_clients().state.lock().recover_poison();
         change(&mut state.clients.get_mut(&client).expect("registered client").origin);
     }
 
@@ -766,17 +794,17 @@ mod test_hooks {
     }
 
     pub(in crate::server) fn advance_origin_clock_for_test(mux: &Arc<Mux>, ms: u64) {
-        mux.control_clients.origin_clock.advance(ms);
+        mux.control_clients().origin_clock.advance(ms);
     }
 
     /// Moves only the wall clock (an NTP step or a user change).
     pub(in crate::server) fn jump_origin_wall_clock_for_test(mux: &Arc<Mux>, delta_ms: i64) {
-        mux.control_clients.origin_clock.jump_wall(delta_ms);
+        mux.control_clients().origin_clock.jump_wall(delta_ms);
     }
 
     pub(in crate::server) fn role_for_test(mux: &Arc<Mux>, client: u64) -> String {
         let role = {
-            let state = mux.control_clients.state.lock().recover_poison();
+            let state = mux.control_clients().state.lock().recover_poison();
             state.clients.get(&client).map_or(HelloRole::Legacy, |record| record.origin.role)
         };
         match role {

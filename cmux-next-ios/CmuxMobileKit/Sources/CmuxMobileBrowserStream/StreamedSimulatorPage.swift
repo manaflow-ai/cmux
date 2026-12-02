@@ -39,6 +39,7 @@ public struct StreamedSimulatorPage: View {
                 }
             } else if model.phase == .connecting {
                 status(String(localized: "Opening the simulator on your Mac…"))
+                    .placeholderBound("simulator.stream.opening", .milliseconds(2000))
             }
             if StreamedBrowserOverlay.enabled {
                 // Top left: the accessory bar (Home, Lock, keyboard) sits at the bottom.
@@ -107,7 +108,7 @@ public struct StreamedSimulatorAccessory: View {
                 .font(.system(size: 17, weight: .medium))
                 .frame(width: 44, height: 44)
         }
-        .buttonStyle(.cmuxPressFill)
+        .buttonStyle(.cmuxPressGlass)
         .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(title)
         .accessibilityIdentifier("simulator.\(id)")

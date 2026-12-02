@@ -3,32 +3,100 @@
 //!
 //! - `_acpmux/transfer_receive {manifest}`: the source's `transfer_begin` answer. Refused when a
 //!   chat with its id is here already, or its agent is not configured here. Answers `{receiveId}`.
+//! - `_acpmux/transfer_preflight {manifest}`: the same question with nothing begun, for a dry
+//!   run and for a move before it freezes the chat. Answers `{takes: true}` or that refusal.
 //! - `_acpmux/transfer_write {receiveId, path, offset, data}`: one page (base64), in order.
-//! - `_acpmux/transfer_finish {receiveId, cwd?, name?, from?}`: the chat is imported (its history,
-//!   draft and agent store), in `cwd` when its folder has another path here, and its queue runs
-//!   here at once, held prompts still held. Answers the session summary.
+//! - `_acpmux/transfer_finish {receiveId, cwd?, sameFolder?, name?, from?}`: the chat is imported
+//!   (its history, draft and agent store), in `cwd` when its folder has another path here, and its
+//!   queue runs here at once, held prompts still held. `sameFolder`: the move made `cwd` the
+//!   chat's own folder, so its namespace manifest rebinds to it. Answers the session summary.
 //! - `_acpmux/transfer_forget {transferId, sessionId}`: the source's question about a move whose
 //!   client went away (`transfer_watch.rs`): any receive of the move is dropped and a later
 //!   one refused (`transfers/forgot-<transferId>`, swept like the rest), so a late
 //!   `transfer_finish` or `transfer_receive` fails, and the answer `{landed}` says whether the
 //!   chat came here.
 //!
+//! A receive of a pre-copied move names its staged prefix (`transfer_receive {manifest,
+//! stageId}`, `transfer_precopy.rs`), which its finish imports first.
+//!
 //! A receive with a `guard` (`transfer_guard.rs`) keeps it for its write and finish calls, and
 //! answers `guarded: true`.
 
 use super::transfer_guard::{Guard, bundle_path_kind};
+use super::transfer_out::transfer_precopy::names_prefix;
 use super::transfer_out::{
     DURABLE_TRANSFER_SCHEMA, MAX_FILES, MAX_PAGE, TRANSFER_SCHEMA, inside, parse_epoch,
     reject_stale_epoch, require_epoch, transfers_dir,
 };
 use super::*;
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use cmux_json::JsonSet as _;
+
+/// What a start here would lack of the env a move asks about (RFD 0181 B7).
+#[path = "transfer_env_ask.rs"]
+mod env_ask;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_retired_backup_tests.rs"]
+mod retired_backup_tests;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_unmarked_backup_tests.rs"]
+mod unmarked_backup_tests;
 
 /// Held by a receive, a finish and a forget, so a forget either sees the move landed or drops its
 /// receive before the finish reads it, and no receive of it starts after.
 static RECEIVES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const RETIRED_BACKUP_TAG: &str = ".replacement-retired-";
+
+/// A committed move's old store, renamed aside to be deleted (`retire_committed_backup`).
+fn is_retired_backup(name: &str) -> bool {
+    name.starts_with('.') && name.contains(RETIRED_BACKUP_TAG)
+}
+
+/// Drop a committed move's old store (`.{id}.replacement-backup`) without holding the move's
+/// freeze for the delete: deleting a whole chat store was most of `finish.finalize` (117 ms
+/// p95 in the super-highway ring). One rename moves it aside under a unique name, so the next
+/// move of the chat finds its backup path free, its state file goes, and the delete runs in
+/// the background. A daemon stopped before that delete ends sweeps the rest at its next start
+/// (`recover_staged_replacements`). When the rename fails, the delete runs here as before.
+fn retire_committed_backup(backup: &Path) {
+    let state = backup.with_extension("replacement-state.json");
+    let name = backup.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let retired = backup
+        .with_file_name(format!("{name}{RETIRED_BACKUP_TAG}{}", uuid::Uuid::now_v7().simple()));
+    if std::fs::rename(backup, &retired).is_err() {
+        let _ = std::fs::remove_dir_all(backup);
+        let _ = std::fs::remove_file(state);
+        return;
+    }
+    let _ = std::fs::remove_file(state);
+    let delete = move || {
+        let _ = crate::home_fs::remove_dir_all(&retired);
+    };
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => drop(runtime.spawn_blocking(delete)),
+        Err(_) => delete(),
+    }
+}
+
+/// How long a finish waits for its receipt's journal sync (`Hub::receipt_durable`) before it fails
+/// the move, which the source then keeps: as long as a seq's sync waits (`sync_log_through`).
+const RECEIPT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A failed finish's old store back in place of what the import left. Only while the store set
+/// aside is still there: the import's own failure may have swept it back already
+/// (`recover_staged_replacements`), and that store is the one at `source_store` then.
+fn put_back(source_store: &Path, backup: &Path) {
+    if std::fs::symlink_metadata(backup).is_ok() {
+        let _ = std::fs::remove_dir_all(source_store);
+        let _ = std::fs::rename(backup, source_store);
+    }
+}
+
+/// The agent id an old store set aside at `backup` names in its own `session.json`.
+fn backup_agent(backup: &Path) -> Option<String> {
+    let raw = std::fs::read(backup.join("session.json")).ok()?;
+    serde_json::from_slice::<SessionMeta>(&raw).ok()?.agent_session_id
+}
 
 fn recovery_owner(root: &Path, agent_id: &str, outer_id: &str) -> bool {
     if !super::transfer::is_plain_id(agent_id) || !super::transfer::is_plain_id(outer_id) {
@@ -163,7 +231,7 @@ impl Hub {
         if session.status() != SessionStatus::Closed {
             return false;
         }
-        if session.meta().moved_to.is_some() {
+        if session.read_meta(|m| m.moved_to.clone()).is_some() {
             return true;
         }
         // A move only begun is not: a stopped chat is closed for its whole move.
@@ -172,10 +240,14 @@ impl Hub {
         }
         // A move committed before `moved_to` was recorded: its log says so.
         let mut moved = false;
-        let _ = self.store.scan(&session.id, 0, &mut |e: EventRecord| {
-            // The daemon's own records only: an agent's update may carry any kind.
-            moved |= e.dir == "mux" && e.kind == "transferred";
-            !moved
+        // Its `transferred` records, from the kind index (a whole log's parse was minutes of a
+        // big chat's move, cmux#54461), off the runtime's workers (`qos::off_worker`).
+        let _ = crate::qos::off_worker(|| {
+            self.store.scan_kinds(&session.id, &["transferred"], &mut |e: EventRecord| {
+                // The daemon's own records only: an agent's update may carry any kind.
+                moved |= e.dir == "mux" && e.kind == "transferred";
+                !moved
+            })
         });
         moved
     }
@@ -193,6 +265,9 @@ impl Hub {
                 || name.ends_with(".replacement-state.json.importing")
             {
                 let _ = crate::home_fs::remove_file(entry.path());
+            } else if is_retired_backup(&name) {
+                // A committed move's old store whose delete a stop cut short.
+                let _ = crate::home_fs::remove_dir_all(entry.path());
             }
         }
         let Ok(entries) = std::fs::read_dir(root) else { return };
@@ -208,7 +283,22 @@ impl Hub {
             }
             let target = root.join(id);
             let state = entry.path().with_extension("replacement-state.json");
-            let Ok(raw) = std::fs::read(&state) else { continue };
+            let Ok(raw) = std::fs::read(&state) else {
+                // Unmarked: its finish stopped before the marker beside the import landed, so it
+                // never answered and the source holds the chat; the old store comes back.
+                // Not under a finish here, which marks or puts back its own (held, it is busy).
+                if std::fs::symlink_metadata(&state).is_err()
+                    && RECEIVES.try_lock().is_ok()
+                    && let Some(agent) = backup_agent(&entry.path())
+                    && recovery_owner(root, &agent, id)
+                {
+                    if std::fs::symlink_metadata(&target).is_ok() {
+                        let _ = crate::home_fs::remove_dir_all(&target);
+                    }
+                    let _ = crate::home_fs::rename(entry.path(), &target);
+                }
+                continue;
+            };
             let Ok(value) = serde_json::from_slice::<Value>(&raw) else { continue };
             let owner_agent = value.get("agentId").and_then(Value::as_str).unwrap_or("");
             if value.get("id").and_then(Value::as_str) != Some(id)
@@ -223,11 +313,13 @@ impl Hub {
             let landed = if let Some(transfer_id) = value.get("transferId").and_then(Value::as_str)
             {
                 let mut landed = false;
-                let _ = self.store.scan(id, 0, &mut |event: EventRecord| {
-                    landed |= event.kind == "transferred_in"
-                        && event.msg.get("transferId").and_then(Value::as_str) == Some(transfer_id);
-                    !landed
-                });
+                let _ =
+                    self.store.scan_kinds(id, &["transferred_in"], &mut |event: EventRecord| {
+                        landed |= event.kind == "transferred_in"
+                            && event.msg.get("transferId").and_then(Value::as_str)
+                                == Some(transfer_id);
+                        !landed
+                    });
                 landed
             } else {
                 false
@@ -334,11 +426,12 @@ impl Hub {
             super::transfer::is_plain_id(outer_id),
         ) {
             let mut landed = false;
-            let _ = self.store.scan(outer_id, 0, &mut |event: EventRecord| {
-                landed |= event.kind == "transferred_in"
-                    && event.msg.get("transferId").and_then(Value::as_str) == Some(transfer_id);
-                !landed
-            });
+            let _ =
+                self.store.scan_kinds(outer_id, &["transferred_in"], &mut |event: EventRecord| {
+                    landed |= event.kind == "transferred_in"
+                        && event.msg.get("transferId").and_then(Value::as_str) == Some(transfer_id);
+                    !landed
+                });
             landed
         } else {
             false
@@ -394,17 +487,52 @@ impl Hub {
         self.seal_retry_replacement(old);
         // Drain an earlier retention commit before replacing the journal.
         drop(old.append_lock.lock().unwrap_or_else(|e| e.into_inner()));
-        self.kill(old, false).await
+        let why =
+            crate::close_why::CloseWhy::by("daemon", "replaced by an import of the same chat")
+                .outcome("moved");
+        self.kill_why(old, false, why).await
     }
 
-    pub(super) async fn transfer_receive(&self, params: &Value) -> Result<Value, RpcError> {
+    /// `_acpmux/transfer_preflight {manifest, guard?}`: whether this daemon would take the chat
+    /// the manifest describes, asked before the source freezes or copies anything. The manifest
+    /// is what the source knows by then (`schema`, `sessionId`, `session.harness`, and `epoch`,
+    /// `approvedWaiting`, `files`, and the recorded `env` names with its `preset` when it has
+    /// them); the answer is `transfer_receive`'s own ([`Self::receive_admission`]):
+    /// `{takes: true}` with `envLacking`, the names a start here would lack
+    /// (`transfer_env_ask.rs`), or the refusal the receive would give, code and text. Nothing is
+    /// written and no receive begins.
+    pub(super) async fn transfer_preflight(&self, params: &Value) -> Result<Value, RpcError> {
         let manifest = params.get("manifest").cloned().unwrap_or(Value::Null);
-        let incoming_epoch = manifest_epoch(&manifest)?;
-        let incoming_floor = incoming_epoch.unwrap_or(0);
+        manifest_epoch(&manifest)?;
         let guard = match params.get("guard") {
             Some(g) => Some(Guard::parse(g).await?),
             None => None,
         };
+        let as_harness = as_harness_of(params);
+        self.receive_admission(&manifest, guard.as_ref(), as_harness, true).await?;
+        let mut answer = json!({"takes": true, "sessionId": manifest.get("sessionId")});
+        // The recorded env a start here would lack, said before the source freezes anything
+        // (`transfer_env_ask.rs`): a statement, never a refusal.
+        let lacking = self.env_lacking_here(&manifest, as_harness).await;
+        if !lacking.is_empty() {
+            answer.set("envLacking", json!(lacking));
+        }
+        Ok(answer)
+    }
+
+    /// Every refusal this daemon can give a chat from its manifest alone, before one byte of the
+    /// bundle: the one check behind `transfer_receive` and `transfer_preflight`, so a dry run
+    /// and the move it previews hear the same answer. `preflight`: the source has not begun the
+    /// move, so a manifest without an epoch has none yet and is not judged stale.
+    async fn receive_admission(
+        &self,
+        manifest: &Value,
+        guard: Option<&Guard>,
+        as_harness: Option<&str>,
+        preflight: bool,
+    ) -> Result<(), RpcError> {
+        let incoming_epoch = manifest_epoch(manifest)?;
+        let incoming_floor = incoming_epoch.unwrap_or(0);
         let schema = manifest["schema"].as_str().unwrap_or("");
         if schema != TRANSFER_SCHEMA && schema != DURABLE_TRANSFER_SCHEMA {
             return Err(transfer_error(
@@ -427,7 +555,7 @@ impl Hub {
             return Err(RpcError::invalid_params(format!("transfer: bad session id {id:?}")));
         }
         // A chat that moved away from here may come back (`finish` replaces its closed copy).
-        let here = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
+        let here = self.session_get(id);
         if let Some(existing) = here.as_ref() {
             if !existing.ownership_epoch_is_valid() {
                 return Err(transfer_error("epoch_unreadable", "ownership history is unreadable"));
@@ -435,7 +563,12 @@ impl Hub {
             // A delayed bundle for an older owner must not replace a newer moved copy.
             self.restore_ownership_epoch(existing)
                 .map_err(|e| transfer_error("store", format!("ownership epoch unreadable: {e}")))?;
-            if incoming_floor != 0 || schema != TRANSFER_SCHEMA {
+            let judged = if preflight {
+                incoming_epoch.is_some()
+            } else {
+                incoming_floor != 0 || schema != TRANSFER_SCHEMA
+            };
+            if judged {
                 reject_stale_epoch(existing.ownership_epoch(), incoming_floor)?;
             }
         }
@@ -449,9 +582,18 @@ impl Hub {
                 "cmux-harness durable transfers require acpmux.transfer.v2",
             ));
         }
-        if !self.config.read().await.harnesses.contains_key(harness) {
-            let e = transfer_error("harness", format!("agent {harness:?} is not configured here"));
-            return Err(e.with_data(json!({"harness": harness})));
+        // `--as`: the chat lands on this machine's own harness for the same agent.
+        let family = manifest["harnessFamily"].as_str();
+        {
+            let cfg = self.config.read().await;
+            // A dry run's manifest comes from the chat's info, which does not say the agent its
+            // harness runs: with `--as` and neither side knowing it, only the name is checked
+            // here, and `transfer_receive` checks the agent with the real manifest.
+            let unknown = preflight && family.is_none() && cfg.family(harness).is_none();
+            match as_harness.filter(|_| unknown) {
+                Some(name) if cfg.family(name).is_some() => {}
+                _ => received_harness(&cfg, harness, as_harness, family)?,
+            }
         }
         let files = manifest["files"].as_array().cloned().unwrap_or_default();
         for f in &files {
@@ -463,8 +605,41 @@ impl Hub {
         if files.len() > MAX_FILES {
             return Err(transfer_error("size", format!("{} files", files.len())));
         }
-        if let Some(g) = &guard {
-            self.guarded_receive_check(g, &manifest).await?;
+        if let Some(g) = guard {
+            self.guarded_receive_check(g, manifest).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn transfer_receive(&self, params: &Value) -> Result<Value, RpcError> {
+        self.receive_guarded(params, None).await
+    }
+
+    /// `transfer_receive`, and for `pulled` (a hub move between the same person's daemons, built
+    /// only by `hub/transfer_pull.rs` from this daemon's own config, never from a request) that
+    /// guard, a peer one that keeps the chat's own origin (`Guard::owner`).
+    pub(super) async fn receive_guarded(
+        &self,
+        params: &Value,
+        pulled: Option<Guard>,
+    ) -> Result<Value, RpcError> {
+        let manifest = params.get("manifest").cloned().unwrap_or(Value::Null);
+        manifest_epoch(&manifest)?;
+        let guard = match (pulled, params.get("guard")) {
+            (Some(g), _) => Some(g),
+            (None, Some(g)) => Some(Guard::parse(g).await?),
+            (None, None) => None,
+        };
+        let as_harness = as_harness_of(params);
+        self.receive_admission(&manifest, guard.as_ref(), as_harness, false).await?;
+        let id = manifest["sessionId"].as_str().unwrap_or("");
+        // A delta bundle comes with the prefix staged for it (`transfer_precopy.rs`), never alone.
+        let stage_id = params.get("stageId").and_then(Value::as_str);
+        if names_prefix(&manifest) != stage_id.is_some() {
+            return Err(transfer_error(
+                "unstaged",
+                "a manifest with a prefix needs its stageId, and only it does",
+            ));
         }
         let _receives = RECEIVES.lock().await;
         let transfer_id = manifest["transferId"].as_str().unwrap_or("");
@@ -482,11 +657,31 @@ impl Hub {
             if let Some(g) = &guard {
                 g.store(&dir)?;
             }
-            crate::home_fs::write(dir.join("manifest.json"), serde_json::to_vec(&manifest)?)
+            // `transfer_finish` lands it on the `--as` harness.
+            let mut stored = manifest.clone();
+            if let Some(name) = as_harness {
+                stored.set("asHarness", json!(name));
+            }
+            crate::home_fs::write(dir.join("manifest.json"), serde_json::to_vec(&stored)?)
         });
         made.map_err(|e| RpcError::internal(format!("transfer: {e}")))?;
+        let mut have = Vec::new();
+        let control = guard.as_ref().map(|g| g.control);
+        match stage_id.map(|stage| self.take_stage(stage, &manifest, &dir, control)) {
+            Some(Err(e)) => {
+                let _ = crate::home_fs::remove_dir_all(&dir);
+                return Err(e);
+            }
+            Some(Ok(seeded)) => have = seeded,
+            None => {}
+        }
         super::transfer_watch::note_activity(&dir, None);
         let mut answer = json!({"receiveId": receive_id, "sessionId": id});
+        // What the stage's native files already hold, for the client to page only the rest
+        // (`transfer_live.rs`).
+        if !have.is_empty() {
+            answer.set("have", json!(have));
+        }
         if guard.is_some() {
             answer.set("guarded", json!(true));
         }
@@ -509,10 +704,19 @@ impl Hub {
                 format!("{path:?} is not a file a guarded move takes"),
             ));
         }
-        let data = BASE64.decode(text("data")).map_err(|e| transfer_error("data", e))?;
+        // Compressed by a client for a slow link (`transfer_live.rs`).
+        let data = super::transfer_out::transfer_live::page_bytes(params)?;
         let file = inside(&dir.join("bundle"), path)?;
-        let have = std::fs::metadata(&file).map_or(0, |m| m.len());
+        let mut have = std::fs::metadata(&file).map_or(0, |m| m.len());
         let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0);
+        // A resumed stage whose bytes the source's new prepare does not hold as they are is
+        // written again from where they part (`transfer_live.rs`); a move's bundle never is.
+        let staging = manifest.get("schema").and_then(Value::as_str)
+            == Some(super::transfer_out::transfer_precopy::PREFIX_SCHEMA);
+        if offset < have && (staging || super::transfer_out::transfer_live::seeded(&dir, path)) {
+            super::transfer_out::transfer_live::truncate_stage_file(&dir, path, offset)?;
+            have = offset;
+        }
         if offset != have {
             let e = transfer_error("offset", format!("{path:?} has {have} bytes, not {offset}"));
             return Err(e.with_data(json!({"size": have})));
@@ -536,19 +740,85 @@ impl Hub {
         Ok(json!({"next": have + data.len() as u64}))
     }
 
+    /// The received chat's metadata `meta` (the bundle's `session.json`) put on this machine's
+    /// harness `name`, which runs the same agent (`received_harness`): its launch is this one's,
+    /// its conversation and modes stay. Moving back `--as` the old name restores it.
+    async fn land_on_harness(
+        &self,
+        bundle: &Path,
+        meta: &mut SessionMeta,
+        name: &str,
+    ) -> Result<(), RpcError> {
+        let profile = self.config.read().await.harnesses.get(name).cloned();
+        let Some(profile) = profile else {
+            let e = transfer_error("harness", format!("agent {name:?} is not configured here"));
+            return Err(e.with_data(json!({"harness": name})));
+        };
+        meta.harness = name.to_owned();
+        meta.harness_argv = profile.argv.clone();
+        meta.family = Some(crate::config::derive_family(name, &profile));
+        // The source machine's launch and preset name nothing here.
+        meta.spawn_argv = None;
+        meta.launch_digest = None;
+        meta.preset = None;
+        let path = bundle.join("session.json");
+        let wrote = serde_json::to_vec_pretty(&*meta)
+            .map_err(anyhow::Error::from)
+            .and_then(|raw| Ok(crate::home_fs::write(&path, raw)?));
+        wrote.map_err(|e| RpcError::internal(format!("transfer: {e}")))
+    }
+
+    /// The finish's `transferred_in` receipt, and the import before it, durable before the finish
+    /// answers: the source withdraws its copy once it does. A journaled store's lines are durable
+    /// once their records are (a replay writes a lost log line again), and a new chat's folder once
+    /// its entry in `sessions/` is synced: the outbound gate's durable watch passes both, at the
+    /// journal's next group sync, which this asks for at once. Not `flush_session`, whose syncs of
+    /// the log, its folders and `session.json`, the log's under the store's writer lock, were the
+    /// finish's longest step under the freeze on a busy disk (super-highway 2026-11-29 07:41Z
+    /// window: receipt p95 530 ms of a 1744 ms freeze). A store that journals nothing flushes.
+    async fn receipt_durable(&self, id: &str) -> anyhow::Result<()> {
+        let (Some(durability), Some(lsn)) = (self.store.durability(), self.store.appended_lsn())
+        else {
+            return self.store.flush_session(id);
+        };
+        (durability.ask)(lsn);
+        let mut durable = durability.durable;
+        match tokio::time::timeout(RECEIPT_WAIT, durable.wait_for(|at| *at >= lsn)).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(_)) => anyhow::bail!("the event journal's writer ended"),
+            Err(_) => anyhow::bail!("the event journal did not sync within {RECEIPT_WAIT:?}"),
+        }
+    }
+
     /// Imports the received chat and runs its queue here.
     pub(super) async fn transfer_finish(
         self: &Arc<Self>,
         params: &Value,
     ) -> Result<Value, RpcError> {
         let text = |k: &str| params.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+        // The owner's login for the chat's agent (`agent_credentials.rs`), which a new Cloud
+        // machine has none of: held on the chat before its queue runs, so the turn the move
+        // continues starts signed in. Never recorded; a bad one fails the finish before anything.
+        let credential = crate::agent_credentials::requested(Some(params))?;
+        // Env values the target said it lacks, offered by the person moving the chat (RFD 0181
+        // B7 step 9): its chat secrets here (`chat_secrets.rs`), in memory only, never recorded.
+        let on = crate::chat_secrets::move_offers_on();
+        let offered = crate::chat_secrets::Offered::from_finish(on, params)
+            .map_err(|refused| transfer_error("secrets", refused))?;
+        let mut steps = super::transfer_out::transfer_live::MoveSteps::new("finish");
         let _receives = RECEIVES.lock().await;
+        steps.step("lock");
         let dir = receive_dir(text("receiveId").unwrap_or(""))?;
         let (manifest, files) = receive_manifest(&dir)?;
+        // Only names a start here lacks, by the finish's `envAsk` (step 10,
+        // `transfer_secrets.rs`): a name this daemon does not lack, or no `envAsk`, is not set.
+        let offered = self.offers_lacking(offered, params, &manifest).await;
+        let secrets_set: Vec<String> = offered.names().map(str::to_owned).collect();
         let incoming_epoch = manifest_epoch(&manifest)?;
         let incoming_floor = incoming_epoch.unwrap_or(0);
         require_epoch(incoming_floor, parse_epoch(params.get("epoch"))?)?;
         let guard = Guard::stored(&dir)?;
+        let staged = Self::staged_prefix(&dir, &manifest)?;
         let bundle = dir.join("bundle");
         for (path, size) in &files {
             let have = std::fs::metadata(inside(&bundle, path)?).map_or(0, |m| m.len());
@@ -556,6 +826,7 @@ impl Hub {
                 return Err(transfer_error("incomplete", format!("{path:?}: {have} of {size}")));
             }
         }
+        steps.step("check");
         let from = params.get("from").cloned().unwrap_or(Value::Null);
         // Back where it once moved from: its closed copy gives way (below). Bind the
         // bundle's outer identity, harness, and ACP identity before any source is killed.
@@ -576,8 +847,20 @@ impl Hub {
                 "bundle identity does not match transfer manifest",
             ));
         }
-        let old = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
+        let mut bundle_meta = bundle_meta;
+        if let Some(name) = manifest["asHarness"].as_str().filter(|n| *n != bundle_meta.harness) {
+            self.land_on_harness(&bundle, &mut bundle_meta, name).await?;
+        }
+        // After the harness is settled: the login must serve the agent the chat lands on.
+        if let Some(credential) = &credential {
+            self.credential_serves(&bundle_meta.harness, credential).await?;
+        }
+        // Set before the import, so the start the move continues has them; dropped again on
+        // any refusal below.
+        let planted = offered.plant(id).map_err(|refused| transfer_error("secrets", refused))?;
+        let old = self.session_get(id);
         let old = old.filter(|s| self.moved_away(s));
+        steps.step("moved_away");
         if let Some(existing) = old.as_ref() {
             if !existing.ownership_epoch_is_valid() {
                 return Err(transfer_error("epoch_unreadable", "ownership history is unreadable"));
@@ -588,10 +871,15 @@ impl Hub {
                 reject_stale_epoch(existing.ownership_epoch(), incoming_floor)?;
             }
         }
+        // Only cmux-harness binds durable state (its journal) to the agent session id. Another
+        // harness that cannot load its session starts a new one on each machine it moves to
+        // (an ACP agent without loadSession), so its id differs on the way back and the chat
+        // is still this one: the outer id and the harness say so.
         let replacing_durable = old.as_ref().is_some_and(|existing| {
             let existing_meta = existing.meta();
             existing_meta.harness == bundle_meta.harness
-                && existing_meta.agent_session_id == bundle_meta.agent_session_id
+                && (existing_meta.agent_session_id == bundle_meta.agent_session_id
+                    || bundle_meta.harness != "cmux-harness")
         });
         if old.is_some() && !replacing_durable {
             return Err(transfer_error(
@@ -610,32 +898,56 @@ impl Hub {
         } else {
             None
         };
+        steps.step("fence");
         let mut replace_native = false;
         if let Some(g) = &guard {
-            let replaceable = old.as_ref().and_then(|o| o.meta().agent_session_id);
+            let replaceable =
+                old.as_ref().and_then(|o| o.read_meta(|m| m.agent_session_id.clone()));
             let (meta, replace) =
                 self.guard_session(&bundle, g, text("cwd"), &from, replaceable.as_deref()).await?;
             replace_native = replace;
+            steps.step("guard");
             // The chat it imports is the one the receive was refused or allowed for.
             if Some(meta.id.as_str()) != manifest["sessionId"].as_str() {
                 return Err(transfer_error("schema", "session.json names another chat"));
             }
         }
-        // Its folder may have another path here (a remote machine's checkout).
-        if guard.is_none()
-            && let Some(cwd) = text("cwd")
+        // Its folder may have another path here (a remote machine's checkout). Its namespace
+        // manifest rebinds to it only when the move's folder plan says it is the chat's own
+        // folder (`sameFolder`, `cli/session_move_plan.rs` `same_folder`); a guarded receive's
+        // only for the person's own move. Any other keeps the old folder, which a start here
+        // reads as no record, so it records anew (`session_manifest.rs`).
+        let same_folder = params.get("sameFolder") == Some(&Value::Bool(true))
+            && guard.as_ref().is_none_or(|g| g.owner);
+        // One read and one write of session.json for every edit here: each write is a
+        // durable replace (a sync), and two of them sat in the freeze.
         {
             let path = bundle.join("session.json");
             let edited = std::fs::read(&path).map_err(anyhow::Error::from).and_then(|raw| {
                 let mut meta: Value = serde_json::from_slice(&raw)?;
-                meta.set("cwd", json!(cwd));
+                if guard.is_none() || same_folder {
+                    // A guarded receive set its folder already (`guard_session`).
+                    if guard.is_none()
+                        && let Some(cwd) = text("cwd")
+                    {
+                        meta.set("cwd", json!(cwd));
+                    }
+                    if same_folder && let Some(cwd) = meta["cwd"].as_str().map(str::to_owned) {
+                        crate::session_manifest::rebind(&mut meta, &cwd);
+                    }
+                }
+                // Its agent memory follows it (`memory_follow.rs`): after the guard, which
+                // clears the env a bundle brings, the move's own answer says whether the chat
+                // had memory.
+                crate::memory_follow::apply_to_meta(&mut meta, &manifest);
                 Ok(crate::home_fs::write(&path, serde_json::to_vec_pretty(&meta)?)?)
             });
             edited.map_err(|e| RpcError::internal(format!("transfer: {e}")))?;
         }
+        steps.step("meta_edits");
         if let Some(old) = old.as_ref() {
             if let Some(g) = &guard
-                && g.folder(&old.meta().cwd.to_string_lossy()).await.is_none()
+                && g.folder(&old.read_meta(|m| m.cwd.clone()).to_string_lossy()).await.is_none()
             {
                 return Err(transfer_error(
                     "exists",
@@ -652,6 +964,7 @@ impl Hub {
                 return Err(e.with_data(json!({"reason": "cwd_missing", "cwd": cwd})));
             }
             self.retire_transfer_instance(old).await?;
+            steps.step("retire");
         }
         let source_store = if replacing_durable {
             crate::store::folder_to_replace(self.store.as_ref(), id)
@@ -659,6 +972,7 @@ impl Hub {
         } else {
             None
         };
+        let mut backup_marked: Option<tokio::task::JoinHandle<anyhow::Result<()>>> = None;
         let source_store_backup = if let Some(source_store) = source_store.as_ref() {
             let backup = source_store
                 .parent()
@@ -668,11 +982,18 @@ impl Hub {
                 if std::fs::symlink_metadata(&backup).is_ok() {
                     return Err(transfer_error("store", "source-store backup path is occupied"));
                 }
-                let state = backup.with_extension("replacement-state.json");
-                super::transfer::write_json_atomic(&state, &json!({"id": id, "agentId": bundle_meta.agent_session_id, "transferId": manifest["transferId"], "phase": "staged"}))
-                    .map_err(|e| transfer_error("store", format!("write replacement state: {e}")))?;
+                // The store steps aside first and its marker is written and synced beside the
+                // import, joined before the receipt answers: its two syncs were the freeze's
+                // `backup` step (super-highway ring 2026-11-29 12:10Z: p95 559 ms of 3181). A
+                // stop before the marker lands finds the backup unmarked, which only a finish
+                // that never answered leaves, and puts it back (`recover_staged_replacements`).
                 std::fs::rename(source_store, &backup)
                     .map_err(|e| transfer_error("store", format!("stage source store: {e}")))?;
+                let state = backup.with_extension("replacement-state.json");
+                let marker = json!({"id": id, "agentId": bundle_meta.agent_session_id, "transferId": manifest["transferId"], "phase": "staged"});
+                backup_marked = Some(tokio::task::spawn_blocking(move || {
+                    super::transfer::write_json_atomic(&state, &marker)
+                }));
                 Some((source_store.clone(), backup))
             } else {
                 None
@@ -680,16 +1001,26 @@ impl Hub {
         } else {
             None
         };
+        steps.step("backup");
         let transfer_id = manifest["transferId"].clone();
         let name = text("name").map(str::to_owned);
         let guarded = guard
             .as_ref()
             .map(|guard| super::transfer_guard::GuardedImport { guard, replace_native });
         let session = match self
-            .import_into(&bundle, name, true, guarded, replacing_durable, true)
+            .import_into(
+                &bundle,
+                name,
+                super::transfer::Live::Moved(credential),
+                guarded,
+                replacing_durable,
+                true,
+                staged.as_ref(),
+            )
             .await
         {
             Ok(session) => {
+                steps.step("import");
                 session.restore_ownership_epoch(incoming_floor);
                 let (_, appended) = self.append_at(
                     &session,
@@ -700,19 +1031,35 @@ impl Hub {
                     None,
                 );
                 let stored = appended
-                    && self.store.flush_session(&session.id).map(|()| true).unwrap_or_else(|error| {
-                        tracing::warn!(session = %session.id, "sync transferred_in receipt: {error:#}");
-                        false
-                    });
-                if !stored {
+                    && match self.receipt_durable(&session.id).await {
+                        Ok(()) => true,
+                        Err(error) => {
+                            tracing::warn!(session = %session.id, "sync transferred_in receipt: {error:#}");
+                            false
+                        }
+                    };
+                let marked = match backup_marked.take() {
+                    None => true,
+                    Some(marking) => match marking.await {
+                        Ok(Ok(())) => true,
+                        Ok(Err(error)) => {
+                            tracing::warn!(session = %session.id, "write replacement state: {error:#}");
+                            false
+                        }
+                        Err(error) => {
+                            tracing::warn!(session = %session.id, "write replacement state: {error}");
+                            false
+                        }
+                    },
+                };
+                if !stored || !marked {
                     if source_store_backup.is_none() {
                         self.recover_staged_replacements();
                         let _ = self.kill(&session, true).await;
                     } else {
                         let _ = self.kill(&session, true).await;
                         if let Some((source_store, backup)) = source_store_backup.as_ref() {
-                            let _ = std::fs::remove_dir_all(source_store);
-                            let _ = std::fs::rename(backup, source_store);
+                            put_back(source_store, backup);
                             let _ = std::fs::remove_file(
                                 backup.with_extension("replacement-state.json"),
                             );
@@ -721,20 +1068,16 @@ impl Hub {
                     }
                     return Err(transfer_error("store", "could not durably record transferred_in"));
                 }
-                if let Some((_, backup)) = source_store_backup.as_ref() {
-                    let state = backup.with_extension("replacement-state.json");
-                    let commit = serde_json::to_value(json!({"id": id, "agentId": bundle_meta.agent_session_id, "transferId": manifest["transferId"], "phase": "committed"}))
-                        .map_err(|e| transfer_error("store", format!("encode commit state: {e}")))
-                        .and_then(|value| {
-                            super::transfer::write_json_atomic(&state, &value)
-                                .map_err(|e| transfer_error("store", format!("commit state: {e}")))
-                        });
-                    if let Err(error) = commit {
-                        let _ = self.kill(&session, true).await;
-                        self.recover_staged_replacements();
-                        return Err(error);
-                    }
+                steps.step("receipt");
+                if guard.is_none() {
+                    self.note_received(&session, &transfer_id, bundle_meta.last_seq);
                 }
+                // A prefix whose history follows the chat: awaited here (`transfer_history.rs`).
+                self.note_history_pending(&session, &dir);
+                // No synced `committed` marker before the old store retires just below: the
+                // durable `transferred_in` of this `transferId` already reads as committed to
+                // `recover_staged_replacements`, and the marker lived only until that rename (its
+                // syncs were most of the freeze's `finalize` step, p95 328 ms in the same ring).
                 if let Err(error) = self.finalize_harness_state(&session.meta()) {
                     if let Err(mark_error) = self.mark_harness_state_committed(&session.meta()) {
                         tracing::warn!(session = %session.id, "durable commit marker deferred: {mark_error:#}");
@@ -742,15 +1085,18 @@ impl Hub {
                     tracing::warn!(session = %session.id, "durable transfer finalization deferred: {error:#}");
                 }
                 if let Some((_, backup)) = source_store_backup.as_ref() {
-                    let _ = std::fs::remove_dir_all(backup);
-                    let _ = std::fs::remove_file(backup.with_extension("replacement-state.json"));
+                    retire_committed_backup(backup);
                 }
+                steps.step("finalize");
                 session
             }
             Err(error) => {
+                if let Some(marking) = backup_marked.take() {
+                    // Its marker goes with the store's return below, not after it.
+                    let _ = marking.await;
+                }
                 if let Some((source_store, backup)) = source_store_backup.as_ref() {
-                    let _ = std::fs::remove_dir_all(source_store);
-                    let _ = std::fs::rename(backup, source_store);
+                    put_back(source_store, backup);
                     let _ = std::fs::remove_file(backup.with_extension("replacement-state.json"));
                 }
                 return Err(error);
@@ -760,9 +1106,22 @@ impl Hub {
             self.append(&session, "mux", "transfer_guarded", g.to_value());
         }
         // Its queue (back since the import) runs here now; the source withdraws it on commit.
-        self.resume_queues();
+        self.resume_queue_of(&session);
+        steps.step("queues");
         let _ = crate::home_fs::remove_dir_all(&dir);
-        Ok(self.session_summary(&session))
+        steps.step("cleanup");
+        let mut summary = self.session_summary(&session);
+        steps.step("summary");
+        let mut split = steps.split();
+        if let Some(import) = super::transfer_out::transfer_live::take_import_steps(&session.id) {
+            split.set("importSteps", import);
+        }
+        summary.set("finishSteps", split);
+        if !secrets_set.is_empty() {
+            summary.set(super::transfer_secrets::SET_FIELD, json!(secrets_set));
+        }
+        planted.keep();
+        Ok(summary)
     }
 
     /// Drops every receive of move `transferId` and says whether its chat landed here.
@@ -787,12 +1146,15 @@ impl Hub {
                 let _ = crate::home_fs::remove_dir_all(entry.path());
             }
         }
-        let here = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(session_id).cloned();
+        let here = self.session_get(session_id);
         let mut landed = false;
         if let Some(session) = here {
-            let _ = self.store.scan(&session.id, 0, &mut |e: EventRecord| {
-                landed |= e.kind == "transferred_in" && e.msg["transferId"] == transfer_id;
-                !landed
+            // Its `transferred_in` records, from the kind index, off the runtime's workers.
+            let _ = crate::qos::off_worker(|| {
+                self.store.scan_kinds(&session.id, &["transferred_in"], &mut |e: EventRecord| {
+                    landed |= e.kind == "transferred_in" && e.msg["transferId"] == transfer_id;
+                    !landed
+                })
             });
         }
         Ok(json!({"transferId": transfer_id, "landed": landed}))
@@ -810,4 +1172,79 @@ impl Hub {
         }
         true
     }
+}
+
+/// Whether a chat on the source's harness `source` (running the agent `family`, when the source
+/// says) may land here, on `as_harness` (`session move --as`) or else on its own name. `--as`
+/// names a harness configured here that runs the same agent; with no `--as`, a missing name's
+/// refusal names this machine's harness for the same agent.
+fn as_harness_of(params: &Value) -> Option<&str> {
+    params.get("asHarness").and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+pub(super) fn received_harness(
+    cfg: &crate::config::Config,
+    source: &str,
+    as_harness: Option<&str>,
+    family: Option<&str>,
+) -> Result<(), RpcError> {
+    let missing = |name: &str, hint: String| {
+        // What to do next, for whoever reads it on the source: the chat runs under that
+        // harness, so the machine it moves to must have a profile of that name.
+        let e = transfer_error(
+            "harness",
+            format!(
+                "agent {name:?} is not configured here: this machine needs a harness profile \
+                 named {name:?} (a `harnesses` entry in its acpmux config) before the chat can \
+                 move to it{hint}"
+            ),
+        );
+        e.with_data(json!({"harness": name}))
+    };
+    let Some(name) = as_harness else {
+        if cfg.harnesses.contains_key(source) {
+            return Ok(());
+        }
+        let same: Vec<String> = family
+            .and_then(|f| cfg.families().remove(f))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|n| n != source)
+            .collect();
+        let hint = match same.as_slice() {
+            [] => String::new(),
+            [one] => format!("; this machine has {one:?} for the same agent: move with --as {one}"),
+            [first, ..] => format!(
+                "; this machine has {} for the same agent: move with --as {first}",
+                same.iter().map(|n| format!("{n:?}")).collect::<Vec<_>>().join(", ")
+            ),
+        };
+        return Err(missing(source, hint));
+    };
+    let Some(theirs) = cfg.family(name) else {
+        return Err(missing(name, String::new()));
+    };
+    if name == source {
+        return Ok(());
+    }
+    // A source that does not say which agent runs its harness: judged by the same name here.
+    let Some(ours) = family.map(str::to_owned).or_else(|| cfg.family(source)) else {
+        let e = transfer_error(
+            "harness",
+            format!(
+                "the source does not say which agent {source:?} runs, so --as {name} is not checked: update its acpmux"
+            ),
+        );
+        return Err(e.with_data(json!({"harness": source, "as": name})));
+    };
+    if ours != theirs {
+        let e = transfer_error(
+            "harness",
+            format!(
+                "--as {name}: {name:?} runs {theirs} here and the chat's {source:?} runs {ours}; a chat moves only onto a harness for the same agent"
+            ),
+        );
+        return Err(e.with_data(json!({"harness": source, "as": name, "family": ours})));
+    }
+    Ok(())
 }

@@ -28,19 +28,6 @@ public struct KeyBarClipping: Sendable {
     }
 }
 
-/// The key row's leading fade (classic cmux iOS's edge fade): keys dissolve
-/// over `width` points as they reach the pinned keys. At rest nothing fades;
-/// the edge's alpha falls to 0 as the row scrolls its first `width` points.
-public struct KeyRowFade: Sendable {
-    public static let width: CGFloat = 24
-
-    public init() {}
-
-    public func leadingEdgeAlpha(scrolled: CGFloat) -> Double {
-        Double(1 - min(1, max(0, scrolled / Self.width)))
-    }
-}
-
 /// What the bottom dock shows (classic cmux iOS's dock): the key row is
 /// always there, keyboard up or down; the composer is open by default and can
 /// be closed with the compose key; Hide Toolbar takes both away (and the
@@ -118,9 +105,10 @@ public struct ComposerDockState: Equatable, Sendable {
 
 /// The dock's metrics (classic cmux iOS): a 28 pt key row of keys that hug
 /// their labels (glyph keys exactly 32 pt) 4 pt apart, 8 pt above the
-/// composer; the composer's controls are 40 pt circles beside a field whose
-/// one line is 40 pt tall, with a 28 pt send circle inside it; 12 pt side
-/// insets. The stack rests 8 pt above the keyboard or the safe area.
+/// composer. The composer's controls are 40 pt circles beside a field whose one
+/// line is 40 pt tall, with a 28 pt send circle inside it; 12 pt side insets.
+/// The stack rests 8 pt above the keyboard or the safe area.
+/// Plain numbers here, so the macOS test leg runs them.
 public struct TerminalDockMetrics: Sendable {
     public static let keyRowHeight: CGFloat = 28
     public static let keySpacing: CGFloat = 4

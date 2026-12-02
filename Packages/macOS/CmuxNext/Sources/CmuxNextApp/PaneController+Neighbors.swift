@@ -20,8 +20,23 @@ extension PaneController {
 
     /// The pointer rested on tab `key`: makes its content hidden when it has none yet (a tab restored at launch or
     /// opened in the background), so its click shows it ready ("just hovering on tab should immediately load the tab").
+    /// Never a New Tab page that a key opened: it has nothing to load, and it gets a page view at its show (`AgentTabStore.idlePage`).
     func loadOnHover(_ key: String) {
-        guard key != currentTabKey, existingContent(for: key) == nil, !isGuestView, let tab = pane.tabs.first(where: { $0.id == key }), tab.loadsAheadOnHover else { return }
-        if tab.kind != .conversation { _ = content(for: key) } else if services.launchReveal.isReady(.pane) { _ = services.agentTabs.view(for: key, machine: daemon.machineID) }
+        guard key != currentTabKey else { return }
+        warmAhead(key)
+        services.windows.controller(for: state?.id ?? "")?.prewarm.stripRest(on: key, order: pane.tabs.map(\.id)) { [pane, daemon, cache = services.cache] neighbor in
+            pane.tabs.first { $0.id == neighbor }.map { cache.attachAhead($0, daemon: daemon, visible: false) } ?? false // the tabs beside it attach ahead
+        }
+    }
+
+    /// Makes `key`'s content hidden when it has none yet, so its show presents it at once (a strip hover, a workspace
+    /// warm-up: plans/cmux-next/workspace-prewarm-DESIGN.md). The shown tab only while this pane draws nothing (a parked
+    /// workspace's, whose terminal surface the warm set's LRU may have let go). Returns whether it made something.
+    @discardableResult
+    func warmAhead(_ key: String) -> Bool {
+        guard key != currentTabKey || isSuspended, existingContent(for: key) == nil, !isGuestView, let tab = pane.tabs.first(where: { $0.id == key }), tab.loadsAheadOnHover else { return false }
+        if tab.kind != .conversation { return content(for: key) != nil }
+        guard services.launchReveal.isReady(.pane), !services.agentTabs.isNewTabPage(key, machine: daemon.machineID) else { return false }
+        return services.agentTabs.view(for: key, machine: daemon.machineID) != nil
     }
 }

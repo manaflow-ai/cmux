@@ -1,6 +1,6 @@
 ---
 name: cmux-browser
-description: "Browser automation in cmux: the Playwright-style browser REPL (waits, screenshots, cookies with undo, storage, history, incognito tabs, downloads) and per-tab CLI commands. Use to open sites, read or drive browser tabs, and extract data without stealing focus."
+description: "Automate cmux browser tabs without stealing focus: open sites, read or drive pages, screenshots, waits, cookies, storage, downloads (REPL and per-tab CLI)."
 ---
 
 # Browser Automation with cmux
@@ -57,8 +57,8 @@ below do not:
 - Input never takes the user's focus. The app shows your input with the cmux
   agent cursor; it does not move the user's pointer.
 
-For native macOS apps (not web pages) the tool is cmux Computer Use (the
-`cmux-cua` skill), for a task that needs an app on the Mac; never `osascript`.
+For desktop apps (not web pages) the tool is cmux Computer Use (the
+`cmux-cua` skill), for a task that needs an app on the computer; never `osascript`.
 
 ## Read the CLI contract first
 
@@ -78,10 +78,11 @@ There are two kinds of browser in cmux, with different ids:
 
 In the app, use the `tab_…` form. Page commands accept a tab id or any unique
 prefix of one. `page` means the browser nearest you: one in your own workspace,
-then one in your sidebar group, then one in your window, never the person's
-focused tab in another window, and never one in another session. With none near
-you it fails (`page new-tab URL` opens your first one instead); list every tab
-with `cmux browser page tabs --all` and name one. `cmux --json identify` reports it
+then one in your sidebar group, never the person's focused tab elsewhere, a
+workspace that is merely next to yours in the sidebar (another task's), or one
+in another session. With none near you it fails: `page new-tab URL` opens your
+own beside you; to use another tab, list every tab with
+`cmux browser page tabs --all` and name one. `cmux --json identify` reports it
 as `browser`.
 
 ## Open a browser tab
@@ -90,9 +91,12 @@ as `browser`.
 cmux --json tab create browser --url https://example.com
 ```
 
-The result carries the new tab's `tab_…` id. Add `--workspace S --screen S
---pane S` to place it in a pane other than the caller's, and `--name N` to name
-it. The app also has UI actions that open a browser in the focused place:
+The result carries the new tab's `tab_…` id. With no place named, the tab opens
+beside you: in the column right of your chat, which cmux makes when there is
+none. Add `--workspace S` to show a page in another workspace: it opens right
+of that workspace's agent chat, the same way. Add `--screen S --pane S` only
+for a pane the person asked for, and never name a chat's own pane: a chat keeps
+its pane to itself. `--name N` names the tab. The app also has UI actions that open a browser in the focused place:
 `cmux tab new-browser`, `cmux browser split-right`, `cmux browser split-down`.
 Check their arguments with `cmux action describe "tab new-browser"` before use.
 
@@ -156,6 +160,32 @@ in the background, never focused. For an agent, `cmux window|pane|tab screenshot
 masks every browser pane in gray, its toolbar included, and refuses a browser tab no window shows
 ([cmux skill](../cmux/SKILL.md)): only the REPL's `page.screenshot()` hides
 the secrets a page shows.
+
+### Agent screenshots go through the REPL
+
+From an agent, `cmux browser TAB|page|right screenshot` is refused with "Only
+a person in cmux can run this action", and that includes the background tab
+the agent opened itself (`browser right`). The refusal is a security rule, not
+a focus rule (`unguardedCaptureRefusal`, fix(security) 45fe246e). The app's
+control plane takes raw pixels. Only the browser host knows the vault, TOTP and
+per-tab typed-secret values it must mask before pixels reach an agent, and a
+tab an agent opened can still show a secret (the person signs in there, or
+`secret` fills a field). The CLI capture answers only a person, or a loopback
+page in a CI test build. Agents use the browser host's guarded capture on the
+`cef` engine, which reaches the app's own tabs. It is a background read and
+moves no focus:
+
+```bash
+BH="$(dirname "$(command -v cmux)")/cmux-browser-host"   # the app's Contents/Resources/bin
+TAB=$(cmux browser right navigate "$URL" --agent "$NAME" | awk '$1=="tab"{print $2}')
+"$BH" eval --engine cef --session "$NAME" \
+  "await screenshot(await tabs.get('$TAB'), { path: 'page.png' })"
+```
+
+The PNG is written to the directory you ran the command in (the REPL's files
+are limited to it and the system temp dir). `{ fullPage: true }`, a locator or
+a ref work as in `screenshot()`. Without `--engine cef`, the REPL drives its
+own headless tabs and `tabs.get` does not find the app's tab.
 
 ## Prove a local preview
 

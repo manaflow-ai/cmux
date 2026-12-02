@@ -13,6 +13,20 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         didSet { if oldValue != indicator { apply() } }
     }
 
+    /// The bar has no room for the label (a narrow pane, ``OmnibarNarrowFit``): the chip shows its icon alone, as
+    /// Chrome's location icon drops its "Not secure" text, and the label stays in its accessibility label and tooltip.
+    var collapsesLabel = false {
+        didSet { if oldValue != collapsesLabel { apply() } }
+    }
+
+    /// The chip's width with its label shown (its icon's width when it has no label), whether or not it is collapsed.
+    var labeledWidth: CGFloat {
+        let side = OmnibarStyle.chipSize
+        guard labelText != nil else { return side }
+        let padding = (side - OmnibarStyle.iconPointSize) / 2
+        return ceil(side + text.intrinsicContentSize.width + padding)
+    }
+
     private let icon = NSImageView()
     private let text = ChromeLabel(labelWithString: "")
     private let density = DensityBinding()
@@ -56,21 +70,45 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         }
     }
 
+    /// Re-reads the bar's ink (a look change: glass, transparency; `AddressBarView.repaintInk`).
+    /// A look change can switch Chrome's colours on or off, which also moves the label font and the corner: re-apply all.
+    func repaintInk() { apply() }
+
+    /// Chrome's dangerous chip (a red pill with white text, `kColorOmniboxSecurityChipDangerousBackground`): only when the
+    /// label is "Dangerous" (location_icon_view.cc:336-355, `is_text_dangerous`); a certificate error keeps the icon circle
+    /// with red "Not secure" text. The standard look only; with the theme's ink the label and icon turn red instead.
+    private var drawsDangerChip: Bool { indicator.label == .dangerous && !collapsesLabel && OmnibarStyle.drawsChromeMaterial }
+
     private func applyTint() {
         performWithTheme {
-            let tint = indicator.tone == .danger ? PageInfoStyle.danger : OmnibarStyle.textPrimary
-            icon.contentTintColor = indicator.tone == .danger ? tint : OmnibarStyle.resultsIcon
-            text.textColor = tint
+            if drawsDangerChip {
+                let ink = OmnibarStyle.material.omniboxSecurityChipText.nsColor
+                (icon.contentTintColor, text.textColor) = (ink, ink)
+                return
+            }
+            let danger = indicator.tone == .danger
+                ? (OmnibarStyle.drawsChromeMaterial ? OmnibarStyle.material.omniboxSecurityChipDangerous.nsColor : PageInfoStyle.danger)
+                : nil
+            icon.contentTintColor = danger ?? OmnibarStyle.iconInk
+            text.textColor = danger ?? OmnibarStyle.textPrimary
         }
+        refreshFill()
+    }
+
+    /// The label's font: Chrome's `STYLE_BODY_4_EMPHASIS` (12 px medium, location_bar_view.cc:337-340) with Chrome's
+    /// colours, else the bar's own text.
+    private var labelFont: NSFont {
+        OmnibarStyle.drawsChromeMaterial ? Typography.system(size: Metrics.scale(12), weight: .medium) : OmnibarStyle.font
     }
 
     private func apply() {
         icon.image = NSImage.icon(symbol: indicator.symbol, size: OmnibarStyle.iconSide)
         applyTint()
-        text.font = OmnibarStyle.font
+        text.font = labelFont
         text.stringValue = labelText ?? ""
-        text.isHidden = labelText == nil
-        themedToolTip = indicator.isTriggerable ? PageInfoStrings.viewSiteInformation : nil
+        text.isHidden = labelText == nil || collapsesLabel
+        themedToolTip = indicator.isTriggerable ? [PageInfoStrings.viewSiteInformation, collapsesLabel ? labelText : nil]
+            .compactMap(\.self).joined(separator: ", ") : nil
         setAccessibilityLabel([PageInfoStrings.viewSiteInformation, labelText].compactMap(\.self).joined(separator: ", "))
         setAccessibilityEnabled(indicator.isTriggerable)
         hover?.refresh()
@@ -82,14 +120,15 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     override var intrinsicContentSize: NSSize {
         let side = OmnibarStyle.chipSize
         guard !text.isHidden else { return NSSize(width: side, height: side) }
-        let padding = (side - OmnibarStyle.iconPointSize) / 2
-        return NSSize(width: ceil(side + text.intrinsicContentSize.width + padding), height: side)
+        return NSSize(width: labeledWidth, height: side)
     }
 
     override func layout() {
         super.layout()
         // The bar's height can change live (density, `browser.omnibar.height`): the corner follows it.
-        layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: min(bounds.width, bounds.height))
+        // Chrome's location icon and its chips are pills (`kLocationBarChildCornerRadius` 12 on the 24 pt decoration).
+        layer?.cornerRadius = OmnibarStyle.drawsChromeMaterial ? min(bounds.width, bounds.height) / 2
+            : Metrics.buttonCornerRadius(proportionalTo: min(bounds.width, bounds.height))
         let side = bounds.height
         let iconSize = icon.intrinsicContentSize
         icon.frame = NSRect(x: (side - iconSize.width) / 2, y: (side - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
@@ -206,7 +245,10 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         layer?.borderWidth = Metrics.lineWidth(showsFocus ? 1.5 : 0)
         guard let layer else { return }
         performWithTheme {
-            let fill: NSColor? = isPressed ? PageInfoStyle.pressed : (isHovering ? OmnibarStyle.chipHoverFill : nil)
+            let rest: NSColor? = drawsDangerChip ? OmnibarStyle.material.omniboxSecurityChipDangerousBackground.nsColor
+                : OmnibarStyle.chipRestFill
+            let fill: NSColor? = isPressed ? (drawsDangerChip ? rest : OmnibarStyle.chipPressedFill ?? PageInfoStyle.pressed)
+                : (isHovering && !drawsDangerChip ? OmnibarStyle.chipHoverFill : rest)
             ChromeHover.paint(layer, fill, animated: animated && window != nil, pressed: isPressed)
             layer.borderColor = PageInfoStyle.focusRing.cgColor
         }

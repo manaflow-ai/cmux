@@ -67,6 +67,30 @@
           ]
         },
         {
+          "key": "sessions.keepAwakeWhenLocked",
+          "name": "keepAwakeWhenLocked",
+          "note": "Off by default. On: while this Mac's screen is locked and an agent turn runs, acpmux holds idle sleep off too, also on battery, so the turn keeps running (hub/lock_bridge.rs, design/lock-bridge.md). At most 2 hours per locked stretch, and 10 minutes after the last running turn while one waits for the person. Keep Mac Awake set to Off turns it off. A closed lid on battery and low battery still sleep the Mac. Computer use and permission prompts wait while the screen is locked, on or off.",
+          "title": {
+            "key": "settings.sessions.keepAwakeWhenLocked",
+            "text": "Keep Agents Running While Locked"
+          },
+          "help": {
+            "key": "settings.sessions.keepAwakeWhenLocked.help",
+            "text": "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "lock",
+            "locked",
+            "sleep",
+            "awake",
+            "battery",
+            "agents",
+            "acpmux"
+          ]
+        },
+        {
           "key": "sessions.keepAwakeForCommands",
           "name": "keepAwakeForCommands",
           "note": "On: a terminal command on this Mac that has run a minute and printed in the last ten minutes also keeps the Mac awake, under the same Off, While Plugged In or Always choice as sessions.keepAwake (KeepAwakeService; the rule is Rust keep_awake_plan). Off by default: Leo has not said whether it should be on.",
@@ -140,6 +164,85 @@
             "dangerous",
             "approve",
             "safety"
+          ]
+        },
+        {
+          "key": "sessions.lockdown",
+          "name": "lockdown",
+          "note": "Lockdown mode (RFD 0211, The app on the Mac 3): on, the app turns Cloud and computer use off as DisabledFeatures [\"cloud\", \"computerUse\"] does (SettingsController load), and acpmux refuses an agent start or a model switch outside sessions.lockdownHarnesses and sessions.lockdownModels (cmux-tui/crates/acpmux/src/lockdown.rs, pushed in _acpmux/chat_settings). An MDM profile (managed domain com.manaflow.cmux) or the team policy can force it; a forced key is locked in Settings. Off by default.",
+          "title": {
+            "key": "settings.sessions.lockdown",
+            "text": "Lockdown Mode"
+          },
+          "help": {
+            "key": "settings.sessions.lockdown.help",
+            "text": "Turns off Cloud and computer use, and runs only the agents and models listed below."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "lockdown",
+            "security",
+            "sandbox",
+            "enterprise",
+            "mdm",
+            "policy",
+            "cloud",
+            "computer use",
+            "safety"
+          ]
+        },
+        {
+          "key": "sessions.lockdownHarnesses",
+          "name": "lockdownHarnesses",
+          "note": "Under sessions.lockdown, the agents (harness ids, comma separated) acpmux starts; empty allows every agent (cmux-tui/crates/acpmux/src/lockdown.rs). No effect with lockdown off.",
+          "title": {
+            "key": "settings.sessions.lockdownHarnesses",
+            "text": "Lockdown Agents"
+          },
+          "help": {
+            "key": "settings.sessions.lockdownHarnesses.help",
+            "text": "Agent ids such as claude, codex, comma separated. Empty allows every agent."
+          },
+          "placeholder": {
+            "key": null,
+            "text": "claude, codex"
+          },
+          "kind": "text",
+          "default": "",
+          "keywords": [
+            "lockdown",
+            "allowlist",
+            "agents",
+            "harness",
+            "claude",
+            "codex"
+          ]
+        },
+        {
+          "key": "sessions.lockdownModels",
+          "name": "lockdownModels",
+          "note": "Under sessions.lockdown, the models (ids or id prefixes, comma separated) acpmux starts or switches to; an entry allows every id it starts; empty allows every model (cmux-tui/crates/acpmux/src/lockdown.rs). No effect with lockdown off.",
+          "title": {
+            "key": "settings.sessions.lockdownModels",
+            "text": "Lockdown Models"
+          },
+          "help": {
+            "key": "settings.sessions.lockdownModels.help",
+            "text": "Model ids or prefixes such as claude-opus, comma separated. Empty allows every model."
+          },
+          "placeholder": {
+            "key": null,
+            "text": "claude-opus, claude-sonnet"
+          },
+          "kind": "text",
+          "default": "",
+          "keywords": [
+            "lockdown",
+            "allowlist",
+            "models",
+            "claude",
+            "codex"
           ]
         },
         {

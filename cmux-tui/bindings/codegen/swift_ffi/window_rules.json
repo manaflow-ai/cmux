@@ -1,0 +1,509 @@
+{
+  "rust_src": "cmux-tui/crates/cmux-window-rules/src",
+  "ffi_src": ["cmux-tui/crates/cmux-layout-reducer-ffi/src/window_rules*.rs", "cmux-tui/crates/cmux-layout-reducer-ffi/src/window_rules*/*.rs"],
+  "sources_root": "Packages/macOS/CmuxNext/Sources/CmuxNextWindowRules",
+  "output": "WindowRulesWire.generated.swift",
+  "imports": [],
+  "types": {
+    "tabs_place::TerminalReadFacts": {
+      "swift": "TogglePlaceRules.TerminalReadFacts",
+      "init": "at, total, rows"
+    },
+    "tabs_place::TerminalRead": {
+      "swift": "TogglePlaceRules.TerminalRead",
+      "cases": {"Screen": {"labels": ["base", "fromViewportTop"]}}
+    },
+    "tabs_place::TerminalScroll": {
+      "swift": "TogglePlaceRules.TerminalScroll",
+      "cases": {"Row": {"labels": ["_"]}}
+    },
+    "tabs_place::ChatReadFacts": {
+      "swift": "TogglePlaceRules.ChatReadFacts",
+      "init": "top, visible, total, atBottom, atLatest, rows"
+    },
+    "tabs_place::ChatRead": {
+      "swift": "TogglePlaceRules.ChatRead",
+      "cases": {"Latest": {"labels": ["show"]}, "Screen": {"labels": ["base", "fromViewportTop", "throughViewportBottom"]}}
+    },
+    "tabs_place::ChatShow": {
+      "swift": "TogglePlaceRules.ChatShow",
+      "cases": {"Turn": {"labels": ["_"]}}
+    },
+    "browser::FitAction": {
+      "swift": "WindowRules.FitAction",
+      "init": "action, fit = nil"
+    },
+    "browser::PipFacts": {
+      "swift": "WindowRules.PipFacts",
+      "init": "named, namedPage, card, shownVideo, focused, focusedVideo"
+    },
+    "browser::PipPage": {
+      "swift": "WindowRules.PipPage",
+      "conforms": ["String", "Decodable", "Sendable"]
+    },
+    "browser::PipRowFacts": {
+      "swift": "WindowRules.PipRowFacts",
+      "fields": {"target": {"type": "String"}},
+      "init": "enabled, target, video, floating"
+    },
+    "browser::PipRow": {
+      "swift": "WindowRules.PipRow",
+      "init": "hidden, exit"
+    },
+    "remote::Machine": {
+      "swift": "WindowRules.Machine",
+      "init": "id, names"
+    },
+    "remote::TerminalHere": {
+      "swift": "WindowRules.TerminalHere",
+      "cases": {"Open": {"labels": ["split"], "fields": {"split": {"type": "String?"}}}},
+      "conforms": ["Equatable", "Sendable"]
+    },
+    "remote::ConnectFacts": {
+      "swift": "WindowRules.ConnectFacts",
+      "init": "loaded, hasWindow, offline, needsRecovery, failureAttempt, currentAttempt"
+    },
+    "remote::ConnectStep": {
+      "swift": "WindowRules.ConnectStep",
+      "init": false
+    },
+    "chat::DockedOpen": {
+      "swift": "WindowRules.DockedOpen",
+      "init": false
+    },
+    "chat::DockedOpenDecision": {
+      "swift": "WindowRules.DockedOpenDecision",
+      "cases": {"Focus": {"labels": ["_"]}}
+    },
+    "chat::DropSplit": {
+      "swift": "WindowRules.DropSplit",
+      "conforms": ["String", "Decodable", "Sendable"]
+    },
+    "chat::ChatPane": {
+      "swift": "WindowRules.ChatPane",
+      "init": "id, resourceId, focusedAt"
+    },
+    "chat::ChatWorkspace": {
+      "swift": "WindowRules.ChatWorkspace",
+      "fields": {"panes": {"type": "[ChatPane]"}},
+      "init": "id, resourceId, key, panes"
+    },
+    "chat::ChatWindow": {
+      "swift": "WindowRules.ChatWindow",
+      "init": "workspace, recency, focusWorkspace, focusedPane, remembered"
+    },
+    "chat::ChatDestination": {
+      "swift": "WindowRules.ChatDestination",
+      "init": "workspace, pane"
+    },
+    "chat::ColumnActions": {
+      "swift": "WindowRules.ColumnActions",
+      "fields": {"canvas": {"type": "[Canvas]"}},
+      "init": "planned, loneColumnDisabled, canvas"
+    },
+    "chat::ActionColumn": {
+      "swift": "WindowRules.ActionColumn",
+      "init": "width, panes, implicit, docked"
+    },
+    "chat::ColumnFacts": {
+      "swift": "WindowRules.ColumnFacts",
+      "fields": {"column": {"type": "ActionColumn"}},
+      "init": "column, left, right, recent, focused, columnMove, handle"
+    },
+    "chat::ColumnUnavailable": {
+      "swift": "WindowRules.ColumnUnavailable",
+      "conforms": ["String", "Decodable", "Sendable"]
+    },
+    "chat::DockMoveFacts": {
+      "swift": "WindowRules.DockMoveFacts",
+      "init": "pane, paneTabs, columnPanes, shownOthers, hasTab, edgeDocks, tabColumnRespawn"
+    },
+    "chat::DockMove": {
+      "swift": "WindowRules.DockMove",
+      "cases": {"Refuse": {"labels": ["_"], "fields": {"needs": {"type": "String"}}}, "Move": {"labels": ["respawn", "anchor"]}}
+    },
+    "chat::agent::InspectorColumn": {
+      "swift": "WindowRules.InspectorColumn",
+      "init": "panes, dock"
+    },
+    "chat::agent::InspectorPlacement": {
+      "swift": "WindowRules.InspectorPlacement",
+      "cases": {"Tab": {"labels": ["_"]}, "NewColumn": {"labels": ["_"]}}
+    },
+    "chat::agent::AnchorWorkspace": {
+      "swift": "WindowRules.AnchorWorkspace",
+      "init": "home, hasPane"
+    },
+    "chat::agent::InspectorAnchor": {
+      "swift": "WindowRules.InspectorAnchor",
+      "cases": {"Workspace": {"labels": ["_"]}}
+    },
+    "chat::agent::ChiefPlace": {
+      "swift": "WindowRules.ChiefPlace",
+      "cases": {"Local": {"labels": ["chief"]}, "Server": {"labels": ["machineID"]}},
+      "conforms": ["Decodable", "Hashable", "Sendable"]
+    },
+    "chat::agent::HarnessModels": {
+      "swift": "WindowRules.HarnessModels",
+      "fields": {"models": {"type": "[Model]"}},
+      "init": "harness, models"
+    },
+    "chat::agent::HarnessChoices": {
+      "swift": "WindowRules.HarnessChoices",
+      "fields": {"models": {"type": "[Choice]"}},
+      "init": "harness, models"
+    },
+    "chat::agent::SessionPlacement": {
+      "swift": "WindowRules.SessionPlacement",
+      "fields": {"default_slot": {"type": "DefaultSlot?"}},
+      "init": "joinsGroup, belowCaller, defaultSlot = nil"
+    },
+    "close::ClosingTab": {
+      "swift": "WindowRules.ClosingTab",
+      "fields": {"kind": {"type": "String"}},
+      "init": false
+    },
+    "close::Warnings": {
+      "swift": "WindowRules.Warnings",
+      "init": "warnTab, warnAgent"
+    },
+    "close::Reads": {
+      "swift": "WindowRules.Reads",
+      "init": "agents, others"
+    },
+    "close::TerminalAnswer": {
+      "swift": "WindowRules.TerminalAnswer",
+      "init": "title, answered, program"
+    },
+    "close::Warning": {
+      "swift": "WindowRules.Warning",
+      "cases": {"Agent": {"labels": ["_"]}, "Programs": {"labels": ["_", "unanswered"]}}
+    },
+    "closed::OwnerFacts": {
+      "swift": "WindowRules.OwnerFacts",
+      "fields": {"kind": {"type": "String"}},
+      "init": false
+    },
+    "closed::UndoState": {
+      "swift": "WindowRules.UndoState",
+      "fields": {"expected": {"type": "[Expected]"}},
+      "init": "expected = []"
+    },
+    "closed::Announced": {
+      "swift": "WindowRules.Announced",
+      "cases": {"Waiting": {"labels": ["dropped"]}},
+      "conforms": ["Equatable", "Sendable"]
+    },
+    "closed::RecordedItem": {
+      "swift": "WindowRules.RecordedItem",
+      "fields": {"kind": {"type": "String"}},
+      "init": false
+    },
+    "closed::Settled": {
+      "swift": "WindowRules.Settled",
+      "init": "token, items, tabs, shows"
+    },
+    "closed::ToastShow": {
+      "swift": "WindowRules.ToastShow",
+      "cases": {"New": {"labels": ["tabs"]}, "Join": {"labels": ["tabs"]}},
+      "conforms": ["Equatable", "Sendable"]
+    },
+    "editors::Editor": {
+      "swift": "WindowRules.Editor",
+      "init": "id, name, bundleIds, symbol, remoteScheme = nil"
+    },
+    "files::DiffAsk": {
+      "swift": "WindowRules.DiffAsk",
+      "init": "patch, path, paneFolder, allowsViewChange, besideCaller"
+    },
+    "files::EditorAction": {
+      "swift": "WindowRules.EditorAction",
+      "init": "action, runsEditorCommand"
+    },
+    "files::EditorBinding": {
+      "swift": "WindowRules.EditorBinding",
+      "init": "action, needsText"
+    },
+    "files::VSCodeFacts": {
+      "swift": "WindowRules.VSCodeFacts",
+      "init": "local, installed, byPerson, terminal, cwd"
+    },
+    "appearance::AppearanceAsk": {
+      "swift": "WindowRules.AppearanceAsk",
+      "init": "scope, property, set"
+    },
+    "appearance::KeymapToast": {
+      "swift": "WindowRules.KeymapToast",
+      "fields": {"lines": {"type": "[String]"}},
+      "init": "lines, undo, seconds"
+    },
+    "launch::LastFront": {
+      "swift": "WindowRules.LastFront",
+      "cases": {"Workspace": {"labels": ["_", "pane", "tab"]}},
+      "conforms": ["Equatable", "Sendable"]
+    },
+    "launch::TabStanding": {
+      "swift": "WindowRules.TabStanding",
+      "conforms": ["String", "Encodable", "Sendable"]
+    },
+    "launch::PendingHome": {
+      "swift": "WindowRules.PendingHome",
+      "init": "window, active, windowOpen, homeReady, moved, movedSinceRestore"
+    },
+    "launch::FreshFacts": {
+      "swift": "WindowRules.FreshFacts",
+      "init": "emptyTree, noSavedWindowOpen, classicHome, homeEnsured, homeListed, homeNotEnsuredYet"
+    },
+    "launch::FreshLanding": {
+      "swift": "WindowRules.FreshLanding",
+      "conforms": ["String", "Decodable", "Sendable"]
+    },
+    "tabs_panes::SplitFolders": {
+      "swift": "WindowRules.SplitFolders",
+      "init": "explicit, uninherited, inherited, selected, first"
+    },
+    "tabs_panes::SplitFacts": {
+      "swift": "WindowRules.SplitFacts",
+      "fields": {"direction": {"type": "String"}, "folders": {"type": "SplitFolders"}, "tool": {"type": "String"}},
+      "init": "direction, folders, tool, page, shown"
+    },
+    "tabs_panes::SplitPlan": {
+      "swift": "WindowRules.SplitPlan",
+      "fields": {"action": {"type": "String"}, "edge": {"type": "String"}, "daemon_direction": {"type": "String"}, "swap_towards": {"type": "String?"}},
+      "init": "action, edge, horizontal, daemonDirection, swapTowards = nil, splitAction, cwd = nil, tabCwd = nil"
+    },
+    "tabs_panes::TabBar": {
+      "swift": "WindowRules.TabBar",
+      "fields": {"toggle": {"type": "String?"}, "new_tab": {"type": "String?"}},
+      "init": "toggle = nil, newTab = nil"
+    },
+    "restore::SavedWindow": {
+      "swift": "WindowRules.SavedWindow",
+      "init": "id, open, made"
+    },
+    "workspaces::CwdChange": {
+      "swift": "WindowRules.CwdChange",
+      "cases": {"Set": {"labels": ["_"]}}
+    },
+    "workspaces::DefaultsPatch": {
+      "swift": "WindowRules.DefaultsPatch",
+      "fields": {"cwd": {"type": "CwdChange?"}},
+      "init": "cwd, env",
+      "conforms": ["Decodable", "Equatable", "Sendable"]
+    },
+    "workspaces::DefaultsRefusal": {
+      "swift": "WindowRules.DefaultsRefusal",
+      "conforms": ["String", "Decodable", "Error", "Sendable"]
+    },
+    "workspaces::HeldDefaults": {
+      "swift": "WindowRules.HeldDefaults",
+      "conforms": ["String", "Encodable", "Sendable"]
+    },
+    "workspaces::ClearDefaults": {
+      "swift": "WindowRules.ClearDefaults",
+      "conforms": ["String", "Decodable", "Sendable"]
+    },
+    "tabs::NewTabKind": {
+      "swift": "WindowRules.NewTabKind",
+      "cases": {"Browser": {"labels": ["engine"]}}
+    },
+    "tabs::NewTabFacts": {
+      "swift": "WindowRules.NewTabFacts",
+      "fields": {"selected_kind": {"type": "String?"}},
+      "init": "selectedKind, engine, localBrowser, agent, newTabPage, user = false, followsSetting = false, canHostAgent = false, terminalFirst = false"
+    },
+    "tabs::Resolution": {
+      "swift": "WindowRules.Resolution",
+      "fields": {"route": {"type": "String?"}},
+      "init": "url, agentRefuses, route, page"
+    },
+    "tabs::BrowserOpenFacts": {
+      "swift": "WindowRules.BrowserOpenFacts",
+      "fields": {"webkit": {"type": "Resolution?"}, "chromium": {"type": "Resolution?"}},
+      "init": "hasText, engine, agent, chromiumInternal, cmuxOwned, webkit, chromium"
+    },
+    "tabs::BrowserOpen": {
+      "swift": "WindowRules.BrowserOpen",
+      "cases": {"Refuse": {"labels": ["_"], "fields": {"reason": {"type": "String"}}}, "Open": {"labels": ["url", "engine"]}}
+    },
+    "tabs::BrowserPlacementFacts": {
+      "swift": "WindowRules.BrowserPlacementFacts",
+      "init": "scripted, allowsViewChange, focusedHere, besideCaller, newColumnBeside, opensInBackground"
+    },
+    "tabs::BrowserPlacement": {
+      "swift": "WindowRules.BrowserPlacement",
+      "init": "background, agentDriven"
+    },
+    "tabs::ReopenFacts": {
+      "swift": "WindowRules.ReopenFacts",
+      "init": "isBrowser, current, target, proxied, chromiumUnavailable"
+    },
+    "tabs::TerminalChat": {
+      "swift": "WindowRules.TerminalChat",
+      "cases": {"Adopt": {"labels": ["harness", "session"]}}
+    },
+    "tabs::ToggleFacts": {
+      "swift": "WindowRules.ToggleFacts",
+      "fields": {"hand_off": {"type": "HandOff?"}},
+      "init": "terminal = false, chat = false, agent, session, running = false, busy = false, handOff = nil, handOffOpen = false, now = 0, cannotStartTerminal = false"
+    },
+    "tabs::TerminalChatToggle": {
+      "swift": "WindowRules.TerminalChatToggle",
+      "cases": {"ToChat": {"labels": ["harness", "session"]}, "ToTerminal": {"labels": ["harness", "session"]}, "ResumeInTerminal": {"labels": ["harness", "session"]}, "HandingOff": {"labels": ["tab"]}}
+    },
+    "tabs::DuplicateFacts": {
+      "swift": "WindowRules.DuplicateFacts",
+      "init": "browser, localBrowser, agent, localPage, page"
+    },
+    "tabs::MoveToSplitFacts": {
+      "swift": "WindowRules.MoveToSplitFacts",
+      "init": "direction, group, tabsInPane = 0, chatDock, chat = false, dockColumn = false"
+    },
+    "targets::PastEnd": {
+      "swift": "WindowRules.PastEnd",
+      "conforms": ["String", "Encodable", "Sendable"]
+    },
+    "targets::Named": {
+      "swift": "WindowRules.Named",
+      "init": "id, folded"
+    },
+    "targets::TargetRef": {
+      "swift": "WindowRules.TargetRef",
+      "init": "kind, id"
+    },
+    "targets::Refusal": {
+      "swift": "WindowRules.Refusal",
+      "conforms": ["String", "Decodable", "Sendable"]
+    },
+    "workspaces::BulkClose": {
+      "swift": "WindowRules.BulkClose",
+      "fields": {"plan": {"type": "String"}, "nothing_to_close": {"type": "String?"}},
+      "init": "id, plan, nothingToClose = nil, byGroup"
+    },
+    "workspaces::CloseFacts": {
+      "swift": "WindowRules.CloseFacts",
+      "init": "count, programs, askWithoutUndo, incognito, titled"
+    },
+    "workspaces::ClosePrompt": {
+      "swift": "WindowRules.ClosePrompt",
+      "fields": {"title": {"type": "Title"}, "body": {"type": "Body"}},
+      "init": "title, body, suppressesWarning"
+    },
+    "workspaces::NotesVerb": {
+      "swift": "WindowRules.NotesVerb",
+      "cases": {"Describe": {"labels": ["_"]}, "CycleStatus": {"labels": ["current"]}, "SetStatus": {"labels": ["_"]}},
+      "conforms": ["Sendable"]
+    },
+    "workspaces::NotesUpdate": {
+      "swift": "WindowRules.NotesUpdate",
+      "fields": {"description": {"type": "FieldChange"}, "task_status": {"type": "FieldChange"}},
+      "init": "description, taskStatus, capabilities"
+    },
+    "workspaces::DirectoryTab": {
+      "swift": "WindowRules.DirectoryTab",
+      "init": "id, cwd, terminal"
+    },
+    "workspaces::FocusPlan": {
+      "swift": "WindowRules.FocusPlan",
+      "init": "expands, workspace, reopens"
+    },
+    "workspaces::ScreenClose": {
+      "swift": "WindowRules.ScreenClose",
+      "conforms": ["String", "Encodable", "Sendable"]
+    }
+  },
+  "methods": {
+    "fitActions": {"op": "window_browser_fit_actions", "args": "", "field": "actions", "reply": "[FitAction]"},
+    "pipPage": {"op": "window_browser_pip_page", "field": "decision", "reply": "PipPage"},
+    "pipRow": {"op": "window_browser_pip_row"},
+    "connectStep": {"op": "window_remote_connect_step"},
+    "openMarkdown": {"op": "window_files_open_markdown", "args": "path, local, showsChat, allowsViewChange", "reply": "Open",
+                     "doc": ["Open Markdown File."]},
+    "openDiff": {"op": "window_files_open_diff", "reply": "Open"},
+    "diffFailed": {"op": "window_files_diff_failed", "args": "local, allowsViewChange", "field": "failed", "reply": "String",
+                   "doc": ["A diff of the pane's folder did not open: `reason`, `picker` or `pickerNeedsFocus`."]},
+    "editorBindings": {"op": "window_files_editor_bindings", "args": "_ actions", "field": "bindings", "reply": "[EditorBinding]",
+                       "doc": ["The editor actions the file page handler binds (every one but the shared find actions)."]},
+    "vscodeOpen": {"op": "window_files_vscode", "reply": "Open"},
+    "openWith": {"op": "window_files_open_with", "args": "app, byPerson, selection", "reply": "Open",
+                 "doc": ["The file explorer's Open With."]},
+    "appearance": {"op": "window_appearance_verb", "reply": "AppearanceVerb"},
+    "focusRingStyle": {"op": "window_appearance_focus_ring_style", "args": "_ style, wasEnabled", "field": "edits", "reply": "[RingEdit]",
+                       "doc": ["Choosing a focus ring style (it also turns a ring that was off on)."]},
+    "keymapToast": {"op": "window_appearance_keymap_toast", "args": "preset, changed", "reply": "KeymapToast"},
+    "browserOpen": {"op": "window_tabs_browser_open"},
+    "browserPlacement": {"op": "window_tabs_browser_placement"},
+    "reopen": {"op": "window_tabs_reopen", "reply": "Reopen"},
+    "terminalChat": {"op": "window_tabs_terminal_chat", "args": "agent, session", "field": "chat", "reply": "TerminalChat",
+                     "doc": ["The route of a terminal whose agent `agent` reports the harness's session id `session`."]},
+    "agentHarness": {"op": "window_tabs_terminal_chat", "args": "_ agent", "field": "harness", "reply": "String?",
+                     "doc": ["The acpmux harness of a terminal agent's name (`claude`, `codex`), nil for agents acpmux does not adopt."]},
+    "terminalChatToggle": {"op": "window_tabs_terminal_chat_toggle"},
+    "duplicate": {"op": "window_tabs_duplicate", "args": "_ tabs", "field": "actions", "reply": "[String]?",
+                  "doc": ["What Duplicate Tab does with each tab (`browser`, `localBrowser`, `agent`, `skip`, `terminal`); nil when",
+                          "refused (every tab is a page tab) or the FFI does not answer."]},
+    "tabByNumber": {"op": "window_tabs_by_number", "args": "_ number, count", "field": "index", "reply": "Int?",
+                    "doc": ["The tab a select-by-number picks among `count` shown tabs (9: the last); nil without one."]},
+    "paneByNumber": {"op": "window_panes_by_number", "args": "_ number, count", "field": "index", "reply": "Int?",
+                     "doc": ["The pane a focus-by-number picks among `count` panes (9: the last); nil for a number with no pane."]},
+    "moveToSplit": {"op": "window_tabs_move_to_split", "reply": "MoveToSplit"},
+    "groupCollapse": {"op": "window_tabs_group_collapse", "args": "_ value, current", "field": "collapsed", "reply": "Bool?",
+                      "doc": ["The collapsed state a collapse, expand or toggle (`value` nil) sets on a group now `current`; nil: no change."]},
+    "iconUndo": {"op": "window_tabs_icon_undo", "args": "user, previous, icon", "field": "undo", "reply": "String?",
+                 "doc": ["The undo step an icon change from `previous` to `icon` offers: `set`, `remove`, or nil for none."]},
+    "workspaceIDText": {"op": "window_tabs_identifiers", "args": "_ workspaces, refs", "field": "text", "reply": "String",
+                        "doc": ["Copy Workspace ID(s): one block per workspace public id; with `refs`, the `--target` form first."]},
+    "identifiersText": {"op": "window_tabs_identifiers", "args": "workspace, pane: String, surface: String", "field": "text", "reply": "String",
+                        "doc": ["Copy IDs on a tab: its workspace (when known), pane and tab ids."]},
+    "spaceDelete": {"op": "window_workspace_space_delete", "args": "warn, resolved, defaultSpace, moves, programs", "reply": "SpaceDelete", "or": ".runs",
+                    "doc": ["Delete Space asks only while a closing terminal runs a program and `warn` is on; a move never asks."]},
+    "spaceClearDefaults": {"op": "window_workspace_space_clear_defaults", "args": "resolved, shown, inFlight, connected, held", "field": "clear",
+                           "reply": "ClearDefaults", "or": ".ask",
+                           "doc": ["Clear asks while the space has defaults (`shown` in the mirror, a run `inFlight`, or `held`",
+                                   "by the daemon); one with none runs. An FFI that does not answer asks."]},
+    "bulkClose": {"op": "window_workspace_bulk_close", "args": "_ id: String", "field": "close", "reply": "BulkClose?", "doc": ["The bulk close `id` names, nil for any other action."]},
+    "bulkCloseIDs": {"op": "window_workspace_bulk_close_ids", "args": "", "field": "ids", "reply": "[String]", "or": "[]", "doc": ["Every bulk close's action id."]},
+    "survivor": {"op": "window_workspace_survivor", "args": "active: Int?, windows: [[String]], closing: [String]", "field": "window", "reply": "Int?", "doc": ["The window (index into `windows`, each its workspaces) that keeps a workspace after `closing`", "closes, the active one first; nil when every window closes."]},
+    "closePrompt": {"op": "window_workspace_close_prompt", "facts": "CloseFacts", "field": "prompt", "reply": "ClosePrompt?", "doc": ["The question before a workspace close, or nil to close at once."]},
+    "confirmation": {"op": "window_workspace_confirmation", "args": "_ id: String, stash: Bool", "field": "confirmation", "reply": "Confirmation", "doc": ["The question action `id` asks; `stash`: the app's stash actions list it. Nil when the FFI does not answer."]},
+    "directory": {"op": "window_workspace_directory", "args": "_ tabs: [DirectoryTab], selected: String?, terminalsOnly: Bool", "field": "cwd", "reply": "String?", "doc": ["A workspace's directory: the selected tab's while a window shows it, else its first tab's", "that reports one (`terminalsOnly`: terminal tabs only)."]},
+    "groupChain": {"op": "window_workspace_group_chain", "args": "from start: String?, parents: [String: String?]", "field": "chain", "reply": "[String]", "or": "[]", "doc": ["The groups from `start` out through each one's parent, innermost first, at most 16."]},
+    "screenClose": {"op": "window_workspace_screen_close", "args": "_ verb: ScreenClose, index: Int, pinned: [Bool]", "field": "close", "reply": "[Int]", "or": "[]", "doc": ["The screens (indices) `verb` closes around screen `index`, by which are `pinned`."]},
+    "newestOnce": {"op": "window_close_history_once", "args": "_ items: [ClosedFacts]", "field": "keep", "reply": "[Int]", "or": "Array(items.indices)", "doc": ["The rows (indices into `items`, newest first) a closed history list keeps: a page once, at its newest close.", "Every row when the FFI does not answer."]},
+    "closes": {"op": "window_close_history_closes", "args": "of target: Int, among items: [ClosedFacts]", "field": "closes", "reply": "[Int]", "or": "[target]", "doc": ["Every close (indices) the row of `items[target]` stands for: each close of its page, else itself."]},
+    "closeToast": {"op": "window_close_toast", "args": "_ tabs: [ClosingTab]", "reply": "Toast", "doc": ["Whether closing `tabs` together earns the undo toast; nil when the FFI does not answer."]},
+    "lastPrompt": {"op": "window_notifications_last_prompt", "args": "_ prompts: [UInt64]", "field": "index", "reply": "Int?", "doc": ["The prompted tab whose agent was prompted last (an index into `prompts`); nil when none was."]},
+    "toggleMute": {"op": "window_notifications_toggle_mute", "args": "_ muted: [String], key: String, legacy: String?", "field": "muted", "reply": "[String]", "doc": ["Mute Workspace: the muted keys after toggling `key` (a `legacy` key unmutes with it), sorted."]},
+    "toggleBanners": {"op": "window_notifications_toggle_banners", "args": "_ desktop: String", "field": "desktop", "reply": "String", "doc": ["Toggle Banners: `notifications.desktop` after the toggle."]},
+    "historyActions": {"op": "window_history_actions", "args": "", "reply": "HistoryActions"},
+    "editorsTable": {"op": "window_editors_table", "args": "", "field": "editors", "reply": "[Editor]", "doc": ["The editor table (`window_editors_table`); nil when the FFI does not answer."]},
+    "split": {"op": "window_panes_split", "reply": "SplitPlan"},
+    "tabBar": {"op": "window_panes_tab_bar", "args": "appPane: Bool, pinnedDock: Bool, pinnedDockHidesTabBar: Bool", "reply": "TabBar"},
+    "restoredLater": {"op": "window_restore_order", "args": "_ windows: [SavedWindow], adopted: String?", "field": "later", "reply": "[String]", "or": "[]", "doc": ["The saved windows the launch makes after its front window, front to back: every open one without a window but", "the front (`adopted`, the window the launch window became, else the front open one). None when the FFI does", "not answer: then every window is made with the restore, as before."]},
+    "tabIDs": {"op": "window_target_tab_ids", "args": "_ list: String", "field": "ids", "reply": "[String]", "or": "[]", "doc": ["The tab ids a `tabs` argument names (comma-separated, trimmed, no empty entry)."]},
+    "onePaneRefusal": {"op": "window_target_one_pane", "args": "_ panes: [String]", "field": "refusal", "reply": "String?", "doc": ["Why tabs found in `panes` cannot act together (`noTab`, `tabsInDifferentPanes`); nil: they can."]},
+    "refusal": {"op": "window_target_refusal", "args": "notFound: Bool, quiet: Bool", "field": "refusal", "reply": "Refusal", "or": ".shown", "doc": ["The refusal a thrown failure becomes (not found first, then quiet); shown when the FFI does not answer."]},
+    "dockedOpen": {"op": "window_chat_docked_open", "facts": "DockedOpen", "reply": "DockedOpenDecision"},
+    "dropSplit": {"op": "window_chat_drop", "args": "roomDecided: Bool, intoChatDock: Bool", "field": "split", "reply": "DropSplit", "doc": ["The split decision of a drop on a pane's edge; nil when the FFI does not answer."]},
+    "dropPane": {"op": "window_chat_drop", "args": "chatDocks: [Bool]", "field": "pane", "reply": "Int?", "doc": ["The index of the pane a drop on a workspace lands in, given which panes are in the chat dock."]},
+    "chatCwd": {"op": "window_chat_cwd", "args": "given: String?, agentFolder: String?, tabs: [String?], selected: Int", "field": "cwd", "reply": "String?", "doc": ["The folder a new chat starts in: `given`, the agent folder, else the selected tab's or the first tab's."]},
+    "columnActions": {"op": "window_columns_actions", "args": "", "reply": "ColumnActions"},
+    "columnAvailability": {"op": "window_columns_availability", "args": "_ action: String, column: ActionColumn?", "field": "unavailable", "reply": "ColumnUnavailable?", "doc": ["Why `action` is disabled on `column`; nil: available, no column, or no answer."]},
+    "dockNeeds": {"op": "window_columns_dock", "args": "band: Bool, dockColumns: Bool, edgeDocks: Bool", "field": "needs", "reply": "String?", "doc": ["The daemon capability (its wire name) a dock change lacks; nil: send it (with no answer the daemon checks it)."]},
+    "dockMove": {"op": "window_columns_dock_move", "facts": "DockMoveFacts", "reply": "DockMove"},
+    "chatHostPlan": {"op": "window_chat_agent_host_plan", "facts": "ChatHostFacts", "reply": "ChatHostPlan"},
+    "memoryRoute": {"op": "window_chat_agent_memory_route", "args": "server: String?, chief: String?", "field": "route", "reply": "String", "doc": ["The persisted route of `server`'s Chief, else Chief `chief` on this Mac, else this Mac's default Chief."]},
+    "memoryPlace": {"op": "window_chat_agent_memory_place", "args": "_ route: String", "field": "place", "reply": "ChiefPlace?", "doc": ["The Chief a persisted route names; nil for a route this build cannot read (or no answer)."]},
+    "modelCatalog": {"op": "window_chat_agent_model_catalog", "args": "_ harnesses: [HarnessModels]", "field": "harnesses", "reply": "[HarnessChoices]", "doc": ["The model picker's catalog by harness name, each harness also under its id's last `/` component (none when two", "harnesses share it)."]},
+    "sessionPlacement": {"op": "window_chat_agent_session_placement", "args": "group: Bool, top: Bool", "reply": "SessionPlacement"},
+    "ordinal": {"op": "window_target_ordinal", "args": "_ number: Int, count: Int, pastEnd: PastEnd", "field": "index", "reply": "Int?", "doc": ["The index `number` (1-based; 9 is the last) picks among `count`; nil picks nothing."]},
+    "step": {"op": "window_target_step", "args": "_ index: Int, by offset: Int, count: Int", "field": "index", "reply": "Int?", "doc": ["The index `offset` steps from `index` among `count`, wrapping around; nil for an empty list."]},
+    "named": {"op": "window_target_named", "args": "_ text: String, folded: String, among candidates: [Named]", "field": "index", "reply": "Int?", "doc": ["The candidate `text` names: by id, else by `folded` name; nil when none does."]},
+    "explicitTarget": {"op": "window_target_explicit", "args": "_ candidates: [TargetRef?], kinds: [String]", "field": "index", "reply": "Int?", "doc": ["The first of `candidates` (target, then arguments; nil where absent) of one of `kinds`."]},
+    "newestClosed": {"op": "window_close_history_newest", "args": "_ entries: [OwnerFacts], window: String?", "field": "index", "reply": "Int?", "doc": ["Cmd-Shift-T's entry (index into `entries`, newest first) for `window`: the newest that left it,", "else the newest no live window owns."]},
+    "screenMove": {"op": "window_workspace_screen_move", "args": "_ index: Int, by offset: Int, count: Int", "field": "index", "reply": "Int?", "doc": ["Where Move Screen Left/Right puts screen `index`; nil at the edge."]},
+    "chatDestination": {"op": "window_chat_destination", "args": "windows: [ChatWindow], workspaces: [ChatWorkspace]", "field": "destination", "reply": "ChatDestination?", "doc": ["A scripted chat's pane by the windows' focus (active window first); nil: none, or no answer."]},
+    "latestChatPane": {"op": "window_chat_latest", "args": "_ workspaces: [ChatWorkspace]", "field": "destination", "reply": "ChatDestination?", "doc": ["The pane focused last across `workspaces` with a key."]},
+    "chatTarget": {"op": "window_chat_target", "args": "kind: String, id: String, workspaces: [ChatWorkspace]", "field": "destination", "reply": "ChatDestination?", "doc": ["The pane a chat's target names (`kind` `pane` or `workspace`) in `workspaces`, every machine's in order."]}
+  }
+}

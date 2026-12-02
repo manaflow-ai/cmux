@@ -1,12 +1,12 @@
 {
   "asset": "cmux-remote-browser-host-macos-arm64",
   "arch": "arm64",
-  "sha256": "470ab29abebdc714f09d51d84d6d0473f0fb1a0c777130d226b310e29fbf7358",
+  "sha256": "4a688d7741a0c7aedaae3adf8ddd545169f92913671c11376314f35b680458ba",
   "r2_bucket": "cmux-cef",
-  "r2_key": "remote-browser-host/470ab29abebdc714f09d51d84d6d0473f0fb1a0c777130d226b310e29fbf7358/cmux-remote-browser-host-macos-arm64",
-  "source_commit": "54508d0636c12ff1468355bd9b770735c988a762",
-  "crate_tree": "97fe88b6716fd00a11aa76560f91229bbda0a410",
-  "cef_version": "cef-157.0.0-cmux.52",
-  "cef_sha256": "ea0124be30aa3b370718c2680d35f7e492ee8e249038e7114d2ed817b73094d1",
-  "build_step": "https://github.com/manaflow-ai/cmux/actions/runs/43861701793"
+  "r2_key": "remote-browser-host/4a688d7741a0c7aedaae3adf8ddd545169f92913671c11376314f35b680458ba/cmux-remote-browser-host-macos-arm64",
+  "source_commit": "f50a706f9e4a0f427305a0a38ddd567a654b42ae",
+  "crate_tree": "bfb2a1cdeda04957b589d3a39876516e4edeb068",
+  "cef_version": "cef-157.0.0-cmux.59",
+  "cef_sha256": "d285d4f73f18f811a6c2e4df6432280fbeb37e7cbb6fcdc09fb30b74e421fab3",
+  "build_step": "https://github.com/manaflow-ai/cmux/actions/runs/46919010900"
 }

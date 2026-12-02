@@ -58,19 +58,31 @@ pub(super) fn stamp_changed_active_pane(mux: &Mux, state: &mut State, previous: 
 /// Bonsplit picks it (`SplitViewController.closePane`, issue 38194): the most
 /// recently focused of `panes` (focus only, as Zellij and tmux return to the
 /// pane used last), else `sibling`, the closed pane's sibling that absorbs
-/// its space, for a tree whose remaining panes were never focused.
+/// its space, for a tree whose remaining panes were never focused. A hidden
+/// quick terminal (`quick-terminal-v1`) takes the focus only when no other
+/// pane is left: a close of another pane does not show it.
 pub(super) fn close_focus_successor(
     state: &State,
     panes: &[PaneId],
     sibling: Option<PaneId>,
 ) -> Option<PaneId> {
+    let hidden = panes
+        .first()
+        .and_then(|pane| state.screen_of(*pane))
+        .and_then(|(workspace, screen)| state.workspaces.get(workspace)?.screens.get(screen))
+        .and_then(|screen| screen.quick_terminal())
+        .filter(|(_, mark)| mark.hidden)
+        .map(|(pane, _)| pane);
+    let shows = |pane: &PaneId| Some(*pane) != hidden;
     panes
         .iter()
+        .filter(|id| shows(id))
         .filter_map(|id| state.panes.get(id).map(|pane| (*id, pane.focused_at)))
         .filter(|(_, focused_at)| *focused_at > 0)
         .max_by_key(|(_, focused_at)| *focused_at)
         .map(|(id, _)| id)
-        .or(sibling.filter(|pane| panes.contains(pane)))
+        .or(sibling.filter(|pane| panes.contains(pane) && shows(pane)))
+        .or_else(|| panes.iter().copied().find(|pane| shows(pane)))
         .or_else(|| panes.first().copied())
 }
 
@@ -313,7 +325,7 @@ pub(super) fn close_surface_delta(
     let workspace = &state.workspaces[wi];
     let screen = &workspace.screens[si];
     if pane.tabs.len() > 1 {
-        let entity = crate::server::tree_entity_json(
+        let entity = crate::tree_wire::tree_entity_json(
             state,
             notifications,
             TreeDeltaKind::TabClosed,
@@ -346,8 +358,12 @@ pub(super) fn close_pane_delta(
     let mut panes = Vec::new();
     screen.root.pane_ids(&mut panes);
     if panes.len() > 1 {
-        let entity =
-            crate::server::tree_entity_json(state, notifications, TreeDeltaKind::PaneClosed, pane)?;
+        let entity = crate::tree_wire::tree_entity_json(
+            state,
+            notifications,
+            TreeDeltaKind::PaneClosed,
+            pane,
+        )?;
         return Some(TreeDelta {
             kind: TreeDeltaKind::PaneClosed,
             workspace: workspace.id,
@@ -373,8 +389,12 @@ pub(super) fn close_screen_delta(
         workspace.screens.iter().position(|candidate| candidate.id == screen).map(|si| (wi, si))
     })?;
     let workspace = &state.workspaces[wi];
-    let entity =
-        crate::server::tree_entity_json(state, notifications, TreeDeltaKind::ScreenClosed, screen)?;
+    let entity = crate::tree_wire::tree_entity_json(
+        state,
+        notifications,
+        TreeDeltaKind::ScreenClosed,
+        screen,
+    )?;
     Some(TreeDelta {
         kind: TreeDeltaKind::ScreenClosed,
         workspace: workspace.id,
@@ -395,7 +415,7 @@ pub(super) fn close_workspace_delta(
     workspace: WorkspaceId,
 ) -> Option<TreeDelta> {
     let index = state.workspace_index(workspace)?;
-    let entity = crate::server::tree_entity_json(
+    let entity = crate::tree_wire::tree_entity_json(
         state,
         notifications,
         TreeDeltaKind::WorkspaceClosed,
@@ -438,6 +458,7 @@ pub(super) fn layout_undo_confirmation_details(
         )
         .into());
     }
+    layout_undo::keep_hidden_quick_terminal(screen, entry)?;
     anyhow::ensure!(!entry.created_panes.is_empty(), "layout undo does not require confirmation");
 
     let mut hasher = Sha256::new();

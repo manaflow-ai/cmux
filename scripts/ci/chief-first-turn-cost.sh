@@ -4,14 +4,14 @@
 # optchat-chief host, the brain's own acpmux with Claude Code) on a scratch
 # brain against a local Messages API stand-in that answers with one canned
 # reply, records the first turn's requests, counts their input tokens through
-# the team subrouter (count_tokens) and fails when one is over the limit.
+# the team account gateway (count_tokens) and fails when one is over the limit.
 #   cmux-ci run --class isolated --script scripts/ci/chief-first-turn-cost.sh --ref SHA \
 #     --arg=count_url=http://HOST:PORT [--arg=scenario=smoke|coordinator|mcp] [--arg=limit=50000] [--arg=claude=X.Y.Z] \
 #     [--arg=force_full_tools=1] [--arg=turns=N] [--arg=real=1 --arg=min_hit=PCT] --timeout 6000
 # count_url= is a Claude route that needs no credential (a router that signs
 # requests itself); only count_tokens goes there, never a turn (except real=1).
 # Use SR2, http://100.120.48.119:4016 (by IP: fleet workers do not resolve
-# sr2-gateway); the old subrouter on :31415 answers 502 to every Claude request.
+# sr2-gateway); the old account gateway on :31415 answers 502 to every Claude request.
 # real=1 sends one tiny request first and stops (exit 3) when it gets a 5xx.
 # force_full_tools=1 proves the guard red: Claude Code gets a --settings file
 # with ENABLE_TOOL_SEARCH=false (it wins over the turn's project
@@ -19,13 +19,13 @@
 # cmux MCP tool loads with the turn.
 # turns=N (1-6) sends the smoke scenario's first N turns (s01..sNN) to one brain.
 # real=1 (cx-d7a4d) runs those turns on the real model through count_url (the team
-# subrouter; it signs requests itself) instead of the stand-in, then prints one
+# account gateway; it signs requests itself) instead of the stand-in, then prints one
 # CHIEF-TURN-CACHE line per turn with its usage and cache hit (cache_read /
 # (input + cache_read + cache_write), spec 5a.5) and fails when a warm turn (2..N)
 # is under min_hit percent (min_hit=0: measure only). No count_tokens step then.
 # real=1 reports each reply's correctness but does not check it, and a route that
 # fails mid-run exits 1 (a failed turn), not 3.
-# A failed count_tokens (the team subrouter answers 502 on purpose) falls back
+# A failed count_tokens (the team account gateway answers 502 on purpose) falls back
 # to a byte estimate with a WARNING line; the limit still applies. With real=1
 # the first turn's provider usage (input + cache read + cache write) must stay
 # under the limit too.
@@ -77,7 +77,7 @@ if [[ "$real" == 1 ]]; then
   # The turns run on this route: it must be up.
   if [[ "$ready" == 503 ]]; then echo "FIRST-TURN-COST the route $count_url answered 503. Stop: the route is down." >&2; exit 3; fi
   [[ "$ready" == 200 ]] || { echo "FIRST-TURN-COST the route $count_url is not reachable from this worker ($ready)" >&2; exit 1; }
-  # Ready says nothing about Claude: the old subrouter answered 200 here while every
+  # Ready says nothing about Claude: the old account gateway answered 200 here while every
   # request got 502 (2026-11-09), and each turn then waited out its timeout.
   probe_status=0
   python3 -I Native/OptChat/optchat-chief/measure/first_turn_cost.py probe --url "$count_url" || probe_status=$?
@@ -96,7 +96,7 @@ scripts/cmux-next/build-acpmux.sh --output "$work/bin/acpmux"
 scripts/cmux-next/build-optchat-chief.sh --output "$work/bin/optchat-chief"
 key="$(python3 scripts/ci/cmux_tui_tree_key.py HEAD)"
 tree="${CMUX_TUI_PIN_BASE:-https://files.cmux.com/cmux-tui}/tree/$key"
-if curl -fsSL --proto '=https' "$tree/cmux-tui-aarch64-apple-darwin" -o "$work/bin/cmux-tui"; then
+if curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --proto '=https' "$tree/cmux-tui-aarch64-apple-darwin" -o "$work/bin/cmux-tui"; then
   sum="$(curl -fsSL --proto '=https' "$tree/cmux-tui-aarch64-apple-darwin.sha256" | awk '{print $1}')"
   [[ "$(shasum -a 256 "$work/bin/cmux-tui" | awk '{print $1}')" == "$sum" ]] || { echo "FIRST-TURN-COST cmux-tui sha256 mismatch ($key)" >&2; exit 1; }
   echo "FIRST-TURN-COST-BIN cmux-tui published tree $key"
@@ -116,9 +116,9 @@ git rev-parse HEAD > "$work/bin/REV"
 # release manifest), under the step only; a fresh HOME keeps the worker's own
 # settings and logins out of the run.
 dl="https://downloads.claude.ai/claude-code-releases/$claude_version"
-curl -fsSL --proto '=https' -m 60 "$dl/manifest.json" -o "$work/claude-manifest.json"
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --proto '=https' -m 60 "$dl/manifest.json" -o "$work/claude-manifest.json"
 want="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["platforms"]["darwin-arm64"]["checksum"])' "$work/claude-manifest.json")"
-curl -fsSL --proto '=https' -m 600 "$dl/darwin-arm64/claude" -o "$work/claude"
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --proto '=https' -m 600 "$dl/darwin-arm64/claude" -o "$work/claude"
 [[ "$(shasum -a 256 "$work/claude" | awk '{print $1}')" == "$want" ]] || { echo "FIRST-TURN-COST claude $claude_version sha256 mismatch" >&2; exit 1; }
 chmod 755 "$work/claude"
 if [[ "$force_full_tools" == 1 ]]; then
@@ -158,7 +158,7 @@ trap 'exit 130' INT
 trap 'exit 129' HUP
 only="$(seq -f 's%02g' 1 "$turns" | paste -sd, -)"
 if [[ "$real" == 1 ]]; then
-  # The real model through the subrouter (it signs; the key is a placeholder).
+  # The real model through the account gateway (it signs; the key is a placeholder).
   base_url="$count_url"
   api_key="sk-ant-placeholder-the-router-signs"
 else

@@ -6,7 +6,7 @@ import Foundation
 import Observation
 
 /// An authenticated directory entry from the paired Mac's current Cloud registry.
-public struct CloudChatMachine: Decodable, Hashable, Identifiable, Sendable {
+public struct CloudChatMachine: Codable, Hashable, Identifiable, Sendable {
     public let machineID: String
     public let teamID: String
     public let name: String
@@ -94,6 +94,7 @@ public final class CloudChatRelay {
     init(machine: CloudChatMachine, macID: String) {
         self.machine = machine
         self.macID = macID
+        hub.onSubmit = { CloudWakeOnIntent.shared.input(machine: machine.machineID) }
     }
 
     func bind(_ link: any MacLink, force: Bool = false) {
@@ -103,6 +104,7 @@ public final class CloudChatRelay {
         let generation = generation
         linkID = ObjectIdentifier(link)
         error = nil
+        hub.onStall = nil
         binding?.cancel()
         binding = Task { [weak self] in
             guard let self, self.generation == generation, !Task.isCancelled else { return }
@@ -118,6 +120,11 @@ public final class CloudChatRelay {
                 }
                 // Files on this VM must never use the relay Mac's file/upload
                 // services. Leave macLink unset; ACP still carries chat text.
+                hub.onStall = { [weak self] in
+                    guard let self, !self.isRetired, self.generation == generation else { return }
+                    self.bind(link, force: true)
+                    await self.binding?.value
+                }
                 await hub.bind(channel)
                 guard self.generation == generation else { return }
                 if !hub.isReady { error = "Couldn't connect. Try again." }
@@ -133,6 +140,7 @@ public final class CloudChatRelay {
         generation += 1
         let generation = generation
         linkID = nil
+        hub.onStall = nil
         binding?.cancel()
         binding = nil
         hub.cancelWaiters()
@@ -180,7 +188,7 @@ public final class CloudChatRelay {
         guard !isRetired, let session = hub.sessions[sessionID], session.peer == nil else { return nil }
         if let store = stores[sessionID] { return store }
         let summary = AgentSessionSummary(
-            id: session.id, name: session.name, harness: session.harness, agentName: session.harness,
+            id: session.id, name: session.shownName ?? "", harness: session.harness, agentName: session.harness,
             cwd: session.cwd, workspaceTitle: machine.name, macName: machine.name,
             status: session.summaryStatus, macID: macID
         )

@@ -8,7 +8,7 @@ import Observation
 /// One workspace's content: the layout on top and the screen tab bar along
 /// the bottom edge. The bar takes space only while the workspace has two or
 /// more screens (`showsBar`); with one screen the layout fills the view.
-final class WorkspaceContentView: NSView {
+final class WorkspaceContentView: LiveResizeHoldingView {
     let layoutView: NSView
     let bar: TabStripView
     private(set) var emptyView: NSView?
@@ -93,8 +93,8 @@ final class WorkspaceContentView: NSView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard let backgroundMenu, isBackground(at: event) else { return super.menu(for: event) }
-        return backgroundMenu()
+        guard let backgroundMenu, isBackground(at: event) else { return NSMenu.withoutSystemItems(super.menu(for: event)) }
+        return NSMenu.withoutSystemItems(backgroundMenu())
     }
 
     /// Whether the right-click is on the background itself. A view that showed its own menu or

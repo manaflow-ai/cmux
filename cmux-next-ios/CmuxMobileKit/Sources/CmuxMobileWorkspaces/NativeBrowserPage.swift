@@ -30,7 +30,7 @@ struct NativeBrowserPage: View {
                         .font(.system(size: 15, weight: .medium))
                         .frame(width: 44, height: 44)
                 }
-                .buttonStyle(.cmuxPressFill)
+                .buttonStyle(.cmuxPressGlass)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .padding(12)
                 .padding(.bottom, insets.bottom)
@@ -66,6 +66,10 @@ struct NativeBrowserPage: View {
                 if canMirror {
                     Button("Mirror from \(macName)", action: mirror)
                         .buttonStyle(.glassProminent)
+                        // One plain element framed by layout: the prominent glass
+                        // style's own reported an unconverted frame in the iPhone
+                        // app's scaled window on iPad (as Welcome's sign-in row).
+                        .accessibilityRepresentation { Button("Mirror from \(macName)", action: mirror) }
                         .accessibilityIdentifier("browser.native.mirror")
                 }
             }

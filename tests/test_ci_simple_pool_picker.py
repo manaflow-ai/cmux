@@ -241,10 +241,29 @@ class BlacksmithStallTests(unittest.TestCase):
         self.assertTrue(picker.blacksmith_stalled(2, limit))
         self.assertTrue(picker.blacksmith_stalled(2, limit - 4, age=4))
         self.assertFalse(picker.blacksmith_stalled(0, 500))
-        young = self.state({picker.BLACKSMITH[0]: {"queued": 2, "running": 0, "oldest_queued_minutes": limit - 1}})
-        self.assertEqual(picker.pick(young).label, picker.BLACKSMITH[0])
-        aged = self.state({picker.BLACKSMITH[0]: {"queued": 2, "running": 0, "oldest_queued_minutes": limit - 1}}, age=2)
-        self.assertNotEqual(picker.pick(aged).label, picker.BLACKSMITH[0])
+        small = picker.BLACKSMITH[1]
+        young = self.state({small: {"queued": 2, "running": 0, "oldest_queued_minutes": limit - 1}})
+        self.assertFalse({item.label: item for item in young.blacksmith}[small].stalled)
+        aged = self.state({small: {"queued": 2, "running": 0, "oldest_queued_minutes": limit - 1}}, age=2)
+        self.assertTrue({item.label: item for item in aged.blacksmith}[small].stalled)
+
+    def test_a_12vcpu_label_with_any_queued_job_is_routed_around_not_disabled(self):
+        """2026-11-29: compile admission 141274494514 waited 19.6 min on the single 12vcpu host (a 6vcpu job of the
+        run started in 49 s). With queued jobs and young ones, capacity - running still read free slots, so the run
+        (or its borrowed compile) took it. Now a queued job on it is no room; an empty one still is."""
+        large, small = picker.BLACKSMITH[0], picker.BLACKSMITH[1]
+        busy = self.state({large: {"queued": 4, "running": 1, "oldest_queued_minutes": 2},
+                           small: {"queued": 0, "running": 2}}, jobs=4)
+        by_label = {item.label: item for item in busy.blacksmith}
+        self.assertTrue(by_label[large].stalled)
+        choice = picker.pick(busy)
+        self.assertEqual((choice.label, choice.admission_label), (small, ""))
+        idle = self.state({large: {"queued": 0, "running": 1}, small: {"queued": 0, "running": 2}}, jobs=4)
+        self.assertEqual(picker.pick(idle).label, large)
+        only = self.state({large: {"queued": 4, "running": 1, "oldest_queued_minutes": 2},
+                           small: {"queued": 9, "running": 10, "oldest_queued_minutes": 2},
+                           picker.BLACKSMITH[2]: {"queued": 9, "running": 10, "oldest_queued_minutes": 2}})
+        self.assertIn(picker.pick(only).label, picker.BLACKSMITH, "a full snapshot still picks a label")
 
     def test_a_dead_macos_26_label_with_its_queue_cleared_has_no_free_slot(self):
         """2026-10-30: blacksmith-12vcpu-macos-26 ran nothing and started no job for about a day; with its queue
@@ -367,6 +386,21 @@ class OwnedQueueTests(unittest.TestCase):
         state = observed([stale, current], {}, jobs=1)
         self.assertNotIn("glaeda-std-xcode-26.3", {pool.label for pool in state.owned})
         self.assertEqual(picker.pick(state).label, STD)
+
+    def test_a_pin_no_slot_names_routes_on_the_slots_xcode(self):
+        # 2026-11-28 23:18Z on: CMUX_CI_XCODE_APP_PR moved to 27.2 while every slot and runner
+        # label stayed 26.6, so no owned pool was eligible and every PR went to Blacksmith.
+        env = {**OWNED_ENV, "CMUX_CI_XCODE_APP_PR": "/Applications/Xcode_27.2.app"}
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            state = observed([std_runner(0, busy=False)], {}, jobs=1, env=env)
+        choice = picker.pick(state)
+        self.assertEqual(choice.label, STD)
+        std = next(pool for pool in state.owned if pool.label == STD)
+        self.assertEqual(std.xcode_app, "/Applications/Xcode_26.6.app")
+        self.assertIn("::warning title=CMUX_CI_XCODE_APP_PR::", stderr.getvalue())
+        self.assertEqual(picker.routable_xcode_app("/Applications/Xcode_26.6.app", OWNED_ENV["CI_OWNED_POOL_SLOTS"]),
+                         ("/Applications/Xcode_26.6.app", ""))
 
     def test_many_queued_on_light_and_none_free_never_picks_light(self):
         # 2026-10-01 04:15Z: 25 jobs queued on the light family (14 root, 6
@@ -721,6 +755,63 @@ class AQueuedReleaseBuildHoldsItsLabel(unittest.TestCase):
         state = picker.State(jobs=1, blacksmith=(dead, pool(small, 10, running=10, queued=2, reserved=1),
                                                  pool(mac15, 10, running=10, queued=5, reserved=1)))
         self.assertEqual(picker.pick(state).label, small)
+
+
+
+class ExpectedWaitAdmissionTests(unittest.TestCase):
+    """An owned pool the probe's RUNNER_POOLS `_admission` verdict calls saturated is skipped (cmuxterm-hq#16113)."""
+
+    NOW = dt.datetime(2026, 11, 20, 18, 0, tzinfo=dt.timezone.utc)
+
+    def pools(self, at=None, **saturated):
+        at = at or self.NOW
+        return json.dumps({"linux": "blacksmith-4vcpu-ubuntu-2404",
+                           "_admission": {"at": at.strftime("%Y-%m-%dT%H:%M:%SZ"), "target_s": 300,
+                                          "pools": {STD: {"saturated": saturated.get("std", True)}}}})
+
+    def state(self, band=picker.PRIORITY_PR, saturated=frozenset({STD})):
+        return picker.State(jobs=1, owned=(pool(STD, 8, free=8), pool(LIGHT, 4, free=4)),
+                            blacksmith=(pool(picker.BLACKSMITH[1], 10),), owned_enabled=True, band=band,
+                            saturated=saturated)
+
+    def test_a_saturated_owned_pool_takes_the_next_rung(self):
+        self.assertEqual(picker.pick(self.state()).label, LIGHT)
+        both = self.state(saturated=frozenset({STD, LIGHT}))
+        self.assertEqual(picker.pick(both).label, picker.BLACKSMITH[1])
+        self.assertEqual(picker.pick(self.state(saturated=frozenset())).label, STD)
+
+    def test_nightly_and_promote_never_skip_an_owned_pool(self):
+        for band in (picker.PRIORITY_NIGHTLY, picker.PRIORITY_PROMOTE):
+            with self.subTest(band=band):
+                self.assertEqual(picker.pick(self.state(band=band)).label, STD)
+
+    def test_only_a_fresh_saturated_verdict_counts(self):
+        self.assertEqual(picker.saturated_labels(self.pools(), now=self.NOW), frozenset({STD}))
+        self.assertEqual(picker.saturated_labels(self.pools(std=False), now=self.NOW), frozenset())
+        stale = self.NOW - dt.timedelta(minutes=picker.VERDICT_MAX_MINUTES + 1)
+        self.assertEqual(picker.saturated_labels(self.pools(at=stale), now=self.NOW), frozenset())
+        future = self.NOW + dt.timedelta(hours=1)
+        self.assertEqual(picker.saturated_labels(self.pools(at=future), now=self.NOW), frozenset())
+        for raw in (None, "", "not json", "[]", '{"_admission": "x"}', '{"_admission": {"pools": {}}}',
+                    '{"_admission": {"at": "nope", "pools": {}}}'):
+            with self.subTest(raw=raw):
+                self.assertEqual(picker.saturated_labels(raw, now=self.NOW), frozenset())
+
+    def test_state_from_reads_the_verdict_from_runner_pools(self):
+        with mock.patch.object(picker, "saturated_labels", return_value=frozenset({STD})) as read:
+            state = picker.state_from(jobs=1, env={"RUNNER_POOLS": self.pools()}, fork=False, runners=None,
+                                      snapshot=None, fallback=picker.BLACKSMITH[1], owned_enabled=True)
+        read.assert_called_once_with(self.pools())
+        self.assertEqual(state.saturated, frozenset({STD}))
+        no_env = picker.state_from(jobs=1, env={}, fork=False, runners=None, snapshot=None,
+                                   fallback=picker.BLACKSMITH[1], owned_enabled=True)
+        self.assertEqual(no_env.saturated, frozenset())
+
+    def test_ci_passes_runner_pools_to_the_picker(self):
+        text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        step = text[:text.index("run: python3 scripts/ci/simple_pool_picker.py")]
+        step = step[step.rindex("env:"):]
+        self.assertIn("RUNNER_POOLS: ${{ vars.RUNNER_POOLS }}", step)
 
 
 if __name__ == "__main__":

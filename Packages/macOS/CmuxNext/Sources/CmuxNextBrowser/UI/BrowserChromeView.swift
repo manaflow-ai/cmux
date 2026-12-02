@@ -105,6 +105,8 @@ public final class BrowserChromeView: NSView {
     private var observation: ObservationLoop?
     var boundState: BrowserChromeTabState?  // the tab state shown now (`bind(_:state:)`); nil: one page only
     var parksLeavingPage = false  // while `bind(_:state:)` switches: the leaving page stays, hidden
+    /// A new tab of the pane waits for its page (`awaitNewTab()`): the bound tab's state is saved and its page hidden.
+    public internal(set) var isAwaitingTab = false
     /// Prompts have their own loop: a state change (a title, progress) does not re-render the prompt
     /// bar, and a new prompt does not re-run the rest of the chrome.
     private var promptObservation: ObservationLoop?
@@ -125,6 +127,10 @@ public final class BrowserChromeView: NSView {
     }
     /// The constraints that put the toolbar rows, page and page bars at the top or bottom.
     let toolbarEdge = ToolbarEdgeConstraints()
+    /// The pane shows its tab strip right above the toolbar (``ToolbarEdgeHosting/meetsTabStrip``): the bar's card reaches it.
+    public var meetsTabStrip = false {
+        didSet { if meetsTabStrip != oldValue { addressBar.needsLayout = true; needsLayout = true } }
+    }
     /// The person hid this tab's address bar row (Toggle Omnibar).
     public internal(set) var isOmnibarHidden = false
     let density = DensityBinding()
@@ -137,7 +143,9 @@ public final class BrowserChromeView: NSView {
     }()
 
     /// R101: the toolbar height on this window's pixel grid (else the main screen's).
-    var currentToolbarHeight: CGFloat { OmnibarStyle.toolbarHeight(scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2) }
+    var currentToolbarHeight: CGFloat {
+        OmnibarStyle.toolbarHeight(scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+    }
 
     /// Zoom per site (`SiteZoomLevels`).
     let siteZoom = SiteZoomFollower()
@@ -273,7 +281,9 @@ public final class BrowserChromeView: NSView {
         // rows mirrored, the page on top (`ToolbarEdgeConstraints`).
         toolbarEdge.top += [
             toolbar.topAnchor.constraint(equalTo: topAnchor),
-            density.bind(addressBar.topAnchor.constraint(equalTo: toolbar.topAnchor)) { OmnibarStyle.barTop(scale: scale()) }, // R101 gaps
+            density.bind(addressBar.topAnchor.constraint(equalTo: toolbar.topAnchor)) {
+                OmnibarStyle.barTop(scale: scale()) // R101 gaps
+            },
             separator.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
             progressLine.bottomAnchor.constraint(equalTo: separator.bottomAnchor),
             // The page starts under the header band (empty unless the pane's
@@ -284,7 +294,9 @@ public final class BrowserChromeView: NSView {
         ]
         toolbarEdge.bottom += [
             toolbar.bottomAnchor.constraint(equalTo: bottomAnchor),
-            density.bind(addressBar.bottomAnchor.constraint(equalTo: toolbar.bottomAnchor)) { -OmnibarStyle.barTop(scale: scale()) },
+            density.bind(addressBar.bottomAnchor.constraint(equalTo: toolbar.bottomAnchor)) {
+                -OmnibarStyle.barTop(scale: scale())
+            },
             separator.bottomAnchor.constraint(equalTo: toolbar.topAnchor),
             progressLine.topAnchor.constraint(equalTo: separator.topAnchor),
             contentContainer.topAnchor.constraint(equalTo: topAnchor).prioritized(.init(999)),
@@ -292,9 +304,9 @@ public final class BrowserChromeView: NSView {
         ]
         toolbarEdge.activate(toolbarPosition)
         density.update { [extensionSlot, toolbarButtons] in
-            extensionSlot.spacing = OmnibarStyle.buttonSpacing
-            toolbarButtons.spacing = OmnibarStyle.buttonSpacing
-            navigation.spacing = OmnibarStyle.buttonSpacing
+            extensionSlot.spacing = OmnibarStyle.buttonSpacing(scale: scale())
+            toolbarButtons.spacing = OmnibarStyle.buttonSpacing(scale: scale())
+            navigation.spacing = OmnibarStyle.buttonSpacing(scale: scale())
         }
         NSLayoutConstraint.activate([
             toolbar.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -302,9 +314,9 @@ public final class BrowserChromeView: NSView {
             toolbarHeight,
             density.bind(navigation.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { OmnibarStyle.toolbarInset },
             navigation.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
-            density.bind(addressBar.leadingAnchor.constraint(equalTo: navigation.trailingAnchor)) { OmnibarStyle.barMargin },
-            density.bind(extensionSlot.leadingAnchor.constraint(equalTo: addressBar.trailingAnchor)) { OmnibarStyle.barMargin },
-            density.bind(toolbarButtons.leadingAnchor.constraint(equalTo: extensionSlot.trailingAnchor)) { OmnibarStyle.buttonSpacing },
+            density.bind(addressBar.leadingAnchor.constraint(equalTo: navigation.trailingAnchor)) { OmnibarStyle.barMargin(scale: scale()) },
+            density.bind(extensionSlot.leadingAnchor.constraint(equalTo: addressBar.trailingAnchor)) { OmnibarStyle.barMargin(scale: scale()) },
+            density.bind(toolbarButtons.leadingAnchor.constraint(equalTo: extensionSlot.trailingAnchor)) { OmnibarStyle.buttonSpacing(scale: scale()) },
             // Just under required, the one link of the row that gives: a pane's content area starts at zero size, where
             // the row cannot fit. With every link required AppKit broke links inside the omnibar there and the long URL
             // then ran past the star to the window's edge once the pane was wide (BrowserToolbarZeroSizeTests).
@@ -314,7 +326,7 @@ public final class BrowserChromeView: NSView {
             // On the omnibar's vertical center, wherever the row places the omnibar.
             toolbarButtons.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
             extensionSlot.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
-            density.bind(extensionSlot.heightAnchor.constraint(equalToConstant: 0)) { OmnibarStyle.buttonSize },
+            density.bind(extensionSlot.heightAnchor.constraint(equalToConstant: 0)) { OmnibarStyle.buttonSize(scale: scale()) },
             // Soft minimums below the window's stay-put priority (500): the
             // omnibar never widens the pane or the window. BrowserToolbarLayout
             // hides extension buttons and Forward so these hold when possible.
@@ -322,7 +334,7 @@ public final class BrowserChromeView: NSView {
                 BrowserMetrics.minimumAddressWidth
             },
             density.bind(addressBar.widthAnchor.constraint(greaterThanOrEqualToConstant: 0).prioritized(.init(480))) {
-                OmnibarStyle.buttonSize
+                OmnibarStyle.buttonSize(scale: scale())
             },
 
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -403,6 +415,7 @@ public final class BrowserChromeView: NSView {
             old?.clearFind()
             findBar.isHidden = true
         }
+        hideZoomBubble()
         observation = ObservationLoop { [weak self] in self?.render() }
         promptObservation = ObservationLoop { [weak self] in
             self?.renderPrompt()
@@ -439,7 +452,7 @@ public final class BrowserChromeView: NSView {
 
         pageStatus.render(state)
 
-        setToolbarHidden(state.isContentFullscreen || isOmnibarHidden)
+        setToolbarHidden(wantsToolbarHidden)
         updateOcclusion()
         if state.isContentFullscreen != reportedContentFullscreen {
             reportedContentFullscreen = state.isContentFullscreen
@@ -463,6 +476,7 @@ public final class BrowserChromeView: NSView {
         // page bar's glass two levels down on its first show (its hole in the page would be empty).
         for view in [addressBar as NSView] + pageBars.shown.map(\.bar) { view.layoutSubtreeIfNeeded() }
         addressBar.followLayout()
+        if shownZoomBubble != nil, !zoomBubbleFits { hideZoomBubble() }
         updateOcclusion()
         fitLinkStatus()
         syncPageOverlays()
@@ -481,8 +495,8 @@ public final class BrowserChromeView: NSView {
         let bars = pageBars.shown
         var squares = pageStatus.shown
         if let rounded = occluded as? any BrowserRoundedOcclusionHosting {
-            let holes = bars.map { bar, glass in
-                glass.map { CEFClipShape.RoundedRect(rect: $0.convert($0.bounds, to: tab.contentView), radius: $0.cornerRadius) }
+            let holes = bars.map { bar, hole in
+                hole.map { CEFClipShape.RoundedRect(rect: $0.view.convert($0.view.bounds, to: tab.contentView), radius: $0.radius) }
                     ?? CEFClipShape.RoundedRect(rect: convert(bar.frame, to: tab.contentView), radius: 0)
             }
             if rounded.roundedOcclusions != holes { rounded.roundedOcclusions = holes }
@@ -493,10 +507,7 @@ public final class BrowserChromeView: NSView {
         if occluded.occlusionRects != rects { occluded.occlusionRects = rects }
     }
 
-    public override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateColors()
-    }
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors() }
 
     /// Surface token in an opaque window, clear over a see-through one (windows.md);
     /// the toolbar takes `appearance.surfaces.browserChrome` over that (R55).

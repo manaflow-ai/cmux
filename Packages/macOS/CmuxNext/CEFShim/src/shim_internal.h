@@ -20,6 +20,8 @@
 
 namespace cmux_shim {
 
+struct ForkExternalCaptureHandler;
+
 // Fork C API resolved with dlsym (include/cef_cmux.h in the artifact).
 struct ForkApi {
   int version = 0;
@@ -94,6 +96,10 @@ struct ForkApi {
   // API version 18: profile (Touch ID) passkeys, metadata only.
   int (*profile_passkeys_list)(const char*, void (*)(void*, const char*), void*) = nullptr;
   int (*profile_passkey_delete)(const char*, const char*, void (*)(void*, int), void*) = nullptr;
+  // API version 23: WebAuthn per tab (refuse every request of an agent-driven tab).
+  int (*tab_set_webauthn_mode)(int, int) = nullptr;
+  // API version 37: agent visits per tab (recorded as an actor's: no visited links, no Most Visited).
+  int (*tab_set_history_actor)(int, int) = nullptr;
   // API version 18: password manager core (shim_password_core.mm).
   int (*password_list)(const char*, void (*)(void*, const char*), void*) = nullptr;
   int (*password_remove)(const char*, const char* const*, int, void (*)(void*, int), void*) = nullptr;
@@ -126,6 +132,29 @@ struct ForkApi {
   int (*browser_drag_target_enter_source)(int, int, int, int, int) = nullptr;
   // API version 25: cmux's own Safe Storage keychain item (cmux_shim_set_keychain_item).
   int (*set_keychain_item)(const char*, const char*) = nullptr;
+  // API version 35: draw on input (a page's key frame without waiting for the next vsync).
+  int (*browser_set_draw_on_input)(int, int) = nullptr;
+  // API version 35: frames that mode drew for a key, so a bench can prove it is live, not inert.
+  int (*draw_on_input_key_frames)(int) = nullptr;
+  // API version 39: in-tree pages (shim_in_tree.mm).
+  void* (*browser_set_in_tree_hosting)(int, void*) = nullptr;
+  void* (*browser_in_tree_content_view)(int) = nullptr;
+  int (*browser_in_tree_widget_drawing)(int) = nullptr;
+  // API 42 (external capture; used only at version >= 42, shim_capture.mm Supported): page capture
+  // fed by the Screen Sharing helper.
+  void (*set_external_capture_handler)(const ForkExternalCaptureHandler*, void*) = nullptr;
+  int (*browser_set_display_capture_source)(int, int, const char*, const char*) = nullptr;
+  int (*external_capture_frame)(uint64_t, void*, double, double, double, double, double, int64_t) = nullptr;
+  void (*external_capture_error)(uint64_t, const char*) = nullptr;
+  void (*browser_stop_capture)(int, int) = nullptr;
+};
+
+// cef_cmux.h's cmux_external_capture_handler_t: the fork calls start on a Chromium device thread for
+// the device it made for a registered capture source (kind 1 a display, 2 a window), and stop when
+// the device stops.
+struct ForkExternalCaptureHandler {
+  void (*start)(void* ctx, uint64_t device, const char* grant, int kind, int width, int height, double frame_rate);
+  void (*stop)(void* ctx, uint64_t device);
 };
 
 struct Host {
@@ -210,6 +239,15 @@ int StoreBeforeUnloadCallback(int browser_id, CefRefPtr<CefJSDialogCallback> cal
 bool AnswerBeforeUnload(int browser_id, bool accept);
 bool DropBeforeUnload(int browser_id);
 
+// alert, confirm and prompt to the host (shim_js_dialog.mm, UI thread only).
+// Ask emits JS_DIALOG and keeps the callback when the host asked for them
+// (cmux_shim_set_js_dialogs); false leaves the dialog to Chromium. Drop
+// forgets a browser's waiting questions (Chromium ended them); true when one
+// was waiting.
+bool AskJSDialog(int browser_id, const std::string& origin, int type, const std::string& message,
+                 const std::string& default_text, CefRefPtr<CefJSDialogCallback> callback);
+bool DropJSDialogs(int browser_id);
+
 // Unanswered renderer hangs by browser (UI thread only). Storing replaces an
 // older callback of the same browser; Take removes it.
 void StoreUnresponsiveCallback(int browser_id, CefRefPtr<CefUnresponsiveProcessCallback> callback);
@@ -265,12 +303,25 @@ CefRefPtr<CefClient> DefaultClient();
 void RememberPopup(int opener, int popup_id, const std::string& url, int disposition, bool user_gesture,
                    const CefPopupFeatures& features);
 void AbortPopup(int opener, int popup_id);
+// A link a page opens through OpenURLFromTab (a Command-click or middle click
+// on a link: a new tab, no OnBeforePopup); the tab Chromium makes for it
+// has no opener and no URL yet at its AFTER_CREATED, so it takes this record
+// by URL when the fork inserts it into a window (TakeInsertedCreatedBy).
+void RememberLinkOpen(int opener, const std::string& url, int disposition, bool user_gesture);
 // Returns opener << 32 | user_gesture << 16 | disposition for AFTER_CREATED's
 // b, the window features ("x,y,width,height" or "") and the target URL. Takes
 // the opener's popup whose target URL is the new tab's visible URL, else its
 // oldest live popup.
 int64_t TakePopup(CefRefPtr<CefBrowser> browser, std::string* features, std::string* url);
 void ForgetPopups(int opener);
+// A tab that took no popup at AFTER_CREATED (no URL yet): matched to its
+// popup or link open when Chromium inserts it into a window
+// (TakeInsertedCreatedBy).
+void NoteUnmatchedTab(int browser);
+// At the fork's tab insertion: AFTER_CREATED's packing for the popup or link
+// open the noted tab `browser_id` belongs to, by its opener and URL now, with
+// that popup's features and URL; 0 when it was not noted or none matches.
+int64_t TakeInsertedCreatedBy(int browser_id, std::string* features, std::string* url);
 // Chromium commands that would open a window of Chromium's own.
 bool IsWindowCommand(int command_id);
 // Binds the host's window request handler to the fork (API 8).
@@ -312,6 +363,26 @@ void ForgetDownloads();
 CefRefPtr<CefPermissionHandler> PermissionHandler();
 // Releases every waiting prompt callback (before CefShutdown).
 void ForgetPermissionPrompts();
+// A waiting HTTP sign-in (AUTH_PROMPT), by token; ends it cancelled. UI thread.
+int AddAuthPrompt(CefRefPtr<CefAuthCallback> callback);
+int ContinueAuthPrompt(int token, const char* user, const char* password);
+void ForgetAuthPrompts();
+
+// A waiting getDisplayMedia() (PERMISSION_PROMPT with kPermissionDisplayCapture), UI thread:
+// Peek reads its browser and requesting origin; Continue grants it the desktop kinds in `grant`
+// that it asked for. Both return false when the token is not waiting.
+bool PeekDisplayCapture(int token, int* browser_id, std::string* origin);
+bool ContinueDisplayCapture(int token, uint32_t grant);
+// The page behind browser_id's waiting getDisplayMedia() requests went away (a new document in its main frame, a
+// renderer crash, the tab's close): each is cancelled and the host told (PERMISSION_DISMISSED), so a question held
+// on the helper's grant leaves the bar. UI thread.
+void DropDisplayCaptures(int browser_id);
+
+// Page capture in the Screen Sharing helper (shim_capture.mm): the fork's handler, installed before
+// CefInitialize when the fork has the API; ForgetCaptures, before CefShutdown, ends the worker and
+// turns the handler and every later fork call of the shim's into a no-op.
+void InstallExternalCapture();
+void ForgetCaptures();
 
 // Before CefShutdown: page requests waiting for their frame's URL (DeferredPageResource) stop
 // polling and are judged at once.

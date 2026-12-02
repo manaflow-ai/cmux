@@ -5,18 +5,19 @@ import Foundation
 extension AppStore {
     /// Sample data for previews, UI verification and first-run demos.
     public static func mock(now: Date = Date(), tabMemory: TabMemory = .standard) -> AppStore {
+        let persona = MockPersona.current
         let teams = [
             // Two Macs, one asleep: the Workspaces list's realistic mix.
-            Team(id: "team-manaflow", name: "Manaflow", macs: [
-                MacDevice(id: "mac-studio", name: "Aziz's Mac Studio", isOnline: true),
+            Team(id: "team-manaflow", name: persona.teamName, macs: [
+                MacDevice(id: "mac-studio", name: persona.mac("Mac Studio"), isOnline: true),
                 MacDevice(id: "mbp", name: "MacBook Pro", isOnline: false, lastSeenAt: now.addingTimeInterval(-2 * 3600)),
             ]),
             Team(id: "personal-mock", name: "Personal", appearance: TeamAppearance(colorHex: "#30D158", emoji: "🌵"), macs: [
                 MacDevice(id: "mbp-home", name: "Home MacBook", isOnline: false),
                 // Two Macs that share a name (a reinstall, or two laptops):
                 // the lists tag each with its id ending.
-                MacDevice(id: "8c41e0d2-3f2a", name: "Aziz's MacBook Pro", isOnline: true),
-                MacDevice(id: "5b97a6f1-91c7", name: "Aziz's MacBook Pro", isOnline: false, lastSeenAt: now.addingTimeInterval(-3 * 86400)),
+                MacDevice(id: "8c41e0d2-3f2a", name: persona.mac("MacBook Pro"), isOnline: true),
+                MacDevice(id: "5b97a6f1-91c7", name: persona.mac("MacBook Pro"), isOnline: false, lastSeenAt: now.addingTimeInterval(-3 * 86400)),
             ]),
             Team(id: "team-fleet", name: "Build Fleet", macs: (1...8).map {
                 MacDevice(id: "mini-\($0)", name: "mini \($0)", isOnline: $0 % 3 != 0)
@@ -65,9 +66,10 @@ extension AppStore {
             ),
             // The waiting agent is the second tab: a tap still lands on it.
             Workspace(
-                id: "ws-ghostty", macID: "mac-studio", title: "ghostty", directory: "~/Development/ghostty", branch: "sync-upstream",
+                id: "ws-ghostty", macID: "mac-studio", title: persona.sideProject, directory: "~/Development/\(persona.sideProject)",
+                branch: "sync-upstream",
                 tabs: [
-                    WorkspaceTab(id: "t-gh-zsh", kind: .terminal, title: "zsh", subtitle: "~/Development/ghostty"),
+                    WorkspaceTab(id: "t-gh-zsh", kind: .terminal, title: "zsh", subtitle: "~/Development/\(persona.sideProject)"),
                     WorkspaceTab(id: "t-gh-codex", kind: .agent, title: "Codex", subtitle: "Resolve merge conflicts", harness: "codex",
                                  agentStatus: .waiting),
                 ],
@@ -149,13 +151,25 @@ extension AppStore {
         ]
         // CMUX_MOBILE_MOCK_BARE_ROWS=1: two idle workspaces with no branch and no
         // folder, whose rows have nothing on line 2 (before/after captures).
+        // CMUX_MOBILE_MOCK_TERMINAL_AGENTS=1: first, two workspaces whose terminal runs Claude Code
+        // or Codex (Toggle Terminal and Chat's pairs; tab links tab_…10 and tab_…20).
+        let terminalAgents = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_TERMINAL_AGENTS"] == "1" ? [
+            Workspace(id: "ws-term-claude", macID: "mac-studio", title: "relay", directory: "~/Development/relay", branch: "main",
+                      tabs: [WorkspaceTab(id: "t-term-claude", kind: .terminal, title: "claude", subtitle: "~/Development/relay",
+                                          harness: "claude-code")],
+                      lastActivityAt: ago(2)),
+            Workspace(id: "ws-term-codex", macID: "mac-studio", title: "parser", directory: "~/Development/parser", branch: "main",
+                      tabs: [WorkspaceTab(id: "t-term-codex", kind: .terminal, title: "codex", subtitle: "~/Development/parser",
+                                          harness: "codex")],
+                      lastActivityAt: ago(4)),
+        ] : []
         let bare = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_BARE_ROWS"] == "1" ? [
             Workspace(id: "ws-bare-1", macID: "mac-studio", title: "scratch", directory: "",
                       tabs: [WorkspaceTab(id: "t-bare-1", kind: .terminal, title: "zsh")], lastActivityAt: ago(8)),
             Workspace(id: "ws-bare-2", macID: "mac-studio", title: "notes to self", directory: "",
                       tabs: [WorkspaceTab(id: "t-bare-2", kind: .terminal, title: "zsh")], lastActivityAt: ago(20)),
         ] : []
-        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: (workspaces + bare).enumerated().map { Self.mockLinkIDs($1, index: $0) }, feed: feed,
+        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: (terminalAgents + workspaces + bare).enumerated().map { Self.mockLinkIDs($1, index: $0) }, feed: feed,
                         tabMemory: tabMemory)
     }
 
