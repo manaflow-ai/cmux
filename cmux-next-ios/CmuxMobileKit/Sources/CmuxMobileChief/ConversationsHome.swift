@@ -128,6 +128,21 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         await HomeRetryAction(feed: feed, reconnect: reconnect).retry(macID: homeMacID, reconnectNeeded: homeIsOffline)
     }
 
+    /// Pull to refresh (Workspaces' own, ``cmuxMobileListPullToRefresh``; the user, 2026-11-23:
+    /// "the Chiefs list should have swipe to refresh just like the Workspaces list does"): dials
+    /// the Mac again when its link is down, then reads the list again; the wheel turns until the
+    /// read answers.
+    private func pullToRefresh() async {
+        #if DEBUG
+        // The list rig's mock refresh (`CMUX_MOBILE_LIST_REFRESH_SECONDS`), as Workspaces' rig has.
+        if let seconds = ListStressSettings.shared.refreshSeconds {
+            try? await Task.sleep(for: .seconds(seconds))
+            return
+        }
+        #endif
+        await retryHome()
+    }
+
     /// Under a Chief's name: where it runs ("Cloud", or the Mac's name), as the Mac's list tags each Chief.
     private var macTag: String? {
         labels.chiefDetail(place: .mac, macID: homeMacID, macName: sources.mac.macName)
@@ -441,6 +456,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(theme.colors.bg.color.ignoresSafeArea())
+        // Swipe down to refresh, as the Workspaces list (the user, 2026-11-23).
+        .cmuxMobileListPullToRefresh { await pullToRefresh() }
         // Kept rows show while the Mac's list loads, with no note over them (Leo, 2026-11-12:
         // "just show the cache").
         // Arriving at Home while its list is not live dials the Mac again (Workspaces dials a

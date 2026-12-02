@@ -30676,6 +30676,126 @@
             "state": "translated",
             "value": "%1$@ can’t share your screen: Screen Recording is off for %2$@. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %3$@; reopen %4$@."
           }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يمكن لـ %1$@ مشاركة شاشتك: تسجيل الشاشة متوقف لـ %2$@. في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام، شغّل %3$@؛ ثم أعد فتح %4$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ ne može dijeliti vaš ekran: snimanje ekrana je isključeno za %2$@. U Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i sistemskog zvuka uključite %3$@; zatim ponovo otvorite %4$@."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ kan ikke dele din skærm: skærmoptagelse er slået fra for %2$@. Slå %3$@ til i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd, og åbn %4$@ igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ kann deinen Bildschirm nicht teilen: Bildschirmaufnahme ist für %2$@ deaktiviert. Aktiviere %3$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme und öffne %4$@ erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ no puede compartir tu pantalla: la grabación de pantalla está desactivada para %2$@. En Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, activa %3$@ y vuelve a abrir %4$@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ ne peut pas partager votre écran : l’enregistrement de l’écran est désactivé pour %2$@. Dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système, activez %3$@, puis rouvrez %4$@."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ non può condividere lo schermo: la registrazione dello schermo è disattivata per %2$@. In Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema, attiva %3$@, poi riapri %4$@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ は画面を共有できません: %2$@ の画面収録がオフになっています。システム設定 › プライバシーとセキュリティ › 画面とシステムオーディオの録音 で %3$@ をオンにし、%4$@ を開き直してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ មិនអាចចែករំលែកអេក្រង់របស់អ្នកបានទេ៖ ការថតអេក្រង់ត្រូវបានបិទសម្រាប់ %2$@។ នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ សូមបើក %3$@ រួចបើក %4$@ ម្ដងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@에서 화면을 공유할 수 없습니다: %2$@의 화면 기록이 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %3$@을(를) 켜고 %4$@을(를) 다시 여세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ kan ikke dele skjermen din: skjermopptak er slått av for %2$@. Slå på %3$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak, og åpne %4$@ på nytt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ nie może udostępnić ekranu: nagrywanie ekranu jest wyłączone dla %2$@. W Ustawieniach systemowych › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego włącz %3$@, a potem ponownie otwórz %4$@."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ não pode compartilhar sua tela: a gravação de tela está desativada para %2$@. Em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema, ative %3$@ e reabra %4$@."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ не может показать ваш экран: запись экрана для %2$@ выключена. В Системных настройках › Конфиденциальность и безопасность › Запись экрана и системного звука включите %3$@, затем снова откройте %4$@."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ แชร์หน้าจอของคุณไม่ได้: การบันทึกหน้าจอปิดอยู่สำหรับ %2$@ ในการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ ให้เปิด %3$@ แล้วเปิด %4$@ ใหม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ ekranınızı paylaşamıyor: %2$@ için ekran kaydı kapalı. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %3$@ seçeneğini açın, sonra %4$@ uygulamasını yeniden açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ не може показати ваш екран: запис екрана для %2$@ вимкнено. У Системних параметрах › Приватність і безпека › Запис екрана й системного звуку увімкніть %3$@, потім знову відкрийте %4$@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ không thể chia sẻ màn hình của bạn: Ghi màn hình đang tắt cho %2$@. Trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống, bật %3$@ rồi mở lại %4$@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ 无法共享你的屏幕：%2$@ 的屏幕录制已关闭。请在“系统设置 › 隐私与安全性 › 录屏与系统录音”中打开 %3$@，然后重新打开 %4$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ 無法分享你的螢幕：%2$@ 的螢幕錄製已關閉。請在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中開啟 %3$@，然後重新打開 %4$@。"
+          }
         }
       }
     },
@@ -30686,6 +30806,126 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ can’t use your camera: camera access is off for %2$@. Turn on %3$@ in System Settings › Privacy & Security › Camera."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يمكن لـ %1$@ استخدام الكاميرا: الوصول إلى الكاميرا متوقف لـ %2$@. شغّل %3$@ في إعدادات النظام › الخصوصية والأمن › الكاميرا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ ne može koristiti vašu kameru: pristup kameri je isključen za %2$@. Uključite %3$@ u Postavke sistema › Privatnost i sigurnost › Kamera."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ kan ikke bruge dit kamera: kameraadgang er slået fra for %2$@. Slå %3$@ til i Systemindstillinger › Anonymitet og sikkerhed › Kamera."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ kann deine Kamera nicht verwenden: Der Kamerazugriff ist für %2$@ deaktiviert. Aktiviere %3$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Kamera."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ no puede usar tu cámara: el acceso a la cámara está desactivado para %2$@. Activa %3$@ en Ajustes del Sistema › Privacidad y seguridad › Cámara."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ ne peut pas utiliser votre caméra : l’accès à la caméra est désactivé pour %2$@. Activez %3$@ dans Réglages Système › Confidentialité et sécurité › Caméra."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ non può usare la fotocamera: l’accesso alla fotocamera è disattivato per %2$@. Attiva %3$@ in Impostazioni di Sistema › Privacy e sicurezza › Fotocamera."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ はカメラを使用できません: %2$@ のカメラへのアクセスがオフになっています。システム設定 › プライバシーとセキュリティ › カメラ で %3$@ をオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ មិនអាចប្រើកាមេរ៉ារបស់អ្នកបានទេ៖ ការចូលប្រើកាមេរ៉ាត្រូវបានបិទសម្រាប់ %2$@។ បើក %3$@ នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › កាមេរ៉ា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@에서 카메라를 사용할 수 없습니다: %2$@의 카메라 접근이 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안 › 카메라에서 %3$@을(를) 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ kan ikke bruke kameraet ditt: kameratilgang er slått av for %2$@. Slå på %3$@ i Systeminnstillinger › Personvern og sikkerhet › Kamera."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ nie może użyć kamery: dostęp do kamery jest wyłączony dla %2$@. Włącz %3$@ w Ustawieniach systemowych › Prywatność i ochrona › Kamera."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ não pode usar sua câmera: o acesso à câmera está desativado para %2$@. Ative %3$@ em Ajustes do Sistema › Privacidade e Segurança › Câmera."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ не может использовать камеру: доступ к камере для %2$@ выключен. Включите %3$@ в Системных настройках › Конфиденциальность и безопасность › Камера."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ ใช้กล้องของคุณไม่ได้: การเข้าถึงกล้องปิดอยู่สำหรับ %2$@ เปิด %3$@ ในการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › กล้อง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ kameranızı kullanamıyor: %2$@ için kamera erişimi kapalı. Sistem Ayarları › Gizlilik ve Güvenlik › Kamera bölümünde %3$@ seçeneğini açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ не може використовувати камеру: доступ до камери для %2$@ вимкнено. Увімкніть %3$@ у Системних параметрах › Приватність і безпека › Камера."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ không thể dùng camera của bạn: quyền truy cập camera đang tắt cho %2$@. Bật %3$@ trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Camera."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ 无法使用你的摄像头：%2$@ 的摄像头访问权限已关闭。请在“系统设置 › 隐私与安全性 › 摄像头”中打开 %3$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ 無法使用你的相機：%2$@ 的相機取用權限已關閉。請在「系統設定 › 隱私權與安全性 › 相機」中開啟 %3$@。"
           }
         }
       }
@@ -30698,6 +30938,126 @@
             "state": "translated",
             "value": "%1$@ can’t use your microphone: microphone access is off for %2$@. Turn on %3$@ in System Settings › Privacy & Security › Microphone."
           }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يمكن لـ %1$@ استخدام الميكروفون: الوصول إلى الميكروفون متوقف لـ %2$@. شغّل %3$@ في إعدادات النظام › الخصوصية والأمن › الميكروفون."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ ne može koristiti vaš mikrofon: pristup mikrofonu je isključen za %2$@. Uključite %3$@ u Postavke sistema › Privatnost i sigurnost › Mikrofon."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ kan ikke bruge din mikrofon: mikrofonadgang er slået fra for %2$@. Slå %3$@ til i Systemindstillinger › Anonymitet og sikkerhed › Mikrofon."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ kann dein Mikrofon nicht verwenden: Der Mikrofonzugriff ist für %2$@ deaktiviert. Aktiviere %3$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Mikrofon."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ no puede usar tu micrófono: el acceso al micrófono está desactivado para %2$@. Activa %3$@ en Ajustes del Sistema › Privacidad y seguridad › Micrófono."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ ne peut pas utiliser votre micro : l’accès au micro est désactivé pour %2$@. Activez %3$@ dans Réglages Système › Confidentialité et sécurité › Micro."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ non può usare il microfono: l’accesso al microfono è disattivato per %2$@. Attiva %3$@ in Impostazioni di Sistema › Privacy e sicurezza › Microfono."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ はマイクを使用できません: %2$@ のマイクへのアクセスがオフになっています。システム設定 › プライバシーとセキュリティ › マイク で %3$@ をオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ មិនអាចប្រើមីក្រូហ្វូនរបស់អ្នកបានទេ៖ ការចូលប្រើមីក្រូហ្វូនត្រូវបានបិទសម្រាប់ %2$@។ បើក %3$@ នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › មីក្រូហ្វូន។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@에서 마이크를 사용할 수 없습니다: %2$@의 마이크 접근이 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 %3$@을(를) 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ kan ikke bruke mikrofonen din: mikrofontilgang er slått av for %2$@. Slå på %3$@ i Systeminnstillinger › Personvern og sikkerhet › Mikrofon."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ nie może użyć mikrofonu: dostęp do mikrofonu jest wyłączony dla %2$@. Włącz %3$@ w Ustawieniach systemowych › Prywatność i ochrona › Mikrofon."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ não pode usar seu microfone: o acesso ao microfone está desativado para %2$@. Ative %3$@ em Ajustes do Sistema › Privacidade e Segurança › Microfone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ не может использовать микрофон: доступ к микрофону для %2$@ выключен. Включите %3$@ в Системных настройках › Конфиденциальность и безопасность › Микрофон."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ ใช้ไมโครโฟนของคุณไม่ได้: การเข้าถึงไมโครโฟนปิดอยู่สำหรับ %2$@ เปิด %3$@ ในการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › ไมโครโฟน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ mikrofonunuzu kullanamıyor: %2$@ için mikrofon erişimi kapalı. Sistem Ayarları › Gizlilik ve Güvenlik › Mikrofon bölümünde %3$@ seçeneğini açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ не може використовувати мікрофон: доступ до мікрофона для %2$@ вимкнено. Увімкніть %3$@ у Системних параметрах › Приватність і безпека › Мікрофон."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ không thể dùng micrô của bạn: quyền truy cập micrô đang tắt cho %2$@. Bật %3$@ trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Micrô."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ 无法使用你的麦克风：%2$@ 的麦克风访问权限已关闭。请在“系统设置 › 隐私与安全性 › 麦克风”中打开 %3$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ 無法使用你的麥克風：%2$@ 的麥克風取用權限已關閉。請在「系統設定 › 隱私權與安全性 › 麥克風」中開啟 %3$@。"
+          }
         }
       }
     },
@@ -30709,6 +31069,126 @@
             "state": "translated",
             "value": "Open System Settings"
           }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "فتح إعدادات النظام"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otvori Postavke sistema"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åbn Systemindstillinger"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Systemeinstellungen öffnen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Abrir Ajustes del Sistema"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ouvrir Réglages Système"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Apri Impostazioni di Sistema"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "システム設定を開く"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បើកការកំណត់ប្រព័ន្ធ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "시스템 설정 열기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åpne Systeminnstillinger"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otwórz Ustawienia systemowe"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Abrir Ajustes do Sistema"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Открыть Системные настройки"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เปิดการตั้งค่าระบบ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sistem Ayarları’nı Aç"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Відкрити Системні параметри"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mở Cài đặt hệ thống"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "打开系统设置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "打開系統設定"
+          }
         }
       }
     },
@@ -30719,6 +31199,126 @@
           "stringUnit": {
             "state": "translated",
             "value": "Not Now"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ليس الآن"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ne sada"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ikke nu"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nicht jetzt"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ahora no"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Plus tard"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Non ora"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "今はしない"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "មិនមែនឥឡូវ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "나중에"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ikke nå"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nie teraz"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Agora Não"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Не сейчас"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ไม่ใช่ตอนนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Şimdi Değil"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Не зараз"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Để sau"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "以后"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "現在不要"
           }
         }
       }
