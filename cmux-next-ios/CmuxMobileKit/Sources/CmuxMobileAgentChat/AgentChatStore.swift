@@ -353,7 +353,20 @@ public final class AgentChatStore {
     }
     @ObservationIgnored private var mentionCache: (key: MentionKey, at: ContinuousClock.Instant, generation: Int, artifacts: [TerminalArtifact])?
     /// The newest refused intent, shown over the composer until the next send.
-    public var clientError: String?
+    public var clientError: String? {
+        // An action belongs to the message it came with: a new message (or none) drops it.
+        didSet { if clientError != oldValue { clientErrorAction = nil } }
+    }
+    /// The action on ``clientError`` when a bounded wait ended there (`.clientErrorAction`):
+    /// the banner's tap sends it instead of only dismissing.
+    public private(set) var clientErrorAction: (title: String, intent: AgentClientIntent)?
+
+    /// The banner's tap: its action, if it has one, and the banner goes.
+    public func takeClientErrorAction() {
+        let action = clientErrorAction
+        clientError = nil
+        if let action { source.send(action.intent) }
+    }
     /// The terminal this chat's prompts and Stop go to instead of its acpmux session, when set: a
     /// terminal's Chat face (Toggle Terminal and Chat) is a View Only chat (acpmux
     /// `watch.read_only`) of the session that terminal runs.
@@ -1373,6 +1386,13 @@ public final class AgentChatStore {
             awaitsPermissionReply = false
             retryRequested = false
             clientError = message
+        case .clientErrorAction(let message, let title, let action):
+            approvingOptionID = nil
+            sendingElevation = false
+            awaitsPermissionReply = false
+            retryRequested = false
+            clientError = message
+            clientErrorAction = (title, action)
         case .promptUploading(let promptID, let progress):
             guard let index = outgoing.firstIndex(where: { $0.id == promptID }) else { break }
             // Steps hop to the main actor one by one: an older one that lands late is dropped.

@@ -79,6 +79,13 @@ public final class AcpmuxHub {
     /// next. Kept across binds: a new channel never asks first for a chat that just failed.
     @ObservationIgnored var unreachableChats: [String: UnreachableChat] = [:]
     @ObservationIgnored var steadyClock: any Clock<Duration> = ContinuousClock()
+    /// How long a prompt's turn may go with no record or session change before the hub asks the
+    /// Mac what became of it (`AcpmuxHub+Turns.swift`).
+    @ObservationIgnored var promptSilence: Duration = AcpmuxHub.defaultPromptSilence
+    /// How long a Stop may go without its turn ending before the chat re-reads the session.
+    @ObservationIgnored var stopBound: Duration = AcpmuxHub.defaultStopBound
+    /// Records and session changes seen per session: a turn whose count moves is not silent.
+    @ObservationIgnored var turnProgress: [String: Int] = [:]
     /// The fixed part of a prompt write's bound (``AcpmuxConnection/writeBound(bytes:base:)``; tests shorten it).
     @ObservationIgnored var writeBase: Duration = AcpmuxConnection.writeBase
     /// Callers of `waitUntilReady` (a Feed answer whose Mac's link is opening).
@@ -214,6 +221,11 @@ public final class AcpmuxHub {
     private struct WeakSource { weak var source: AcpmuxSessionSource? }
     /// A chat with an expired replay cache may still have an open reader. Keep routing
     /// to it while a new reader loads its own complete snapshot from the Mac.
+    /// Every open chat of `sessionID` reads on from its last record (a turn that ended unseen).
+    func refillSources(_ sessionID: String) {
+        for entry in sources[sessionID] ?? [] { entry.source?.refill() }
+    }
+
     var liveSources: [AcpmuxSessionSource] {
         sources.values.flatMap { $0.compactMap(\.source) }
     }
@@ -778,11 +790,13 @@ public final class AcpmuxHub {
         case "_acpmux/event":
             let params = deltas.event(params)
             if let sessionID {
+                turnProgress[sessionID, default: 0] += 1
                 for entry in sources[sessionID] ?? [] { entry.source?.receive(record: params) }
             }
         case "_acpmux/chunk":
             switch deltas.chunk(params) {
             case let .event(sessionID, params):
+                turnProgress[sessionID, default: 0] += 1
                 for entry in sources[sessionID] ?? [] { entry.source?.receive(record: params) }
             case .unknownRef:
                 // Its full event never came here (dropped, or from before this connection), and a
@@ -843,6 +857,7 @@ public final class AcpmuxHub {
         let kind = params["recordKind"]?.stringValue ?? params["kind"]?.stringValue ?? ""
         let changed = kind == "purged" || sessions[session.id] != session
         sessions[session.id] = session
+        turnProgress[session.id, default: 0] += 1
         toldSinceWatch.insert(session.id)
         let seq = Int(params["seq"]?.numberValue ?? 0)
         if changed {
@@ -1240,7 +1255,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 case .retryFailedTurn:
                     _ = try await hub.request("_acpmux/retry", .object(["sessionId": session]))
                 case .cancel:
-                    try await hub.notify("session/cancel", .object(["sessionId": session]))
+                    try await self.stop()
+                case .reattach:
+                    self.reattach()
                 case .respondPermission(let permissionID, let optionID):
                     try await hub.respond(sessionID: sessionID, permissionID: permissionID, optionID: optionID)
                 case .answerElevation(let ask, let password):
@@ -1500,7 +1517,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             promptOutbox.progressed(nowMs: ChatPromptClock.milliseconds(now()))
             pumpPrompts()
             do {
-                _ = try await connection.reply(to: id)
+                _ = try await hub.awaitTurn(connection, id: id, sessionID: sessionID)
                 _ = promptOutbox.answered(promptId: prompt.promptID)
                 promptPayloads[prompt.promptID] = nil
             } catch {
@@ -1598,8 +1615,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         guard let hub else { return }
         do {
             let (connection, id) = try await Self.tracedSubmit(prompt, session: sessionID, hub: hub)
-            Task { [weak self] in
-                do { _ = try await connection.reply(to: id) } catch { self?.promptNotSent(prompt, error) }
+            Task { [weak self, sessionID = self.sessionID] in
+                do { _ = try await hub.awaitTurn(connection, id: id, sessionID: sessionID) } catch { self?.promptNotSent(prompt, error) }
             }
         } catch {
             promptNotSent(prompt, error)
@@ -2542,6 +2559,46 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
     }
 
+    /// Load the chat again now (`.reattach`): a fresh run of tries.
+    func reattach() {
+        guard !attaching, retryTask == nil else { return }
+        failures = 0
+        attached = false
+        emit(.historyLoading(true))
+        linkUp()
+    }
+
+    /// Stop, confirmed and bounded: `session/cancel` as a request (acpmux answers it once it took
+    /// the stop), then ``AcpmuxHub/stopBound`` for the turn to end, then the Mac is asked. Still
+    /// running, or no answer, the chat says so with Stop again; over, the chat reads on.
+    /// Before, Stop was a notification: nothing said whether it arrived, and a turn that went on
+    /// showed Working with no word and no bound.
+    func stop() async throws {
+        guard let hub else { return }
+        let mac = summary.macName
+        let stopAgain = { [weak self] (message: String) in
+            self?.emitLocal(.clientErrorAction(message, actionTitle: String(localized: "Stop again"), action: .cancel))
+        }
+        do {
+            _ = try await hub.request("session/cancel", .object(["sessionId": .string(sessionID)]), timeout: hub.stopBound)
+        } catch let error as AcpmuxConnection.RPCError {
+            throw error
+        } catch {
+            stopAgain(String(localized: "\(mac) didn't confirm the stop."))
+            return
+        }
+        let progress = hub.turnProgress[sessionID, default: 0]
+        try? await hub.steadyClock.sleep(for: hub.stopBound)
+        switch await hub.turnState(sessionID) {
+        case .running:
+            stopAgain(String(localized: "\(summary.agentName) is still running on \(mac)."))
+        case .ended(let lastSeq):
+            // The turn's end may not have reached this chat (a dropped notification).
+            if lastSeq > self.lastSeq, hub.turnProgress[sessionID, default: 0] == progress { refill() }
+        case .unknown:
+            stopAgain(String(localized: "\(mac) didn't confirm the stop."))
+        }
+    }
     /// A first catch-up attach written with `initialize` and the watch (``AcpmuxHub/bind``),
     /// whose reply the catch-up reads instead of asking again.
     struct PipelinedAttach: Sendable {
@@ -3586,7 +3643,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     private func emit(_ event: AgentSessionEvent) {
         switch event {
-        case .clientError, .promptNotSent, .historyLoading:
+        case .clientError, .clientErrorAction, .promptNotSent, .historyLoading:
             // Not history: a later reader learns the load state from `events()` itself.
             break
         default:
