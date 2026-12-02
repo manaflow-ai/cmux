@@ -44,10 +44,10 @@ PendingPopups& pending_popups() {
   return popups;
 }
 
-// Tabs Chromium made with no opener and no URL at AFTER_CREATED, until their
-// insertion (TakeInsertedLinkOpen) or close.
-std::set<int>& unmatched_tabs() {
-  static std::set<int> tabs;
+// Tabs that took no popup at AFTER_CREATED (no URL yet), each with the time
+// it was noted, until their insertion (TakeInsertedCreatedBy) or close.
+std::map<int, int64_t>& unmatched_tabs() {
+  static std::map<int, int64_t> tabs;
   return tabs;
 }
 
@@ -106,7 +106,7 @@ void ForgetPopups(int opener) {
 }
 
 void NoteUnmatchedTab(int browser) {
-  unmatched_tabs().insert(browser);
+  unmatched_tabs()[browser] = NowMs();
 }
 
 int64_t TakeInsertedCreatedBy(int browser_id, std::string* features, std::string* url) {

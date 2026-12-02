@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
@@ -293,7 +294,7 @@ class PendingPopups {
 // the link open of any page) whose URL is `visible`, or with no URL yet the
 // only popup of `opener`, its gesture dropped; else 0 (nothing to change). Only a tab noted at its creation (`unmatched`, which it leaves) is
 // matched, and only once.
-inline int64_t TakeInsertedCreatedBy(PendingPopups& popups, std::set<int>& unmatched, int browser, int opener,
+inline int64_t TakeInsertedCreatedBy(PendingPopups& popups, std::map<int, int64_t>& unmatched, int browser, int opener,
                                      const std::string& visible, int64_t now_ms, std::string* features,
                                      std::string* url) {
   if (unmatched.erase(browser) == 0) return 0;
