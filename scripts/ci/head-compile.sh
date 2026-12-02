@@ -16,8 +16,10 @@
 # up (a RuntimeError, ValueError or OSError: these handlers end on a "Repair: " line), for a cancelled step, and for
 # a step that failed with no exit code (a worker fault): at the submit, where nothing ran, or while following a step.
 # So:
-#   linux (`cmux-ci run ... feat-parity-check.sh head-check BASE`): exit 1 is red only when this run's log holds the
-#     script's own verdict, finish's "feat-parity-check: RED (first red step exit 1)"; else no verdict.
+#   linux (`cmux-ci run ... feat-parity-check.sh head-check BASE`): red only when this run's log holds the script's own
+#     verdict, finish's "feat-parity-check: RED (first red step exit 1)", whatever cmux-ci's exit; else no verdict. A
+#     step spilled to the overflow pool is read from its GitHub job log (`cmux-ci log ID`). A RED whose log names a
+#     runner fault (a killed or out-of-memory rustc, a full disk) and no source error is no verdict too.
 #   app (`cmux-ci compile-check`, which prints its own verdict and turns a refused submit into 69 itself): exit 1 is
 #     red unless the log ends on cmux-ci's "Repair: " line or holds a Python traceback.
 # On 2026-12-02 from 17:04Z the controller refused every `feat-parity-check.sh head-check BASE` at the submit (HTTP
@@ -52,6 +54,20 @@ if [[ ",$checks," == *,linux,* ]]; then
   pids+=($!) legs+=(linux)
 fi
 [ "${#pids[@]}" -gt 0 ] || { echo "head-compile: no check named in '$checks'"; exit 2; }
+# linux_verdict LOG: feat-parity-check.sh head-check's verdict in LOG, from cmux-ci's last "the step restarted" line
+# on (a GitHub job log's timestamps stripped). 0 red: finish's "feat-parity-check: RED (...)". 1 no verdict line. 2 RED
+# that is a runner fault, not a compile error: the log names a killed or out-of-memory rustc or a full disk (the
+# build legs' RUNNER_FAULT, cmux_tui_linux_retry_plan.py) and no source error (cargo --message-format=short:
+# "path:line:col: error...") and the Cargo.lock step passed.
+linux_verdict() {
+  awk '{ sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]*Z /, "") }
+    /^cmux-ci: the step restarted; its log starts again$/ { red = fault = source = lock = 0 }
+    /^feat-parity-check: RED / { red = 1 }
+    /signal: 9([^0-9]|$)|SIGKILL|SIGSEGV|out of memory|No space left on device|(^|[^A-Za-z0-9_])Killed([^A-Za-z0-9_]|$)/ { fault = 1 }
+    /^[^ :]+:[0-9]+:[0-9]+: error/ { source = 1 }
+    /^every Cargo\.lock matches its manifests +FAIL / { lock = 1 }
+    END { if (!red) exit 1; if (fault && !source && !lock) exit 2; exit 0 }' "$1"
+}
 red=0 unknown=0
 for i in "${!pids[@]}"; do
   code=0
@@ -61,32 +77,44 @@ for i in "${!pids[@]}"; do
   cat "$dir/$leg.log"
   # cmux-ci's own last word, its warnings aside: "cmux-ci: controller HTTP NNN: ..." when a request was refused.
   last="$(grep -E '^cmux-ci: ' "$dir/$leg.log" | grep -vE '^cmux-ci: warning: ' | tail -n 1)"
-  if [[ "$code" == 1 ]]; then
-    why=""
-    if [[ "$last" =~ ^cmux-ci:\ controller\ HTTP\ [45][0-9][0-9]:\  ]]; then
-      why="the build controller refused a request (${last#cmux-ci: })"
-    else
-      why="cmux-ci gave up${last:+ (its last word: ${last#cmux-ci: })}"
+  refused=""
+  [[ "$last" =~ ^cmux-ci:\ controller\ HTTP\ [45][0-9][0-9]:\  ]] \
+    && refused="the build controller refused a request (${last#cmux-ci: })"
+  if [[ "$leg" == linux && "$code" != 0 ]]; then
+    # Red only on the step's own verdict, whatever cmux-ci's exit (a 69 or 124 after the RED was read is still red);
+    # a refusal, a give-up, a cancel, a worker fault and a setup failure (exit 3, before finish) never print it.
+    log="$dir/$leg.log" v=0
+    linux_verdict "$log" || v=$?
+    # A step spilled to the overflow pool streams only the controller's lines: its output is the GitHub job log
+    # that `cmux-ci log ID` prints.
+    spill="$(grep -oE 'cmux-ci: step [^ ]+ [a-z_]+ on (pool|blacksmith)-step-overflow' "$log" | tail -n 1 | cut -d' ' -f3)"
+    if [[ "$v" == 1 && -n "$spill" ]]; then
+      "$client" log "$spill" > "$dir/$leg.spill.log" 2>&1 || true
+      echo "=== ${leg}: step ${spill} ran on the overflow pool; its log"
+      cat "$dir/$leg.spill.log"
+      v=0
+      linux_verdict "$dir/$leg.spill.log" || v=$?
     fi
-    if [[ "$leg" == linux ]]; then
-      # Red only on the step's own verdict, feat-parity-check.sh finish's "feat-parity-check: RED (...)", in this
-      # run's log (after cmux-ci's last "the step restarted" line): a refusal, a step lost, cancelled or failed with
-      # no exit code (a worker fault), and a setup failure (exit 3, before finish) never print it.
-      if awk '/^cmux-ci: the step restarted; its log starts again$/ { red = 0 } /^feat-parity-check: RED / { red = 1 }
-              END { exit !red }' "$dir/$leg.log"; then
-        why=""
-      elif [[ -z "$last" || ! "$last" =~ ^cmux-ci:\ controller\ HTTP ]]; then
-        why="the step printed no feat-parity-check verdict${last:+ (the last word of cmux-ci: ${last#cmux-ci: })}"
-      fi
-    elif ! { grep -qE '^Traceback \(most recent call last\):' "$dir/$leg.log" \
-             || [[ "$(grep -vE '^[[:space:]]*$' "$dir/$leg.log" | tail -n 1)" == "Repair: "* ]]; }; then
-      # `cmux-ci compile-check` prints its own verdict; only cmux-ci's top-level error handlers (a controller HTTP
-      # error, a RuntimeError, ValueError or OSError) end on a "Repair: " line, and an uncaught error on a traceback.
-      why=""
-    fi
-    if [[ -n "$why" ]]; then
+    case "$v" in
+      0) red=1; echo "head-compile: ${leg} red at ${sha}"; continue ;;
+      2)
+        unknown=1
+        echo "head-compile: ${leg} gave no verdict at ${sha}: feat-parity-check said RED, but its log names a runner fault (a killed or out-of-memory rustc, a full disk) and no source error; a runner fault is never a compile error"
+        continue
+        ;;
+    esac
+    if [[ "$code" == 1 ]]; then
       unknown=1
-      echo "head-compile: ${leg} gave no verdict at ${sha}: ${why}; a refusal or a lost step is never a compile error"
+      echo "head-compile: ${leg} gave no verdict at ${sha}: ${refused:-the step printed no feat-parity-check verdict${last:+ (the last word of cmux-ci: ${last#cmux-ci: })}}; a refusal or a lost step is never a compile error"
+      continue
+    fi
+  elif [[ "$leg" == app && "$code" == 1 ]]; then
+    # `cmux-ci compile-check` prints its own verdict; only cmux-ci's top-level error handlers (a controller HTTP
+    # error, a RuntimeError, ValueError or OSError) end on a "Repair: " line, and an uncaught error on a traceback.
+    if grep -qE '^Traceback \(most recent call last\):' "$dir/$leg.log" \
+       || [[ "$(grep -vE '^[[:space:]]*$' "$dir/$leg.log" | tail -n 1)" == "Repair: "* ]]; then
+      unknown=1
+      echo "head-compile: ${leg} gave no verdict at ${sha}: ${refused:-cmux-ci gave up${last:+ (its last word: ${last#cmux-ci: })}}; a refusal or a lost step is never a compile error"
       continue
     fi
   fi
