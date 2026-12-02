@@ -219,6 +219,7 @@
     "footer": "Der Zugriff wird von cmux verwaltet."
   },
   "common": {
+    "downloadAccessibleName": "Für Mac herunterladen",
     "download": "Herunterladen",
     "viewOnGitHub": "Auf GitHub ansehen",
     "closeMenu": "Menü schließen",

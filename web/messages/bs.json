@@ -219,6 +219,7 @@
     "footer": "Pristupom upravlja cmux."
   },
   "common": {
+    "downloadAccessibleName": "Preuzmi za Mac",
     "download": "Preuzmi",
     "viewOnGitHub": "Pogledaj na GitHub-u",
     "closeMenu": "Zatvori meni",

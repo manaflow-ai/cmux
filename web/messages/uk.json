@@ -219,6 +219,7 @@
     "footer": "Доступом керує cmux."
   },
   "common": {
+    "downloadAccessibleName": "Завантажити для Mac",
     "download": "Завантажити",
     "viewOnGitHub": "Переглянути на GitHub",
     "closeMenu": "Закрити меню",

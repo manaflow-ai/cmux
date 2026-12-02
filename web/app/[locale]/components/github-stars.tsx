@@ -71,15 +71,18 @@ export function GitHubStarsBadge({
   className?: string;
 } = {}) {
   const [stars, setStars] = useState<number | null>(() => cachedStars);
+  // The count slot keeps its width while the count loads, and collapses only
+  // when the fetch settles with no count.
+  const [unavailable, setUnavailable] = useState(false);
   const classes = `inline-flex items-center gap-1.5 pr-1 text-sm text-muted hover:text-foreground transition-colors ${className ?? ""}`;
 
   useEffect(() => {
     let cancelled = false;
 
     loadGitHubStars().then((nextStars) => {
-      if (!cancelled && nextStars != null) {
-        setStars(nextStars);
-      }
+      if (cancelled) return;
+      if (nextStars != null) setStars(nextStars);
+      else setUnavailable(true);
     });
 
     return () => {
@@ -101,9 +104,11 @@ export function GitHubStarsBadge({
       className={classes}
     >
       {GITHUB_ICON}
-      <span className="inline-block min-w-[5ch] text-xs tabular-nums">
-        {stars === null ? null : formatStars(stars)}
-      </span>
+      {stars === null && unavailable ? null : (
+        <span className="inline-block min-w-[5ch] text-xs tabular-nums">
+          {stars === null ? null : formatStars(stars)}
+        </span>
+      )}
     </a>
   );
 }

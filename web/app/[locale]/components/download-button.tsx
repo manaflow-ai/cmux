@@ -158,6 +158,7 @@ export function DownloadButton({
             onClick={captureMac}
             className={downloadZone}
             style={downloadStyle}
+            aria-label={t("downloadAccessibleName")}
           >
             {macIcon}
             {t("download")}
@@ -168,6 +169,7 @@ export function DownloadButton({
             onClick={captureMac}
             className={downloadZone}
             style={downloadStyle}
+            aria-label={t("downloadAccessibleName")}
           >
             {macIcon}
             {t("download")}

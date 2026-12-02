@@ -219,6 +219,7 @@
     "footer": "L’accesso è gestito da cmux."
   },
   "common": {
+    "downloadAccessibleName": "Scarica per Mac",
     "download": "Scarica",
     "viewOnGitHub": "Vedi su GitHub",
     "closeMenu": "Chiudi menu",

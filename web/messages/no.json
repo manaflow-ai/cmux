@@ -219,6 +219,7 @@
     "footer": "Tilgang administreres av cmux."
   },
   "common": {
+    "downloadAccessibleName": "Last ned for Mac",
     "download": "Last ned",
     "viewOnGitHub": "Se på GitHub",
     "closeMenu": "Lukk meny",

@@ -219,6 +219,7 @@
     "footer": "访问权限由 cmux 管理。"
   },
   "common": {
+    "downloadAccessibleName": "下载 Mac 版",
     "download": "下载",
     "viewOnGitHub": "在 GitHub 上查看",
     "closeMenu": "关闭菜单",

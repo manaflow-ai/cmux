@@ -219,6 +219,7 @@
     "footer": "액세스는 cmux에서 관리합니다."
   },
   "common": {
+    "downloadAccessibleName": "Mac용 다운로드",
     "download": "다운로드",
     "viewOnGitHub": "GitHub에서 보기",
     "closeMenu": "메뉴 닫기",

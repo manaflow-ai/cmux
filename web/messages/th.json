@@ -219,6 +219,7 @@
     "footer": "cmux เป็นผู้จัดการสิทธิ์เข้าถึง"
   },
   "common": {
+    "downloadAccessibleName": "ดาวน์โหลดสำหรับ Mac",
     "download": "ดาวน์โหลด",
     "viewOnGitHub": "ดูบน GitHub",
     "closeMenu": "ปิดเมนู",

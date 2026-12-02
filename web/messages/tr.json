@@ -219,6 +219,7 @@
     "footer": "Erişim cmux tarafından yönetilir."
   },
   "common": {
+    "downloadAccessibleName": "Mac için İndir",
     "download": "İndir",
     "viewOnGitHub": "GitHub'da Görüntüle",
     "closeMenu": "Menüyü kapat",

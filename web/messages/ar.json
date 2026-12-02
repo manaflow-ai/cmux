@@ -220,6 +220,7 @@
   },
   "common": {
     "download": "تحميل",
+    "downloadAccessibleName": "تحميل لنظام Mac",
     "viewOnGitHub": "عرض على GitHub",
     "closeMenu": "إغلاق القائمة",
     "openMenu": "فتح القائمة",

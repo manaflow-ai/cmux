@@ -439,6 +439,7 @@
     "footer": "アクセスは cmux によって管理されています。"
   },
   "common": {
+    "downloadAccessibleName": "Mac版をダウンロード",
     "download": "ダウンロード",
     "viewOnGitHub": "GitHubで見る",
     "closeMenu": "メニューを閉じる",

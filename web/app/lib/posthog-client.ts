@@ -2,8 +2,24 @@
 
 import posthog from "posthog-js";
 
+// From 2026-11-24 to 2026-12-01 the Site asked before running analytics and
+// stored the answer under this key. PostHog runs for every visitor, except in
+// a browser that answered "No thanks" then: that refusal stays honored.
+const EARLIER_REFUSAL_KEY = "cmux.analytics-consent";
+
+function refusedEarlier(): boolean {
+  try {
+    return window.localStorage.getItem(EARLIER_REFUSAL_KEY) === "denied";
+  } catch {
+    return false;
+  }
+}
+
 if (typeof window !== "undefined") {
+  const refused = refusedEarlier();
   posthog.init("phc_opOVu7oFzR9wD3I6ZahFGOV2h3mqGpl5EHyQvmHciDP", {
+    opt_out_capturing_by_default: refused,
+    opt_out_persistence_by_default: refused,
     api_host: "https://r.cmux.com",
     ui_host: "https://us.posthog.com",
     person_profiles: "identified_only",

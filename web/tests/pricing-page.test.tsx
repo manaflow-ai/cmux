@@ -152,14 +152,14 @@ describe("localized pricing page", () => {
     }
   });
 
-  test("the streamed shell lays out the same plan cards as the settled page", async () => {
-    // A signed-in visitor's personalized cards replace this shell after the
-    // account read. When the shell omits Plus, every reload reflows the grid
-    // from three columns to four (a visible layout shift).
+  test.each([["a signed-out visitor", null], ["a signed-in Pro subscriber", proUser]] as const)("the streamed shell lays out the same plan cards as the settled page for %s", async (_who, user) => {
+    // The personalized cards replace this shell after the account read. When
+    // the shell omits Plus, every reload reflows the grid from three columns
+    // to four (a visible layout shift).
     stackConfigured = true;
-    currentUser = null;
+    currentUser = user;
     let release!: () => void;
-    const pending = new Promise<null>((resolve) => { release = () => resolve(null); });
+    const pending = new Promise<typeof user>((resolve) => { release = () => resolve(user); });
     getUser.mockImplementation(() => pending);
     const element = await PricingPage({ params: Promise.resolve({ locale: "en" }) });
     const stream = await renderToReadableStream(element);
