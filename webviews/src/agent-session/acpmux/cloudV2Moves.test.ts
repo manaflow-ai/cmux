@@ -1,0 +1,165 @@
+import { expect, test } from "bun:test";
+import { CLOUD_V2_HARNESS } from "./cloudV2";
+import {
+  CLOUD_V2_OPTION,
+  cloudV2GitHubConnect,
+  cloudV2Meta,
+  cloudV2Offload,
+  cloudV2StartOptions,
+  splitCloudV2Options,
+  type CloudV2Meta,
+  type CloudV2MovePort,
+} from "./cloudV2Moves";
+
+/// A pane on `chat`, whose bridge answers each option set from `answers` (a status asked past the list: the last).
+function pane(
+  chat: { sessionId?: string; harness?: string; cwd?: string },
+  answers: (CloudV2Meta | undefined)[] = [],
+  over: Partial<CloudV2MovePort> = {},
+) {
+  const sets: [string, string][] = [];
+  const opened: string[] = [];
+  const shown: string[] = [];
+  const notices: string[] = [];
+  let asked = 0;
+  const port: CloudV2MovePort = {
+    on: () => true,
+    chat: () => chat,
+    open: async (folder) => {
+      opened.push(folder);
+      return "cloud-chat";
+    },
+    set: async (configId, value) => {
+      sets.push([configId, value]);
+      const answer = answers[Math.min(asked, answers.length - 1)];
+      asked += 1;
+      return answer;
+    },
+    show: (sessionId) => void shown.push(sessionId),
+    notice: (text) => void notices.push(text),
+    wait: async () => undefined,
+    ...over,
+  };
+  return { port, sets, opened, shown, notices };
+}
+
+test("off, or a move that is not Cloud v2's: nothing is asked and the caller runs the app's move", async () => {
+  const off = pane({ sessionId: "c1", harness: "claude", cwd: "/w" }, [], { on: () => false });
+  expect(await cloudV2Offload("move", off.port)).toBe(false);
+  expect(off.sets).toEqual([]);
+  expect(off.opened).toEqual([]);
+  // Bring Back of a chat that is not on the bridge (a v1 Cloud chat) stays the app's.
+  const classic = pane({ sessionId: "c1", harness: "claude", cwd: "/w" });
+  expect(await cloudV2Offload("bringBack", classic.port)).toBe(false);
+  expect(classic.sets).toEqual([]);
+  // A local chat with no folder has nothing to move.
+  const bare = pane({ sessionId: "c1", harness: "claude" });
+  expect(await cloudV2Offload("move", bare.port)).toBe(false);
+  expect(bare.opened).toEqual([]);
+});
+
+test("Move to Cloud of a local chat opens a bridge chat in its folder and names the chat to move", async () => {
+  const p = pane({ sessionId: "local-1", harness: "claude", cwd: "/Users/me/paint" }, [
+    undefined,
+    { move: { state: "moving", to: "cloud" } },
+    { move: { state: "done", to: "cloud" }, moved: { local: "local-1", place: "cloud", policy: "cloud" } },
+  ]);
+  expect(await cloudV2Offload("move", p.port)).toBe(true);
+  expect(p.opened).toEqual(["/Users/me/paint"]);
+  expect(p.sets).toEqual([
+    [CLOUD_V2_OPTION.moveFrom, "local-1"],
+    [CLOUD_V2_OPTION.move, "status"],
+    [CLOUD_V2_OPTION.move, "status"],
+  ]);
+  expect(p.notices).toEqual([]);
+  expect(p.shown).toEqual([]);
+});
+
+test("Bring Back shows the local chat; a conflict is said with its files and the next Bring Back forces", async () => {
+  const chat = { sessionId: "cloud-chat", harness: CLOUD_V2_HARNESS, cwd: "/Users/me/paint" };
+  const refused = pane(chat, [
+    undefined,
+    { move: { state: "failed", to: "local", code: "conflict", message: "the folder changed here", files: ["a.txt"] } },
+  ]);
+  expect(await cloudV2Offload("bringBack", refused.port)).toBe(true);
+  expect(refused.sets[0]).toEqual([CLOUD_V2_OPTION.move, "here"]);
+  expect(refused.notices).toEqual(["the folder changed here\na.txt"]);
+  expect(refused.shown).toEqual([]);
+
+  const forced = pane(chat, [
+    undefined,
+    { move: { state: "returning", to: "local" } },
+    { move: { state: "done", to: "local" }, moved: { local: "local-1", place: "local", policy: "here" } },
+  ]);
+  expect(await cloudV2Offload("bringBack", forced.port)).toBe(true);
+  expect(forced.sets[0]).toEqual([CLOUD_V2_OPTION.move, "here_force"]);
+  expect(forced.shown).toEqual(["local-1"]);
+  expect(forced.notices).toEqual([]);
+
+  // The force is spent: the Bring Back after it asks plainly again.
+  const plain = pane(chat, [undefined, { move: { state: "done", to: "local" } }]);
+  await cloudV2Offload("bringBack", plain.port);
+  expect(plain.sets[0]).toEqual([CLOUD_V2_OPTION.move, "here"]);
+});
+
+test("a move the bridge refuses outright is said in its words, and is still Cloud v2's", async () => {
+  const p = pane({ sessionId: "cloud-chat", harness: CLOUD_V2_HARNESS }, [], {
+    set: async () => {
+      throw new Error("this chat is working: stop it first");
+    },
+  });
+  expect(await cloudV2Offload("move", p.port)).toBe(true);
+  expect(p.notices).toEqual(["this chat is working: stop it first"]);
+});
+
+test("the Cloud options of a start become the bridge's options, set on the opened chat rather than held", () => {
+  const options = cloudV2StartOptions({
+    task: "fix it",
+    cwd: "/Users/me/paint",
+    environment: "env_1",
+    snapshot: "snap_1",
+    envVars: [
+      { name: "API_URL", value: "https://example.test" },
+      // A vault secret by name carries no value: Cloud v2 has no counterpart yet.
+      { name: "TOKEN", secret: "vault-name" },
+    ],
+  } as Parameters<typeof cloudV2StartOptions>[0]);
+  expect(options).toEqual({
+    [CLOUD_V2_OPTION.environment]: "env_1",
+    [CLOUD_V2_OPTION.snapshot]: "snap_1",
+    [CLOUD_V2_OPTION.env]: JSON.stringify({ API_URL: "https://example.test" }),
+  });
+  expect(cloudV2StartOptions({ task: "fix it" } as Parameters<typeof cloudV2StartOptions>[0])).toEqual({});
+  expect(splitCloudV2Options({ ...options, effort: "high" })).toEqual({
+    held: { effort: "high" },
+    direct: [
+      [CLOUD_V2_OPTION.environment, "env_1"],
+      [CLOUD_V2_OPTION.snapshot, "snap_1"],
+      [CLOUD_V2_OPTION.env, JSON.stringify({ API_URL: "https://example.test" })],
+    ],
+  });
+});
+
+test("the GitHub card's Connect opens Cloud v2's page for a bridge chat only, and only an https one", async () => {
+  const urls: string[] = [];
+  const openURL = (url: string) => void urls.push(url);
+  const local = pane({ harness: "claude" });
+  expect(await cloudV2GitHubConnect({ ...local.port, openURL })).toBe(false);
+  expect(local.sets).toEqual([]);
+
+  const v2 = pane({ harness: CLOUD_V2_HARNESS }, [{ github: { connectUrl: "https://cloud.example/connect?state=1" } }]);
+  expect(await cloudV2GitHubConnect({ ...v2.port, openURL })).toBe(true);
+  expect(v2.sets).toEqual([[CLOUD_V2_OPTION.github, "connect"]]);
+  expect(urls).toEqual(["https://cloud.example/connect?state=1"]);
+
+  const bad = pane({ harness: CLOUD_V2_HARNESS }, [{ github: { connectUrl: "file:///etc/passwd" } }]);
+  await expect(cloudV2GitHubConnect({ ...bad.port, openURL })).rejects.toThrow();
+  expect(urls).toHaveLength(1);
+});
+
+test("the bridge's word of a chat is read from the answer's _meta, and from nothing else", () => {
+  expect(cloudV2Meta({ _meta: { "cmux.cloud": { threadId: "t1" } } })).toEqual({ threadId: "t1" });
+  expect(cloudV2Meta({ configOptions: [] })).toBeUndefined();
+  expect(cloudV2Meta(undefined)).toBeUndefined();
+  expect(cloudV2Meta({ _meta: { "cmux.cloud": "x" } })).toBeUndefined();
+});

@@ -16742,6 +16742,13 @@ export class AcpmuxDirectClient {
         ...gestureMeta(ticket),
       });
   }
+  /// A Cloud v2 chat's own option (cloudV2Moves.ts `CLOUD_V2_OPTION`: a move, the GitHub card, a pick of the
+  /// start), sent to the chat acted on: the bridge's whole answer, whose `_meta` says where things stand.
+  async setCloudV2Option(configId: string, value: string): Promise<unknown> {
+    const sessionId = this.actingSessionId;
+    if (!sessionId) return undefined;
+    return this.request("session/set_config_option", { sessionId, configId, value });
+  }
   /// The session's summary reads the agent's answer and full option list: acpmux sends no session
   /// change for it, so otherwise the chip and menu keep the old level.
   async setConfig(configId: string, value: string, ticket?: string): Promise<void> {

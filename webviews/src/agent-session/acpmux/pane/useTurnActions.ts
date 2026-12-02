@@ -48,6 +48,8 @@ import { currentTranslator, translate } from "../i18n";
 import { sessionLink } from "../links";
 import { GITHUB_CONNECT_ACTION, type GitHubConnectOffer } from "../conversation/githubConnect";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
+import { cloudV2On } from "../cloudV2";
+import { cloudV2GitHubConnect, cloudV2Meta } from "../cloudV2Moves";
 import { postNative } from "../native";
 import { openPicker } from "../pickerOpeners";
 import { acpmuxPerf } from "../perf";
@@ -562,8 +564,16 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     // Connect GitHub (githubConnect.ts, a GitHub call with no connection for this chat): the app's `accounts.githubConnect` with the call's repository and this chat's link for GitHub's return; then Continue, same reach. A Connect the app did not run rejects with its reason, for the card.
     ...(restartChat && {
       githubConnect: ((owner: string): GitHubConnectOffer => ({
-        connect: (repo, org) => {
+        connect: async (repo, org) => {
           const returnTo = sessionLink(owner);
+          // A Cloud v2 chat connects through Cloud v2's own page (cloudV2Moves.ts); any other chat as before.
+          const v2 = await cloudV2GitHubConnect({
+            on: () => cloudV2On(catalog),
+            chat: () => ({ harness: snapshot.summary?.harness }),
+            set: async (configId, value) => cloudV2Meta(await directClient.current?.setCloudV2Option(configId, value)),
+            openURL: (url) => void postNative("browser.openIn", { url, browserId: "cmux" }).catch(() => undefined),
+          });
+          if (v2) return;
           return callNative("action.run", {
             id: GITHUB_CONNECT_ACTION,
             ...(repo && { repo }),
