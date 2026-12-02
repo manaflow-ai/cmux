@@ -19,9 +19,20 @@ import Testing
 
     /// The views whose frames the card sets, in a fixed order (two cards compare view by view).
     static func placed(_ card: HomeChiefOnboardingCard) -> [NSView] {
-        [card.progress, card.skip, card.title, card.body, card.note, card.status, card.openSettings, card.back, card.primary,
-         card.densityLabel, card.densityTrack, card.textSizeLabel, card.sizeTrack, card.smaller, card.textSize, card.larger]
-            + card.densities + card.features + card.choices
+        var views: [NSView] = [card.progress, card.skip, card.title, card.body, card.note, card.status, card.openSettings,
+                               card.back, card.primary, card.densityLabel, card.densityTrack, card.textSizeLabel,
+                               card.sizeTrack, card.smaller, card.textSize, card.larger]
+        views += card.densities.map { $0 as NSView }
+        views += card.features.map { $0 as NSView }
+        views += card.choices.map { $0 as NSView }
+        return views
+    }
+
+    /// Each placed view's frame, nil for a hidden one. The card places only the views it shows (each one its own
+    /// subview, hidden on its own), so a hidden view keeps whatever frame it last had, and a fresh card's keep their
+    /// first ones: two cards agree when they hide the same views and place every shown one alike.
+    static func shownFrames(_ card: HomeChiefOnboardingCard) -> [CGRect?] {
+        placed(card).map { view -> CGRect? in view.isHidden ? nil : view.frame }
     }
 
     /// Lays `card` out `width` wide at its own height, as the transcript does.
@@ -56,7 +67,8 @@ import Testing
             ("a larger interface", { $0.applyScale(1.25) }),
             ("another density and text size", { $0.apply(Self.state(.look, density: .comfortable, textSize: 13)) }),
             ("back to meet", { $0.apply(Self.state(.meet)) }),
-            ("cleared and shown again", { $0.clear(); $0.apply(Self.state(.meet)) }),
+            // The card left and came back: its step is built again (``apply(_:)`` drops the frames for any new state).
+            ("its step built again", { $0.clear(); $0.apply(Self.state(.meet)) }),
         ]
         for (name, change) in changes {
             Self.layOut(card, width: 400)  // frames kept before the change
@@ -67,8 +79,8 @@ import Testing
             #expect(card.height(for: 400) == fresh.height(for: 400), "after \(name) the card kept an old height")
             Self.layOut(card, width: 400)
             Self.layOut(fresh, width: 400)
-            let kept = Self.placed(card).map(\.frame), measured = Self.placed(fresh).map(\.frame)
-            #expect(kept == measured, "after \(name) a view kept an old frame")
+            let kept = Self.shownFrames(card), measured = Self.shownFrames(fresh)
+            #expect(kept == measured, "after \(name) a shown view kept an old frame, or the cards show different views")
         }
     }
 }
