@@ -119,27 +119,4 @@ struct PerfCountersTests {
         while counters.samples().count < 3, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         #expect(Array(counters.samples().map(\.sequence).prefix(3)) == [1, 2, 3])
     }
-
-    /// The watchdog's gaps land in the counters: the longest since the last read (and it starts over), and the
-    /// gaps a 120 Hz and a 60 Hz display missed, which no read resets.
-    @Test func gapsFromTheWatchdogFeedTheWindow() throws {
-        let watchdog = MainThreadWatchdog() // never started: only its counters are read
-        let counters = watchdog.perf
-        counters.noteGap(5_000_000)
-        counters.noteGap(20_000_000)
-        counters.noteGap(10_000_000)
-        #expect(counters.gapsOver120Hz.load(ordering: .relaxed) == 2)
-        #expect(counters.gapsOver60Hz.load(ordering: .relaxed) == 1)
-        let sources = PerfCounters.Sources(watchdog: watchdog, counters: counters, tally: SignpostTally())
-        #expect(sources.takeGapMaxNanos() == 20_000_000)
-        #expect(sources.takeGapMaxNanos() == 0)
-        #expect(sources.gapCounts() == (over60Hz: 1, over120Hz: 2))
-    }
-
-    @Test func durationsBecomeWholeNanosecondsWithoutTrapping() {
-        #expect(PerfCounters.nanos(.milliseconds(1_500)) == 1_500_000_000)
-        #expect(PerfCounters.nanos(.nanoseconds(7)) == 7)
-        #expect(PerfCounters.nanos(.seconds(-1)) == 0)
-        #expect(PerfCounters.nanos(.seconds(Int64.max)) == .max)
-    }
 }

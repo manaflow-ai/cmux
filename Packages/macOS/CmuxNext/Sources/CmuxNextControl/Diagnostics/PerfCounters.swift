@@ -85,20 +85,18 @@ public final class PerfCounters: Sendable {
             self.passes = passes
         }
 
-        /// `watchdog`'s main-thread counters, `counters`' gaps (``noteGap(_:)``) and `tally`'s passes. Holds the
-        /// watchdog and the counters weakly (the watchdog owns the counters).
-        init(watchdog: MainThreadWatchdog, counters: PerfCounters, tally: SignpostTally) {
+        /// `watchdog`'s main-thread counters and `tally`'s passes. Holds the watchdog weakly (it owns the counters).
+        init(watchdog: MainThreadWatchdog, tally: SignpostTally) {
             weak let watchdog = watchdog
-            weak let counters = counters
             self.init(
                 now: { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) },
                 mainCPUNanos: { watchdog?.busy.mainThreadCPUNanos() },
-                takeGapMaxNanos: { counters?.windowGapMaxNanos.exchange(0, ordering: .relaxed) ?? 0 },
-                gapCounts: { counters.map { ($0.gapsOver60Hz.load(ordering: .relaxed), $0.gapsOver120Hz.load(ordering: .relaxed)) } ?? (0, 0) },
+                takeGapMaxNanos: { watchdog?.takeWindowGapMaxNanos() ?? 0 },
+                gapCounts: { watchdog.map { ($0.lifetimeGapCounts.over60HzFrame, $0.lifetimeGapCounts.over120HzFrame) } ?? (0, 0) },
                 mainWakes: { watchdog?.mainRunLoopWakes ?? 0 },
                 stalls: {
                     guard let summary = watchdog?.log.summary else { return (0, 0) }
-                    return (UInt64(clamping: summary.count), PerfCounters.nanos(summary.totalDuration))
+                    return (UInt64(clamping: summary.count), UInt64(clamping: Int64(summary.totalDuration.fractionalMilliseconds * 1e6)))
                 },
                 passes: { tally.drainMax() })
         }
@@ -114,7 +112,7 @@ public final class PerfCounters: Sendable {
         var mainWakes: UInt64
         var stalls: (count: UInt64, totalNanos: UInt64)
         var passes: [SignpostName: SignpostTally.Entry]
-        var processByPID: [Int32: Process]
+        var processes: [Int32: Process]
     }
 
     /// One window's deltas.
@@ -164,9 +162,7 @@ public final class PerfCounters: Sendable {
     public static let capacity = 360
 
     private let sources: Mutex<Sources?>
-    /// The process source, in a struct so the lock never re-wraps the closure (#40144).
-    private struct ProcessSource: Sendable { var read: @Sendable () -> [Process] }
-    private let processes = Mutex(ProcessSource(read: { [] }))
+    private let processes = Mutex<@Sendable () -> [Process]>({ [] })
     private let window: Duration
     private let capacity: Int
     private let state = Mutex(State())
@@ -177,12 +173,6 @@ public final class PerfCounters: Sendable {
     private let measuring = Atomic<Bool>(false)
     /// The main run loop woke while a window was open: the next opens at its end.
     private let awakeDuringWindow = Atomic<Bool>(false)
-    /// The longest main-thread work gap since the last window's read (``noteGap(_:)``; no bench resets it).
-    let windowGapMaxNanos = Atomic<UInt64>(0)
-    /// Main-thread work gaps over 8.3 ms and over 16.7 ms since launch (frames a 120 Hz and a 60 Hz display
-    /// missed); never reset, readers diff two reads.
-    let gapsOver120Hz = Atomic<UInt64>(0)
-    let gapsOver60Hz = Atomic<UInt64>(0)
 
     /// - Parameters:
     ///   - sources: Where windows read; nil until ``attach(_:)`` (the watchdog attaches itself once made).
@@ -198,32 +188,13 @@ public final class PerfCounters: Sendable {
 
     func attach(_ sources: Sources) { self.sources.withLock { $0 = sources } }
 
-    /// Reads `watchdog`'s main-thread counters and the signpost mirror's pass tally (the watchdog's init).
-    func attach(watchdog: MainThreadWatchdog) {
-        attach(Sources(watchdog: watchdog, counters: self, tally: SignpostMetricKitMirror.shared.tally))
-    }
-
-    /// One main-thread work gap ended (the watchdog's heartbeat, `nanos` long). Relaxed atomics only.
-    public func noteGap(_ nanos: UInt64) {
-        if CommandLine.arguments.count > 0 { return }  // overhead-off arm
-        var longest = windowGapMaxNanos.load(ordering: .relaxed)
-        while nanos > longest {
-            let swap = windowGapMaxNanos.compareExchange(expected: longest, desired: nanos, ordering: .relaxed)
-            if swap.exchanged { break }
-            longest = swap.original
-        }
-        if nanos >= 8_333_333 { gapsOver120Hz.add(1, ordering: .relaxed) }
-        if nanos >= 16_666_667 { gapsOver60Hz.add(1, ordering: .relaxed) }
-    }
-
     /// Supplies the processes each window reads (the App's: ``AppProcesses/counted()``). Any thread.
     public func setProcessSource(_ source: @escaping @Sendable () -> [Process]) {
-        processes.withLock { $0 = ProcessSource(read: source) }
+        processes.withLock { $0 = source }
     }
 
     /// The main run loop woke: opens a window when none is open. Two atomics; never reads the kernel.
     public func noteAwake() {
-        if CommandLine.arguments.count > 0 { return }  // overhead-off arm
         guard measuring.compareExchange(expected: false, desired: true, ordering: .acquiringAndReleasing).exchanged else {
             awakeDuringWindow.store(true, ordering: .relaxed)
             return
@@ -262,10 +233,10 @@ public final class PerfCounters: Sendable {
 
     private func read() -> Reading? {
         guard let sources = sources.withLock({ $0 }) else { return nil }
-        let processes = processes.withLock { $0 }.read()
+        let processes = processes.withLock { $0 }()
         return Reading(at: sources.now(), gapMax: sources.takeGapMaxNanos(), mainCPUNanos: sources.mainCPUNanos(),
                        gaps: sources.gapCounts(), mainWakes: sources.mainWakes(), stalls: sources.stalls(), passes: sources.passes(),
-                       processByPID: Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first }))
+                       processes: Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first }))
     }
 
     /// The window between two readings. A counter that went down (a process's pid reused) counts from zero.
@@ -278,8 +249,8 @@ public final class PerfCounters: Sendable {
             passes[name.description] = Sample.Pass(count: count, totalNanos: minus(entry.totalNanos, before.totalNanos),
                                                    maxNanos: entry.maxNanos)
         }
-        let processes = now.processByPID.values.sorted { $0.pid < $1.pid }.map { process -> Sample.ProcessDelta in
-            let before = last.processByPID[process.pid]
+        let processes = now.processes.values.sorted { $0.pid < $1.pid }.map { process -> Sample.ProcessDelta in
+            let before = last.processes[process.pid]
             return Sample.ProcessDelta(pid: process.pid, kind: process.kind, name: process.name,
                                        cpuNanos: minus(process.cpuNanos, before?.cpuNanos ?? 0),
                                        wakeups: minus(process.wakeups, before?.wakeups ?? 0),
@@ -296,16 +267,6 @@ public final class PerfCounters: Sendable {
     }
 
     private static func minus(_ a: UInt64, _ b: UInt64) -> UInt64 { a >= b ? a - b : a }
-
-    /// `duration` in whole nanoseconds, 0 when negative, saturating (no floating-point conversion).
-    static func nanos(_ duration: Duration) -> UInt64 {
-        let (seconds, attoseconds) = duration.components
-        guard seconds >= 0, attoseconds >= 0 else { return 0 }
-        let whole = UInt64(clamping: seconds).multipliedReportingOverflow(by: 1_000_000_000)
-        if whole.overflow { return .max }
-        let sum = whole.partialValue.addingReportingOverflow(UInt64(clamping: attoseconds / 1_000_000_000))
-        return sum.overflow ? .max : sum.partialValue
-    }
 
     /// The windows after `sequence`, oldest first.
     public func samples(after sequence: UInt64 = 0) -> [Sample] {

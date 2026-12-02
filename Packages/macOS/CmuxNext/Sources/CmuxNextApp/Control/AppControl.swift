@@ -74,7 +74,8 @@ final class AppControl {
         // diagnostics mode also records tasks past their class budget, with a stack (debug.hangs
         // over_budget). It perturbs what it measures, so it is off unless asked for.
         watchdog.attach(board: mainWork.budget.board, recordTaskBudgets: recordsTaskBudgets)
-        watchdog.busy.setHelperSource { AppProcesses.chromiumHelpers() }; watchdog.perf.setProcessSource { AppProcesses.counted() }
+        watchdog.busy.setHelperSource { AppProcesses.chromiumHelpers() }
+        watchdog.perf.setProcessSource { AppProcesses.counted() }
         // Input explains CPU use to the busy watchdog (one atomic add per event).
         inputMonitor = ExpectedActivity.shared.monitorInput()
     }

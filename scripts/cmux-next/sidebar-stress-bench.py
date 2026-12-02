@@ -554,21 +554,14 @@ def scenario_scroll(pid, size, label, trace=True):
     tr = Trace(pid, f"{size}-{label}", 22) if trace else None
     if tr:
         tr.__enter__()
-    rpc("debug.main_cpu", {"action": "start"})
     t0 = time.monotonic()
     handle += scroll_gesture(300, -60.0)  # down
     handle += scroll_gesture(300, 60.0)   # back up
     wall = time.monotonic() - t0
-    cpu = rpc("debug.main_cpu", {"action": "stop"}) or {}
-    busy_pct = round(100.0 * float(cpu.get("main_ms_total") or 0) / (wall * 1000), 3)
-    counters = rpc("perf.counters", {}) or {}
-    print("OVERHEAD-AB scroll size %s %s main_busy_pct %s main_ms_total %s wall_s %.2f" % (
-        size, label, busy_pct, cpu.get("main_ms_total"), wall), flush=True)
-    print("OVERHEAD-AB perf.counters " + json.dumps(counters)[:6000], flush=True)
     stats = frames("stop")
     if tr:
         tr.__exit__(None, None, None)
-    return {"frames": stats, "event_rpc_ms": percentiles(handle), "events": len(handle), "wall_s": round(wall, 2), "main_busy_pct": busy_pct, "main_cpu": cpu,
+    return {"frames": stats, "event_rpc_ms": percentiles(handle), "events": len(handle), "wall_s": round(wall, 2),
             "trace": os.path.relpath(tr.path, OUT) if tr else None, "profile": main_thread_profile(tr.path) if tr else None}
 
 
