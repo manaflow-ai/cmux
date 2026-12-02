@@ -100,10 +100,6 @@ pub struct Session {
     pub(super) reply_slot: StdMutex<super::reply_slot::ReplySlot>,
     /// Its `_acpmux/history` fold through the last record a read folded (`history_fold.rs`).
     pub(super) history_fold: StdMutex<Option<super::history_fold::HistoryFold>>,
-    /// Number of cmux-initiated synthetic `full-access` `session/set_mode` requests currently in
-    /// flight on this session (e.g. Antigravity's `full-access` translated to wire `auto`). While
-    /// non-zero, an inbound `current_mode_update` echoing the stand-in wire mode is suppressed
-    /// under `meta`'s lock so it cannot race ahead of or clobber the `full-access` write.
     pub(super) pending_synthetic_full_access: AtomicU64,
     pub(super) loading: AtomicBool,
     /// The generations of the agents whose `session/load` (or Claude fork prime) replays
@@ -763,26 +759,7 @@ impl Drop for RestoringHere {
     }
 }
 
-/// RAII guard held while a cmux-initiated synthetic `full-access` `session/set_mode` request is
-/// in flight on a session (`Session::pending_synthetic_full_access`).
-pub(super) struct SyntheticFullAccessGuard<'a> {
-    session: &'a Session,
-}
-
-impl Drop for SyntheticFullAccessGuard<'_> {
-    fn drop(&mut self) {
-        self.session.pending_synthetic_full_access.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
 impl Session {
-    /// Marks a synthetic `full-access` `session/set_mode` request as in flight until the guard
-    /// drops (after the mode and its `mode_set_by_cmux` mark have been written atomically).
-    pub(super) fn begin_synthetic_full_access(&self) -> SyntheticFullAccessGuard<'_> {
-        self.pending_synthetic_full_access.fetch_add(1, Ordering::SeqCst);
-        SyntheticFullAccessGuard { session: self }
-    }
-
     /// The pid whose process tree is this chat's agent (`_acpmux/session_resources`): its host's,
     /// which runs the harness and what it starts, or the agent this daemon runs as its own child.
     /// `Some(None)`: no agent runs (a new or hibernated chat); `None`: a start or stop held the

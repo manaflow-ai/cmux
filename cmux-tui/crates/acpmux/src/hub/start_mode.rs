@@ -384,21 +384,7 @@ fn available(meta: &crate::store::SessionMeta) -> Vec<String> {
 
 /// The modes a session's harness offers: id and name.
 fn offered(meta: &crate::store::SessionMeta) -> Vec<(String, Option<String>)> {
-    meta.modes.as_ref().map(offered_from).unwrap_or_default()
-}
-
-/// The `(id, name)` rows in a `SessionModeState` JSON value.
-fn offered_from(modes: &Value) -> Vec<(String, Option<String>)> {
-    modes
-        .get("availableModes")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|m| {
-            let id = m.get("id").and_then(Value::as_str)?;
-            Some((id.to_owned(), m.get("name").and_then(Value::as_str).map(str::to_owned)))
-        })
-        .collect()
+    meta.modes.as_ref().map(super::permission_modes::offered_from).unwrap_or_default()
 }
 
 /// The full-access mode among `available`, if the harness has one.
@@ -1084,50 +1070,34 @@ impl Hub {
         })))
     }
 
-    /// The modes harness profile `agent` offers, as its newest chat in this
-    /// daemon reported them (with any synthetic full-access row applied), else
-    /// what the startup probe reported, else acpmux's own Claude backend's list.
+    /// The modes harness profile `agent` offers, as its newest chat in this daemon reported them
+    /// (with any synthetic full-access row), else startup probe, else ClaudeStdio's list.
     fn known_modes(&self, agent: &str, profile: &HarnessProfile) -> Vec<(String, Option<String>)> {
-        let all: Vec<Arc<Session>> =
-            self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
-        let of_agent: Vec<Arc<Session>> = all
-            .into_iter()
+        let of_agent: Vec<Arc<Session>> = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
             .filter(|s| s.meta.lock().unwrap_or_else(|e| e.into_inner()).harness == agent)
+            .cloned()
             .collect();
-        let reported = newest_first(of_agent)
-            .iter()
-            .filter_map(|s| {
-                let meta = s.meta.lock().unwrap_or_else(|e| e.into_inner());
-                // Its permission modes, as the composer shows them (`permission_modes.rs`),
-                // including any synthetic full-access stand-in row.
-                let modes = super::permission_modes::of_session(&meta)?;
-                let rows = offered_from(&modes);
-                (!rows.is_empty()).then_some(rows)
-            })
-            .next();
+        let reported = newest_first(of_agent).iter().find_map(|s| {
+            let meta = s.meta.lock().unwrap_or_else(|e| e.into_inner());
+            let rows = super::permission_modes::offered_from(&super::permission_modes::of_session(&meta)?);
+            (!rows.is_empty()).then_some(rows)
+        });
         reported
             .or_else(|| {
-                let probed = self
-                    .probed_choices
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(agent)
-                    .cloned()?;
-                let mut modes = super::permission_modes::permission_modes(
-                    probed.0.as_ref(),
-                    probed.1.as_ref(),
-                )?;
-                let family = crate::config::derive_family(agent, profile);
-                augment_standin_modes(&family, &mut modes);
-                let rows = offered_from(&modes);
+                let p = self.probed_choices.lock().unwrap_or_else(|e| e.into_inner()).get(agent).cloned()?;
+                let fam = crate::config::derive_family(agent, profile);
+                let rows = super::permission_modes::offered_from(
+                    &super::permission_modes::of_probed(&fam, p.0.as_ref(), p.1.as_ref())?,
+                );
                 (!rows.is_empty()).then_some(rows)
             })
             .unwrap_or_else(|| {
                 if profile.kind == crate::config::HarnessKind::ClaudeStdio {
-                    crate::claude_stdio::MODES
-                        .iter()
-                        .map(|(id, name, _)| ((*id).to_owned(), Some((*name).to_owned())))
-                        .collect()
+                    crate::claude_stdio::MODES.iter().map(|(id, n, _)| ((*id).to_owned(), Some((*n).to_owned()))).collect()
                 } else {
                     Vec::new()
                 }

@@ -4914,9 +4914,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (!startBucket) return;
     if (emptySessionId && emptySessionModes && rememberedMode) {
-      // Apply the remembered initial mode at most once per empty session and bucket, so a later
-      // cross-tab `storage` update never flips the permission mode while the person is typing here.
-      const key = `${emptySessionId}\u0000${startBucket}`;
+      const key = `${emptySessionId}\u0000${startBucket}`; // apply once per empty session+bucket, not per storage write
       if (rememberedModeApplied.current === key) return;
       rememberedModeApplied.current = key;
       if (emptySessionModes.currentModeId === rememberedMode) return;

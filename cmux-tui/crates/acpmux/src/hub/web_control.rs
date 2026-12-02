@@ -769,6 +769,27 @@ pub(crate) enum ModeWrite {
     MarkSetByCmux(String),
 }
 
+/// RAII guard held while a cmux-initiated synthetic `full-access` `session/set_mode` request is
+/// in flight on a session (`Session::pending_synthetic_full_access`).
+pub(super) struct SyntheticFullAccessGuard<'a> {
+    session: &'a Session,
+}
+
+impl Drop for SyntheticFullAccessGuard<'_> {
+    fn drop(&mut self) {
+        self.session.pending_synthetic_full_access.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Session {
+    /// Marks a synthetic `full-access` `session/set_mode` request as in flight until the guard
+    /// drops (after the mode and its `mode_set_by_cmux` mark have been written atomically).
+    pub(super) fn begin_synthetic_full_access(&self) -> SyntheticFullAccessGuard<'_> {
+        self.pending_synthetic_full_access.fetch_add(1, Ordering::SeqCst);
+        SyntheticFullAccessGuard { session: self }
+    }
+}
+
 impl Control {
     /// The name `turn_started` records, read back when a host is adopted.
     pub fn as_str(self) -> &'static str {
