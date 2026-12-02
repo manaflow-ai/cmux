@@ -104,7 +104,8 @@ Host-initiated page ops (`PageRouter.callPage`), one per page: `cmux.markdown.se
 - a304 (Send to Chief on selected text, landed 351e456c46e): its `PageSelectionRows` set a second
   `contextMenuEditor` on file pages, which replaced the table menu (Reset Column Widths was gone).
   Its two rows (Send to Chief, Send To…) are now rows of the one `ViewerSelectionMenu`, and
-  `PageSelectionRows` is removed.
+  `PageSelectionRows` is removed. Send to Chief was removed later (Lawrence, 2026-12-01: "get rid
+  of 'send to chief'"); Send To… stays and reaches Chief too.
 - Design mode (c47142a56ca): quotes reuse its card paths (above); there is no second card type.
 
 ## Tests (failing first)

@@ -5,8 +5,8 @@ import Foundation
 import Testing
 
 /// u5402 (Oct 20): "Make sure we can send messages in the iMessage UI via right clicking." Every
-/// Send Message… entry point (a workspace, tab or agent chat's right-click, Send to Chief and Send
-/// to… on selected text, Forward… on a bubble, Cmd+Shift+P, `cmux chat send`, MCP) resolves its
+/// Send Message… entry point (a workspace, tab or agent chat's right-click, Send To… on selected
+/// text, Forward… on a bubble, Cmd+Shift+P, `cmux chat send`, MCP) resolves its
 /// chat and writes or sends through `HomeMessageRouting`, over the HomeStore the Home chat draws.
 /// The mock owner: "conv_chief" is the Chief, "conv_austin" a DM with Austin, "conv_launch" the
 /// "Launch" group.
@@ -73,8 +73,8 @@ struct HomeMessageRoutingTests {
         #expect(listed.contains { $0.value == "conv_launch" && $0.title == "Launch" })
     }
 
-    /// Send to Chief puts the selection in the Chief's message box after what the person typed,
-    /// never over it; a second selection goes after the first.
+    /// Send To… puts the selection in the chosen chat's message box (here the Chief's) after what
+    /// the person typed, never over it; a second selection goes after the first.
     @Test func selectedTextGoesIntoTheMessageBoxAsAQuote() async throws {
         let (store, routing) = try await started()
         store.setDraft("look at this", for: chief)

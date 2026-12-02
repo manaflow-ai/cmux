@@ -44,6 +44,11 @@ extension AppActions {
             guard let chief = routing.chiefConversation else { return registry.refuse(RefusalStrings.homeNotReady) }
             openToWrite(chief, draft: routing.compose(HomeMessageRouting.quoted(text), into: chief), services)
         })
+        // Send to Chief is gone from every menu (Lawrence, 2026-12-01: "get rid of 'send to chief'";
+        // Send To… reaches Chief). The catalog drops the action (step A); until the app FFI re-pin
+        // carries that, the pinned catalog still places it on the terminal and browser selection
+        // menus, so it stays bound for the CLI and is left out of menus. Step B deletes both.
+        ActionTargetVisibility.hideFromMenus("home.sendSelectionToChief", in: registry) { true }
         registry.bind("home.sendSelectionTo", invoke: { invocation in
             let routing = services.home.messageRouting
             guard let text = selection(invocation, services) else { return }
