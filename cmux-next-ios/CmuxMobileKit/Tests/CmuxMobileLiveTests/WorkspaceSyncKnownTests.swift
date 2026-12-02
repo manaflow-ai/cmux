@@ -28,7 +28,7 @@ import Testing
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         var published = 0
         sync.onTree = { _ in published += 1 }
-        await sync.bind(channel, macID: macID)
+        await sync.bind(channel, macID: macID, owner: MockMacLink())
         let first = try await sync.listNow()
         #expect(first.workspaces.count == 1_000)
         let wholeLists = channel.wholeReplies
@@ -58,7 +58,7 @@ import Testing
         channel.bumpRevision()
         _ = try await sync.listNow()
         #expect(channel.wholeReplies == wholeLists + 1)
-        await sync.bind(nil, macID: macID)
+        await sync.unbind()
     }
 
     /// The setup list carries `known` on the last daemon's word: its reply holds the tree's
@@ -70,14 +70,14 @@ import Testing
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", macID: macID, sendsKnown: true)
-        await sync.bind(prepared, macID: macID)
+        await sync.bind(prepared, macID: macID, owner: MockMacLink())
         _ = try await sync.listNow()
         #expect(sync.tree?.workspaces.count == 1_000)
         #expect(channel.wholeReplies == 1, "the check after setup read the whole tree again")
         #expect(channel.unchangedReplies >= 1)
         #expect(channel.knownSent.first?.isEmpty == true)
         #expect(channel.knownSent.last?["tree_revision"] as? String == channel.treeRevision)
-        await sync.bind(nil, macID: macID)
+        await sync.unbind()
     }
 
     /// A Mac that refuses the setup list's `known` (the last Mac took it, this older one does
@@ -88,12 +88,12 @@ import Testing
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", macID: macID, sendsKnown: true)
-        await sync.bind(prepared, macID: macID)
+        await sync.bind(prepared, macID: macID, owner: MockMacLink())
         #expect(sync.tree?.workspaces.count == 3)
         #expect(sync.lastError == nil)
         _ = try await sync.listNow()
         #expect(channel.refusedKnown == 1)
-        await sync.bind(nil, macID: macID)
+        await sync.unbind()
     }
 
     /// A redial to the same Mac (a foreground return, a network change) sends the revision of
@@ -105,7 +105,7 @@ import Testing
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let first = KnownDaemonChannel(workspaces: 1_000, advertisesKnown: true)
         await sync.bind(await WorkspaceSync.prepare(first, deviceID: "test", deviceName: "iPhone",
-                                                    macID: macID, sendsKnown: true), macID: macID)
+                                                    macID: macID, sendsKnown: true), macID: macID, owner: MockMacLink())
         _ = try await sync.listNow()
         #expect(first.wholeReplies == 1)
         let wholeBytes = first.wholeReplyBytes
@@ -114,7 +114,7 @@ import Testing
         let clock = ContinuousClock()
         let started = clock.now
         await sync.bind(await WorkspaceSync.prepare(second, deviceID: "test", deviceName: "iPhone",
-                                                    macID: macID, sendsKnown: true), macID: macID)
+                                                    macID: macID, sendsKnown: true), macID: macID, owner: MockMacLink())
         let elapsed = clock.now - started
         _ = try await sync.listNow()
         first.finish()
@@ -131,12 +131,12 @@ import Testing
         let third = KnownDaemonChannel(workspaces: 1_000, advertisesKnown: true)
         third.bumpRevision()
         await sync.bind(await WorkspaceSync.prepare(third, deviceID: "test", deviceName: "iPhone",
-                                                    macID: macID, sendsKnown: true), macID: macID)
+                                                    macID: macID, sendsKnown: true), macID: macID, owner: MockMacLink())
         _ = try await sync.listNow()
         second.finish()
         #expect(third.wholeReplies == 1)
         #expect(sync.tree?.workspaces.count == 1_000)
-        await sync.bind(nil, macID: macID)
+        await sync.unbind()
         third.finish()
     }
 
@@ -147,7 +147,7 @@ import Testing
         let channel = KnownDaemonChannel(workspaces: 3, advertisesKnown: false)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        await sync.bind(await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", macID: macID, sendsKnown: false), macID: macID)
+        await sync.bind(await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", macID: macID, sendsKnown: false), macID: macID, owner: MockMacLink())
         let lists = channel.wholeReplies
         _ = try await sync.listNow()
         _ = try await sync.listNow()
@@ -155,7 +155,7 @@ import Testing
         #expect(channel.refusedKnown == 0)
         #expect(channel.wholeReplies >= lists + 2)
         #expect(sync.tree?.workspaces.count == 3)
-        await sync.bind(nil, macID: macID)
+        await sync.unbind()
     }
 }
 
@@ -177,6 +177,9 @@ final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
     private var bytes = 0
     private var lastWholeBytes = 0
     private var sentKnown: [[String: Any]] = []
+    private var holdsList = false
+    private var heldList: Data?
+    private var onListHeld: (@Sendable () -> Void)?
 
     var treeRevision: String { lock.withLock { "boot.\(revision)" } }
     var wholeReplies: Int { lock.withLock { whole } }
@@ -186,14 +189,45 @@ final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
     var wholeReplyBytes: Int { lock.withLock { lastWholeBytes } }
     var knownSent: [[String: Any]] { lock.withLock { sentKnown } }
 
-    init(workspaces: Int, advertisesKnown: Bool) {
+    /// With `chat`, the first workspace also has a chat (surface 100, agent session `sess-1`).
+    init(workspaces: Int, advertisesKnown: Bool, chat: Bool = false) {
         self.advertisesKnown = advertisesKnown
         rows = (0..<workspaces).map { index in
-            #"{"id":\#(index + 1),"key":"ws\#(index)","name":"Workspace \#(index)","screens":[{"id":\#(index + 1),"active":true,"panes":[{"id":\#(index + 1),"tabs":[{"surface":\#(index + 1),"kind":"pty","title":"zsh \#(index)","cwd":"/Users/leo/projects/repo-\#(index)","git_branch":"feature/branch-\#(index)"}]}]}]}"#
+            let chatTab = chat && index == 0 ? "," + Self.chatTab : ""
+            return #"{"id":\#(index + 1),"key":"ws\#(index)","name":"Workspace \#(index)","screens":[{"id":\#(index + 1),"active":true,"panes":[{"id":\#(index + 1),"tabs":[{"surface":\#(index + 1),"kind":"pty","title":"zsh \#(index)","cwd":"/Users/leo/projects/repo-\#(index)","git_branch":"feature/branch-\#(index)"}\#(chatTab)]}]}]}"#
         }.joined(separator: ",")
     }
 
+    /// A chat tab (surface 100) bound to the agent session `sess-1`.
+    static let chatTab = #"{"surface":100,"kind":"conversation","title":"","conversation":{"agent_session":{"host":"install:x","session":"sess-1","harness":"claude"}}}"#
+
     func bumpRevision() { lock.withLock { revision += 1 } }
+
+    /// Holds the next `list-workspaces` reply until `releaseList()`: a list in flight. `held` runs
+    /// once the request is in and its reply held.
+    func holdNextList(held: @escaping @Sendable () -> Void) {
+        lock.withLock {
+            holdsList = true
+            onListHeld = held
+        }
+    }
+
+    /// Sends the held list reply, in order after what was sent before it.
+    func releaseList() {
+        lock.withLock {
+            guard !closed, let reply = heldList else { return }
+            heldList = nil
+            deliver(reply)
+        }
+    }
+
+    /// An event line (a title, a tree delta), in order with the replies.
+    func emit(_ line: String) {
+        lock.withLock {
+            guard !closed else { return }
+            deliver(Data((line + "\n").utf8))
+        }
+    }
 
     func send(_ data: Data) async throws {
         for line in data.split(separator: 0x0A) {
@@ -264,18 +298,31 @@ final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
 
     private func push(id: String, body: String, counted: Bool = false) {
         let data = Data(("{\"id\":\"\(id)\"," + String(body.dropFirst()) + "\n").utf8)
-        lock.withLock {
-            guard !closed else { return }
+        let held: (@Sendable () -> Void)? = lock.withLock {
+            guard !closed else { return nil }
             if counted {
                 bytes += data.count
                 if !body.contains(#""unchanged":true"#) { lastWholeBytes = data.count }
+                if holdsList {
+                    holdsList = false
+                    heldList = data
+                    defer { onListHeld = nil }
+                    return onListHeld
+                }
             }
-            if let waiter {
-                self.waiter = nil
-                waiter.resume(returning: data)
-            } else {
-                inbox.append(data)
-            }
+            deliver(data)
+            return nil
+        }
+        held?()
+    }
+
+    /// Hands `data` to the waiting read, else queues it. The lock is held.
+    private func deliver(_ data: Data) {
+        if let waiter {
+            self.waiter = nil
+            waiter.resume(returning: data)
+        } else {
+            inbox.append(data)
         }
     }
 }

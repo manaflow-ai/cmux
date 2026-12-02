@@ -2,6 +2,7 @@ import { errorMessage, isHostRefusal, startCancelled, switchFailedText, startErr
 import { logStartFailure, startFailureCause, startFailureCode, isConnectionLoss } from "./startFailure";
 import type { ComposerAttachment } from "./attachments";
 import { agentName } from "./agents";
+import { isDefaultChoice } from "./defaultChoice";
 import { harnessProfiles, type HarnessProfiles } from "./harnessProfiles";
 import { lastModel } from "./lastPick";
 import { harnessFamilyMenu } from "./harnessModes";
@@ -173,6 +174,9 @@ export type Settling = {
   model?: { from?: string; value: string };
   mode?: { from?: string; value: string };
   options: readonly { configId: string; from?: string; value: string }[];
+  /// Prompts handed off to `port.send` at switch end, kept in `rows` under their `local-<id>` row id
+  /// until `raw` draws or queues them so the transcript never flashes blank in between.
+  prompts?: readonly QueuedSwitchPrompt[];
 };
 
 type Queued = QueuedSwitchPrompt & {
@@ -259,11 +263,32 @@ function settledPick(
   return reported === picked || (pick.answered === true && reported !== pick.from);
 }
 
+function promptInSnapshot(snapshot: Pick<AcpmuxSnapshot, "rows" | "queue">, id: string): boolean {
+  const localId = `local-${id}`;
+  return (
+    snapshot.rows.some((row) => row.id === localId || row.promptId === id || row.queued === id) ||
+    snapshot.queue.some((entry) => entry.id === id)
+  );
+}
+
+function queuedSwitchRow(prompt: QueuedSwitchPrompt): AcpmuxRow {
+  return {
+    id: `local-${prompt.id}`,
+    // The sent prompt keeps this id as version 1, so its row redraws once sent.
+    version: 0,
+    at: prompt.at,
+    kind: "user",
+    ...sentRowContent(prompt.text, [...prompt.attachments]),
+    pending: true,
+    queued: prompt.id,
+  };
+}
+
 /// `settling` minus picks with nothing left to draw: the session reports a value other than the
 /// replaced one, or the pane shows another chat. Same object when unchanged; undefined when none
 /// is left.
 function settledPicks(
-  snapshot: Pick<AcpmuxSnapshot, "sessionId" | "summary">,
+  snapshot: Pick<AcpmuxSnapshot, "sessionId" | "summary" | "rows" | "queue">,
   settling: Settling,
 ): Settling | undefined {
   if (!snapshot.sessionId) return settling;
@@ -276,9 +301,23 @@ function settledPicks(
   const options = settling.options.filter(
     (pick) => !done(pick, summary?.configOptions?.find((option) => option.id === pick.configId)?.currentValue),
   );
-  if (model === settling.model && mode === settling.mode && options.length === settling.options.length) return settling;
-  if (!model && !mode && !options.length) return undefined;
-  return { sessionId: settling.sessionId, ...(model && { model }), ...(mode && { mode }), options };
+  const prompts = settling.prompts?.filter((prompt) => !promptInSnapshot(snapshot, prompt.id));
+  const keptPrompts = prompts?.length ? prompts : undefined;
+  if (
+    model === settling.model &&
+    mode === settling.mode &&
+    options.length === settling.options.length &&
+    (keptPrompts?.length ?? 0) === (settling.prompts?.length ?? 0)
+  )
+    return settling;
+  if (!model && !mode && !options.length && !keptPrompts) return undefined;
+  return {
+    sessionId: settling.sessionId,
+    ...(model && { model }),
+    ...(mode && { mode }),
+    options,
+    ...(keptPrompts && { prompts: keptPrompts }),
+  };
 }
 
 export class HarnessSwitch {
@@ -973,15 +1012,45 @@ export class HarnessSwitch {
     }
     const queued = intent.queued;
     intent.queued = [];
+    const handedPrompts = queued.map(({ id, text, attachments, at }) => ({ id, text, attachments, at }));
+    if (settled.model || settled.mode || settled.options.length || handedPrompts.length) {
+      this.settling = {
+        sessionId: opened,
+        ...settled,
+        ...(handedPrompts.length ? { prompts: handedPrompts } : {}),
+      };
+    }
     this.intent = undefined;
     for (const prompt of queued) {
-      port.send(prompt.text, prompt.attachments, prompt.id, tickets.get(prompt)).then((value) => {
-        prompt.written?.();
-        prompt.resolve(value);
-      }, prompt.reject);
+      port.send(prompt.text, prompt.attachments, prompt.id, tickets.get(prompt)).then(
+        (value) => {
+          this.dropSettlingPrompt(opened, prompt.id);
+          prompt.written?.();
+          prompt.resolve(value);
+        },
+        (error) => {
+          this.dropSettlingPrompt(opened, prompt.id);
+          prompt.reject(error);
+        },
+      );
     }
     this.changed();
     intent.done.resolve(opened);
+  }
+
+  /// Drops a handed-off prompt once its send settles (or fails), when `reconcile` has not already seen it.
+  private dropSettlingPrompt(sessionId: string, promptId: string): void {
+    const settling = this.settling;
+    if (!settling || settling.sessionId !== sessionId || !settling.prompts?.length) return;
+    const nextPrompts = settling.prompts.filter((prompt) => prompt.id !== promptId);
+    if (nextPrompts.length === settling.prompts.length) return;
+    if (!settling.model && !settling.mode && !settling.options.length && nextPrompts.length === 0) {
+      this.settling = undefined;
+    } else {
+      const { prompts: _dropped, ...rest } = settling;
+      this.settling = nextPrompts.length ? { ...rest, prompts: nextPrompts } : rest;
+    }
+    this.changed();
   }
 
   /// Prompts returned to the composer with their attachments.
@@ -1111,15 +1180,20 @@ export function defaultModel(
   profiles: HarnessProfiles = harnessProfiles,
   folder?: string,
   newTab = false,
+  rememberedModel?: string | null,
 ): string | undefined {
   const profile = profiles.get(harness);
   const started = catalog.find((entry) => entry.id === harness)?.start;
   const start = newTab && started?.newTab ? started.newTab : started;
   // A saved default or the profile's own model wins over this page's last pick: acpmux starts the chat on it.
   const decided = start?.modelSource === "saved" || start?.modelSource === "profile" ? start.model : undefined;
+  const picked =
+    rememberedModel !== undefined
+      ? offeredModel(harness, catalog, rememberedModel ?? undefined)
+      : lastOfferedModel(harness, catalog, folder);
   return (
     decided ??
-    lastOfferedModel(harness, catalog, folder) ??
+    picked ??
     start?.model ??
     profile?.startModel ??
     profile?.model ??
@@ -1127,32 +1201,46 @@ export function defaultModel(
   );
 }
 
-/// The model last picked on `harness` in `folder` (lastPick.ts), if the harness still offers it.
-export function lastOfferedModel(harness: string, catalog: Catalog, folder?: string): string | undefined {
-  const picked = lastModel(harness, folder);
+function offeredModel(harness: string, catalog: Catalog, picked: string | undefined): string | undefined {
+  if (!picked || isDefaultChoice({ id: picked })) return undefined;
   const models = catalog.find((entry) => entry.id === harness)?.models ?? [];
-  return picked && (models.length === 0 || models.some((model) => model.id === picked)) ? picked : undefined;
+  return models.length === 0 || models.some((model) => model.id === picked) ? picked : undefined;
 }
 
-/// `raw` with a finished switch's picks drawn over the values they replaced, while the session still reports those (`Settling`).
+/// The model last picked on `harness` in `folder` (lastPick.ts), if the harness still offers it.
+export function lastOfferedModel(harness: string, catalog: Catalog, folder?: string): string | undefined {
+  return offeredModel(harness, catalog, lastModel(harness, folder));
+}
+
+/// `raw` with a finished switch's picks and handed-off prompts drawn until the session reports them (`Settling`).
 function withSettling(raw: AcpmuxSnapshot, settling: Settling | undefined): AcpmuxSnapshot {
+  if (!settling || raw.sessionId !== settling.sessionId) return raw;
   const summary = raw.summary;
-  if (!settling || !summary || summary.sessionId !== settling.sessionId) return raw;
   const replaces = (pick: { from?: string; value: string } | undefined, reported: string | undefined) =>
     pick !== undefined && reported === pick.from && reported !== pick.value;
-  let next = summary;
-  if (replaces(settling.model, summary.model))
-    next = { ...next, model: settling.model!.value, confirmedModel: summary.model };
-  if (summary.modes && replaces(settling.mode, summary.modes.currentModeId))
-    next = { ...next, modes: { ...summary.modes, currentModeId: settling.mode!.value } };
-  if (summary.configOptions && settling.options.length) {
-    const configOptions = summary.configOptions.map((option) => {
-      const pick = settling.options.find((candidate) => candidate.configId === option.id);
-      return pick && replaces(pick, option.currentValue) ? { ...option, currentValue: pick.value } : option;
-    });
-    if (configOptions.some((option, at) => option !== summary.configOptions![at])) next = { ...next, configOptions };
+  let nextSummary = summary;
+  if (summary && summary.sessionId === settling.sessionId) {
+    if (replaces(settling.model, summary.model))
+      nextSummary = { ...nextSummary!, model: settling.model!.value, confirmedModel: summary.model };
+    if (summary.modes && replaces(settling.mode, summary.modes.currentModeId))
+      nextSummary = { ...nextSummary!, modes: { ...summary.modes, currentModeId: settling.mode!.value } };
+    if (summary.configOptions && settling.options.length) {
+      const configOptions = summary.configOptions.map((option) => {
+        const pick = settling.options.find((candidate) => candidate.configId === option.id);
+        return pick && replaces(pick, option.currentValue) ? { ...option, currentValue: pick.value } : option;
+      });
+      if (configOptions.some((option, at) => option !== summary.configOptions![at]))
+        nextSummary = { ...nextSummary!, configOptions };
+    }
   }
-  return next === summary ? raw : { ...raw, summary: next };
+  const pendingRows =
+    settling.prompts?.filter((prompt) => !promptInSnapshot(raw, prompt.id)).map(queuedSwitchRow) ?? [];
+  if (nextSummary === summary && pendingRows.length === 0) return raw;
+  return {
+    ...raw,
+    ...(nextSummary !== summary ? { summary: nextSummary } : {}),
+    ...(pendingRows.length ? { rows: [...raw.rows, ...pendingRows] } : {}),
+  };
 }
 
 export function applySwitch(
@@ -1262,16 +1350,7 @@ export function applySwitch(
   // A held prompt reads as sent: no start status (the Thinking line covers it, conversation/turns.ts).
   // It draws what its send's row and acpmux's echo draw (direct/queue.ts `sentRowContent`): pastes and
   // images from the Enter, not words alone (#66280).
-  const queued: AcpmuxRow[] = intent.queued.map((prompt) => ({
-    id: `local-${prompt.id}`,
-    // The sent prompt keeps this id as version 1, so its row redraws once sent.
-    version: 0,
-    at: prompt.at,
-    kind: "user",
-    ...sentRowContent(prompt.text, [...prompt.attachments]),
-    pending: true,
-    queued: prompt.id,
-  }));
+  const queued: AcpmuxRow[] = intent.queued.map(queuedSwitchRow);
   if (!intent.shown || attached)
     return { ...raw, summary, switching, rows: queued.length ? [...raw.rows, ...queued] : raw.rows };
   return {

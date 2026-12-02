@@ -38,7 +38,9 @@ import { SIDE_COMMAND } from "../composer/sendMenuModel";
 import { DictationNotice } from "../DictationNotice";
 import { DATE, THINKING, WORKING } from "../conversation/turns";
 import { switchForks } from "../conversation/messageMenu";
-import { cloudAgentPick, cloudStartPick, rememberedCloudAgentPick } from "../cloudAgentPick";
+import { cloudAgentPick, cloudStartPick } from "../cloudAgentPick";
+import type { CloudLastPick } from "../cloudLastPick";
+import type { NewChatModeBucket } from "../newChatMode";
 import { ImageViewerContext } from "../conversation/imageViewerContext";
 import { HarnessStatusCard } from "../HarnessStatusCard";
 import { cloudStartFolder, cloudPickExtras } from "../cloudRun";
@@ -258,6 +260,8 @@ export type PaneComposerDeps = {
   hatQuestionActions: HatQuestionActions;
   trayPlacement: SubagentTrayPlacement;
   trayTucked: boolean;
+  /// Tucked in a chat that can have a hat: its band is kept with nothing running (App.tsx `hatBandKept`).
+  hatBandKept: boolean;
   trayNode: React.JSX.Element | null;
   trayList: TrayItem[];
   waitingAgents: Set<string>;
@@ -272,6 +276,8 @@ export type PaneComposerDeps = {
   setStatusCardOpen: React.Dispatch<React.SetStateAction<boolean>>;
   openImage: (src: string, alt: string, path?: string) => void;
   cloudStarting: boolean;
+  cloudLast: CloudLastPick | undefined;
+  modeFor: (bucket: NewChatModeBucket, harness: string | undefined) => string | undefined;
   /// Return during a Cloud start queues the message for the started chat; false: it waits.
   onCloudStartQueue?: (text: string) => boolean;
   composerDrawn: AcpmuxSnapshot;
@@ -523,6 +529,7 @@ export function drawPaneComposer({
   hatQuestionActions,
   trayPlacement,
   trayTucked,
+  hatBandKept,
   trayNode,
   trayList,
   waitingAgents,
@@ -579,6 +586,8 @@ export function drawPaneComposer({
   authBlock,
   cloudFolderOnce,
   cloudRetryFolder,
+  cloudLast,
+  modeFor,
   sendToCloud,
   shellRuns,
   sandbox,
@@ -998,6 +1007,9 @@ export function drawPaneComposer({
               side={hatHandle}
               quiet={hatPillQuiet(hatPillArm) && (hatHandle !== trayHandle || hatPillInMiddle(hatPillArm))}
             />
+          ) : trayTucked && hatBandKept ? (
+            // Nothing runs: the band stays, with no pill, so the pill's return moves nothing.
+            <div className="acpmux-tray-pull" data-empty="" aria-hidden="true" />
           ) : (
             trayNode
           ))}
@@ -1028,13 +1040,14 @@ export function drawPaneComposer({
             // folder and environment strip.
             chatKnown={paneKnowsNewChat({ handshaken, newSession }, composerSnapshot)}
             stackAbove={
-              (trayPlacement === "tray" && trayNode !== null) ||
+              (trayPlacement === "tray" && (trayNode !== null || (trayTucked && hatBandKept))) ||
               goalNode !== null ||
               approvedPlanNode !== null ||
               customizeBarNode !== null ||
               statusCardOpen ||
               hatShows(hatQuestionList)
             }
+            hasRunningSubagents={trayList.some((item) => item.kind === "agent")}
             chips={ComposerChips}
             // The quiet row's Reconnect asks acpmux to reconnect the chat's peer.
             onReconnectMachine={(link) => reconnectPeer(link.machine)}
@@ -1141,18 +1154,22 @@ export function drawPaneComposer({
                 startingSends.add(
                   text,
                   shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
-                  async (words, attachments, held) => {
+                  async (words, attachments, held, steered, id) => {
                     await before;
                     await untilAcpmuxTakesSends();
                     return sendWhenTaken(steer === true, sentIn)(
                       words,
                       shellContextAttachments(attachments, (id) => shellRuns.get(id)),
                       held,
+                      steered,
+                      id,
                     );
                   },
                   gesture,
                   gesture?.promptId,
-                  { asSent: !snapshot.isWorking },
+                  // A steer behind a send acpmux has not taken yet is its sent row from the send, never a
+                  // queued row that steers later (Leo, 2026-11-30).
+                  { asSent: !snapshot.isWorking, steer: steer === true },
                 );
                 return true;
               };
@@ -1193,14 +1210,17 @@ export function drawPaneComposer({
                 // Cloud's own pick, never this Mac's chat or last pick, so the start runs what the chip says. Before,
                 // the agent came from this Mac's side, so a chip showing Cloud's Codex could start the Mac's Claude.
                 const localHarness = composerSnapshot.summary?.harness || healthHarness;
-                const cloudPick = cloudStartPick({
-                  ...(localHarness ? { harness: localHarness } : {}),
-                  ...(composerSnapshot.summary?.model ? { model: composerSnapshot.summary.model } : {}),
-                  ...(() => {
-                    const family = composerSnapshot.catalog.find((entry) => entry.id === localHarness)?.family;
-                    return family ? { family } : {};
-                  })(),
-                });
+                const cloudPick = cloudStartPick(
+                  {
+                    ...(localHarness ? { harness: localHarness } : {}),
+                    ...(composerSnapshot.summary?.model ? { model: composerSnapshot.summary.model } : {}),
+                    ...(() => {
+                      const family = composerSnapshot.catalog.find((entry) => entry.id === localHarness)?.family;
+                      return family ? { family } : {};
+                    })(),
+                  },
+                  cloudLast ?? null,
+                );
                 const started = sendToCloud(
                   text,
                   shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
@@ -1214,7 +1234,8 @@ export function drawPaneComposer({
                       cloudPick.harness,
                       cloudPick.model,
                       // A Cloud pick was made (here or remembered): the start is the Cloud picker's.
-                      (cloudAgentPick() ?? rememberedCloudAgentPick()) !== undefined,
+                      (cloudAgentPick() ?? cloudLast) !== undefined,
+                      modeFor("cloud", cloudPick.harness) ?? null,
                     ),
                     // The picked level (or the model's default the chip names) and the chat's account
                     // (cmux-tui/docs/model-connections.md); never this Mac's chat level.
@@ -1544,7 +1565,7 @@ export function drawPaneComposer({
                 throw error;
               });
               if (queues) {
-                startingSends.add(text, attachments, () => held, undefined, promptId);
+                startingSends.add(text, attachments, () => held, undefined, promptId, { sent: true });
                 return true;
               }
               held.catch(() => {
@@ -1606,9 +1627,19 @@ export function drawPaneComposer({
                 trustHeld.edit(promptId, edit);
                 return Promise.resolve(edit.op === "update");
               }
-              return startingSends.owns(promptId)
-                ? Promise.resolve(edit.op === "update" && startingSends.edit(promptId, edit.text))
-                : editQueued(promptId, edit);
+              // A row still waiting in the pane (startingSends.ts): Steer and Send now make it a steer in one
+              // step, its row the transcript's sent row from the press (Leo, 2026-11-30: "there are these weird
+              // two step processes like it sends a queued message then steers afterwards instead of just
+              // sending the steered thing from the satart"). Before, the pane answered false and the row
+              // waited as a queued prompt, then went as a steer once the prompts before it were taken.
+              if (startingSends.owns(promptId)) {
+                if (edit.op === "update") return Promise.resolve(startingSends.edit(promptId, edit.text));
+                // One whose send already went is acpmux's to steer, under the same prompt id.
+                if (edit.op === "send_now" || edit.op === "steer")
+                  return startingSends.steer(promptId) ? Promise.resolve(true) : editQueued(promptId, edit);
+                return Promise.resolve(false);
+              }
+              return editQueued(promptId, edit);
             }}
             // A prompt that started during its edit returns to the prompt, keeping the edit. A row still
             // waiting for a new chat gives its edit back only once it went: a refusal returned the prompt
@@ -1709,6 +1740,7 @@ export function drawPaneComposer({
                   offloadReasons,
                   moveTargets,
                   onMoveTo: (id: string) => moveChatToMachine(id, snapshot.sessionId),
+                  onMachineNotice: notices.transient,
                 })}
             // The list opened: machine status and the chat's moves are read again.
             onRefreshMachines={() => {

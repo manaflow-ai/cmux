@@ -49,7 +49,7 @@ class SelectTests(unittest.TestCase):
                   "terminal-composer-bar", "terminal-first-attach"):
             self.assertIn(f, r["flows"])
         self.assertNotIn("chat-mac-look", r["flows"])
-        self.assertIn("TerminalKeyRowOnDemandUITests", r["ui"])
+        self.assertIn("TerminalDockInsetUITests", r["ui"])
         self.assertTrue(r["build_for_testing"])
 
     def test_ios_file_matching_no_flow_runs_smoke_and_compile_only(self):

@@ -44,6 +44,7 @@
 # still running at it, leaves the held files to the run the move started, as the last round does. Without
 # it the job's timeout ended the run red: round 2 on 1038830411e3 rebuilt the full workspace from 13:32
 # to the 65-minute cancel at 13:53 (run 45994733335, 2026-11-27), though a newer run repairs that tip.
+# bash32-parse: skip (cmux-next-base-autofix.yml runs it on Linux; mapfile)
 set -euo pipefail
 
 # The whole body is read before it runs: a checkout of a newer tip rewrites this file.

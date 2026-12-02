@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
 import { Sheet } from "../../ui/Sheet";
 import { DialogButton, keyedIconProps } from "../../ui/DialogButton";
+import { ChevronLeft, ChevronRight, Close } from "../../agent-session/acpmux/conversation/icons";
 import type { Strings } from "../shared/i18n";
 import { EnvironmentNetwork, EnvironmentScript, EnvironmentValues } from "./EnvironmentFields";
 import type { EnvironmentSection } from "./environmentModel";
@@ -57,13 +58,13 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
   const deriveRetry = useAutoRetry(state.open && !!state.deriveFailed, () => void store.derive(), {
     busy: !!state.deriving,
   });
+  // One row of the grouped list (design/design-language.md "Sheets and settings lists"): the title on the
+  // left, the current value on the right (cut with an ellipsis, whole in its tooltip), a chevron.
   const row = (target: EnvironmentSection, detail: string) => (
-    <button type="button" className="env-drill" onClick={() => store.section(target)}>
-      <span>
-        <span className="env-row-title">{t(sections[target])}</span>
-        <span className="env-row-detail">{detail}</span>
-      </span>
-      <span aria-hidden="true">›</span>
+    <button type="button" className="env-drill env-row" title={detail} onClick={() => store.section(target)}>
+      <span className="env-row-title">{t(sections[target])}</span>
+      <span className="env-row-detail">{detail}</span>
+      <ChevronRight className="env-row-chevron" size={12} />
     </button>
   );
   return (
@@ -76,6 +77,8 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
       side="top"
     >
       <form
+        // Variable and secret values never go into a web swap's hand-off (swapHandoff.ts).
+        data-cmux-sensitive=""
         onSubmit={(event) => {
           event.preventDefault();
           void store.save();
@@ -89,7 +92,7 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
               aria-label={t(L.envBack)}
               onClick={() => store.section("overview")}
             >
-              ‹
+              <ChevronLeft size={14} />
             </button>
           )}
           <h2>{t(sections[section])}</h2>
@@ -100,7 +103,7 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
             disabled={state.saving}
             onClick={store.close}
           >
-            ×
+            <Close size={14} />
           </button>
         </header>
         {/* The one scroller: a fieldset clips and sizes oddly as a flex item, so it scrolls inside this. */}
@@ -112,16 +115,21 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
               <>
                 {section === "overview" && (
                   <div className="env-fields">
-                    <label className="env-field">
-                      <span>{t(L.envName)}</span>
-                      <input
-                        aria-label={t(L.envName)}
-                        value={draft.name}
-                        readOnly={original.is_default}
-                        onChange={(event) => store.edit({ name: event.target.value })}
-                      />
-                      {original.is_default && <small>{t(L.envDefaultLocked)}</small>}
-                    </label>
+                    <div className="env-group">
+                      <div className="env-rows">
+                        <label className="env-field env-row">
+                          <span className="env-row-title">{t(L.envName)}</span>
+                          <input
+                            aria-label={t(L.envName)}
+                            value={draft.name}
+                            title={original.is_default ? draft.name : undefined}
+                            readOnly={original.is_default}
+                            onChange={(event) => store.edit({ name: event.target.value })}
+                          />
+                        </label>
+                      </div>
+                      {original.is_default && <small className="env-help">{t(L.envDefaultLocked)}</small>}
+                    </div>
                     {draft.network.mode === "limited" && <p className="env-note">{t(L.envNetworkPending)}</p>}
                     <div className="env-rows">
                       {row(
@@ -189,12 +197,21 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
           </fieldset>
         </div>
         <footer className="env-actions">
-          <DialogButton dialogKey="escape" className="env-button" disabled={state.saving} onClick={store.close}>
+          <DialogButton
+            dialogKey="escape"
+            className="ui-button ui-btn env-button"
+            data-variant="subtle"
+            data-size="md"
+            disabled={state.saving}
+            onClick={store.close}
+          >
             {t(L.cancel)}
           </DialogButton>
           <DialogButton
             dialogKey="return"
-            className="env-button env-primary"
+            className="ui-button ui-btn env-button env-primary"
+            data-variant="solid"
+            data-size="md"
             type="submit"
             disabled={!draft || state.saving}
           >
