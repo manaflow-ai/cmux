@@ -285,6 +285,12 @@ fn dir_bytes(dir: &std::path::Path) -> u64 {
         .sum()
 }
 
+#[cfg(not(unix))]
+fn cpu_ms() -> f64 {
+    0.0
+}
+
+#[cfg(unix)]
 fn cpu_ms() -> f64 {
     // SAFETY: getrusage writes the struct it is given.
     let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
