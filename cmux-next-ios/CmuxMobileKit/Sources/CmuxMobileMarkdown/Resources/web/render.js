@@ -108,7 +108,7 @@
   };
   // Measuring off screen: the height a host's render posts, once the math font has loaded.
   window.cmuxMobileMeasure = async function (markdown, compact) {
-    window.cmuxMobileRender(markdown, compact, false);
+    window.cmuxMobileRender(markdown, compact);
     if (fontsLoading()) { await document.fonts.ready; }
     fitMath();
     return height();
