@@ -124,4 +124,38 @@ import Testing
         server.stop()
         #expect(access(path, F_OK) != 0, "stop removes the socket the server put back")
     }
+
+    /// The NIGHTLY's listener stopped accepting while the app ran: its read source no longer fired, nothing woke the
+    /// accept handler, and the backlog filled. The health check sees connections wait with no accept and puts a new
+    /// read source on the same socket; the socket file and its path stay.
+    @Test func aListenerWhoseSourceStopsFiringAcceptsAgain() async throws {
+        let path = temporarySocketPath()
+        let router = ControlRouter(identity: testIdentity(), executor: RecordingExecutor(), configuration: .loadTolerant)
+        let server = ControlSocketServer(configuration: .init(path: path, accessMode: .automation), router: router,
+                                         accept: { Darwin.accept($0, nil, nil) },
+                                         healthInterval: .milliseconds(200), stallConfirmation: .milliseconds(200))
+        try server.start()
+        defer { server.stop() }
+        #expect(try LineClient(path: path).send("ping") == "PONG")
+        let original = try #require(inode(path))
+
+        server.silenceAcceptSourceForTesting()
+        let client = try LineClient(path: path)  // queued in the backlog; nothing accepts it until the check does
+        #expect(client.send("ping") == "PONG")
+        #expect(try LineClient(path: path).send("ping") == "PONG", "a later connect is accepted by the new source")
+        #expect(inode(path) == original, "the socket file stays the server's own")
+    }
+
+    /// A listener paused on an accept failure whose retry never came stayed paused for good.
+    @Test func aListenerPausedWithItsRetryLostAcceptsAgain() async throws {
+        let path = temporarySocketPath()
+        let router = ControlRouter(identity: testIdentity(), executor: RecordingExecutor(), configuration: .loadTolerant)
+        let server = ControlSocketServer(configuration: .init(path: path, accessMode: .automation), router: router,
+                                         accept: { Darwin.accept($0, nil, nil) },
+                                         healthInterval: .milliseconds(200), stallConfirmation: .milliseconds(200))
+        try server.start()
+        defer { server.stop() }
+        server.pauseAcceptingWithoutRetryForTesting()
+        #expect(try LineClient(path: path).send("ping") == "PONG")
+    }
 }
