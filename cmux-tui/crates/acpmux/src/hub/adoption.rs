@@ -606,15 +606,15 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "adoption_page_tests.rs"]
 mod page_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "adoption_profile_tests.rs"]
 mod profile_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod unavailable_resume_tests {
     use super::*;
 
@@ -641,7 +641,7 @@ mod unavailable_resume_tests {
 }
 
 // The tests name Unix paths of another machine.
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::process::Command;

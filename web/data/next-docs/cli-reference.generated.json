@@ -1,20 +1,13 @@
 {
   "version": 1,
   "counts": {
-    "verbs": 922,
-    "mcp": 837
+    "verbs": 919,
+    "mcp": 834
   },
   "nouns": [
     {
       "noun": "accounts",
       "verbs": [
-        {
-          "command": "cmux accounts create-team",
-          "title": "Create Team…",
-          "id": "accounts.createTeam",
-          "mcp": true,
-          "mcpTool": "app_accounts_create_team"
-        },
         {
           "command": "cmux accounts github-connect",
           "title": "Connect GitHub",
@@ -451,13 +444,6 @@
           "id": "agentPane.toggleSessionInfo",
           "mcp": true,
           "mcpTool": "app_agent_toggle_session_info"
-        },
-        {
-          "command": "cmux agent toggle-session-recap",
-          "title": "Session Recap",
-          "id": "agentPane.toggleSessionRecap",
-          "mcp": true,
-          "mcpTool": "app_agent_toggle_session_recap"
         },
         {
           "command": "cmux agent toggle-side-tabs",
@@ -2783,13 +2769,6 @@
           "id": "pane.moveToNewWorkspace",
           "mcp": true,
           "mcpTool": "app_pane_move_to_new_workspace"
-        },
-        {
-          "command": "cmux pane move-to-workspace",
-          "title": "Move Pane to Workspace…",
-          "id": "pane.moveToWorkspace",
-          "mcp": true,
-          "mcpTool": "app_pane_move_to_workspace"
         },
         {
           "command": "cmux pane new-agent-chat-above",

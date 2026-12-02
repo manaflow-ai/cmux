@@ -1330,6 +1330,6 @@ fn text_block(text: &str) -> Vec<Value> {
     vec![json!({"type": "text", "text": text})]
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "subsessions_reply_tests.rs"]
 mod reply_tests;

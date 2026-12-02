@@ -795,22 +795,6 @@ describe("cmux VM image /tmp writer after clean (image roll 42888042827: /tmp/op
       } finally {
         stuck.kill("SIGKILL");
       }
-      // Probes that start one after another (the daemon's sequence): each one started after a signal is stopped too
-      // (roll 46309095889: the next codex probe started after TERM and outlived the single KILL).
-      const chain = spawn(
-        "bash",
-        ["-c", `for k in 1 2 3; do (cd ${JSON.stringify(dir)} && exec sleep 300); done`],
-        { cwd: os.tmpdir(), stdio: "ignore", detached: true },
-      );
-      try {
-        await new Promise((r) => setTimeout(r, 300));
-        const seq = await run(1);
-        expect(seq.stderr).toBe("");
-        expect(seq.status).toBe(0);
-        expect(seq.stdout).toContain("(stopped the rest)");
-      } finally {
-        try { process.kill(-chain.pid!, "SIGKILL"); } catch {}
-      }
       // A probe that ignores TERM is killed too.
       const deaf = spawn("bash", ["-c", "trap '' TERM; sleep 300 & wait"], { cwd: dir, stdio: "ignore" });
       try {

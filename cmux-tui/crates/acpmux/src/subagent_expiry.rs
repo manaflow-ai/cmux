@@ -352,6 +352,6 @@ impl SubagentTree {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "subagent_expiry_tests.rs"]
 mod tests;

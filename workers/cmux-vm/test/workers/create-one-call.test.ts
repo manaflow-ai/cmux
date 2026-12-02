@@ -453,28 +453,6 @@ describe("a VM found at its slug while it still boots", () => {
     expect(lines[0]).toMatchObject({ ok: true, recovered: true });
   });
 
-  it("starts one found paused after a lost create answer, then grows it and answers 201", async () => {
-    // Staging 2026-11-29 20:56-20:59Z (bench run 46309074645): creates cut under a deep create queue recovered their VM
-    // at its slug neither starting nor running, and each disk grow answered 409.
-    await harness();
-    const key = await serviceKey();
-    h.upstream.faults.lostCreateResponses = 1;
-    const provider = h.upstream.fetch;
-    h.upstream.fetch = async (request) => {
-      // The create's answer is lost (it throws), so the VM is paused however the call ends.
-      try { return await provider(request); } finally {
-        if (request.method === "POST" && new URL(request.url).pathname === "/v5/vms") for (const vm of h.upstream.vms.values()) vm.state = "paused";
-      }
-    };
-    let made: Response | undefined;
-    const lines = await createLines(async () => { made = await imageCreate(key, SIZE); });
-    expect(made?.status).toBe(201);
-    expect(record(await made!.json())["resources"]).toMatchObject(SIZE);
-    expect(providerCreates()).toHaveLength(1);
-    expect(providerResizes()).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ ok: true, recovered: true, growFoundState: "paused", growStarted: true });
-  });
-
   it("grows a VM the create answered with at once, without reading it again", async () => {
     await harness();
     const key = await serviceKey();

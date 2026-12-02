@@ -57,8 +57,6 @@ type Stage =
 const SIGN_IN_LABEL = {
   claude: "turn.signIn.claude",
   codex: "turn.signIn.codex",
-  gemini: "turn.signIn.openPage",
-  antigravity: "turn.signIn.openPage",
   grok: "turn.signIn.grok",
   cursor: "turn.signIn.cursor",
 } as const satisfies Partial<Record<SignIn["agent"], StringKey>>;
@@ -74,8 +72,6 @@ const FAILURE_COPY: Record<LoginFailure, StringKey> = {
   unknown_session: "turn.signIn.error.unknownSession",
   unsupported: "turn.signIn.error.failed",
   no_gateway: "turn.signIn.error.noGateway",
-  device_auth_off: "turn.signIn.error.deviceAuthOff",
-  denied: "turn.signIn.error.denied",
   failed: "turn.signIn.error.failed",
 };
 
@@ -368,7 +364,7 @@ export function CloudSignIn({
   // Each agent's ways in: its own sign-in page (all but Gemini) and a saved key (all but Grok and
   // Cursor).
   const agent = signIn.agent;
-  const pageLabel = agent === "opencode" ? undefined : SIGN_IN_LABEL[agent];
+  const pageLabel = agent === "gemini" || agent === "opencode" ? undefined : SIGN_IN_LABEL[agent];
   // Where the agent's key is made (OpenCode's opencode.ai/auth), opened on this Mac.
   const keyPage = KEY_PAGE[agent];
   const offersPage = !keyOnly && signsInByPage(agent) && pageLabel !== undefined;

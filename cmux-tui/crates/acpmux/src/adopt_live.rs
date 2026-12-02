@@ -332,6 +332,6 @@ fn acpmux_tree(procs: &[Proc]) -> HashSet<u32> {
     tree
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "adopt_live_tests.rs"]
 mod tests;

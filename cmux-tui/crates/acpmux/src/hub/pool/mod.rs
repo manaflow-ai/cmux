@@ -65,7 +65,6 @@ pub use reserved::parse_shapes as parse_home_shapes;
 pub use spare::person_spare_shapes;
 #[cfg(test)]
 pub(super) use start::held_reports_full_access;
-pub(super) use start::{end_pooled, end_pooled_host};
 
 /// How often a pooled start reports that it is still waiting. This is a
 /// progress signal, not a deadline for a live harness.
@@ -107,8 +106,6 @@ pub(crate) struct PoolState {
     stop: Notify,
     /// The newest `_acpmux/prewarm`; an older debounced hint is dropped.
     hint_gen: AtomicU64,
-    /// Per-harness auth invalidation epoch (`pool_evict_harness`).
-    harness_gen: StdMutex<HashMap<String, u64>>,
     auth: auth::AuthCache,
     /// Per cwd: the (harness, preset) of the newest new session there and
     /// of the one before it (the last-used role).
@@ -119,14 +116,6 @@ pub(crate) struct PoolState {
     starting: StdMutex<HashMap<String, HostRecord>>,
     /// Keys whose session alone is over the RSS cap: never started again.
     oversize: StdMutex<std::collections::HashSet<PoolKey>>,
-    /// `session/new` claims waiting on a warming entry, by its key (`pool_claim`'s
-    /// `Take::Warming`). A pooled Claude Code a person's start already waits on skips its warm
-    /// call (`start.rs` `warm_claude`), and one under way stops being waited on when a claim
-    /// arrives (`claim_arrived`): the start would otherwise pay the warm call's API round trip,
-    /// up to `WARM_BOUND`, on top of the agent boot (run 46309451110: a warm `session_new` of
-    /// 7532 ms against 1.7 to 3.7 s cold).
-    claim_waits: StdMutex<HashMap<PoolKey, usize>>,
-    claim_arrived: Notify,
     /// The harness shapes `pool-spares.json` holds, read once on first use (`spare.rs`).
     spares: StdMutex<Option<Vec<spare::Remembered>>>,
     /// Held across a write of `pool-spares.json`, so the newest list is the one written.
@@ -144,7 +133,6 @@ pub(crate) struct PoolState {
     spare_guard: StdMutex<spare_guard::SpareGuard>,
     /// The one budget every background start spends (`breaker.rs`).
     breaker: StdMutex<breaker::StartBreaker>,
-    reserved_claude_auth: StdMutex<std::collections::BTreeMap<String, String>>,
 }
 
 type Spec = (String, Option<String>);
@@ -159,14 +147,11 @@ impl PoolState {
             stopping: AtomicBool::new(false),
             stop: Notify::new(),
             hint_gen: AtomicU64::new(0),
-            harness_gen: StdMutex::new(HashMap::new()),
             auth: auth::AuthCache::default(),
             recent: StdMutex::new(HashMap::new()),
             rss: StdMutex::new(Arc::new(tree_rss_bytes)),
             starting: StdMutex::new(HashMap::new()),
             oversize: StdMutex::new(Default::default()),
-            claim_waits: StdMutex::new(HashMap::new()),
-            claim_arrived: Notify::new(),
             spares: StdMutex::new(None),
             spare_file: StdMutex::new(()),
             spare_restart: StdMutex::new(Vec::new()),
@@ -175,7 +160,6 @@ impl PoolState {
             breaker: StdMutex::new(breaker::StartBreaker::default()),
             spare_presence_retry_at: StdMutex::new(None),
             spare_guard: StdMutex::new(Default::default()),
-            reserved_claude_auth: StdMutex::new(Default::default()),
         }
     }
 }
@@ -221,8 +205,6 @@ pub(super) struct Pooled {
     /// When it became ready on the hub's clock (`pool_want`), so an end soon after counts as
     /// churn (`breaker.rs`).
     ready_at: Duration,
-    /// The harness's invalidation epoch when this entry was accepted (`pool_evict_harness`).
-    harness_epoch: u64,
 }
 
 impl Pooled {
@@ -272,9 +254,6 @@ pub struct PrewarmRequest {
     pub cwd: Option<PathBuf>,
     /// Answer once the hinted entry is ready or failed (tests, benchmarks).
     pub wait: bool,
-    /// Skip `pool.debounce_ms` and start warming immediately (committed Cloud chat prewarms
-    /// where `agent-session-start` follows within milliseconds and would otherwise miss the pool).
-    pub immediate: bool,
     /// Take the hint back instead (the person cleared a new chat's prompt or
     /// closed it unsent): the entry ends unless another role wants it.
     pub release: bool,
@@ -376,7 +355,7 @@ fn tool_servers(
     names.join(",")
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "suggestions_tests.rs"]
 mod suggestions_tests;
 
@@ -396,14 +375,14 @@ pub(super) fn started_on(
     (model, set(current_effort(draft)))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "key_tests.rs"]
 mod key_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "model_tests.rs"]
 mod model_tests;
 
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 mod prewarm_tests;
 
 /// The pool's one-reaper claim (`PoolState::reaper`), held by the running reaper task. Dropping
@@ -673,10 +652,12 @@ impl Hub {
             draft.cmux_context = Some(crate::context_inventory::snapshot_session(&draft, &cfg));
         }
         draft.workspace_id = shape.workspace_id.clone();
-        if r.profile.kind == crate::config::HarnessKind::ClaudeStdio || family == "claude" {
-            draft.session_env = shape.claude_auth.clone();
-        }
-        // Pooled entries start as a person's chat (`sr2_priority::mark`, `key_env`).
+        draft.session_env = shape.claude_auth.clone();
+        // The pool is the person's (an agent's create warms nothing, `lifecycle.rs`; a pooled
+        // Claude Code starts for the person, `start.rs`): an entry starts as a person's chat
+        // would, so its agent asks sr2 for the person's reserve (`sr2_priority::mark`) like the
+        // chat that takes it. Drafted with no creator, it ran without, and its key (which hashed
+        // the mark, `key_env`) never matched a person's chat.
         draft.created_by = Some(crate::store::CreatedBy {
             kind: crate::store::CreatorKind::Person,
             workspace: shape.workspace_id.clone(),
@@ -731,12 +712,7 @@ impl Hub {
             return Ok(json!({"accepted": false, "reason": reason}));
         }
         let generation = self.pool.hint_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let epochs = self.pool_harness_epochs();
-        let debounce = if req.immediate {
-            Duration::ZERO
-        } else {
-            Duration::from_millis(self.config.read().await.pool.debounce_ms)
-        };
+        let debounce = Duration::from_millis(self.config.read().await.pool.debounce_ms);
         let hub = self.clone();
         let PrewarmRequest { harness, preset, wait, trust_gate, trust_web, shape, .. } = req;
         let task = tokio::spawn(async move {
@@ -745,9 +721,7 @@ impl Hub {
                 let at = clock.now() + debounce;
                 clock.sleep_until(at).await;
             }
-            if hub.pool.hint_gen.load(Ordering::SeqCst) != generation
-                || harness.as_deref().is_some_and(|h| hub.pool_harness_evicted(h, &epochs))
-            {
+            if hub.pool.hint_gen.load(Ordering::SeqCst) != generation {
                 return Ok(None);
             }
             hub.wait_startup().await;
@@ -764,10 +738,7 @@ impl Hub {
                 }
             }
             let key = spec.key.clone();
-            let epoch = epochs.get(&key.harness).copied().unwrap_or(0);
-            if !hub.pool_want_checked(Role::Hinted, spec, Some(epoch)).await {
-                return Ok(None);
-            }
+            hub.pool_want(Role::Hinted, spec).await;
             Ok::<_, RpcError>(Some(key))
         });
         if !wait {
@@ -810,28 +781,15 @@ impl Hub {
 
     /// Point `role` at `spec` and start it when nothing holds it.
     async fn pool_want(self: &Arc<Self>, role: Role, spec: PoolSpec) {
-        self.pool_want_checked(role, spec, None).await;
-    }
-
-    /// [`pool_want`], aborting without inserting if `spec.key.harness` was evicted after
-    /// `expected_epoch`. Returns whether the want was accepted.
-    pub(super) async fn pool_want_checked(
-        self: &Arc<Self>,
-        role: Role,
-        spec: PoolSpec,
-        expected_epoch: Option<u64>,
-    ) -> bool {
-        let harness_epoch =
-            expected_epoch.unwrap_or_else(|| self.pool_harness_gen(&spec.key.harness));
         // MDM's off as this pooled start begins: its one read, first, before any await or pool
         // lock (reviews 76 and 124), which every check of the start takes, at completion too
         // (reviews 73, 75 and 77 of #23322).
         let off = self.off_latch();
         if !self.pool_enabled().await {
-            return false;
+            return;
         }
         if lock(&self.pool.oversize).contains(&spec.key) {
-            return false;
+            return;
         }
         let (idle, spare_idle, per_harness) = {
             let cfg = self.config.read().await;
@@ -844,9 +802,6 @@ impl Hub {
         let now = lock(&self.clock).now();
         let wanted = {
             let mut pool = lock(&self.pool.pool);
-            if self.pool_harness_gen(&spec.key.harness) != harness_epoch {
-                return false;
-            }
             pool.set_idle(idle);
             pool.set_spare_idle(spare_idle);
             pool.set_hinted_per_harness(per_harness);
@@ -854,12 +809,12 @@ impl Hub {
         };
         self.pool_end_unused(wanted.evicted);
         self.start_pool_reaper();
-        let Some(generation) = wanted.start else { return true };
+        let Some(generation) = wanted.start else { return };
         // Every background start spends the breaker's budget (`breaker.rs`); over it, or while
         // it is tripped, the key stays wanted with nothing started.
         if !lock(&self.pool.breaker).admit(&spec.key.harness, now) {
             lock(&self.pool.pool).failed(&spec.key, generation);
-            return true;
+            return;
         }
         #[cfg(debug_assertions)]
         crate::hub::full_access_bound::POOL_STARTS.send_modify(|n| *n += 1);
@@ -880,13 +835,10 @@ impl Hub {
                         // slips between. The start-mode state's lock is never taken under the pool
                         // lock (review 76).
                         let mut pool = lock(&hub.pool.pool);
-                        if (off.off() && p.runs_full_access(&spec.spawn.argv))
-                            || hub.pool_harness_gen(&spec.key.harness) != harness_epoch
-                        {
+                        if off.off() && p.runs_full_access(&spec.spawn.argv) {
                             pool.failed(&spec.key, generation);
                             Some(p)
                         } else {
-                            p.harness_epoch = harness_epoch;
                             pool.complete(&spec.key, generation, p, now)
                         }
                     };
@@ -903,7 +855,6 @@ impl Hub {
                 }
             }
         });
-        true
     }
 
     /// An entry became ready: measure the pool, keep it under the RSS cap
@@ -987,11 +938,7 @@ impl Hub {
             // pool lock, as at completion (`pool_want`), so a drain after this one finds it.
             let latch = self.off_latch();
             let mut pool = lock(&self.pool.pool);
-            if latch.off()
-                || p.lived_through_off()
-                || p.reported_off.load(Ordering::SeqCst)
-                || self.pool_harness_gen(&key.harness) != p.harness_epoch
-            {
+            if latch.off() || p.lived_through_off() || p.reported_off.load(Ordering::SeqCst) {
                 Some(p)
             } else {
                 pool.restore(&key, p, now)
@@ -1049,8 +996,6 @@ impl Hub {
     /// which the new session takes; None starts cold.
     /// `asked`: the answer the claim's spec asked for the person's own `cmux` entry, with its
     /// launch, whether or not a spare was found, so the session's first start reuses it.
-    /// `missed`: on None, which way the claim missed ([`claim_miss`]), so a cold start's
-    /// `startPoolWhy` says why it paid the agent boot (a Cloud start's row, goal M3 4 s p95).
     pub(super) async fn pool_claim(
         &self,
         meta: &SessionMeta,
@@ -1058,7 +1003,6 @@ impl Hub {
         defaults_env: &std::collections::BTreeMap<String, String>,
         credential: Option<&crate::agent_credentials::AgentCredential>,
         asked: &mut Option<crate::agent_tools::AskedFor>,
-        missed: &mut Option<String>,
     ) -> Option<String> {
         // MDM's off as this claim begins: its one read, first, before any await or pool lock
         // (reviews 76 and 122), kept with the entry it claims (`Pooled::claimed_under`, review 121
@@ -1069,7 +1013,6 @@ impl Hub {
         self.claim_blip_seam().await;
         // REMOTE-FLOOR v3: a remote-origin chain is never served.
         if meta.remote_origin || !self.pool_enabled().await {
-            *missed = Some("pool_off".into());
             return None;
         }
         // A preset with a start mode or an approval starts cold: the approval
@@ -1081,13 +1024,9 @@ impl Hub {
         if let Some(name) = &meta.preset
             && self.config.read().await.presets.get(name).is_some_and(approved)
         {
-            *missed = Some("preset_approval".into());
             return None;
         }
-        let Ok(spec) = self.pool_spec_for(meta, profile, defaults_env, credential).await else {
-            *missed = Some("no_spec".into());
-            return None;
-        };
+        let spec = self.pool_spec_for(meta, profile, defaults_env, credential).await.ok()?;
         if spec.answer.get().is_some() {
             *asked = Some(crate::agent_tools::AskedFor {
                 cwd: spec.draft.cwd.clone(),
@@ -1101,7 +1040,7 @@ impl Hub {
             // warmed with its own credential is its, and the folder's spare stays.
             // A Claude auth choice is the same: its entry is the hint's, never the plain spare.
             let plain = credential.is_none() && meta.session_env.is_empty();
-            let (took, harness_epoch) = self.pool_take_with_epoch(&spec.key, plain);
+            let took = lock(&self.pool.pool).take_or_keep(&spec.key, plain);
             match took {
                 Take::Ready(mut p) => {
                     #[cfg(debug_assertions)]
@@ -1124,7 +1063,6 @@ impl Hub {
                             "a pooled agent host is no longer live; it ends and the session starts on a fresh host"
                         );
                         self.pool_discard(vec![p]);
-                        *missed = Some("host_not_live".into());
                         return None;
                     }
                     // A delivery or revocation since its key was made (also
@@ -1133,14 +1071,12 @@ impl Hub {
                     if p.key.machine != crate::vault::machine_stamp() {
                         tracing::info!(harness = %spec.key.harness, "pooled session discarded: the machine's delivered secrets changed");
                         self.pool_discard(vec![p]);
-                        *missed = Some("secrets_changed".into());
                         return None;
                     }
                     // `stop_pool` may have drained the pool and the claims
                     // while the entry was out of both.
                     if self.pool.stopping.load(Ordering::SeqCst) {
                         self.pool_discard(vec![p]);
-                        *missed = Some("pool_stopping".into());
                         return None;
                     }
                     #[cfg(unix)]
@@ -1151,11 +1087,7 @@ impl Hub {
                     let id = p.session_id.clone();
                     p.claimed_under = Some(off.clone());
                     p.codex_answer = Some(spec.answer.clone());
-                    if let Err(p) = self.pool_insert_claimed(id.clone(), p, harness_epoch) {
-                        self.pool_discard(vec![p]);
-                        *missed = Some("auth_evicted".into());
-                        return None;
-                    }
+                    lock(&self.pool.claimed).insert(id.clone(), p);
                     // A home chat took the machine's reserved warm agent: the next home chat's
                     // folder is reserved and warmed now, so it starts warm too.
                     let (reserved, ended) = lock(&self.pool.pool).end_reserved(&spec.key);
@@ -1167,41 +1099,21 @@ impl Hub {
                 }
                 Take::Discard(old, fields) => {
                     tracing::info!(harness = %spec.key.harness, differing = %fields.join(","), "pooled session discarded: its key changed");
-                    *missed = Some(claim_miss_key_changed(&fields));
                     self.pool_discard(old.into_iter().collect());
                     return None;
                 }
-                Take::Miss => {
-                    *missed = Some("no_entry".into());
-                    return None;
-                }
+                Take::Miss => return None,
                 Take::Warming(mut settled) => {
                     // A live warming start is still the session the caller
                     // asked for. Wait for its process to settle; a failed or
                     // exited start notifies this watcher and the next pass
-                    // falls back to a cold start. While it waits, the entry's
-                    // warm call is not waited on (`claim_waits`).
-                    let _waiting = self.pool_claim_waiting(&spec.key);
+                    // falls back to a cold start.
                     if settled.changed().await.is_err() {
-                        *missed = Some("warming_ended".into());
                         return None;
                     }
                 }
             }
         }
-    }
-
-    /// Count a claim waiting on `key`'s warming entry until the guard drops, and wake a warm
-    /// call under way for it (`start.rs` `warm_claude`).
-    fn pool_claim_waiting(&self, key: &PoolKey) -> ClaimWaiting<'_> {
-        *lock(&self.pool.claim_waits).entry(key.clone()).or_insert(0) += 1;
-        self.pool.claim_arrived.notify_waiters();
-        ClaimWaiting { hub: self, key: key.clone() }
-    }
-
-    /// Whether a `session/new` claim waits on `key`'s warming entry now.
-    pub(super) fn pool_claim_waits(&self, key: &PoolKey) -> bool {
-        lock(&self.pool.claim_waits).get(key).is_some_and(|n| *n > 0)
     }
 
     /// The name the claimed pooled session for `id` was started with.
@@ -1286,7 +1198,7 @@ impl Hub {
         // As in `start_hosted`: the session's old host is gone, so a host this build could not
         // speak to no longer counts, cleared before the pooled record goes live so no off push in
         // between ends the pooled agent for it (#26337).
-        session.floor.new_host_here();
+        session.floor.unjudged_host.store(false, Ordering::SeqCst);
         if let Err(e) = agent_host::promote(&pool_dir(), &agent_host::hosts_dir(), &p.record) {
             self.scope.spawn_named("end-pooled", end_pooled(p));
             return Err(e);
@@ -1302,7 +1214,7 @@ impl Hub {
         if session.read_meta(|m| m.remote_origin) {
             started.set("remoteEnvPolicy", crate::agent::REMOTE_ENV_POLICY_ID.into());
         }
-        self.append_host_started(session, started);
+        self.append(session, "mux", "host_started", started);
         // Its first adoption resumes from a checkpoint, not the whole log (`checkpoint.rs`).
         self.prime_adoption_checkpoint(session, &p.record.incarnation);
         // A new host: its log is read back again under MDM's off, no end is pending for it, and
@@ -1405,14 +1317,11 @@ impl Hub {
             e.1.clone()
         };
         let Some((harness, preset)) = previous else { return };
-        let epoch = self.pool_harness_gen(&harness);
         let hub = self.clone();
         let cwd = m.cwd;
         tokio::spawn(async move {
             match hub.pool_spec(Some(harness), preset, cwd).await {
-                Ok(spec) => {
-                    hub.pool_want_checked(Role::LastUsed, spec, Some(epoch)).await;
-                }
+                Ok(spec) => hub.pool_want(Role::LastUsed, spec).await,
                 Err(e) => tracing::debug!("last-used harness not poolable: {}", e.message),
             }
         });
@@ -1428,7 +1337,14 @@ impl Hub {
         }
         let bound = |key: &PoolKey| key.binding.as_deref().is_some_and(|b| bindings.contains(b));
         self.pool.hint_gen.fetch_add(1, Ordering::SeqCst);
-        self.pool_evict_where(None, bound);
+        let mut ended = lock(&self.pool.pool).remove_keys(bound);
+        {
+            let mut claimed = lock(&self.pool.claimed);
+            let ids: Vec<String> =
+                claimed.iter().filter(|(_, p)| bound(&p.key)).map(|(id, _)| id.clone()).collect();
+            ended.extend(ids.iter().filter_map(|id| claimed.remove(id)));
+        }
+        self.pool_discard(ended);
     }
 
     /// Config reload: every entry ends; none started under the old catalog
@@ -1568,6 +1484,23 @@ impl Drop for ClaimGuard {
     }
 }
 
+/// End one pooled session: continue a parked harness, end it through its
+/// host, then by nonce proof if the host still runs.
+pub(super) async fn end_pooled(p: Pooled) {
+    #[cfg(unix)]
+    if p.parked {
+        signal_harness(&p.record, libc::SIGCONT);
+    }
+    let _ = tokio::time::timeout(END_GRACE, p.child.terminate(END_GRACE)).await;
+    end_pooled_host_only(&p.record).await;
+    // Its `cmux` server, which the daemon runs (`mcp_gateway.rs`), goes with the harness.
+    crate::mcp_gateway::pooled_ended(
+        &crate::config::home(),
+        &p.session_id,
+        p.claimed_under.is_some(),
+    );
+}
+
 /// Debug builds only: the mode in the file `ACPMUX_TEST_POOL_ADOPT_REPORT_FILE` names is held as a
 /// report of `p`'s harness that came after the take's check and before its lines go to the chat
 /// (review 71 of #23322); the chat's own reading of it never comes. Release builds have no seam.
@@ -1638,48 +1571,34 @@ fn hold_mode_report(p: &Pooled, mode: &str) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+/// End a pooled host by nonce proof (when it still runs) and remove its
+/// pool-directory files.
+async fn end_pooled_host(record: &HostRecord) {
+    end_pooled_host_only(record).await;
+    // No chat claimed it: its `cmux` server and MCP config go too (`mcp_gateway::pooled_ended`).
+    crate::mcp_gateway::pooled_ended(&crate::config::home(), &record.session_id, false);
+}
+
+/// [`end_pooled_host`] without the session's MCP side, for [`end_pooled`], which knows whether a
+/// chat claimed it.
+async fn end_pooled_host_only(record: &HostRecord) {
+    let dir = pool_dir();
+    if agent_host::liveness(&dir, &record.session_id, &record.start_nonce) != Liveness::Dead {
+        super::hosts::end_host_blocking(
+            dir.clone(),
+            record.session_id.clone(),
+            Some(record.start_nonce.clone()),
+            Some(record.host_pid),
+        )
+        .await;
+    }
+    // A host killed outright ended nothing under it, and its harness exits on the closed pipe:
+    // a helper that left the group is found only by the host's mark.
+    let nonce = record.start_nonce.clone();
+    let _ = tokio::task::spawn_blocking(move || agent_host::end_left_behind(&nonce)).await;
+    agent_host::remove_artifacts(&dir, record);
+}
+
+#[cfg(test)]
 #[path = "reaper_claim_tests.rs"]
 mod reaper_claim_tests;
-
-/// A key-changed miss as `startPoolWhy` reads it: `key_changed` then each differing
-/// [`PoolKey`] field in snake_case (`key_changed,machine,tool_servers`), within the 200 bytes
-/// cmux-tui-core's start note takes.
-pub(crate) fn claim_miss_key_changed(fields: &[&str]) -> String {
-    let mut out = String::from("key_changed");
-    for f in fields {
-        let mut snake = String::new();
-        for c in f.chars() {
-            if c.is_ascii_uppercase() {
-                snake.push('_');
-                snake.push(c.to_ascii_lowercase());
-            } else if c.is_ascii_lowercase() {
-                snake.push(c);
-            }
-        }
-        if out.len() + 1 + snake.len() > 200 {
-            break;
-        }
-        out.push(',');
-        out.push_str(&snake);
-    }
-    out
-}
-
-/// A claim counted in `claim_waits` until it stops waiting (`Hub::pool_claim_waiting`).
-struct ClaimWaiting<'a> {
-    hub: &'a Hub,
-    key: PoolKey,
-}
-
-impl Drop for ClaimWaiting<'_> {
-    fn drop(&mut self) {
-        let mut waits = lock(&self.hub.pool.claim_waits);
-        if let Some(n) = waits.get_mut(&self.key) {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
-                waits.remove(&self.key);
-            }
-        }
-    }
-}

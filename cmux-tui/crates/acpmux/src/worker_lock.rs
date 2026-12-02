@@ -90,6 +90,6 @@ impl<T> RwLock<T> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "worker_lock_tests.rs"]
 mod tests;

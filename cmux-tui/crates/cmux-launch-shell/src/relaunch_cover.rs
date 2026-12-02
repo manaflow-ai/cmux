@@ -20,14 +20,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::plan::{Display, Frame, png_size};
 
-/// The manifest format this build writes. It reads every version from 1 up to this one, and a
-/// newer one whose writer says this version can read it (`readable_by`).
+/// The manifest format this build reads and writes. Any other version is dropped.
 pub const MANIFEST_VERSION: u32 = 1;
-/// The oldest manifest version that can read what this build writes, written as `readable_by`.
-/// An additive change (a new field, a new cause) raises `MANIFEST_VERSION` and keeps this; only a
-/// change an older reader would draw wrongly (a frame's unit, a picture's layout) raises it. An
-/// update's relaunch and a rollback's then both keep the cover instead of a blank start.
-pub const MANIFEST_READABLE_BY: u32 = 1;
 /// The manifest's file name inside the cover folder.
 pub const MANIFEST_FILE: &str = "manifest.json";
 /// A cover older than this when the new process reads it is never shown: whatever the person did
@@ -60,9 +54,6 @@ pub enum CoverCause {
     Update,
     /// `cmux app quit --keep-sessions` (scripts, `nightly-swap`, `cmux app try`).
     KeepSessionsQuit,
-    /// A cause a newer build added. The cover still shows: the cause is for diagnostics.
-    #[serde(other)]
-    Unknown,
 }
 
 /// A rectangle as serialized: AppKit screen points for a window, top-left content points for a
@@ -118,10 +109,6 @@ pub struct CoverWindow {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CoverManifest {
     pub version: u32,
-    /// The oldest reader version that reads this manifest right ([`MANIFEST_READABLE_BY`] when
-    /// this build wrote it). Missing (a build before it was added) means `version` itself.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub readable_by: Option<u32>,
     pub cause: CoverCause,
     /// Wall clock, ms since the Unix epoch, when the pictures were taken.
     pub written_at_ms: u64,
@@ -134,7 +121,7 @@ impl CoverManifest {
     /// Whether every name in it is safe to join to the cover folder and every number usable.
     pub fn is_well_formed(&self) -> bool {
         let mut ids = BTreeSet::new();
-        self.readable_here()
+        self.version == MANIFEST_VERSION
             && self.windows.iter().all(|w| {
                 is_component(&w.id)
                     && is_component(&w.image)
@@ -146,14 +133,6 @@ impl CoverManifest {
                     && w.surfaces.iter().all(|s| !s.id.is_empty() && s.rect.usable())
             })
             && self.windows.iter().filter(|w| w.key).count() <= 1
-    }
-
-    /// Whether this build reads this manifest's version: any version from 1 to
-    /// [`MANIFEST_VERSION`], or a newer one whose `readable_by` is at most it.
-    pub fn readable_here(&self) -> bool {
-        self.version >= 1
-            && (self.version <= MANIFEST_VERSION
-                || self.readable_by.is_some_and(|oldest| (1..=MANIFEST_VERSION).contains(&oldest)))
     }
 
     pub fn to_json(&self) -> String {
@@ -176,15 +155,6 @@ pub fn write(dir: &Path, manifest: &CoverManifest) -> std::io::Result<PathBuf> {
     let temporary = dir.join(format!("{MANIFEST_FILE}.{}.tmp", std::process::id()));
     {
         let mut file = fs::File::create(&temporary)?;
-        // This build's version says which older readers can read it (an app that writes
-        // through the FFI sends no `readable_by`).
-        let stamped;
-        let manifest = if manifest.version == MANIFEST_VERSION && manifest.readable_by.is_none() {
-            stamped = CoverManifest { readable_by: Some(MANIFEST_READABLE_BY), ..manifest.clone() };
-            &stamped
-        } else {
-            manifest
-        };
         file.write_all(manifest.to_json().as_bytes())?;
         file.sync_all()?;
     }

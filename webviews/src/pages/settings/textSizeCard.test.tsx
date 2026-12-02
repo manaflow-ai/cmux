@@ -19,20 +19,18 @@ const value = (key: string) => page!.store.getSnapshot().rows.get(key)?.value ??
 const size = (id: string) => page!.container.querySelector<HTMLInputElement>(`input[data-text-size="${id}"]`)!;
 const density = (id: string) => page!.container.querySelector<HTMLInputElement>(`input[data-density-choice="${id}"]`)!;
 
-test("Appearance opens on the Text Size card with all five densities", async () => {
-  page = await renderPage({ path: "/settings/appearance", mock: { values: { [DENSITY_KEY]: "cozy" } } });
-  const section = page.container.querySelector<HTMLElement>(".section[data-section='appearance']")!;
+test("General opens on the Text Size card, ahead of every other card", async () => {
+  page = await renderPage({ path: "/settings/general", mock: { values: { [DENSITY_KEY]: "cozy" } } });
+  const section = page.container.querySelector<HTMLElement>(".section[data-section='general']")!;
   const cards = [...section.querySelectorAll<HTMLElement>("[data-card]")].map((card) => card.dataset.card);
   expect(cards[0]).toBe("textSize");
   // Unset is Default, and Default is checked.
   expect(size("default").checked).toBe(true);
   expect(density("cozy").checked).toBe(true);
-  expect(density("ultraCompact")).not.toBeNull();
-  expect(density("spacious")).not.toBeNull();
 });
 
 test("a size writes the chrome text size in points over the density's own, and Default removes it", async () => {
-  page = await renderPage({ path: "/settings/appearance", mock: { values: { [DENSITY_KEY]: "cozy" } } });
+  page = await renderPage({ path: "/settings/general", mock: { values: { [DENSITY_KEY]: "cozy" } } });
   // Default density draws 14 pt chrome text: Larger is two points over it, Largest four.
   await click(size("larger"));
   expect(value(TEXT_SIZE_KEY)).toBe(16);
@@ -44,7 +42,7 @@ test("a size writes the chrome text size in points over the density's own, and D
 });
 
 test("the density choice writes appearance.density, and sizes follow the new density's text", async () => {
-  page = await renderPage({ path: "/settings/appearance", mock: { values: { [DENSITY_KEY]: "cozy" } } });
+  page = await renderPage({ path: "/settings/general", mock: { values: { [DENSITY_KEY]: "cozy" } } });
   await click(density("compact"));
   expect(value(DENSITY_KEY)).toBe("compact");
   // Compact draws 12.6 pt: Large is a whole point over it, rounded.

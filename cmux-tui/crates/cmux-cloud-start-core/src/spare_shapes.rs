@@ -100,29 +100,6 @@ fn quote(s: &str) -> String {
 /// [`crate::machine_route::GUEST`] does. A shape `warm-home` would refuse is left out, so one odd
 /// entry never costs the warm; it prints nothing when the machine's cmux-tui predates the verb.
 pub fn warm_home_command(shapes: &[Shape]) -> String {
-    warm_home_command_with(shapes, &[])
-}
-
-/// [`warm_home_command`], first writing the person's `setup` files
-/// ([`crate::spare_setup::read`]) as the same user, so the agents it warms start with them.
-pub fn warm_home_command_with(shapes: &[Shape], setup: &[crate::spare_setup::SetupFile]) -> String {
-    warm_home_command_for(shapes, setup, None)
-}
-
-/// [`warm_home_command_with`], also naming the explicit Claude auth choice (`"team"` or `"own"`)
-/// a home chat will send on `session/new`, so the warmed Claude matches its `PoolKey.auth`. Falls
-/// back to the plain command when an older machine's `cmux-tui` predates the flag.
-pub fn warm_home_command_for(
-    shapes: &[Shape],
-    setup: &[crate::spare_setup::SetupFile],
-    claude_auth: Option<&str>,
-) -> String {
-    let lines = crate::spare_setup::write_lines(setup);
-    let write = if lines.is_empty() {
-        String::new()
-    } else {
-        format!("\"$@\" sh -c {} 2>/dev/null; ", quote(&format!("{lines}true")))
-    };
     let args: String = shapes
         .iter()
         .filter(|s| harness_ok(&s.harness) && s.model.as_deref().is_none_or(model_ok))
@@ -132,23 +109,11 @@ pub fn warm_home_command_for(
             None => format!(" --shape {}", quote(&s.harness)),
         })
         .collect();
-    let auth_flag = match claude_auth {
-        Some("team") => Some("--claude-team-route"),
-        Some("own") => Some("--claude-machine-login"),
-        _ => None,
-    };
-    let warm = match auth_flag {
-        Some(flag) => format!(
-            "\"$@\" \"$c\" acp --json warm-home --wait{args} {flag} 2>/dev/null; \
-             rc=$?; [ \"$rc\" = 2 ] && \"$@\" \"$c\" acp --json warm-home --wait{args} 2>/dev/null"
-        ),
-        None => format!("\"$@\" \"$c\" acp --json warm-home --wait{args} 2>/dev/null"),
-    };
     format!(
         "c=/home/cmux/.cmux/bin/cmux-tui; [ -x \"$c\" ] || c=cmux-tui; \
 if [ \"$(id -u)\" = 0 ] && id cmux >/dev/null 2>&1; then \
 set -- setpriv --reuid=cmux --regid=cmux --init-groups env HOME=/home/cmux USER=cmux LOGNAME=cmux; \
-else set --; fi; {write}{warm}; true"
+else set --; fi; \"$@\" \"$c\" acp --json warm-home --wait{args} 2>/dev/null; true"
     )
 }
 

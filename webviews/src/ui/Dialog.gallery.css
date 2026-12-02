@@ -8,12 +8,12 @@
 }
 
 .dialog-gallery-title {
-  margin: 0 0 var(--ds-space-fixed-1);
+  margin: 0 0 4px;
   font-size: var(--text-title);
   font-weight: 600;
 }
 
 .dialog-gallery-description {
-  margin: 0 0 var(--ds-space-fixed-3);
+  margin: 0 0 12px;
   color: var(--cmux-text-secondary, GrayText);
 }

@@ -369,7 +369,7 @@ impl Hub {
         self.session_log(session).await;
         self.wait_adopted(session).await;
         if session.read_meta(|m| m.status) == SessionStatus::Closed {
-            return Err(super::super::queue::closed_error(session));
+            return Err(super::super::queue::closing_error());
         }
         if session.moving().is_some() {
             return Err(super::super::queue::moving_error(session));
@@ -569,6 +569,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "inbox_digest_tests.rs"]
 mod tests;

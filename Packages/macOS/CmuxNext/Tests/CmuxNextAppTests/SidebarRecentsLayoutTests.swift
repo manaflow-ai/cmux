@@ -146,7 +146,7 @@ import Testing
         let keys = Self.keys(Self.options(openProjects: true), Self.manyGroups())
         #expect(Set(keys).count == keys.count)
     }
-    /// With the Archive section on, archived groups leave the sidebar (cmux#51635): Recents draws none of them, and they add no Show more.
+    /// Archived groups leave the sidebar (cmux#51635): Recents draws none of them, and they add no Show more.
     @Test func archivedGroupsLeaveTheSidebar() {
         let archived: [SidebarNode] = (0..<7).map { index in
             var member = Self.ws("a\(index)")
@@ -157,7 +157,6 @@ import Testing
         }
         var o = Self.options()
         o.foldsDone = true
-        o.archiveSection = true // off by default since `sinksArchived`
         let keys = Self.keys(o, [SidebarSection(kind: .machine(Self.local), nodes: [.workspace(Self.ws("x"))] + archived)])
         #expect(!keys.contains { if case .group = $0 { true } else { false } })
         #expect(keys.contains(Self.w("x")))

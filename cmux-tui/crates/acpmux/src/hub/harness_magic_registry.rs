@@ -47,7 +47,6 @@ pub(crate) const FEATURES: &[Feature] = &[
 /// One step a settled turn's `turn_result` goes through before it is written: a feature's
 /// counters or verdict onto it. `name` only tells rows apart (the uniqueness test).
 pub(in crate::hub) struct TurnEnd {
-    #[cfg_attr(not(test), allow(dead_code))]
     pub name: &'static str,
     pub run: fn(&Hub, &Session, &mut Value),
 }
@@ -77,6 +76,6 @@ fn map(msg: &mut Value, f: impl FnOnce(&mut serde_json::Map<String, Value>)) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "harness_magic_registry_tests.rs"]
 mod tests;

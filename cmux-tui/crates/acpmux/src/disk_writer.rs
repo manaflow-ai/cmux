@@ -220,6 +220,6 @@ pub(crate) fn flush(bound: Duration) -> bool {
     true
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "disk_writer_tests.rs"]
 mod tests;

@@ -43,13 +43,6 @@ class TabSwitchRowTests(unittest.TestCase):
                                                    "terminal": {"e2e": stat(30.0, 40.0)}})]}
         self.assertEqual(pb.rows_tab_switch(rep)["tab_switch.chromium.10.e2e"], (14.71, 21.63))
 
-    def test_terminal_row_holds_its_cold_switches(self):
-        # cmux#71519: an evicted terminal's revisit is timed to its content frame and filed as terminal (with `cold_ms`),
-        # so 10 terminals past the warm set (8 on a 16 GB Mac) still give the row a value, split into warm and cold.
-        rep = {"scenarios": [scenario("terminal", {"terminal": {"e2e": stat(31.0, 48.0), "warm": {"n": 0},
-                                                                "cold": {"n": 30, "e2e": stat(31.0, 48.0)}}})]}
-        self.assertEqual(pb.rows_tab_switch(rep)["tab_switch.terminal.10.e2e"], (31.0, 48.0))
-
     def test_a_flat_table_still_reads(self):
         rep = {"scenarios": [scenario("terminal", {"e2e": stat(20.0, 24.0)})]}
         self.assertEqual(pb.rows_tab_switch(rep)["tab_switch.terminal.10.e2e"], (20.0, 24.0))

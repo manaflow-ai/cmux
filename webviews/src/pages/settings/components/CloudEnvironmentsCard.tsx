@@ -13,10 +13,8 @@ import type {
 import { t } from "../strings";
 import { STATUS } from "./cloudEnvironmentStatus";
 import { editRun, variableValue, type EnvironmentDraft } from "./cloudEnvironmentRun";
-import { parseDotenv, pasteVariables } from "./dotenv";
 import { GroupHeader } from "./GroupHeader";
 import { SettingsErrorRow } from "./SettingsErrorRow";
-import { EmptyCallout } from "./EmptyCallout";
 
 const FAILURE = {
   refresh: "settingsPage.cloudEnvironments.loadFailed",
@@ -86,17 +84,13 @@ export function CloudEnvironmentsCard() {
       <div className="rows models-rows">
         {loading && <output className="row row-help">{t("settingsPage.cloudEnvironments.loading")}</output>}
         {unsupported && (
-          <div className="row row-callout" data-environments-unsupported="">
-            <EmptyCallout icon="cloud" body={t("settingsPage.cloudEnvironments.unsupported")} />
+          <div className="row" data-environments-unsupported="">
+            <span className="row-help">{t("settingsPage.cloudEnvironments.unsupported")}</span>
           </div>
         )}
         {state && !available && !unsupported && !failure && (
-          <div className="row row-callout" data-environments-unavailable="">
-            <EmptyCallout
-              icon="cloud"
-              body={t("settingsPage.cloudEnvironments.unavailable")}
-              hint="Prebuild repositories and scripts so new Cloud machines start ready."
-            />
+          <div className="row" data-environments-unavailable="">
+            <span className="row-help">{t("settingsPage.cloudEnvironments.unavailable")}</span>
           </div>
         )}
         {failure && (
@@ -106,8 +100,8 @@ export function CloudEnvironmentsCard() {
           />
         )}
         {available && !failure && state.environments.length === 0 && !adding && (
-          <div className="row row-callout" data-environments-empty="">
-            <EmptyCallout icon="cloud" body={t("settingsPage.cloudEnvironments.empty")} />
+          <div className="row" data-environments-empty="">
+            <span className="row-help">{t("settingsPage.cloudEnvironments.empty")}</span>
           </div>
         )}
         {available && state.environments.map((row) => <EnvironmentRow key={row.id} row={row} busy={busy} run={run} />)}
@@ -273,17 +267,9 @@ export function EnvironmentForm({
               placeholder="NAME"
               value={variable.name}
               onChange={(e) => setVariable(index, { ...variable, name: e.target.value })}
-              onPaste={(e) => {
-                // A pasted .env fills one row per KEY=value, as Vercel's Environment Variables page does.
-                const pairs = parseDotenv(e.clipboardData.getData("text/plain"));
-                if (!pairs) return;
-                e.preventDefault();
-                setEnv((rows) => pasteVariables(rows, index, pairs));
-              }}
             />
             <Select
               className="environment-variable-kind"
-              buttonClassName="ui-btn"
               label={t("settingsPage.cloudEnvironments.variables")}
               value={"secret" in variable ? "secret" : "value"}
               options={kinds}

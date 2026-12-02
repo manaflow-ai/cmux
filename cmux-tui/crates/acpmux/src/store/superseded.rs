@@ -204,6 +204,6 @@ impl Superseded {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "superseded_tests.rs"]
 mod tests;

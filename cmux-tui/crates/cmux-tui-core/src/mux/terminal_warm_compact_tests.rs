@@ -455,7 +455,7 @@ fn the_compacted_record_follows_the_terminal() {
     let fake = Fake::new();
     let start = Instant::now();
     let mut timer = Timer::default();
-    let compact = |timer: &mut Timer, n: usize| {
+    let mut compact = |timer: &mut Timer, n: usize| {
         timer.turn_ended(&terminal(n), Some(armed_for(&fake, start)));
         timer.fire_due(start, |_, _| Some(&fake));
         timer.fire_due(timer.next_due().unwrap(), |_, _| Some(&fake));

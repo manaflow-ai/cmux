@@ -98,32 +98,6 @@ pub fn glide(from: Point, to: Point, t: f64) -> Point {
     Point { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e }
 }
 
-/// Codex Computer Use motion (matching `CmuxAgentCursor` `GlideMotion.codexPlan`,
-/// measured frame-by-frame from Codex videos): a straight line with no overshoot
-/// and a critically damped approach `u(t) = 1 - (1 + ωt)e^(-ωt)` (`ω = 22 rad/s`),
-/// settling once remaining distance is under `CODEX_SETTLE_PT` (~0.15 s for short
-/// hops, ~0.3 s for long ones).
-pub const CODEX_OMEGA: f64 = 22.0;
-pub const CODEX_SETTLE_PT: f64 = 0.3;
-
-/// Evaluates the critically damped Codex glide at `elapsed` from `from` to `to`.
-/// Returns `(position, settled)`.
-pub fn codex_glide(from: Point, to: Point, elapsed: Duration) -> (Point, bool) {
-    let dx = to.x - from.x;
-    let dy = to.y - from.y;
-    let dist = dx.hypot(dy);
-    if dist < CODEX_SETTLE_PT {
-        return (to, true);
-    }
-    let wt = CODEX_OMEGA * elapsed.as_secs_f64().max(0.0);
-    let u = 1.0 - (1.0 + wt) * (-wt).exp();
-    if (1.0 - u) * dist < CODEX_SETTLE_PT {
-        (to, true)
-    } else {
-        (Point { x: from.x + dx * u, y: from.y + dy * u }, false)
-    }
-}
-
 /// `computerUse.showCursor` in front of the overlay: while off, no event
 /// draws; turning it off hides every cursor up now. Hides always pass.
 pub struct ShowCursor {
@@ -135,11 +109,6 @@ pub struct ShowCursor {
 impl ShowCursor {
     pub fn new(inner: Arc<dyn CursorSink>, on: bool) -> Self {
         Self { inner, on: AtomicBool::new(on), up: Mutex::new(BTreeSet::new()) }
-    }
-
-    /// Whether the person's setting lets the cursor draw now.
-    pub fn on(&self) -> bool {
-        self.on.load(Ordering::SeqCst)
     }
 
     pub fn set(&self, on: bool) {
@@ -168,10 +137,6 @@ impl CursorSink for ShowCursor {
         }
         drop(up);
         self.inner.show(event);
-    }
-
-    fn set_target_window(&self, session: &str, window_id: Option<&str>) {
-        self.inner.set_target_window(session, window_id);
     }
 }
 

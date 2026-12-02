@@ -2,7 +2,7 @@
 // Radius 8 px for panes, tabs, cards and popovers (layout.paneCornerRadius); buttons and tabs sit 2 px inside it.
 {
   "name": "Hairline",
-  "description": "Dark gray, thin borders.",
+  "description": "Dark: zinc grays, thin borders, no shadows.",
   "appearance.theme": "Builtin Dark",
   "appearance.appTheme": "followTerminal",
   "colors": {

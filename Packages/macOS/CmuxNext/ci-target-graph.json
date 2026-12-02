@@ -55,7 +55,6 @@
         "CmuxNextAgentPane",
         "CmuxNextAgentUpdates",
         "CmuxNextBrowser",
-        "CmuxNextBrowserImport",
         "CmuxNextCloud",
         "CmuxNextCodeRouter",
         "CmuxNextCompat",
@@ -264,16 +263,13 @@
         "CmuxNextWakeupsTestSupport",
         "CmuxNextWindowRules"
       ],
-      "packages": [
-        "CmuxVisibleRows"
-      ],
+      "packages": [],
       "reads": [
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneBridge.swift",
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRequest+Decoding.swift",
         "Resources/markdown-viewer/*.min.js",
         "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/environment.json",
         "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/handshake_reply.json",
-        "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/path_policy.json",
         "cmux-tui/spec/",
         "schemas/agent-bridge/contract.json",
         "schemas/agent-pane/attach-params.json",
@@ -530,7 +526,6 @@
         "CmuxNextChiefMemory",
         "CmuxNextChiefPetWiring",
         "CmuxNextChromiumRuntime",
-        "CmuxNextCloud",
         "CmuxNextCloudCredentials",
         "CmuxNextCloudPlace",
         "CmuxNextCloudUI",
@@ -618,10 +613,8 @@
         "Packages/macOS/CLAUDE.md",
         "Packages/macOS/CmuxNext/Sources/CmuxNextApp/",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d/",
-        "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/",
         "Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/",
         "Packages/macOS/CmuxNext/Tests/Fixtures/default-render/native.txt",
-        "Resources/bin/",
         "Resources/cmux-themes/",
         "Resources/ghostty/themes/",
         "Resources/markdown-viewer/ondine.min.js",
@@ -637,7 +630,6 @@
         "schemas/agent-pane/wake-state.json",
         "schemas/keybindings/keybinding-vectors.json",
         "schemas/layout-motion/vectors.json",
-        "schemas/pane-focus-neighbor/vectors.json",
         "schemas/sidebar-region-layout/vectors.json",
         "schemas/theme/chrome-layer-colors.json",
         "scripts/cmux-next/bundle-ghostty-resources.sh",
@@ -1149,10 +1141,8 @@
       "targets": [
         "CmuxNextAgentPane",
         "CmuxNextCompat",
-        "CmuxNextControl",
         "CmuxNextDaemon",
         "CmuxNextDesign",
-        "CmuxNextIcons",
         "CmuxNextSettings",
         "CmuxNextTerminal"
       ],
@@ -1169,7 +1159,6 @@
         "CmuxNextDaemon",
         "CmuxNextProcessEnvironment",
         "CmuxNextSettings",
-        "CmuxNextSignposts",
         "CmuxNextWakeups"
       ],
       "packages": [
@@ -1185,7 +1174,6 @@
         "CmuxNextControl",
         "CmuxNextDaemon",
         "CmuxNextSettings",
-        "CmuxNextSignposts",
         "CmuxNextTestSupport",
         "CmuxNextWakeups",
         "CmuxNextWakeupsTestSupport"
@@ -1284,7 +1272,6 @@
       "packages": [],
       "reads": [
         "cmux-tui/spec/gui-capabilities.json",
-        "cmux-tui/spec/resource-operations-v2.json",
         "plans/cmux-next/daemon-capabilities.json",
         "scripts/cmux-next/pin-cmux-tui.sh"
       ]
@@ -1302,8 +1289,7 @@
       "packages": [
         "CmuxAgentBrands",
         "CmuxEgress",
-        "CmuxTheme",
-        "CmuxVisibleRows"
+        "CmuxTheme"
       ]
     },
     "CmuxNextDesignTests": {
@@ -1319,8 +1305,7 @@
         "CmuxNextWakeupsTestSupport"
       ],
       "packages": [
-        "CmuxTheme",
-        "CmuxVisibleRows"
+        "CmuxTheme"
       ],
       "reads": [
         "Packages/Shared/CmuxMessagesLab/Sources/**/*.swift",
@@ -1473,9 +1458,7 @@
         "CmuxNextDesign",
         "CmuxNextFiles"
       ],
-      "packages": [
-        "CmuxVisibleRows"
-      ]
+      "packages": []
     },
     "CmuxNextFloating": {
       "kind": "regular",
@@ -1483,7 +1466,6 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextDesign",
-        "CmuxNextHomeModel",
         "CmuxNextIcons",
         "CmuxNextWakeups"
       ],
@@ -2107,7 +2089,6 @@
         "CmuxNextPagesTestSupport",
         "CmuxNextSettings",
         "CmuxNextTestSupport",
-        "CmuxNextWakeups",
         "CmuxNextWakeupsTestSupport"
       ],
       "packages": [],
@@ -2508,9 +2489,7 @@
         "CmuxNextWakeups"
       ],
       "packages": [],
-      "reads": [
-        "schemas/sidebar-layout-fold/vectors.json"
-      ]
+      "reads": []
     },
     "CmuxNextSignposts": {
       "kind": "regular",
@@ -2524,7 +2503,6 @@
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextSignpostsTests",
       "targets": [
-        "CmuxNextCompat",
         "CmuxNextSignposts"
       ],
       "packages": [],
@@ -2758,7 +2736,6 @@
       "targets": [
         "CmuxNextActions",
         "CmuxNextBridge",
-        "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextDesignTokens"
@@ -2829,12 +2806,6 @@
     "DeviceGlyphGeneratorPlugin": {
       "kind": "plugin",
       "path": "Packages/macOS/CmuxNext/Plugins/DeviceGlyphGeneratorPlugin",
-      "targets": [],
-      "packages": []
-    },
-    "HomeRulesWireTypesPlugin": {
-      "kind": "plugin",
-      "path": "Packages/macOS/CmuxNext/Plugins/HomeRulesWireTypesPlugin",
       "targets": [],
       "packages": []
     },

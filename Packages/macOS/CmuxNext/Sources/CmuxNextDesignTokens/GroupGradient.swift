@@ -11,20 +11,13 @@ public nonisolated enum GroupGradient: String, Hashable, Sendable, CaseIterable 
     /// Purple into orange.
     case twoTone
 
-    /// The stops, top of the sidebar first: OKLCH lightness (0...1), chroma and hue in degrees
-    /// (`tokens.group_gradient_stops`; the values live in cmux-design-core).
+    /// The stops, top of the sidebar first: OKLCH lightness (0...1), chroma and hue in degrees.
     public var stops: [(lightness: Double, chroma: Double, hue: Double)] {
-        (Self.stopTable[self] ?? []).map { ($0.lightness, $0.chroma, $0.hue) }
-    }
-
-    /// Every gradient's stops, resolved once.
-    private nonisolated static let stopTable: [GroupGradient: [Stop]] = Dictionary(uniqueKeysWithValues: allCases.map {
-        ($0, DesignCore.value("tokens.group_gradient_stops", ["gradient": $0.rawValue], as: [Stop].self, else: []))
-    })
-
-    private nonisolated struct Stop: Decodable, Sendable {
-        let lightness: Double
-        let chroma: Double
-        let hue: Double
+        switch self {
+        case .sunset: [(0.70, 0.19, 350), (0.72, 0.18, 40), (0.84, 0.16, 85)]
+        case .aurora: [(0.72, 0.17, 300), (0.74, 0.14, 200), (0.78, 0.17, 150)]
+        case .lagoon: [(0.70, 0.16, 265), (0.76, 0.13, 205), (0.80, 0.15, 165)]
+        case .twoTone: [(0.70, 0.18, 300), (0.76, 0.17, 50)]
+        }
     }
 }

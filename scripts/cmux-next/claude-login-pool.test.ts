@@ -143,25 +143,3 @@ describe("team-mode fallback", () => {
     expect(JSON.stringify(red)).not.toMatch(AGENT_TURN_LIMIT_RE);
   });
 });
-
-describe("ownLoginRefusal", () => {
-  const { ownLoginRefusal } = require("./claude-login-pool.ts");
-  const ok = (l: string) => l.startsWith("sk-ant-oat01-");
-  const probe = (slot: number, status: string) => ({ slot, status, reason: status === "invalid" ? "HTTP 401" : "HTTP 429" });
-  test("a usable login is no refusal", () => {
-    expect(ownLoginRefusal(null, 1, "sk-ant-oat01-x", ok)).toBeNull();
-  });
-  test("every slot spent names login.all_spent, the slots, and the reset, no token", () => {
-    const pick = { login: null, slot: null, candidates: 2, resetAt: "2026-11-30T03:00:00Z", rotation: [probe(0, "spent"), probe(1, "spent")] };
-    const why = ownLoginRefusal(pick, 2, "", ok)!;
-    expect(why.startsWith("login.all_spent: no usable slot of 2")).toBe(true);
-    expect(why).toContain("soonest reset Nov 30, 3am");
-    expect(why).not.toContain("sk-ant");
-  });
-  test("refused slots and no candidates get their own codes", () => {
-    expect(ownLoginRefusal({ login: null, slot: null, candidates: 1, resetAt: null, rotation: [probe(0, "invalid")] }, 1, "", ok)).toMatch(/^login\.all_refused:/);
-    expect(ownLoginRefusal({ login: null, slot: null, candidates: 2, resetAt: null, rotation: [probe(0, "invalid"), probe(1, "spent")] }, 2, "", ok)).toMatch(/^login\.spent_or_refused:/);
-    expect(ownLoginRefusal(null, 0, "", ok)).toMatch(/^login\.none:/);
-    expect(ownLoginRefusal(null, 1, "garbage", ok)).toMatch(/^login\.malformed:/);
-  });
-});

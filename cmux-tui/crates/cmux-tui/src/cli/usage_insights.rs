@@ -13,8 +13,6 @@ use super::{GlobalArgs, OutputMode};
 pub(super) const USAGE: &str = "\
 cmux usage insights [--hours N] [--json]
 
-Cloud usage (vCPU time, memory, storage, machines awake now) is `cmux vm usage`.
-
 Efficiency insights from this machine's own agent records (Claude Code transcripts),
 computed here; nothing leaves the machine.
 

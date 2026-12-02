@@ -408,23 +408,3 @@ fn a_chat_a_tab_of_this_session_shows_is_in_scope() {
     assert!(!shown_in_workspace(&json!({"workspaces": []}), &topology, chat));
     assert!(!shown_in_workspace(&snapshot, &json!({}), chat));
 }
-
-/// The live shapes: the daemon names its workspace by its own id with the app's key in
-/// `extra.key` (a dashed UUID); the app names it `ws_<hex>` with that key in `key`.
-#[test]
-fn a_tab_matches_this_session_by_workspace_key_not_by_id() {
-    let chat = "01a2290c-e0e1-76a4-9c32-2b633f390da4";
-    let snapshot = json!({"workspaces": [{
-        "id": "ws_9f00aa11bb22cc33dd44ee55ff660077",
-        "extra": {"key": "3F2A6B10-8C1D-4E5F-9A0B-1C2D3E4F5A6B"},
-    }]});
-    let tab = json!({"panes": [{"tabs": [{"kind": "conversation", "agent_session": format!("acp:{chat}")}]}]});
-    let mut ours = tab.clone();
-    ours["id"] = json!("ws_3f2a6b108c1d4e5f9a0b1c2d3e4f5a6b");
-    ours["key"] = json!("3F2A6B10-8C1D-4E5F-9A0B-1C2D3E4F5A6B");
-    assert!(shown_in_workspace(&snapshot, &json!({"workspaces": [ours]}), chat));
-    let mut theirs = tab;
-    theirs["id"] = json!("ws_00000000000040008000000000000001");
-    theirs["key"] = json!("00000000-0000-4000-8000-000000000001");
-    assert!(!shown_in_workspace(&snapshot, &json!({"workspaces": [theirs]}), chat));
-}

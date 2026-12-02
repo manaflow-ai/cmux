@@ -13,7 +13,6 @@
 //! (stale-while-revalidate). A probe takes a [`Stamp`] before it reads, so an invalidation that
 //! lands while it runs leaves what it read stale.
 
-use crate::harness_health::agent_files::AuthFingerprint;
 use crate::live_models::{CacheKey, LiveModel};
 use cmux_tag_cache::{Lookup, Stamp, TagCache};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -45,12 +44,9 @@ pub(crate) enum ListTag {
 
 #[derive(Debug, Clone)]
 enum Listed {
-    Acp { models: Vec<(String, String)>, binary: Option<CacheKey>, auth: Option<AuthFingerprint> },
+    Acp(Vec<(String, String)>),
     Live { models: Vec<LiveModel>, binary: Option<CacheKey> },
 }
-
-/// One ACP harness's `(binary, auth)` state claimed for a change-triggered probe.
-type AcpChangeState = (Option<CacheKey>, Option<AuthFingerprint>);
 
 /// The cache: see the module docs.
 pub(crate) struct ModelLists {
@@ -59,18 +55,11 @@ pub(crate) struct ModelLists {
     /// ([`ModelLists::claim_binary_change`]): a CLI whose probe fails after an update is probed
     /// once for that update, not on every read.
     binary_probes: Mutex<std::collections::HashMap<String, Option<CacheKey>>>,
-    /// Per ACP harness, the `(binary, auth)` state a change-triggered probe last ran for
-    /// ([`ModelLists::claim_acp_change`]): probed once per upgrade or sign-in change.
-    acp_change_probes: Mutex<std::collections::HashMap<String, AcpChangeState>>,
 }
 
 impl Default for ModelLists {
     fn default() -> Self {
-        Self {
-            lists: Mutex::new(TagCache::new(LIST_ENTRIES)),
-            binary_probes: Mutex::default(),
-            acp_change_probes: Mutex::default(),
-        }
+        Self { lists: Mutex::new(TagCache::new(LIST_ENTRIES)), binary_probes: Mutex::default() }
     }
 }
 
@@ -112,33 +101,6 @@ impl ModelLists {
         probes.insert(harness.to_owned(), current.clone()) != Some(current)
     }
 
-    /// The ACP list of `harness` was read under `(read_binary, read_auth)`, and the current on-disk
-    /// state is `(current_binary, current_auth)`. When either tracked dimension changed, the list
-    /// turns stale (still served while revalidating) and `true` is returned once per new state.
-    pub(crate) fn claim_acp_change(
-        &self,
-        harness: &str,
-        read_binary: Option<&CacheKey>,
-        current_binary: Option<CacheKey>,
-        read_auth: Option<&AuthFingerprint>,
-        current_auth: Option<AuthFingerprint>,
-    ) -> bool {
-        let binary_changed = read_binary.is_some() && current_binary.as_ref() != read_binary;
-        let auth_changed = read_auth.is_some() && current_auth.as_ref() != read_auth;
-        if !binary_changed && !auth_changed {
-            return false;
-        }
-        if let Some(bin) = read_binary.filter(|_| binary_changed) {
-            self.invalidate(ListTag::Binary(bin.clone()));
-        }
-        if auth_changed {
-            self.invalidate(ListTag::Profile(harness.to_owned()));
-        }
-        let state = (current_binary, current_auth);
-        let mut probes = self.acp_change_probes.lock().unwrap_or_else(PoisonError::into_inner);
-        probes.insert(harness.to_owned(), state.clone()) != Some(state)
-    }
-
     /// The clock now: a probe takes it before it reads, then writes at it.
     pub(crate) fn stamp(&self) -> Stamp {
         self.lock().stamp()
@@ -161,18 +123,7 @@ impl ModelLists {
     /// The ACP list of `harness`, fresh or stale.
     pub(crate) fn acp(&self, harness: &str) -> Option<Vec<(String, String)>> {
         match self.lock().get(&ListKey::Acp(harness.to_owned())).value() {
-            Some(Listed::Acp { models, .. }) => Some(models.clone()),
-            _ => None,
-        }
-    }
-
-    /// The `(binary, auth)` fingerprint the ACP list of `harness` was read under, when it has a list.
-    pub(crate) fn acp_fingerprint(
-        &self,
-        harness: &str,
-    ) -> Option<(Option<CacheKey>, Option<AuthFingerprint>)> {
-        match self.lock().get(&ListKey::Acp(harness.to_owned())).value() {
-            Some(Listed::Acp { binary, auth, .. }) => Some((binary.clone(), auth.clone())),
+            Some(Listed::Acp(list)) => Some(list.clone()),
             _ => None,
         }
     }
@@ -185,60 +136,35 @@ impl ModelLists {
 
     /// Writes the ACP list `harness` reported, read since `written`. True when it differs from
     /// the list served before (none, the disk copy, an earlier report).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn put_acp(
         &self,
         harness: &str,
         list: Vec<(String, String)>,
         written: Stamp,
     ) -> bool {
-        self.put_acp_with(harness, list, None, None, written)
-    }
-
-    /// Writes the ACP list `harness` reported along with its binary and auth fingerprints, read
-    /// since `written`. True when the model list differs from the one served before.
-    pub(crate) fn put_acp_with(
-        &self,
-        harness: &str,
-        list: Vec<(String, String)>,
-        binary: Option<CacheKey>,
-        auth: Option<AuthFingerprint>,
-        written: Stamp,
-    ) -> bool {
         let key = ListKey::Acp(harness.to_owned());
         let mut cache = self.lock();
-        let changed = !matches!(cache.get(&key).value(), Some(Listed::Acp { models: old, .. }) if *old == list);
-        let tags = tags(harness, binary.clone());
-        cache.insert_at(key, Listed::Acp { models: list, binary, auth }, tags, written);
+        let changed = !matches!(cache.get(&key).value(), Some(Listed::Acp(old)) if *old == list);
+        cache.insert_at(key, Listed::Acp(list), tags(harness, None), written);
         changed
     }
 
     /// Serves `lists` read from disk (`AcpCache`) for each harness with no list yet, stale.
     /// The harnesses served.
-    #[cfg(test)]
     pub(crate) fn serve_acp_from_disk(
         &self,
         lists: impl IntoIterator<Item = (String, Vec<(String, String)>)>,
     ) -> Vec<String> {
-        self.serve_acp_from_disk_with(lists.into_iter().map(|(h, l)| (h, l, None)))
-    }
-
-    /// Serves `lists` read from disk (`AcpCache`) with their cached binary identities for each
-    /// harness with no list yet, stale. The harnesses served.
-    pub(crate) fn serve_acp_from_disk_with(
-        &self,
-        lists: impl IntoIterator<Item = (String, Vec<(String, String)>, Option<CacheKey>)>,
-    ) -> Vec<String> {
         let mut cache = self.lock();
         let mut served = Vec::new();
-        for (harness, list, binary) in lists {
+        for (harness, list) in lists {
             let key = ListKey::Acp(harness.clone());
             if !matches!(cache.get(&key), Lookup::Miss) {
                 continue;
             }
-            let mut tags = tags(&harness, binary.clone());
+            let mut tags = tags(&harness, None);
             tags.push(ListTag::Disk);
-            cache.insert(key, Listed::Acp { models: list, binary, auth: None }, tags);
+            cache.insert(key, Listed::Acp(list), tags);
             served.push(harness);
         }
         if !served.is_empty() {
@@ -319,6 +245,6 @@ fn tags(harness: &str, binary: Option<CacheKey>) -> Vec<ListTag> {
     tags
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "model_lists_tests.rs"]
 mod tests;

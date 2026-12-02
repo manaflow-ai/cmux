@@ -177,10 +177,11 @@ public struct RecoveryGalleryRoot: View {
     /// B: an empty state with the bound and no motion (reads as stopped).
     /// C: an inline row with a determinate bar (implies progress the link does not report).
     private var cloud: some View {
-        ScrollView {
+        let since = Date.now.addingTimeInterval(-12)
+        return ScrollView {
             VStack(spacing: 28) {
                 galleryLabel("A · picked")
-                CloudChatsConnecting()
+                CloudChatsConnecting(machine: "atlas-dev", mac: "Aziz's Mac Studio", since: since)
                 galleryLabel("B")
                 VStack(spacing: 6) {
                     Image(systemName: "cloud").font(.title2).foregroundStyle(.secondary)

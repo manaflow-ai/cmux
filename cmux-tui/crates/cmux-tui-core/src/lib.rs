@@ -13,6 +13,7 @@
 extern crate self as cmux_tui_core;
 
 mod access_request_store;
+mod activity_stream;
 mod agent_hook_question;
 mod agent_hooks;
 pub mod agent_launch;
@@ -42,9 +43,8 @@ mod fork_tests;
 mod forum_owner;
 pub mod live_auto;
 mod lock_rank;
-/// The machine-state sockets: the daemon's for the app, and `cmux vm new --wait`'s (cmux-tui vm_ready.rs).
 #[cfg(unix)]
-pub mod machine_state_push;
+pub(crate) mod machine_state_push;
 pub mod remote_host;
 /// `list-workspaces {since}` state that `Mux` holds; the request side is `server::list_workspaces_delta`.
 pub(crate) mod workspace_delta;

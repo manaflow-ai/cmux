@@ -82,20 +82,7 @@ pub async fn probe(
     cwd: &Path,
     timeout: Duration,
 ) -> Result<Vec<LiveModel>> {
-    probe_as(cli, argv, env, cwd, timeout, crate::background_cli::Asker::Person).await
-}
-
-/// `probe` for `asker`: a `Background` one's CLI starts at background priority
-/// (`background_cli::lower_at_exec_tokio`).
-pub async fn probe_as(
-    cli: Cli,
-    argv: &[String],
-    env: &BTreeMap<String, String>,
-    cwd: &Path,
-    timeout: Duration,
-    asker: crate::background_cli::Asker,
-) -> Result<Vec<LiveModel>> {
-    let mut child = Probe::spawn(cli, argv, env, cwd, asker).await?;
+    let mut child = Probe::spawn(cli, argv, env, cwd).await?;
     let listed = tokio::time::timeout(timeout, async {
         match cli {
             Cli::Claude => claude::list(&mut child).await,
@@ -116,8 +103,7 @@ pub async fn codex_rate_limits(
     cwd: &Path,
     timeout: Duration,
 ) -> Result<Value> {
-    let mut child =
-        Probe::spawn(Cli::Codex, argv, env, cwd, crate::background_cli::Asker::Person).await?;
+    let mut child = Probe::spawn(Cli::Codex, argv, env, cwd).await?;
     let read = tokio::time::timeout(timeout, codex::rate_limits(&mut child)).await;
     child.kill().await;
     read.map_err(|_| anyhow!("the usage limits did not arrive within {} s", timeout.as_secs()))?
@@ -136,7 +122,6 @@ impl Probe {
         argv: &[String],
         env: &BTreeMap<String, String>,
         cwd: &Path,
-        asker: crate::background_cli::Asker,
     ) -> Result<Self> {
         let (program, rest) = argv.split_first().ok_or_else(|| anyhow!("no program to run"))?;
         let family = match cli {
@@ -172,9 +157,6 @@ impl Probe {
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null())
                 .kill_on_drop(true);
-            if asker == crate::background_cli::Asker::Background {
-                crate::background_cli::lower_at_exec_tokio(&mut cmd);
-            }
             cmd
         };
         // As an agent spawn: the login values this probe's env plan takes (`login_env::ChildEnv`).
@@ -237,19 +219,11 @@ pub struct CacheKey {
 
 impl CacheKey {
     pub fn of(program: &Path) -> Option<Self> {
-        let resolved = if let Ok(p) = std::fs::canonicalize(program) {
-            p
-        } else if program.components().count() == 1 {
-            let name = program.to_str()?;
-            let on_path = crate::config::which(name)?;
-            std::fs::canonicalize(on_path).ok()?
-        } else {
-            return None;
-        };
-        let meta = std::fs::metadata(&resolved).ok()?;
+        let program = std::fs::canonicalize(program).ok()?;
+        let meta = std::fs::metadata(&program).ok()?;
         let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
         let modified_ns = u64::try_from(since.as_nanos()).ok()?;
-        Some(Self { program: resolved, len: meta.len(), modified_ns })
+        Some(Self { program, len: meta.len(), modified_ns })
     }
 }
 
@@ -340,25 +314,11 @@ fn cache_path(dir: &Path, harness: &str) -> PathBuf {
     dir.join(format!("{safe}.json"))
 }
 
-/// A cached ACP list's file: the profile it was probed under, its `(id, name)` pairs,
-/// its reasoning effort levels (when any), and the binary identity it was probed from.
+/// A cached ACP list's file: the profile it was probed under and its `(id, name)` pairs.
 #[derive(Serialize, Deserialize)]
 struct AcpCacheFile {
     profile: String,
     models: Vec<AcpModel>,
-    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
-    efforts: std::collections::HashMap<String, Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    binary: Option<CacheKey>,
-}
-
-/// One loaded entry from [`AcpCache`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AcpCachedEntry {
-    pub profile: String,
-    pub models: Vec<(String, String)>,
-    pub efforts: std::collections::HashMap<String, Vec<String>>,
-    pub binary: Option<CacheKey>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -394,9 +354,9 @@ impl AcpCache {
         crate::sha256::sha256_hex(&serde_json::to_vec(profile).unwrap_or_default())
     }
 
-    /// Every cached list, by harness. Matched to the profiles later
+    /// Every cached list, by harness: `(profile key, models)`. Matched to the profiles later
     /// ([`AcpCache::profile_key`]), since a profile may appear only after the login environment.
-    pub fn load_all(&self) -> BTreeMap<String, AcpCachedEntry> {
+    pub fn load_all(&self) -> BTreeMap<String, (String, Vec<(String, String)>)> {
         let mut out = BTreeMap::new();
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return out };
         for entry in entries.flatten() {
@@ -418,15 +378,7 @@ impl AcpCache {
                 continue;
             }
             let models = file.models.into_iter().map(|m| (m.id, m.name)).collect();
-            out.insert(
-                harness.to_owned(),
-                AcpCachedEntry {
-                    profile: file.profile,
-                    models,
-                    efforts: file.efforts,
-                    binary: file.binary,
-                },
-            );
+            out.insert(harness.to_owned(), (file.profile, models));
         }
         out
     }
@@ -439,20 +391,6 @@ impl AcpCache {
         profile_key: &str,
         models: &[(String, String)],
     ) -> std::io::Result<()> {
-        self.store_entry(
-            harness,
-            &AcpCachedEntry {
-                profile: profile_key.to_owned(),
-                models: models.to_vec(),
-                efforts: std::collections::HashMap::new(),
-                binary: None,
-            },
-        )
-    }
-
-    /// Keeps `entry` for `harness` (models, efforts, and binary identity; write to a temporary
-    /// file, then rename).
-    pub fn store_entry(&self, harness: &str, entry: &AcpCachedEntry) -> std::io::Result<()> {
         // A probe that ends after the home was lost never makes it again (`config::mark_home_lost`).
         // Through the folder this daemon holds (`home_fs`), as `Cache::store`.
         crate::config::refuse_lost_home(&self.dir).map_err(std::io::Error::other)?;
@@ -460,14 +398,11 @@ impl AcpCache {
         let path = cache_path(&self.dir, harness);
         let tmp = path.with_extension("json.tmp");
         let file = AcpCacheFile {
-            profile: entry.profile.clone(),
-            models: entry
-                .models
+            profile: profile_key.to_owned(),
+            models: models
                 .iter()
                 .map(|(id, name)| AcpModel { id: id.clone(), name: name.clone() })
                 .collect(),
-            efforts: entry.efforts.clone(),
-            binary: entry.binary.clone(),
         };
         crate::home_fs::write_synced(&tmp, &serde_json::to_vec(&file)?)?;
         crate::home_fs::rename(&tmp, &path)

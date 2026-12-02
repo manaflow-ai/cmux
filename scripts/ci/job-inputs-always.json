@@ -435,6 +435,15 @@
           "tests/test_ios_placeholder_bounds.py"
         ]
       },
+      "egress-new-sites": {
+        "why": "runs on every pull request head whose diff reaches the egress scan's roots (or this workflow), read by workflow-start-lint's route step, and reports skipped (a pass) otherwise; fast-gates' copy of the check skips a feat-cmux-next pull request under the land tier (#54956); under a second of git",
+        "suggested_inputs": [
+          "cmux-tui/",
+          "cmux-next-ios/",
+          "scripts/ci/egress_new_sites.py",
+          "tests/test_egress_gate.py"
+        ]
+      },
       "spec-checks": {
         "why": "runs on every pull request head and push whose diff reaches scripts/ci/spec_checks.py INPUTS (or this workflow), read by workflow-start-lint's route step, and reports skipped (a pass) otherwise; the job audits INPUTS against the files its checks open; about 35 s of stdlib Python",
         "suggested_inputs": [
@@ -444,6 +453,12 @@
           "cmux-tui/crates/cmux-tui/src/",
           "scripts/ci/spec_checks.py",
           "tests/test_ci_spec_checks.py"
+        ]
+      },
+      "nightly-guards": {
+        "why": "calls a reusable workflow (ci-guards.yml); the callee's own jobs route",
+        "suggested_inputs": [
+          ".github/workflows/ci-guards.yml"
         ]
       },
       "pr-red-checks": {
@@ -461,15 +476,11 @@
         "suggested_inputs": []
       },
       "workflow-start-lint": {
-        "why": "runs on every pull request on purpose: a feat pull request without full-ci skips fast-check-route, and a broken workflow must be caught there; a change that touches no workflow and not the lint ends at its own first step after a sparse depth-2 checkout; its egress-new-sites step (its own job until 2026-11-30) runs when the diff reaches the egress scan's roots",
+        "why": "runs on every pull request on purpose: a feat pull request without full-ci skips fast-check-route, and a broken workflow must be caught there; a change that touches no workflow and not the lint ends at its own first step after a sparse depth-2 checkout",
         "suggested_inputs": [
           ".github/",
           "scripts/ci/install-actionlint.sh",
-          "scripts/ci/workflow_start_lint.py",
-          "cmux-tui/",
-          "cmux-next-ios/",
-          "scripts/ci/egress_new_sites.py",
-          "tests/test_egress_gate.py"
+          "scripts/ci/workflow_start_lint.py"
         ]
       }
     },

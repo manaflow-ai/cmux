@@ -15,7 +15,6 @@ use crate::Mux;
 use crate::MuxEvent;
 use crate::SurfaceId;
 use crate::panic_free::JsonFields;
-use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::stream_interrupt::StreamInterrupt;
 use serde_json::Value;
 use serde_json::json;
@@ -29,7 +28,7 @@ pub(super) fn subscribe_activity(
     if !mux.control_clients().is_unix(client) {
         anyhow::bail!("subscribe-activity requires a trusted local connection");
     }
-    mux.activity.subscribe(mux, client, writer)
+    super::activity::subscribe(mux, client, writer)
 }
 
 /// A connection that has no use for `scroll-changed` on its event stream (the Mac app: its terminals' scrollbars come

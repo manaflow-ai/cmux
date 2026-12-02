@@ -6,7 +6,6 @@ use cmux_json::JsonSet as _;
 mod host_build;
 mod host_load;
 mod reserve_shadow;
-mod update_turns;
 
 pub(crate) use host_build::{
     host_build_differs, live_host_build, other_build_host_line, other_build_hosts_line,
@@ -130,11 +129,8 @@ fn live_activity_tag<'a>(m: &'a SessionMeta, key: &str, at: u64) -> Option<&'a s
     tag.expires_at.is_none_or(|expires| expires > at).then_some(tag.value.as_str())
 }
 
-/// Whether a session is agent-started or ephemeral background work and therefore must be
-/// explicitly opened before a client projects it into an automatic sidebar row. An ephemeral
-/// one-shot (`acpmux exec`, `run --ephemeral`, fs-slot-gate's probes) lives for seconds: drawn,
-/// it is a row that appears and is gone (Leo, 2026-11-30: "the sidebar keeps redrawing adjusting
-/// things keep moving and getting added"). The durable `parent` and validated `spawnedBy`
+/// Whether a session is agent-started and therefore must be explicitly opened before a client
+/// projects it into an automatic sidebar row. The durable `parent` and validated `spawnedBy`
 /// fields cover current and older daemons; the raw tags preserve the classification when a
 /// parent is gone or a coordinator child predates lineage recording.
 fn sidebar_requires_open(summary: &Value) -> bool {
@@ -142,8 +138,7 @@ fn sidebar_requires_open(summary: &Value) -> bool {
         value.and_then(Value::as_str).is_some_and(|value| !value.is_empty())
     };
     let tags = summary.get("tags");
-    summary.get("ephemeral").and_then(Value::as_bool) == Some(true)
-        || nonempty(summary.get("parent"))
+    nonempty(summary.get("parent"))
         || nonempty(summary.get("spawnedBy"))
         || nonempty(tags.and_then(|tags| tags.get(SPAWNED_BY_TAG)))
         || nonempty(tags.and_then(|tags| tags.get(COORDINATOR_PARENT_TAG)))
@@ -189,7 +184,7 @@ fn works_since_last_turn(summary: &Value) -> bool {
 
 pub fn status_indicator(summary: &Value) -> Option<&'static str> {
     let status = summary["status"].as_str().unwrap_or_default();
-    let last = super::stalled_turn::shown_last_status(summary);
+    let last = summary["lastTurn"]["status"].as_str();
     let answered = last == Some("completed");
     // A clean turn after it (a background or trigger turn, `background_turn.rs`) shows the chat
     // works again: its failure no longer reads `failed` or `lost`.
@@ -245,7 +240,8 @@ impl Hub {
     /// that never got the prompt). The session shows that turn failed (`lastTurn`, its lane),
     /// recorded before the record goes out, as every turn's end is.
     pub(super) fn append_unknown_outcome(&self, session: &Session, result: Value) {
-        self.append_stamped_turn_result(session, result);
+        self.record_last_turn(session, &result);
+        self.append(session, "mux", "turn_result", result);
     }
 }
 
@@ -805,8 +801,7 @@ impl Hub {
         };
         #[cfg(test)]
         self.summaries_built.fetch_add(1, Ordering::SeqCst);
-        // Shared, not cloned: the clone was over a third of a row build (`meta_cell.rs`).
-        let m = session.meta_shared();
+        let m = session.meta();
         let waiting = self.waiting_on(session);
         let turn = session.turn();
         // The running turn's prompt is acpmux's notice, not anyone's words (`prompt_line::is_notice`).
@@ -886,7 +881,6 @@ impl Hub {
             root: lineage.as_ref().map_or_else(|| m.id.clone(), |l| l.root.clone()),
             spawn_tool_call_id: lineage.as_ref().and_then(|l| l.tool_call_id.clone()),
             created_by: m.created_by.clone(),
-            ephemeral: crate::session_env::ephemeral(&m.session_env),
             pull_requests: m.pull_requests.clone(),
             taint: super::taint::letters(&m.taint),
             started_by: m.subsession.as_ref().map(|l| l.started_by.clone()),
@@ -1026,7 +1020,6 @@ impl Hub {
                 .unwrap_or(Value::Null),
             model: current_model(&m),
             effort: current_effort(&m).or_else(|| current_option(&m, "reasoning_effort")),
-            pending_effort: super::start_defaults::pending_effort(session, &m),
             policy: m.permission_policy.clone(),
             enforcement: self.session_enforcement(&m),
             rules: m.permission_rules.is_some(),
@@ -1194,7 +1187,7 @@ impl Hub {
         // Session Info/attach is the explicit opt-in for the journal-backed chart. It restores the
         // saved fold in the background, never reads the whole journal: this read answers without it.
         self.start_time_breakdown_seed(session);
-        let m = session.meta_shared();
+        let m = session.meta();
         let mut v = self.session_summary(session);
         // Its permission modes (`permission_modes.rs`): the phone's Mode picker reads them.
         v.set("modes", super::permission_modes::of_session(&m).unwrap_or(Value::Null));
@@ -1205,7 +1198,7 @@ impl Hub {
         v.set("usage", m.usage.clone().unwrap_or(Value::Null));
         v.set("goal", m.goal.as_ref().map(crate::goal::GoalState::to_value).unwrap_or(Value::Null));
         // What the context holds by category, as Claude Code's /context says after each turn.
-        v.set("contextBreakdown", m.context_breakdown.as_deref().cloned().unwrap_or(Value::Null));
+        v.set("contextBreakdown", m.context_breakdown.clone().unwrap_or(Value::Null));
         // The account's plan usage limits, as Claude Code's rate_limit_event last said them.
         v.set("usageLimits", m.usage_limits.clone().unwrap_or(Value::Null));
         // The `/status` card's machine, sign-in, route and settings (`session_status.rs`): this
@@ -1301,10 +1294,7 @@ impl Hub {
                 if loading {
                     return Value::Null;
                 }
-                // Reused for a second (`qos::Recent`): no blocking hop on most calls.
-                static DISK: crate::qos::Recent<u64, Value> =
-                    crate::qos::Recent::new(crate::qos::STATUS_READ_KEEP);
-                DISK.get(low, move || crate::recovery::disk_status(low))
+                tokio::task::spawn_blocking(move || crate::recovery::disk_status(low))
                     .await
                     .unwrap_or(Value::Null)
             }),
@@ -1319,7 +1309,7 @@ impl Hub {
         let stuck: Vec<Value> = sessions
             .iter()
             .filter_map(|s| {
-                let m = s.meta_shared();
+                let m = s.meta();
                 let (reason, since, error) = (m.status != SessionStatus::Closed)
                     .then(|| m.harness_failures.stuck())
                     .flatten()?;
@@ -1345,10 +1335,6 @@ impl Hub {
             // NOW reads per host through the census (`acpmux_lag`).
             "abiRange": crate::protocol::range::AbiRange::ours().json(),
             "updateInventory": crate::update_inventory::read(),
-            // The turns the restarts for updates kept and cut here (`update_turns.rs`): the
-            // `update_turns_lost` a Cloud updater reports, for a Mac relaunch and a package
-            // upgrade too.
-            "updateTurns": crate::update_turns::read_in(&crate::config::home()),
             // The protocol surfaces this build serves (`capabilities.rs`).
             "capabilities": crate::capabilities::ids(),
             // Its ABI revision and the hellos heard since the start (`abi_hello.rs`).
@@ -1522,7 +1508,7 @@ pub(crate) fn runs_as_cmux_tui_acp<A: AsRef<std::ffi::OsStr>>(
         && args.next().is_some_and(|a| a.as_ref() == "acp")
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "views_lane_tests.rs"]
 mod lane_tests;
 
@@ -1556,7 +1542,7 @@ pub(crate) fn render_row(inputs: &RowInputs) -> Value {
     summary
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod forks_any_turn_tests {
     use serde_json::json;
 
@@ -1605,7 +1591,7 @@ mod forks_any_turn_tests {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "views_status_tests.rs"]
 mod status_tests;
 
@@ -1622,15 +1608,15 @@ fn daemon_login_session() -> Value {
     Value::Null
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "views_time_breakdown_tests.rs"]
 mod time_breakdown_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "views_status_budget_tests.rs"]
 mod status_budget_tests;
 
 // Times thread CPU with clock_gettime, which windows-gnu libc lacks.
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 #[path = "composer_status_cost_tests.rs"]
 mod composer_status_cost_tests;

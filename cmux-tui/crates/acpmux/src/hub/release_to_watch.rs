@@ -526,6 +526,6 @@ fn transcript_end(file: &std::path::Path, codex: bool) -> (u64, bool) {
     (len, items)
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "release_to_watch_tests.rs"]
 mod tests;

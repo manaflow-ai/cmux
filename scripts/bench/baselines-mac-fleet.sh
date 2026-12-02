@@ -53,16 +53,7 @@ if [[ "$id" =~ ^[0-9a-f]{6,64}$ ]]; then
       keep_pending "{\"id\": \"\", \"recorded_from\": \"$id\"}" || true
       { echo "log=$log"; echo "sha=$(field "$pending" sha)"; } >> "$out"
       exit 0 ;;
-    queued)
-      # A step kept from before --deadline never reaches a worker (it sorts after every deadline): ours, still
-      # queued, so cancel it and submit one with a deadline below.
-      if [[ -z "$(field "$pending" deadline)" ]]; then
-        "$client" cancel "$id" --reason "bench baselines: resubmitted with --deadline 90m" || true
-      else
-        echo "::notice title=Mac bench baselines::step $id is queued on the fleet light queue; the next due feat-cmux-next push records it once it ends"
-        exit 0
-      fi ;;
-    leased|claimed|running)
+    queued|leased|claimed|running)
       echo "::notice title=Mac bench baselines::step $id is $state on the fleet light queue; the next due feat-cmux-next push records it once it ends"
       exit 0 ;;
   esac
@@ -70,21 +61,17 @@ if [[ "$id" =~ ^[0-9a-f]{6,64}$ ]]; then
 fi
 
 # One build, then the suite 3 times on the same worker (package-test-lane.sh runs each filter in turn).
-# --deadline 90m: with no deadline the step kept its submit-time place behind every other light job, and with 550
-# queued it never reached a worker (step a710b319, submitted 2026-11-29 10:44Z, still queued 16 h later). The
-# controller orders each queue tier earliest deadline first (job_deadline.go), never ahead of a nightly, promote
-# or DEV build, so this asks for a place within 90 min without --urgent.
 status=0
 "$client" run --class light --script scripts/ci/package-test-lane.sh --ref "$GITHUB_SHA" \
   --arg=suite --arg=Packages/macOS/CmuxNext \
   --arg=SidebarChiefLagTests --arg=SidebarChiefLagTests --arg=SidebarChiefLagTests --no-supersede \
   --env=CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS=600 \
-  --report-check "Mac bench baselines (fleet)" --detach --deadline 90m \
+  --report-check "Mac bench baselines (fleet)" --detach \
   --timeout 2400 --queue-timeout 1200 > "$log" 2>&1 || status=$?
 cat "$log"
 new="$(grep -oE '^\{"id": *"[0-9a-f]{6,64}"' "$log" | head -1 | grep -oE '[0-9a-f]{6,64}' || true)"
 if [[ "$status" == 0 && -n "$new" ]]; then
-  keep_pending "{\"id\": \"$new\", \"sha\": \"$GITHUB_SHA\", \"submitted_at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"deadline\": \"90m\"}" || {
+  keep_pending "{\"id\": \"$new\", \"sha\": \"$GITHUB_SHA\", \"submitted_at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" || {
     echo "::error::step $new was submitted but its id was not kept at $pending_key"; exit 1; }
   echo "::notice title=Mac bench baselines::submitted step $new detached; the next due feat-cmux-next push records it once it ends"
   exit 0

@@ -1,6 +1,7 @@
-// Prompt attachments are ID-bound editor atoms: paste/drop inserts pending IDs at the caret and
-// resolution fills the same node. Delete removes the payload, undo restores it, moves keep text
-// order. Settings can draw them in the strip without rewriting the draft or sent order.
+// Attachments in the prompt are ID-bound editor atoms. Paste/drop inserts their pending IDs
+// at the caret; resolution fills the same node. Deletion takes the payload out, undo restores it,
+// and moving a node preserves its place among text. Settings can draw these same payloads in the
+// strip instead, without rewriting the draft or its sent order.
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import {
@@ -27,18 +28,19 @@ type Options = {
   pending: readonly PendingAttachment[];
   /// A pending chip's cancel (attachmentIntake.tsx).
   cancel(id: string): void;
-  /// Re-reads a cancelled loading chip's file under its id (attachmentIntake.tsx `revive`).
+  /// A cancelled loading chip's file read again under its id (attachmentIntake.tsx `revive`).
   revive(id: string): boolean;
   expand(id: string): void;
-  /// Sends a pasted chip as a .txt file (composer/pastedChips.ts `keepAsFile`); unset, the chip
+  /// A pasted chip sent as a .txt file instead (composer/pastedChips.ts `keepAsFile`); unset, its chip
   /// offers only Expand.
   keepFile?(id: string): void;
-  /// Whether a paste or drop now places its content in the text (not in shell mode).
+  /// Whether a paste or drop now places what it brings in the text (not in shell mode).
   placing(): boolean;
-  /// Codex chat: a PDF's chip says it goes as a file (attachmentIntake.tsx PdfAttachmentChip).
+  /// A Codex chat: a PDF's chip says it goes as a file (attachmentIntake.tsx PdfAttachmentChip).
   codex?: boolean;
-  /// Per id, why a staged image's original failed to upload; it is retried, and the chip says so
-  /// once it persists, like the strip's (attachmentIntake.tsx `originalFailures`).
+  /// Why a staged image's original failed to upload, by id: it is uploaded again on its own, and its
+  /// chip in the text says so once that lasts, as the strip's does (attachmentIntake.tsx
+  /// `originalFailures`).
   originalFailures?: Readonly<Record<string, string>>;
 };
 
@@ -47,31 +49,35 @@ export function useInlineAttachments(options: Options) {
   live.current = options;
   /// The markdown last seen, from an edit or from outside: what the next edit changed.
   const seen = useRef(options.text);
-  /// Attachments removed from the text or strip, by id, for undo or pasting their node back.
+  /// Attachments taken out of the text or the strip, by id, for an undo or a paste of their node.
   const removed = useRef(new Map<string, ComposerAttachment>());
-  /// Placeholders this composer placed, until each becomes a chip or is gone.
+  /// Placeholders this composer placed in the text, until each is a chip or gone.
   const placed = useRef(new Set<string>());
-  /// Placed placeholders a committed render has drawn as loading. Only these can have ended: a
-  /// fresh one is in no render's `pending`, so a late effect of an earlier render never removes its
-  /// node (composer-attach-no-jump: a second quick paste lost its caret place).
+  /// The placed placeholders a committed render has drawn as loading since they were placed. Only
+  /// these can have ended: one placed in the task of its paste is in no render's `pending` yet, so
+  /// a late effect of an earlier render (the last chip's arrival, run after the next paste) never
+  /// takes it for one that became no chip and removes its node (composer-attach-no-jump: a second
+  /// paste right after the first lost its place at the caret).
   const drawnLoading = useRef(new Set<string>());
   const markPlaced = (id: string) => {
     placed.current.add(id);
     drawnLoading.current.delete(id);
   };
-  /// Placeholders whose node an edit removed while loading; undo brings each back loading.
+  /// Placeholders whose node an edit took out while they loaded: an undo brings each back loading.
   const cancelled = useRef(new Set<string>());
-  /// Attachments sent with a prompt: undoing the send's clear restores nodes with nothing to draw,
-  /// so they leave again. One the host puts back (refusal, Edit on a failed prompt) is ours again.
+  /// Attachments sent with a prompt: an undo of the send's clear brings their nodes back with no
+  /// attachment to draw, so they leave the text again. One the host puts back (a refusal, Edit on a
+  /// failed prompt) is the composer's again.
   const sentIds = useRef(new Set<string>());
-  /// From a send until its clear finishes (same task): the clear removes the text's nodes, and a
-  /// still-uploading file holds the send (useSendWhenAttached) and is never cancelled by it. Only
-  /// the person's own edit cancels one (review of #26667).
+  /// From a send until its clear is done (the same task): the clear takes the text's nodes out, and a
+  /// file among them still uploading holds the send (useSendWhenAttached) and is never cancelled by
+  /// it. Only the person's own edit cancels one (review of #26667).
   const clearing = useRef(false);
-  /// Placeholders brought while the text could not take them (shell mode, editor not made); each
-  /// enters the text, still loading, as soon as it can, so its read result fills that place (`ready`).
+  /// Placeholders a paste or drop brought while the text could not take them yet (shell mode, the
+  /// editor not made): each goes into the text the moment it can, still loading, so what its read
+  /// makes takes that place (`ready`).
   const deferred = useRef(new Set<string>());
-  /// Placeholders the last commit drew, by id; one now an attachment finished loading.
+  /// The placeholders the last commit drew, by id: one that is an attachment now finished loading.
   const loading = useRef<ReadonlySet<string>>(new Set());
   useLayoutEffect(() => {
     removed.current.clear();
@@ -82,8 +88,8 @@ export function useInlineAttachments(options: Options) {
   }, [options.scope]);
   const [views, setViews] = useState<ReadonlyMap<string, HTMLElement>>(() => new Map());
 
-  // An outside value (chat draft, send's clear) is not an edit: nothing is removed, attachments
-  // come with it (keptAttachments.ts).
+  // A value from outside (a chat's own draft, a send's clear) is not an edit: nothing is removed
+  // for it, its attachments come with it (keptAttachments.ts).
   useLayoutEffect(() => {
     seen.current = options.text;
     placedNow.current = placedIn(options.text, true);
@@ -94,8 +100,8 @@ export function useInlineAttachments(options: Options) {
     removed.current.set(attachment.id, attachment);
   };
 
-  // A placeholder that ended with no chip of its id (image sent as a file link) leaves the text;
-  // one that became its chip belongs to the chip.
+  // A placeholder that ended as no chip of its id (an image that went as a link to its file) leaves
+  // the text; one that became its chip is the chip's.
   useEffect(() => {
     const { field } = live.current;
     // This render's own lists: the effect may run after a later paste placed a new placeholder.
@@ -128,25 +134,28 @@ export function useInlineAttachments(options: Options) {
     cancelled.current.has(id) ||
     live.current.pending.some((chip) => chip.id === id) ||
     sourceFor(id) !== undefined;
-  /// Attachments placed in the text: the editor's own nodes, never typed or pasted token-shaped
-  /// text (review of #26667); read from `markdown` before the editor exists. `all` includes nodes
-  /// of unknown ids.
+  /// The attachments placed in the text: the editor's own nodes, never text the person typed or
+  /// pasted in a token's shape (review of #26667); read from `markdown`, as the editor reads a value,
+  /// before the editor is made. `all`: also the nodes of ids the composer does not know.
   const placedIn = (markdown: string, all = false) => {
     const ids = live.current.field.current?.inlineIds();
     if (!ids) return inlineTokenIds(markdown, all ? undefined : known);
     return all ? ids : ids.filter(known);
   };
-  /// By id, the nodes in the text after the last edit or outside value.
+  /// The nodes in the text the last edit left, or the value from outside put there, by id.
   const placedNow = useRef<string[]>([]);
-  /// Whether `id` went with a prompt and was not put back.
+  /// Whether `id` went with a prompt and has not been put back.
   const isSent = (id: string) =>
     sentIds.current.has(id) && !live.current.attachmentsRef.current.some((attachment) => attachment.id === id);
 
   const [api] = useState(() => ({
-    /// A paste or drop of `chips` inserts each at the caret, any kind, so the prompt reads as written
-    /// (attachmentIntake.tsx `place`). One rule for all kinds (test/composer-attachment-placement-one-rule.test.tsx).
-    /// Where the caret cannot take them (code block), or `start` (a chip with no caret, e.g. a Pasted
-    /// text chip kept as a file), they go at the prompt start, never the strip.
+    /// The person's paste or drop made `chips`: each goes in at the caret, images, videos, files,
+    /// screenshots and pasted text alike, so the prompt reads text, image, text, file as written
+    /// (attachmentIntake.tsx `place`). One placement rule for every kind: nothing here reads what a
+    /// chip is (test/composer-attachment-placement-one-rule.test.tsx guards it). Where the caret
+    /// cannot take them (a code block), or `start` (a chip with no caret of its own: a Pasted text
+    /// chip kept as a file where it had no node), they go at the start of the prompt instead, never
+    /// into the strip above the text.
     place(chips: readonly PendingAttachment[], kind: DroppedKind | undefined, start = false) {
       const { placing, field } = live.current;
       const ids = chips.map((chip) => chip.id);
@@ -156,7 +165,7 @@ export function useInlineAttachments(options: Options) {
         return;
       }
       for (const id of ids) markPlaced(id);
-      // A paste replaces the selection like pasted text; a drop or pick replaces nothing.
+      // A paste takes the selection's place, as pasted text would; a drop or a pick replaces nothing.
       const went =
         (!start && field.current?.insertInline(ids, kind === "paste")) ||
         field.current?.insertInline(ids, false, "start");
@@ -167,16 +176,18 @@ export function useInlineAttachments(options: Options) {
       if (!placing()) return;
       const marks = new Set(placedIn(field.current?.value() ?? seen.current));
       const fresh = attachments.filter((chip) => !marks.has(chip.id) && !removed.current.has(chip.id));
-      // A read ending after its placeholder lost its node (outside value, e.g. chat draft or carried
-      // prompt during a slow read like video) goes at the prompt start: not at the caret among words
-      // typed meanwhile (Leo, 2026-11-09: "when it actually loads, it gets smashed in between text that you
-      // were typing"), nor the strip (Leo, 2026-11-09: "This one went above the whole thing. It's in, like, the special attachment
+      // A read that ended while its placeholder had no node (a value from outside took it away, as a
+      // chat's draft read or a carried prompt does while a slow read such as a video's runs) goes at
+      // the start of the prompt: never put in at the caret then, between the words typed while it
+      // loaded (Leo, 2026-11-09: "when it actually loads, it gets smashed in between text that you
+      // were typing"), and never left in the strip above the text, where it stayed for good before
+      // (Leo, 2026-11-09: "This one went above the whole thing. It's in, like, the special attachment
       // zone. But we didn't say to do that.").
       const orphans = fresh
         .filter((chip) => loading.current.has(chip.id) && !deferred.current.has(chip.id))
         .map((chip) => chip.id);
       const added = fresh.map((chip) => chip.id).filter((id) => !orphans.includes(id));
-      // Placeholders that waited for the text now enter it, still loading.
+      // Placeholders that waited for the text to take them go in now, still loading.
       const waiting = field.current?.inlineIds()
         ? pending.filter((chip) => deferred.current.has(chip.id) && !marks.has(chip.id)).map((chip) => chip.id)
         : [];
@@ -186,16 +197,16 @@ export function useInlineAttachments(options: Options) {
       const ids = [...added, ...waiting];
       if (!ids.length) return;
       for (const id of waiting) markPlaced(id);
-      // At the caret, else (code block) the prompt start.
+      // At the caret, or where it cannot take them (a code block) at the start of the prompt.
       if (!field.current?.insertInline(ids) && !field.current?.insertInline(ids, false, "start"))
         for (const id of waiting) placed.current.delete(id);
     },
-    /// An edit changed the prompt (MarkdownField `onChange`) to `markdown`.
+    /// The prompt changed by an edit (MarkdownField `onChange`), to `markdown`.
     edited(markdown: string) {
       seen.current = markdown;
       const nodes = placedIn(markdown, true);
       const stale = nodes.filter(isSent);
-      // After the edit's render: the field is still dispatching it.
+      // After the edit's own render: the field is still dispatching it.
       if (stale.length)
         queueMicrotask(() => stale.filter(isSent).forEach((id) => live.current.field.current?.removeInline(id)));
       const was = placedNow.current.filter(known);
@@ -213,8 +224,8 @@ export function useInlineAttachments(options: Options) {
             cancelled.current.add(id);
             cancel(id);
           }
-      // Undoing a loading chip's deletion re-reads it under its id; one whose file is not kept leaves
-      // the text, never an empty atom.
+      // Undo of a loading chip's deletion: it reads again under its id and loads in its node; one whose
+      // file is not kept leaves the text, never an empty atom.
       for (const id of came) {
         if (!cancelled.current.delete(id) || sourceFor(id)) continue;
         if (live.current.revive(id)) markPlaced(id);
@@ -225,7 +236,8 @@ export function useInlineAttachments(options: Options) {
         let next = gone.size ? current.filter((attachment) => !gone.has(attachment.id)) : current;
         for (const id of came) {
           if (next.some((attachment) => attachment.id === id)) continue;
-          // Undo or cut-paste: same attachment. A copy beside its original gets a copy under the node's id.
+          // Undo, or a cut pasted back: the same attachment. A copy pasted beside its original: a
+          // copy of it under the node's own id.
           const source = sourceFor(id);
           if (source) next = [...next, { ...source, id }];
         }
@@ -243,13 +255,13 @@ export function useInlineAttachments(options: Options) {
       setAttachments((current) => current.filter((each) => each.id !== id));
       field.current?.removeInline(id);
     },
-    /// Cancelling a loading chip in the strip removes its text place too.
+    /// A loading chip's × in the strip: its place in the text goes with it.
     cancel(id: string) {
       placed.current.delete(id);
       live.current.cancel(id);
       live.current.field.current?.removeInline(id);
     },
-    /// A strip drag also reorders the attachments placed in the text.
+    /// The strip's drag: the attachments placed in the text trade places there too.
     reorder(id: string, index: number) {
       const { attachmentsRef, setAttachments, field } = live.current;
       const next = reordered(attachmentsRef.current, id, index);
@@ -259,8 +271,8 @@ export function useInlineAttachments(options: Options) {
       if (inText.size > 1)
         field.current?.orderInline(next.filter((each) => inText.has(each.id)).map((each) => each.id));
     },
-    /// Sent attachments are gone for good, no undo. The send's clear follows in the same task
-    /// (Composer.tsx `clear`).
+    /// The attachments sent with a prompt are gone for good: no undo brings them back. The send's
+    /// clear follows in the same task (Composer.tsx `clear`).
     sent(ids: Iterable<string>) {
       for (const id of ids) {
         removed.current.delete(id);
@@ -272,36 +284,40 @@ export function useInlineAttachments(options: Options) {
         clearing.current = false;
       });
     },
-    /// Opens a pasted chip; stable across renders so chips stay still while typing (InlineChip is
-    /// memoized). Kept first so undoing restores its text too.
+    /// A pasted chip opened, stable across renders so the chips keep still while the person types
+    /// (InlineChip is memoized): kept first, so an undo that brings its node back brings its text too.
     expand: (id: string) => {
       const attachment = live.current.attachmentsRef.current.find((each) => each.id === id);
       if (attachment) keep(attachment);
       live.current.expand(id);
     },
-    /// Sends a pasted chip as a .txt file; kept first, like open, so undo restores its text too.
+    /// A pasted chip sent as a .txt file: kept first, as an open is, so an undo that brings its node
+    /// back brings its text too.
     keepFile: (id: string) => {
       const attachment = live.current.attachmentsRef.current.find((each) => each.id === id);
       if (attachment) keep(attachment);
       live.current.keepFile?.(id);
     },
     known,
-    /// Attachments in the text, from `markdown` (host's value) plus this composer's placeholders whose
-    /// node the editor holds but the host may not show yet. A new chip is the text's at once, never
-    /// drawn in the strip for a frame (Leo, 2026-11-07: "it pasted above the original picture, which would, like, extend
-    /// the composer"). One whose node an outside value removed (command clear) returns to the strip.
+    /// The attachments in the text, read from `markdown` (the host's value): with the placeholders this
+    /// composer put there whose node the editor holds, which the host's value may not show yet. A pasted
+    /// or dropped chip is the text's from the moment it is made, so it is never drawn in the strip above
+    /// for a frame (Leo, 2026-11-07: "it pasted above the original picture, which would, like, extend
+    /// the composer"). One whose node a value from outside took away (a command's clear) is the strip's
+    /// again.
     inText(markdown: string): ReadonlySet<string> {
-      // Field nodes are where the person sees attachments: every known one with a node is in the text,
-      // even if the markdown lacks its token yet. Leo, 2026-11-27, inline view: "did we fix that inline + top isn't the thing that gets displayed
-      // when you select inline?" A pasted image whose placeholder became its chip also drew in the row
-      // above when read from a value without its token.
+      // The field's own nodes are where the person sees each attachment: every known one with a node
+      // is in the text, whether or not the markdown last read back has its token yet. Leo,
+      // 2026-11-27, inline view: "did we fix that inline + top isn't the thing that gets displayed
+      // when you select inline?" A pasted image whose placeholder had turned into its chip, read
+      // from a value without its token, also drew in the row over the text.
       const ids = new Set(inlineTokenIds(markdown, known));
       for (const id of live.current.field.current?.inlineIds() ?? []) if (known(id)) ids.add(id);
       return ids;
     },
-    /// The field reports its nodes' elements in a microtask (MarkdownField `tellInlineViews`); chips
-    /// draw before that frame paints, so a placeholder shows in the paste's own frame
-    /// (composer-paste-instant.test.tsx).
+    /// The field tells its nodes' elements in a microtask after the change that made them (MarkdownField
+    /// `tellInlineViews`): their chips draw before that task's frame paints, so a paste's placeholder
+    /// shows in the paste's own frame, as the strip's does (composer-paste-instant.test.tsx).
     onInlineViews: (next: ReadonlyMap<string, HTMLElement>) => flushSync(() => setViews(next)),
   }));
 
@@ -309,13 +325,13 @@ export function useInlineAttachments(options: Options) {
     for (const attachment of options.attachments) sentIds.current.delete(attachment.id);
     api.ready();
   }, [options.attachments, api]);
-  // After `ready`, which reads the previous commit's placeholders.
+  // After `ready`, which reads the placeholders the commit before drew.
   useLayoutEffect(() => {
     loading.current = new Set(options.pending.map((chip) => chip.id));
   }, [options.pending]);
-  // Also when placing starts (strip switched to inline, shell mode ended): additions meanwhile
-  // enter the text. Read after commit, not in render: a consumer's `placing` may use state declared
-  // after this hook.
+  // Also when placing starts (the strip view switched to inline, shell mode ended): what was added
+  // meanwhile goes into the text. Read after each commit, never during render: a consumer's
+  // `placing` may read state it declares after this hook.
   const placingWas = useRef<boolean | undefined>(undefined);
   useLayoutEffect(() => {
     const now = live.current.placing();
@@ -324,8 +340,8 @@ export function useInlineAttachments(options: Options) {
     if (now) api.ready();
   });
 
-  // Each tile's rendered shape: a changed or new one makes the field move to its new height this
-  // commit (fieldGrowth.ts TILE_SHAPE_EVENT), before layout.
+  // Each tile's shape as its render draws it: one that changed (or is new) tells the field to move to
+  // its new height in this commit (fieldGrowth.ts TILE_SHAPE_EVENT), before the frame lays out.
   const shapes = useRef(new Map<string, string>());
   useLayoutEffect(() => {
     let changed: HTMLElement | undefined;
@@ -337,13 +353,13 @@ export function useInlineAttachments(options: Options) {
       const shape = `${ready}|${pending ? `${pending.sizing ?? false}|${pending.failed ?? ""}|${size}` : "none"}`;
       next.set(id, shape);
       const before = shapes.current.get(id);
-      // New tiles count too: a node swap (placeholder to attachment) has the field follow before the
-      // new tile draws.
+      // A tile new to this render counts too: an edit that swaps a node (a placeholder's for its
+      // attachment's) has the field follow before this render draws the new tile.
       if (before !== shape) changed = dom;
     }
     shapes.current = next;
     if (!changed) return;
-    // The tile's own window builds the event so tiles in another document (test DOM) work.
+    // The tile's own window builds the event, so a tile in another document (a test's DOM) can carry it.
     const Custom = changed.ownerDocument.defaultView?.CustomEvent ?? CustomEvent;
     changed.dispatchEvent(new Custom(TILE_SHAPE_EVENT, { bubbles: true }));
   }, [views, options.pending, options.attachments]);

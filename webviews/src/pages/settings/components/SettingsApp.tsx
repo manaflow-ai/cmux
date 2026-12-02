@@ -27,10 +27,10 @@ import { whenPageShown } from "../../shared/paintGate";
 import { glassControlsOn } from "../glassControls";
 import { configureKeyStyle, KEY_STYLE_KEY, SHORTCUT_LAYOUT_KEY } from "../../../ui/keyStyle";
 
-/// The doctor's banner lives in ./DoctorNotice, its own chunk read when drawn, so the page's startup
-/// script carries no card (lazyCards.test.ts).
+/// The doctor's banner lives in its card's module, a chunk read with its section (cardModules.tsx),
+/// so the page's startup script carries no card (lazyCards.test.ts): the banner reads it when drawn.
 const DoctorNoticeSlot = lazy(() =>
-  import("./DoctorNotice").then(({ DoctorNoticeSlot }) => ({ default: DoctorNoticeSlot })),
+  import("./CustomizeDoctorCard").then(({ DoctorNoticeSlot }) => ({ default: DoctorNoticeSlot })),
 );
 
 /**
@@ -148,16 +148,9 @@ export function SettingsApp() {
   if (!pageShown && section !== openedOn) setOpenedOn(section);
   const [switched, setSwitched] = useState(false);
   if (pageShown && !switched && section !== openedOn) setSwitched(true);
-  // Reset scroll to the top when switching categories (unless landing on a focused row/card),
-  // and also when clicking the active category again.
+  // A click on the category already shown takes its page back to the top (Lucas 2026-11-11), as a
+  // second click on a native sidebar's current item or a browser's tab does.
   const content = useRef<HTMLElement>(null);
-  const prevSection = useRef(section);
-  useEffect(() => {
-    if (prevSection.current !== section) {
-      prevSection.current = section;
-      if (!location.focus) content.current?.scrollTo?.({ top: 0 });
-    }
-  }, [section, location.focus]);
   const select = (category: string) => {
     if (category === section && !searching) content.current?.scrollTo?.({ top: 0 });
     clearField();

@@ -31,15 +31,7 @@ fn auto_starts_here_with_room_else_on_a_new_cloud_vm() {
     assert_eq!(pick(Ok(verdict(true)), Account::default, false).0, None);
     let disabled = || Account { cloud_disabled: true, ..signed_in() };
     assert_eq!(pick(Ok(verdict(true)), disabled, false).0, None);
-    // No daemon: Cloud when signed in, else here with both fixes named.
-    let (route, why) = pick(Err("no acpmux daemon".into()), signed_in, false);
-    assert_eq!(route, Some(Route::Cloud(Machine::New)));
-    assert_eq!(why, "no acpmux daemon here, so it starts in Cloud");
-    let (route, why) = pick(Err("no acpmux daemon".into()), Account::default, false);
-    assert_eq!(route, None);
-    assert!(why.contains("acpmux daemon") && why.contains("sign in"), "{why}");
-    let off = || Account { cloud_disabled: true, ..signed_in() };
-    assert_eq!(pick(Err("no acpmux daemon".into()), off, false).0, None);
+    assert_eq!(pick(Err("no acpmux".into()), signed_in, false).0, None);
     let no_hybrid = || Account { flag: Some(false), ..signed_in() };
     let (route, why) = pick(Ok(verdict(true)), no_hybrid, false);
     assert_eq!(route, None);
@@ -69,20 +61,6 @@ fn auto_with_autocloud_on_places_on_an_enrolled_idle_peer() {
     // An older acpmux's verdict (no autoCloud on any row): as before.
     let (route, _) = pick(Ok(verdict(true)), signed_in, true);
     assert_eq!(route, Some(Route::Cloud(Machine::New)));
-}
-
-/// Every Auto choice is said, a start here too, so a signed-out host's caller learns why it
-/// stayed here: a line for a person, a `progress` object for `--json`, nothing when quiet.
-#[test]
-fn auto_says_why_it_starts_here() {
-    let (route, why) = pick(Ok(verdict(true)), Account::default, false);
-    assert_eq!(route, None);
-    let line = said(OutputMode::Human, &why).unwrap();
-    assert!(line.starts_with("Auto: this Mac is busy"), "{line}");
-    assert!(line.contains("cloud needs you signed in"), "{line}");
-    let progress: Value = serde_json::from_str(&said(OutputMode::Json, &why).unwrap()).unwrap();
-    assert!(progress["progress"].as_str().unwrap().starts_with("auto: "), "{progress}");
-    assert_eq!(said(OutputMode::Quiet, &why), None);
 }
 
 /// Auto weighs only a start a Cloud VM runs the same: no target named, nothing of this

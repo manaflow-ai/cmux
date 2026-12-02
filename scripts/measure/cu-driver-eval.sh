@@ -217,7 +217,7 @@ if [[ -n "$bench" ]]; then
   bench_fail() { finish "bench v2: $1"; exit 4; }
   file=$(fetch python "$(pin bench_v2 python url)" "$(pin bench_v2 python sha256)") || bench_fail "could not fetch the pinned Python"
   tar -xzf "$file" -C "$bench_dir" || bench_fail "could not unpack Python"
-  bench_python="$bench_dir/python/bin/python$(pin bench_v2 python version | cut -d. -f1-2)"
+  bench_python="$bench_dir/python/bin/python3.12"
   codesign -v "$bench_python" 2>/dev/null || codesign -s - -f "$bench_python" >/dev/null 2>&1
   # The bench looks for ffmpeg on PATH and then in /opt/homebrew/bin, which the route stage made.
   sudo -n mkdir -p /opt/homebrew/bin && sudo -n chown "$(id -un)" /opt/homebrew/bin

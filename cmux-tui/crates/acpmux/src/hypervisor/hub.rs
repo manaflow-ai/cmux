@@ -302,6 +302,6 @@ impl HubPost for JoinedHub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "hub_tests.rs"]
 mod tests;

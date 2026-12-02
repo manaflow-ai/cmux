@@ -29,9 +29,6 @@ public struct CloudMachineRequest: Equatable, Sendable {
     /// server's size ladder picks the vCPUs from it.
     public var size: String?
     public var memoryMb: Int?
-    /// The vCPUs the size names (`6` for `--size 6x12`, `4` for `medium`), sent with ``memoryMb`` so the server
-    /// makes that exact shape (cmux-platform#2729). Nil: the default machine's.
-    public var cpu: Int?
     /// The machine's idle auto-pause is Off from its create (`idlePauseMinutes` 0).
     public var persistent = false
     /// `--bootstrap-script FILE` (absolute: the CLI resolved it against its working directory).
@@ -104,12 +101,11 @@ public struct CloudMachineRequest: Equatable, Sendable {
         return (max(cpu, min(chatSize.cpu, chatPlanMax?.cpu ?? cpu)), max(memoryMb, min(chatSize.memoryMb, chatPlanMax?.memoryMb ?? memoryMb)), disk)
     }
 
-    public init(name: String? = nil, size: String? = nil, memoryMb: Int? = nil, cpu: Int? = nil, persistent: Bool = false,
+    public init(name: String? = nil, size: String? = nil, memoryMb: Int? = nil, persistent: Bool = false,
                 bootstrapPath: String? = nil, bootstrapKind: CloudMachineBootstrap.Kind = .plain, repo: CloudMachineRepo? = nil) {
         self.name = name
         self.size = size
         self.memoryMb = memoryMb
-        self.cpu = cpu
         self.persistent = persistent
         self.bootstrapPath = bootstrapPath
         self.bootstrapKind = bootstrapKind

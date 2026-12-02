@@ -1191,6 +1191,6 @@ pub fn peer_unsupported(peer: &crate::peer::Peer) -> RpcError {
     .with_data(json!({"reason": "filePut.unsupported"}))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "file_uploads_tests.rs"]
 mod tests;

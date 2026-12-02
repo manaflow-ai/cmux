@@ -9,9 +9,6 @@ public import Foundation
 public nonisolated final class RemoteRdClipboard {
     /// The largest clipboard text, in UTF-8 bytes; a larger one is refused and counted.
     public static let maxTextBytes = Int(CMUX_RD_CLIPBOARD_MAX_TEXT)
-    /// The largest image, or files together, in bytes (cap `clipboard.media`).
-    /// (The core's MAX_CLIPBOARD_MEDIA; the C header names it in a comment only, to stay additive.)
-    public static let maxMediaBytes = 16 << 20
     private static let frameMax = Int(CMUX_RD_CLIPBOARD_FRAME_MAX)
 
     private let handle: OpaquePointer
@@ -67,46 +64,15 @@ public nonisolated final class RemoteRdClipboard {
         return String(decoding: UnsafeBufferPointer(start: text, count: length), as: UTF8.self)
     }
 
-    /// Turns images and files on (welcome lists `clipboard.media`). Call once, right after `init`.
-    public func setMedia(_ media: Bool) {
-        _ = cmux_rd_clipboard_set_media(handle, media)
-    }
-
-    /// The viewer's clipboard now holds `item`. True when it was queued for the host; false when the
-    /// host already has it. Throws for an item over its bound (counted) or media while media is off.
-    @discardableResult
-    public func offer(_ item: RemoteClipboardItem) throws(RemoteRdClipboardError) -> Bool {
-        let payload = item.payload
-        let code = payload.withUnsafeBytes { raw in
-            cmux_rd_clipboard_offer_item(handle, item.kind, raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count)
-        }
-        return try RemoteRdClipboardError.check(code) == 1
-    }
-
-    /// Offers a control message payload (JSON). The host's item (text, image or files) once its last
-    /// part arrived; nil for a part, another message, or a refused part (counted).
-    public func receiveItem(control json: Data) -> RemoteClipboardItem? {
-        var kind: UInt32 = 0
-        var bytes: UnsafePointer<UInt8>?
-        var length = 0
-        let code = json.withUnsafeBytes { raw in
-            cmux_rd_clipboard_on_control_item(handle, raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count,
-                                              &kind, &bytes, &length)
-        }
-        guard code == 1, let bytes else { return nil }
-        // The bytes are valid until the next call on this handle: copy them now.
-        return RemoteClipboardItem.from(kind: kind, bytes: Data(UnsafeBufferPointer(start: bytes, count: length)))
-    }
-
     /// Texts and parts refused so far, both directions.
     public var dropped: UInt64 { cmux_rd_clipboard_dropped(handle) }
 }
 
 /// Why the core refused a clipboard text.
 public nonisolated enum RemoteRdClipboardError: Error, Sendable, Hashable {
-    /// Over `RemoteRdClipboard.maxTextBytes` (or `maxMediaBytes` for an image or files).
+    /// Over `RemoteRdClipboard.maxTextBytes`.
     case tooLarge
-    /// Not UTF-8, a malformed item, media while media is off, or a handle the core cannot use.
+    /// Not UTF-8, or a handle the core cannot use.
     case invalid
 
     static func check(_ code: Int32) throws(RemoteRdClipboardError) -> Int {

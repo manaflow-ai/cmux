@@ -129,6 +129,6 @@ pub fn into_event_value(session_id: &str, mut rec: EventRecord) -> Value {
     })
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "pending_tests.rs"]
 mod tests;

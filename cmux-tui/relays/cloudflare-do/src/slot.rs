@@ -1327,10 +1327,7 @@ impl DurableObject for RelaySlot {
             _ => return Response::error("Not found", 404),
         };
         if !admit_slot_socket(self.socket_counts(self.now_ms()), admission_endpoint) {
-            // A wait the dialer can read: without Retry-After it retried at once (hub_carrier RelayBusy).
-            let headers = worker::Headers::new();
-            headers.set("Retry-After", "1")?;
-            return Ok(Response::error("Slot connection limit reached", 429)?.with_headers(headers));
+            return Response::error("Slot connection limit reached", 429);
         }
 
         let pair = WebSocketPair::new()?;

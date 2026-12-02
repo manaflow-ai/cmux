@@ -100,7 +100,7 @@ fn with_https(base: &str) -> std::borrow::Cow<'_, str> {
     let hosted = !base.contains("://")
         && !path.contains(':')
         && parts.len() >= 3
-        && parts.first().is_some_and(|host| host.contains('.'))
+        && parts[0].contains('.')
         && parts.iter().all(|part| !part.is_empty());
     if hosted { format!("https://{base}").into() } else { base.into() }
 }

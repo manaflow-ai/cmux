@@ -134,6 +134,6 @@ pub(crate) fn verdicts_for(text: &str, now: u64) -> anyhow::Result<Value> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "host_budget_tests.rs"]
 mod tests;

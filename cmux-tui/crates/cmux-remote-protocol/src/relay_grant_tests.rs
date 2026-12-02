@@ -46,7 +46,6 @@ fn a_connect_carries_its_grant_only_when_set_and_never_prints_it() {
         lane: LaneToken("lane".into()),
         generation: 1,
         accepts_parked: false,
-        wake: false,
         grant: grant.map(str::to_owned),
         inline: false,
     };

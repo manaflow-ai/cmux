@@ -44,11 +44,9 @@ nonisolated enum AcpmuxPathPolicy {
         /// The folder the person named that no longer exists (reason ``missingReason``): the page
         /// says "The folder X no longer exists. Pick another folder." with it.
         public var missingPath: String?
-        /// Which rule refused, in words the page shows after the code (``AgentHome/Unmade``); nil for most.
-        public var detail: String?
 
         public init(error: AgentPaneTransportError, requestID: String?, method: String?, outsidePath: String? = nil,
-                    outsideIsHomeOrAbove: Bool = false, reason: String? = nil, missingPath: String? = nil, detail: String? = nil) {
+                    outsideIsHomeOrAbove: Bool = false, reason: String? = nil, missingPath: String? = nil) {
             self.error = error
             self.requestID = requestID
             self.method = method
@@ -56,7 +54,6 @@ nonisolated enum AcpmuxPathPolicy {
             self.outsideIsHomeOrAbove = outsideIsHomeOrAbove
             self.reason = reason
             self.missingPath = missingPath
-            self.detail = detail
         }
 
         public static func == (lhs: Refusal, rhs: Refusal) -> Bool {
@@ -226,7 +223,7 @@ nonisolated enum AcpmuxPathPolicy {
                 // A workspace root that is gone (after a reboot) fills nothing: agent-home does.
                 if !noProject, let fill = scope.fillCwd, let real = canonical(fill), !homeOrAbove(real) {
                     fields["cwd"] = fill
-                } else if let agentHome = scope.agentHome, case .success(let path) = agentHome.home.made(agentHome.workspace) {
+                } else if let agentHome = scope.agentHome, let path = agentHome.home.ensure(agentHome.workspace) {
                     fields["cwd"] = path
                     if !context.roots.contains(path) { context.roots.append(path) }
                 } else {
@@ -245,13 +242,9 @@ nonisolated enum AcpmuxPathPolicy {
                         }
                     }
                     var agentHomeText = "unknown (no workspace holds the chat)"
-                    var detail: String?
-                    if let agentHome = scope.agentHome, case .failure(let unmade) = agentHome.home.made(agentHome.workspace) {
-                        agentHomeText = agentHome.workspace + " not made: " + unmade.why
-                        detail = "agent-home not made: " + unmade.why
-                    }
+                    if let agentHome = scope.agentHome { agentHomeText = agentHome.workspace + " not made" }
                     logger.error("agent pane start refused: \(reason, privacy: .public), workspace folder \(workspaceFolder, privacy: .public), agent-home \(agentHomeText, privacy: .public)")
-                    return .failure(Refusal(error: .pathInvalid, requestID: id, method: method, reason: reason, detail: detail))
+                    return .failure(Refusal(error: .pathInvalid, requestID: id, method: method, reason: reason))
                 }
                 context.changed = true
             } else if onPeer, fields["cwd"] != nil {
@@ -286,7 +279,7 @@ nonisolated enum AcpmuxPathPolicy {
         } catch let refusal as Refusal {
             return .failure(Refusal(error: refusal.error, requestID: id, method: method, outsidePath: refusal.outsidePath,
                                     outsideIsHomeOrAbove: refusal.outsideIsHomeOrAbove, reason: refusal.reason,
-                                    missingPath: refusal.missingPath, detail: refusal.detail))
+                                    missingPath: refusal.missingPath))
         } catch {
             return .failure(Refusal(error: .invalidFrame, requestID: id, method: method))
         }

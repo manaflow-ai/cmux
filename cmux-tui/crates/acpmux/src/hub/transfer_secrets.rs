@@ -126,6 +126,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "transfer_secrets_tests.rs"]
 mod tests;

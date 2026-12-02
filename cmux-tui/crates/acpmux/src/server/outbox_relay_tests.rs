@@ -42,9 +42,7 @@ impl MeshHub for FakeHub {
         &'a self,
         _: &'a Heartbeat,
     ) -> BoxFuture<'a, Result<HeartbeatReply, HubError>> {
-        Box::pin(async {
-            Ok(HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90, ..Default::default() })
-        })
+        Box::pin(async { Ok(HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90 }) })
     }
 
     fn send<'a>(&'a self, message: &'a OutMessage) -> BoxFuture<'a, Result<Receipt, HubError>> {
@@ -247,7 +245,6 @@ async fn a_delivery_that_may_have_reached_the_peer_is_never_relayed() {
             relay_post: None,
             relay_unreached: false,
             direct_maybe: false,
-            broker_maybe: false,
             open_on_peer: false,
             pin: None,
             proof: None,
@@ -319,7 +316,6 @@ fn an_attempt_on_the_peer_link_is_saved_as_maybe_sent_until_the_link_refuses_it(
         relay_post: None,
         relay_unreached: false,
         direct_maybe: false,
-        broker_maybe: false,
         open_on_peer: false,
         pin: None,
         proof: None,

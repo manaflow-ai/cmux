@@ -77,7 +77,6 @@ import { pausedMachineResume } from "../agent-session/acpmux/pausedMachine.exper
 import { cloudLastSeenLook } from "../agent-session/acpmux/cloudLastSeen.experiment";
 import { stoppedTurnLook } from "../agent-session/acpmux/conversation/stoppedTurn.experiment";
 import { chromiumGlassUnderlay } from "../ui/glass/chromiumUnderlay.experiment";
-import { floatingMaterial } from "../ui/glass/floatingMaterial.experiment";
 import { dialogCorner } from "../ui/dialogCorner.experiment";
 import { glassEngine } from "../ui/glass/engine/glassEngine.experiment";
 import { hoverLook } from "../ui/hoverLook.experiment";
@@ -153,7 +152,6 @@ import { composerFooterControls } from "../agent-session/acpmux/composer/footerC
 import { composerEmptyHeight } from "../agent-session/acpmux/composer/emptyHeight.experiment";
 import { toastsV2 } from "../ui/toastsV2.experiment";
 import { toastGlass } from "../ui/toastGlass.experiment";
-import { findGlass } from "../ui/findGlass.experiment";
 import { diffViewedProgress } from "../diff-viewer/viewedProgress.experiment";
 import type { Experiment } from "./experiment";
 
@@ -209,7 +207,6 @@ export const EXPERIMENTS: readonly Experiment[] = [
   timeHoverWording,
   timeHoverDate,
   chromiumGlassUnderlay,
-  floatingMaterial,
   dialogCorner,
   glassEngine,
   hoverLook,
@@ -316,7 +313,6 @@ export const EXPERIMENTS: readonly Experiment[] = [
   menuRowStates,
   toastsV2,
   toastGlass,
-  findGlass,
 ];
 
 export function experimentById(id: string): Experiment | undefined {

@@ -33,8 +33,6 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     var windowClip: CGPath? { tab.pageWindowClip }
     /// The tab's page shows in a `CALayerHost` in the window's tree (`CEFTab.pageDrawsInHostLayer`).
     var drawsInHostLayer: Bool { tab.pageDrawsInHostLayer }
-    /// The tab's frames reach its window where its view is (`CEFTab.pageDrawsInWindow`).
-    var drawsInWindow: Bool { tab.pageDrawsInWindow }
     var dockedDevTools: (page: CGRect, devTools: CGRect)? { tab.dockedDevToolsFrames }
     func devToolsImage() async -> CGImage? { try? await tab.devToolsSnapshot() }
 
@@ -65,7 +63,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
                            onEnd: { [weak self] in self?.renderEnded() })
         tab.pageFilesDragged = { [weak self] urls in self?.onEvent?(.filesDragged(urls)) }
         tab.pageDragEnded = { [weak self] dropped in self?.onEvent?(.dragEnded(dropped: dropped)) }
-        tab.pageUserInput = { [weak self] uptime, press in self?.onEvent?(.userInput(uptime, press: press)) }
+        tab.pageUserInput = { [weak self] uptime in self?.onEvent?(.userInput(uptime)) }
         tab.pagePasted = { [weak self] in self?.onEvent?(.pasted) }
         guard crashWatch == nil else { return }
         let tab = tab
@@ -83,7 +81,6 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     func devTools(_ method: String, params: [String: any Sendable]) async throws -> String { try await tab.devTools(method: method, params: params) }
     func devTools(_ method: String, params: [String: any Sendable], timeout: Duration) async throws -> String { try await tab.devTools(method: method, params: params, timeout: timeout) }
     func startDevTools(_ method: String, params: [String: any Sendable]) -> @MainActor () async throws -> String { tab.startDevTools(method: method, params: params) }
-    func pageCall(_ declaration: String, texts: [String]) async throws -> Bool { try await tab.pageCall(declaration: declaration, texts: texts) }
 
     #if DEBUG || CMUX_BENCH_HOOKS
     func debugPress(at point: NSPoint) -> Bool {

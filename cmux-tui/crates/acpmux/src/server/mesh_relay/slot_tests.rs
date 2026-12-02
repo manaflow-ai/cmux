@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! Reads keep their own delivery slots while sends and starts hang (`mesh_relay.rs` `inbox`).
 
 use super::*;
@@ -30,11 +29,7 @@ impl MeshHub for Queued {
         _: &'a Heartbeat,
     ) -> BoxFuture<'a, Result<crate::mesh::HeartbeatReply, HubError>> {
         Box::pin(async {
-            Ok(crate::mesh::HeartbeatReply {
-                daemon_id: "inst_a".into(),
-                ttl_seconds: 90,
-                ..Default::default()
-            })
+            Ok(crate::mesh::HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90 })
         })
     }
     fn send<'a>(

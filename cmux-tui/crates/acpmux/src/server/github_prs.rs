@@ -97,11 +97,11 @@ async fn handle(m: &str, params: &Value) -> Result<Value, RpcError> {
         (poller.status(&key, pr_poller::FRESH).await.map_err(|r| refusal(&r))?, None)
     };
     let mut info = poller_info(poller, &answer);
-    if let Some(obj) = info.as_object_mut()
-        && let Some(timed_out) = timed_out
-    {
-        obj.insert("timedOut".to_owned(), json!(timed_out));
-        obj.insert("waitedSecs".to_owned(), json!(started.elapsed().as_secs()));
+    if let Some(obj) = info.as_object_mut() {
+        if let Some(timed_out) = timed_out {
+            obj.insert("timedOut".to_owned(), json!(timed_out));
+            obj.insert("waitedSecs".to_owned(), json!(started.elapsed().as_secs()));
+        }
     }
     Ok(json!({"pr": answer.pr, "poller": info}))
 }

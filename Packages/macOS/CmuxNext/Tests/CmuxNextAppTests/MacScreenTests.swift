@@ -343,24 +343,6 @@ struct MacScreenPageTabTests {
         #expect(seen == [true, false, true, false])
     }
 
-    /// Leo 2026-11-29: "also when i click away from it i hope it saves on resources and eventually reaps it?"
-    /// A minimized or covered window hides its Mac Screen tab (the pane's hidden grace then ends the stream);
-    /// on screen again, it shows and connects again.
-    @Test func anOccludedWindowHidesTheTab() throws {
-        let view = MacScreenTabView()
-        var seen: [Bool] = []
-        view.onVisibilityChange = { seen.append($0) }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [], backing: .buffered, defer: true)
-        window.contentView = NSView(frame: window.contentLayoutRect)
-        window.contentView?.addSubview(view)
-        #expect(view.isShown)
-        view.occlusionChanged(visible: false)
-        #expect(!view.isShown)
-        view.occlusionChanged(visible: true)
-        #expect(view.isShown)
-        #expect(seen == [true, false, true])
-    }
-
     /// A cmux://mac-screen address is no browser page any more: the browser hands it to the page tab.
     @Test func macScreenAddressIsNotABrowserAppPage() {
         #expect(!TabContentCache.isAppPage(MacScreenRecord.homeURL))

@@ -125,6 +125,12 @@
     background-color var(--motion-hover);
 }
 
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): More read its muted ink on the busy picture. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .sidebar-more {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
+
 .sidebar-more:hover,
 .sidebar-more[aria-expanded="true"] {
   color: var(--text);
@@ -1149,6 +1155,10 @@
   border-radius: var(--card-radius);
 }
 
+.chief-pet-preview[data-enabled="false"] .chief-pet-art {
+  opacity: 0.45;
+}
+
 .chief-pet-art,
 .chief-pet-choice-art img {
   image-rendering: pixelated;
@@ -1167,7 +1177,7 @@
   height: var(--ds-space-6);
   padding: 0 var(--page-size-14);
   border: 1px solid var(--border-strong);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   color: var(--text);
 }
 
@@ -1288,7 +1298,7 @@
   align-items: center;
   margin-inline-start: var(--page-size-6);
   padding: 0 var(--page-size-6);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--accent-soft);
   color: var(--ds-color-accent-text);
   font-size: var(--text-caption);
@@ -1355,7 +1365,7 @@
 .checklist-toggle-all {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
   padding: 0;
   border: 0;
   background: none;
@@ -1423,7 +1433,7 @@
   align-items: center;
   gap: var(--ds-space-2);
   min-height: 32px;
-  padding: var(--ds-space-fixed-1) var(--row-pad-x);
+  padding: 4px var(--row-pad-x);
   box-shadow: inset 0 -1px 0 var(--border);
 }
 
@@ -1441,7 +1451,7 @@
 .checklist-text .row-title {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
 }
 
 .checklist-text .row-title svg {
@@ -1458,7 +1468,7 @@
 }
 
 .checklist-install {
-  padding: var(--grid-half-step) var(--ds-space-fixed-2);
+  padding: var(--grid-half-step) 8px;
   border: 1px solid var(--border-strong);
   border-radius: var(--ds-radius-control);
   background: var(--input-bg);
@@ -1477,14 +1487,14 @@
 .checklist-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
 }
 
 .checklist-chip,
 .checklist-menu-item {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
   border: 1px solid var(--border);
   background: none;
   color: var(--text);
@@ -1492,8 +1502,8 @@
 }
 
 .checklist-chip {
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2) var(--ds-space-fixed-1) var(--ds-space-fixed-1);
-  border-radius: var(--ds-radius-full, 999px);
+  padding: 4px 8px 4px 4px;
+  border-radius: 999px;
 }
 
 .checklist-chip[aria-pressed="true"] {
@@ -1524,12 +1534,12 @@
 
 /* The menu layout (gallery): menu-like rows, a check mark for on, no help line. */
 [data-checklist-layout="menu"] .checklist-items {
-  padding: var(--ds-space-fixed-1);
+  padding: 4px;
 }
 
 .checklist-menu-item {
   width: 100%;
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  padding: 4px 8px;
   border: 0;
   border-radius: var(--ds-radius-control);
   text-align: start;

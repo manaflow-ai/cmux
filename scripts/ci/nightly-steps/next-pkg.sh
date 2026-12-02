@@ -101,9 +101,6 @@ main() {
     fi
   done
   say "built $(basename "$pkg") (signed by $identity, notarized, stapled); uploaded:${uploaded:- nothing}"
-  # uploaded=true: both keys are on R2, so nightly.yml's tail nightly-next-pkg job need not build it again.
-  [ -n "$stable" ] && [ "$uploaded" = " ${NIGHTLY_NEXT_R2_PREFIX:-}$stem.pkg ${NIGHTLY_NEXT_R2_PREFIX:-}$stable" ] \
-    && [ -n "${GITHUB_OUTPUT:-}" ] && echo "uploaded=true" >>"$GITHUB_OUTPUT"
   return 0
 }
 

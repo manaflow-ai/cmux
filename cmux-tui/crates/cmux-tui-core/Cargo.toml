@@ -51,7 +51,6 @@ cmux-pty.workspace = true
 cmux-terminal-host-protocol.workspace = true
 cmux-holder.workspace = true
 cmux-process.workspace = true
-cmux-scope.workspace = true
 # cmux Remote's stop intent: a person's Quit never respawns (remote_host/unix.rs, F17).
 cmux-supervise-core.workspace = true
 cmux-flow-trace.workspace = true

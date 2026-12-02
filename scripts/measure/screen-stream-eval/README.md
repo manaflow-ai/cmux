@@ -602,9 +602,3 @@ the path check only guards against a wrong path, since that user can edit its ow
 That matches the boundary a measure mini already has: a dedicated console user with no personal
 data or secrets on screen, running only reviewed feat-cmux-next measurement steps, which run their
 own checkout's code. Do not install the launcher on a Mac where that is not true.
-
-**Another measure step under the same grants.** `granted-step=NAME granted-args=FILE` runs
-`scripts/measure/NAME.sh --granted FILE` in place of the targets, after the same grant check and, where the
-step's processes hold no grants, inside the launcher. It is for a measure step whose own tool captures
-windows and posts keys; NAME comes from the list in `screen-stream-eval.sh` (today
-`claude-code-key-latency`), never a path, and the trust line above is unchanged.

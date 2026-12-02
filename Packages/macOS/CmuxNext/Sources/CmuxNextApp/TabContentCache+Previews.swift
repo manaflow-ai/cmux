@@ -126,7 +126,7 @@ extension TabContentCache {
     func restoringStandIn(_ tab: TabModel, url: URL?) -> DeferredBrowserTab? {
         guard !browserTabs.wasOpenedHere(tab), browsers[tab.id] == nil else { return nil }
         let page = DeferredBrowserTab(id: BrowserTabID(rawValue: tab.id), engine: .cef, profile: browserProfile?(tab.id) ?? .default, url: url,
-                                      title: tab.titleText.isEmpty ? nil : tab.titleText, restoresPage: true, siteZoom: cef.stores.siteZoom)
+                                      title: tab.titleText.isEmpty ? nil : tab.titleText, restoresPage: true)
         install(page, for: tab.id)
         return page
     }

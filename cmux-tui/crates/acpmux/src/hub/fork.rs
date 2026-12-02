@@ -1207,7 +1207,6 @@ impl Hub {
         meta.owner_credential = carried.is_some();
         let new = self.make_session(meta);
         *new.credential.lock().unwrap_or_else(|e| e.into_inner()) = carried;
-        self.keep_held_credential(&new);
         match made {
             Made::ClaudeResume => *new.fork_from.lock().unwrap() = Some(sid.clone()),
             Made::AgentInFork => {
@@ -1409,7 +1408,7 @@ impl Hub {
                 let msg = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": update}});
                 self.append_quiet(&new, dir, "tool_call_update", msg);
             }
-            let result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "forked", "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": running_turn_seq, "harness": parent_meta.harness});
+            let result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "forked", "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": running_turn_seq});
             self.append_quiet(&new, "mux", "turn_result", result);
         }
         // The copied turn results are the parent's attempts, not the fork's: it starts unstuck,
@@ -1850,10 +1849,10 @@ impl Drop for Reserved<'_> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "fork_same_folder_tests.rs"]
 mod same_folder_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "fork_parent_side_servers_tests.rs"]
 mod parent_side_servers_tests;

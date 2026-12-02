@@ -2,7 +2,7 @@
 //! records' names, the rename requests and their failures (`HomeChiefRenameFailure.swift`), and the chief
 //! conversation's name and pick (`HomeChiefName.swift`).
 
-use super::{Strings, trim};
+use super::{Strings, strings, trim};
 use crate::ops::{self, OpError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -19,7 +19,7 @@ fn trimmed(name: &str) -> Option<String> {
 }
 
 /// One rename being saved: the name, and the record names it replaces.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Pending {
     pub name: String,
@@ -27,7 +27,7 @@ pub struct Pending {
 }
 
 /// The renames being saved, by conversation id.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Names {
     pub pending: BTreeMap<String, Pending>,
@@ -345,36 +345,32 @@ pub fn select_chief(conversations: &[Summary]) -> Option<&Summary> {
 
 // MARK: Ops
 
-/// `namesStep`'s request: the renames and one change (none: the renames as they are).
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Deserialize, Default)]
 #[serde(default)]
-pub struct StepRequest {
-    pub state: Names,
-    pub event: Option<NamesEvent>,
+struct StepRequest {
+    state: Names,
+    event: Option<NamesEvent>,
 }
 
-/// `namesOf`'s request: the renames, the conversation and its record's name.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Default)]
+#[derive(Deserialize, Default)]
 #[serde(default)]
-pub struct OfRequest {
-    pub state: Names,
-    pub conversation: String,
-    pub record: Option<String>,
+struct OfRequest {
+    state: Names,
+    conversation: String,
+    record: Option<String>,
 }
 
-/// `namesAll`'s request: the renames and each Chief conversation's record name.
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Deserialize, Default)]
 #[serde(default)]
-pub struct AllRequest {
-    pub state: Names,
-    pub records: BTreeMap<String, String>,
+struct AllRequest {
+    state: Names,
+    records: BTreeMap<String, String>,
 }
 
-/// `localRecords`'s request: the owner's inbox rows.
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Deserialize, Default)]
 #[serde(default)]
-pub struct RowsRequest {
-    pub rows: Vec<Row>,
+struct RowsRequest {
+    rows: Vec<Row>,
 }
 
 #[derive(Deserialize, Default)]
@@ -385,34 +381,28 @@ struct LocalRenameRequest {
     unique: String,
 }
 
-/// `renameFailure` / `conversationRenameFailure`'s request: the error the save threw.
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Deserialize, Default)]
 #[serde(default)]
-pub struct FailureRequest {
-    pub error: CommandError,
+struct FailureRequest {
+    error: CommandError,
 }
 
-/// `nextName`'s request: the names Chiefs have now, and the app's strings.
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Deserialize, Default)]
 #[serde(default)]
-pub struct TakenRequest {
-    pub taken: Vec<String>,
-    pub strings: Strings,
+struct TakenRequest {
+    taken: Vec<String>,
 }
 
-/// `titleMigration`'s request: one conversation, and the app's strings.
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Deserialize, Default)]
 #[serde(default)]
-pub struct SummaryRequest {
-    pub summary: Summary,
-    pub strings: Strings,
+struct SummaryRequest {
+    summary: Summary,
 }
 
-/// `selectChief`'s request: the owner's conversations.
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Deserialize, Default)]
 #[serde(default)]
-pub struct ConversationsRequest {
-    pub conversations: Vec<Summary>,
+struct ConversationsRequest {
+    conversations: Vec<Summary>,
 }
 
 fn object(request: &Value) -> Value {
@@ -420,6 +410,7 @@ fn object(request: &Value) -> Value {
 }
 
 pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
+    let words = strings(request);
     let request = &object(request);
     match name {
         "namesStep" => {
@@ -449,13 +440,9 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "conversationRenameFailure" => {
             ops::reply(&conversation_rename_failure(&ops::parse::<FailureRequest>(request)?.error))
         }
-        "nextName" => {
-            let request: TakenRequest = ops::parse(request)?;
-            ops::reply(&next_name(&request.taken, &request.strings))
-        }
+        "nextName" => ops::reply(&next_name(&ops::parse::<TakenRequest>(request)?.taken, &words)),
         "titleMigration" => {
-            let request: SummaryRequest = ops::parse(request)?;
-            ops::reply(&title_migration(&request.summary, &request.strings))
+            ops::reply(&title_migration(&ops::parse::<SummaryRequest>(request)?.summary, &words))
         }
         "selectChief" => {
             let request: ConversationsRequest = ops::parse(request)?;

@@ -16,7 +16,6 @@ export interface FakeVm {
   metadata: Record<string, string>;
   snapshotId: string | null;
   maxRunTotalSeconds?: number | null;
-  ttlSeconds?: number | null;
   /** The provider's updatedAt; start and pause move it, as the provider's own does. */
   updatedAt?: string;
 }
@@ -91,7 +90,6 @@ const vmBody = (vm: FakeVm) => ({
   resources: vm.resources,
   idleTimeoutSeconds: vm.idleTimeoutSeconds,
   maxRunTotalSeconds: vm.maxRunTotalSeconds ?? null,
-  ...(vm.ttlSeconds === undefined ? {} : { ttlSeconds: vm.ttlSeconds }),
   displayName: vm.displayName,
   metadata: { ...vm.metadata, cmuxTenant: "leak-check" },
   createdAt: "2026-10-01T00:00:00Z",
@@ -244,7 +242,6 @@ export function makeFakeUpstream(apiKey: string) {
               ? Object.fromEntries(Object.entries(metadata).map(([key, value]) => [key, String(value)]))
               : {},
           snapshotId: typeof snapshotId === "string" ? snapshotId : null,
-          ...(typeof read("ttlSeconds") === "number" ? { ttlSeconds: Number(read("ttlSeconds")) } : {}),
         };
         const wanted = read("networks");
         const first: unknown = Array.isArray(wanted) ? wanted[0] : undefined;
@@ -400,7 +397,7 @@ export function makeFakeUpstream(apiKey: string) {
         if (next.cpu < vm.resources.cpu || next.memory < vm.resources.memory || next.storage < vm.resources.storage) {
           return Response.json({ code: "BAD_REQUEST", message: "grow only" }, { status: 400 });
         }
-        if ((booting.has(vm.id) || vm.state === "paused" || vm.state === "stopped") && next.storage > vm.resources.storage) return conflict("the VM is not running");
+        if (booting.has(vm.id) && next.storage > vm.resources.storage) return conflict("the VM is not running");
         vm.resources = next;
         return resizeReplies.get(vm.id)?.() ?? Response.json(vmBody(vm));
       }

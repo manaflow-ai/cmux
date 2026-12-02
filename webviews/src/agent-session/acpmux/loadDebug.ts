@@ -266,39 +266,6 @@ export async function loadRun(
   };
 }
 
-export type LoadStreamStartOptions = { seconds?: number; chunk_chars?: number; chunk_ms?: number; tool_every?: number };
-
-let loadStreaming: Promise<Record<string, unknown>> | undefined;
-
-/// Starts a reply streaming into the open load session and returns at once: the caller scrolls (the round-trip
-/// bench's STREAM=1 wheels up and back down while it runs), unlike `loadRun`, which pins and drives the scroll.
-export function startLoadStream(
-  session: string | undefined,
-  options: LoadStreamStartOptions = {},
-): Record<string, unknown> {
-  const mock = MockAcpmuxSocket.live;
-  if (!mock || !session) return { error: "no load session (run load_seed first)" };
-  let deltas = 0;
-  // The bench reads deltas sent so far to divide a still window's renders by (renders per streamed token).
-  (window as unknown as { __cmuxStreamDeltas?: () => number }).__cmuxStreamDeltas = () => deltas;
-  loadStreaming = mock
-    .streamLoadTurn(session, {
-      seconds: Math.max(0.5, options.seconds ?? 20),
-      chunkChars: Math.max(1, Math.floor(options.chunk_chars ?? 24)),
-      chunkMs: Math.max(1, options.chunk_ms ?? 16),
-      toolEvery: Math.max(0, Math.floor(options.tool_every ?? 0)),
-      progress: (counts) => {
-        deltas = counts.deltas;
-      },
-    })
-    .then((counts) => ({ ...counts }));
-  return { started: true };
-}
-
-export function loadStreamDone(): Promise<Record<string, unknown>> {
-  return loadStreaming ?? Promise.resolve({ error: "no stream started" });
-}
-
 export type LoadToolsOptions = {
   /// Tool calls to add, and milliseconds between a call and its result (and its result and the next call).
   count?: number;

@@ -131,6 +131,6 @@ fn mark(outcome: Outcome) -> Value {
     result
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "locked_tests.rs"]
 mod tests;
