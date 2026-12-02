@@ -154,14 +154,6 @@ public final class CEFEngine: BrowserEngine {
         CEFRuntime.shared.preload(layout: layout)
     }
 
-    /// Overlap the keychain preparation with the launch window when it is restoring a Chromium chat.
-    /// The first start shares this task and still owns framework loading and initialization.
-    func prepareKeychainForRestoredChat() {
-        guard unavailableReason == nil, !isRunning else { return }
-        adoptStores()
-        _ = CEFRuntime.shared.prepareKeychain(environment: ProcessInfo.processInfo.environment)
-    }
-
     /// Starts mapping the shim and the framework of `layout` now, from any thread, on a background task, for a
     /// caller that knows a Chromium page will ask soon (a restored Chromium chat). No Chromium code runs and
     /// nothing touches the loader on the calling thread; `CefInitialize` still waits for a page (or the warm
@@ -217,15 +209,11 @@ public final class CEFEngine: BrowserEngine {
     /// The timed steps of Chromium's start in this process (`debug.cef`).
     public var startMarks: [CEFStartMark] { CEFStartSteps.shared.marks }
 
-    /// `startReport.launchMarks(now:)` plus the start's points before `CefInitialize` as `cef.step.<name>`
-    /// including the framework, keychain, launch preparation and first-frame wait. Each appears once, alongside
-    /// the first window's steps, to show what held `cef.initialize_start` back.
-    ///
-    /// - Parameter now: Seconds since the process started, on the caller's clock.
-    /// - Returns: Each mark's name and its offset from now.
+    /// Chromium startup and first-window points, each named and offset from now on the caller's clock.
     public func launchMarks(now: Double) -> [(name: String, offset: Double)] {
         let uptime = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9
-        let steps: Set = ["start_called", "map_waited_first_frame", "map_done", "keychain_done", "launch_prep_read", "first_frame_waited"]
+        let steps: Set = ["start_called", "map_waited_first_frame", "map_done", "keychain_scheduled",
+                          "keychain_started", "keychain_prepared", "keychain_done", "launch_prep_read", "first_frame_waited"]
         let marks = CEFStartSteps.shared.marks
         let points = marks.filter { $0.milliseconds == 0 && steps.contains($0.name) }
         let at: (CEFStartMark) -> Double = { Double($0.startUptimeNanos) / 1e9 - uptime }
