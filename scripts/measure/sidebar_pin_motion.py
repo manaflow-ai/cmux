@@ -45,7 +45,7 @@ def main(argv=None) -> int:
 
     def cli(*words) -> str:
         env = {**os.environ, "CMUX_SOCKET_PATH": app.socket, "CMUX_QUIET": "1", "CMUX_TAG": app.tag}
-        done = subprocess.run([app.cli(), *words], capture_output=True, text=True, env=env, timeout=30)
+        done = subprocess.run([app.cli, *words], capture_output=True, text=True, env=env, timeout=30)
         return done.stdout + done.stderr
 
     def rpc(method, params=None):
