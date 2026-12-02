@@ -4,7 +4,8 @@ public import CmuxNextDaemon
 public import Foundation
 
 /// A new chat's start on another machine, as the remote pane host calls it.
-public nonisolated enum AgentTabRemoteStart {
+public nonisolated struct AgentTabRemoteStart {
+    public nonisolated init() {}
     public static let registryPrefix = "registry:"
     /// Each request of the start's client but the start (`AgentSessionAttachClient.startTimeout`).
     public static let timeout: Duration = .seconds(75)

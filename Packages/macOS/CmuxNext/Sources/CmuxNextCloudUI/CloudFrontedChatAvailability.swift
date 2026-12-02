@@ -59,7 +59,8 @@ public struct CloudFrontedChatMachineSnapshot: Equatable, Sendable {
 
 /// Pure availability classification, notice rendering, and observation helpers for fronted Cloud chats.
 @MainActor
-public enum CloudFrontedChatAvailability {
+public struct CloudFrontedChatAvailability {
+    public init() {}
     /// Human-readable machine name for user-facing notices and fallback tab titles.
     /// Internal leased VM identifiers (`lease-lease_…`, cmux#45952) carry no meaning to the person, so they collapse to `nil`.
     public static func displayMachineName(_ raw: String?) -> String? {
