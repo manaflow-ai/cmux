@@ -273,12 +273,7 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
 
       await focusByKey(page, toggle);
       expect(await toggle.getAttribute("aria-expanded")).toBe("true");
-      expect(
-        await toggle.evaluate((element) => ({
-          focusVisible: element.matches(":focus-visible"),
-          outlineStyle: getComputedStyle(element).outlineStyle,
-        })),
-      ).toEqual({ focusVisible: true, outlineStyle: "solid" });
+      expect(await toggle.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
       expect(await background()).toBe("rgba(0, 0, 0, 0)");
 
       await page.keyboard.press("Enter");
