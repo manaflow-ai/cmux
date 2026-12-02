@@ -395,6 +395,11 @@ def video_round(name, close_after, tab_a, before, pressure_notice):
         check(title() == "page-a", f"{what}page A still shows 3 s after the close ({title()!r})")
         with open(os.path.join(opts.out, f"journal-{name}.json"), "w") as f:
             json.dump(rpc("debug.journal", {"last": 400}), f, indent=1)
+        # Chromium's window requests (one Cmd-click once made two strip tabs: the popup and a tab with no page).
+        with open(os.path.join(opts.out, f"cef-{name}.json"), "w") as f:
+            json.dump(rpc("debug.cef", {}), f, indent=1)
+        strip = [t.get("id") for t in tabs()]
+        safe_print(f"{name}: tabs after the close {strip}", flush=True)
         for _, _, tab in left:  # the next steps need A alone
             rpc("browser.page.close", {"tab": tab})
         same_document(before, read_a(tab_a), f"{name}: closed while loading")
