@@ -101,7 +101,11 @@ struct IntroStep: View {
                 // The next page peeks in: each page is the width less a margin on both sides.
                 let peek: CGFloat = min(56, proxy.size.width * 0.14)
                 ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: 12) {
+                    // Not lazy: four fixed pages, all laid out from the first pass, so the strip can
+                    // open at any of them. A lazy stack had not built the last page yet, and the
+                    // strip opened one page short of it (round 7's fleet run of the fix).
+                    HStack(alignment: .top, spacing: 12) {
+                        // visible-only: four fixed pages (IntroTourPage.all), never a growing list.
                         ForEach(IntroTourPage.all) { item in
                             IntroTourShot(page: item)
                                 .frame(width: max(proxy.size.width - peek * 2, 1), height: proxy.size.height)
