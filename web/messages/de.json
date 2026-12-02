@@ -219,7 +219,8 @@
     "footer": "Der Zugriff wird von cmux verwaltet."
   },
   "common": {
-    "downloadForMac": "Für Mac herunterladen",
+    "downloadAccessibleName": "Für Mac herunterladen",
+    "download": "Herunterladen",
     "viewOnGitHub": "Auf GitHub ansehen",
     "closeMenu": "Menü schließen",
     "openMenu": "Menü öffnen",
@@ -5776,13 +5777,5 @@
     "unavailableTitle": "Anmeldung konnte nicht bestätigt werden",
     "unavailableBody": "Unser Anmeldedienst ist ausgelastet. Warte ein paar Sekunden und öffne die Einladung erneut. Du musst dich nicht erneut anmelden.",
     "retry": "Erneut versuchen"
-  },
-  "analyticsConsent": {
-    "label": "Analyse",
-    "message": "Dürfen wir Analysen nutzen, um zu sehen, wie die Website verwendet wird? Ohne deine Zustimmung wird nichts erfasst und kein Analyse-Cookie gesetzt.",
-    "privacy": "Datenschutzerklärung",
-    "accept": "Erlauben",
-    "decline": "Nein danke",
-    "settings": "Analyse-Einstellungen"
   }
 }

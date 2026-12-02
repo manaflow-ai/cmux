@@ -58,7 +58,8 @@ async function RequestPricing({
     params,
     headersList,
     snapshot: unknownPlan,
-    goPlanEnabled: false,
+    // Same cards as the personalized page, so the grid does not reflow.
+    goPlanEnabled: await isGoPlanEnabled(),
     pending: true,
   };
   const personalize = (
