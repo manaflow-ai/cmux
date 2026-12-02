@@ -30,7 +30,7 @@ import Testing
         let lineA = KnownDaemonChannel(workspaces: 3, advertisesKnown: true)
         defer { lineA.finish() }
         await sync.bind(await WorkspaceSync.prepare(lineA, deviceID: "test", deviceName: "iPhone",
-                                                    macID: mac, sendsKnown: true), macID: mac)
+                                                    macID: mac, sendsKnown: true), macID: mac, owner: MockMacLink())
         for n in 0..<40 { lineA.emit(#"{"event":"title-changed","surface":2,"title":"a-\#(n)"}"#) }
         // The list's answer comes after those events on A's wire: once it is in, A has read them.
         _ = try await sync.listNow()
@@ -42,7 +42,7 @@ import Testing
         defer { lineB.finish() }
         lineB.bumpRevision()
         await sync.bind(await WorkspaceSync.prepare(lineB, deviceID: "test", deviceName: "iPhone",
-                                                    macID: mac, sendsKnown: true), macID: mac)
+                                                    macID: mac, sendsKnown: true), macID: mac, owner: MockMacLink())
         _ = try await sync.listNow()
         #expect(sync.tree?.workspaces.count == 5)
 
@@ -61,7 +61,7 @@ import Testing
         #expect(after.workspaces.count == 5)
         #expect(after.workspaces.first?.tabs.first?.title == "b-title",
                 "line B's title was dropped as covered by line A's catch-up")
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
     }
 
     /// The positive control: a catch-up answered on the line it started on is applied. A whole
@@ -78,7 +78,7 @@ import Testing
         let line = KnownDaemonChannel(workspaces: 3, advertisesKnown: true)
         defer { line.finish() }
         await sync.bind(await WorkspaceSync.prepare(line, deviceID: "test", deviceName: "iPhone",
-                                                    macID: mac, sendsKnown: true), macID: mac)
+                                                    macID: mac, sendsKnown: true), macID: mac, owner: MockMacLink())
         for n in 0..<5 { line.emit(#"{"event":"title-changed","surface":2,"title":"a-\#(n)"}"#) }
         _ = try await sync.listNow()
         let start = try #require(await sync.catchUpStart(), "the catch-up did not start")
@@ -99,7 +99,7 @@ import Testing
         await sync.waitForUpdates()
         sync.flushPublication()
         #expect(Self.title(sync.tree, surface: 1) == "past", "an event past the catch-up was dropped")
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
     }
 
     /// The line goes while A's catch-up is between its awaits, not only before its answer comes:
@@ -138,7 +138,7 @@ import Testing
         let lineA = KnownDaemonChannel(workspaces: 3, advertisesKnown: true)
         defer { lineA.finish() }
         await sync.bind(await WorkspaceSync.prepare(lineA, deviceID: "test", deviceName: "iPhone",
-                                                    macID: mac, sendsKnown: true), macID: mac)
+                                                    macID: mac, sendsKnown: true), macID: mac, owner: MockMacLink())
         for n in 0..<40 { lineA.emit(#"{"event":"title-changed","surface":2,"title":"a-\#(n)"}"#) }
         _ = try await sync.listNow()
 
@@ -169,11 +169,11 @@ import Testing
             let starting = Task { await sync.catchUpStart() }
             _ = try await Self.first(in: held)
             if race.redial == .goesWithNoRedial {
-                await sync.bind(nil, macID: mac)
+                await sync.unbind()
                 publishedAfterTheLineWent = published
             } else {
                 await sync.bind(await WorkspaceSync.prepare(lineB, deviceID: "test", deviceName: "iPhone",
-                                                            macID: mac, sendsKnown: true), macID: mac)
+                                                            macID: mac, sendsKnown: true), macID: mac, owner: MockMacLink())
                 _ = try await sync.listNow()
             }
             gateContinuation.finish()
@@ -188,7 +188,7 @@ import Testing
             }
             _ = try await Self.first(in: held)
             if race.redial == .goesWithNoRedial {
-                await sync.bind(nil, macID: mac)
+                await sync.unbind()
                 publishedAfterTheLineWent = published
                 gateContinuation.finish()
             } else if takesBack {
@@ -196,14 +196,14 @@ import Testing
                 // goes on as B is about to wait for it.
                 sync.onTakingBack = { gateContinuation.finish() }
                 await sync.bind(await WorkspaceSync.prepare(lineB, deviceID: "test", deviceName: "iPhone",
-                                                            macID: mac, sendsKnown: true), macID: mac)
+                                                            macID: mac, sendsKnown: true), macID: mac, owner: MockMacLink())
                 // A redial that missed the held path never opened the gate: open it, so the test
                 // fails below instead of hanging.
                 gateContinuation.finish()
                 #expect(lineB.wholeReplies == 0, "line B did not take the held projection back")
             } else {
                 await sync.bind(await WorkspaceSync.prepare(lineB, deviceID: "test", deviceName: "iPhone",
-                                                            macID: mac, sendsKnown: true), macID: mac)
+                                                            macID: mac, sendsKnown: true), macID: mac, owner: MockMacLink())
                 _ = try await sync.listNow()
                 // B lists again, and that list is still out as A's catch-up goes on and ends.
                 let (listHeld, listHeldContinuation) = AsyncStream<Void>.makeStream()
@@ -241,7 +241,7 @@ import Testing
         let after = try await Self.first(in: rows) { $0.workspaces.first?.tabs.first?.agentStatus == .working }
         #expect(after.workspaces.count == expected)
         #expect(Self.title(after, surface: 1) == "b-title", "line B's title was dropped as covered by line A's catch-up")
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
     }
 
     /// A chat's ask comes while a catch-up waits for the drain before it (`waited`). No drain runs
@@ -264,7 +264,7 @@ import Testing
         let line = KnownDaemonChannel(workspaces: 3, advertisesKnown: true, chat: true)
         defer { line.finish() }
         await sync.bind(await WorkspaceSync.prepare(line, deviceID: "test", deviceName: "iPhone",
-                                                    macID: mac, sendsKnown: true), macID: mac)
+                                                    macID: mac, sendsKnown: true), macID: mac, owner: MockMacLink())
         _ = try await sync.listNow()
         #expect(Self.chat(sync.tree)?.agentStatus != .waiting)
         let start = try #require(await sync.catchUpStart(), "the catch-up did not start")
@@ -297,7 +297,7 @@ import Testing
 
         // The ask comes, and the Mac goes with no line after it: the line hands the ask on.
         sync.setPending(["sess-1": true])
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
         _ = try await Self.first(in: held) { $0 == "hand-on" }
 
         // The catch-up goes on, then the hand-on writes.
@@ -316,7 +316,7 @@ import Testing
 
     /// What follows line A while its catch-up is held.
     enum Redial: Sendable {
-        /// No line: the Mac goes (`bind(nil)`) and no client is bound after it.
+        /// No line: the Mac goes (`unbind()`) and no client is bound after it.
         case goesWithNoRedial
         /// The Mac's tree did not move: B's setup list answers `unchanged`, and B takes the held
         /// projection back once the line that went lands its last writes (`lineWork`).

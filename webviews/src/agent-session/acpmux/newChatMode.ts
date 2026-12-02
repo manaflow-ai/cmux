@@ -7,23 +7,34 @@
 // A new chat in a bucket starts in that bucket's last pick for its agent: a new workspace, a new tab,
 // either split, the palette or the CLI, all of which open a page (often a warm spare one that loaded
 // before the pick). So the pick lives in this origin's localStorage, which every agent page shares, and
-// a page already open hears a pick made on another one (the `storage` event) as well as its own.
+// a parked spare refreshes from it on adoption (`refreshNewChatModesForAdoption`) while an already-open
+// composer stays insulated from other tabs' writes.
 // That storage ends with the launch (agent pages run in an in-memory profile), so each pick also goes
 // to the app (`newTab.remember` `newChatMode`, AgentPaneLastPicks `newChatModes`), whose copy seeds
 // the page again after a relaunch or an update (`seedNewChatModes`).
-import { useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 import { postNative } from "./native";
 
 export type NewChatModeBucket = "cloud" | "local";
 
 type Stored = Partial<Record<NewChatModeBucket, Record<string, string>>>;
+type ModeEvent =
+  | { kind: "set"; bucket: NewChatModeBucket; harness: string; modeId: string }
+  | { kind: "forget"; bucket: NewChatModeBucket; harness: string; modeId: string }
+  | { kind: "replace"; stored: Stored };
+type HookState = { stored: Stored; version: number };
 
 const STORAGE_KEY = "cmux.agentPane.newChatMode.v1";
 /// The agents kept per bucket; the oldest pick goes first.
 const MAX_AGENTS = 32;
 
 const listeners = new Set<() => void>();
+const eventListeners = new Set<(event: ModeEvent, version: number) => void>();
+const MAX_PAGE_EVENTS = 64;
+let pageVersion = 0;
+let pendingSubscribes = 0;
+const pageEvents: Array<{ version: number; event: ModeEvent }> = [];
 /// This page's copy, for a store that refuses writes (a full or blocked one): the pick still holds here.
 let fallback: Stored | undefined;
 
@@ -62,7 +73,63 @@ function parse(raw: string | null): Stored {
   }
 }
 
-function emit(): void {
+function applyEvent(state: HookState, event: ModeEvent, version: number): HookState {
+  if (version <= state.version) return state;
+  if (event.kind === "replace") return { stored: event.stored, version };
+  const kept = { ...state.stored[event.bucket] };
+  if (event.kind === "set") {
+    delete kept[event.harness];
+    kept[event.harness] = event.modeId;
+    const names = Object.keys(kept);
+    for (const name of names.slice(0, Math.max(0, names.length - MAX_AGENTS))) delete kept[name];
+  } else if (kept[event.harness] === event.modeId) {
+    delete kept[event.harness];
+  }
+  return { stored: { ...state.stored, [event.bucket]: kept }, version };
+}
+
+function createPageStore() {
+  let state: HookState = { stored: parse(readRaw()), version: pageVersion };
+  let subscribed = false;
+  pendingSubscribes += 1;
+  return {
+    subscribe(notify: () => void) {
+      const onEvent = (event: ModeEvent, version: number) => {
+        const next = applyEvent(state, event, version);
+        if (next === state) return;
+        state = next;
+        notify();
+      };
+      eventListeners.add(onEvent);
+      let caughtUp = state;
+      for (const entry of pageEvents) {
+        if (entry.version > caughtUp.version) caughtUp = applyEvent(caughtUp, entry.event, entry.version);
+      }
+      if (!subscribed) {
+        subscribed = true;
+        pendingSubscribes = Math.max(0, pendingSubscribes - 1);
+        if (pendingSubscribes === 0) pageEvents.length = 0;
+      }
+      if (caughtUp !== state) {
+        state = caughtUp;
+        notify();
+      }
+      return () => {
+        eventListeners.delete(onEvent);
+      };
+    },
+    getSnapshot: () => state.stored,
+  };
+}
+
+function emit(event: ModeEvent): void {
+  pageVersion += 1;
+  if (pendingSubscribes > 0) {
+    if (event.kind === "replace") pageEvents.length = 0;
+    pageEvents.push({ version: pageVersion, event });
+    if (pageEvents.length > MAX_PAGE_EVENTS) pageEvents.splice(0, pageEvents.length - MAX_PAGE_EVENTS);
+  }
+  for (const listener of eventListeners) listener(event, pageVersion);
   for (const listener of listeners) listener();
 }
 
@@ -90,7 +157,11 @@ export function rememberNewChatMode(bucket: NewChatModeBucket, harness: string |
   postToApp(bucket, harness, modeId);
   const stored = parse(readRaw());
   const kept = { ...stored[bucket] };
-  if (kept[harness] === modeId) return;
+  if (kept[harness] === modeId) {
+    // Still update this page's in-memory snapshot in case another tab already wrote the same mode.
+    emit({ kind: "set", bucket, harness, modeId });
+    return;
+  }
   delete kept[harness];
   kept[harness] = modeId;
   const names = Object.keys(kept);
@@ -102,7 +173,7 @@ export function rememberNewChatMode(bucket: NewChatModeBucket, harness: string |
   } catch {
     fallback = next;
   }
-  emit();
+  emit({ kind: "set", bucket, harness, modeId });
 }
 
 /// Drops `bucket`'s pick for `harness` (a start the agent refused it for), so new chats stop asking for it.
@@ -110,7 +181,10 @@ export function forgetNewChatMode(bucket: NewChatModeBucket, harness: string | u
   if (!harness) return;
   postToApp(bucket, harness, modeId, true);
   const stored = parse(readRaw());
-  if (stored[bucket]?.[harness] !== modeId) return;
+  if (stored[bucket]?.[harness] !== modeId) {
+    emit({ kind: "forget", bucket, harness, modeId });
+    return;
+  }
   const kept = { ...stored[bucket] };
   delete kept[harness];
   const next: Stored = { ...stored, [bucket]: kept };
@@ -120,7 +194,7 @@ export function forgetNewChatMode(bucket: NewChatModeBucket, harness: string | u
   } catch {
     fallback = next;
   }
-  emit();
+  emit({ kind: "forget", bucket, harness, modeId });
 }
 
 /// The app's copy (`lastPicks.newChatModes` in the New Tab context, `newChatModes` in a chat page's
@@ -147,7 +221,14 @@ export function seedNewChatModes(value: unknown): void {
   } catch {
     fallback = next;
   }
-  emit();
+  emit({ kind: "replace", stored: next });
+}
+
+/// Re-reads the remembered new-chat modes from shared storage when a parked spare page is adopted
+/// by a new tab (App.tsx `adoptForTab`), without mutating an already-open composer when another tab
+/// changes its mode.
+export function refreshNewChatModesForAdoption(): void {
+  emit({ kind: "replace", stored: parse(readRaw()) });
 }
 
 /// Tests only: forgets every pick.
@@ -158,29 +239,34 @@ export function resetNewChatModesForTests(): void {
   } catch {
     // Nothing kept.
   }
-  emit();
+  emit({ kind: "replace", stored: {} });
 }
 
-function onStorage(event: StorageEvent): void {
-  // Another page's pick (or the store cleared, a null key).
-  if (event.key === STORAGE_KEY || event.key === null) emit();
-}
-
-/// Calls `listener` when any page picks (tests, and `useNewChatMode`).
+/// Calls `listener` when this page picks, seeds, resets or adopts (tests). Cross-tab `storage`
+/// events are ignored so an already-open composer never changes its mode mid-compose.
 export function subscribeNewChatModes(listener: () => void): () => void {
-  if (listeners.size === 0) globalThis.addEventListener?.("storage", onStorage);
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) globalThis.removeEventListener?.("storage", onStorage);
   };
 }
 
-/// `newChatModeFor(bucket, harness)`, drawn again when this page or another one picks.
-export function useNewChatMode(bucket: NewChatModeBucket, harness: string | undefined): string | undefined {
-  return useSyncExternalStore(
-    subscribeNewChatModes,
-    () => newChatModeFor(bucket, harness),
-    () => undefined,
+/// Page-scoped `newChatModeFor(bucket, harness)` lookup: snapshotted on open (and refreshed on
+/// spare adoption), updated by same-page picks/seeds/forgets, never overwritten mid-compose by
+/// another tab.
+export function useNewChatModes(): (bucket: NewChatModeBucket, harness: string | undefined) => string | undefined {
+  const [store] = useState(createPageStore);
+  const stored = useSyncExternalStore(store.subscribe, store.getSnapshot, () => ({}) as Stored);
+  return useCallback(
+    (bucket: NewChatModeBucket, harness: string | undefined) => (harness ? stored[bucket]?.[harness] : undefined),
+    [stored],
   );
+}
+
+/// `newChatModeFor(bucket, harness)` for this page: snapshotted on open (and refreshed on spare
+/// adoption), updated by picks made on this page or the app's seed, never overwritten mid-compose
+/// by another tab.
+export function useNewChatMode(bucket: NewChatModeBucket, harness: string | undefined): string | undefined {
+  const modeFor = useNewChatModes();
+  return modeFor(bucket, harness);
 }

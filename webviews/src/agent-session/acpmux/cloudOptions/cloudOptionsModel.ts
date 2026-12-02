@@ -22,6 +22,37 @@ export function cloudSizeShort(size: CloudSize): string {
   return SIZE_SHORT[size];
 }
 
+/// Compact one-line spec for the Capy-style Cloud options menu ("4 CPU / 8 GB").
+const SIZE_COMPACT: Record<CloudSize, string> = {
+  sm: "2 CPU / 4 GB",
+  md: "4 CPU / 8 GB",
+  lg: "8 CPU / 16 GB",
+  xl: "16 CPU / 32 GB",
+  "2xl": "32 CPU / 64 GB",
+};
+
+export function cloudSizeCompact(size: CloudSize): string {
+  return SIZE_COMPACT[size];
+}
+
+/// Short plan tier name for locked size pills ("Plus", "Pro", "Max"; product names, never translated).
+const PLAN_BADGE: Record<CloudPlanId, string> = {
+  // l10n-allow: product tier names, never translated.
+  next_plus: "Plus",
+  // l10n-allow: product tier names, never translated.
+  next_pro: "Pro",
+  // l10n-allow: product tier names, never translated.
+  next_max: "Max",
+  // l10n-allow: product tier names, never translated.
+  pro: "Pro",
+  // l10n-allow: product tier names, never translated.
+  max: "Max",
+};
+
+export function cloudPlanBadgeName(plan: CloudPlanId): string {
+  return PLAN_BADGE[plan];
+}
+
 /// vCPUs per ladder size (cmux-platform domain/Sizes.ts), for the plan a locked size needs.
 const SIZE_CPU: Record<CloudSize, number> = { sm: 2, md: 4, lg: 8, xl: 16, "2xl": 32 };
 
@@ -95,7 +126,8 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /// Variables that can go: a valid name, one per name and scope (the last wins). A folder entry goes as its
 /// `secretRef` only (`folder:<file>#<NAME>`): the app reads the value on this Mac at delivery, so a value a
-/// folder entry holds never leaves the page. A dependency entry keeps its plain value and its `env:<id>` ref.
+/// folder entry holds never leaves the page. A key-shaped folder name goes too: the app sends its value through the
+/// vault, pinned to its host, never as plaintext on the machine (CmuxNextAccounts CloudChatEnv.swift `plan`).
 export function sendableEnvVars(vars: readonly CloudEnvVar[] | undefined): CloudEnvVar[] {
   const kept = new Map<string, CloudEnvVar>();
   for (const entry of vars ?? []) {
