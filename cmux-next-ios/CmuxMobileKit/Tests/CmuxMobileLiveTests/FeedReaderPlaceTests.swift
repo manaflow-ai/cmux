@@ -721,15 +721,20 @@ import UIKit
 
     // MARK: Web bodies, Copy
 
-    @Test func aWebBodyMeasuredKeepsTheRowsTop() async {
+    /// A web body measured in the row the top edge cuts (a row changing on its own, not by the person): the row
+    /// being read keeps its place, by the apply's rule (``FeedListController/readerRow(changing:)``, #70023): the
+    /// first row whose top is on screen, the cut row growing or shrinking above it; the cut row itself when it
+    /// fills the screen.
+    @Test func aWebBodyMeasuredKeepsTheRowBeingRead() async {
         let host = Self.host()
         defer { host.close() }
         await host.settle()
         await host.place(Self.math, above: 20)
         await host.settleWebBody(Self.math)
         let shown = host.layout(Self.math)?.body.frame.height ?? 0
-        await Self.check(host, Self.math, "the web body is measured taller", holds: .rowTop) { host.list.rowWebHeight(Self.math, shown + 120) }
-        await Self.check(host, Self.math, "the web body is measured shorter", holds: .rowTop) { host.list.rowWebHeight(Self.math, shown + 30) }
+        let holds: Holds = host.top(host.next(Self.math)) < host.visibleHeight - 0.5 ? .nextRowTop : .rowTop
+        await Self.check(host, Self.math, "the web body is measured taller", holds: holds) { host.list.rowWebHeight(Self.math, shown + 120) }
+        await Self.check(host, Self.math, "the web body is measured shorter", holds: holds) { host.list.rowWebHeight(Self.math, shown + 30) }
     }
 
     /// A web body whose end is above the screen (the reader is below it, at the row's footer): nothing on

@@ -348,7 +348,11 @@ final class FeedShiftProbe {
             guard path.section == 1, let id = source?.itemIdentifier(for: path), !FeedStacks.isFold(id) else { return nil }
             return ("feed.row.\(id)", table.rectForRow(at: path).minY)
         }
-        let rows = cells.filter { $0.1 >= visibleTop - 0.5 }
+        // The rows that can be read, by the list's rule (FeedListController.readerRow): those whose top is on
+        // screen, between the bars; with none (one row fills the screen), the row the top edge cuts.
+        let visibleBottom = table.contentOffset.y + table.bounds.height - table.adjustedContentInset.bottom
+        let topsOnScreen = cells.filter { $0.1 >= visibleTop - 0.5 && $0.1 < visibleBottom - 0.5 }
+        let rows = topsOnScreen.isEmpty ? cells.filter { $0.1 < visibleTop - 0.5 }.max { $0.1 < $1.1 }.map { [$0] } ?? [] : topsOnScreen
         let named = watched.flatMap { name in rows.first { $0.0 == name } }
         // The row read last frame, followed by its id while the table shows it (its top may have moved
         // above the screen); else the top-most row whose top is on screen.

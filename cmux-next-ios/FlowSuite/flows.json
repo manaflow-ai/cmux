@@ -489,10 +489,12 @@
       "ui": ["FeedArrivalShiftUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedDecelerationJudge.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedShiftProbe.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStress.swift"
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStress.swift",
+        "cmux-next-ios/UITests/FeedArrivalShiftUITests.swift"
       ]
     }
   ]
