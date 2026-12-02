@@ -71,9 +71,9 @@ public final class HomeNativeTranscriptView: NSView {
     /// The pane's drop target state: its highlight, the current drag's answer, drops on their way.
     let drop = HomeDropState()
     private(set) var stopped = false
-    /// The composer rect (window coordinates) and window toasts last moved clear of (posted on change).
-    private var lastToastAvoidance = NSRect.zero
-    private weak var lastToastAvoidanceWindow: NSWindow?
+    /// The composer rect (window coordinates) and window toasts last moved clear of (+ToastRoom.swift).
+    var lastToastAvoidance = NSRect.zero
+    weak var lastToastAvoidanceWindow: NSWindow?
     /// Where the window's toasts rest (window coordinates), nil when none shows (+ToastRoom.swift).
     var toastsRect: NSRect?
     /// False while the owner is unreachable (H17: offline Send is off; the
@@ -602,17 +602,8 @@ public final class HomeNativeTranscriptView: NSView {
         cursorHold = nil
     }
 
-    /// Hidden, itself or an ancestor (tab or workspace switch): toasts stop avoiding this composer at once.
-    public override func viewDidHide() {
-        super.viewDidHide()
-        toastAvoidanceMoved()
-    }
-
-    /// Shown again, itself or an ancestor: toasts avoid this composer again.
-    public override func viewDidUnhide() {
-        super.viewDidUnhide()
-        toastAvoidanceMoved()
-    }
+    public override func viewDidHide() { super.viewDidHide(); toastAvoidanceMoved() }
+    public override func viewDidUnhide() { super.viewDidUnhide(); toastAvoidanceMoved() }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -665,27 +656,6 @@ public final class HomeNativeTranscriptView: NSView {
             noticeLabel.textColor = Palette.textSecondary
         }
         drop.highlight.applyTheme()
-    }
-}
-
-/// Toasts stay clear of the composer and its buttons (the area below the
-/// field's top edge).
-extension HomeNativeTranscriptView: CmuxToastAvoiding {
-    public var toastAvoidanceRect: NSRect {
-        let top = transcript.fieldTop
-        return NSRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
-    }
-
-    /// The composer's rect, visibility, or window changed: tell the affected window(s) to reanchor shown toasts
-    /// (matching `AgentPaneView+ToastAvoidance.swift`).
-    func toastAvoidanceMoved() {
-        let rect = window == nil || isHiddenOrHasHiddenAncestor ? NSRect.zero : convert(toastAvoidanceRect, to: nil)
-        let left = lastToastAvoidanceWindow
-        guard rect != lastToastAvoidance || left !== window else { return }
-        lastToastAvoidance = rect
-        lastToastAvoidanceWindow = window
-        if let left, left !== window { CmuxToastAvoidance.avoidanceChanged(in: left) }
-        if let window { CmuxToastAvoidance.avoidanceChanged(in: window) }
     }
 }
 

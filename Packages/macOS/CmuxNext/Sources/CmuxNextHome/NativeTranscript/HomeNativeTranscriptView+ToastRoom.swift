@@ -34,3 +34,22 @@ extension HomeNativeTranscriptView: CmuxToastReserving {
     /// The gap between the toasts' top and the newest row above them.
     static let toastRowsGap: CGFloat = 8
 }
+
+/// Toasts stay clear of the composer and its buttons (the area below the field's top edge), and reanchor
+/// immediately when the transcript hides, unhides, unmounts, or moves windows (matching `AgentPaneView+ToastAvoidance.swift`).
+extension HomeNativeTranscriptView: CmuxToastAvoiding {
+    public var toastAvoidanceRect: NSRect {
+        let top = transcript.fieldTop
+        return NSRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+    }
+
+    func toastAvoidanceMoved() {
+        let rect = window == nil || isHiddenOrHasHiddenAncestor ? NSRect.zero : convert(toastAvoidanceRect, to: nil)
+        let left = lastToastAvoidanceWindow
+        guard rect != lastToastAvoidance || left !== window else { return }
+        lastToastAvoidance = rect
+        lastToastAvoidanceWindow = window
+        if let left, left !== window { CmuxToastAvoidance.avoidanceChanged(in: left) }
+        if let window { CmuxToastAvoidance.avoidanceChanged(in: window) }
+    }
+}
