@@ -1,6 +1,8 @@
 import { useContext, useEffect, useState } from "react";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
 import { useCloudPlan, useCloudTeams } from "../cloudMachines";
+import { openCloudEnvironment } from "../cloudEnvironment";
+import { environmentForStart } from "../cloudEnvironmentChoice";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
@@ -8,7 +10,6 @@ import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import { OnNewTab } from "../newTabComposer";
 import { cloudOptionsFace, cloudSizeCompact, type CloudSnapshotRow } from "./cloudOptionsModel";
-import { EnvVarsSection } from "./EnvVarsSection";
 import { MachineSizeSection } from "./MachineSizeSection";
 import { McpSection } from "./McpSection";
 import { setMcpSettingsOpener } from "./mcpSettingsOpener";
@@ -39,7 +40,6 @@ export function CloudOptionsMenu({
   value,
   onChange,
   disabled = false,
-  cwd,
   call = postNative,
 }: CloudOptionsPick & { disabled?: boolean; cwd?: string; call?: Call }) {
   const t = useT();
@@ -66,6 +66,13 @@ export function CloudOptionsMenu({
     (value.team ? teams.find((team) => team.id === value.team)?.name : undefined) ??
     teams.find((team) => team.active)?.name;
   const sizeValue = isCloudSize(value.size) ? cloudSizeCompact(value.size) : t("cloudOptions.sizeDefault");
+
+  const openSettings = (path: string) => {
+    setOpen(false);
+    const link = document.createElement("a");
+    link.href = `cmux://settings/${path}`;
+    link.click();
+  };
 
   // The MCP section's "Manage" row: Settings > Integrations > Connections, through the host's cmux link path.
   useEffect(() => {
@@ -152,15 +159,27 @@ export function CloudOptionsMenu({
             popupClassName="acpmux-access-menu acpmux-cloud-options-submenu"
             label={<SubmenuRowLabel icon="terminal" label={t("cloudOptions.snapshot")} value={snapshotName} />}
           >
-            <SnapshotSection {...section} load={() => call("cloud.snapshot.list", {})} onLoaded={setSnapshots} />
+            <SnapshotSection
+              {...section}
+              team={value.team}
+              load={(team) => call("cloud.snapshot.list", team ? { team } : {})}
+              onLoaded={setSnapshots}
+              onOpenSetup={() => {
+                setOpen(false);
+                const envId = environmentForStart(value.environment);
+                openCloudEnvironment({ ...(envId ? { environmentId: envId } : {}), section: "script" });
+              }}
+              onOpenSettings={() => openSettings("cloud")}
+            />
           </Submenu>
-          <Submenu
+          <MenuItem
             className="acpmux-cloud-options-sub"
-            popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel"
-            label={<SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />}
+            data-value="cloudOptions.env"
+            disabled={section.disabled}
+            onSelect={() => openSettings("cloud/cloudEnvironments")}
           >
-            <EnvVarsSection {...section} cwd={cwd} bare onOpenEditor={() => setOpen(false)} />
-          </Submenu>
+            <SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />
+          </MenuItem>
           <Submenu
             className="acpmux-cloud-options-sub"
             popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel"

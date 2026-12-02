@@ -20,6 +20,7 @@ on:
       - tests/test_bash32_parse_guard.sh
       - scripts/*.sh
       - scripts/cmux-next/*.sh
+      - '**/*.sh'
       - .github/workflows/nightly.yml
       - .github/workflows/signing-keychain-macos.yml
   pull_request:
@@ -36,6 +37,7 @@ on:
       - tests/test_bash32_parse_guard.sh
       - scripts/*.sh
       - scripts/cmux-next/*.sh
+      - '**/*.sh'
       - .github/workflows/nightly.yml
       - .github/workflows/signing-keychain-macos.yml
   workflow_dispatch:
@@ -163,8 +165,10 @@ jobs:
           path: ${{ runner.temp }}/bash32
           key: ${{ steps.bash32-cache.outputs.cache-primary-key }}
 
+      # --every: every tracked shell script, parsed, with no bash 4 builtin (cmux#68321's mapfile in
+      # scripts/ci/ios_fast_verdict.sh parsed, and failed on every Mac).
       - name: Parse every scripts/ci shell script with bash 3.2
-        run: ./scripts/ci/check-bash32-parse.sh .github/workflows/nightly.yml
+        run: ./scripts/ci/check-bash32-parse.sh --every
 
       - name: Parse guards fail on a script bash 3.2 cannot parse
         run: |

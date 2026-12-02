@@ -1,5 +1,5 @@
 #if os(iOS)
-import CmuxMobileDesign
+@testable import CmuxMobileDesign
 import SwiftUI
 import Testing
 import UIKit
@@ -167,6 +167,11 @@ import UIKit
         #expect(!refresh.isRefreshing)
         #expect(list.contentInset.top == ListPullToRefresh.slotHeight, "the slot closed while UIKit was still moving the list")
         // At rest inside the slot (20 pt into it): the slot closes and the rows move with it, a little per frame.
+        // The test draws the frames at 120 Hz on a clock of its own: with the display link, a main
+        // thread busy with the bundle's other UI suites drew the whole slide in 2 frames (ios-fast
+        // 46538723418), and the count below measured the load, not the slide.
+        var clock: CFTimeInterval = 0
+        refresh.steppedClock = { clock }
         list.coasting = false
         list.contentOffset.y = -40
         var offsets: [CGFloat] = []
@@ -174,8 +179,13 @@ import UIKit
             if let y = change.newValue?.y { MainActor.assumeIsolated { offsets.append(y) } }
         }
         refresh.endedDecelerating()
-        await frames { list.contentInset.top == 0 }
+        #expect(refresh.isSliding, "the slot closed at once, with no slide")
+        for _ in 0..<1_000 where refresh.isSliding {
+            clock += 1.0 / 120
+            refresh.stepSlide()
+        }
         watch.invalidate()
+        #expect(!refresh.isSliding, "the slide never ended")
         #expect(list.contentInset.top == 0)
         #expect(list.contentOffset.y == 0)
         // The rows glide up with the slot over several frames, never back down (a jump would skip the
