@@ -48,7 +48,7 @@ parser.add_argument("--gesture", default="divider")
 # `--pane=terminal`: the transcript's turns are a quarter of it (the same chat; 0: split_resize.TRANSCRIPT_TURNS, 700).
 parser.add_argument("--seed", type=int, default=0)
 # In-tree pages on or off for every launch (in_tree_mode.py): the same build, no rebuild.
-in_tree_mode.add_argument(parser)
+in_tree_mode.add_arguments(parser)
 opts, _ = parser.parse_known_args()
 in_tree_mode.apply(opts.in_tree)
 
