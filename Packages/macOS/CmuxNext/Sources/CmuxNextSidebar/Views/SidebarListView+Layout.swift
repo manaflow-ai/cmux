@@ -110,7 +110,7 @@ extension SidebarListViewComponents {
         var o = model.listOptions()
         o.showsSoleMachineHeader = true
         o.pullRequests = SidebarSessionTree.shared.pullRequests
-        if let tree = SidebarSessionTree.shared.drawn(keeping: model.selection) {
+        if let tree = SidebarSessionTree.shared.drawn(keeping: model.keptStartedRows) {
             o.sessionTree = tree
             o.parentTitles = model.parentTitles(tree.parents)
             // Lineage alone (an agent started a session) nests or hides rows; the keycaps and the chat history
