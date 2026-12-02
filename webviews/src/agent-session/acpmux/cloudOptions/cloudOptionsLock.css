@@ -88,3 +88,8 @@
   font-size: var(--text-caption);
   white-space: nowrap;
 }
+
+/* A locked default size: the Default tag, then the plan's lock pill, together at the trailing edge. */
+.acpmux-cloud-size-note + .acpmux-cloud-size-badge {
+  margin-inline-start: 0;
+}

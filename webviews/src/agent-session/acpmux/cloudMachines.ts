@@ -369,6 +369,7 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
         publishTeam(undefined);
         publishTeams([]);
         publishPlan(UNKNOWN_PLAN);
+        publishDefaultSize(CLOUD_DEFAULT_SIZE);
         publishLastSeen(undefined);
         publish([]);
       }
@@ -585,6 +586,8 @@ function publishDefaultSize(next: CloudSize): void {
   for (const listener of listeners) listener();
 }
 const defaultSizeSnapshot = () => cloudDefaultSize;
+/// The default size as last read (tests).
+export const currentCloudDefaultSize = defaultSizeSnapshot;
 /// The size a start gets when the Cloud options pick none (cloudPlans.ts `cloudDefaultSizeFromReply`), as a hook.
 export function useCloudDefaultSize(): CloudSize {
   return useSyncExternalStore(subscribe, defaultSizeSnapshot, defaultSizeSnapshot);

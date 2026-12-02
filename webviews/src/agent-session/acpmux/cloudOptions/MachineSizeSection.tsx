@@ -23,6 +23,13 @@ export function MachineSizeSection({
   const allLocked = rows.every((row) => row.locked);
   const picked =
     isCloudSize(value.size) && rows.some((row) => row.size === value.size && !row.locked) ? value.size : DEFAULT;
+  // The Default tag on the default size's own row, locked by the plan or not.
+  const defaultNote = (size: CloudSize) =>
+    size === defaultSize && (
+      <span className="acpmux-cloud-size-note" data-cloud-default="">
+        {t("cloudOptions.sizeDefault")}
+      </span>
+    );
   return (
     <>
       <MenuRadioGroup
@@ -58,6 +65,7 @@ export function MachineSizeSection({
             >
               <span className="acpmux-cloud-size-row" data-cloud-size={row.size} data-locked="">
                 <span className="acpmux-menu-label">{cloudSizeCompact(row.size)}</span>
+                {defaultNote(row.size)}
                 {row.upgradePlan ? (
                   <span className="acpmux-cloud-size-badge" data-plan-lock={row.upgradePlan}>
                     <LockIcon />
@@ -75,11 +83,7 @@ export function MachineSizeSection({
             <MenuRadioItem key={row.size} value={row.size} disabled={disabled}>
               <span className="acpmux-cloud-size-row" data-cloud-size={row.size}>
                 <span className="acpmux-menu-label">{cloudSizeCompact(row.size)}</span>
-                {row.size === defaultSize && (
-                  <span className="acpmux-cloud-size-note" data-cloud-default="">
-                    {t("cloudOptions.sizeDefault")}
-                  </span>
-                )}
+                {defaultNote(row.size)}
               </span>
             </MenuRadioItem>
           ),

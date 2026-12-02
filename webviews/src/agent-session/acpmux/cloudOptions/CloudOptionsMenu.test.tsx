@@ -189,6 +189,15 @@ test("the size a Default pick stands for is named on the Default row and tagged 
   expect(document.querySelectorAll("[data-cloud-default]").length).toBe(1);
 });
 
+test("a default size the plan locks keeps its Default tag beside the lock pill", async () => {
+  setCloudDefaultSizeForTest("lg");
+  await openMenu({}, { state: "active", id: "next_plus", maxSize: "md" });
+  await openSubmenu(translate("cloudOptions.size"));
+  expect(sizeRow("lg").querySelector("[data-locked]")).not.toBeNull();
+  expect(sizeRow("lg").querySelector("[data-cloud-default]")?.textContent).toBe(translate("cloudOptions.sizeDefault"));
+  expect(sizeRow("lg").querySelector("[data-plan-lock] svg")).not.toBeNull();
+});
+
 test("picking Default or a locked size does not trigger cloud.spare.warm", async () => {
   const { calls } = await openMenu({ size: "sm" });
   await openSubmenu(translate("cloudOptions.size"));
