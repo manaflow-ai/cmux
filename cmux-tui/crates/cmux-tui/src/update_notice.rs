@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::version_report::{DISTRIBUTION_VERSION, InstallChannel};
+use crate::version_report::{InstallChannel, distribution_version};
 
 const CACHE_NAME: &str = "update-check.json";
 /// How long one registry answer holds.
@@ -286,7 +286,7 @@ pub(crate) fn decision(channel: InstallChannel) -> Check {
         channel,
         managed_forced: &managed.forced,
         settings: settings.as_ref(),
-        release_build: test_registry || crate::version_report::RELEASE_STAMPED,
+        release_build: test_registry || crate::version_report::release_stamped(),
         env: &env,
     })
 }
@@ -306,7 +306,7 @@ pub(crate) fn print_on_exit() {
         return;
     };
     let template = crate::localization::catalog().update_notice.available;
-    if let Some(line) = notice(template, &cached, channel, DISTRIBUTION_VERSION) {
+    if let Some(line) = notice(template, &cached, channel, distribution_version()) {
         eprintln!("{line}");
     }
 }

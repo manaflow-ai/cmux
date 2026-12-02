@@ -8,6 +8,7 @@
 
 #![cfg(unix)]
 
+use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 fn bin() -> &'static str {
@@ -57,6 +58,17 @@ fn version_json_reports_the_rollout_facts() {
         });
     assert_eq!(report["app"], "cmux-tui", "{report}");
     assert_eq!(report["version"], expected_version(), "{report}");
+    let build_commit = option_env!("CMUX_TUI_BUILD_COMMIT")
+        .or(option_env!("CMUX_MUX_BUILD_COMMIT"))
+        .filter(|commit| !commit.is_empty());
+    assert_eq!(report["build_commit"], serde_json::json!(build_commit), "{report}");
+    assert_eq!(
+        report["ghostty_commit"],
+        serde_json::json!(
+            option_env!("CMUX_TUI_GHOSTTY_COMMIT").filter(|commit| !commit.is_empty())
+        ),
+        "{report}"
+    );
     assert_eq!(report["build_identity"], probe["build_identity"], "{report}");
     assert_eq!(report["build_time"], probe["build_time"], "{report}");
     assert_eq!(report["remote_protocol"], probe["remote_protocol"], "{report}");
@@ -71,4 +83,14 @@ fn version_json_reports_the_rollout_facts() {
     // A test binary under target/ came from no package manager: nothing to update through.
     assert_eq!(report["install"], "other", "{report}");
     assert!(report["update_command"].is_null(), "{report}");
+}
+
+#[test]
+fn folded_browser_host_reports_the_packaged_commit() {
+    let output = Command::new(bin()).arg0("cmux-browser-host").arg("version").output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let text = String::from_utf8(output.stdout).unwrap();
+    let commit =
+        option_env!("CMUX_BUILD_SHA").or(option_env!("CMUX_TUI_BUILD_COMMIT")).unwrap_or("unknown");
+    assert!(text.trim_end().ends_with(&format!("({commit})")), "{text}");
 }

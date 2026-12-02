@@ -127,6 +127,17 @@ fn parse(args: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
+static INSTALLED_BUILD_COMMIT: std::sync::OnceLock<Option<&'static str>> =
+    std::sync::OnceLock::new();
+
+/// The commit of the cmux build that runs this host as its argv[0] entry, for
+/// `version`. Installed at start, not read with `option_env!`: every packaged
+/// build stamps a new commit, and a compile-time read recompiled this crate
+/// and the whole cmux-tui library above it on every build. The first call wins.
+pub fn install_build_commit(commit: Option<&'static str>) {
+    let _ = INSTALLED_BUILD_COMMIT.set(commit);
+}
+
 pub fn run(args: Vec<String>) -> i32 {
     let Some((command, rest)) = args.split_first() else {
         eprintln!("usage: cmux-browser-host serve|eval|list|close|guide");
@@ -146,9 +157,9 @@ pub fn run(args: Vec<String>) -> i32 {
                 "cmux-browser-host {} ({})",
                 env!("CARGO_PKG_VERSION"),
                 // The standalone release sets CMUX_BUILD_SHA; the cmux build that
-                // carries the host as an argv[0] entry sets CMUX_TUI_BUILD_COMMIT.
+                // carries the host as an argv[0] entry installs its commit.
                 option_env!("CMUX_BUILD_SHA")
-                    .or(option_env!("CMUX_TUI_BUILD_COMMIT"))
+                    .or(INSTALLED_BUILD_COMMIT.get().copied().flatten())
                     .unwrap_or("unknown")
             );
             0
