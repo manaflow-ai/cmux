@@ -81,7 +81,7 @@ impl DisplayAwake {
             // The new hold is up before the old one is dropped, so the display never drops between.
             Ok(child) => drop(self.held.replace((child, now))),
             Err(error) => {
-                tracing::warn!(%error, "computer use bridge: caffeinate did not start; the display may sleep")
+                eprintln!("cmux: computer use bridge: caffeinate did not start ({error}); the display may sleep");
             }
         }
     }
