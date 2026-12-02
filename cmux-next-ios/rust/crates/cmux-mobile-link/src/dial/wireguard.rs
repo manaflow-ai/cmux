@@ -171,26 +171,6 @@ pub(crate) const KEEPALIVE_SECONDS: u16 = 10;
 /// directions recovers on TURN before the link gives up.
 const DIRECT_STALE: Duration = Duration::from_secs(14);
 const STUN_WAIT: Duration = Duration::from_millis(1500);
-
-/// Measurement only: answer as before the answer trickled its endpoints
-/// (wg-resp waits out the STUN gather, up to [`STUN_WAIT`]). Off by
-/// default; tests turn it on for their baseline.
-static ANSWER_AFTER_GATHER: AtomicBool = AtomicBool::new(false);
-
-/// Measurement only (see [`ANSWER_AFTER_GATHER`]).
-pub fn set_answer_after_gather(on: bool) {
-    ANSWER_AFTER_GATHER.store(on, Ordering::Relaxed);
-}
-
-/// Whether an answer sends `wg-resp` with its host endpoints at once and
-/// announces its reflexive (and TURN) endpoints after it, through the
-/// roaming messages (`wg-endpoints` and the in-tunnel announcement, resent
-/// until acknowledged). A version-2 peer reads those; an older one, or a
-/// side with no plain UDP (whose only endpoint is its TURN address), gets
-/// the answer after the gather, as before.
-fn answer_trickles(options: &DialOptions, peer_version: u32) -> bool {
-    peer_version >= WG_REACH_VERSION && !no_plain_udp(options) && !ANSWER_AFTER_GATHER.load(Ordering::Relaxed)
-}
 /// Once one STUN server answered, how much longer the others get. Cloudflare
 /// lists STUN on 3478 and on 53, and cellular networks often take port 53 for
 /// their own DNS or drop it: waiting out [`STUN_WAIT`] for that one held
@@ -452,8 +432,7 @@ fn only_the_relay(options: &DialOptions, udp_blocked: bool, turn: Option<&TurnCa
     options.relay.is_some() && turn.is_none() && (no_plain_udp(options) || udp_blocked)
 }
 
-/// The answer's gather before `wg-resp` (an older peer, or no plain UDP):
-/// host and reflexive endpoints, and the TURN allocation of a Mac whose
+/// The answer's gather before `wg-resp`: host and reflexive endpoints, and the TURN allocation of a Mac whose
 /// network answers no STUN (it drops UDP), over TLS when UDP to the server
 /// fails too. The allocation starts once STUN has been silent for
 /// [`STUN_SILENT`], beside the rest of the STUN wait, not after it.
@@ -1195,17 +1174,6 @@ impl HybridUnderlay {
                 self.publish_path();
                 self.replay_recent(true);
                 self.wake_receiver();
-            }
-            Control::Gather { stun, reflexive } => {
-                for server in stun {
-                    let mut transaction = [0u8; 12];
-                    getrandom::fill(&mut transaction).expect("operating system randomness");
-                    let request = cmux_transport::stun::binding_request(transaction);
-                    if self.socket.try_send_to(&request, server).is_ok() {
-                        self.stun.push((transaction, server));
-                    }
-                }
-                self.reflexive = Some(reflexive);
             }
             Control::Turn(turn) => {
                 tracing::debug!(relayed = %turn.relayed, transport = ?turn.transport, "WireGuard takes a TURN allocation");
@@ -2738,21 +2706,10 @@ impl Dialer for WireGuardDialer {
                 .map_err(|_| DialError::Unexpected("wg-init overlayIP is not IPv4".into()))?;
             let own_ip = if peer_ip == ANSWER_OVERLAY { DIALER_OVERLAY } else { ANSWER_OVERLAY };
             let socket = bind_udp().map_err(transport_error)?;
-            let port = socket.local_addr().map_err(transport_error)?.port();
-            let trickle = answer_trickles(options, peer_version);
-            let (gathered, turn) = if trickle {
-                // Host endpoints now; the STUN (and TURN) gather runs after
-                // `wg-resp`, on the tunnel's socket (gather_after_answer).
-                let endpoints = offered(host_endpoints(port, options), options);
-                options.timeline.mark("answer_host_endpoints");
-                (Gathered { endpoints, stun: Vec::new(), answered: 0 }, None)
-            } else {
-                let gathered = gather_for_answer(&socket, options).await;
-                // `wg-resp` waited for this gather (STUN, maybe TURN).
-                options.timeline.mark("answer_gathered");
-                gathered
-            };
-            let wants_turn = !trickle && (no_plain_udp(options) || gathered.udp_looks_blocked());
+            let (gathered, turn) = gather_for_answer(&socket, options).await;
+            // `wg-resp` waited for this gather (STUN, maybe TURN).
+            options.timeline.mark("answer_gathered");
+            let wants_turn = no_plain_udp(options) || gathered.udp_looks_blocked();
             // A STUN answer came after all: the early allocation is dropped
             // (released) unused.
             let turn = if wants_turn { turn } else { None };
@@ -2760,7 +2717,7 @@ impl Dialer for WireGuardDialer {
             if no_plain_udp(options) && turn.is_none() && !relay_possible {
                 return Err(DialError::Transport("no TURN allocation, and plain UDP is off".into()));
             }
-            let udp_blocked = !trickle && gathered.udp_looks_blocked();
+            let udp_blocked = gathered.udp_looks_blocked();
             diagnose_gather(options, udp_blocked, turn.as_ref(), wants_turn);
             let own_relay_now = only_the_relay(options, udp_blocked, turn.as_ref());
             let relay_offer = options
@@ -2872,10 +2829,6 @@ impl Dialer for WireGuardDialer {
                     },
                 )
                 .map_err(|e| DialError::Signaling(e.to_string()))?;
-            options.timeline.mark("wg_resp_sent");
-            if trickle {
-                tunnel.session.gather_after_answer(port, options.timeline.clone());
-            }
             let stream =
                 listener.accept().await.ok_or_else(|| DialError::Transport("tunnel closed".into()))?;
             // The phone's second connection is the input lane.
@@ -2916,13 +2869,11 @@ mod tests {
     use super::*;
 
     /// Version 2 against a version-3 peer (a phone or Mac built from 2026-11-25 to 2026-12-01,
-    /// while cell beside Wi-Fi was in): both still trickle the answer and read `reach`.
+    /// while cell beside Wi-Fi was in): both still read `reach`.
     #[test]
-    fn a_version_3_peer_keeps_reach_and_trickle_beside_version_2() {
+    fn a_version_3_peer_keeps_reach_beside_version_2() {
         const { assert!(WG_VERSION == WG_REACH_VERSION) };
-        assert!(answer_trickles(&DialOptions::default(), 3));
-        assert!(answer_trickles(&DialOptions::default(), WG_VERSION));
-        assert!(!answer_trickles(&DialOptions::default(), 0));
+        const { assert!(3 >= WG_REACH_VERSION) };
     }
 
     /// Ultra Mode is Auto by default, metered by the cellular flag.

@@ -36,16 +36,12 @@ pub enum IceSource {
     /// `GET /v1/ice` with a current access token (the signaling socket
     /// outlives any one token), cached while the credentials have half
     /// their lifetime left and refreshed ahead of the next dial, so an
-    /// answer never waits on an HTTP round trip. After a wake or a network
-    /// change the last servers stay, stale: an answer uses them at once and
-    /// a refresh runs beside it, for the next answer.
+    /// answer never waits on an HTTP round trip.
     Api {
         base_url: String,
         build_space: Option<BuildSpace>,
         tokens: Arc<Tokens>,
         cache: Arc<IceCache>,
-        /// A background refresh is running (one at a time).
-        refreshing: Arc<std::sync::atomic::AtomicBool>,
     },
 }
 
@@ -53,64 +49,8 @@ pub enum IceSource {
 const LONG_LIVED: Duration = Duration::from_secs(20);
 const QUICK_RECONNECT: Duration = Duration::from_millis(150);
 
-/// How long an answer waits for `GET /v1/ice` when nothing was ever fetched
-/// (the first answer of this process, or after a failed first fetch).
+/// How long an answer waits for `GET /v1/ice` when nothing is cached.
 const ICE_BUDGET: Duration = Duration::from_secs(5);
-
-/// Measurement only: answer as before stale ICE servers were kept (a wake
-/// or a network change drops them, and the next answer waits for
-/// `GET /v1/ice`). Off by default; tests turn it on for their baseline.
-static FETCH_AFTER_WAKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Measurement only (see [`FETCH_AFTER_WAKE`]).
-pub fn set_fetch_after_wake(on: bool) {
-    FETCH_AFTER_WAKE.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// The timelines of this process's latest answers, newest last, so a test
-/// can read why an answer took its time from its marks (where the ICE
-/// servers came from, whether `wg-resp` waited for the STUN gather) and
-/// not from a stopwatch that a busy machine stretches.
-static ANSWER_TIMELINES: std::sync::Mutex<std::collections::VecDeque<(String, Timeline)>> =
-    std::sync::Mutex::new(std::collections::VecDeque::new());
-const ANSWER_TIMELINES_KEPT: usize = 32;
-
-fn keep_answer_timeline(session_id: &str, timeline: &Timeline) {
-    let mut kept = ANSWER_TIMELINES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if kept.len() == ANSWER_TIMELINES_KEPT {
-        kept.pop_front();
-    }
-    kept.push_back((session_id.to_owned(), timeline.clone()));
-}
-
-/// The Mac-side timeline of the answer to session `session_id`, while it
-/// is one of the latest [`ANSWER_TIMELINES_KEPT`] answers.
-pub fn answer_timeline(session_id: &str) -> Option<Timeline> {
-    let kept = ANSWER_TIMELINES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    kept.iter().rev().find(|(id, _)| id == session_id).map(|(_, timeline)| timeline.clone())
-}
-
-/// Where an answer's ICE servers came from (its timeline mark).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IceOrigin {
-    /// Fresh in the cache (or fixed).
-    Cached,
-    /// The last ones, past a wake, a network change or their lifetime; a
-    /// refresh runs in the background.
-    Stale,
-    /// Fetched while the answer waited.
-    Fetched,
-}
-
-impl IceOrigin {
-    fn mark(self) -> &'static str {
-        match self {
-            Self::Cached => "ice_servers_cached",
-            Self::Stale => "ice_servers_stale",
-            Self::Fetched => "ice_servers_fetched",
-        }
-    }
-}
 
 impl IceSource {
     /// cmux's WebSocket relay for an answer of `device_id` (PROTOCOL.md
@@ -135,99 +75,52 @@ impl IceSource {
     }
 
     pub fn api(base_url: String, build_space: Option<BuildSpace>, tokens: Arc<Tokens>) -> Self {
-        Self::Api {
-            base_url,
-            build_space,
-            tokens,
-            cache: Arc::new(IceCache::new()),
-            refreshing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        }
+        Self::Api { base_url, build_space, tokens, cache: Arc::new(IceCache::new()) }
     }
 
-    /// The servers for an answer and where they came from. Only with
-    /// nothing ever fetched does this wait (at most [`ICE_BUDGET`]).
-    pub async fn servers(&self) -> (Vec<IceServer>, IceOrigin) {
+    /// The servers and whether they came from the cache.
+    pub(crate) async fn servers(&self) -> (Vec<IceServer>, bool) {
         match self {
-            Self::Fixed(servers) => (servers.clone(), IceOrigin::Cached),
-            Self::Api { cache, .. } => {
+            Self::Fixed(servers) => (servers.clone(), true),
+            Self::Api { base_url, build_space, tokens, cache } => {
                 if let Some(servers) = cache.fresh() {
-                    return (servers, IceOrigin::Cached);
+                    return (servers, true);
                 }
-                if !FETCH_AFTER_WAKE.load(std::sync::atomic::Ordering::Relaxed)
-                    && let Some(servers) = cache.last()
-                {
-                    self.refresh_in_background();
-                    return (servers, IceOrigin::Stale);
-                }
-                (self.fetch().await, IceOrigin::Fetched)
+                let token = match tokens.access_token().await {
+                    Ok(token) => token,
+                    Err(error) => {
+                        tracing::warn!("no access token for GET /v1/ice ({error:#}); host candidates only");
+                        return (Vec::new(), false);
+                    }
+                };
+                let api = ApiClient::new(base_url, &token).with_build_space(build_space.clone());
+                cache.get(&api, ICE_BUDGET).await
             }
         }
     }
 
-    /// `GET /v1/ice` within [`ICE_BUDGET`], into the cache; no servers when
-    /// it fails.
-    async fn fetch(&self) -> Vec<IceServer> {
-        let Self::Api { base_url, build_space, tokens, cache, .. } = self else { return Vec::new() };
-        let token = match tokens.access_token().await {
-            Ok(token) => token,
-            Err(error) => {
-                tracing::warn!("no access token for GET /v1/ice ({error:#}); host candidates only");
-                return Vec::new();
-            }
-        };
-        let api = ApiClient::new(base_url, &token).with_build_space(build_space.clone());
-        cache.get(&api, ICE_BUDGET).await.0
-    }
-
-    /// Fetch fresh servers beside the caller, unless a refresh runs already.
-    fn refresh_in_background(&self) {
-        let Self::Api { refreshing, .. } = self else { return };
-        if refreshing.swap(true, std::sync::atomic::Ordering::AcqRel) {
-            return;
-        }
-        let source = self.clone();
-        let flag = Arc::clone(refreshing);
-        tokio::spawn(async move {
-            source.fetch().await;
-            flag.store(false, std::sync::atomic::Ordering::Release);
-        });
-    }
-
-    /// A sleep can outlast TURN credentials while the platform's monotonic
-    /// clock stands still, and a network change may need other servers: the
-    /// cached ones are stale now. They are kept for the next answer, which
-    /// would otherwise wait for `GET /v1/ice`, and a refresh starts at once.
-    pub fn invalidate(&self) {
+    /// A sleep can outlast TURN credentials while the platform's monotonic clock
+    /// stands still. Never reuse pre-wake ICE credentials for the next phone dial.
+    fn invalidate(&self) {
         if let Self::Api { cache, .. } = self {
-            if FETCH_AFTER_WAKE.load(std::sync::atomic::Ordering::Relaxed) {
-                cache.clear();
-                return;
-            }
-            cache.mark_stale();
-            self.refresh_in_background();
+            cache.clear();
         }
     }
 
     /// Measurement support (`CMUX_MOBILE_BASELINE`): fetch per answer, as before the cache.
-    async fn servers_uncached(&self) -> (Vec<IceServer>, IceOrigin) {
-        if let Self::Api { cache, .. } = self {
-            cache.clear();
-        }
+    async fn servers_uncached(&self) -> (Vec<IceServer>, bool) {
+        self.invalidate();
         self.servers().await
     }
 
     /// Keep the cache filled while the host runs: fetch now, then again
     /// whenever it is about to go stale.
     fn keep_fresh(&self) -> Option<tokio::task::JoinHandle<()>> {
-        let Self::Api { cache, .. } = self else { return None };
+        let Self::Api { .. } = self else { return None };
         let source = self.clone();
-        let cache = Arc::clone(cache);
         Some(tokio::spawn(async move {
             loop {
-                let servers = match cache.fresh() {
-                    Some(servers) => servers,
-                    None => source.fetch().await,
-                };
+                let (servers, _) = source.servers().await;
                 let wait = if servers.is_empty() { Duration::from_secs(30) } else { Duration::from_secs(60) };
                 tokio::time::sleep(wait).await;
             }
@@ -795,11 +688,10 @@ async fn answer_session(
     let session_id = first.session_id.clone();
     let timeline = Timeline::new();
     timeline.mark("offer_received");
-    keep_answer_timeline(&session_id, &timeline);
     let baseline = std::env::var_os("CMUX_MOBILE_BASELINE").is_some();
-    let (ice_servers, origin) =
+    let (ice_servers, cached) =
         if baseline { context.ice.servers_uncached().await } else { context.ice.servers().await };
-    timeline.mark(origin.mark());
+    timeline.mark(if cached { "ice_servers_cached" } else { "ice_servers_fetched" });
     let options = DialOptions {
         ice_servers,
         relay: context.ice.relay(signaling.device_id()),
