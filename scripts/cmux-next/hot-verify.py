@@ -289,6 +289,41 @@ def upstream(repo: Path) -> str:
     return "origin" if git(repo, "remote", "get-url", "origin", check=False) else PUBLIC_URL
 
 
+# One remote's fetch ends when it moves no byte for this long, so the next remote gets its turn (fetch-commit.sh's
+# CMUX_MEASURE_FETCH_STALL_S), and an attempt never runs past FETCH_SECONDS.
+FETCH_STALL_S = os.environ.get("CMUX_MEASURE_FETCH_STALL_S") or "60"
+FETCH_SECONDS = 300
+
+
+def fetch_remotes(repo: Path) -> list[str]:
+    """Where a fetch of the upstream repository goes, in order: origin when REPO has one, else the fleet's git cache
+    when the worker names it (CMUX_CI_GIT_PROXY, as measure/fetch-commit.sh and ui-proof-look.sh read it), then the
+    public repository as the bounded fallback. 2026-12-02: the NIGHTLY read-back on cmux-austin-mini-0 (step
+    36a14415) fetched afaeee23 straight from GitHub, which stalled 600 s, and the look ended with 0 shots while the
+    same run's step source came through the cache."""
+    if git(repo, "remote", "get-url", "origin", check=False):
+        return ["origin"]
+    proxy = os.environ.get("CMUX_CI_GIT_PROXY", "").rstrip("/")
+    return ([f"{proxy}/manaflow-ai/cmux.git"] if proxy else []) + [PUBLIC_URL]
+
+
+def fetch_upstream(repo: Path, *refspecs: str, check: bool = True) -> None:
+    """`git fetch -q --no-tags REMOTE REFSPECS` from each of fetch_remotes until one answers; each attempt is bounded
+    (FETCH_STALL_S with no byte moved, FETCH_SECONDS in all). When every remote failed: Usage naming each one's
+    error, or nothing when not CHECK."""
+    errors = []
+    for remote in fetch_remotes(repo):
+        try:
+            git(repo, "fetch", "-q", "--no-tags", remote, *refspecs, timeout=FETCH_SECONDS,
+                env={"GIT_HTTP_LOW_SPEED_LIMIT": "1", "GIT_HTTP_LOW_SPEED_TIME": FETCH_STALL_S})
+            return
+        except (Usage, subprocess.TimeoutExpired) as error:
+            errors.append(f"{remote}: {str(error)[-200:]}")
+            log(f"fetch {' '.join(refspecs)[:60]} from {remote} failed ({len(errors)} remote(s) tried)")
+    if check:
+        raise Usage(f"git fetch {' '.join(refspecs)[:80]}: every remote failed: {' || '.join(errors)}")
+
+
 def has_commit(repo: Path, sha: str) -> bool:
     return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True,
                           env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}).returncode == 0
@@ -325,7 +360,7 @@ def base_tip(repo: Path) -> str:
     ref = f"refs/remotes/origin/{BASE_BRANCH}"
     tip = git(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", check=False)
     if not SHA.fullmatch(tip):
-        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/heads/{BASE_BRANCH}:{ref}")
+        fetch_upstream(repo, f"+refs/heads/{BASE_BRANCH}:{ref}")
         tip = git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
     return tip
 
@@ -509,7 +544,7 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not value.isdigit() or int(value) <= 0:
             raise Usage(f"--source pr:N takes a pull request number, not {value!r}")
         ref = f"refs/hot-verify/pr-{int(value)}"
-        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/pull/{int(value)}/head:{ref}")
+        fetch_upstream(repo, f"+refs/pull/{int(value)}/head:{ref}")
         return {"kind": "pr", "pr": int(value), "head": git(repo, "rev-parse", f"{ref}^{{commit}}"),
                 "marker_source": "pr", "tree": None, "notes": notes}
     if kind == "sha":
@@ -518,7 +553,7 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not has_commit(repo, value):
             if not SHA.fullmatch(value):
                 raise Usage(f"{value} is not in {repo}: give the full 40-hex commit so it can be fetched")
-            git(repo, "fetch", "-q", "--no-tags", upstream(repo), value)
+            fetch_upstream(repo, value)
         return {"kind": "sha", "head": git(repo, "rev-parse", f"{value}^{{commit}}"), "marker_source": "pr",
                 "tree": None, "notes": notes}
     if kind == "dir":
@@ -2723,8 +2758,7 @@ def golden_candidates(repo: Path, anchor: str, installed: str | None, notes: lis
     if any(not has_commit(repo, build["commit"]) for build in found):
         # A build of a commit this clone has not fetched yet: feat-cmux-next once, then whatever is still missing
         # is not a candidate.
-        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/heads/{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}",
-            check=False)
+        fetch_upstream(repo, f"+refs/heads/{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}", check=False)
     ranked, seen = [], {installed} if installed else set()
     for build in found:
         commit = git(repo, "rev-parse", "--verify", "-q", f"{build['commit']}^{{commit}}", check=False)

@@ -1908,6 +1908,59 @@ class GitRetryTest(unittest.TestCase):
         self.assertEqual((len(calls), slept.call_count), (1, 0))
 
 
+class FetchRemotesTest(unittest.TestCase):
+    """2026-12-02: the NIGHTLY read-back on cmux-austin-mini-0 fetched afaeee23 straight from GitHub (no origin in a
+    step's source), stalled 600 s and took no shot. A step with no origin goes through the fleet git cache
+    (CMUX_CI_GIT_PROXY) first, then GitHub, each attempt bounded."""
+
+    def fetches(self, origin, proxy, fail):
+        seen = []
+
+        def fake(argv, **kwargs):
+            args = argv[3:]
+            if args[:2] == ["remote", "get-url"]:
+                return subprocess.CompletedProcess(argv, 0 if origin else 2, stdout="x\n" if origin else "", stderr="")
+            if args[0] == "fetch":
+                seen.append((args[3], kwargs.get("timeout"), kwargs["env"].get("GIT_HTTP_LOW_SPEED_TIME")))
+                code = 128 if any(f in args[3] for f in fail) else 0
+                return subprocess.CompletedProcess(argv, code, stdout="", stderr="fatal: bad\n" if code else "")
+            raise AssertionError(argv)
+
+        with unittest.mock.patch.dict(os.environ, {"CMUX_CI_GIT_PROXY": proxy}), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                hv.fetch_upstream(Path("/repo"), "afaeee23")
+                error = None
+            except hv.Usage as caught:
+                error = caught
+        return seen, error
+
+    def test_a_step_with_no_origin_fetches_through_the_fleet_cache_first(self):
+        seen, error = self.fetches(False, "http://cache:18765/v1/git/", [])
+        self.assertIsNone(error)
+        self.assertEqual([s[0] for s in seen], ["http://cache:18765/v1/git/manaflow-ai/cmux.git"])
+        self.assertEqual((seen[0][1], seen[0][2]), (hv.FETCH_SECONDS, hv.FETCH_STALL_S))
+
+    def test_github_is_the_fallback_when_the_cache_fails(self):
+        seen, error = self.fetches(False, "http://cache:18765/v1/git", ["cache"])
+        self.assertIsNone(error)
+        self.assertEqual([s[0] for s in seen], ["http://cache:18765/v1/git/manaflow-ai/cmux.git", hv.PUBLIC_URL])
+
+    def test_every_remote_failing_names_each(self):
+        seen, error = self.fetches(False, "http://cache:18765/v1/git", ["cache", "github"])
+        self.assertEqual(len(seen), 2)
+        self.assertIn("every remote failed", str(error))
+
+    def test_a_clone_with_origin_uses_origin(self):
+        seen, error = self.fetches(True, "http://cache:18765/v1/git", [])
+        self.assertEqual(([s[0] for s in seen], error), (["origin"], None))
+
+    def test_no_cache_named_goes_to_github(self):
+        seen, _ = self.fetches(False, "", [])
+        self.assertEqual([s[0] for s in seen], [hv.PUBLIC_URL])
+
+
 class WidenSparseTest(unittest.TestCase):
     """`cmux app try .` from a wt checkout (sparse: /scripts/ and /webviews/ only) stopped at bun's postinstall,
     which read release-notes/ and schemas/ the checkout did not have (2026-11-22): the engine adds them."""
