@@ -10,18 +10,46 @@
 # here with no edit to this file. Until 2026-12-02 this was a fixed list of the 12 tests the suite had on
 # 2026-10-18 (#21612), and the 11 added after that ran in no lane.
 #
-# With this tree's cmux-tui, each test runs in its own `swift test` process: a round trip launches two daemons and
-# can starve the next test's 60-second action deadline (docs/ci/cmux-next-workflow-notes.md#note-232). Without it,
-# the suite's trait skips every test and no daemon starts, so they all run in one process: a process that only
-# prints "skipped" took about 28 s. The cmux-tui is looked up once here (as the broad pass does, note-402), not by
-# each process's SameTreeDaemonBinary (pin-cmux-tui.sh path, 7-10 s).
+# The suite needs this tree's cmux-tui (SameTreeDaemonBinary), and nothing else in the swift-test job fetches it: the
+# broad pass only asks `pin-cmux-tui.sh path`, which names where a fetch would put it. On 2026-12-02 every tip run
+# whose log shows it lacked it ("Broad pass same-tree cmux-tui: not here yet"), and every CloudBringBack case
+# skipped. So the step fetches the published tree once, while the tests are listed: the tree of this commit's
+# cmux-tui inputs (a content key, so the commit's own or that of the nearest ancestor with the same sources),
+# looking once and never waiting (CMUX_TUI_TREE_WAIT_SECONDS=0, as the fleet suite lanes do). It never takes a tree
+# built from other sources. The processes read CMUX_NEXT_TUI_TREE_PATH and never look again.
+#
+# With the cmux-tui, each test runs in its own `swift test` process: a round trip launches two daemons and can
+# starve the next test's 60-second action deadline (docs/ci/cmux-next-workflow-notes.md#note-232). Without it, the
+# suite's trait skips every test and no daemon starts, so they all run in one process (a process that only prints
+# "skipped" took about 28 s) and the step gives no verdict: a red that says the required tests did not run, never
+# a pass. The step summary says how many tests skipped for the missing cmux-tui.
 #
 # A list that fails, or that names no CloudBringBackTests test, fails the step: no test ran. So does a process
 # that reports fewer tests than it was given (a filter that matched nothing makes `swift test` pass with 0 tests).
 set -euo pipefail
 list="$(mktemp -t cloud-bring-back-list.XXXXXX)" list_errors="$(mktemp -t cloud-bring-back-list-errors.XXXXXX)"
-log="$(mktemp -t cloud-bring-back-case.XXXXXX)"
-trap 'rm -f "$list" "$list_errors" "$log" "$log.skips"' EXIT
+log="$(mktemp -t cloud-bring-back-case.XXXXXX)" tree_file="$(mktemp -t cloud-bring-back-tree.XXXXXX)"
+tree_job=""
+trap 'rm -f "$list" "$list_errors" "$log" "$log.skips" "$tree_file"; [[ -z "$tree_job" ]] || kill "$tree_job" 2>/dev/null || true' EXIT
+summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+tree_path="${CMUX_NEXT_TUI_TREE_PATH:-}"
+if [[ -z "$tree_path" ]]; then
+  (
+    cd ../../.. || exit 0
+    export CMUX_TUI_TREE_WAIT_SECONDS=0
+    found="$(bash scripts/cmux-next/pin-cmux-tui.sh path 2>/dev/null)" || exit 0
+    if [[ -n "$found" && ! -x "$found" ]]; then
+      if bash scripts/cmux-next/pin-cmux-tui.sh fetch >&2; then
+        echo "CloudBringBack: fetched the same-tree cmux-tui $found" >&2
+      else
+        echo "CloudBringBack: this tree's cmux-tui is not published; the cases skip" >&2
+      fi
+    fi
+    printf '%s' "$found" > "$tree_file"
+  ) &
+  tree_job=$!
+fi
 list_status=0
 SWIFT_BACKTRACE=enable=no python3 ../../../scripts/ci/run_with_timeout.py \
   --timeout-seconds "${CMUX_SWIFT_TEST_SUITE_TIMEOUT_SECONDS:-300}" \
@@ -43,16 +71,17 @@ if (( ${#cases[@]} == 0 )); then
   exit 1
 fi
 
-tree_path="${CMUX_NEXT_TUI_TREE_PATH:-}"
-if [[ -z "$tree_path" ]]; then
-  tree_path="$(../../../scripts/cmux-next/pin-cmux-tui.sh path 2>/dev/null)" || tree_path=""
+if [[ -n "$tree_job" ]]; then
+  wait "$tree_job" || true
+  tree_job=""
+  tree_path="$(cat "$tree_file")"
 fi
 if [[ -n "$tree_path" && -x "$tree_path" ]]; then
   groups=("${cases[@]}")
   echo "CloudBringBack cases: ${#cases[@]} from swift test list, each in its own process (same-tree cmux-tui $tree_path)"
 else
   # SameTreeDaemonBinary reads a path that is no binary as "looked, none here" and does not look again.
-  tree_path=/dev/null/no-same-tree-here
+  tree_path="${tree_path:-/dev/null/no-same-tree-here}"
   joined="$(printf '%s|' "${cases[@]}")"
   groups=("${joined%|}")
   echo "CloudBringBack cases: ${#cases[@]} from swift test list, in one process: no same-tree cmux-tui, so the suite skips them all"
@@ -61,6 +90,7 @@ export CMUX_NEXT_TUI_TREE_PATH="$tree_path"
 
 status=0
 failed=()
+ran_total=0 skipped_total=0 tree_skipped=0
 for group in "${groups[@]}"; do
   # Each whole ID, and nothing after it but Swift Testing's source-location part: those tests, never another
   # whose name starts with one of theirs.
@@ -82,6 +112,11 @@ for group in "${groups[@]}"; do
     if python3 ../../../scripts/ci/require_swift_test_execution.py --log "$log" --skip-report "$log.skips" > /dev/null; then
       read -r ran skipped < "$log.skips"
       reported=$((ran + skipped))
+      ran_total=$((ran_total + ran)) skipped_total=$((skipped_total + skipped))
+      # At most one per test: the hang sampler's startup retry can print a run twice.
+      missing=$(grep -cE 'Test .+ skipped: "needs the same-tree cmux-tui' "$log" || true)
+      (( missing <= ${#members[@]} )) || missing=${#members[@]}
+      tree_skipped=$((tree_skipped + missing))
     fi
     if (( reported < ${#members[@]} )); then
       case_status=1
@@ -94,7 +129,22 @@ for group in "${groups[@]}"; do
     echo "Cloud bring-back case failed: $group (status $case_status)"
   fi
 done
+total=${#cases[@]}
+{
+  echo "### CloudBringBack cases"
+  echo
+  echo "$total from swift test list: $ran_total ran, $skipped_total skipped, ${#failed[@]} red."
+  (( tree_skipped == 0 )) || echo "$tree_skipped of $total skipped: no same-tree cmux-tui (CMUX_NEXT_TUI_TREE_PATH=$tree_path)."
+  (( tree_skipped < total )) || echo "No verdict: no case ran."
+} >> "$summary"
 if (( ${#failed[@]} > 0 )); then
-  echo "::error title=CloudBringBack cases red::${#failed[@]} of ${#cases[@]}: ${failed[*]}"
+  echo "::error title=CloudBringBack cases red::${#failed[@]} of $total: ${failed[*]}"
+fi
+if (( tree_skipped >= total )); then
+  # test_reds.py reads "required tests did not run" as a run that is not whole: never a pass, never a base red.
+  echo "::error title=CloudBringBack no verdict::required tests did not run: $tree_skipped of $total skipped: no same-tree cmux-tui (CMUX_NEXT_TUI_TREE_PATH=$tree_path); no verdict, never a pass"
+  (( status != 0 )) || status=1
+elif (( tree_skipped > 0 )); then
+  echo "::warning title=CloudBringBack cases skipped::$tree_skipped of $total skipped: no same-tree cmux-tui"
 fi
 exit "$status"
