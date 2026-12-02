@@ -197,9 +197,10 @@ NESTED_TYPE = re.compile(
     r"\b(?:class|struct|enum|actor)\s+[A-Za-z_]\w*[^{;]*\{"
 )
 INIT_DECL = re.compile(
-    r"(?P<mods>(?:@[\w.]+(?:\([^)]*\))?\s+|(?:public|package|internal|private|fileprivate|open|final|override|required|convenience|nonisolated)\s+)*)"
+    r"(?<![.\w])(?P<mods>(?:@[\w.]+(?:\([^)]*\))?\s+|(?:public|package|internal|private|fileprivate|open|final|override|required|convenience|nonisolated)\s+)*)"
     r"\binit(?:\?|!)?\s*\("
 )
+INIT_POST_PAREN = re.compile(r"^\s*(?:(?:async|throws(?:\s*\([^)]*\))?|rethrows)\s*)*(?:where\b[^{;]*)?$")
 SUPER_INIT = re.compile(r"\bsuper\s*\.\s*init\s*\(")
 ARG_LABEL = re.compile(r"^\s*([A-Za-z_]\w*)\s*:")
 
@@ -347,6 +348,50 @@ def init_param_labels(param_text: str) -> tuple[str, ...]:
     return tuple(labels)
 
 
+def iter_designated_inits(own_body: str) -> list[tuple[str, int, str]]:
+    """Yield `(param_text, body_start_offset, init_body)` for each designated `init` declared at member depth 0.
+
+    Skipping nested `{ ... }` blocks and rejecting `.init(` ensures calls like `self.init(...)` or
+    `super.init(...)` inside method/initializer bodies are never mistaken for `init` declarations.
+    """
+    if "init" not in own_body:
+        return []
+    results: list[tuple[str, int, str]] = []
+    i, n = 0, len(own_body)
+    while i < n:
+        m = INIT_DECL.search(own_body, i)
+        if not m:
+            break
+        next_brace = own_body.find("{", i, m.start())
+        if next_brace != -1:
+            close = find_matching(own_body, next_brace, "{", "}")
+            i = n if close < 0 else close + 1
+            continue
+        mods = m.group("mods") or ""
+        paren_open = m.end() - 1
+        paren_close = find_matching(own_body, paren_open, "(", ")")
+        if paren_close < 0:
+            i = m.end()
+            continue
+        brace_open = own_body.find("{", paren_close + 1)
+        if brace_open < 0:
+            i = paren_close + 1
+            continue
+        between = own_body[paren_close + 1 : brace_open]
+        if not INIT_POST_PAREN.match(between):
+            i = paren_close + 1
+            continue
+        brace_close = find_matching(own_body, brace_open, "{", "}")
+        if brace_close < 0:
+            break
+        if not re.search(r"\bconvenience\b", mods):
+            param_text = own_body[paren_open + 1 : paren_close]
+            init_body = own_body[brace_open + 1 : brace_close]
+            results.append((param_text, brace_open + 1, init_body))
+        i = brace_close + 1
+    return results
+
+
 def extract_class_infos(text: str) -> list[ClassInfo]:
     """Extract lightweight (name, superclass, designated_init_labels) records for transitive resolution."""
     if "class" not in text:
@@ -362,17 +407,8 @@ def extract_class_infos(text: str) -> list[ClassInfo]:
         if close_brace < 0:
             continue
         own_body = blank_nested_types(code[open_brace + 1 : close_brace])
-        desig: set[tuple[str, ...]] = set()
-        for init_match in INIT_DECL.finditer(own_body):
-            mods = init_match.group("mods") or ""
-            if re.search(r"\bconvenience\b", mods):
-                continue
-            paren_open = init_match.end() - 1
-            paren_close = find_matching(own_body, paren_open, "(", ")")
-            if paren_close < 0:
-                continue
-            desig.add(init_param_labels(own_body[paren_open + 1 : paren_close]))
-        infos.append(ClassInfo(name=match.group("name"), superclass=sup, designated_inits=frozenset(desig)))
+        desig = frozenset(init_param_labels(param_text) for param_text, _, _ in iter_designated_inits(own_body))
+        infos.append(ClassInfo(name=match.group("name"), superclass=sup, designated_inits=desig))
     return infos
 
 
@@ -434,24 +470,7 @@ def hits_in_source(
         own_body = blank_nested_types(code[body_start:close_brace])
         if "super" not in own_body:
             continue
-        for init_match in INIT_DECL.finditer(own_body):
-            mods = init_match.group("mods") or ""
-            if re.search(r"\bconvenience\b", mods):
-                continue
-            paren_open = init_match.end() - 1
-            paren_close = find_matching(own_body, paren_open, "(", ")")
-            if paren_close < 0:
-                continue
-            brace_open = own_body.find("{", paren_close + 1)
-            if brace_open < 0:
-                continue
-            between = own_body[paren_close + 1 : brace_open]
-            if ";" in between or "}" in between:
-                continue
-            brace_close = find_matching(own_body, brace_open, "{", "}")
-            if brace_close < 0:
-                continue
-            init_body = own_body[brace_open + 1 : brace_close]
+        for _param_text, init_body_start, init_body in iter_designated_inits(own_body):
             for super_match in SUPER_INIT.finditer(init_body):
                 call_open = super_match.end() - 1
                 call_close = find_matching(init_body, call_open, "(", ")")
@@ -464,7 +483,7 @@ def hits_in_source(
                 rule, appkit_base = resolved
                 if rule.required_override.search(own_body):
                     continue
-                abs_offset = body_start + brace_open + 1 + super_match.start()
+                abs_offset = body_start + init_body_start + super_match.start()
                 line = code.count("\n", 0, abs_offset) + 1
                 lineage = sup if sup == appkit_base else f"{sup} -> {appkit_base}"
                 findings.append(

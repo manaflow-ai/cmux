@@ -140,7 +140,9 @@ final class TextBoxTextView: NSTextView {
             base_file = root / "Packages/macOS/CmuxNext/Sources/M/Base.swift"
             base_file.parent.mkdir(parents=True)
             base_file.write_text(
-                "open class BaseEditor: NSTextView {}\n"
+                "open class BaseEditor: NSTextView {\n"
+                "    public convenience init() { self.init(frame: .zero) }\n"
+                "}\n"
                 "open class CustomZeroView: NSView {\n"
                 "    public init() { super.init(frame: .zero) }\n"
                 "    public required init?(coder: NSCoder) { fatalError() }\n"
@@ -215,13 +217,16 @@ final class OuterBadWithSafeInner: NSTextView {
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
-            tracked = root / "Packages/macOS/CmuxNext/Sources/M/Good.swift"
+            tracked = root / "Packages/macOS/CmuxNext/Sources/M/TrackedBad.swift"
             tracked.parent.mkdir(parents=True)
-            tracked.write_text("final class Good: NSTextView {}\n")
+            tracked.write_text("final class TrackedBad: NSTextView { init() { super.init(frame: .zero) } }\n")
             subprocess.run(["git", "-C", str(root), "add", "."], check=True)
-            untracked = root / "Packages/macOS/CmuxNext/Sources/M/Untracked.swift"
-            untracked.write_text("final class Bad: NSTextView { init() { super.init(frame: .zero) } }\n")
-            self.assertEqual(checker.check_root(root), [])
+            untracked = root / "Packages/macOS/CmuxNext/Sources/M/UntrackedBad.swift"
+            untracked.write_text("final class UntrackedBad: NSTextView { init() { super.init(frame: .zero) } }\n")
+            hits = checker.check_root(root)
+            self.assertEqual(len(hits), 1)
+            self.assertIn("TrackedBad.swift", hits[0])
+            self.assertNotIn("UntrackedBad.swift", hits[0])
 
     def test_check_root_skips_build_dir_in_non_git_tree(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
