@@ -166,9 +166,8 @@ struct ChiefCloudHTTP: Sendable {
     ///
     /// No deadline (a large file on a slow link takes minutes), but no byte moving for
     /// ``uploadStall`` fails it as ``ChiefUpload/Failure/stalled(hop:sent:seconds:)`` naming `hop`.
-    /// `progress` gets the bytes of `body` sent so far.
     func upload(_ url: URL, method: String, headers: [String: String], body: Data, toWorker: Bool,
-                hop: String = "PUT", progress: @escaping @Sendable (Int64) -> Void = { _ in }) async throws -> Reply {
+                hop: String = "PUT") async throws -> Reply {
         var forceRefresh = false
         while true {
             var request = URLRequest(url: url)
@@ -180,7 +179,7 @@ struct ChiefCloudHTTP: Sendable {
                 // A presigned bucket URL gets neither the bearer nor the build space.
                 try buildSpace.apply(to: &request)
             }
-            let watch = ChiefUpload.Watch(progress: progress)
+            let watch = ChiefUpload.Watch()
             let session = session
             let sending = request
             let reply = try await ChiefUpload.watched(hop, watch: watch, stall: uploadStall) {
@@ -217,7 +216,7 @@ struct ChiefCloudHTTP: Sendable {
         guard (200..<300).contains(reply.status), let object else {
             // The status stays in `status` and the code (`description`, for logs), never the person's text.
             throw ChiefCloudError.refused(status: reply.status, code: "http_\(reply.status)",
-                                          message: "The Cloud service isn't available right now.")
+                                          message: "The Cloud service isn't available right now. Try again in a moment.")
         }
         if object["ok"] as? Bool == false {
             throw ChiefCloudError.refused(status: reply.status, code: "refused", message: "the service refused the request")
