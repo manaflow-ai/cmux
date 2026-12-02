@@ -39,6 +39,13 @@
 //!
 //! A chat whose harness has neither this gate nor another way to keep its policy does not run
 //! under it (`policy_mode.rs` `require_enforced`).
+//!
+//! Starting a machine follows the chat's Mode too. Leo, 2026-12-01: "how do we make sure the
+//! auto/ask all/etc is also scoped onto those commands?" With no narrowing policy the gate
+//! answers `none`, and a Claude Code allow rule (`mcp__acpmux__*`, `Bash(cmux:*)`) would then
+//! start or resume a Cloud machine in a chat whose Mode asks. So a call that starts or resumes
+//! a machine ([`starts_machine`]) is `ask` whenever the chat's Mode asks; auto, full access and
+//! bypass go on as before.
 
 use super::*;
 use cmux_cloud_start_core::hybrid_tools;
@@ -140,6 +147,35 @@ pub(super) fn has_gate(meta: &SessionMeta) -> bool {
     crate::claude_stdio::has_tool_gate(meta.agent_info.as_ref())
 }
 
+/// Whether a tool call starts or resumes a Cloud machine: the `machine_start` MCP tool on any
+/// server, or a shell command that runs `cmux vm new` / `cmux vm resume` (module docs).
+pub(crate) fn starts_machine(request: &Value) -> bool {
+    let tool = request.pointer("/toolCall/_meta/claude/tool").and_then(Value::as_str).unwrap_or("");
+    if tool.starts_with("mcp__") && tool.ends_with("__machine_start") {
+        return true;
+    }
+    if tool != "Bash" {
+        return false;
+    }
+    let command =
+        request.pointer("/toolCall/rawInput/command").and_then(Value::as_str).unwrap_or("");
+    shell_starts_machine(command)
+}
+
+fn shell_starts_machine(command: &str) -> bool {
+    command.split(['\n', ';', '&', '|', '(', ')', '`']).any(|part| {
+        let mut words =
+            part.split_whitespace().skip_while(|w| w.contains('=') && !w.starts_with('-'));
+        let Some(bin) = words.next() else { return false };
+        let bin = bin.rsplit('/').next().unwrap_or(bin).trim_matches(['"', '\'']);
+        if bin != "cmux" {
+            return false;
+        }
+        let rest: Vec<&str> = words.filter(|w| !w.starts_with('-')).take(2).collect();
+        matches!(rest.as_slice(), ["vm", "new" | "resume"])
+    })
+}
+
 /// The policy the gate holds for `meta` under default policy `default`, or `None`: nothing to
 /// hold (module docs).
 pub(super) fn gate_policy(
@@ -200,8 +236,14 @@ impl Hub {
         };
         let default = self.config.read().await.permission_policy;
         let Some(policy) = gate_policy(&session.meta(), default) else {
+            // A machine start asks whenever the chat's Mode asks (module docs).
+            let decision = if starts_machine(&request) && self.web_session_asks(&session.meta()) {
+                GateDecision::Ask
+            } else {
+                GateDecision::None
+            };
             return super::hybrid_hold::with_machine(
-                json!({"decision": GateDecision::None.as_str()}),
+                json!({"decision": decision.as_str()}),
                 on_machine,
             );
         };
