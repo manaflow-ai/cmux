@@ -12,8 +12,7 @@ import { ACCOUNT_LISTS } from "../shared/signIn/galleryFixtures";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, settle } = await import("./testing");
-const { HarnessesCard } = await import("./components/HarnessesCard");
+const { renderPage, settle } = await import("./testing");
 
 const CODEX_CODE = "K7QX-29PF";
 
@@ -45,7 +44,8 @@ function typeInto(input: HTMLInputElement, value: string) {
 }
 
 async function open(options: { inPlace?: boolean; olderDaemon?: boolean; extra?: Partial<HarnessesState> } = {}) {
-  const page = await renderCard(<HarnessesCard />, {
+  const page = await renderPage({
+    path: "/settings/agents",
     setup: (provider) => {
       if (options.inPlace !== false) {
         provider.accounts = { ...provider.accounts, signInAccounts: [...ACCOUNT_LISTS.signedOut] };

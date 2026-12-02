@@ -1330,29 +1330,7 @@ function pipelineSaid(t: Translate, command: string): string | undefined {
 }
 
 /// The "Ran <line>" a row draws when nothing names it: finished calls drop trailing plumbing; the `command` look, running calls and the live line keep it as written (setup removed, one-space whitespace) (#36940).
-/// Kept per look and finish: a row scrolled into view asks again for a line it drew before, and each
-/// ask is a full shell parse (170 ms of a 7M-event chat's scroll went here). Bounded, oldest out.
 export function commandLine(command: string, look: CommandLabelLook = commandLook(), finished = true): string {
-  const key = `${finished && look !== "command" ? "clean" : "short"}\u0000${command}`;
-  const kept = linesDrawn.get(key);
-  if (kept !== undefined) {
-    linesDrawn.delete(key);
-    linesDrawn.set(key, kept);
-    return kept;
-  }
-  const line = drawnCommandLine(command, look, finished);
-  linesDrawn.set(key, line);
-  if (linesDrawn.size > LINES_KEPT) linesDrawn.delete(linesDrawn.keys().next().value as string);
-  return line;
-}
-
-const LINES_KEPT = 1024;
-const linesDrawn = new Map<string, string>();
-
-/// The cache size, for its test.
-export const commandLinesKept = () => linesDrawn.size;
-
-function drawnCommandLine(command: string, look: CommandLabelLook, finished: boolean): string {
   if (finished && look !== "command") return cleanCommand(command);
   return mainStep(command).more ? wholeLine(command) : shortCommand(command, ROW_WIDTH);
 }

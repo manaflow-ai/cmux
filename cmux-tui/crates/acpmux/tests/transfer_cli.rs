@@ -370,8 +370,6 @@ mod composer_attachments;
 mod first_turn_fence;
 #[path = "transfer_cli/fork_manifest_e2e.rs"]
 mod fork_manifest_e2e;
-#[path = "transfer_cli/host_drain.rs"]
-mod host_drain;
 #[path = "transfer_cli/move_matrix.rs"]
 mod move_matrix;
 #[path = "transfer_cli/place_duress.rs"]

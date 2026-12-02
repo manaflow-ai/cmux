@@ -132,23 +132,19 @@ test("a new frame shows only once it has decoded, and the one before stays until
   expect(img()).toBe(third);
 });
 
-test("clicking the card body does not resize it; the expand button enlarges and shrinks it", async () => {
+test("a click enlarges the card and a second shrinks it; another session's card starts small", async () => {
   const container = installDom();
+  // A session of its own: the size a click asks for stays in the page's store for that session.
   const clicked = { ...running, session: "cua_clicks" };
   await render(container, clicked);
-  const body = () => container.querySelector<HTMLButtonElement>(".acpmux-cu-preview__open")!;
-  const expand = () => container.querySelector<HTMLButtonElement>(".acpmux-cu-preview__full")!;
+  const button = () => container.querySelector<HTMLButtonElement>(".acpmux-cu-preview__open")!;
   expect(card(container)?.hasAttribute("data-expanded")).toBe(false);
-  // Clicking the body never resizes the card.
-  await act(async () => body().click());
-  expect(card(container)?.hasAttribute("data-expanded")).toBe(false);
-  // Clicking the expand button enlarges and shrinks it as a floating card.
-  await act(async () => expand().click());
+  await act(async () => button().click());
   expect(card(container)?.hasAttribute("data-expanded")).toBe(true);
-  expect(body().getAttribute("aria-expanded")).toBe("true");
-  await act(async () => expand().click());
+  expect(button().getAttribute("aria-expanded")).toBe("true");
+  await act(async () => button().click());
   expect(card(container)?.hasAttribute("data-expanded")).toBe(false);
-  await act(async () => expand().click());
+  await act(async () => button().click());
   await render(container, { ...running, session: "cua_clicks_next" });
   expect(card(container)?.hasAttribute("data-expanded")).toBe(false);
 });

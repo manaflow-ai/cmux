@@ -4,8 +4,8 @@ import Darwin
 
 /// A child's stdout or stderr through a pipe, drained on its own thread while the child writes, so a chatty child
 /// cannot fill the pipe and stall. No file is made: an unlinked temp file per stream per child was a new path under
-/// `/var/folders` for every child the app started (`cmux-next-proc.*`, `cmux-machine-io.*`), each one recorded by
-/// fseventsd.
+/// `/var/folders` for every child the app started (`cmux-next-proc.*`, `cmux-machine-io.*`: 400+ a minute while Cloud
+/// calls ran), each one recorded by fseventsd, which then ran at 100% CPU (2026-11-30).
 ///
 /// The drain ends at end of file, or once the child has exited (``exited()``) and the pipe has stayed silent for
 /// ``exitGrace``: a grandchild that kept the descriptor (an agent started from a shell rc file) cannot hold it open.

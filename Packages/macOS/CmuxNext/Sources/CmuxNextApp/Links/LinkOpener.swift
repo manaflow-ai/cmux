@@ -11,7 +11,6 @@ import CmuxNextDaemonService
 import CmuxNextFocus
 import CmuxNextLayout
 import CmuxNextSettings
-import CmuxNextTabs
 import CmuxNextWakeups
 
 /// Opens what the person opened from a pane where ``LinkOpenPlacement`` says
@@ -228,7 +227,8 @@ final class LinkOpener {
     /// `revealing` (a terminal program's link, ``LinkRouter/openProgramLink``): a `background` tab still shows where it lands, selected in the pane on the right or made in its new split, and the keyboard stays in `source`. `shownHere` (a sign-in page, ``openSignInPage(_:beside:)``): a tab that lands in `source`'s own pane is selected and focused there, never hidden, and `shownHere` hears its surface.
     @discardableResult
     func openWeb(_ url: URL, from source: PaneController?, background: Bool, reusesTab: Bool = false, revealing: Bool = false,
-                 adopting page: (any BrowserTab)? = nil, profile: String? = nil, prepare: (@MainActor () -> Bool)? = nil, shownHere: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
+                 adopting page: (any BrowserTab)? = nil, profile: String? = nil,
+                 prepare: (@MainActor () -> Bool)? = nil, shownHere: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
         let from = source ?? services?.windows.active?.focusedPane
         // The person's intent: an agent's open in flight (AgentBesidePlacement) yields to it.
         if !background { _ = from?.workspace?.beginFocusIntent() }
@@ -243,10 +243,10 @@ final class LinkOpener {
             let (pane, shown) = (found.pane, found.tab)
             // As for a new tab clicked open there: its close, emptying that pane, gives the focus back.
             returnFocus(of: shown.surface, to: from.layoutPaneID, in: content)
-            pane.select(StripTabID(shown.id)); pane.focusContent()
+            pane.select(StripTabID(shown.id))
+            pane.focusContent()
             return true
         }
-        if CloudFrontedChats.openWebLinkIfCloud(url, from: from, background: background, revealing: revealing, adopting: page, prepare: prepare, profile: profile, shownHere: shownHere, services: services) { return true }
         let split = page == nil && (!background || revealing) ? browserSplit(url, returningTo: from, keepsFocus: background) : nil
         return open(from: from, background: background, kind: .browser, split: split) { [weak self, weak from] pane, placed in
             guard prepare?() != false else { page?.close(); return false }

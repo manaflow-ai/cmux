@@ -413,26 +413,8 @@ impl Hub {
         let line = retry_line(&retry);
         retry.set("line", json!(line));
         retry.set("showAfterMs", json!(if line == "busy" { 0 } else { UNAVAILABLE_QUIET_MS }));
-        // A retry the model API answered (a status: 429 capacity, 529 overloaded, a 5xx) is the
-        // agent at work waiting out a refusal, not a model gone quiet: the stalled count
-        // (`stalled_turn.rs`) starts again, and the turn is not due before the next try.
-        // cherry-chi-1, 2026-11-30/12-01: 30-55 turns an hour ended "no sign of work for 14m"
-        // seconds after Claude logged its 429 retries; each sat `stranded: error` until
-        // `acpmux retry`. A retry with no status (a route that never answered) moves nothing:
-        // `end_route_unanswered` bounds that one.
-        let answered = retry.get("errorStatus").and_then(Value::as_u64).is_some();
-        let delay_ms = retry.get("retryDelayMs").and_then(Value::as_u64).unwrap_or(0);
         self.append(session, "mux", "turn_retrying", retry);
         *silent = Some(turn.turn_id);
-        drop(silent);
-        if answered {
-            // Alive and on its model request (`stalled_turn.rs` `harness_beat`): the count starts
-            // again, and the turn waits on an open request, not a harness that never began.
-            self.harness_beat(session);
-            let next_try = self.clock_now().saturating_add(delay_ms.saturating_mul(1_000_000));
-            session.stalled_recheck.fetch_max(next_try, Ordering::Relaxed);
-            self.idle_wake.notify_one();
-        }
     }
 }
 

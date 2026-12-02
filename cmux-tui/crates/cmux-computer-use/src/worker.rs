@@ -479,10 +479,7 @@ fn control(
                 "forget" if !app.is_empty() => sessions.update_saved(|s| s.forget(app)),
                 "always" if !app.is_empty() => sessions.update_saved(|s| s.set_always(app)),
                 "never" if !app.is_empty() => sessions.update_saved(|s| s.set_never(app)),
-                "revoke_sessions" => {
-                    engine.revoke_sessions();
-                    controls.activity.clear();
-                }
+                "revoke_sessions" => engine.revoke_sessions(),
                 "list" => emit(
                     out,
                     &json!({"type": "approvals", "id": message.get("id"), "saved": sessions.saved()}),

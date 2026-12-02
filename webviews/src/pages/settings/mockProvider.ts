@@ -13,7 +13,6 @@ import { mockTokensState, runMockTokens } from "./mockTokens";
 import { mockConnectionsState, runMockConnections } from "./mockConnections";
 import { mockModels, runMockModels } from "./mockModels";
 import { mockAllotments, runMockAllotment } from "./mockAllotments";
-import { mockBilling } from "./mockBilling";
 import { createMockPair } from "../../protocol/adapters/mock";
 import { updatable } from "./harnesses";
 import { MockTeams } from "./mockTeams";
@@ -78,7 +77,6 @@ import {
   type AgentMcpState,
   type AllotmentSet,
   type AllotmentView,
-  type BillingSummary,
   type AgentSkillsRun,
   type AgentSkillsState,
   type AgentHooksRun,
@@ -362,9 +360,6 @@ export class MockSettingsProvider {
   private connected: boolean;
   private museumArt: MuseumArtResult[];
   readonly workspaceBackgrounds = new Map<string, WorkspaceBackground>();
-  /** Whether the person approves this Mac's Delete Account dialog (tests); and whether the account was deleted. */
-  accountDeleteApproves = true;
-  accountDeleted = false;
   /** Holds `cmux.settings.host.lists` until it settles: a test's host that answers after the values. */
   holdHost: Promise<void> | null = null;
 
@@ -891,15 +886,6 @@ export class MockSettingsProvider {
       "cmux.settings.archived.run": (params) => this.runArchived(params as ArchivedRun),
       "cmux.settings.customize.library": (params) => this.runLibrary(params as LibraryRun),
       "cmux.settings.looks": (params) => this.runLooks(params as LooksRun),
-      "cmux.settings.account.delete": (params) => {
-        // The app's own check: only the typed word, then its dialog (the mock answers it with `accountDeleteApproves`).
-        if ((params as { confirmation?: string }).confirmation !== "DELETE") {
-          throw new ProtocolError("cmux.account.delete.unconfirmed", "type DELETE to confirm");
-        }
-        if (!this.accountDeleteApproves) throw new ProtocolError("cmux.page.cancelled", "cancelled");
-        this.accountDeleted = true;
-        return { deleted: true };
-      },
       "cmux.settings.customize.checklist": (params) => ({
         checklist: mockChecklist(this.values, (params as { has?: ChecklistFact[] }).has ?? []),
       }),
@@ -943,20 +929,10 @@ export class MockSettingsProvider {
         this.worktreeReadHold
           ? this.worktreeReadHold.then(() => this.readWorktree(params as { path: string }))
           : this.readWorktree(params as { path: string }),
-      "cmux.settings.billing.summary": () => {
-        if (!this.billing) throw new ProtocolError("cmux.settings.unavailable", "this host has no Billing part");
-        return this.billing;
-      },
       "cmux.settings.cloud.allotment.get": () => {
         if (!this.allotment) throw new ProtocolError("cmux.settings.unavailable", "this host has no Compute part");
         return this.allotment;
       },
-      "cmux.settings.cloud.plan.get": () => ({
-        plan_id: "next_pro",
-        max_cpu: 8,
-        memory_options_mb: [4096, 8192, 16384, 32768],
-        locked_memory_options_mb: [],
-      }),
       "cmux.settings.cloud.allotment.set": (params) => {
         const run = params as AllotmentSet;
         this.allotmentRuns.push(run);
@@ -1331,10 +1307,8 @@ export class MockSettingsProvider {
       "cmux.settings.harnesses.run",
       "cmux.settings.models.state",
       "cmux.settings.models.run",
-      "cmux.settings.billing.summary",
       "cmux.settings.cloud.allotment.get",
       "cmux.settings.cloud.allotment.set",
-      "cmux.settings.cloud.plan.get",
       "cmux.settings.devices.state",
       "cmux.settings.devices.run",
       "cmux.settings.environments.state",
@@ -1343,7 +1317,6 @@ export class MockSettingsProvider {
       "cmux.settings.shares.list",
       "cmux.settings.customize.library",
       "cmux.settings.looks",
-      "cmux.settings.account.delete",
       "cmux.settings.customize.checklist",
       "cmux.settings.shares.revoke",
       "cmux.settings.archived.list",
@@ -1445,10 +1418,6 @@ export class MockSettingsProvider {
     provide("cmux.settings.channels.machines.changed", (ctx) => this.track(this.machinesChanged, ctx));
     provide("cmux.settings.channels.switch.changed", (ctx) => this.track(this.switchChanged, ctx));
   }
-
-  /** Settings > Accounts > Billing as `cmux billing usage --json` answers it (mockBilling.ts); null is a
-   * host without the part (the switch off, signed out, or a failed read). */
-  billing: BillingSummary | null = structuredClone(mockBilling.midUsage);
 
   /** Settings > Team > Compute as the backend serves it (mockAllotments.ts); null is a host without it. */
   allotment: AllotmentView | null = structuredClone(mockAllotments.proposalUp);

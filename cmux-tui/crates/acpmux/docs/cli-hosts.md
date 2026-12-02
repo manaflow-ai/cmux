@@ -39,11 +39,6 @@ work: `acpmux host` (and `hosts`, `peer`), `host place`, `host vm-host` and the 
 | Update every idle machine, never moving one back | `acpmux machine update --all --if-idle --keep-newer` |
 | Keep updates off a machine for a while | `acpmux machine hold mini-3 --reason "soak run" --until 2026-10-31T23:59:59Z` |
 | Let updates through again | `acpmux machine hold mini-3 --release` |
-| Say what emptying a machine would do with each of its chats (carried, waited for, held), changing nothing | `acpmux machine drain mini-3 --dry-run` |
-| Empty a machine: hold it, move its chats between their turns, report what moved and what stays | `acpmux machine drain mini-3` |
-| The same onto one machine, within two hours (running turns then move between tool calls) | `acpmux machine drain mini-3 --to mini-4 --deadline 2h` |
-| Keep it empty until the hold ends | `acpmux machine drain mini-3 --sweep` |
-| End the hold: work is placed there again | `acpmux machine undrain mini-3` |
 | Bring this Linux machine to the newest build | `acpmux machine self-update` |
 
 ## Pair without ssh

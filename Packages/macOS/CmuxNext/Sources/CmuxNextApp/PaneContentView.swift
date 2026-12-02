@@ -19,7 +19,7 @@ import os
 /// The strip is the pane's header, or with the strip at the bottom its
 /// footer: the layout's border and rounded corners trace the content host
 /// between them, a browser's toolbar included.
-final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, AgentRenderHome, AgentPaneMoveSpanSink {
+final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, AgentRenderHome {
     let stripView: TabStripView
     /// The strip's colors: its pane's scope, subtler while another pane has focus (`setChromeEmphasis`). Chrome, not
     /// `.terminal`, which keeps the terminal theme under an App Theme (`PaneStripAppThemeTests`).
@@ -361,7 +361,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         var leaving = hosted !== view && !holds ? hosted : nil
         // Its omnibar row on this pane's edge before it lays out here.
         (view as? any ToolbarEdgeHosting)?.toolbarPosition = toolbarPosition
-        BenchSpans.measure("show.install") { contentHost.easesGround(TabSwitchMorph.isOn) { if let view, !windowEntry.defers(view, to: contentHost) { install(view, replacing: leaving) } } } // TabSwitchMorph
+        contentHost.easesGround(TabSwitchMorph.isOn) { if let view, !windowEntry.defers(view, to: contentHost) { install(view, replacing: leaving) } } // TabSwitchMorph
         if holds || (kept == nil && !isBandActive && PanePaintHold.holds(view, replacing: hosted)), let shown, let view { leaving = nil; beginPaintHold(outgoing: shown, incoming: view) } // asked again once in: a chat back from drawn parking learns its move here (`AgentPaneView.movedPageWaits`)
         // A terminal's theme scope inherits this pane's workspace theme.
         view?.reparentRootedThemeScope()
@@ -449,7 +449,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         // The pins need both views in one window (v4 note 1).
         updateBand()
         reparentRootedThemeScope()
-        stripView.reparentRootedThemeScope(); if window != nil { themeDidChange() }
+        stripView.reparentRootedThemeScope()
     }
 
     /// Its parked workspace shows: content an agent drove off screen meanwhile (`AgentRenderWindows`) comes back.
@@ -460,7 +460,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
         reparentRootedThemeScope()
-        stripView.reparentRootedThemeScope(); if superview != nil { themeDidChange() }
+        stripView.reparentRootedThemeScope()
     }
 
     override func viewDidChangeEffectiveAppearance() {

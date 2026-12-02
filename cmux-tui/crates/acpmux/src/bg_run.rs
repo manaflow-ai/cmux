@@ -390,20 +390,9 @@ pub fn label(description: Option<&str>, command: &str) -> String {
     cut
 }
 
-/// Why a task's exit may not be its command's own (`bg_exit_masking`), e.g. `last stage is
-/// echo`; never for a task that prints its own outcome last (`resultLine`, `run_wait`).
-pub fn exit_warning(view: &serde_json::Value) -> Option<String> {
-    if view.get("resultLine") == Some(&serde_json::Value::Bool(true)) {
-        return None;
-    }
-    crate::bg_exit_masking::check(view.get("command")?.as_str()?)
-}
-
 /// A task's view (`hub/bg_tasks.rs` `bg_view`) as one summary line and a status: `running`,
 /// `ok` (exit 0) or `failed` (any other end). The condensed-tool contract: the line is the first
-/// line of every `bg_*` result and its `summary`, the status its `status`. An exit 0 whose
-/// command may hide a failure ([`exit_warning`]) says so: `(exit 0; this command's exit may not
-/// be its own: last stage is echo)`.
+/// line of every `bg_*` result and its `summary`, the status its `status`.
 pub fn outcome(view: &serde_json::Value) -> (String, &'static str) {
     use serde_json::Value;
     let s = |k: &str| view.get(k).and_then(Value::as_str).unwrap_or_default();
@@ -432,14 +421,7 @@ pub fn outcome(view: &serde_json::Value) -> (String, &'static str) {
         ),
         "lost" => ("lost", " (its runner ended without recording an exit)".to_owned(), "failed"),
         _ => match int("exitCode") {
-            Some(0) => match exit_warning(view) {
-                Some(why) => (
-                    "finished",
-                    format!(" (exit 0; this command's exit may not be its own: {why})"),
-                    "ok",
-                ),
-                None => ("finished", " (exit 0)".to_owned(), "ok"),
-            },
+            Some(0) => ("finished", " (exit 0)".to_owned(), "ok"),
             Some(n) => ("finished", format!(" (exit {n})"), "failed"),
             None => ("finished", String::new(), "failed"),
         },

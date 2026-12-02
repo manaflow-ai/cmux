@@ -39,7 +39,7 @@ aiplatform.googleapis.com
 # when: when you install Antigravity
 # off: don't install Antigravity
 antigravity-cli-auto-updater-974169037036.us-central1.run.app
-# the Antigravity CLI installer's script (`antigravity.google/cli/install.sh`), which `acpmux harness install antigravity` fetches; Settings > Models also opens its setup docs here
+# the Antigravity CLI installer's script (`antigravity.google/cli/install.sh`), which `acpmux harness install antigravity` fetches
 # sends: a plain download request, no account data
 # when: when you install Antigravity from the agent picker or `acpmux harness install antigravity`
 # off: don't install Antigravity

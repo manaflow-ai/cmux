@@ -10,9 +10,8 @@
 // aria-disabled="true" until the change answers (cardWindow.ts useWaitingControls), so Chromium's
 // accessibility tree drops `focusable` from it (test/settings-busy-ax-browser.test.ts), with no row
 // render either.
-import { act, type ReactNode } from "react";
+import { act } from "react";
 import { afterAll, afterEach, expect, setSystemTime, test } from "bun:test";
-import { QueryClientProvider } from "@tanstack/react-query";
 import { installDom } from "./testDom";
 import type { ProviderAccount } from "./ops";
 import type { Rendered } from "./testing";
@@ -30,21 +29,8 @@ afterAll(() => {
 });
 installVirtualSizes({ HTMLElement: globalThis.window.HTMLElement }, settingsCardSizes);
 installCardRects({ HTMLElement: globalThis.window.HTMLElement });
-const { changeValue, click, renderCard, renderPage, run, settle } = await import("./testing");
-const { useStore } = await import("./context");
-const { HarnessesCard } = await import("./components/HarnessesCard");
-const { CustomizeLibraryCard } = await import("./components/CustomizeLibraryCard");
-const { ChannelsCard } = await import("./components/ChannelsCard");
+const { changeValue, click, renderPage, settle } = await import("./testing");
 const { mockLongLibrary } = await import("./mockLibrary");
-
-function WithQuery({ children }: { children: ReactNode }) {
-  const store = useStore();
-  return (
-    <QueryClientProvider client={store.queryClient}>
-      <main className="content">{children}</main>
-    </QueryClientProvider>
-  );
-}
 
 const NOW = new Date(2026, 10, 18, 10, 0).getTime();
 setSystemTime(new Date(NOW));
@@ -88,7 +74,7 @@ const account = (id: string, name: string, extra: Partial<ProviderAccount> = {})
 });
 
 test("a harness's accounts: a routing change in flight disables every gesture control, keeps the rename field and its Cancel usable, and draws no row", async () => {
-  page = await renderCard(<HarnessesCard />);
+  page = await renderPage({ path: "/settings/agents" });
   await settle();
   const accounts = [
     account("codex-login", "ChatGPT", { home: null, builtin: true }),
@@ -153,7 +139,7 @@ test("a harness's accounts: a routing change in flight disables every gesture co
 });
 
 test("a harness's accounts: a rename cancelled while a change is in flight brings back a Rename that waits and says so, then gives it back on answer, with no row drawn by the change", async () => {
-  page = await renderCard(<HarnessesCard />);
+  page = await renderPage({ path: "/settings/agents" });
   await settle();
   const accounts = [
     account("codex-login", "ChatGPT", { home: null, builtin: true }),
@@ -213,12 +199,10 @@ test("a harness's accounts: a rename cancelled while a change is in flight bring
 });
 
 test("Customization Library: a switch's change in flight disables every row control and draws no row, on and off", async () => {
-  page = await renderCard(
-    <WithQuery>
-      <CustomizeLibraryCard />
-    </WithQuery>,
-    { setup: (provider) => (provider.library = mockLongLibrary(1_000)) },
-  );
+  page = await renderPage({
+    path: "/settings/personalization",
+    setup: (provider) => (provider.library = mockLongLibrary(1_000)),
+  });
   await settle();
   const selector = '[data-card="customizeLibrary"] [data-library-entry]';
   const rows = () => [...page!.container.querySelectorAll<HTMLElement>(selector)];
@@ -290,14 +274,12 @@ test("Shared Links: a revoke in flight disables every Revoke and draws no row, o
 const channelRows = '[data-card="channels"] [data-channel-build]';
 
 test("Channels: a Go Back in flight disables every build's Switch, keeps every link usable, and draws no build row, on and off", async () => {
-  page = await renderCard(
-    <WithQuery>
-      <ChannelsCard />
-    </WithQuery>,
-    { setup: (provider) => (provider.channelSwitch = mockGoBack) },
-  );
+  page = await renderPage({
+    path: "/settings/updates",
+    setup: (provider) => (provider.channelSwitch = mockGoBack),
+  });
   await settle();
-  await run(() => page!.store.set("updates.channel", "nightly"));
+  await act(async () => page!.store.set("updates.channel", "nightly"));
   await settle();
   const rows = () => [...page!.container.querySelectorAll<HTMLElement>(channelRows)];
   const switches = () => rows().flatMap((row) => [...row.querySelectorAll<HTMLElement>("[data-channel-switch-build]")]);
@@ -317,14 +299,8 @@ test("Channels: a Go Back in flight disables every build's Switch, keeps every l
   await click(page.container.querySelector("[data-channel-go-back]")!);
   expect(renders.end()).toMatchObject({ rerendered: 0, added: 0 });
   expect(change.calls()).toBe(1);
-  // A build row's Switch waits; its links and PRs disclosure toggle never did.
-  const prToggles = rows().flatMap((row) => [...row.querySelectorAll<HTMLElement>("[data-channel-prs-toggle]")]);
-  const nonToggleControls = rows()
-    .flatMap(controls)
-    .filter((one) => !one.hasAttribute("data-channel-prs-toggle"));
-  expect(nonToggleControls.length).toBe(switches().length);
-  expect(nonToggleControls.every((one, index) => one === switches()[index])).toBe(true);
-  expect(prToggles.some(disabled)).toBe(false);
+  // A build row's one control, its Switch, waits; its links (commit, PRs, changes since yours) never did.
+  expect(rows().flatMap(controls)).toEqual(switches());
   expect(switches().every(disabled)).toBe(true);
   // Each one also says so itself, so Chromium's accessibility tree drops `focusable` from it.
   expect(switches().every((one) => one.getAttribute("aria-disabled") === "true")).toBe(true);
@@ -350,11 +326,7 @@ test("Channels: a Go Back in flight disables every build's Switch, keeps every l
 });
 
 test("Channels: a build's Switch in flight draws its own row alone, on and off", async () => {
-  page = await renderCard(
-    <WithQuery>
-      <ChannelsCard />
-    </WithQuery>,
-  );
+  page = await renderPage({ path: "/settings/updates" });
   await settle();
   const rows = () => [...page!.container.querySelectorAll<HTMLElement>(channelRows)];
   const switches = () => rows().flatMap((row) => [...row.querySelectorAll<HTMLElement>("[data-channel-switch-build]")]);

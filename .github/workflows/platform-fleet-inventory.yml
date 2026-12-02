@@ -1,11 +1,30 @@
 name: Platform fleet inventory
 
-# Posts the fleet's VM listing to the platform's inventory route: a listing only, never a machine row. The ops
-# tooling dispatches it; the design notes are in the private ops docs. Public logs print only counts and the route's
-# answer status, never a name. A one-time token is placed for the post and deleted in an always() step.
+# The fleet's own GCE and Freestyle VMs into cmux-platform-production's fleet inventory listing
+# (cmux-platform src/server/cloud/FleetInventory.ts, POST /v1/internal/fleet-inventory): each provider's whole list,
+# a listing only, never a machine row. cmuxterm-hq's NOW publishes the lists (now_machines_table.py `inventory`: the
+# GCE snapshot's every VM and the Freestyle lane VMs, in now.json on reconciler-state/now) and counts the names the
+# census hands back as in the platform table (the every-machine-in-table goal).
+#
+# Leo (ask-8f3dbc1dac): "cmux vm ls lists every machine we run: zero GCP VMs outside fleet-registry.json, every GCP and
+# Freestyle machine in the platform machine table, agent lanes on Freestyle with only the CI pool and 1-2 fallback lane
+# hosts left on GCP".
+#
+# Why here and not in cmux-platform's cloud-team-census.yml, which has the same step: reading now.json needs an org
+# App token for private cmuxterm-hq, and cmux-platform holds no App key (that step skips, cmux-platform#2083). This
+# repository holds both halves already: the manaflow-glaeda-route App (as cmux-platform-prod-logs.yml uses it on
+# cmuxterm-hq) and the cmux-next-production CLOUDFLARE_API_TOKEN that writes cmux-platform-production's Worker
+# secrets (platform-prod-secrets.yml).
+#
+# Like the census, it places a fresh one-time FLEET_INVENTORY_TOKEN on the Worker, posts with it and deletes it in an
+# always() step. That token reaches only the inventory route. The census places and deletes the same name at :23 each
+# hour, so NOW dispatches this run outside minutes 15-32 only (fleet-reconciler-now.yml promote step, hq#26360).
+#
+# Dispatched at feat-cmux-next. Public logs: only counts and the route's answer status are printed, never a name.
 #
 # The push trigger is how GitHub learns this workflow exists: a workflow only on feat-cmux-next, not on the default
-# branch, is unknown to the Actions API until it has run once.
+# branch, is unknown to the Actions API until it has run once, so NOW's `gh workflow run` and `gh run list --workflow`
+# both answered 404 (no run ever started). A push that changes this file runs it once and registers it.
 on:
   workflow_dispatch:
   push:
@@ -28,7 +47,7 @@ jobs:
     if: github.ref == 'refs/heads/feat-cmux-next'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     environment: cmux-next-production
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - name: Check out the Node pins
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -55,7 +74,6 @@ jobs:
           repositories: cmuxterm-hq
           permission-contents: read
       - name: Read NOW's provider lists
-        id: lists
         env:
           HQ_TOKEN: ${{ steps.hq-token.outputs.token }}
         run: |
@@ -75,21 +93,15 @@ jobs:
               if not machines:
                   print(f"{provider}: NOW lists none (its snapshot unusable?): the platform keeps its last list")
                   continue
-              # The census team: cmux-platform's MACHINE_TABLE_CENSUS_TEAM default (the production team).
+              # The census team: cmux-platform's MACHINE_TABLE_CENSUS_TEAM default (Leo's production team).
               body = {"team": "team_a104498f37e7f4a3327d", "provider": provider, "complete": True, "machines": machines}
               json.dump(body, open(os.path.join(out, f"inventory-{provider}.json"), "w"))
               print(f"{provider}: {len(machines)} listed")
               wrote += 1
-          # No list at all is NOW's gap, not this route's: the platform keeps its last lists and the run skips the
-          # token and the write. A warning, not a red (runs 46600140545, 46611589230 were red only for this).
           if not wrote:
-              print("::warning::NOW lists no provider (its inventory snapshot is unusable): nothing written this run")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write(f"wrote={wrote}\n")
+              sys.exit("NOW lists no provider: nothing to write")
           PY
       - name: Place the one-time token
-        if: steps.lists.outputs.wrote != '0'
-        timeout-minutes: 12
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
@@ -103,9 +115,8 @@ jobs:
           printf '%s' "$token" > "$RUNNER_TEMP/fleet-token"
           # While a cmux-platform deploy is in flight (a version uploaded, not yet deployed), Cloudflare refuses secret
           # edits with "the latest version of your Worker isn't currently deployed" (run 46286442520). That clears once
-          # the deploy lands, so only that answer is retried, for up to ~10 min (~4 min was too short: runs
-          # 46571919711, 46622417979 gave up while the next hourly run went through); any other failure fails at once.
-          for try in $(seq 20); do
+          # the deploy lands, so only that answer is retried, for up to ~4 min; any other failure fails at once.
+          for try in 1 2 3 4 5 6 7 8 9; do
             if printf '%s' "$token" | npx -y wrangler@4.156.0 secret put FLEET_INVENTORY_TOKEN --name cmux-platform-production >"$RUNNER_TEMP/wrangler-put.log" 2>&1; then
               exit 0
             fi
@@ -113,11 +124,9 @@ jobs:
             echo "secret put try $try: a cmux-platform deploy is in flight; retrying in 30 s"
             sleep 30
           done
-          echo "::error::the cmux-platform-production deploy did not land within ~10 min; secret put refused"
+          echo "::error::the cmux-platform-production deploy did not land within ~4 min; secret put refused"
           exit 1
       - name: Write the fleet inventory
-        if: steps.lists.outputs.wrote != '0'
-        timeout-minutes: 3
         run: |
           set +x
           set -euo pipefail
@@ -143,7 +152,6 @@ jobs:
       - name: Delete the one-time token
         # Runs on failure and cancel too; the token file exists from just before the secret put.
         if: always()
-        timeout-minutes: 12
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
@@ -153,7 +161,7 @@ jobs:
           cd "$RUNNER_TEMP"
           # Same in-flight deploy retry as the put. A secret that is not there (the put itself was refused) is
           # already the state this step wants, not a failure.
-          for try in $(seq 20); do
+          for try in 1 2 3 4 5 6 7 8 9; do
             if npx -y wrangler@4.156.0 secret delete FLEET_INVENTORY_TOKEN --name cmux-platform-production </dev/null >"$RUNNER_TEMP/wrangler-del.log" 2>&1; then
               exit 0
             fi

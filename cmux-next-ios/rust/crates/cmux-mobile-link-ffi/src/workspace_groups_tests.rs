@@ -323,8 +323,7 @@ fn only_the_latest_edit_is_refused_or_answered() {
     let early = ledger.begin(ids(&["a", "b"]), None, true);
     let late = ledger.begin(ids(&["b"]), Some(group("g", 0, None)), true);
     let shown = group("s", 1, None);
-    let early_back =
-        ledger.refused(vec![edit_row("a", Some(shown.clone())), edit_row("b", Some(shown.clone()))], early);
+    let early_back = ledger.refused(vec![edit_row("a", Some(shown.clone())), edit_row("b", Some(shown.clone()))], early);
     assert_eq!(rolled_back(&early_back), ["a"]);
     assert_eq!(early_back[0].group, Some(shown.clone()));
     // `b`'s earlier tap was refused too: the Mac still holds what showed before it.
@@ -374,10 +373,7 @@ fn a_refused_tap_after_an_accepted_one_goes_back_to_the_accepted_one() {
     ledger.answered(ids(&["a"]), second, 2.0);
     ledger.sent(ids(&["a"]), third, 2.0);
     // The row before the third tap showed the second (open), which the Mac took.
-    assert_eq!(
-        ledger.refused(vec![edit_row("a", Some(open.clone()))], third),
-        [edit_row("a", Some(open.clone()))]
-    );
+    assert_eq!(ledger.refused(vec![edit_row("a", Some(open.clone()))], third), [edit_row("a", Some(open.clone()))]);
 
     // Accepted, then a later edit of the same run refused: back to the accepted group, though the
     // row before the refused edit showed another tap.
@@ -457,7 +453,7 @@ fn three_quick_taps_all_refused_go_back_to_the_macs_group() {
     let t2 = ledger.begin(ids(&["a"]), Some(open.clone()), true);
     let t3 = ledger.begin(ids(&["a"]), Some(closed.clone()), true);
     assert!(ledger.refused(vec![edit_row("a", Some(open.clone()))], t1).is_empty());
-    assert!(ledger.refused(vec![edit_row("a", Some(closed))], t2).is_empty());
+    assert!(ledger.refused(vec![edit_row("a", Some(closed.clone()))], t2).is_empty());
     assert_eq!(ledger.refused(vec![edit_row("a", Some(open.clone()))], t3), [edit_row("a", Some(open))]);
     assert!(ledger.is_empty());
 }
