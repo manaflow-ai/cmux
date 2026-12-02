@@ -3511,6 +3511,8 @@ const staysOut = (row: AcpmuxRow) =>
   row.kind === "permission" ||
   // A move to the fallback harness changes who answers; folded, nobody would see it.
   row.kind === "failover" ||
+  // A machine / Cloud handoff divider marks where execution moved; never fold it into a turn.
+  row.kind === "moved" ||
   // A recap is about the whole chat, not the turn above it.
   row.kind === "recap" ||
   // So is where the person left off (SinceDivider.tsx).
