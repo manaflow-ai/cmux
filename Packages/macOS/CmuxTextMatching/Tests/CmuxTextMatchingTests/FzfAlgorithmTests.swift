@@ -223,7 +223,8 @@ private func assertMatch(
         let v2 = algorithm.fuzzyMatchV2(text: "a_____b__c__abc", pattern: "abc", caseSensitive: false)
         #expect(v2?.positions == [12, 13, 14])
         let v1 = algorithm.fuzzyMatchV1(text: "a_____b__c__abc", pattern: "abc", caseSensitive: false)
-        #expect((v2?.score ?? 0) >= (v1?.score ?? 0))
+        #expect(v1?.positions == [0, 6, 9])
+        #expect((v2?.score ?? 0) > (v1?.score ?? 0))
     }
 
     /// fzf lowercases with Go's simple case mapping, which takes U+0130 (İ) to a plain i.
@@ -246,6 +247,17 @@ private func assertMatch(
             if scalar.properties.lowercaseMapping.unicodeScalars.count > 1 { several.append(value) }
         }
         #expect(several == [0x130])
+    }
+
+    /// Without positions V2 skips the backtrace, so its start is the first occurrence of the
+    /// pattern's first character, as in fzf.
+    @Test func v2WithoutPositionsStartsAtTheFirstOccurrence() {
+        let algorithm = FzfAlgorithm()
+        let result = algorithm.fuzzyMatchV2(
+            text: "a_____b__c__abc", pattern: "abc", caseSensitive: false, withPositions: false)
+        #expect(result?.start == 0)
+        #expect(result?.end == 15)
+        #expect(result?.positions == [])
     }
 
     @Test func nonASCIIUppercaseFoldsWhenCaseInsensitive() {

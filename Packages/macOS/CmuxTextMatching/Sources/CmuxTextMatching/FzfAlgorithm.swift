@@ -49,7 +49,10 @@ public struct FzfAlgorithm: Sendable {
     ///   - pattern: The pattern, already lowercased when `caseSensitive` is false.
     ///   - caseSensitive: Whether uppercase letters in `text` must match exactly.
     ///   - forward: fzf's `--tiebreak` direction; `false` prefers later matches on a tie.
-    ///   - withPositions: Whether to backtrack for the matched character offsets.
+    ///   - withPositions: Whether to backtrack for the matched character offsets. Without
+    ///     the backtrace the result's `start` is where the pattern's first character first
+    ///     occurs, not where the best alignment starts, as in fzf: finding that start
+    ///     takes the same backtrace.
     /// - Returns: The match, or `nil` when `pattern` is not a subsequence of `text`.
     public func fuzzyMatchV2(
         text: String,

@@ -5,7 +5,7 @@
 enum FzfTermType: Sendable, Equatable {
     /// A fuzzy subsequence (`abc`).
     case fuzzy
-    /// An exact substring (`'abc`, or any inverse term).
+    /// An exact substring (`'abc`, or a plain inverse term `!abc`).
     case exact
     /// An exact substring on word boundaries (`'abc'`).
     case exactBoundary
