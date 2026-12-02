@@ -130,7 +130,7 @@ public final class ChromeDownloadsBubbleView: NSView {
     /// Chrome's rows from `all` (newest first): all of them, or (the partial bubble) the ended ones no closed bubble
     /// showed ended, else the newest. Only ended rows become seen: a row shown running comes back once it ends.
     public func showDownloads(_ all: [BrowserDownload], partial: Bool) {
-        let rows = partial ? all.filter { (!seen.contains($0.id) || shownOpen.contains($0.id)) && $0.status != .inProgress } : all
+        let rows = partial ? all.filter { !seen.contains($0.id) || shownOpen.contains($0.id) } : all
         let chosen = rows.isEmpty ? Array(all.prefix(1)) : rows
         show(chosen, partial: partial)
         shownOpen.formUnion(chosen.filter { $0.status != .inProgress }.map(\.id))
@@ -169,7 +169,7 @@ public final class ChromeDownloadsBubbleView: NSView {
         let object: [String: Any] = [
             "partial": partial,
             "frame": frame.map { [$0.minX, $0.minY, $0.width, $0.height] } ?? [],
-            "rows": rows.map { ["filename": $0.download.filename, "status": $0.statusText, "buttons": $0.buttonIDs] },
+            "rows": rows.map { ["filename": $0.download.filename, "status": $0.statusText, "buttons": $0.buttonIDs] as [String: Any] },
         ]
         return try? JSONSerialization.data(withJSONObject: object)
     }

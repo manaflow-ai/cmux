@@ -30,6 +30,8 @@ final class BrowserDownloadsPopup {
     private var content: ThemedHostingView<BrowserDownloadsPopupView>?
     /// Chrome's bubble (``ChromeDownloadsBubbleView``) while the pane draws Chrome's materials; else the glass list.
     private var chrome: ChromeDownloadsBubbleView?
+    /// The card shows ``chrome`` (kept across look switches: it remembers the downloads its bubbles showed).
+    private var showsChrome = false
     private weak var anchor: NSView?
     /// The toolbar the popup opened from, which draws its button pressed while it is open.
     private weak var buttons: BrowserToolbarButtonsView?
@@ -119,7 +121,7 @@ final class BrowserDownloadsPopup {
         }
         let size: CGSize
         if anchor.performWithTheme({ ChromeBubbleColors.drawsChrome }) {
-            let bubble = chrome ?? makeChrome()
+            let bubble = useChrome()
             bubble.actions = chromeActions(list: list, registry: registry, fullHistory: fullHistory)
             showRows(list, partial: partial)
             size = bubble.preferredSize
@@ -143,15 +145,14 @@ final class BrowserDownloadsPopup {
         let card = Glass.makeMenuPanel(content: content)
         popup.panel.adoptPopupStyle(card: card)
         self.content = content
-        chrome = nil
+        showsChrome = false
         return content
     }
 
-    private func makeChrome() -> ChromeDownloadsBubbleView {
-        let bubble = ChromeDownloadsBubbleView(frame: .zero)
-        popup.panel.adoptPopupStyle(card: bubble).cornerRadius = ChromeBubbleMetrics.bubbleRadius
-        chrome = bubble
-        content = nil
+    private func useChrome() -> ChromeDownloadsBubbleView {
+        let bubble = chrome ?? ChromeDownloadsBubbleView(frame: .zero)
+        if !showsChrome { popup.panel.adoptPopupStyle(card: bubble).cornerRadius = ChromeBubbleMetrics.bubbleRadius }
+        (chrome, showsChrome, content) = (bubble, true, nil)
         return bubble
     }
 
@@ -181,7 +182,7 @@ final class BrowserDownloadsPopup {
     }
 
     /// Chrome's bubble on screen (`debug.downloads`): its look and rows.
-    var chromeBubble: ChromeDownloadsBubbleView? { popup.isShown ? chrome : nil }
+    var chromeBubble: ChromeDownloadsBubbleView? { popup.isShown && showsChrome ? chrome : nil }
 
     /// Bumped by every show and close: an observation of an earlier show stops.
     private var generation = 0
@@ -205,7 +206,7 @@ final class BrowserDownloadsPopup {
         // The button left the screen (another tab, the tab closed): the popup goes with it.
         guard let anchor, let window = anchor.window, !anchor.isHiddenOrHasHiddenAncestor else { return close() }
         let size: CGSize
-        if let chrome, let list = model.list {
+        if showsChrome, let chrome, let list = model.list {
             showRows(list, partial: chrome.partial)
             size = chrome.preferredSize
         } else if let content {

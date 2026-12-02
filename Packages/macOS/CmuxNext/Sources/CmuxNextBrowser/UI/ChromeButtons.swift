@@ -237,12 +237,16 @@ final class ChromeIconButton: ClickableButton {
             } else {
                 track.strokeColor = Palette.textPrimary.withAlphaComponent(0.18).cgColor
                 arc.strokeColor = Palette.textPrimary.cgColor
-                ringTintsGlyph = false
             }
         }
         arc.strokeStart = 0
         arc.strokeEnd = progress < 0 ? 0.2 : CGFloat(max(0.02, min(1, progress)))
         CATransaction.commit()
+        // The look left Chrome's while the ring shows: the glyph takes the theme's tint back.
+        if !chrome, ringTintsGlyph {
+            ringTintsGlyph = false
+            updateFill()
+        }
     }
 
     private func makeRingLayer(in layer: CALayer) -> CAShapeLayer {
