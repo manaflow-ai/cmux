@@ -1,159 +1,223 @@
 import AppKit
+import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextDesign
-@testable import CmuxNextLayout
 import CmuxNextTabs
 import CmuxNextTestSupport
 import Testing
 
-/// The next Cmd-N's workspace view (`WindowController.reservedContent`) waits in the window parked at alpha 0, at the
-/// content host's size (`addPrewarmedSubview`), so a Cmd-N only moves it in. Its layout root fitted its screens again in
-/// every step of a window's live resize: in 841 of 841 window steps of a profiled drag (other Mac, base fc30dcdd,
-/// 2026-11-29), that root's `root_fit_screens` took 1.0 ms p50 and 1.5 ms p95 beside the shown workspace's 9.7 ms, for
-/// a workspace nobody sees. A root that is not live keeps its screens' size through the live resize and fits them once
-/// after it, so the reserved workspace is at the window's size again before any Cmd-N can show it.
+/// Page-sync fix 2: the next Cmd-N's workspace view (`WindowController.reservedContent`), built ahead out of sight in
+/// the window's content host (`addPrewarmedSubview`), keeps its size through a person's live resize of the window and
+/// takes the final size once the resize ended.
+///
+/// It followed every step before. Its New Tab page draws out of sight at each new size (`PageWebView.drawsAway`), so a
+/// window-edge drag at the user's speed on the other Mac showed that page to Chromium at the drag's first step, hid it
+/// where the edge rested, and showed it again (ps-ps-chr-D-s1: 3 WasShown/WasHidden in the drag, and the hide evicted
+/// another page's kept frame, a compositor teardown). Its layout ran in every step too (0.65 ms p50 of each).
 @MainActor @Suite(.serialized, .closesItsWindows) struct ReservedWorkspaceLiveResizeTests {
-    /// AppKit's live resize, which a test cannot start: `inLiveResize` while `resizing` is set.
-    final class Window: NSWindow {
-        var resizing = false
-        override var inLiveResize: Bool { resizing }
+    /// A window whose live resize the test sets (`NSWindow.inLiveResize` is true only while a person drags an edge).
+    final class LiveResizeWindow: NSWindow {
+        var isLive = false
+        override var inLiveResize: Bool { isLive }
     }
 
-    final class Panes: LayoutPaneContentProvider {
-        func makeContentView(for pane: CmuxNextLayout.PaneID) -> NSView { NSView() }
+    /// The stand-in for the reserved workspace's New Tab page: each size it takes out of sight is a frame Chromium
+    /// draws. It drew before (`WorkspacePageRedrawing`), as the reserved page has by the time a person resizes.
+    final class PageStandIn: NSView, WorkspacePageRedrawing {
+        var hasDrawnFrame = true
+        func whenRedrawn(_ body: @escaping () -> Void) {}
+        private(set) var sizes: [NSSize] = []
+        override func setFrameSize(_ newSize: NSSize) {
+            if newSize != frame.size { sizes.append(newSize) }
+            super.setFrameSize(newSize)
+        }
+        func forget() { sizes.removeAll() }
     }
 
     struct Rig {
-        let window: Window
+        let window: LiveResizeWindow
         let host: NSView
-        let shown: LayoutRootView
-        let spareView: WorkspaceContentView
-        let spare: LayoutRootView
-        let panes: Panes
-    }
+        let reserved: WorkspaceContentView
+        let page: PageStandIn
 
-    static func root(_ panes: Panes, _ name: String) -> LayoutRootView {
-        let columns = (1...2).map { LayoutColumn(id: CmuxNextLayout.ColumnID("\(name)c\($0)"), width: 0.5, root: .leaf(CmuxNextLayout.PaneID("\(name)p\($0)"))) }
-        let model = LayoutModel(screens: [LayoutScreen(id: CmuxNextLayout.ScreenID(name), name: name, layout: .columns(columns))], activeScreenID: CmuxNextLayout.ScreenID(name),
-                                focusedPane: CmuxNextLayout.PaneID("\(name)p1"))
-        let root = LayoutRootView(model: model, contentProvider: panes)
-        root.context.reduceMotionOverride = true
-        return root
-    }
-
-    /// A window whose content host (the app's `MainPaneCardView`, pinned to the content view's edges as `WindowRootView`
-    /// pins it) holds a shown workspace and the reserved one, mounted as `reservedContent` mounts it.
-    static func make() -> Rig {
-        _ = NSApplication.shared
-        let window = Window(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700), styleMask: [.titled, .resizable],
-                            backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 1100, height: 700))
-        window.contentView = content
-        let host = MainPaneCardView(frame: .zero)
-        host.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(host)
-        NSLayoutConstraint.activate([
-            host.leadingAnchor.constraint(equalTo: content.leadingAnchor), host.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            host.topAnchor.constraint(equalTo: content.topAnchor), host.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-        ])
-        content.layoutSubtreeIfNeeded()
-        let panes = Panes()
-        let shown = root(panes, "a")
-        let shownView = WorkspaceContentView(layoutView: shown, bar: TabStripView(model: TabStripModel()))
-        shownView.frame = host.bounds
-        shownView.autoresizingMask = [.width, .height]
-        host.addSubview(shownView)
-        let spare = root(panes, "b")
-        let spareView = WorkspaceContentView(layoutView: spare, bar: TabStripView(model: TabStripModel()))
-        spareView.setParked(true)
-        host.addPrewarmedSubview(spareView)
-        window.orderFrontRegardless()
-        content.layoutSubtreeIfNeeded()
-        return Rig(window: window, host: host, shown: shown, spareView: spareView, spare: spare, panes: panes)
-    }
-
-    /// What AppKit does at a live resize's start and end: every view in the window hears it.
-    static func tellEveryView(in window: NSWindow, _ hook: (NSView) -> Void) {
-        func walk(_ view: NSView) {
-            hook(view)
-            view.subviews.forEach(walk)
+        /// A person starts dragging an edge: AppKit tells every view in the window (`viewWillStartLiveResize`).
+        func startLiveResize() {
+            window.isLive = true
+            tellEveryView { $0.viewWillStartLiveResize() }
         }
-        window.contentView.map(walk)
-    }
 
-    /// A drag of the window's right edge, 8 pt a step, in and out: each step sets the window's frame and lays it out,
-    /// as AppKit's live resize does in its tracking loop.
-    static func drag(_ rig: Rig, step: (Int) -> Void = { _ in }) {
-        rig.window.resizing = true
-        tellEveryView(in: rig.window) { $0.viewWillStartLiveResize() }
-        let widths = Array(stride(from: 1092, through: 700, by: -8)) + Array(stride(from: 708, through: 1100, by: 8))
-        for (index, width) in widths.enumerated() {
-            rig.window.setContentSize(NSSize(width: CGFloat(width), height: 700))
-            rig.window.contentView?.layoutSubtreeIfNeeded()
-            step(index)
+        /// One step of a window-edge drag: the window takes `width` and lays out, as AppKit's resize loop does.
+        func step(width: CGFloat) {
+            window.setContentSize(NSSize(width: width, height: 860))
+            window.contentView?.layoutSubtreeIfNeeded()
         }
-        rig.window.setContentSize(NSSize(width: 940, height: 640))
-        rig.window.contentView?.layoutSubtreeIfNeeded()
-        rig.window.resizing = false
-        tellEveryView(in: rig.window) { $0.viewDidEndLiveResize() }
-        rig.window.contentView?.layoutSubtreeIfNeeded()
-    }
 
-    static func screenSizes(_ root: LayoutRootView) -> [CGSize] { root.screenViews.values.map(\.frame.size) }
-
-    @Test func aWindowLiveResizeFitsTheReservedWorkspacesScreensOnceAfterIt() throws {
-        let rig = Self.make()
-        defer { rig.window.closeAfterTest() }
-        #expect(rig.spareView.frame.size == rig.host.bounds.size, "SETUP: the reserved workspace waits at the content's size")
-        #expect(!rig.spareView.frame.intersects(rig.host.bounds), "SETUP: off screen")
-        #expect(!rig.spare.isLive && rig.shown.isLive, "SETUP: only the shown workspace's root is live")
-        try #require(!rig.spare.screenViews.isEmpty && !rig.shown.screenViews.isEmpty, "SETUP: both roots have a screen")
-
-        var steps = 0, shownFitted = 0, spareFitted = 0
-        var spareBefore = Self.screenSizes(rig.spare)
-        Self.drag(rig) { _ in
-            steps += 1
-            if Self.screenSizes(rig.shown).allSatisfy({ $0 == rig.shown.bounds.size }) { shownFitted += 1 }
-            let now = Self.screenSizes(rig.spare)
-            if now != spareBefore { spareFitted += 1 }
-            spareBefore = now
+        /// The live resize ends: AppKit tells every view in the window (`viewDidEndLiveResize`), then lays out.
+        /// `stillLive`: the window still reports the resize after the end, as it can for the drag's last layout.
+        func endLiveResize(stillLive: Bool = false) {
+            window.isLive = stillLive
+            tellEveryView { $0.viewDidEndLiveResize() }
+            window.contentView?.layoutSubtreeIfNeeded()
         }
-        print("RESERVED-WORKSPACE steps=\(steps) shown_fitted=\(shownFitted) reserved_fitted=\(spareFitted)")
-        #expect(shownFitted == steps, "SETUP: the shown workspace fits its screens in each step (\(shownFitted) of \(steps))")
-        #expect(spareFitted == 0, "the reserved workspace fitted its screens in \(spareFitted) of \(steps) window resize steps nobody sees it in")
 
-        #expect(rig.spareView.frame.size == rig.host.bounds.size, "after the resize the reserved workspace is at the content's size: \(rig.spareView.frame.size) in \(rig.host.bounds.size)")
-        #expect(Self.screenSizes(rig.spare).allSatisfy { $0 == rig.spare.bounds.size },
-                "after the resize its screens fit it: \(Self.screenSizes(rig.spare)) in \(rig.spare.bounds.size)")
-        #expect(!rig.spareView.frame.intersects(rig.host.bounds), "still off screen")
-
-        // At rest it follows the window again (a resize that is not live: zoom, a display change).
-        rig.window.setContentSize(NSSize(width: 1000, height: 660))
-        rig.window.contentView?.layoutSubtreeIfNeeded()
-        #expect(Self.screenSizes(rig.spare).allSatisfy { $0 == rig.spare.bounds.size }, "at rest its screens follow the window")
-    }
-
-    /// A Cmd-N in a drag shows the reserved workspace (`WindowRootView.show`): its root goes live and fits its screens
-    /// at once, and from then on follows the window in each step, as the shown workspace it now is.
-    @Test func aReservedWorkspaceShownInADragFitsAtOnceAndFollowsFromThen() {
-        let rig = Self.make()
-        defer { rig.window.closeAfterTest() }
-        var fittedAfterShow = 0, stepsAfterShow = 0
-        Self.drag(rig) { index in
-            if index == 20 {
-                // What `WindowRootView.show(_:)` does to the workspace it shows.
-                rig.spareView.frame = rig.host.bounds
-                rig.spareView.autoresizingMask = [.width, .height]
-                rig.spareView.setParked(false)
-                #expect(rig.spare.isLive, "SETUP: shown, its root is live")
-                #expect(Self.screenSizes(rig.spare).allSatisfy { $0 == rig.spare.bounds.size },
-                        "shown in a drag, its screens fit it at once: \(Self.screenSizes(rig.spare)) in \(rig.spare.bounds.size)")
-            } else if index > 20 {
-                stepsAfterShow += 1
-                if Self.screenSizes(rig.spare).allSatisfy({ $0 == rig.spare.bounds.size }) { fittedAfterShow += 1 }
+        private func tellEveryView(_ call: (NSView) -> Void) {
+            func tell(_ view: NSView) {
+                call(view)
+                view.subviews.forEach(tell)
             }
+            window.contentView.map(tell)
         }
-        #expect(fittedAfterShow == stepsAfterShow, "shown, it fitted its screens in \(fittedAfterShow) of \(stepsAfterShow) steps")
+    }
+
+    func makeRig() -> Rig {
+        let window = LiveResizeWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1300, height: 860),
+                                      styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 1300, height: 860))
+        window.contentView = host
+        let page = PageStandIn(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        page.autoresizingMask = [.width, .height]
+        let layout = NSView(frame: page.frame)
+        layout.addSubview(page)
+        let reserved = WorkspaceContentView(layoutView: layout, bar: TabStripView(model: TabStripModel()))
+        // As `WindowController.reservedContent` mounts it.
+        reserved.setParked(true)
+        host.addPrewarmedSubview(reserved)
+        host.layoutSubtreeIfNeeded()
+        page.forget()
+        return Rig(window: window, host: host, reserved: reserved, page: page)
+    }
+
+    /// A drag of the window's edge leaves the reserved workspace, and so its page, at the size it had; the end gives
+    /// it the window's final size once, out of sight.
+    @Test func theReservedWorkspaceKeepsItsSizeThroughALiveResizeAndTakesTheFinalOneAtItsEnd() throws {
+        let rig = makeRig()
+        defer { rig.window.close() }
+        try #require(rig.reserved.frame.size == rig.host.bounds.size,
+                     "SETUP: the reserved workspace is not at the window's size")
+        let before = rig.reserved.frame.size
+
+        rig.startLiveResize()
+        for width in [1350.0, 1420, 1580, 1300, 1100, 1059] { rig.step(width: width) }
+        #expect(rig.reserved.frame.size == before,
+                "the reserved workspace followed the live resize out of sight: \(rig.reserved.frame.size)")
+        #expect(rig.page.sizes.isEmpty,
+                "the reserved page took \(rig.page.sizes.count) sizes in the drag, a frame drawn out of sight each")
+
+        rig.endLiveResize()
+        #expect(rig.reserved.frame.size == rig.host.bounds.size,
+                "after the resize the reserved workspace is \(rig.reserved.frame.size), not the window's size")
+        #expect(!rig.reserved.frame.intersects(rig.host.bounds),
+                "the reserved workspace came into the window's content")
+        #expect(rig.page.sizes.count == 1, "the end gave the reserved page \(rig.page.sizes.count) sizes, not one")
+
+        rig.step(width: 1120)
+        #expect(rig.reserved.frame.size == rig.host.bounds.size,
+                "a resize after the end left the reserved workspace off the window's size")
+    }
+
+    /// The drag's last layout can come after the end while the window still reports the resize
+    /// (`LayoutRootView.whenSettled`): it does not start a hold that no end follows.
+    @Test func aLayoutAfterTheEndThatStillReportsTheResizeDoesNotHoldAgain() {
+        let rig = makeRig()
+        defer { rig.window.close() }
+        rig.startLiveResize()
+        for width in [1350.0, 1100] { rig.step(width: width) }
+        rig.endLiveResize(stillLive: true)
+        rig.step(width: 1060)
+        #expect(rig.reserved.frame.size == rig.host.bounds.size,
+                "the late layout held the reserved workspace at \(rig.reserved.frame.size), the window is 1060 wide")
+        rig.window.isLive = false
+    }
+
+    /// Each live resize holds anew: one drag's end does not leave the next drag's steps to autoresizing.
+    @Test func eachLiveResizeHoldsAnew() {
+        let rig = makeRig()
+        defer { rig.window.close() }
+        rig.startLiveResize()
+        rig.step(width: 1400)
+        rig.endLiveResize()
+        let before = rig.reserved.frame.size
+        rig.page.forget()
+
+        rig.startLiveResize()
+        for width in [1500.0, 1200] { rig.step(width: width) }
+        #expect(rig.reserved.frame.size == before,
+                "the second drag moved the reserved workspace from \(before) to \(rig.reserved.frame.size)")
+        #expect(rig.page.sizes.isEmpty, "the reserved page took \(rig.page.sizes.count) sizes in the second drag")
+        rig.endLiveResize()
+        #expect(rig.reserved.frame.size == rig.host.bounds.size, "the second end left the reserved workspace off size")
+    }
+
+    /// Shown while it holds an older size (a hold whose end has not come), the reserved workspace still shows at once,
+    /// as it did when it followed every step: `show` gives it the window's size and its pages catch up in place. The
+    /// hold adds no wait (the user, 2026-11-28: "Resizing windows or panes should never be blocked by waiting for
+    /// something for any reason"; a short page size staleness is fine).
+    @Test func theReservedWorkspaceShowsAtOnceEvenWhileItHoldsAnOlderSize() {
+        let rig = makeRig()
+        defer { rig.window.close() }
+        #expect(!rig.reserved.awaitsFirstPaint, "the reserved workspace at the window's size did not show at once")
+        rig.startLiveResize()
+        rig.step(width: 1500)
+        #expect(!rig.reserved.awaitsFirstPaint,
+                "held at \(rig.reserved.frame.size) in a 1500 wide window, it waited for its pages")
+        rig.endLiveResize()
+        #expect(!rig.reserved.awaitsFirstPaint, "after the end, at the window's size, it did not show at once")
+    }
+
+    /// A live resize whose end never reaches the view: the next resize gives it the window's whole size, not its own
+    /// change added to the held size.
+    @Test func aResizeAfterAHoldWithNoEndTakesTheWindowsWholeSize() {
+        let rig = makeRig()
+        defer { rig.window.close() }
+        rig.startLiveResize()
+        rig.step(width: 1500)
+        rig.window.isLive = false
+        rig.step(width: 1200)
+        #expect(rig.reserved.frame.size == rig.host.bounds.size,
+                "after a hold with no end the reserved workspace is \(rig.reserved.frame.size), not 1200 wide")
+        rig.step(width: 1250)
+        #expect(rig.reserved.frame.size == rig.host.bounds.size,
+                "a later resize left the reserved workspace off the window's size")
+    }
+
+    /// A shown workspace follows every step: only the parked one out of sight keeps its size.
+    @Test func aShownWorkspaceFollowsEveryStep() {
+        let rig = makeRig()
+        defer { rig.window.close() }
+        rig.reserved.setParked(false)
+        rig.reserved.frame = rig.host.bounds
+        rig.reserved.autoresizingMask = [.width, .height]
+        rig.startLiveResize()
+        for width in [1350.0, 1100] {
+            rig.step(width: width)
+            #expect(rig.reserved.frame.size == rig.host.bounds.size, "the shown workspace did not follow to \(width)")
+        }
+        rig.endLiveResize()
+    }
+
+    /// Showing the reserved workspace during a resize ends its hold: it follows the next step as its autoresizing mask
+    /// says, and the end leaves the frame its shower gave it (here half the window, as a card's `arrangeContent` can).
+    @Test func showingTheReservedWorkspaceEndsItsHold() {
+        let rig = makeRig()
+        defer { rig.window.close() }
+        rig.startLiveResize()
+        rig.step(width: 1500)
+        rig.reserved.setParked(false)
+        rig.reserved.frame = NSRect(x: 0, y: 0, width: 750, height: 860)
+        rig.reserved.autoresizingMask = [.width]
+        rig.host.layoutSubtreeIfNeeded()
+        rig.page.forget()
+
+        rig.step(width: 1460)
+        let shown = NSRect(x: 0, y: 0, width: 710, height: 860)
+        #expect(rig.reserved.frame == shown,
+                "the shown workspace is \(rig.reserved.frame) after the step, not \(shown)")
+        #expect(!rig.page.sizes.isEmpty, "the shown workspace's page did not follow the drag's next step")
+        rig.page.forget()
+
+        rig.endLiveResize()
+        #expect(rig.reserved.frame == shown, "the end moved the shown workspace to \(rig.reserved.frame)")
+        #expect(rig.page.sizes.isEmpty, "the end resized a workspace shown in the drag: \(rig.page.sizes)")
     }
 }
