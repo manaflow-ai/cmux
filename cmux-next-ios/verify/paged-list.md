@@ -117,6 +117,17 @@ Pagination bugs are mostly duplicate work; the model owns every guard so a scree
 - a first page read again merges into the rows read so far (`mergeHead`): the older pages and the
   reader in them stay, and nothing is read twice.
 
+### A first page on hand
+
+A source whose rows are already on the phone (a store's drafts, the app's workspaces, a call's
+captions, kept rows) returns them from `PagedListSource.firstPageNow()`. The model's source inits
+read it once: the model starts `.loaded` with that page, its cursor and edge, before any task runs, so
+the list's first layout pass draws the rows (or the empty state) and a sheet sliding up never shows
+"Loading…". The screen's `.task { await model.loadFirst() }` still reads the first page, over the rows
+shown, as a refresh does. A windowed model keeps only its window of the page in memory, as with any
+page. A source that reads over the network leaves it nil (the default) and keeps the async first
+page. Tests: `PagedListFirstPageTests`.
+
 ## Stress bench
 
 `PagedListStressUITests` scroll the lab under a `PagedStressSource` load (`-cmux-mobile-paged-lab-stress`):
