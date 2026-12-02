@@ -1,5 +1,4 @@
 #if os(iOS)
-import CmuxDeviceHub
 import CmuxMobileAgentChat
 import CmuxMobileChief
 import CmuxMobileDesign
@@ -362,7 +361,7 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
         for device in all where device.kind == "mac" {
             out.append(SettingsDevice(ids: [device.deviceId], kind: .mac, name: device.name, online: device.online ?? false,
                                       lastSeenAt: device.lastSeenDate, addedAt: device.createdDate, isThisDevice: false, receivesNotifications: false,
-                                      machineID: device.machineId, teamID: device.teamId, deviceKind: device.modelKind))
+                                      machineID: device.machineId, teamID: device.teamId))
         }
         let phones = all.filter { $0.kind == "phone" }
         let presence = phones.filter { $0.name.hasSuffix(Self.presenceSuffix) }
@@ -375,8 +374,7 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
             let sameName = phones.filter { $0.name == phone.name && $0.teamId == phone.teamId }.count
             let ids = [phone.deviceId] + (partners.count == 1 && (mine || sameName == 1) ? [partners[0].deviceId] : [])
             out.append(SettingsDevice(ids: ids, kind: .phone, name: phone.name, online: nil, lastSeenAt: phone.lastSeenDate,
-                                      addedAt: phone.createdDate, isThisDevice: mine, receivesNotifications: phone.push ?? false,
-                                      deviceKind: phone.modelKind))
+                                      addedAt: phone.createdDate, isThisDevice: mine, receivesNotifications: phone.push ?? false))
         }
         // The id last: Macs that share a name keep one order across loads.
         return out.sorted { ($0.kind == .mac ? 0 : 1, $0.isThisDevice ? 0 : 1, $0.name, $0.id) < ($1.kind == .mac ? 0 : 1, $1.isThisDevice ? 0 : 1, $1.name, $1.id) }
@@ -431,15 +429,5 @@ final class MockDeviceDirectory: SettingsDeviceDirectory {
     func deleteAccountData() async throws {}
 
     func removeThisPhoneFromMacs() async {}
-
-    /// The mock account's Macs as Screen Sharing lists them: each once, sharing its screen,
-    /// online as Devices shows it.
-    static func hubDevices(_ macs: [MacDevice]) -> [HubDevice] {
-        macs.reduce(into: [HubDevice]()) { out, mac in
-            guard !out.contains(where: { $0.id == mac.id }) else { return }
-            out.append(HubDevice(id: mac.id, name: mac.name, platform: .macos, lastSeenAt: mac.lastSeenAt,
-                                 macScreenShared: true, online: mac.isOnline))
-        }
-    }
 }
 #endif

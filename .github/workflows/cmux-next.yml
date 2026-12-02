@@ -1855,6 +1855,14 @@ jobs:
           python3 -I scripts/cmux-next/test_check_raw_kvc.py
           python3 -I scripts/cmux-next/check-raw-kvc.py "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
 
+      # Why: cmux#71504/#72356 (MenuFieldEditor trapped on every right-click via _swift_stdlib_reportUnimplementedInitializer)
+      - name: AppKit subclasses carry no unimplemented-initializer traps
+        id: appkit-init-traps
+        continue-on-error: true
+        run: |
+          python3 -I scripts/cmux-next/tests/test_check_appkit_init_traps.py
+          python3 -I scripts/cmux-next/check-appkit-init-traps.py --root "$GITHUB_WORKSPACE"
+
       # Why: 2026-11-24-checks-34.md, note-141
       - name: Tests inject their notification center
         id: test-notification-centers
@@ -2271,6 +2279,7 @@ jobs:
             ${{ steps.webview-factory.outcome }}|One web view factory
             ${{ steps.crash-safety.outcome }}|Crash safety
             ${{ steps.raw-kvc.outcome }}|Private KVC is checked
+            ${{ steps.appkit-init-traps.outcome }}|AppKit subclasses carry no unimplemented-initializer traps
             ${{ steps.test-notification-centers.outcome }}|Tests inject their notification center
             ${{ steps.test-arguments-isolation.outcome }}|Test arguments read no main-actor value
             ${{ steps.l10n.outcome }}|String tables (21 languages)

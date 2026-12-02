@@ -252,7 +252,7 @@ const cmuxButton = (id: string, title: string, destructive = false) => ({
 export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", AccountsCmux> = {
   signedIn: {
     title: "cmux Account",
-    detail: "s…@e…",
+    detail: "sam@example.com",
     status: "Signed in",
     statusKind: "success",
     busy: false,
