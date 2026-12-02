@@ -7,10 +7,14 @@
 # process before install while the bundle-to-executable mapping is authoritative.
 set -euo pipefail
 
+# No here-documents or here-strings in this script: bash 5.x (Homebrew 5.3 on macOS) writes a
+# small one into a pipe before the reading command starts, and a macOS pipe can be smaller
+# than the body (the kernel gives new pipes a small buffer when pipe memory runs short). The
+# write then blocks forever with no reader (seen: a 5 min hang in heredoc_write under
+# `$(python3 - <<'PY' ...)`). Python bodies go through `-c`, lists through word splitting.
+
 usage() {
-  cat <<'EOF'
-Usage: scripts/ios-device-process.sh terminate-installed --device-id <id> --bundle-id <id>
-EOF
+  printf '%s\n' "Usage: scripts/ios-device-process.sh terminate-installed --device-id <id> --bundle-id <id>"
 }
 
 device_id=""
@@ -49,8 +53,7 @@ xcrun devicectl device info apps \
   --json-output "$apps_json" >/dev/null
 query_processes
 
-running_pids="$(APPS_JSON="$apps_json" PROCESSES_JSON="$processes_json" BUNDLE_ID="$bundle_id" \
-  /usr/bin/python3 - <<'PY'
+installed_pids_py='
 import json
 import os
 from urllib.parse import unquote, urlparse
@@ -84,27 +87,25 @@ for process in processes:
         continue
     if any(executable.startswith(app_path + "/") for app_path in app_paths):
         print(pid)
-PY
-)"
+'
+running_pids="$(APPS_JSON="$apps_json" PROCESSES_JSON="$processes_json" BUNDLE_ID="$bundle_id" \
+  /usr/bin/python3 -I -c "$installed_pids_py" </dev/null)"
 
 [[ -n "$running_pids" ]] || exit 0
 
 target_pids=""
-while IFS= read -r pid; do
+for pid in $running_pids; do
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
   echo "==> Terminating existing $bundle_id process (pid $pid) before install"
   xcrun devicectl device process terminate \
     --device "$device_id" \
     --pid "$pid" >/dev/null
   target_pids="${target_pids:+$target_pids,}$pid"
-done <<< "$running_pids"
+done
 
 [[ -n "$target_pids" ]] || exit 0
 
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  query_processes
-  remaining="$(PROCESSES_JSON="$processes_json" TARGET_PIDS="$target_pids" \
-    /usr/bin/python3 - <<'PY'
+remaining_pids_py='
 import json
 import os
 
@@ -118,8 +119,11 @@ running = {
     and not isinstance(process.get("processIdentifier"), bool)
 }
 print(",".join(str(pid) for pid in sorted(targets & running)))
-PY
-)"
+'
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  query_processes
+  remaining="$(PROCESSES_JSON="$processes_json" TARGET_PIDS="$target_pids" \
+    /usr/bin/python3 -I -c "$remaining_pids_py" </dev/null)"
   [[ -z "$remaining" ]] && exit 0
   sleep 0.2
 done
