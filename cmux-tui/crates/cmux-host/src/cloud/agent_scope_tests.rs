@@ -145,3 +145,24 @@ fn plumbing_never_shadows_a_verb() {
         }
     }
 }
+
+/// Leo, 2026-12-01: "how are you going to get your agents to be able to recognize and talk to each
+/// other through the VMs?" The card tells an agent on a Cloud machine how to find and message the
+/// person's agents on their other machines, with the hub's own words (`where`, HOST/NAME), and that
+/// what it sends arrives as information (#71822's `cloud_machine` stamp).
+#[test]
+fn the_message_verb_names_agents_on_other_machines() {
+    let verb = VERBS.iter().find(|v| v.id == "message-agent").expect("message-agent");
+    assert_eq!(verb.state, State::Works);
+    for needle in [
+        "other Cloud machines",
+        "HOST/NAME",
+        "`where`",
+        "`cloud`",
+        "`device`",
+        "acpmux send",
+        "information",
+    ] {
+        assert!(verb.line.contains(needle), "the message-agent line names {needle}: {}", verb.line);
+    }
+}
