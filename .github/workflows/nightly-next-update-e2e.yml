@@ -86,7 +86,7 @@ jobs:
         timeout-minutes: 25
         env:
           FEED: https://files-next.cmux.com/nightly-next/appcast-arm64.xml
-          FLOOR_BUILDS: ${{ inputs.floor_builds }}
+          FLOOR_BUILDS: ${{ inputs.floor_builds || '4676431431401 4683992994101' }}  # PROOF ONLY, reverted before ready
         run: |
           set -euo pipefail
           newest="$(curl -fsS --retry 3 "$FEED" | python3 -I -c 'import re,sys; print(re.search(r"<sparkle:version>(\d+)<", sys.stdin.read()).group(1))')"
