@@ -96,13 +96,13 @@ extension TerminalController {
                 )
             case "android.type":
                 guard let text = params["text"] as? String, !text.isEmpty else {
-                    return v2Error(id: id, code: "invalid_params", message: "text is required")
+                    return v2Error(id: id, code: "invalid_params", message: String(localized: "socket.android.textRequired", defaultValue: "text is required"))
                 }
                 try await coordinator.type(text)
             case "android.key":
                 guard let name = v2String(params, "key"), let key = AndroidEmulatorKey(name: name) else {
                     let names = AndroidEmulatorKey.allCases.map { "\($0)" }.joined(separator: ", ")
-                    return v2Error(id: id, code: "invalid_params", message: "key must be one of: \(names)")
+                    return v2Error(id: id, code: "invalid_params", message: String(localized: "socket.android.keyInvalid", defaultValue: "key must be one of: \(names)"))
                 }
                 try await coordinator.press(key)
             case "android.screenshot":
@@ -129,7 +129,7 @@ extension TerminalController {
                 payload["activity"] = try await coordinator.foregroundActivity() ?? NSNull()
             case "android.install":
                 guard let apk = v2String(params, "apk") else {
-                    return v2Error(id: id, code: "invalid_params", message: "apk path is required")
+                    return v2Error(id: id, code: "invalid_params", message: String(localized: "socket.android.apkRequired", defaultValue: "apk path is required"))
                 }
                 payload["output"] = try await coordinator.install(apk: URL(fileURLWithPath: (apk as NSString).expandingTildeInPath))
             case "android.stop":
@@ -168,7 +168,7 @@ extension TerminalController {
     private nonisolated func androidPoint(_ params: [String: Any], _ xKey: String, _ yKey: String) throws -> (Int, Int) {
         guard let x = androidNumber(params[xKey]), let y = androidNumber(params[yKey]),
               Self.androidCoordinateRange.contains(x), Self.androidCoordinateRange.contains(y) else {
-            throw AndroidPointError(message: "\(xKey) and \(yKey) are required device-pixel coordinates between 0 and 100000")
+            throw AndroidPointError(message: String(localized: "socket.android.coordinatesInvalid", defaultValue: "\(xKey) and \(yKey) are required device-pixel coordinates between 0 and 100000"))
         }
         return (Int(x.rounded()), Int(y.rounded()))
     }
@@ -179,7 +179,7 @@ extension TerminalController {
     private nonisolated func androidDuration(_ params: [String: Any], default fallback: Int) throws -> Int {
         guard params["duration_ms"] != nil, !(params["duration_ms"] is NSNull) else { return fallback }
         guard let value = androidNumber(params["duration_ms"]), (1...60_000).contains(value) else {
-            throw AndroidPointError(message: "duration_ms must be between 1 and 60000")
+            throw AndroidPointError(message: String(localized: "socket.android.durationInvalid", defaultValue: "duration_ms must be between 1 and 60000"))
         }
         return Int(value.rounded())
     }
