@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -347,6 +348,84 @@ class BaselineTests(unittest.TestCase):
         api = push_api("f" * 40, {}, {B: [PAGE]}, {B: [pr(2, user=MATE, sha=B)]})
         self.assertEqual(run_check(api, "--before", "", "--after", B, "--baseline", "before")[0], 0)
         self.assertFalse([url for _m, url in api.calls if "actions/workflows" in url])
+
+
+def live_api(live: object, compares: dict[str, str], commits: list[str]) -> "FakeApi":
+    """BASE is the last green run; production serves LIVE; the push lands B. COMPARES maps "X...Y" to a status."""
+    routes: dict[str, object] = {
+        "actions/workflows/classic-deploy-guard.yml/runs\\?branch=main&event=push&status=success":
+            {"workflow_runs": [{"head_sha": BASE}]},
+        r"api\.vercel\.com/v13/deployments/cmux\.com\?": live,
+    }
+    for pair, status in compares.items():
+        routes[rf"compare/{re.escape(pair)}\?per_page=1$"] = {"status": status, "total_commits": 1, "commits": []}
+    files = {A: [API], B: [PAGE]}
+    pulls = {A: [pr(1, sha=A)], B: [pr(2, user=MATE, sha=B)]}
+    for sha in commits:
+        routes[rf"commits/{sha}\?"] = {"files": [{"filename": p} for p in files[sha]]}
+        routes[rf"commits/{sha}/pulls"] = pulls[sha]
+    routes[rf"compare/{BASE}\.\.\.{B}\?per_page=100"] = {
+        "status": "ahead", "total_commits": 2, "commits": [{"sha": A}, {"sha": B}]}
+    routes[rf"compare/{A}\.\.\.{B}\?per_page=100"] = {"status": "ahead", "total_commits": 1, "commits": [{"sha": B}]}
+    return FakeApi(routes)
+
+
+def production(sha: str, state: str = "READY") -> dict:
+    return {"target": "production", "readyState": state, "meta": {"githubCommitSha": sha}}
+
+
+class LiveProductionBaselineTests(unittest.TestCase):
+    """2026-12-02 (run 46811508130): main's guard stayed red on refused commits that were already live on cmux.com,
+    so every later push was cancelled, an approved teammate merge included, and production needed a hand deploy.
+    A commit production already serves has shipped; refusing it again only blocks what comes after it."""
+
+    def run_live(self, api: "FakeApi", env: dict[str, str] | None = None) -> tuple[int, str]:
+        env = {"VERCEL_TOKEN": "t", "VERCEL_ORG_ID": "team_x"} if env is None else env
+        with unittest.mock.patch.dict(os.environ, env, clear=False):
+            for key in ("VERCEL_TOKEN", "VERCEL_ORG_ID"):
+                if key not in env:
+                    os.environ.pop(key, None)
+            return run_check(api, "--before", A, "--after", B)
+
+    def test_a_refused_commit_already_live_is_not_judged_again(self) -> None:
+        api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [B])
+        code, out = self.run_live(api)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"compare/{A}...{B}?per_page=100", " ".join(url for _m, url in api.calls))
+        self.assertIn("production", out)
+
+    def test_a_live_deploy_off_mains_history_keeps_the_green_baseline(self) -> None:
+        api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "diverged"}, [A, B])
+        code, out = self.run_live(api)
+        self.assertEqual(code, 1, out)
+        self.assertIn(A[:12], out)
+
+    def test_a_live_deploy_older_than_the_green_baseline_keeps_it(self) -> None:
+        api = live_api(production(A), {f"{BASE}...{A}": "behind", f"{A}...{B}": "ahead"}, [A, B])
+        self.assertEqual(self.run_live(api)[0], 1)
+
+    def test_a_production_deploy_that_is_not_ready_is_not_a_baseline(self) -> None:
+        api = live_api(production(A, "BUILDING"), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [A, B])
+        self.assertEqual(self.run_live(api)[0], 1)
+
+    def test_an_unreadable_production_deploy_keeps_the_green_baseline(self) -> None:
+        api = live_api(lambda _url: (_ for _ in ()).throw(guard.Unreadable("vercel down")),
+                       {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [A, B])
+        code, out = self.run_live(api)
+        self.assertEqual(code, 1, out)
+        self.assertIn("vercel down", out)
+
+    def test_without_vercel_credentials_the_green_baseline_stays(self) -> None:
+        api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [A, B])
+        self.assertEqual(self.run_live(api, env={})[0], 1)
+        self.assertFalse([url for _m, url in api.calls if "vercel" in url])
+
+    def test_the_check_step_gets_the_vercel_read_credentials(self) -> None:
+        text = WORKFLOW.read_text()
+        check = text[text.index("Judge the commits"):text.index("Cancel the refused")]
+        self.assertIn("VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}", check)
+        self.assertIn("VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}", check)
+        self.assertEqual(CFG["deploy_guard"]["production_domain"], "cmux.com")
 
 
 class CancelTests(unittest.TestCase):
