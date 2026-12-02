@@ -30,7 +30,7 @@ import {
   proWelcomeFulfillments,
   stripeCustomers,
   stripeSubscriptions,
-  subrouterTenants,
+  modelPoolTenants,
   vaultCliAuthRequests,
   vaultSessions,
   vaultSnapshots,
@@ -42,7 +42,6 @@ import {
   type ProMetadataJson,
   type ProMetadataCustomer,
 } from "../../../services/billing/pro";
-import { detachAppleBillingForAccountDeletion } from "../../../services/billing/apple/accountDeletion";
 import { isAscConfigured } from "../../../services/asc/client";
 import {
   removeProTesterAccess,
@@ -65,7 +64,7 @@ import {
 } from "../../../services/account/deletionLock";
 import {
   unauthorized,
-  withSubrouterAuthorizationDeadline,
+  withModelPoolAuthorizationDeadline,
 } from "../../../services/vms/auth";
 import {
   VmAccountDeletionIdentityRevocationError,
@@ -76,8 +75,9 @@ import {
 import {
   invalidateCoderouterHandoffAuthority,
 } from "../../../services/coderouter/repository";
-import type { ProviderId } from "../../../services/vms/drivers";
-import { jsonResponse, runAfterResponse } from "../../../services/vms/routeHelpers";
+import type { ProviderCredential, ProviderId } from "../../../services/vms/drivers";
+import { gcpCredentialFromRequest } from "../../../services/vms/routeInput";
+import { jsonResponse } from "../../../services/vms/routeHelpers";
 import {
   publishVmOps,
   publishVmRowsById,
@@ -86,10 +86,11 @@ import {
 } from "../../../services/vms/presencePublisher";
 import { authorizeCronRequest } from "../../../services/cronAuth";
 import { reportError } from "../../../services/observability/report";
-import { createHostedSubrouterClient } from "../../../services/subrouter/hostedClient";
+import { createHostedModelPoolClient } from "../../../services/modelPool/hostedClient";
 import { OBSERVED_DESTROY_CLEANUP_METADATA_KEY, type CloudVmRow } from "../../../services/vms/repository";
 import {
   destroyVm,
+  drainProviderCreateCleanups,
   listUserVms,
   deletePrivateNetworkingForAccountDeletion,
   revokeUserIdentityLeasesForAccountDeletion,
@@ -101,11 +102,10 @@ import {
   deleteVmPublicationsForAccountDeletion,
 } from "../../../services/vm-publications/accountDeletion";
 import { vmModelPlaneRevoker } from "../../../services/vms/modelPlaneGateway";
-import { DELETED_ACCOUNT_ACTOR_ID } from "../../../services/auth/deletedAccount";
-import { detachDeletedAccountCustomers } from "../../../services/vms/accountDeletionCustomers";
 
 
 const VAULT_OBJECT_DELETE_BATCH_SIZE = 100;
+const DELETED_ACCOUNT_ACTOR_ID = "deleted-account";
 const POSTHOG_DEFAULT_API_HOST = "https://us.posthog.com";
 const POSTHOG_PERSON_DELETE_TIMEOUT_MS = 10_000;
 const HOSTED_TENANT_DELETE_BATCH_SIZE = 2;
@@ -173,8 +173,8 @@ type AccountDeletionResumeCheckpoint = "hosted" | null;
 type AccountDeletionTombstoneStart =
   | {
       readonly kind: "started";
-      readonly hostedSubrouterDeletedTeamIds: readonly string[];
-      readonly hostedSubrouterDeletionStarted: boolean;
+      readonly hostedModelPoolDeletedTeamIds: readonly string[];
+      readonly hostedModelPoolDeletionStarted: boolean;
       readonly resumeCheckpoint: AccountDeletionResumeCheckpoint;
     }
   | { readonly kind: "pending" }
@@ -215,6 +215,12 @@ type AccountDeletionContext = {
   readonly accessToken: string;
   readonly userId: string;
   readonly originalStackMetadata: DeletableStackUser["clientReadOnlyMetadata"];
+  /**
+   * A fresh copy of the user's short-lived GCP credential from the deletion
+   * request, one per provider workflow (each wipes its own). Absent on cron
+   * resumes, so GCP machines and retained GCP creates fail closed there.
+   */
+  readonly gcpCredential?: () => ProviderCredential | undefined;
 };
 
 export async function DELETE(request: Request): Promise<Response> {
@@ -240,6 +246,7 @@ export async function DELETE(request: Request): Promise<Response> {
     accessToken,
     userId: stackUser.id,
     originalStackMetadata: stackUser.clientReadOnlyMetadata,
+    gcpCredential: () => gcpCredentialFromRequest(request),
   };
   const progress = initialAccountDeletionProgress();
   try {
@@ -251,11 +258,11 @@ export async function DELETE(request: Request): Promise<Response> {
 
 /**
  * Vercel Cron entrypoint. Finishes account deletions that stopped at the
- * hosted Subrouter tenant step without asking the user to request deletion
+ * hosted model pool gateway tenant step without asking the user to request deletion
  * again. Everything before that step already completed once, and every step
  * is idempotent, so a resume replays the same path with a server-side Stack
  * user. The hosted step needs the user's own Stack token, so resumes run only
- * while hosted Subrouter is not configured (it is retired).
+ * while hosted model pool gateway is not configured (it is retired).
  */
 export async function GET(request: Request): Promise<Response> {
   const auth = authorizeCronRequest(request);
@@ -276,7 +283,7 @@ async function resumeStalledAccountDeletions(): Promise<{
   readonly completed: number;
   readonly retryable: number;
 }> {
-  if (hostedSubrouterServiceConfigured()) {
+  if (hostedModelPoolServiceConfigured()) {
     return { resumed: 0, completed: 0, retryable: 0 };
   }
   const startedAt = Date.now();
@@ -515,7 +522,7 @@ async function deleteAccount(
   progress.accountDeletionTombstoneStarted = true;
   progress.resumeCheckpoint = tombstoneStart.resumeCheckpoint;
   progress.stage = "configuration";
-  const hostedSubrouter = createHostedSubrouterClient();
+  const hostedModelPool = createHostedModelPoolClient();
   // Validate required production configuration before metadata, billing,
   // access, VM, vault, or tenant cleanup can mutate the account. Pass the
   // validated snapshot to the later request so environment changes cannot
@@ -524,9 +531,9 @@ async function deleteAccount(
   progress.stage = "account_scope";
   const accountScope = await accountDeletionScopeForUser(stackUser);
   progress.stage = "configuration";
-  const hostedSubrouterDeletionRequired = hostedSubrouterServiceConfigured();
-  if (hostedSubrouterDeletionRequired) {
-    hostedSubrouter.assertTenantDeletionConfigured();
+  const hostedModelPoolDeletionRequired = hostedModelPoolServiceConfigured();
+  if (hostedModelPoolDeletionRequired) {
+    hostedModelPool.assertTenantDeletionConfigured();
   }
   progress.stage = "posthog";
   // The tombstone blocks new forwards before this fail-prone external call.
@@ -576,19 +583,19 @@ async function deleteAccount(
     },
   );
   progress.stage = "identity_publications_vms";
-  await deleteAccountIdentityLeasesPublicationsAndVms(userId, accountScope.teamIds, progress);
+  await deleteAccountIdentityLeasesPublicationsAndVms(userId, accountScope.teamIds, progress, context.gcpCredential);
   progress.stage = "networking_vault";
   await deleteAccountNetworkingAndVault(userId, progress);
-  if (hostedSubrouterDeletionRequired) {
+  if (hostedModelPoolDeletionRequired) {
     progress.stage = "hosted_subrouter";
     await refreshAccountDeletionTombstoneLease(userId);
     progress.resumeCheckpoint = "hosted";
-    const hostedDeletion = await deleteHostedSubrouterTenantsForAccount({
+    const hostedDeletion = await deleteHostedModelPoolTenantsForAccount({
       userId,
       accessToken,
       teamIds: accountScope.teamIds,
-      completedTeamIds: tombstoneStart.hostedSubrouterDeletedTeamIds,
-      client: hostedSubrouter,
+      completedTeamIds: tombstoneStart.hostedModelPoolDeletedTeamIds,
+      client: hostedModelPool,
       beforeDeletion: () => {
         progress.destructiveCleanupStarted = true;
       },
@@ -631,6 +638,7 @@ async function deleteAccountIdentityLeasesPublicationsAndVms(
   userId: string,
   teamIds: readonly string[],
   progress: AccountDeletionProgress,
+  gcpCredential?: () => ProviderCredential | undefined,
 ): Promise<void> {
   await refreshAccountDeletionTombstoneLease(userId);
   try {
@@ -665,6 +673,7 @@ async function deleteAccountIdentityLeasesPublicationsAndVms(
   await refreshAccountDeletionTombstoneLease(userId);
   try {
     progress.destroyedVms = await destroyPersonalCloudVms(userId, teamIds, {
+      gcpCredential,
       afterVmDestroy: async () => {
         await refreshAccountDeletionTombstoneLease(userId);
       },
@@ -906,22 +915,22 @@ function reportAccountDeletionFailure(
 }
 
 /**
- * Hosted Subrouter tenant deletion runs only while a deployment names the
+ * Hosted model pool gateway tenant deletion runs only while a deployment names the
  * service. The hosted deployments (sr.cmux.com, staging.sr.cmux.com) were
  * retired on 2026-09-30, and a deployment without SUBROUTER_HOSTED_URL has no
  * tenant to delete, so the step completes as a no-op. A named service with a
  * missing control token still fails closed before any mutation.
  */
-function hostedSubrouterServiceConfigured(): boolean {
+function hostedModelPoolServiceConfigured(): boolean {
   return Boolean(process.env.SUBROUTER_HOSTED_URL?.trim());
 }
 
-async function deleteHostedSubrouterTenantsForAccount(input: {
+async function deleteHostedModelPoolTenantsForAccount(input: {
   readonly userId: string;
   readonly accessToken: string;
   readonly teamIds: readonly string[];
   readonly completedTeamIds: readonly string[];
-  readonly client: ReturnType<typeof createHostedSubrouterClient>;
+  readonly client: ReturnType<typeof createHostedModelPoolClient>;
   readonly beforeDeletion: () => void;
 }): Promise<{ readonly complete: boolean }> {
   const completed = new Set(input.completedTeamIds);
@@ -957,7 +966,7 @@ async function currentDeletableStackUser(request: Request): Promise<DeletableSta
 
   const tokenStore = { accessToken, refreshToken };
   const app = getStackServerApp();
-  return await withSubrouterAuthorizationDeadline(async () => {
+  return await withModelPoolAuthorizationDeadline(async () => {
     const user = await app.getUser({ tokenStore });
     const candidate = user as Partial<DeletableStackUser>;
     if (!user || typeof candidate.delete !== "function" || typeof candidate.update !== "function") {
@@ -990,8 +999,8 @@ async function markAccountDeletionTombstonePending(userId: string): Promise<Acco
         userIdHash: accountDeletionTombstones.userIdHash,
         status: accountDeletionTombstones.status,
         updatedAt: accountDeletionTombstones.updatedAt,
-        hostedSubrouterDeletedTeamIds:
-          accountDeletionTombstones.hostedSubrouterDeletedTeamIds,
+        hostedModelPoolDeletedTeamIds:
+          accountDeletionTombstones.hostedModelPoolDeletedTeamIds,
       })
       .from(accountDeletionTombstones)
       .where(eq(accountDeletionTombstones.userIdHash, userIdHash))
@@ -1014,13 +1023,13 @@ async function markAccountDeletionTombstonePending(userId: string): Promise<Acco
         .where(eq(accountDeletionTombstones.userIdHash, userIdHash));
       return {
         kind: "started",
-        hostedSubrouterDeletedTeamIds: uniqueNonEmptyStrings(
-          existing.hostedSubrouterDeletedTeamIds ?? [],
+        hostedModelPoolDeletedTeamIds: uniqueNonEmptyStrings(
+          existing.hostedModelPoolDeletedTeamIds ?? [],
         ),
-        hostedSubrouterDeletionStarted:
+        hostedModelPoolDeletionStarted:
           existing.status === "hosted_delete_pending" ||
-          uniqueNonEmptyStrings(existing.hostedSubrouterDeletedTeamIds ?? []).length > 0,
-        // The legacy Subrouter is retired, so a legacy_delete_pending
+          uniqueNonEmptyStrings(existing.hostedModelPoolDeletedTeamIds ?? []).length > 0,
+        // The legacy model pool gateway is retired, so a legacy_delete_pending
         // tombstone from an older deployment resumes at the same retryable
         // post-cleanup checkpoint as a hosted one.
         resumeCheckpoint: "hosted",
@@ -1050,14 +1059,14 @@ async function markAccountDeletionTombstonePending(userId: string): Promise<Acco
           errorMessage: null,
         },
       });
-    const hostedSubrouterDeletedTeamIds = uniqueNonEmptyStrings(
-      existing?.hostedSubrouterDeletedTeamIds ?? [],
+    const hostedModelPoolDeletedTeamIds = uniqueNonEmptyStrings(
+      existing?.hostedModelPoolDeletedTeamIds ?? [],
     );
     return {
       kind: "started",
-      hostedSubrouterDeletedTeamIds,
-      hostedSubrouterDeletionStarted:
-        hostedSubrouterDeletedTeamIds.length > 0,
+      hostedModelPoolDeletedTeamIds,
+      hostedModelPoolDeletionStarted:
+        hostedModelPoolDeletedTeamIds.length > 0,
       resumeCheckpoint: null,
     };
   });
@@ -1070,8 +1079,8 @@ async function markAccountDeletionTombstoneHostedTeamDeleted(
   await cloudDb()
     .update(accountDeletionTombstones)
     .set({
-      hostedSubrouterDeletedTeamIds:
-        sql`${accountDeletionTombstones.hostedSubrouterDeletedTeamIds} || ${JSON.stringify([teamId])}::jsonb`,
+      hostedModelPoolDeletedTeamIds:
+        sql`${accountDeletionTombstones.hostedModelPoolDeletedTeamIds} || ${JSON.stringify([teamId])}::jsonb`,
       updatedAt: new Date(),
     })
     .where(eq(accountDeletionTombstones.userIdHash, accountDeletionUserHash(userId)));
@@ -1099,8 +1108,8 @@ async function markAccountDeletionTombstoneCompleted(userId: string): Promise<vo
       status: "completed",
       updatedAt: now,
       completedAt: now,
-      legacySubrouterRetiredTenantIds: [],
-      hostedSubrouterDeletedTeamIds: [],
+      legacyModelPoolRetiredTenantIds: [],
+      hostedModelPoolDeletedTeamIds: [],
       errorMessage: null,
     })
     .where(eq(accountDeletionTombstones.userIdHash, accountDeletionUserHash(userId)));
@@ -1157,8 +1166,8 @@ async function markAccountDeletionTombstoneCleanupIncomplete(userId: string, err
       status: "cleanup_incomplete",
       updatedAt: now,
       completedAt: now,
-      legacySubrouterRetiredTenantIds: [],
-      hostedSubrouterDeletedTeamIds: [],
+      legacyModelPoolRetiredTenantIds: [],
+      hostedModelPoolDeletedTeamIds: [],
       errorMessage: sanitizedErrorSummary(error),
     })
     .where(eq(accountDeletionTombstones.userIdHash, accountDeletionUserHash(userId)));
@@ -1217,8 +1226,17 @@ async function revokeAccountDeletionIdentityLeases(
 async function destroyPersonalCloudVms(
   userId: string,
   accountTeamIds: readonly string[],
-  options: { readonly afterVmDestroy?: () => Promise<void> } = {},
+  options: {
+    readonly afterVmDestroy?: () => Promise<void>;
+    readonly gcpCredential?: () => ProviderCredential | undefined;
+  } = {},
 ): Promise<number> {
+  // A retained GCP create names an instance only the user's own credential
+  // can delete; the account stays undeletable until that delete is confirmed.
+  const drainCredential = options.gcpCredential?.();
+  if (drainCredential) {
+    await runVmWorkflow(drainProviderCreateCleanups({ userId, providerCredential: drainCredential }));
+  }
   const vms = await listAccountDeletionCloudVms(userId, accountTeamIds);
   const failures: unknown[] = [];
   let destroyedVms = 0;
@@ -1234,6 +1252,7 @@ async function destroyPersonalCloudVms(
         afterProviderDestroy: () => void;
         modelPlane: VmModelPlaneRevoker;
         source: "account_deletion";
+        providerCredential?: ProviderCredential;
       } = {
         userId,
         teamIds: accountTeamIds,
@@ -1246,6 +1265,7 @@ async function destroyPersonalCloudVms(
         source: "account_deletion",
       };
       if (vm.billingTeamId) destroyInput.billingTeamId = vm.billingTeamId;
+      if (vm.provider === "gcp") destroyInput.providerCredential = options.gcpCredential?.();
       const destroyProgram = destroyVm(destroyInput);
       await runVmWorkflow(destroyProgram);
       destructiveCleanupStarted = true;
@@ -1850,6 +1870,17 @@ async function deleteCmuxOwnedAccountRows(userId: string, accountTeamIds: readon
         `Personal cloud VM provider teardown or creation is still pending for ${unsafePersonalVmRows.length} row${unsafePersonalVmRows.length === 1 ? "" : "s"}`,
       );
     }
+    // A GCP machine lives in the user's own project and only the user's
+    // credential can delete it, so a shared-team row (or a retained create)
+    // cannot be handed to the team as deleted-account.
+    const unsafeSharedGcpRows = sharedTeamVmRows.filter((vm) =>
+      vm.provider === "gcp" && vm.status !== "destroyed" && !(vm.status === "failed" && !vm.providerVmId)
+    );
+    if (unsafeSharedGcpRows.length > 0) {
+      throw new Error(
+        `GCP machines in shared teams must be deleted with the user's credential first (${unsafeSharedGcpRows.length} row${unsafeSharedGcpRows.length === 1 ? "" : "s"})`,
+      );
+    }
     const pendingExternalCleanupRows = personalVmRows.flatMap((vm) => {
       if (vm.status !== "destroyed") return [];
       const cleanup = observedDestroyCleanupFromMetadata(vm.providerMetadata);
@@ -1933,10 +1964,6 @@ async function deleteCmuxOwnedAccountRows(userId: string, accountTeamIds: readon
         isNotNull(stripeCustomers.stackTeamId),
         not(inArray(stripeCustomers.stackTeamId, deletionTeamIds)),
       ));
-    // Deleting the account does not cancel an App Store subscription; the
-    // app and dashboard warned about that before this request. Unlink it so
-    // Apple's later notifications for it are skipped, never re-granting.
-    await detachAppleBillingForAccountDeletion(tx, userId);
 
     await tx.delete(cloudVmBillingGrants).where(or(
       and(
@@ -2014,8 +2041,8 @@ async function deleteCmuxOwnedAccountRows(userId: string, accountTeamIds: readon
       eq(devices.userId, userId),
       inArray(devices.teamId, deletionTeamIds),
     ));
-    await tx.delete(subrouterTenants).where(
-      inArray(subrouterTenants.teamId, deletionTeamIds),
+    await tx.delete(modelPoolTenants).where(
+      inArray(modelPoolTenants.teamId, deletionTeamIds),
     );
     await tx.delete(vaultCliAuthRequests).where(
       eq(vaultCliAuthRequests.userId, userId),
@@ -2024,16 +2051,9 @@ async function deleteCmuxOwnedAccountRows(userId: string, accountTeamIds: readon
       deletedRows: personalVmRows,
       deletedAtMs: now.getTime(),
       rewrittenIds: sharedTeamVmRows.map((vm) => vm.id),
-      rewrittenRows: sharedTeamVmRows,
     };
   });
   publishAccountDeletionVmSync(vmSync);
-  // The kept machines no longer belong to this account: take its id off them
-  // at the provider too. Best effort, after the commit, registered with the
-  // platform so the provider calls finish after the response is sent.
-  runAfterResponse(async () => {
-    await detachDeletedAccountCustomers(vmSync.rewrittenRows);
-  });
 }
 
 /** Best-effort machines-list publication after the deletion commits; a

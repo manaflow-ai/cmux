@@ -47,10 +47,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
-        # The event already carries the issue (state, labels, title, body): no GET of it
-        # on the repository token's shared REST budget. The label and comment writes stay
-        # on GITHUB_TOKEN, whose writes start no `issues: labeled` workflows.
-        run: python3 scripts/ci/auto_triage.py --issue "$ISSUE_NUMBER" --event "$GITHUB_EVENT_PATH"
+        run: python3 scripts/ci/auto_triage.py --issue "$ISSUE_NUMBER"
 
   backfill:
     permissions:
@@ -81,7 +78,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          retention-days: 1
           name: auto-triage-receipt-${{ github.run_id }}
+          retention-days: 3  # retention-class: report
           path: receipt.jsonl
           if-no-files-found: ignore
