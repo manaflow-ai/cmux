@@ -105,14 +105,14 @@ fn nice_of(pid: u32) -> Option<i32> {
     }
 }
 
-/// `normal`: what the hermetic environment gives a stand-in (`daemon_env::vars`), and the product's
-/// default. On macOS it keeps the daemon's priority; on Linux it yields to the agent tier.
+/// `normal`: what the hermetic environment gives a stand-in (`daemon_env::vars`); the product's
+/// default is `dynamic`, which runs the same while the host is calm. On macOS it keeps the daemon's priority; on Linux it yields to the agent tier.
 #[test]
 fn a_harness_starts_at_the_daemons_priority_and_yields_once_started() {
     starts_at_the_daemons_priority_and_yields("normal");
 }
 
-/// `background` (opt-in; `normal` is the product's default, `cpu_class::DEFAULT`). Linux has no
+/// `background` (opt-in; `dynamic` is the product's default, `cpu_class::DEFAULT`). Linux has no
 /// background class, so the agent tier's nice is all the lowering it gets there; on macOS the
 /// harness is also in background class.
 #[test]
