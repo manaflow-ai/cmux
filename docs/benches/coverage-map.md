@@ -278,6 +278,7 @@ whether it fails on a number.
 | `SidebarHugeGroupTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarHugeGroupTests.swift` | `CMUX_SIDEBAR_HUGE_BENCH` | yes |
 | `SidebarLagBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarLagBench.swift` | none (a harness other tests drive) | yes, through `SidebarChiefLagTests` (cmux#61230) |
 | `SidebarLagTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarLagTests.swift` | none | yes |
+| `SidebarPositionPickCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/SidebarPositionPickCostTests.swift` | none | yes |
 | `SidebarScrollBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarScrollBench.swift` | none (a harness other tests drive) | yes, through `SidebarChiefLagTests` (cmux#61230) |
 | `SidebarScrollCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarScrollCostTests.swift` | none | yes |
 | `SidebarStructuralChangeBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarStructuralChangeBenchTests.swift` | none | no (prints 100 vs 10,789) |

@@ -876,6 +876,26 @@ fn an_ssh_peers_hub_heartbeat_is_kept_for_the_offline_verdict() {
     assert_eq!(hub.mesh_book_beat("teammate-box"), None, "a teammate's machine is not mine");
 }
 
+#[tokio::test]
+async fn a_heartbeat_lists_past_256_open_chats_when_the_hub_takes_them() {
+    // cherry-chi-1 and -2 each listed exactly 256 of their open chats in the fleet (2026-11-30).
+    let hub = hub();
+    for i in 0..300 {
+        let meta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": format!("s{i}"), "name": format!("chat-{i}"),
+            "harness": "fake", "cwd": "/work", "status": "idle", "createdAt": 1, "updatedAt": i + 1,
+        }))
+        .expect("meta");
+        let session = hub.make_session(meta);
+        hub.sessions.lock().unwrap().insert(session.id.clone(), session.clone());
+        hub.update_live_session_index(&session);
+    }
+    assert_eq!(hub.mesh_rows().await.len(), crate::mesh::MAX_HEARTBEAT_SESSIONS);
+    let all = hub.mesh_rows_up_to(crate::mesh::heartbeat_session_limit(Some(1024))).await;
+    assert_eq!(all.len(), 300);
+    assert_eq!(all[0].session_id, "s299", "the most recently changed first");
+}
+
 /// A hub-served row carries the running call's start and bound as `turn.wchan`, the shape a
 /// local row has, so a reader's stuck-call check sees a call stuck on another machine.
 #[test]

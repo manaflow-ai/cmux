@@ -269,6 +269,7 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
       idleTimeoutSeconds: spec.idleTimeoutSeconds,
       ...(spec.maxRunSeconds === undefined ? {} : { maxRunSeconds: spec.maxRunSeconds }),
       ...(autoDeleteSeconds === undefined ? {} : { autoDeleteSeconds }),
+      ...(spec.ttlSeconds === undefined ? {} : { ttlSeconds: spec.ttlSeconds }),
       ...initialNetworkBody(network),
       ...((sourceId ?? imageId ?? baseImageFor(spec.size)) === null ? {} : { snapshotId: sourceId ?? imageId ?? baseImageFor(spec.size) }),
     };

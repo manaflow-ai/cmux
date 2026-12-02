@@ -49,7 +49,7 @@ class IosLivePairs(unittest.TestCase):
         self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_HOST_HOME=str(self.host_home),
                         FAKE_MIRROR_DIR=str(mirror.parent), IOS_LIVE_REPO_URL="file:///nonexistent",
                         XDG_CACHE_HOME=str(self.tmp / "cache"), IOS_LIVE_PAIRS="fakehost/1,fakehost/2",
-                        IOS_LIVE_PAIR_WAIT="0", IOS_LIVE_SUPERVISE="0")
+                        IOS_LIVE_PAIR_WAIT="0", IOS_LIVE_SUPERVISE="0", IOS_LIVE_PAIR_TAKE_DOWN="1")
         self.checkouts = {}
         for name in ("a", "b", "c"):
             d = self.tmp / f"checkout-{name}"
@@ -82,6 +82,19 @@ class IosLivePairs(unittest.TestCase):
         self.ok("a", "pair", "release", "--keep")
         self.assertEqual(self.take("c").stdout.strip().splitlines()[-1], "fakehost/1")
 
+    def test_a_pair_that_is_not_up_is_skipped_for_one_that_is(self) -> None:
+        # fakehost/2 is up: its pair.json names a live process (this test's own); fakehost/1 has none (building).
+        two = self.host_home / "ios-live" / "pairs" / "2"
+        two.mkdir(parents=True, exist_ok=True)
+        (two / "pair.json").write_text(json.dumps({"mac_pid": os.getpid(), "paired_at": int(time.time())}))
+        self.assertEqual(self.ok("a", "pair", "take", IOS_LIVE_PAIR_TAKE_DOWN="").splitlines()[-1], "fakehost/2")
+        # The other agent gets neither: fakehost/2 is held, fakehost/1 is not up (and is not leased by the refusal).
+        none = self.take("b", IOS_LIVE_PAIR_TAKE_DOWN="")
+        self.assertNotEqual(none.returncode, 0)
+        listed = {p["pair"]: p for p in (json.loads(line) for line in self.ok("a", "pair", "list").splitlines()
+                                         if line.startswith("{"))}
+        self.assertFalse(listed[1]["holder"])
+
     def test_reserved_pair_takes_only_its_person_until_idle(self) -> None:
         self.ok("a", "pair", "reserve", "fakehost/1", "aziz", "4")
         # Another agent skips the reserved pair, and with the other pair held it gets none.
@@ -100,6 +113,63 @@ class IosLivePairs(unittest.TestCase):
         log.write_text("\n".join(line for line in log.read_text().splitlines() if '"pair/1"' not in line) + "\n")
         self.assertEqual(self.ok("a", "pair", "take").splitlines()[-1], "fakehost/1")
         self.assertIn('"reserved_for": "aziz"', self.ok("a", "pair", "list"))
+
+
+class OwnTag(unittest.TestCase):
+    """cmux_next_pair_e2e.py step_tag: a held pair's tag (host.sh pair_tag) is the run's own, as a step's is."""
+
+    def test_a_pair_tag_and_a_step_tag_are_a_runs_own_and_nothing_else_is(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("pair_e2e", ROOT / "scripts" / "ci" / "cmux_next_pair_e2e.py")
+        text = spec.loader.get_source("pair_e2e")
+        import re
+        own = re.compile(re.search(r'OWN_TAG = re.compile\(r"([^"]+)"\)', text).group(1))
+        for tag in ("livepair-aws-m4pro-7-1", "livepair-cmux10s-mac-mini-1", "iospair-a14909c3-41250"):
+            self.assertTrue(own.fullmatch(tag), tag)
+        for tag in ("", "nightly", "livepair-", "iospair-x-1", "livepair-Host-1"):
+            self.assertFalse(own.fullmatch(tag), tag)
+
+
+class BrokenTip(unittest.TestCase):
+    """host.sh: a tip whose Mac app does not compile does not leave a pair down until someone runs `pair setup`."""
+
+    def setUp(self):
+        self.text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+
+    def test_pair_up_builds_once_more_at_a_newer_tip_and_records_the_base_that_failed(self):
+        self.assertIn('IOS_LIVE_PAIR_UP_AGAIN=1 exec bash "$self" pair-up "$@"', self.text)
+        self.assertIn('state_set failed_base="$base"', self.text)
+        self.assertIn('tag="$tag" failed_base= ', self.text)
+
+    def test_the_hold_builds_again_once_the_tip_moves_past_the_failed_base(self):
+        hold = self.text[self.text.index("  _pair-hold)"):]
+        hold = hold[:hold.index("ensure_device")]
+        for needle in ('failed="$(state_get failed_base)"', '! lock_busy "$drive_lock"', '"$tip" != "$failed"',
+                       'bash "$self" pair-start'):
+            self.assertIn(needle, hold)
+
+
+class StaleMirror(unittest.TestCase):
+    """host.sh checkout: a host mirror that stopped fetching does not pin a pair to its old tip."""
+
+    def test_the_tip_comes_from_github_when_the_mirror_lags(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("checkout() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn('ls-remote "$repo_url" "refs/heads/$branch"', body)
+        self.assertIn('fetch --no-recurse-submodules -q "$repo_url" "+refs/heads/$branch:refs/remotes/origin/$branch"', body)
+
+
+class MacShot(unittest.TestCase):
+    """host.sh pair-mac-shot: the app's own window screenshot first (it works over ssh), screencapture after."""
+
+    def test_the_app_capture_comes_first_with_an_absolute_path(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("  pair-mac-shot)"):]
+        body = body[:body.index(";;")]
+        self.assertIn('[[ "$out" == /* ]] || out="$PWD/$out"', body)
+        self.assertLess(body.index("window screenshot --out"), body.index("screencapture -x"))
+        self.assertIn('die "no Mac screenshot', body)
 
 
 if __name__ == "__main__":

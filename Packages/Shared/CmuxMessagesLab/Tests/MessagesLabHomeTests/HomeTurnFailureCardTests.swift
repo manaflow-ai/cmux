@@ -173,4 +173,39 @@ import Testing
         let old = try JSONDecoder().decode(HomeTurnFailureRowProvider.Payload.self, from: Data(stored.utf8))
         #expect(old.signedOut == false, "a card stored before the flag still decodes")
     }
+
+    /// Claude Code's expired OAuth session ("Failed to authenticate: OAuth session expired and
+    /// could not be refreshed") must show an expired sign-in card with a Sign in action, never
+    /// the generic "The Chief's reply failed." card without one.
+    @Test func anExpiredOAuthSessionShowsASignInPromptNotAGenericFailure() async throws {
+        let rig = try await HomeChatRig(history: 1)
+        defer { rig.stop() }
+        var signedIn: [String] = []
+        rig.view.onChiefSignIn = { signedIn.append($0) }
+        let key = IdempotencyKey("turn-failure-\(UUID().uuidString)")
+        #expect(await rig.post(
+            "(turn failed on claude: Failed to authenticate: OAuth session expired and could not be refreshed)",
+            key: key
+        ))
+        rig.view.projection.refresh()
+        rig.frame()
+        let (card, ref) = try #require(payload(try shown(key, in: rig)))
+        #expect(card.signedOut)
+        #expect(card.expired)
+        #expect(card.local.signIn)
+        #expect(card.title == "The Chief's agent sign-in expired.")
+        #expect(HomeTurnFailureRowProvider.titles(card).first?.0 == .signIn)
+        #expect(HomeTurnFailureRowProvider.titles(card).first?.1 == "Sign in again")
+        rig.view.projection.turnFailureAction(ref, .signIn)
+        #expect(signedIn == ["claude"])
+        #expect(HomeTurnFailure.agent("turn failed on claude-sr: Failed to authenticate: OAuth session expired") == "claude")
+        #expect(try #require(HomeTurnFailure(text: "(turn failed on claude: HTTP 503: Failed to authenticate: OAuth session expired)")).signedOut == false)
+        // MCP tool OAuth failures must not be misclassified as Chief's agent being signed out.
+        let mcpOAuth = try #require(HomeTurnFailure(text: "(turn failed on claude: MCP server linear requires OAuth consent)"))
+        #expect(!mcpOAuth.signedOut)
+        #expect(!mcpOAuth.expired)
+
+        let narrow = HomeTurnFailureRowProvider.layout(card, width: 180)
+        #expect(narrow.buttons.allSatisfy { $0.2.maxX <= narrow.size.width }, "buttons wrap instead of clipping on narrow cards")
+    }
 }

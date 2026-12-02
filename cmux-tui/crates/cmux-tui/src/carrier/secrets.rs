@@ -477,8 +477,15 @@ pub(super) fn run(args: &[String]) -> i32 {
         Ok(source) => Arc::new(source),
         Err(failure) => return dial_failed(&failure),
     };
-    let identity = match noise_key::device_identity() {
-        Ok(identity) => identity,
+    // Sealed to the machine daemon's key, never to this one: a dial key of
+    // its own serves as well (`noise_key::dial_identity`).
+    let identity = match noise_key::dial_identity() {
+        Ok((identity, why)) => {
+            if let Some(why) = why {
+                eprintln!("cmux carrier: dialing with a key for this session only: {why}");
+            }
+            identity
+        }
         Err(why) => return dial_failed(&Failure::fatal(contract::Step::Handshake, why)),
     };
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread().enable_all().build() else {

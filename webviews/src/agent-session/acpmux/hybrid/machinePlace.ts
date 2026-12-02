@@ -39,9 +39,7 @@ const GATE_ACTION_KEYS = {
   "no-plan": "cloudStart.plans.subscribe",
 } as const;
 
-export function machinePlaceGate(
-  blocked: HybridBlocked | undefined,
-):
+export function machinePlaceGate(blocked: HybridBlocked | undefined):
   | {
       note: (typeof GATE_KEYS)[keyof typeof GATE_KEYS];
       action: (typeof GATE_ACTION_KEYS)[keyof typeof GATE_ACTION_KEYS];

@@ -9,6 +9,7 @@ import {
   machineChipStateWith,
   machineMenuRows,
   machineWhere,
+  moveDestinationName,
   shownMachineName,
 } from "./machineChipModel";
 import { isRawMachineId } from "../machineCardText";
@@ -152,4 +153,14 @@ test("the menu's rows: one way to start each move, and never an empty menu", () 
     ...on,
     toCloud: true,
   });
+});
+
+test("Cancel names where the move goes, never the machine the chat is leaving, and never a raw id", () => {
+  expect(moveDestinationName({ to: "atlas-box", direction: "toCloud" }, "Studio", "Cloud")).toBe("atlas-box");
+  // The Cloud machine's raw id: Cloud, not this Mac (the chat's current machine).
+  expect(moveDestinationName({ to: "chat-9e1847ba4db343bc", direction: "toCloud" }, "Studio", "Cloud")).toBe("Cloud");
+  expect(moveDestinationName({ to: "", direction: "toCloud" }, "Studio", "Cloud")).toBe("Cloud");
+  // Coming back: this Mac by name when the move carries none.
+  expect(moveDestinationName({ to: "", direction: "toLocal" }, "Studio", "Cloud")).toBe("Studio");
+  expect(moveDestinationName({ to: "Studio", direction: "toLocal" }, "Laptop", "Cloud")).toBe("Studio");
 });

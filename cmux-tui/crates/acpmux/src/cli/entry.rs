@@ -799,6 +799,11 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             // crash-allow: the agent's shell reads the command's own exit code, as if it ran here
             std::process::exit(code)
         }
+        // No daemon: two reads of the person's plan and machines.
+        Some(Command::VmUsage) => match crate::placement::tier_gate::usage_main().await {
+            Ok(()) => Ok(()),
+            Err(e) => errors::exit_with(&e, cli.json),
+        },
         Some(Command::Exec(crate::cli::command::ExecCmd::Trace { last })) => {
             match crate::placement::exec_router::trace_main(last, cli.json) {
                 Ok(()) => Ok(()),

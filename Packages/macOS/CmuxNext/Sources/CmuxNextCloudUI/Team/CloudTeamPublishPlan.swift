@@ -48,10 +48,13 @@ public nonisolated struct CloudTeamPublishPlan: Sendable {
     public init() {}
 
     /// The inputs to send now, each with its `last_activity_at` (ms): `now` when its activity
-    /// changed, else the time its activity last changed.
-    public mutating func changes(_ inputs: [CloudTeamPublishInput], now: Int) -> [(CloudTeamPublishInput, Int)] {
+    /// changed, else the time its activity last changed. At most `limit`: the rest stay unsent and
+    /// come back on the next call, read against the inputs as they are then (a machine that flaps
+    /// between connected and parked settles before its chats are all sent).
+    public mutating func changes(_ inputs: [CloudTeamPublishInput], now: Int, limit: Int = .max) -> [(CloudTeamPublishInput, Int)] {
         var out: [(CloudTeamPublishInput, Int)] = []
         for input in inputs where published[input.ref.key] != input {
+            guard out.count < limit else { break }
             let key = input.ref.key
             if published[key]?.activity != input.activity || activityAt[key] == nil { activityAt[key] = now }
             published[key] = input

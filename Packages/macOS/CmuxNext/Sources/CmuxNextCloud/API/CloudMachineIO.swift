@@ -242,6 +242,36 @@ extension CloudDaemon {
         try await machine("exec", id, ["command": command, "timeout_ms": timeoutMs], timeout: .milliseconds(timeoutMs) + .seconds(5))
     }
 
+    /// ``exec``, asked again while the machine is still coming up: the route waits for a starting machine within the
+    /// exec's own time (cmux-platform#2326), and a boot slower than that answers `vm_not_running` (or `vm_busy` during a
+    /// snapshot or resize). Rust decides each try and the bound (cmux-cloud-machine `github_setup::retry_after_ms`, op
+    /// `cloud_model_github_setup_retry`); any other refusal is thrown as it came. These refusals come before the command
+    /// runs, so each try runs it once. Set Up GitHub during boot (Leo, 2026-12-01: "expect that new VMs on creation
+    /// already have that sort of thing there").
+    public func execWhileComingUp(_ id: String, command: String, timeoutMs: Int) async throws -> CloudExecResult {
+        struct Ask: Encodable { var code: String, attempt: Int, elapsedMs: Int }
+        struct Wait: Decodable { var retryAfterMs: Int? }
+        let clock = ContinuousClock(), began = clock.now
+        var backoff = Backoff(initial: .seconds(2), maximum: .seconds(8), jitter: 0.1)
+        for attempt in 1..<Self.comingUpTries {
+            do {
+                return try await exec(id, command: command, timeoutMs: timeoutMs)
+            } catch let refusal as CloudAPIError {
+                let spent = began.duration(to: clock.now).components
+                let elapsedMs = Int(spent.seconds) * 1_000 + Int(spent.attoseconds / 1_000_000_000_000_000)
+                guard case .http(_, let code?, _, _, _) = refusal,
+                      CloudMachineRules().call("cloud_model_github_setup_retry", Ask(code: code, attempt: attempt, elapsedMs: elapsedMs),
+                                               as: Wait.self)?.retryAfterMs != nil else { throw refusal }
+                // concurrency-allow: an async Backoff wait suspends this task; it never blocks the main thread
+                try await backoff.wait(owner: "cloud exec while the machine comes up")
+            }
+        }
+        return try await exec(id, command: command, timeoutMs: timeoutMs)
+    }
+
+    /// The most tries ``execWhileComingUp(_:command:timeoutMs:)`` makes; Rust's time bound ends it first.
+    static let comingUpTries = 32
+
     /// Starts the desktop closure on an existing running Cloud machine: the daemon's
     /// `machine.setup_desktop` (cmux-platform's `POST /v1/cloud/machines/{id}/desktop`). The platform route
     /// performs the root-owned capability repair; the app never asks the guest shell to invent it.

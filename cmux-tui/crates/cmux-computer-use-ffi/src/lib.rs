@@ -132,11 +132,8 @@ impl TargetWindows {
             Some(wid) => {
                 if self.entries.len() >= Self::MAX_SESSIONS
                     && !self.entries.contains_key(session)
-                    && let Some(oldest) = self
-                        .entries
-                        .iter()
-                        .min_by_key(|(_, (_, seq))| *seq)
-                        .map(|(k, _)| k.clone())
+                    && let Some(oldest) =
+                        self.entries.iter().min_by_key(|(_, (_, seq))| *seq).map(|(k, _)| k.clone())
                 {
                     self.entries.remove(&oldest);
                 }
@@ -202,7 +199,8 @@ impl HostServices for Host {
         for _ in 0..3 {
             let mut len = 0usize;
             // SAFETY: header contract: writes at most `cap` bytes to `out`.
-            let status = unsafe { f(self.raw.context, buffer.as_mut_ptr(), buffer.len(), &mut len) };
+            let status =
+                unsafe { f(self.raw.context, buffer.as_mut_ptr(), buffer.len(), &mut len) };
             match status {
                 0 => {
                     let bytes = buffer.get(..len.min(buffer.len())).unwrap_or_default();

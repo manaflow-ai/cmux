@@ -60,7 +60,7 @@ use auto_mode::{
 };
 
 #[path = "agent_session_prewarm.rs"]
-mod prewarm;
+pub(crate) mod prewarm;
 pub(crate) use prewarm::chat_folder_prewarm_on;
 pub(super) use prewarm::prewarm;
 pub use prewarm::{

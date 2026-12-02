@@ -26,7 +26,9 @@ mod automation_tools;
 mod browser_tools;
 use super::caller_scope;
 mod chat_tools;
+mod cli_replay;
 mod cloud_connect_tools;
+mod cloud_page;
 mod cloud_repo_tools;
 mod cloud_tools;
 mod code_mode;
@@ -189,6 +191,10 @@ impl Exclusion {
 /// Where tool calls go: the session daemon, the app and the browser host.
 /// Tests replace it.
 pub(super) trait Backend {
+    /// Global routing carried into a manual CLI replay of a read.
+    fn cli_globals(&self) -> GlobalArgs {
+        GlobalArgs::default()
+    }
     fn resource(
         &self,
         session: Option<&str>,
@@ -401,6 +407,9 @@ impl LiveBackend {
 }
 
 impl Backend for LiveBackend {
+    fn cli_globals(&self) -> GlobalArgs {
+        self.global.clone()
+    }
     fn app_session(&self) -> bool {
         self.global.session.is_none()
             && self.global.socket.is_none()
@@ -732,14 +741,6 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
     server.run(io::stdin().lock(), &output)
 }
 
-/// Whether the client of `initialize` `params` lists the tools again on
-/// `notifications/tools/list_changed`: Claude Code does (cmux_exec is always loaded there, and it
-/// re-reads it). Codex and other clients keep their first list, so they never get a stored one.
-fn relists_on_change(params: &Value) -> bool {
-    let name = params.pointer("/clientInfo/name").and_then(Value::as_str).unwrap_or_default();
-    matches!(name.trim().to_ascii_lowercase().as_str(), "claude-code" | "claude code")
-}
-
 /// `cmux mcp tools [--json]`: what `serve` offers and what it leaves out.
 fn list_tools(global: GlobalArgs) -> i32 {
     let output = global.output;
@@ -981,7 +982,7 @@ impl<B: Backend> Server<B> {
                 // Codex keeps its own Computer Use first: the folded cu_* tools say so.
                 let defer = acpmux::computer_use::mcp::defers_to_own_computer_use(&params);
                 self.defer = defer;
-                self.relists = relists_on_change(&params);
+                self.relists = exec_listing::relists_on_change(&params);
                 for proxied in &mut self.upstreams {
                     proxied.set_defer(defer);
                 }
@@ -1787,10 +1788,20 @@ impl<B: Backend> Server<B> {
                 },
                 tool.mutation,
             ),
-            Ok(value) => success(
-                match page {
-                    Some(page) => v2_tools::paginate(value, page),
-                    None => value,
+            Ok(mut value) => success(
+                {
+                    if tool.wire == "machine.get"
+                        && let Some(path) = &self.config
+                        && let Some(cli) =
+                            cli_replay::machine_get(path, &self.backend.cli_globals(), &arguments)
+                        && let Some(object) = value.as_object_mut()
+                    {
+                        object.insert("cli".into(), Value::String(cli));
+                    }
+                    match page {
+                        Some(page) => v2_tools::paginate(value, page),
+                        None => value,
+                    }
                 },
                 tool.mutation,
             ),
@@ -1883,7 +1894,7 @@ impl<B: Backend> Server<B> {
     /// `workspace_list {machine}` for a Cloud machine: its workspaces as the
     /// app's store has them, one page as the daemon's list pages.
     fn cloud_workspaces(&self, selector: &str, arguments: &Map<String, Value>) -> Value {
-        let page = match cloud_page(arguments) {
+        let page = match cloud_page::cloud_page(arguments) {
             Ok(page) => page,
             Err(error) => return tool_error(envelope(error, "not_run", None)),
         };
@@ -2128,30 +2139,6 @@ pub(super) fn failure_result(failure: CallFailure) -> Value {
 /// How long `workspace_list` waits for the app's `cloud.machines`, a short
 /// main-actor read (the CLI's `machine list` bound).
 const CLOUD_MACHINES_TIMEOUT: Duration = Duration::from_secs(1);
-
-/// The page `workspace_list {machine, offset, limit}` answers.
-fn cloud_page(arguments: &Map<String, Value>) -> Result<v2_tools::Page, Value> {
-    let count = |name: &str, maximum: usize| match arguments.get(name) {
-        None => Ok(None),
-        Some(value) => value
-            .as_u64()
-            .and_then(|value| usize::try_from(value).ok())
-            .filter(|value| *value <= maximum)
-            .map(Some)
-            .ok_or_else(|| {
-                v2_tools::invalid(format!("{name} must be an integer from 0 to {maximum}"))
-            }),
-    };
-    if let Some(name) = arguments.keys().find(|name| !matches!(name.as_str(), "offset" | "limit")) {
-        return Err(v2_tools::invalid(format!(
-            "workspace_list with a Cloud machine has no argument {name:?}"
-        )));
-    }
-    Ok(v2_tools::Page {
-        offset: count("offset", usize::MAX)?.unwrap_or(0),
-        limit: count("limit", v2_tools::MAX_PAGE)?.unwrap_or(v2_tools::DEFAULT_PAGE).max(1),
-    })
-}
 
 fn tool_error(envelope: Value) -> Value {
     let text = serde_json::to_string(&envelope).unwrap_or_default();

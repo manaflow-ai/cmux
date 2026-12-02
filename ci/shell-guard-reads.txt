@@ -91,6 +91,7 @@ cmux-tui/crates/cmux-tailnet/go-version
 cmux-tui/dist/npm/cmux/LICENSE
 cmux-tui/rust-toolchain.toml
 cmux-tui/scripts/machine-join.ps1
+cmux-tui/spec/app-client-contract.json
 cmux.xcodeproj/project.pbxproj
 cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 cmux.xcodeproj/xcshareddata/xcschemes/cmux.xcscheme
@@ -129,6 +130,7 @@ scripts/bump-version.sh
 scripts/check-webviews-bun-version.sh
 scripts/ci/acpmux-build-features.sh
 scripts/ci/apfs_clone.py
+scripts/ci/app_client_contract.py
 scripts/ci/app_ffi_linux.py
 scripts/ci/app_host_test_products.py
 scripts/ci/appcast_minimum_system_version.py
@@ -152,6 +154,7 @@ scripts/ci/cmux-next-ios-sim.sh
 scripts/ci/cmux-next-member-tests.sh
 scripts/ci/cmux-remote-browser-host-build.sh
 scripts/ci/cmux-tui-point-channel.sh
+scripts/ci/cmux-tui-release-profile.sh
 scripts/ci/cmux-tui-test-target.sh
 scripts/ci/cmux_next_cloud_pair_proof.py
 scripts/ci/cmux_next_nightly_attach.py
@@ -257,6 +260,7 @@ scripts/ci/screen_sharing_helper_release.py
 scripts/ci/seed-zig-package-archives.sh
 scripts/ci/signing-keychain.sh
 scripts/ci/signing_runner.py
+scripts/ci/sim_proc_bound.py
 scripts/ci/smoke-dmg.sh
 scripts/ci/spm_artifact_preflight.py
 scripts/ci/stable-next-identity.sh
@@ -316,6 +320,7 @@ scripts/cmux-next/check-no-bench-hooks.sh
 scripts/cmux-next/check-release-compile.sh
 scripts/cmux-next/clear-stale-scheme-build-state.sh
 scripts/cmux-next/cmux-next.dogfood.conf
+scripts/cmux-next/cmux-tui-build-profiles.json
 scripts/cmux-next/cmux-tui-tree-inputs.txt
 scripts/cmux-next/cmux-tui.pin
 scripts/cmux-next/coordinator_cpu.py
@@ -536,6 +541,7 @@ tests/test_ci_xcodebuild_with_diagnostics.sh
 tests/test_ci_zig_packages_r2.sh
 tests/test_ci_zig_tarball_r2.sh
 tests/test_cmux_next_fast_gates.py
+tests/test_cmux_tui_release_profile.py
 tests/test_cmux_tui_ssh_payload_bundle.sh
 tests/test_compress_markdown_viewer_assets.sh
 tests/test_fetch_ghostty_zig_packages.sh

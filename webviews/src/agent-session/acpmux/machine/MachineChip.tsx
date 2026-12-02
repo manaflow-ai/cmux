@@ -61,6 +61,7 @@ import {
   machineChipStateWith,
   machineMenuRows,
   machineWhere,
+  moveDestinationName,
   shownMachineName,
   type MachineChipState,
   type MachineChipWhere,
@@ -263,7 +264,7 @@ export function MachineChipView({
         {anyMachineMenuRow(rows) && <MenuSeparator />}
         {rows.cancel && (
           <MenuItem data-value="machine-cancel-move" onSelect={actions.cancel}>
-            {t("machineChip.cancelMove", { to: shownMachineName(move?.to) ?? name })}
+            {move && t("machineChip.cancelMove", { to: moveDestinationName(move, thisMac, t("place.cloud")) })}
           </MenuItem>
         )}
         {rows.toCloud && (

@@ -29,7 +29,7 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::Compare { .. }
             | Command::Preset { .. }
             | Command::Models { .. }
-            | Command::WarmHome { .. }
+            | Command::WarmHome(..)
             | Command::SpareShapes
             | Command::Reload
             | Command::Schema
@@ -233,29 +233,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             }
             Ok(())
         }
-        Command::WarmHome { wait, shapes } => {
+        Command::WarmHome(args) => {
             let client = connect(true).await?;
-            // `HARNESS[:MODEL]`: the model is everything after the first colon.
-            let shapes: Vec<Value> = shapes
-                .iter()
-                .map(|s| match s.split_once(':') {
-                    Some((h, m)) => json!({"harness": h, "model": m}),
-                    None => json!({"harness": s}),
-                })
-                .collect();
-            let v = client
-                .request(
-                    method::MUX_PREWARM,
-                    json!({"reserveHome": true, "wait": wait, "shapes": shapes}),
-                )
-                .await?;
-            if json_out {
-                print_json(&v);
-            } else {
-                let state = v.get("state").and_then(Value::as_str).unwrap_or("not accepted");
-                println!("home chat warm: {state}");
-            }
-            Ok(())
+            crate::cli::warm_home::run(client.as_ref(), args, json_out).await
         }
         Command::SpareShapes => {
             // Read from this machine's own file, no daemon: the shapes a Cloud spare warms for

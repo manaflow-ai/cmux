@@ -119,6 +119,13 @@ export function shownMachineName(name: string | undefined): string | undefined {
   return text && !isRawMachineId(text) ? text : undefined;
 }
 
+/// The machine a move is going to, as its Cancel row names it: the move's own `to` when it is a name, else
+/// Cloud going up and this Mac coming back. Never the machine the chat is leaving: "Cancel move to <this Mac>"
+/// on a chat moving off this Mac reads as the opposite move.
+export function moveDestinationName(move: Pick<MoveView, "to" | "direction">, thisMac: string, cloud: string): string {
+  return shownMachineName(move.to) ?? (move.direction === "toLocal" ? thisMac : cloud);
+}
+
 /// Which rows the menu draws under the machine's head, from the move and what the app offers.
 export type MachineMenuRows = {
   /// Cancel, while a move runs and can still be cancelled.

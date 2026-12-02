@@ -142,6 +142,9 @@ test("sizes past the plan's largest show lock pills and open that plan's upgrade
   }
   expect(sizeRow("lg").textContent).toContain("Pro");
   expect(sizeRow("xl").textContent).toContain("Max");
+  // 2XL: no cmux NEXT plan makes it (Max stops at 16 vCPU), so a bare lock with nothing to buy, not clickable.
+  expect(sizeRow("2xl").textContent).not.toContain("Max");
+  expect(sizeRow("2xl").getAttribute("aria-disabled")).toBe("true");
   await act(async () => sizeRow("lg").click());
   expect(calls).toContainEqual({ method: "cloud.plan.subscribe", params: { plan: "next_pro" } });
 });
@@ -210,4 +213,17 @@ test("an unread plan never locks the trigger", async () => {
   expect(document.querySelector("[data-value='cloudOptions.subscribe']")).toBeNull();
   await openSubmenu(translate("cloudOptions.size"));
   expect(sizeRow("2xl").querySelector("[data-locked]")).toBeNull();
+});
+
+test("switching teams clears a picked snapshot, and snapshot list scopes to the selected team with setup/settings links", async () => {
+  const { patches, calls } = await openMenu({ team: "acme", snapshot: "snap_1" });
+  await openSubmenu(translate("cloudOptions.snapshot"));
+  expect(calls).toContainEqual({ method: "cloud.snapshot.list", params: { team: "acme" } });
+  expect(document.querySelector("[data-value='cloudOptions.snapshotSetup']")).not.toBeNull();
+  expect(document.querySelector("[data-value='cloudOptions.snapshotSettings']")).not.toBeNull();
+
+  await openSubmenu(translate("cloudOptions.team"));
+  const personal = radioRows().find((row) => row.querySelector("[data-cloud-team='team_00000000000000000000']"))!;
+  await act(async () => personal.click());
+  expect(patches).toEqual([{ team: undefined, snapshot: undefined }]);
 });

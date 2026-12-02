@@ -56,7 +56,8 @@ export function cloudPlanBadgeName(plan: CloudPlanId): string {
 /// vCPUs per ladder size (cmux-platform domain/Sizes.ts), for the plan a locked size needs.
 const SIZE_CPU: Record<CloudSize, number> = { sm: 2, md: 4, lg: 8, xl: 16, "2xl": 32 };
 
-/// The smallest plan the pricing card offers whose largest machine holds `size`; none when no plan does.
+/// The smallest plan the pricing card offers whose largest machine holds `size`; none when no plan does (`2xl`: cmux
+/// NEXT Max stops at 16 vCPU, so the row stays locked with no upgrade to offer).
 export function upgradePlanFor(size: CloudSize): CloudPlanId | undefined {
   return CLOUD_PLAN_IDS.find((plan) => CLOUD_PLANS[plan].cpu >= SIZE_CPU[size]);
 }
@@ -126,7 +127,8 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /// Variables that can go: a valid name, one per name and scope (the last wins). A folder entry goes as its
 /// `secretRef` only (`folder:<file>#<NAME>`): the app reads the value on this Mac at delivery, so a value a
-/// folder entry holds never leaves the page. A dependency entry keeps its plain value and its `env:<id>` ref.
+/// folder entry holds never leaves the page. A key-shaped folder name goes too: the app sends its value through the
+/// vault, pinned to its host, never as plaintext on the machine (CmuxNextAccounts CloudChatEnv.swift `plan`).
 export function sendableEnvVars(vars: readonly CloudEnvVar[] | undefined): CloudEnvVar[] {
   const kept = new Map<string, CloudEnvVar>();
   for (const entry of vars ?? []) {

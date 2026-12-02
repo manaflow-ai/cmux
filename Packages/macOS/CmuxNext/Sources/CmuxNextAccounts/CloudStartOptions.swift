@@ -9,7 +9,8 @@ public import Foundation
 /// (`cloud.snapshot.restore`, a money op through the person's approval loop, as Restore Cloud Machine runs it), which
 /// the send then pins like a machine picked in the environment picker. The Send is the person's own gesture, so no
 /// second Allow. The restore's key is the send's, so the card's Retry finds the same machine rather than a second one.
-public enum CloudStartOptions {
+public struct CloudStartOptions {
+    public init() {}
     /// The restore's idempotency key for the send `key`.
     public static func snapshotRestoreKey(_ key: String) -> String { "start-chat-snapshot-" + key.lowercased() }
 
@@ -18,8 +19,10 @@ public enum CloudStartOptions {
     @MainActor public static func restored(_ start: AgentPaneCloudStart, restore: @MainActor ([String: JSONValue], String) async throws -> String?,
                                            refresh: @MainActor () async -> Void) async throws -> AgentPaneCloudStart {
         guard let snapshot = start.snapshot else { return start }
+        var args: [String: JSONValue] = ["snapshot": .string(snapshot)]
+        if let size = start.size { args["size"] = .string(size.rawValue) }
         let machine = try await CloudSizeLocked.naming(start.size, bytes: start.folderBytes) {
-            try await restore(["snapshot": .string(snapshot)], snapshotRestoreKey(start.key))
+            try await restore(args, snapshotRestoreKey(start.key))
         }
         guard let machine, !machine.isEmpty else { throw CloudMoveFailure(message: noMachine, sendAgain: true) }
         await refresh() // the restored machine joins the list the plan reads
@@ -28,12 +31,20 @@ public enum CloudStartOptions {
         return next
     }
 
-    /// The page's `cloud.snapshot.list` reply: `list(args)` runs the app op; `failure` names an error's code and text.
-    @MainActor public static func listReply(_ request: AgentPaneCloudSnapshotRequest, refusal: String?, list: @MainActor ([String: JSONValue]) async throws -> JSONValue,
+    /// The app ops a page asks for when the app has no Cloud service (signed out, torn down): every op answers null.
+    /// A typed constant, so the fallback is `@Sendable` as `CloudAppOp` needs (a bare closure literal after `??` is not).
+    public static let noAppOps: CloudAppOp = { _, _, _, _ in .null }
+
+    /// The page's `cloud.snapshot.list` reply: runs `appOps` for the active team, or `teamOps(team)` when another team
+    /// is picked in Cloud options; `failure` names an error's code and text.
+    @MainActor public static func listReply(_ request: AgentPaneCloudSnapshotRequest, refusal: String?, activeTeam: String? = nil,
+                                            appOps: @escaping CloudAppOp, teamOps: ((String) -> CloudAppOp)? = nil,
                                             failure: (any Error) -> (code: String?, text: String)) async -> [String: Any] {
         if let refusal { return AgentPaneReply.failure(code: refusal, message: refusal) }
+        let args = request.machine.map { ["machine": JSONValue.string($0)] } ?? [:]
+        let ops = request.team.flatMap { team in !team.isEmpty && team != activeTeam ? teamOps?(team) : nil } ?? appOps
         do {
-            return AgentPaneReply.success(["snapshots": snapshotRows(try await list(request.machine.map { ["machine": .string($0)] } ?? [:]))])
+            return AgentPaneReply.success(["snapshots": snapshotRows(try await ops("cloud.snapshot.list", .object(args), nil, .script))])
         } catch {
             let (code, text) = failure(error)
             return AgentPaneReply.failure(code: code ?? "cloud_snapshot_list_failed", message: text, details: nil, retryable: true, origin: "native")

@@ -351,7 +351,7 @@ fn generated(entry: &Entry, entries: &[Entry], flat: bool) -> Option<Entry> {
     let plain = collapsing_separators(
         children.into_iter().filter(|e| matches!(e, Entry::Action(_) | Entry::Separator)).collect(),
     );
-    (!plain.is_empty()).then(|| Entry::Folder(folder, plain))
+    (!plain.is_empty()).then_some(Entry::Folder(folder, plain))
 }
 
 /// More's top-level folders with at most [`INLINE_FOLDER_LIMIT`] rows as sections. Copy ▸ stays

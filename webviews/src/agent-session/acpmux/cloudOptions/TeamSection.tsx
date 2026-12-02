@@ -18,7 +18,11 @@ export function TeamSection({
       value={picked}
       onValueChange={(id) => {
         if (disabled) return;
-        onChange({ team: id === active ? undefined : id });
+        const nextTeam = id === active ? undefined : id;
+        onChange({
+          team: nextTeam,
+          ...(value.snapshot !== undefined && nextTeam !== value.team ? { snapshot: undefined } : {}),
+        });
       }}
     >
       {teams.map((team) => (

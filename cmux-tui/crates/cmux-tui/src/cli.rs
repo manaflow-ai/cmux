@@ -117,6 +117,7 @@ mod cloud_machine_auth;
 mod cloud_machine_io;
 #[cfg(unix)]
 mod cloud_machines;
+#[cfg(unix)]
 mod cloud_pair_invite_watch;
 #[cfg(unix)]
 mod cloud_pause_all;

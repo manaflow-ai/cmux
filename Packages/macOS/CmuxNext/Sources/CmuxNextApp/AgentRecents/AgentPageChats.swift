@@ -188,7 +188,7 @@ final class AgentPageChats {
                     return (try await services.cloud.installIdentity.accessToken(team: team)).accessToken
                 }
         }
-        tabs.pageChats.cloudSnapshotList = { [weak services] request in await CloudStartOptions.listReply(request, refusal: services.map { $0.registry.disabledFeatures.contains(.cloud) || !$0.cloud.mayCallCloud ? "cloud_disabled" : $0.cloud.isSignedIn ? nil : "not_signed_in" } ?? "cloud_disabled", list: { try await services?.cloud.appOps("cloud.snapshot.list", .object($0), nil, .script) ?? .null }) { (($0 as? CloudAppOpFailure)?.code, CloudStrings.errorText($0)) } }; tabs.pageChats.cloudSpareWarm = { [weak services] request in if let services { CloudStartChat.warmSpare(services, size: request.size) } } // the composer's Cloud options' snapshots and size pre-warm
+        tabs.pageChats.cloudSnapshotList = { [weak services] request in await CloudStartOptions.listReply(request, refusal: services.map { $0.registry.disabledFeatures.contains(.cloud) || !$0.cloud.mayCallCloud ? "cloud_disabled" : $0.cloud.isSignedIn ? nil : "not_signed_in" } ?? "cloud_disabled", activeTeam: services?.cloud.auth.teamID, appOps: services?.cloud.appOps ?? CloudStartOptions.noAppOps, teamOps: { team in services.map { CloudPersonCreate.ops($0.cloud.sessionCall(team: team), after: {}) } ?? CloudStartOptions.noAppOps }) { (($0 as? CloudAppOpFailure)?.code, CloudStrings.errorText($0)) } }; tabs.pageChats.cloudSpareWarm = { [weak services] request in if let services { CloudStartChat.warmSpare(services, size: request.size) } } // the composer's Cloud options' snapshots and size pre-warm
         notices.start()
         let handoffs = HandoffNotices(services: services)
         tabs.pageChats.handoffNotices = handoffs
