@@ -135,8 +135,9 @@ public final class PageHostPool {
             host.close()
             return
         }
-        if !host.touched, spare == nil, !projectionIsOpen(), let content = target?.contentView, canUseSpare,
-           memoryPressure.allowsWarming() {
+        // Memory pressure last: under it the question reads the level, once per release (a refusal for it alone arms no build).
+        let keeps = !host.touched && spare == nil && !projectionIsOpen() && target?.contentView != nil && canUseSpare
+        if keeps, let content = target?.contentView, memoryPressure.allowsWarming() {
             host.countsTouches = false
             park(host, in: content)
             spare = host
@@ -151,7 +152,7 @@ public final class PageHostPool {
             return
         }
         host.close()
-        scheduleBuild()
+        if keeps { watchMemoryPressure() } else { scheduleBuild() } // held by the level: its normal reading's delivery asks for the build
     }
 
     /// Marks one of the bundled page surfaces as likely to open soon.

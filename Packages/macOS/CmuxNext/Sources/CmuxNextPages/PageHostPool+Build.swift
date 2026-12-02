@@ -111,7 +111,7 @@ extension PageHostPool {
     }
 
     /// A warning or critical level drops the parked spare; the level back at normal asks for it again.
-    private func watchMemoryPressure() {
+    func watchMemoryPressure() {
         guard pressureObservation == nil else { return }
         pressureObservation = memoryPressure.observe { [weak self] level in
             if level != .normal { self?.dropSpare() } else { self?.scheduleBuild() }

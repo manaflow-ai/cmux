@@ -44,9 +44,9 @@ struct PasswordManagerRouteTests {
     /// `home` is the daemon's HOME (where it reads its Ghostty config). `heldKeyReplay`: where a creation hold's keys
     /// run again (the app's `NSApp.sendEvent` by default; a test whose window is never key passes its window's).
     /// `environment` is the app's launch environment (empty by default; a test of a first-run page turns onboarding on).
-    /// `memoryPressureSource`: the kernel's unless a test passes one it drives (`ManualMemoryPressureSource`).
+    /// `memoryPressureSource`: one the test drives (normal unless it sets a level), never the kernel's (`AppServices.init`).
     static func withApp(home: String = NSHomeDirectory(), environment: [String: String] = [:],
-                        agentPaneEnvironment: [String: String]? = nil, memoryPressureSource: any MemoryPressureSource = KernelMemoryPressureSource(),
+                        agentPaneEnvironment: [String: String]? = nil, memoryPressureSource: any MemoryPressureSource = ManualMemoryPressureSource(),
                         heldKeyReplay: @escaping HeldKeyReplay = { event, _, _ in NSApp?.sendEvent(event) },
                         _ body: (AppServices, DaemonConnection) async throws -> Void) async throws {
         let binary = try #require(SameTreeDaemonBinary.url)
