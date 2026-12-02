@@ -1,44 +1,48 @@
-"""Read GitHub Actions job output separately from the runner's echoed step headers."""
+"""Read GitHub job output without the runner's echo of each step's source."""
 from __future__ import annotations
 
 import re
 
 TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-SCRIPT_COLOR = "\x1b[36;1m"
+
+SCRIPT_ECHO = "\x1b[36;1m"
 
 
 def log_sections(text: str) -> list[tuple[str, bool, list[str]]]:
-    """The log's steps as (command, failed, output lines), without timestamps, colors or echoed scripts.
+    """Return each step's command, error flag and actual output lines.
 
-    A step starts with `##[group]Run <command>`, and GitHub prints its script
-    (colored), or an action's `with:` inputs, inside that group, so a signature
-    spelled in a script (an `echo "::error::..."` branch never taken) must not
-    count. A group a step prints itself may also be titled "Run ..."; its first
-    line is output, not script, and it stays. A step failed when it printed an
-    `##[error]` line. The command is what follows `Run ` (`actions/download-artifact@<sha>`
-    for an action), "" before the first step.
+    GitHub echoes the script in cyan or shows an action's `with:` inputs in
+    its opening group. A group a step prints itself can also be titled
+    `Run ...`, so look for the echo before dropping that group.
     """
     steps: list[tuple[str, bool, list[str]]] = [("", False, [])]
     raw_lines = text.splitlines()
     in_header = False
+    in_settings = False
     for index, raw in enumerate(raw_lines):
-        message = TIMESTAMP.sub("", raw.lstrip("\ufeff"))
-        line = ANSI.sub("", message)
+        raw_text = TIMESTAMP.sub("", raw.lstrip("\ufeff"))
+        line = ANSI.sub("", raw_text)
         if line.startswith("##[group]Run "):
             following = raw_lines[index + 1] if index + 1 < len(raw_lines) else ""
-            following_text = TIMESTAMP.sub("", following)
-            if SCRIPT_COLOR in following or following_text.startswith("with:"):
+            following_text = TIMESTAMP.sub("", following.lstrip("\ufeff"))
+            if following_text.startswith(SCRIPT_ECHO) or following_text == "with:":
                 steps.append((line.removeprefix("##[group]Run ").strip(), False, []))
                 in_header = True
+                in_settings = False
                 continue
         if in_header:
             if line.startswith("##[endgroup]"):
                 in_header = False
                 continue
-            if SCRIPT_COLOR in message or not line or line.startswith(("with:", "env:", "shell:", " ", "\t")):
+            if raw_text.startswith(SCRIPT_ECHO):
                 continue
-            # A runner can fail before printing the closing group marker.
+            if line.startswith("shell: ") or line in ("with:", "env:"):
+                in_settings = True
+                continue
+            if in_settings and line.startswith("  "):
+                continue
+            # The runner can append failure output before it closes the group.
             in_header = False
         command, failed, lines = steps[-1]
         if line.startswith("##[error]"):
@@ -48,5 +52,5 @@ def log_sections(text: str) -> list[tuple[str, bool, list[str]]]:
 
 
 def job_output(text: str) -> str:
-    """The entire job's output, with echoed step headers removed."""
+    """Return the whole job's output, accepting unwrapped command logs too."""
     return "\n".join(line for _, _, lines in log_sections(text) for line in lines)
