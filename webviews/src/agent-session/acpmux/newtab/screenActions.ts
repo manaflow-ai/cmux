@@ -3,6 +3,7 @@
 import type { AllChatsPage } from "./allChatsListModel";
 import type { NewTabOpenHow, NewTabScreenActions } from "./NewTabScreen";
 import { savedEnvironmentHost } from "../environments";
+import { cloudMachineForRegistry } from "../cloudMachines";
 import { rememberStartedProject } from "./startedProject";
 import { rememberPick } from "../lastPick";
 import { translate } from "../i18n";
@@ -42,6 +43,7 @@ export function newTabScreenActions(deps: {
   holdsSend?(text: string, here: boolean): boolean;
   /// Captures the page/selection owning this attempt, before any asynchronous work.
   startScope?(allowReconnect: boolean): () => boolean;
+  peerCloudRegistry?(peer: string): string | undefined;
   clearError?(): void;
   showError?(error: unknown): void;
 }): NewTabScreenActions {
@@ -52,12 +54,31 @@ export function newTabScreenActions(deps: {
   const remember = (agent: string, model: string | undefined, folder: string | undefined) =>
     rememberPick({ harness: agent, ...(model ? { model } : {}) }, folder, callNative);
   return {
-    onAsk(harness, text, picked, model, noProject, attachments, saved) {
+    async onAsk(harness, text, picked, model, noProject, attachments, saved) {
       const peer = saved?.peer;
+      // A newer folder pick made while this chat starts stays the next New Tab's default.
+      const sentAt = Date.now();
       // Held for Computer Use (decided at once): the page keeps the prompt, nothing starts.
       if (deps.holdsSend?.(text, !peer && deps.startsHere?.() !== false)) return Promise.reject(startCancelled());
       const queuedStart = !!harness && !peer && !noProject;
       const current = deps.startScope?.(queuedStart) ?? (() => true);
+      const cloudRegistryId = peer ? deps.peerCloudRegistry?.(peer) : undefined;
+      if (peer && saved?.cloudEnvironment) {
+        const machine = cloudMachineForRegistry(cloudRegistryId);
+        const readiness =
+          machine &&
+          (await callNative("cloud.setup.state", {
+            machine: machine.id,
+            environment: saved.cloudEnvironment,
+          }).catch(() => undefined));
+        if (!current()) throw startCancelled();
+        if (
+          (readiness as { environmentMatches?: boolean } | undefined)?.environmentMatches !== true ||
+          deps.peerCloudRegistry?.(peer) !== cloudRegistryId
+        ) {
+          throw new Error(translate("composer.envNotConnected"));
+        }
+      }
       // The prompt goes in the same turn as the switch: the switch queues it, and a folder trust
       // refusal then holds it with the send's gesture (holdPrompt), so Trust sends it. Sending
       // after `chat.new` settled lost it: the switch had stopped on the refusal with nothing
@@ -82,6 +103,7 @@ export function newTabScreenActions(deps: {
             ...(folder ? { cwd: folder } : noProject ? { noProject: true } : {}),
             ...(model ? { model } : {}),
             ...(peer ? { peer } : {}),
+            ...(cloudRegistryId ? { cloudRegistryId } : {}),
           });
           const message = { text, ...(attachments?.length ? { attachments } : {}) };
           const asks = !!text || !!attachments?.length;
@@ -90,7 +112,7 @@ export function newTabScreenActions(deps: {
               .then(async (started) => {
                 if (!current()) throw startCancelled();
                 if (!started) throw new Error(translate("switch.noSession"));
-                if (!peer && asks && deps.startsHere?.() !== false) rememberStartedProject(folder, callNative);
+                if (!peer && asks && deps.startsHere?.() !== false) rememberStartedProject(folder, callNative, sentAt);
                 // The send names this start's session; a later selected chat cannot take it.
                 if (asks) {
                   let taken = false;
@@ -119,7 +141,7 @@ export function newTabScreenActions(deps: {
           const accepted = opened.then((started) => {
             if (!current()) throw startCancelled();
             if (started) {
-              if (asks && deps.startsHere?.() !== false) rememberStartedProject(folder, callNative);
+              if (asks && deps.startsHere?.() !== false) rememberStartedProject(folder, callNative, sentAt);
               if (!asks) deps.leave();
             } else if (!asks) throw new Error(translate("switch.noSession"));
           });
@@ -166,8 +188,8 @@ export function newTabScreenActions(deps: {
     onOpen: (url, how) => {
       if (url.startsWith("file://"))
         return ignore(callNative("file.open", { path: decodeURIComponent(new URL(url).pathname), where: "tab" }));
-      // `inPlace`: the host navigates this page's tab (NewTabPage.replace); `beside` opens where links go.
-      ignore(callNative("tab.open", { kind: "browser", text: url, ...placeParam(how) }));
+      // `inPlace`: the host navigates this page's tab (NewTabPage.replace); `beside` opens where links go; `pick`: from a Cloud tab, binds to its machine.
+      ignore(callNative("tab.open", { kind: "browser", text: url, pick: true, ...placeParam(how) }));
     },
     // Open in Profile… and Open in New Profile: the same browser open, in the profile the row names.
     onOpenInProfile: (url, id, how) =>
@@ -183,12 +205,20 @@ export function newTabScreenActions(deps: {
         }),
       ),
     onSearch: (text, how) =>
-      ignore(callNative("tab.open", { kind: "browser", text, search: true, ...placeParam(how) })),
+      ignore(callNative("tab.open", { kind: "browser", text, search: true, pick: true, ...placeParam(how) })),
     // A typed command (the Run row): a terminal in the tab's folder runs it, in this page's tab. The
     // page stays until the host closes it under the terminal, so a refused open keeps the typed text.
+    // `pick`: the page's own pick, so a page opened from a Cloud chat runs it on the chat's machine (cmux#57249).
     onShell(command) {
       ignore(
-        callNative("tab.open", { kind: "terminal", text: command, run: true, inPlace: true, ...(cwd ? { cwd } : {}) }),
+        callNative("tab.open", {
+          kind: "terminal",
+          text: command,
+          run: true,
+          inPlace: true,
+          pick: true,
+          ...(cwd ? { cwd } : {}),
+        }),
       );
     },
     onJump: (target, id) => ignore(callNative("tab.jump", { target, id })),
@@ -212,14 +242,14 @@ export function newTabScreenActions(deps: {
     onTouched: () => ignore(callNative("newTab.touched")),
     onNowPlaying: (command) => ignore(callNative("nowPlaying.command", { command })),
     // A blank terminal in the tab's folder (nothing typed), or a browser tab on the new tab page.
-    // `inPlace`: it takes this page's tab, never a split, as every pick does.
+    // `inPlace`: it takes this page's tab, never a split, as every pick does; `pick`: from a Cloud chat, on its machine.
     onCreate: (kind) =>
       ignore(
         callNative(
           "tab.open",
           kind === "terminal"
-            ? { kind, text: "", run: false, inPlace: true, ...(cwd ? { cwd } : {}) }
-            : { kind, text: "", inPlace: true },
+            ? { kind, text: "", run: false, inPlace: true, pick: true, ...(cwd ? { cwd } : {}) }
+            : { kind, text: "", inPlace: true, pick: true },
         ),
       ),
     onInputReady: (token) => ignore(callNative("newTab.inputReady", { token })),

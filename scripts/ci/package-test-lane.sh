@@ -43,12 +43,12 @@
 #             Lanes: cmux-ci run --class light --script
 #             scripts/ci/package-test-lane.sh --ref SHA --arg=suite
 #             --arg=Packages/macOS/CmuxNext --arg=SuiteA,SuiteB,SuiteC
-#             --env CMUX_CI_XCODE_APP=/Applications/Xcode_26.6.app
+#             --env CMUX_CI_XCODE_APP=/Applications/Xcode_27.2.app
 #             each:WORD (macOS) is every suite whose name holds WORD, each in
 #             its own `swift test` process: `--arg=each:Sidebar` for the
 #             whole-Sidebar run, which as one `--filter Sidebar` process
 #             started about 250 GUI tests at once and stalled (2026-11-15).
-#   compile-tests MERGE_BASE_SHA [--skip-package=DIR ...]
+#   compile-tests MERGE_BASE_SHA|--all [--skip-package=DIR ...]
 #             compile, without running, the test targets this commit's change
 #             can break: scripts/ci/compile_test_plan.py over `git diff
 #             MERGE_BASE_SHA HEAD` (the CmuxNext test targets that depend on a
@@ -61,6 +61,7 @@
 #             compile", anything else when there is no verdict. The marker is
 #             printed as soon as a target fails, so a later package's setup
 #             failure (any exit) never hides an earlier compile failure.
+#             --all plans from every tracked path when the batch has no base.
 #             --skip-package=DIR leaves that package out of the plan
 #             (compile_test_plan.py --skip-package).
 #
@@ -113,16 +114,18 @@ case "${1:-}" in
   prebuild-one) phase="$1"; prebuild_package="$2"; prebuild_log="$3"; shift 3 ;;
   compile-tests)
     phase="$1"
-    if [ "$#" -lt 2 ] || ! [[ "$2" =~ ^[0-9a-f]{40}$ ]]; then
-      echo "usage: package-test-lane.sh compile-tests MERGE_BASE_SHA [--skip-package=DIR ...] (the full sha of the change's merge base)" >&2; exit 2
+    compile_usage="usage: package-test-lane.sh compile-tests MERGE_BASE_SHA|--all [--skip-package=DIR ...]"
+    compile_base="${2:-}"
+    if [ "$compile_base" != --all ] && ! [[ "$compile_base" =~ ^[0-9a-f]{40}$ ]]; then
+      echo "$compile_usage" >&2
+      exit 2
     fi
-    compile_base="$2"
     shift 2
     compile_skip=()
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --skip-package=?*) compile_skip+=(--skip-package "${1#--skip-package=}"); shift ;;
-        *) echo "usage: package-test-lane.sh compile-tests MERGE_BASE_SHA [--skip-package=DIR ...]: unknown argument $1" >&2; exit 2 ;;
+        *) echo "$compile_usage: unknown argument $1" >&2; exit 2 ;;
       esac
     done
     ;;
@@ -236,7 +239,7 @@ ensure_parent() {
   # .git/shallow and truncates history for every worktree sharing it.
   local depth=()
   [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=2)
-  git fetch --no-tags --no-write-fetch-head ${depth[@]+"${depth[@]}"} "$remote" "$(git rev-parse HEAD)" || true
+  git fetch --no-recurse-submodules --no-tags --no-write-fetch-head ${depth[@]+"${depth[@]}"} "$remote" "$(git rev-parse HEAD)" || true
 }
 
 # A package whose manifest names GhosttyKit.xcframework has a binaryTarget on
@@ -299,8 +302,6 @@ PY
 # compile only on Apple platforms run in auth-refresh-tests.yml on a Mac.
 select_packages() {
   PACKAGES=(
-    CmuxIrohTransport
-    CmuxIrxTransport
     CmuxUpdater
     CmuxHomeRender
     CmuxMobileBilling
@@ -308,7 +309,6 @@ select_packages() {
     CmuxMobileTunnel
     CmuxPushRegistration
     CmuxRemote
-    CmuxScreenKit
     CmuxVNCWebRTC
     GlassHost
     CmuxLiveCode
@@ -388,7 +388,7 @@ select_xcode() {
 
 # SDKROOT is the macOS SDK of the Xcode whose swiftc runs, for every phase.
 # Without it an xcrun shim picks its own: on 2026-10-07 the /usr/bin/python3
-# shim that starts hung_test_watchdog.py, with DEVELOPER_DIR=Xcode_26.6,
+# shim that starts hung_test_watchdog.py, with DEVELOPER_DIR=Xcode_27.2,
 # exported SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk (Swift
 # 6.4) to `swift test`, and every suite failed with "Invalid manifest" after a
 # good build. An SDKROOT from the environment is replaced: it may be that leak.
@@ -657,7 +657,7 @@ run_package_tests() {
     # share global process resources (CmuxPushRegistration: its URLProtocol
     # stubs, as when it was part of CmuxAuthRuntime); run each suite in its
     # own Swift Testing process.
-    CmuxAuthRuntime|CmuxIrohTransport|CmuxIrxTransport|CmuxPushRegistration)
+    CmuxAuthRuntime|CmuxPushRegistration)
       ./scripts/ci/run-swift-testing-suites.sh "$pkgdir" || return $?
       ;;
     *)
@@ -829,6 +829,14 @@ expand_each_filters() {
   SWIFT_BACKTRACE=enable=no python3 scripts/ci/run_with_timeout.py --timeout-seconds "${CMUX_SWIFT_TEST_SUITE_TIMEOUT_SECONDS:-300}" \
     -- swift test list ${configuration[@]+"${configuration[@]}"} --package-path "$package" --skip-build \
     < /dev/null > "$list" 2> "$discovery_log" || discovery_status=$?
+  # A toolchain/SDK mismatch first shows in discovery, whatever its exit: name it, as the test step does, before
+  # its lines read as "unrecognized Swift test discovery record" (base run 46008833629).
+  if cat "$list" >> "$discovery_log" && toolchain_mismatch "$discovery_log" "$package (swift test list)"; then
+    cat "$discovery_log" >&2
+    [ "$discovery_status" -ne 0 ] || discovery_status=1
+    record_suite_outcome discovery "$discovery_status" "$discovery_log"
+    exit "$discovery_status"
+  fi
   if [ "$discovery_status" -ne 0 ]; then
     cat "$discovery_log" >&2
     exit "$discovery_status"
@@ -1230,20 +1238,25 @@ compile_one() {
 }
 
 run_compile_tests() {
-  # The merge base may be missing from a shallow step checkout: fetch that one commit.
-  if ! git cat-file -e "$compile_base^{commit}" 2>/dev/null; then
-    local depth=()
-    [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=1)
-    git fetch --no-tags --no-write-fetch-head ${depth[@]+"${depth[@]}"} \
-      "$(git remote get-url origin 2>/dev/null || echo https://github.com/manaflow-ai/cmux.git)" "$compile_base" \
-      || { echo "compile-tests: could not fetch the merge base $compile_base" >&2; exit 3; }
-  fi
   local changed="$work/compile-tests-changed.txt" plan="$work/compile-tests-plan.txt"
-  git diff --no-renames --name-only "$compile_base" HEAD > "$changed" \
-    || { echo "compile-tests: no diff from $compile_base" >&2; exit 3; }
+  if [ "$compile_base" = --all ]; then
+    git ls-files > "$changed" || exit 3
+    echo "compile-tests: planning from all tracked paths"
+  else
+    # The merge base may be missing from a shallow step checkout: fetch that one commit.
+    if ! git cat-file -e "$compile_base^{commit}" 2>/dev/null; then
+      local depth=()
+      [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=1)
+      git fetch --no-recurse-submodules --no-tags --no-write-fetch-head ${depth[@]+"${depth[@]}"} \
+        "$(git remote get-url origin 2>/dev/null || echo https://github.com/manaflow-ai/cmux.git)" "$compile_base" \
+        || { echo "compile-tests: could not fetch the merge base $compile_base" >&2; exit 3; }
+    fi
+    git diff --no-renames --name-only "$compile_base" HEAD > "$changed" \
+      || { echo "compile-tests: no diff from $compile_base" >&2; exit 3; }
+    echo "compile-tests: $(wc -l < "$changed" | tr -d ' ') files changed since ${compile_base:0:12}"
+  fi
   python3 scripts/ci/compile_test_plan.py --changed-files "$changed" ${compile_skip[@]+"${compile_skip[@]}"} > "$plan" \
     || { echo "compile-tests: compile_test_plan.py failed" >&2; exit 3; }
-  echo "compile-tests: $(wc -l < "$changed" | tr -d ' ') files changed since ${compile_base:0:12}"
   if [ ! -s "$plan" ]; then
     echo "compile-tests: the change reaches no test target; nothing to compile."
     return 0

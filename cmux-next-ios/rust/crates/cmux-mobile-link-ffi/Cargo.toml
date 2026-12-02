@@ -22,6 +22,7 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+cmux-local-url.workspace = true
 async-trait = "0.1"
 cmux-auto-session.workspace = true
 # Wake on intent (src/cloud_wake.rs): the Mac's `wake_hint` rules.
@@ -33,15 +34,14 @@ cmux-bundle.workspace = true
 cmux-follow-cam.workspace = true
 cmux-mobile-auto.workspace = true
 cmux-mobile-core.workspace = true
-# The launch's last place (src/last_place.rs).
-cmux-mobile-last-place.workspace = true
 cmux-mobile-link.workspace = true
+# transport.tailnetCarrier's modes, read like the Mac (src/lan.rs, RFD 0164 T5).
+cmux-mobile-tailnet.workspace = true
 cmux-rd-ffi.workspace = true
 cmux-rd-link.workspace = true
 cmux-rd-proto.workspace = true
 # The screen stream's rules for Packages/Shared/CmuxVNCWebRTC (src/screen.rs: `screen_json`).
 cmux-rd-screen.workspace = true
-cmux-tab-snapshots.workspace = true
 cmux-terminal-prediction.workspace = true
 cmux-terminal-projection.workspace = true
 # The VNC client's rules for CmuxVNC (src/vnc.rs: `vnc_json`).
@@ -62,6 +62,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+unicode-normalization = "0.1"
 uniffi = "=0.31.1"
 url.workspace = true
 uuid.workspace = true

@@ -34,6 +34,8 @@ use std::time::Instant;
 use super::admission::LineAdmission;
 use super::*;
 
+use crate::server::remote_relay::MuxRemoteRelayExt;
+use crate::server::remote_relay::revocation::MuxRevocationExt;
 pub use cmux_link::stamp::LinkPeer as RemotePeer;
 
 /// How long the link has to send the whole stamp after it connects.
@@ -327,7 +329,7 @@ impl LineAdmission for RemoteAdmission {
         }
         // No peer-controlled frame has run yet. This field is never set by
         // set-client-info or any other request and dies with the connection.
-        let Ok(mut state) = mux.control_clients.state.lock() else { return false };
+        let Ok(mut state) = mux.control_clients().state.lock() else { return false };
         let Some(record) = state.clients.get_mut(&client) else { return false };
         record.native_vm_kind = self.native_vm_kind;
         true

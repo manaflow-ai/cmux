@@ -3,8 +3,8 @@
 //! defaults and the disk, observes its main-actor state, and asks here what each means.
 
 use cmux_cloud_start_core::moves::{
-    autosize, chat_moves, cli, folder, ledger, pin, place, priority, progress, seed, settle,
-    targets, wait,
+    asks, autosize, bridge, chat_moves, cli, folder, handoff, ledger, machine_update, pin, place,
+    priority, progress, seed, session_transfer, settle, sync_back, targets, wait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -79,6 +79,250 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
                 "answer": to_value(request.run.legacy_update_answer(&request.commit))?,
                 "lastLine": request.run.last_line(),
                 "failureDetail": request.run.failure_detail(),
+            })
+        }
+        // A machine update's outcome for the shared update policy, held to the build it asked for.
+        b"cloud_move_machine_update_outcome" => {
+            let ran: machine_update::Ran = read(request)?;
+            to_value(machine_update::checked(&ran))?
+        }
+        // The build `machine_update_unsupported` judged older: the exec update runs only then.
+        b"cloud_move_machine_update_legacy_judged" => {
+            let answer: cli::Answer = read(request)?;
+            json!({ "judged": machine_update::legacy_judged(&answer) })
+        }
+        // The "Update Machine" button's stop for its answer.
+        b"cloud_move_machine_update_stop" => {
+            let answer: cli::Answer = read(request)?;
+            to_value(machine_update::stop(&answer))?
+        }
+        // The legacy exec update's run: `plan` starts it; each exec's answer (`ran`, none when it
+        // threw) with the `state` it carried gives the next exec or the answer.
+        b"cloud_move_legacy_run" => {
+            #[derive(Deserialize)]
+            struct Request {
+                #[serde(default)]
+                plan: Option<machine_update::Plan>,
+                #[serde(default)]
+                state: Option<machine_update::State>,
+                #[serde(default)]
+                ran: Option<cli::ExecRun>,
+            }
+            let request: Request = read(request)?;
+            match (request.plan, request.state) {
+                (_, Some(state)) => to_value(machine_update::advance(state, request.ran.as_ref()))?,
+                (Some(plan), None) => to_value(machine_update::begin(&plan))?,
+                (None, None) => return Err(ERR_INVALID),
+            }
+        }
+        b"cloud_move_legacy_commands" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                pin: pin::Pin,
+                #[serde(default)]
+                script: String,
+                nonce: String,
+                #[serde(default)]
+                directory: Option<String>,
+                #[serde(default)]
+                wait_seconds: Option<u64>,
+                #[serde(default)]
+                expected: Option<String>,
+            }
+            let request: Request = read(request)?;
+            let directory = request.directory.as_deref().unwrap_or(machine_update::DIRECTORY);
+            json!({
+                "start": machine_update::start_command(&request.pin, &request.script, &request.nonce, directory, request.expected.as_deref()),
+                "wait": machine_update::wait_command(&request.nonce, directory, request.wait_seconds.unwrap_or(machine_update::WAIT_SECONDS)),
+                "install": machine_update::install_command(&request.pin),
+                "unit": machine_update::unit(&request.nonce),
+                "url": machine_update::url(&request.pin),
+            })
+        }
+        // Moving sessions between builds: a classic workspace's split tree.
+        b"cloud_move_transfer_layout" => {
+            #[derive(Deserialize)]
+            struct Request {
+                #[serde(default)]
+                layout: Value,
+                #[serde(default)]
+                terminals: usize,
+            }
+            let request: Request = read(request)?;
+            json!({ "layout": session_transfer::Layout::parse(&request.layout, request.terminals) })
+        }
+        // A classic peer's `surface.list` surfaces as movable items (the others dropped).
+        b"cloud_move_transfer_classic_items" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                #[serde(default)]
+                surfaces: Vec<Value>,
+                workspace: String,
+                #[serde(default)]
+                fallback_cwd: Option<String>,
+            }
+            let request: Request = read(request)?;
+            let items: Vec<_> = request
+                .surfaces
+                .iter()
+                .filter_map(|surface| {
+                    session_transfer::classic_item(
+                        surface,
+                        &request.workspace,
+                        request.fallback_cwd.as_deref(),
+                    )
+                })
+                .collect();
+            json!({ "items": items })
+        }
+        // A peer's `system.identify` answer; `identity` null for this build itself.
+        b"cloud_move_transfer_identity" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                #[serde(default)]
+                answer: Value,
+                own_pid: i64,
+            }
+            let request: Request = read(request)?;
+            json!({ "identity": session_transfer::identity(&request.answer, request.own_pid) })
+        }
+        // A chat move: its acpmux arguments, its session here, what its failure means.
+        b"cloud_move_transfer_chat" => {
+            #[derive(Deserialize)]
+            struct Request {
+                session: String,
+                to: String,
+                #[serde(default)]
+                interrupt: bool,
+                #[serde(default)]
+                cwd: Option<String>,
+            }
+            let request: Request = read(request)?;
+            json!({ "arguments": session_transfer::transfer_arguments(&request.session, &request.to, request.interrupt, request.cwd.as_deref()) })
+        }
+        b"cloud_move_transfer_chat_result" => {
+            #[derive(Deserialize)]
+            struct Request {
+                session: String,
+                #[serde(default)]
+                status: i32,
+                #[serde(default)]
+                stdout: String,
+                #[serde(default)]
+                stderr: String,
+            }
+            let request: Request = read(request)?;
+            if request.status == 0 {
+                json!({ "session": session_transfer::moved_session(&request.stdout, &request.session) })
+            } else {
+                json!({ "failure": session_transfer::acpmux_failure(&request.stderr, request.status) })
+            }
+        }
+        // Reopening a terminal: the SSH command, and whether a peer's error means an older build.
+        b"cloud_move_transfer_ssh_command" => {
+            #[derive(Deserialize)]
+            struct Request {
+                target: String,
+            }
+            let request: Request = read(request)?;
+            json!({ "command": session_transfer::ssh_command(&request.target) })
+        }
+        b"cloud_move_transfer_missing_method" => {
+            #[derive(Deserialize)]
+            struct Request {
+                code: String,
+            }
+            let request: Request = read(request)?;
+            json!({ "missing": session_transfer::is_missing_transfer_method(&request.code) })
+        }
+        // Move to Cloud's ask card (CloudMoveAsks): a new ask, a started, ended or unfinished
+        // move, an answer and whether an agent's target is its own chat.
+        b"cloud_move_ask_open" => to_value(asks::open(read(request)?))?,
+        b"cloud_move_ask_started" => {
+            #[derive(Deserialize)]
+            struct Request {
+                always: bool,
+            }
+            let request: Request = read(request)?;
+            to_value(asks::started(request.always))?
+        }
+        b"cloud_move_ask_ended" => {
+            #[derive(Deserialize)]
+            struct Request {
+                failed: bool,
+                #[serde(default)]
+                retry: bool,
+            }
+            let request: Request = read(request)?;
+            json!({ "card": asks::ended(request.failed, request.retry) })
+        }
+        b"cloud_move_ask_unfinished" => {
+            #[derive(Deserialize)]
+            struct Request {
+                show: bool,
+            }
+            let request: Request = read(request)?;
+            to_value(asks::unfinished(request.show))?
+        }
+        b"cloud_move_ask_answer" => to_value(asks::answer(read(request)?))?,
+        b"cloud_move_ask_own_target" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                kind: Option<String>,
+                id: Option<String>,
+                tab: String,
+                resource: Option<String>,
+            }
+            let request: Request = read(request)?;
+            json!({ "own": asks::own_target(request.kind.as_deref(), request.id.as_deref(), &request.tab, request.resource.as_deref()) })
+        }
+        // Transfer to This Mac's menu row and `path`, and a hand-off turn's pane and refusal codes.
+        b"cloud_move_transfer_hidden" => {
+            #[derive(Deserialize)]
+            struct Request {
+                host: Option<String>,
+                session: Option<String>,
+                #[serde(default)]
+                moved: bool,
+            }
+            let request: Request = read(request)?;
+            json!({ "hidden": handoff::transfer_hidden(request.host.as_deref(), request.session.as_deref(), request.moved) })
+        }
+        b"cloud_move_transfer_folder" => {
+            #[derive(Deserialize)]
+            struct Request {
+                path: Option<String>,
+                home: String,
+            }
+            let request: Request = read(request)?;
+            to_value(handoff::transfer_folder(request.path.as_deref(), &request.home))?
+        }
+        b"cloud_move_handoff_owns" => {
+            #[derive(Deserialize)]
+            struct Request {
+                recorded: Option<String>,
+                asked: String,
+            }
+            let request: Request = read(request)?;
+            json!({ "owns": handoff::owns_session(request.recorded.as_deref(), &request.asked) })
+        }
+        b"cloud_move_handoff_refusal" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                cloud_allowed: bool,
+                signed_in: bool,
+                loaded_current: bool,
+                code: Option<String>,
+            }
+            let request: Request = read(request)?;
+            json!({
+                "refusal": handoff::refusal(request.cloud_allowed, request.signed_in, request.loaded_current),
+                "storeCode": handoff::store_code(request.code.as_deref()),
             })
         }
         // The legacy update's pin: the bundled manifest's for `build`, else the CLI's answer.
@@ -211,6 +455,34 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             } else {
                 json!({ "retries": to_value(ledger::retries(request.stored.as_deref()))? })
             }
+        }
+        // RFD 0211: whether anything may come back into a folder here (Bring Back Local hides when
+        // not). The files are cmux-tui's (`cmux link project sync-back|read-only`, the policy).
+        b"cloud_move_sync_back" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                state_dir: Option<std::path::PathBuf>,
+                folder: std::path::PathBuf,
+            }
+            let request: Request = read(request)?;
+            let state = request.state_dir.as_deref();
+            let text = |name: &str| {
+                state
+                    .and_then(|state| std::fs::read_to_string(state.join(name)).ok())
+                    .unwrap_or_default()
+            };
+            let policy_path = match std::env::var_os(sync_back::POLICY_ENV) {
+                Some(path) if !path.is_empty() => Some(std::path::PathBuf::from(path)),
+                _ => state.map(|state| state.join(sync_back::POLICY_FILE)),
+            };
+            let policy: Option<Value> = policy_path
+                .and_then(|path| std::fs::read(path).ok())
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+            let folder = std::fs::canonicalize(&request.folder).unwrap_or(request.folder);
+            let off = text(sync_back::SYNC_BACK_OFF_LIST);
+            let read_only = text(sync_back::READ_ONLY_LIST);
+            to_value(sync_back::answer(policy.as_ref(), &off, &read_only, &folder))?
         }
         b"cloud_move_moved_chats" => {
             #[derive(Deserialize)]
@@ -385,6 +657,14 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let failure: wait::StartFailure = read(request)?;
             json!({ "dropped": wait::link_dropped(&failure) })
         }
+        b"cloud_move_restart_pauses" => {
+            let failure: wait::StartFailure = read(request)?;
+            json!({ "pausesMs": wait::restart_pauses_ms(&failure) })
+        }
+        b"cloud_move_link_stale" => {
+            let failure: wait::StartFailure = read(request)?;
+            json!({ "stale": wait::link_stale(&failure) })
+        }
         b"cloud_move_outdated_refusal" => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
@@ -544,15 +824,37 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let request: Request = read(request)?;
             to_value(place::view(&request.flow, request.now_ms))?
         }
+        // The Auto rule on the daemon's host budget verdict (memory, battery, over budget) and
+        // the app's own sleep, disk and idle readings; `shadowLine`, when the verdict alone would
+        // move the chat, is the line the app appends to `auto-shadow.jsonl`.
         b"cloud_move_place_auto" => {
             #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
             struct Request {
                 mode: place::Mode,
                 chat: place::ChatState,
-                signals: place::Signals,
+                #[serde(default)]
+                session: String,
+                #[serde(default)]
+                now_ms: u64,
+                own: place::verdict::Own,
+                #[serde(default)]
+                verdict: Option<place::verdict::Verdict>,
             }
             let request: Request = read(request)?;
-            to_value(place::auto(request.mode, &request.chat, &request.signals))?
+            let judgment = place::verdict::judge(
+                request.mode,
+                &request.chat,
+                &request.own,
+                &request.session,
+                request.verdict.as_ref(),
+            );
+            let line = place::verdict::shadow_line(request.now_ms, &request.session, &judgment);
+            let mut answer = to_value(judgment)?;
+            if let (Some(line), Some(obj)) = (line, answer.as_object_mut()) {
+                obj.insert("shadowLine".into(), Value::String(line));
+            }
+            answer
         }
         b"cloud_move_place_evacuate" => {
             #[derive(Deserialize)]
@@ -596,6 +898,30 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
                 request.before.as_deref(),
                 &request.machines,
             ))?
+        }
+        // Move to Cloud's done toast, with how the folder landed (hq RFD 0066 piece 1, look C).
+        b"cloud_move_landed_toast" => {
+            #[derive(Deserialize)]
+            struct Request {
+                moved: String,
+                landed: Option<cmux_cloud_start_core::moves::landed::Landed>,
+            }
+            let request: Request = read(request)?;
+            json!({ "toast": to_value(cmux_cloud_start_core::moves::landed::toast(&request.moved, request.landed.as_ref()))? })
+        }
+        // The bridging steps behind a moved chat (`moves/bridge.rs`): `line` is the last line of
+        // `cmux link project sync-status --follow` (none before its first).
+        b"cloud_move_bridge" => {
+            #[derive(Deserialize)]
+            struct Request {
+                #[serde(default)]
+                line: Option<String>,
+                #[serde(default)]
+                names: bridge::Names,
+            }
+            let request: Request = read(request)?;
+            let line = request.line.as_deref().and_then(bridge::read);
+            to_value(bridge::view(line.as_ref(), &request.names))?
         }
         b"cloud_move_place_steps" => {
             let steps: Vec<_> = place::Step::ALL

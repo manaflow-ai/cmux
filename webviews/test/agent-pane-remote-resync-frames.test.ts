@@ -16,10 +16,14 @@
 // chat that leaves the list for good still says so once the hold ends.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import { resetKeptTailsForTests } from "../src/agent-session/acpmux/tailCache";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
+const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
+const { eventKindsFilter } = await importWithDom(() => import("./support/eventKinds"));
+const { resetKeptTailsForTests } = await importWithDom(() => import("../src/agent-session/acpmux/tailCache"));
 
 const START = Date.UTC(2026, 10, 7, 7, 0, 0);
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -186,8 +190,10 @@ class Daemon {
         generation: this.createdAt,
         lastSeq: this.copy?.lastSeq ?? last,
       });
+    // A read of named kinds only (the turn-end read before a page) gets only those (support/eventKinds.ts).
+    const ofKinds = eventKindsFilter(p.kinds);
     if (message.method === "_acpmux/events" && p.beforeSeq !== undefined) {
-      const older = this.log.filter((event) => event.seq < Number(p.beforeSeq));
+      const older = this.log.filter((event) => event.seq < Number(p.beforeSeq) && ofKinds(event));
       const events = older.slice(-Number(p.limit ?? 400));
       return result({ events, hasMore: events.length < older.length, lastSeq: last });
     }
@@ -197,7 +203,7 @@ class Daemon {
         this.heldReads.push({
           afterSeq: Number(p.afterSeq ?? 0),
           answer: () => {
-            const events = this.log.filter((event) => event.seq > Number(p.afterSeq ?? 0));
+            const events = this.log.filter((event) => event.seq > Number(p.afterSeq ?? 0) && ofKinds(event));
             this.onmessage?.({
               data: JSON.stringify({ jsonrpc: "2.0", id: read.id, result: { events, hasMore: false, lastSeq: last } }),
             });
@@ -223,10 +229,10 @@ class Daemon {
         });
       if (this.emptyPages) return result({ events: [], hasMore: true, lastSeq: last });
       if (this.pagesBehind) {
-        const events = this.log.filter((event) => event.seq === Number(p.afterSeq ?? 0));
+        const events = this.log.filter((event) => event.seq === Number(p.afterSeq ?? 0) && ofKinds(event));
         return result({ events, hasMore: true, lastSeq: last });
       }
-      const events = this.log.filter((event) => event.seq > Number(p.afterSeq ?? 0));
+      const events = this.log.filter((event) => event.seq > Number(p.afterSeq ?? 0) && ofKinds(event));
       return result({ events, hasMore: false, lastSeq: last });
     }
     result({});
@@ -254,8 +260,14 @@ afterEach(() => {
 
 /// The tab's chat open with its rows on screen; each new socket is a new `Daemon` on the same log.
 /// `down`: its machine is down from the first socket, so the rows are the Mac's copy of it.
-async function openChat(log?: Daemon["log"], down = false, copy?: Daemon["copy"]) {
-  resetKeptTailsForTests();
+async function openChat(
+  log?: Daemon["log"],
+  down = false,
+  copy?: Daemon["copy"],
+  { relaunch = false }: { relaunch?: boolean } = {},
+) {
+  // A relaunched page keeps the tails the page before it wrote.
+  if (!relaunch) resetKeptTailsForTests();
   const daemons: Daemon[] = [];
   let state:
     | Pick<Daemon, "down" | "createdAt" | "listed" | "heldAttaches" | "heldReads" | "keepLog" | "log" | "copy">
@@ -818,4 +830,113 @@ test("the machine back with a slow read of the records it missed draws no hole w
     if (text.includes("missed 24.")) expect(text).toContain("missed 17.");
   }
   expect(JSON.stringify(chat.drawn.at(-1)!.rows)).toContain("missed 17.");
+});
+
+// settled-page bench, chat_switch (Leo, 2026-11-21: "workspace switch, opening a recent workspace, chat
+// switch and restart reach a settled page ... within 2x of a derived bound"): a chat opened again is
+// refolded from its kept tail; each row that came out unchanged is the object the pane drew when the
+// chat was left, so the pane's per-row work (shaped turns, drawn heights, memoized rows) is not redone.
+test("a chat left and opened again from its kept tail draws the row objects it was left with", async () => {
+  const chat = await openChat();
+  const client = chat.client as any;
+  const tail = client.currentTail();
+  expect(client.rememberCurrentTail()).toBeDefined();
+  // Another chat on screen: this one's rows are gone from the client.
+  const other = [prompt(901), reply(902, "another chat's reply")].map((record) => ({
+    ...record,
+    sessionId: "other-chat",
+  }));
+  client.drawKeptTail("other-chat", {
+    ...tail,
+    events: other,
+    summary: { ...tail.summary, sessionId: "other-chat" },
+    queue: [],
+  });
+  expect((client.rows.sorted() as AcpmuxRow[]).map((row) => row.id)).not.toEqual(chat.shown.rows.map((row) => row.id));
+  expect(client.drawKeptTail(SESSION, { ...tail, queue: [] })).toBeGreaterThan(0);
+  const now = client.rows.sorted() as AcpmuxRow[];
+  const before = new Map(chat.shown.rows.map((row) => [row.id, row]));
+  expect(now.map((row) => row.id)).toEqual(chat.shown.rows.map((row) => row.id));
+  expect(now.filter((row) => before.get(row.id) !== row).map((row) => row.id)).toEqual([]);
+});
+
+// Leo, 2026-11-30: "I mean, just preserve the thing that was there before. Why are you re-rendering so
+// much stuff? Like, why are you tearing it down unnecessarily?" His NIGHTLY's flicker log had a
+// `transcript-replace` with `blank: true` (cause "peer back: read again"): a re-read of the chat on
+// screen that took longer than the switch hold (1.5 s) drew an empty transcript until the attach
+// answered. A chat with rows on screen keeps them while its own re-read is out, however long it takes.
+for (const [name, start] of [
+  ["the chat is picked again", (chat: Awaited<ReturnType<typeof openChat>>) => void chat.client.select(SESSION)],
+  ["the socket to acpmux reconnects", (chat: Awaited<ReturnType<typeof openChat>>) => chat.daemon().drop()],
+] as const)
+  test(`${name} with an attach slower than the hold: the rows on screen stay, never an empty frame`, async () => {
+    const chat = await openChat();
+    const sockets = chat.daemon();
+    sockets.heldAttaches = [];
+    const from = chat.drawn.length;
+    start(chat);
+    await until(() => (chat.daemon().heldAttaches?.length ?? 0) > 0, "the held attach");
+    // fixed-wait: the attach must stay out past a switch's 1.5 s hold, which runs on real timers.
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    const daemon = chat.daemon();
+    const held = daemon.heldAttaches ?? [];
+    daemon.heldAttaches = undefined;
+    for (const answer of held) answer();
+    await flush();
+    const { empty, left } = frames(chat.drawn, from, chat.shown);
+    expect(empty).toBe(0);
+    expect(left).toEqual([]);
+    expect(chat.drawn.at(-1)!.sessionId).toBe(SESSION);
+    expect(chat.client.transcriptReplaces(SESSION)).toBe(0);
+  });
+
+// Relaunch (Leo, 2026-11-30: "After relaunch, like it shows me the cached thing and then it busts it by
+// re-rendering it"): a new page opens the chat from the tail the page before it kept; the kept rows draw
+// first, and the attach lands on those row objects, with no empty frame, no row left out and no full
+// replace.
+test("a relaunched page draws the kept tail first and the attach lands on its row objects", async () => {
+  const before = await openChat();
+  expect((before.client as any).rememberCurrentTail()).toBeDefined();
+  before.client.close();
+  const chat = await openChat(undefined, false, undefined, { relaunch: true });
+  const first = chat.drawn.find((snapshot) => snapshot.rows.length > 0)!;
+  expect(first.rows.map((row) => row.id)).toEqual(before.shown.rows.map((row) => row.id));
+  await flush();
+  const { empty, left, rebuilt } = frames(chat.drawn, chat.drawn.indexOf(first), first);
+  expect(empty).toBe(0);
+  expect(left).toEqual([]);
+  expect(rebuilt).toEqual([]);
+  expect(chat.client.transcriptReplaces(SESSION)).toBe(0);
+});
+
+// The case in Leo's flicker log ("peer back: read again", `blank: true`): an attach failed with the
+// machine down, the Mac had no copy of it to draw, and the row says the machine is back, so the chat is
+// read again from nothing (direct.ts `attachIfBack`). Any frame drawn while that read was out past the hold
+// (here the row changing) drew an empty transcript; the rows on screen now stay until the read draws.
+test("a chat read again when its machine comes back keeps its rows while that read is slow", async () => {
+  const chat = await openChat();
+  const client = chat.client as any;
+  const daemon = chat.daemon();
+  daemon.heldAttaches = [];
+  const from = chat.drawn.length;
+  client.copyBack = SESSION;
+  const read = client.attachIfBack(SESSION, client.selectionGeneration) as Promise<boolean>;
+  await until(() => (daemon.heldAttaches?.length ?? 0) > 0, "the read again");
+  // fixed-wait: the read stays out past a switch's 1.5 s hold, which runs on real timers.
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
+  // The row changes while the read is still out: a frame is drawn.
+  daemon.announce();
+  await flush();
+  const waiting = chat.drawn.slice(from);
+  expect(waiting.length).toBeGreaterThan(0);
+  const { empty, left } = frames(chat.drawn, from, chat.shown);
+  expect(empty).toBe(0);
+  expect(left).toEqual([]);
+  const held = daemon.heldAttaches ?? [];
+  daemon.heldAttaches = undefined;
+  for (const answer of held) answer();
+  expect(await read).toBe(true);
+  await flush();
+  expect(chat.drawn.slice(from).filter((snapshot) => snapshot.rows.length === 0)).toEqual([]);
+  expect(chat.drawn.at(-1)!.rows.length).toBeGreaterThan(0);
 });

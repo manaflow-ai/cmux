@@ -16,6 +16,10 @@
   flex-direction: column;
   gap: 0;
 }
+/* Holds the place of a LazyVStack's unmounted children (SceneRenderer.tsx LazySpacer). */
+.cmux-app-scene-lazy-spacer {
+  flex: none;
+}
 .cmux-app-scene-hstack {
   display: flex;
   flex-direction: row;
@@ -34,6 +38,8 @@
 .cmux-app-scene-zstack > :has(.cmux-app-scene-spacer) {
   justify-self: stretch;
 }
+/* No box of their own, so a LazyVStack measures these by their children (SceneRenderer.tsx CONTENTS_WRAPPER):
+ * keep the two lists the same. */
 .cmux-app-scene-group,
 .cmux-app-scene-foreach,
 .cmux-app-scene-context {
@@ -175,12 +181,27 @@
   font: inherit;
   caret-color: var(--cmux-caret);
 }
+/* A TextField takes its row's free space, as SwiftUI's does, so its placeholder is not cut short. */
+.cmux-app-scene-hstack > .cmux-app-scene-textfield {
+  flex: 1 1 0;
+  min-width: 0;
+}
+/* A Menu's title with a chevron after it (cmux's filter reads "All" and a down chevron), on the row's baseline. */
+.cmux-app-scene-menu-trigger {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.cmux-app-scene-menu-chevron {
+  align-self: center;
+  opacity: 0.7;
+}
 .cmux-app-scene-field::placeholder {
   color: var(--agent-muted);
 }
 .cmux-app-scene-circle,
 .cmux-app-scene-capsule {
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
 }
 .cmux-app-scene-roundedrectangle {
   border-radius: var(--grid-base);
@@ -510,7 +531,7 @@
   width: 100%;
   height: var(--grid-base);
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--agent-control);
 }
 .cmux-app-scene-progress-fill {
@@ -654,6 +675,13 @@
   }
 }
 
+/* `Icon("harness:<id>")`: the agent's mark, centered in the symbol's box. */
+.cmux-app-scene-harness {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
 .cmux-app-scene-move-row {
   position: relative;
 }

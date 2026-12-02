@@ -10,6 +10,7 @@ import { LINE_DWELL_MS, Thinking } from "./Thinking";
 import { WorkingFor } from "./WorkingFor";
 import { StatusVerbContext } from "../statusVerbs";
 import { WaitingOnContext } from "./waitingOn";
+import { LiveReconnectingContext } from "./reconnectingLine";
 import { setChatDisplay } from "../chatDisplay";
 import { WRITING_MS } from "./thinkingModel";
 import { settleReact } from "../../../../test/support/domTeardown";
@@ -155,7 +156,7 @@ test("unreachable and subagent states remain factual with custom verbs", () => {
   expect(container.querySelector("[data-retrying]")).not.toBeNull();
   expect(container.textContent).not.toContain("Imagining");
   act(() => root!.render(<Thinking liveState="subagents" liveAgents={2} />));
-  expect(container.textContent).toContain("Waiting on 2 subagents");
+  expect(container.querySelector(".acpmux-live-count")?.getAttribute("aria-label")).toBe("Waiting on 2 subagents");
   expect(container.textContent).not.toContain("Imagining");
 });
 
@@ -169,7 +170,9 @@ test("waiting on a subagent times the wait, not the whole turn (Leo, 2026-11-20:
     ),
   );
   const line = container.querySelector(".cv-worked")!;
-  expect(line.textContent).toContain("Waiting on 1 subagent");
+  // The wait is the mark and its count (Leo, 2026-11-23: ""running" doesn't need text"), named on hover.
+  expect(line.textContent).not.toContain("Waiting");
+  expect(line.querySelector(".acpmux-live-count")?.getAttribute("title")).toBe("Waiting on 1 subagent");
   // The default look shows one clock: the wait's, never the turn's 7m 39s.
   expect(line.textContent).not.toContain("7m 39s");
   expect(container.querySelector(".cv-worked__time")?.textContent).toBe("2m");
@@ -284,7 +287,7 @@ test("the words back after a retry roll nothing in, and no old words rise again"
   expect(container.querySelector("output.cv-thinking")?.hasAttribute("data-roll")).toBe(false);
 });
 
-test("the needs-input dot grows in only when an ask opens under a drawn line, and shrinks out once answered", () => {
+test("no needs-input dot: not while an ask waits, not when it opens under a drawn line, not once answered", () => {
   const at = (waiting?: "permission") =>
     act(() =>
       root!.render(
@@ -294,13 +297,12 @@ test("the needs-input dot grows in only when an ask opens under a drawn line, an
       ),
     );
   at("permission");
-  expect(container.querySelector(".cv-needs-input-glyph")).not.toBeNull();
-  expect(container.querySelector(".cv-needs-input-glyph.is-asked")).toBeNull();
+  expect(container.querySelector(".cv-waiting")).not.toBeNull();
+  expect(container.querySelector(".cv-needs-input-glyph")).toBeNull();
   at();
-  expect(container.querySelector(".cv-needs-input-glyph.is-answered")).not.toBeNull();
+  expect(container.querySelector(".cv-needs-input-glyph")).toBeNull();
   at("permission");
-  expect(container.querySelector(".cv-needs-input-glyph.is-asked")).not.toBeNull();
-  expect(container.querySelector(".cv-needs-input-glyph.is-answered")).toBeNull();
+  expect(container.querySelector(".cv-needs-input-glyph")).toBeNull();
 });
 
 /// A transcript's live line pulse (liveLinePulse.ts) driven by hand: `emit` stands for a chunk the line
@@ -362,4 +364,80 @@ test("a late draw bringing a key the pulse already heard does not start its Writ
   } finally {
     jest.useRealTimers();
   }
+});
+
+test("reconnecting replaces a stale Waiting on the model line and hides the fake timer", () => {
+  const T0 = 1_000_000;
+  const now = () => T0 + 120_000;
+  act(() =>
+    root!.render(
+      <LiveReconnectingContext.Provider value="Reconnecting to cloud-chats-5…">
+        <Thinking
+          since={T0}
+          now={now}
+          heardAt={T0}
+          heardKey="h:1"
+          liveWait={{ kind: "step", step: "Commit test then fix" }}
+          turnTotal
+        />
+      </LiveReconnectingContext.Provider>,
+    ),
+  );
+  const el = container.querySelector(".cv-worked")!;
+  expect(el.hasAttribute("data-reconnecting")).toBe(true);
+  expect(el.textContent).toContain("Reconnecting to cloud-chats-5");
+  expect(el.textContent).not.toContain("Waiting on the model");
+  expect(container.querySelector(".cv-worked__time")).toBeNull();
+  expect(container.querySelector(".cv-worked__own")).toBeNull();
+
+  act(() =>
+    root!.render(
+      <LiveReconnectingContext.Provider value="Reconnecting…">
+        <Thinking since={T0} now={now} heardAt={T0} heardKey="h:1" turnTotal />
+      </LiveReconnectingContext.Provider>,
+    ),
+  );
+  expect(container.querySelector(".cv-worked")?.textContent).toContain("Reconnecting");
+  expect(container.querySelector(".cv-worked")?.textContent).not.toContain("Waiting on the model");
+
+  // Waiting on the person still takes precedence over reconnecting.
+  act(() =>
+    root!.render(
+      <WaitingOnContext.Provider value="permission">
+        <LiveReconnectingContext.Provider value="Reconnecting to cloud-chats-5…">
+          <Thinking since={T0} now={now} heardAt={T0} heardKey="h:1" turnTotal />
+        </LiveReconnectingContext.Provider>
+      </WaitingOnContext.Provider>,
+    ),
+  );
+  expect(container.querySelector(".cv-worked")?.hasAttribute("data-reconnecting")).toBe(false);
+  expect(container.querySelector("[data-waiting='permission']")).not.toBeNull();
+
+  // WorkingFor also replaces its ticking clock with Reconnecting.
+  const row: AcpmuxRow = { id: "working", version: 1, at: T0, kind: "working", thinkingNow: true };
+  act(() =>
+    root!.render(
+      <LiveReconnectingContext.Provider value="Reconnecting to cloud-chats-5…">
+        <WorkingFor row={row} now={now} />
+      </LiveReconnectingContext.Provider>,
+    ),
+  );
+  expect(container.querySelector("[data-reconnecting]")?.textContent).toContain("Reconnecting to cloud-chats-5");
+  expect(container.querySelector(".cv-worked__time")).toBeNull();
+});
+
+test("under a Working for header, Reconnecting is said once: the header says it, the live line does not", () => {
+  const T0 = 1_000_000;
+  const now = () => T0 + 120_000;
+  const row: AcpmuxRow = { id: "working", version: 1, at: T0, kind: "working", thinkingNow: true };
+  act(() =>
+    root!.render(
+      <LiveReconnectingContext.Provider value="Reconnecting…">
+        <WorkingFor row={row} now={now} />
+        <Thinking since={T0} now={now} heardAt={T0} heardKey="h:1" turnTotal headed />
+      </LiveReconnectingContext.Provider>,
+    ),
+  );
+  expect(container.querySelectorAll("[data-reconnecting]")).toHaveLength(1);
+  expect(container.textContent?.match(/Reconnecting/g)).toHaveLength(1);
 });

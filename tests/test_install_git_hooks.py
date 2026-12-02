@@ -2291,7 +2291,14 @@ mkdir -p node_modules/.bin
         # Each source a stamp reads is an input post-merge refuses to trust when it differs from the trusted branch.
         self.git("update-ref", "refs/remotes/origin/main", newer)
         for entry in [self.COPY_INPUTS, *self.copy_sources()]:
-            path = self.repo / (entry + "prepush-gate.py" if entry.endswith("/") else entry)
+            path = self.repo / entry
+            if entry.endswith("/"):
+                # A folder entry is dirtied through one of its files (the gate for scripts/cmux-next/); a folder the
+                # fixture has no file in (classic-ids-baseline.d/, #68900) has nothing to dirty.
+                files = sorted(p for p in path.glob("*") if p.is_file())
+                if not files:
+                    continue
+                path = path / "prepush-gate.py" if (path / "prepush-gate.py").is_file() else files[0]
             reviewed = path.read_bytes()
             try:
                 path.write_bytes(reviewed + b"\n# dirty candidate\n")
@@ -2873,6 +2880,80 @@ class ChildPathStubNamesTests(unittest.TestCase):
         self.assertIn("pre-commit: ", stderr.getvalue())
         self.assertIn(os.path.join(self.resolver["NOT_LISTED"], "probe"), stderr.getvalue())
         self.assertIn(os.strerror(errno.EACCES), stderr.getvalue())
+
+    def test_the_same_tools_reuse_one_directory_and_make_no_new_paths(self):
+        """macOS fseventsd keeps every path it has seen until reboot; a new directory of a link per PATH
+        name each commit was one of the busiest makers of new paths on cosmic-gray (2026-11-24)."""
+        entry = self.path_dir("bin", "probe", "other")
+        first = self.child_path(entry)
+        inode = os.lstat(first / self.resolver["NOT_LISTED"] / "probe").st_ino
+        made = []
+        real_symlink = os.symlink
+
+        def count(target, path, *args, **kwargs):
+            made.append(path)
+            return real_symlink(target, path, *args, **kwargs)
+
+        with mock.patch.object(os, "symlink", count):
+            second = self.child_path(entry)
+        self.assertEqual(second, first)
+        self.assertEqual(made, [], "a reused directory makes no link")
+        self.assertEqual(os.lstat(second / self.resolver["NOT_LISTED"] / "probe").st_ino, inode)
+        self.assertEqual(sorted(os.listdir(self.temp)), [first.name])
+        self.assertEqual(os.lstat(first).st_mode & 0o777, 0o700)
+        self.assertEqual(self.stub_kind(first, "probe"), "not-listed")
+
+    def test_acpmux_sessions_of_one_user_share_one_directory(self):
+        """Each acpmux session has its own TMPDIR (/tmp/acpmux-<uid>/t/<daemon>/<session>);
+        a directory kept there was one per session (cherry-chi-2, 2026-11-30: 110 copies,
+        283k inodes, /tmp out of inodes). It goes in the per-user directory above them."""
+        entry = self.path_dir("bin", "probe")
+        user = self.root / "acpmux-user"
+        made = []
+        for session in ("one", "two"):
+            folder = user / "t" / "daemon" / session
+            folder.mkdir(parents=True)
+            for level in (user, user / "t", user / "t" / "daemon", folder):
+                level.chmod(0o700)
+            with mock.patch.object(tempfile, "tempdir", str(folder / "claude")), \
+                    mock.patch.dict(os.environ, {"ACPMUX_SESSION_TMPDIR": str(folder)}):
+                (folder / "claude").mkdir()
+                made.append(self.child_path(entry))
+        self.assertEqual(made[0], made[1])
+        self.assertEqual(made[0].parent, user)
+        self.assertEqual(os.listdir(user / "t" / "daemon" / "one" / "claude"), [])
+
+    def test_a_session_tmpdir_left_for_another_is_not_shared(self):
+        entry = self.path_dir("bin", "probe")
+        folder = self.root / "acpmux-user" / "t" / "daemon" / "one"
+        folder.mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"ACPMUX_SESSION_TMPDIR": str(folder)}):
+            shims = self.child_path(entry)
+        self.assertEqual(shims.parent, self.temp)
+
+    def test_a_new_tool_on_path_gets_a_new_directory(self):
+        entry = self.path_dir("bin", "probe")
+        first = self.child_path(entry)
+        (Path(entry) / "added").write_text("#!/bin/sh\nexit 0\n")
+        (Path(entry) / "added").chmod(0o755)
+        second = self.child_path(entry)
+        self.assertNotEqual(second, first)
+        self.assertEqual(self.stub_kind(second, "added"), "not-listed")
+
+    def test_a_tampered_directory_is_made_again_never_reused(self):
+        entry = self.path_dir("bin", "probe")
+        first = self.child_path(entry)
+        planted = first / "planted"
+        planted.symlink_to("/bin/sh")
+        stub = first / ".stub" / "not-listed"
+        again = self.child_path(entry)
+        self.assertEqual(again, first)
+        self.assertFalse(os.path.lexists(planted))
+        stub.chmod(0o755)
+        stub.write_text("#!/bin/sh\nexec /bin/sh\n")
+        again = self.child_path(entry)
+        self.assertIn("exit 127", (again / ".stub" / "not-listed").read_text())
+        self.assertEqual(sorted(os.listdir(self.temp)), [first.name])
 
 # Detector: every command the pre-commit hook runs is a shell builtin, a function
 # the hook defines, or a tool the hook's one resolver (resolve_tool) returned.

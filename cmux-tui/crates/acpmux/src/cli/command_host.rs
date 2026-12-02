@@ -25,6 +25,16 @@ pub enum PeerCmd {
         /// Only this machine.
         name: Option<String>,
     },
+    /// Round trips to one of your machines the hub lists (`machine ls` shows `via hub`) through
+    /// its echo service, on one stream of the same carrier circuit every other call to it rides:
+    /// the stream's opening, each round trip, and p50/p95/p99. Changes nothing there.
+    Echo {
+        /// The machine's name as `machine ls` lists it, or its daemonId.
+        name: String,
+        /// How many round trips (1 to 1000).
+        #[arg(long, short = 'n', default_value_t = 20)]
+        count: u32,
+    },
     /// Which machine new work would go to, and why; changes nothing. This machine
     /// and each one you added, weighed by its room (RAM, cores less load, disk,
     /// lane cap) and its role in fleet-registry.json, from the readings the links
@@ -35,12 +45,29 @@ pub enum PeerCmd {
         /// For a build or test suite: only build machines.
         #[arg(long)]
         build: bool,
+        /// Leave this machine out (repeatable): one that just refused a start you made from
+        /// the pick, as `new --machine auto` leaves out a machine whose remote chain refused it.
+        #[arg(long, value_name = "MACHINE")]
+        skip: Vec<String>,
     },
     /// The lane hosts as one cell (RFD 0181): each one's live sessions against its lane cap,
     /// the hosts past it, and the ones fleet-registry.json keeps work off (held or stopped)
     /// while sessions still run there. Read-only: it reads the fleet listing `acpmux ls` reads
     /// and the registry, and changes nothing.
     Cells,
+    /// A transfer to a machine failed (a launcher's scp or ssh to its pick): `machine pick`
+    /// passes it over for 10 minutes, then tries it again. `--clear` forgets the failure once
+    /// it answers. A file in acpmux's home on this machine (`placement/reach.rs`).
+    Unreachable {
+        /// The machine the transfer could not reach.
+        name: String,
+        /// What failed, shown in the pick's reason.
+        #[arg(long)]
+        why: Option<String>,
+        /// It answers again: forget its failure.
+        #[arg(long)]
+        clear: bool,
+    },
     /// Whether a machine is dedicated: it runs agents with no per-session
     /// sandbox, the VM is the boundary (vmHost). Claude runs there without the
     /// sandbox only for a session whose caller asked, once the Cloud API said
@@ -68,6 +95,34 @@ pub enum PeerCmd {
         watch: bool,
         #[command(flatten)]
         lines: crate::host_load_watch::Lines,
+    },
+    /// This machine's working set, measured (RFD 0182 B11): asks the kernel to reclaim a small
+    /// step of a cgroup's memory at a time (`memory.reclaim`) and stops once the pages it takes
+    /// come straight back (refaults) or nothing more can be reclaimed; the size left is the
+    /// working set, as JSON. Default cgroup: this user's `acpmuxsessions.slice`. It costs the
+    /// refaults it causes, so run it on an idle machine; at most `--max-steps` steps of
+    /// `--settle-ms` each. Linux only (cgroup v2, 5.19+); without swap anonymous memory counts
+    /// as working set.
+    #[command(name = "working-set")]
+    WorkingSet {
+        /// A cgroup path under /sys/fs/cgroup.
+        #[arg(long)]
+        cgroup: Option<String>,
+        /// Each step's share of the cgroup, in parts per thousand.
+        #[arg(long, default_value_t = 20)]
+        step_permille: u64,
+        /// Stop once a step's refaults pass this share of it, in parts per thousand.
+        #[arg(long, default_value_t = 100)]
+        refault_permille: u64,
+        /// Time between a step and reading its refaults.
+        #[arg(long, default_value_t = 1000)]
+        settle_ms: u64,
+        /// The most steps.
+        #[arg(long, default_value_t = 60)]
+        max_steps: u32,
+        /// Never reclaim below this many MiB.
+        #[arg(long, default_value_t = 64)]
+        floor_mb: u64,
     },
     /// One walk of the home directory for `load`'s disk split (`disk_usage.rs`); `load` starts
     /// it in the background when the last split is old.
@@ -167,6 +222,12 @@ pub enum PeerCmd {
         #[command(subcommand)]
         cmd: ConsentCmd,
     },
+    /// The Macs whose cmux app may switch this machine's Control and Screen (pinned in the cmux
+    /// app here, after checking their words). `rm` only removes one; nothing here adds one.
+    Grantors {
+        #[command(subcommand)]
+        cmd: GrantorsCmd,
+    },
     /// This Mac's Cloud tunnel on the team mesh, through the daemon: attach, detach, rekey.
     /// The daemon takes them only from the cmux app (its person proof), with the person's
     /// cmux access token on stdin; a shell or agent is refused.
@@ -257,6 +318,51 @@ pub enum PeerCmd {
         /// push from an older build never undoes its self-update.
         #[arg(long)]
         allow_downgrade: bool,
+    },
+    /// Empty a machine of its chats without losing anything, before it is
+    /// serviced, retired or replaced. It first holds the machine (this
+    /// daemon places no new work there), then moves every chat that can
+    /// leave with its history, folder, queue, draft and uncommitted
+    /// changes, starts its waits again where it lands, waits (with a bound)
+    /// for what ends by itself, and says of every chat that stays what
+    /// holds it. Nothing is ever ended unnamed. Run again, it resumes.
+    /// --dry-run prints the plan and changes nothing. It ends with a
+    /// report: what moved and how long each chat could not take a prompt,
+    /// what stays, and what is still only on the machine.
+    Drain {
+        /// The machine to empty: this one, or a machine of this daemon.
+        name: String,
+        /// Where its chats go: `auto` (each to a machine with room) or one machine.
+        #[arg(long, value_name = "MACHINE", default_value = "auto")]
+        to: String,
+        /// Say what would happen and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Empty it within this long (30m, 2h): a running turn then moves
+        /// between two of its tool calls instead of being waited for.
+        #[arg(long, value_name = "DURATION")]
+        deadline: Option<String>,
+        /// Let a task with a recorded command be stopped and started again
+        /// where its chat lands, once a build carries that.
+        #[arg(long)]
+        restart_tasks: bool,
+        /// Let what cannot be carried end with the move. Each such thing is
+        /// named in the plan first.
+        #[arg(long)]
+        allow_loss: bool,
+        /// The longest to wait for a thing that ends by itself (default 10m).
+        #[arg(long, value_name = "DURATION")]
+        wait: Option<String>,
+        /// Once empty, keep watching and move what arrives, until `machine
+        /// undrain` ends the hold.
+        #[arg(long, conflicts_with = "dry_run")]
+        sweep: bool,
+    },
+    /// End a drain's hold on a machine: work is placed there again. The
+    /// chats the drain moved stay where they are.
+    Undrain {
+        /// The machine that was being emptied.
+        name: String,
     },
     /// Hold a machine (a machine name or its ssh host) off `machine update`: the
     /// update, `--all` and the app's own update queue leave it alone (`held`)
@@ -382,6 +488,19 @@ pub enum PeerCmd {
         /// Where to listen (a stale socket there is replaced; a served one is left alone).
         #[arg(long, value_name = "PATH")]
         socket: std::path::PathBuf,
+    },
+    /// Carry stdin and stdout to loopback PORT on MACHINE through the carrier, held: when
+    /// either machine's acpmux restarts or the circuit drops, the pipe is asked for again and
+    /// goes on with no byte lost or doubled (RFD 0127 cut 4). For ssh's ProxyCommand:
+    /// `ssh -o ProxyCommand='acpmux machine pipe MACHINE' HOST`. A far acpmux without held
+    /// pipes gets a plain pipe, which ends with its circuit.
+    Pipe {
+        /// A machine name in the hub's address book, or its node key.
+        #[arg(value_name = "MACHINE")]
+        machine: String,
+        /// The far machine's loopback port (the one its `remote_daemon` admits).
+        #[arg(long, default_value_t = 22)]
+        port: u16,
     },
     /// This machine's ssh public key: the one line a new machine lists in its
     /// ~/.ssh/authorized_keys, and the command that adds it there. --create makes an
@@ -637,6 +756,17 @@ pub enum ConsentCmd {
         /// Control from this person's other machines signed in to the same account.
         #[arg(long)]
         signed_in_machines: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum GrantorsCmd {
+    /// The pinned Macs (id, name, account, key words) and the pending ask.
+    List,
+    /// Stop a Mac's grants here at once, and drop its pending ask.
+    Rm {
+        /// The Mac's grantor id (`mac-` and 16 hex digits).
+        id: String,
     },
 }
 

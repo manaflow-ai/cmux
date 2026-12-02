@@ -24,17 +24,19 @@ struct AgentPaneAttachmentRelayTests {
         #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
         let reads = { server.peers.first?.frames.filter { $0.contains("_acpmux/attachment") } ?? [] }
 
-        #expect(await transport.send(connection: id, frames: [Self.read(id: 1, extra: #","path":"/etc/hosts""#)]) != nil,
-                "a param the pane never sends")
-        #expect(reads().isEmpty, "a refused read reached acpmux: \(reads())")
+        #expect(await transport.send(connection: id, frames: [Self.read(id: 1, extra: #","path":"/etc/hosts""#)]) == nil,
+                "a param this app does not know is dropped, not refused (P0)")
+        _ = await inbox.frame(containing: #""id":1"#)
+        #expect(reads().count == 1 && reads().allSatisfy { !$0.contains("path") && !$0.contains("/etc/hosts") },
+                "a refused read or a dropped param reached acpmux: \(reads())")
 
         #expect(await transport.send(connection: id, frames: [Self.read(id: 2)]) == nil)
         _ = await inbox.frame(containing: #""id":2"#)
-        let sent = try #require(reads().first)
+        let sent = try #require(reads().last)
         let object = try JSONSerialization.jsonObject(with: Data(sent.utf8)) as? [String: Any]
         let params = try #require(object?["params"] as? [String: Any])
         #expect(params["sessionId"] as? String == "s")
         #expect(params["id"] as? String == "ab12")
-        #expect(reads().count == 1)
+        #expect(reads().count == 2)
     }
 }

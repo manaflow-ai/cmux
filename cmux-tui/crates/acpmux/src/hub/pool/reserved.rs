@@ -166,26 +166,53 @@ pub(super) fn ensure_folder(home: &Path) -> Option<PathBuf> {
 }
 
 impl Hub {
+    /// `_acpmux/prewarm` with `reserveHome` (`server/requests.rs`): this machine's own socket only.
+    pub async fn reserve_home_from_params(
+        self: &Arc<Self>,
+        params: &Value,
+        local: bool,
+        caller: Option<&str>,
+    ) -> Result<Value, RpcError> {
+        if !local {
+            return Err(RpcError::invalid_params(
+                "reserveHome is asked on this machine's own socket only",
+            ));
+        }
+        let wait = params.get("wait").and_then(Value::as_bool) == Some(true);
+        // The harnesses and models the person set up (personal spares, ask-30d56720f6).
+        let shapes = parse_shapes(params.get("shapes"))?;
+        let claude_auth = crate::claude_cloud_auth::requested_env(Some(params), false)?;
+        if !claude_auth.is_empty() {
+            crate::agent_credentials::admit(local, caller)?;
+        }
+        self.reserve_home_warm(wait, shapes, claude_auth).await
+    }
+
     /// `_acpmux/prewarm` with `reserveHome`: make the reserved first home-chat folder of this
     /// machine and start a pooled agent in it. Idempotent: a folder not yet taken is kept and
     /// its entry wanted again. `wait`: answer once the agent is ready (or failed, or the wait
     /// ran out). Local, trusted callers only (the handler checks).
     /// `shapes`: the harnesses and models the person set up, warmed beside it when personal
     /// spares are on (the module doc).
+    /// `claude_auth`: explicit Claude auth choice (`claude_cloud_auth::requested_env`), applied
+    /// only to Claude-family entries (`pool_spec_in`) and remembered for refills.
     pub async fn reserve_home_warm(
         self: &Arc<Self>,
         wait: bool,
         shapes: Vec<HomeShape>,
+        claude_auth: std::collections::BTreeMap<String, String>,
     ) -> Result<Value, RpcError> {
-        self.reserve_home_warm_after(None, wait, shapes).await
+        *lock(&self.pool.reserved_claude_auth) = claude_auth.clone();
+        self.reserve_home_warm_after(None, wait, shapes, claude_auth).await
     }
 
     /// A home chat just took the reserved entry for `taken`: reserve the next folder and warm it,
     /// in the background.
     pub(super) fn refill_reserved_home(&self, taken: PathBuf) {
         let Some(hub) = self.hub_ref.get().and_then(std::sync::Weak::upgrade) else { return };
+        let claude_auth = lock(&self.pool.reserved_claude_auth).clone();
         self.scope.spawn_named("pool-reserve-refill", async move {
-            match hub.reserve_home_warm_after(Some(taken), false, Vec::new()).await {
+            match hub.reserve_home_warm_after(Some(taken), false, Vec::new(), claude_auth).await {
                 Ok(answer) => tracing::info!(%answer, "the next home chat's folder is reserved"),
                 Err(error) => {
                     tracing::info!(?error, "the next home chat's folder was not reserved")
@@ -201,6 +228,7 @@ impl Hub {
         taken: Option<PathBuf>,
         wait: bool,
         shapes: Vec<HomeShape>,
+        claude_auth: std::collections::BTreeMap<String, String>,
     ) -> Result<Value, RpcError> {
         if crate::launch_policy::agent_launch_disabled() {
             return Ok(
@@ -231,15 +259,19 @@ impl Hub {
         }
         self.wait_startup().await;
         // The default harness and model, as a home chat's `session/new` with no pick takes them.
-        let spec =
-            self.pool_spec_in(None, None, folder.clone(), None, &PrewarmShape::default()).await?;
+        let shape = PrewarmShape { claude_auth: claude_auth.clone(), ..PrewarmShape::default() };
+        let spec = self.pool_spec_in(None, None, folder.clone(), None, &shape).await?;
         let key = spec.key.clone();
         self.pool_want(Role::Reserved, spec).await;
-        let personal = if crate::config::spare_personal_enabled() {
-            self.spare_home_shapes(&home, &folder, &key, shapes).await
-        } else {
-            Vec::new()
-        };
+        // A small machine (a fresh lease runs at its spare size until it is resized) warms the
+        // reserved entry alone: personal spares beside it pegged its cores while the person's
+        // first chat started (three harnesses at once on two cores, load 7).
+        let personal =
+            if crate::config::spare_personal_enabled() && !too_small_for_personal_spares() {
+                self.spare_home_shapes(&home, &folder, &key, shapes, &claude_auth).await
+            } else {
+                Vec::new()
+            };
         let mut state = self.reserved_state(&key);
         let mut states: Vec<_> = personal.iter().map(|k| self.reserved_state(k)).collect();
         if wait {
@@ -258,10 +290,40 @@ impl Hub {
             .map(|(k, s)| json!({"harness": k.harness, "state": s}))
             .collect();
         let mut answer = json!({"accepted": true, "state": state, "cwd": key.cwd});
+        if state == "none" {
+            // Nothing in the pool holds the reserved key, so the first home chat starts cold.
+            // Say why, so a caller (the Cloud journey) records the cause, not only "none".
+            answer["why"] = Value::String(self.reserved_missing_why(&key));
+        }
         if !spares.is_empty() {
             answer["spares"] = Value::Array(spares);
         }
         Ok(answer)
+    }
+
+    /// Why no pool entry holds `key` right after it was wanted: the pool never holds a remote
+    /// key; an oversize key is never started again; another key in its slot (same folder,
+    /// harness and preset; a personal spare on another model, say) replaced it. Names fields,
+    /// never values (`PoolKey::differing`).
+    fn reserved_missing_why(&self, key: &PoolKey) -> String {
+        if key.origin == Origin::Remote {
+            return "the key is remote-origin, which the pool never holds".to_string();
+        }
+        if lock(&self.pool.oversize).contains(key) {
+            return "the key went over the pool's RSS cap once (oversize) and is not started again"
+                .to_string();
+        }
+        let views = lock(&self.pool.pool).view();
+        if let Some(v) = views.iter().find(|v| {
+            v.key.cwd == key.cwd && v.key.harness == key.harness && v.key.preset == key.preset
+        }) {
+            return format!(
+                "another key holds its slot ({}), differing in {}",
+                v.state,
+                v.key.differing(key).join(", ")
+            );
+        }
+        format!("no pool entry for it ({} entries in the pool)", views.len())
     }
 
     /// The state of the entry for `key`: `ready`, `warming`, `empty` or `none`.
@@ -270,78 +332,14 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "reserved_tests.rs"]
+mod tests;
 
-    fn home(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("acpmux-reserved-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::canonicalize(dir).unwrap()
-    }
+/// The fewest cores a machine warms personal spares on beside its reserved entry.
+const PERSONAL_SPARE_MIN_CORES: usize = 4;
 
-    #[test]
-    fn a_reserved_folder_is_private_named_by_its_ticket_and_kept_until_taken() {
-        let home = home("ensure");
-        let first = ensure_folder(&home).expect("a folder");
-        let name = first.file_name().unwrap().to_str().unwrap().to_owned();
-        assert!(is_reserved_name(&name), "{name}");
-        assert!(!name.bytes().all(|b| b.is_ascii_digit()), "never a surface id");
-        assert!(private_dir(&home.join("chats")) && private_dir(&first));
-        assert_eq!(std::fs::read_to_string(home.join("chats/.reserved")).unwrap(), name);
-        // Asked again before a chat took it: the same folder, no second one.
-        assert_eq!(ensure_folder(&home), Some(first.clone()));
-        // A chat took the ticket: the next ask makes a new folder.
-        std::fs::rename(home.join("chats/.reserved"), home.join("chats/.claimed-7")).unwrap();
-        let second = ensure_folder(&home).expect("a new folder");
-        assert_ne!(second, first);
-        assert!(first.is_dir(), "the taken folder is the chat's");
-        let _ = std::fs::remove_dir_all(home);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_link_in_place_of_the_chats_folder_is_never_followed() {
-        let home = home("link");
-        let elsewhere = home.join("elsewhere");
-        std::fs::create_dir_all(&elsewhere).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, home.join("chats")).unwrap();
-        assert_eq!(ensure_folder(&home), None);
-        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
-        let _ = std::fs::remove_dir_all(home);
-    }
-
-    #[test]
-    fn shapes_are_a_short_list_of_harness_ids_with_optional_models() {
-        assert_eq!(parse_shapes(None).unwrap(), vec![]);
-        let v = json!([
-            {"harness": "codex", "model": "gpt-5.5"},
-            {"harness": "claude", "preset": "work", "model": "claude-opus-5-5[1m]"},
-            {"harness": "codex", "model": "gpt-5.5"}
-        ]);
-        let got = parse_shapes(Some(&v)).unwrap();
-        assert_eq!(got.len(), 2, "a repeated shape counts once");
-        assert_eq!(got[1].preset.as_deref(), Some("work"));
-        assert_eq!(got[1].model.as_deref(), Some("claude-opus-5-5[1m]"));
-        for bad in [
-            json!({"harness": "codex"}),
-            json!([{"model": "x"}]),
-            json!([{"harness": "../codex"}]),
-            json!([{"harness": "codex", "model": "a\nb"}]),
-            json!([{"harness": "a"}, {"harness": "b"}, {"harness": "c"}, {"harness": "d"}, {"harness": "e"}]),
-        ] {
-            assert!(parse_shapes(Some(&bad)).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn only_a_reserved_folder_in_home_chats_is_a_home_chat_folder() {
-        let home = Path::new("/home/p");
-        let name = "r0123456789abcdef0123456789abcdef";
-        assert!(is_home_chat_folder(home, &home.join("chats").join(name)));
-        assert!(!is_home_chat_folder(home, &home.join("chats/12345")), "a surface id folder");
-        assert!(!is_home_chat_folder(home, &home.join("src").join(name)));
-    }
+/// Whether this machine has fewer than [`PERSONAL_SPARE_MIN_CORES`] online now.
+fn too_small_for_personal_spares() -> bool {
+    std::thread::available_parallelism().is_ok_and(|n| n.get() < PERSONAL_SPARE_MIN_CORES)
 }

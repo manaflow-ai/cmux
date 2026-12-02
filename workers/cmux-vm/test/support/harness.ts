@@ -3,6 +3,8 @@
  * verifier, with in-memory stores, a local JWKS, a fake team directory and a
  * fake upstream provider behind the real upstream client.
  */
+import type { Defer } from "../../src/after-response.ts";
+import { setCloudCreatorRule } from "../../src/domain/principal.ts";
 import type { ApiVersionTable } from "../../src/api-version.ts";
 import { Effect, Layer, Option, Redacted } from "effect";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -12,16 +14,17 @@ import { generateApiKey, hashApiKey, makeStackSessionVerifier, makeStackTeamMemb
 import { makeMemoryMembershipCache } from "../../src/auth/membership-cache.ts";
 import { signWebhookContent } from "../../src/auth/webhook-signature.ts";
 import { makeMemoryWebhookDeliveryStore } from "../../src/db/identity.ts";
-import { ApiKeyStore, AuditStore, OwnershipStore, type ApiKeyRecord, type OwnedResource } from "../../src/db/stores.ts";
+import { ApiKeyStore, AuditStore, identityDifferences, OwnershipConflict, OwnershipStore, type ApiKeyRecord, type OwnedResource } from "../../src/db/stores.ts";
 import type { Scope } from "../../src/domain/scopes.ts";
 import { newApiKeyId, newSnapshotId, newVmId, TenantId, UpstreamId, UserId, type SnapshotId, type VmId } from "../../src/lib/ids.ts";
 import { memoryLimitsLayer, type TenantLimits } from "../../src/limits/service.ts";
+import type { CreateAdmissionClient } from "../../src/limits/create-admission.ts";
 import { memoryReplicaLayer, type ReplicaStore } from "../../src/replica/store.ts";
 import { StoreError } from "../../src/db/sql.ts";
 import { tenantPolicyLayer } from "../../src/policy.ts";
 import { Entitlements, entitlementsFromPolicyLayer } from "../../src/proofs/tenant-may-create.ts";
 import { UpstreamClient } from "../../src/upstream/client.ts";
-import { makeUpstreamClient } from "../../src/upstream/live.ts";
+import { makeUpstreamClient, upstreamConfigOf } from "../../src/upstream/live.ts";
 import { parseVmImages, VmImages } from "../../src/upstream/live-images.ts";
 import { makeFakeUpstream } from "./fake-upstream.ts";
 import { makeS3aFakes } from "./s3a-fakes.ts";
@@ -37,6 +40,16 @@ const UPSTREAM_URL = "https://upstream.test";
 const UPSTREAM_KEY = "upstream-test-key";
 
 export interface HarnessOptions {
+  /** false runs with CMUX_VM_CLOUD_CREATOR_RULE=off. */
+  readonly cloudCreatorRule?: boolean;
+  /** The Worker's per-request middleware (src/db/sql.ts withRequestConnection); none by default. */
+  readonly perRequest?: <A, E, R>(app: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  /** What `request` passes as the Worker's waitUntil; none by default, so deferred work runs inline. */
+  readonly defer?: Defer;
+  /** The provider create queue the upstream client asks before each create send (src/limits/create-admission.ts); none by default. */
+  readonly createAdmission?: CreateAdmissionClient;
+  /** RFD 0250's customer network (CMUX_VM_CUSTOMER_NETWORK); none by default. */
+  readonly customerNetwork?: { readonly id: string; readonly internalTenants: ReadonlySet<string> };
   /** The dated-version compat table the API serves (`Cmux-Api-Version`); default the Worker's own. */
   readonly apiVersions?: ApiVersionTable;
   readonly limits?: Layer.Layer<TenantLimits>;
@@ -61,7 +74,7 @@ export interface HarnessOptions {
   /** Live snapshots per tenant. */
   readonly maxSnapshots?: number;
   /** Requests per minute per tenant for each limit class. */
-  readonly ratePerMinute?: Partial<Record<"read" | "write" | "exec" | "files", number>>;
+  readonly ratePerMinute?: Partial<Record<"read" | "write" | "create" | "exec" | "files" | "mesh", number>>;
   /** Largest file upload accepted, in bytes. */
   readonly maxUploadBytes?: number;
   /** Mesh experiment (cx-0op): flag, allowlisted tenants (default team_alpha and team_bravo) and budgets. */
@@ -108,6 +121,7 @@ interface StoredKey extends ApiKeyRecord {
 }
 
 export async function makeHarness(options: HarnessOptions = {}) {
+  setCloudCreatorRule(options.cloudCreatorRule !== false);
   const resources: OwnedResource[] = [];
   const recordFault = { before: 0, after: 0 };
   const meshRecordFault = { before: 0, after: 0 };
@@ -129,7 +143,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
   /** Client sessions (migration 0016), as cmux_vm.vm_client_sessions holds them. */
   const clientSessions: ClientSessionRow[] = [];
   // The Worker names its provider resources with the same environment its policy runs in.
-  const upstreamClient = makeUpstreamClient({ baseUrl: UPSTREAM_URL, apiKey: Redacted.make(UPSTREAM_KEY), environment: options.environment ?? "local", fetch: (request) => upstream.fetch(request), backgroundPollMs: 1, startPollMs: 1 });
+  const upstreamClient = makeUpstreamClient(upstreamConfigOf({ baseUrl: UPSTREAM_URL, apiKey: UPSTREAM_KEY, environment: options.environment ?? "local", fetch: (request) => upstream.fetch(request), backgroundPollMs: 1, backgroundOutageMs: 5_000, startPollMs: 1, ...(options.createAdmission === undefined ? {} : { createAdmission: options.createAdmission }), ...(options.customerNetwork === undefined ? {} : { customerNetwork: options.customerNetwork }) }));
   const upstreamRequests = upstream.calls;
   const audit: AuditRow[] = [];
   /** Tenants whose plan allows creating VMs. */
@@ -194,7 +208,8 @@ export async function makeHarness(options: HarnessOptions = {}) {
       if (resource.kind === "mesh" && meshRecordFault.before > 0) { meshRecordFault.before--; return yield* Effect.fail(new StoreError({ operation: "ownership.record", cause: "injected before commit" })); }
       if (resource.kind === "vm" && recordFault.before > 0) { recordFault.before--; return yield* Effect.fail(new StoreError({ operation: "ownership.record", cause: "injected before commit" })); }
       const existing = resources.find((r) => r.cmuxId === resource.cmuxId);
-      if (existing && (existing.tenantId !== resource.tenantId || existing.kind !== resource.kind || existing.upstreamId !== resource.upstreamId || existing.createdBy !== resource.createdBy || existing.displayName !== resource.displayName || JSON.stringify(existing.labels) !== JSON.stringify(resource.labels) || JSON.stringify(existing.creation) !== JSON.stringify(resource.creation) || deleted.has(existing.cmuxId))) return yield* Effect.fail(new StoreError({ operation: "ownership.record", cause: "allocation identity conflict" }));
+      const differs = existing === undefined ? [] : identityDifferences({ tenantId: existing.tenantId, kind: existing.kind, upstreamId: existing.upstreamId, createdBy: existing.createdBy, displayName: existing.displayName, labels: existing.labels, creationKey: existing.creation?.key ?? null, creationReceipt: existing.creation?.receipt ?? null, deleted: deleted.has(existing.cmuxId) }, resource);
+      if (differs.length > 0) return yield* Effect.fail(new StoreError({ operation: "ownership.record", cause: new OwnershipConflict({ fields: differs }) }));
       if (!existing) resources.push({ ...resource, createdAt: resource.kind === "mesh" ? resource.createdAt : nextCreatedAt(resource.createdAt) });
       // Mirrors the SQL: recording the same allocation again may commit it, never uncommit it.
       else if (existing.committed === false && resource.committed !== false) resources[resources.indexOf(existing)] = { ...existing, committed: true };
@@ -440,6 +455,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
     {
       ...(options.stackWebhookSecret === undefined ? {} : { stackWebhookSecret: Redacted.make(options.stackWebhookSecret) }),
       ...(options.apiVersions === undefined ? {} : { apiVersions: options.apiVersions }),
+      ...(options.perRequest === undefined ? {} : { perRequest: options.perRequest }),
     },
   );
 
@@ -452,7 +468,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
     recordFault,
     meshRecordFault,
     setProviderConfig(baseUrl = UPSTREAM_URL, apiKey = UPSTREAM_KEY) {
-      Object.assign(upstreamClient, makeUpstreamClient({ baseUrl, apiKey: Redacted.make(apiKey), environment: options.environment ?? "local", fetch: (request) => upstream.fetch(request), backgroundPollMs: 1, startPollMs: 1 }));
+      Object.assign(upstreamClient, makeUpstreamClient(upstreamConfigOf({ baseUrl, apiKey, environment: options.environment ?? "local", fetch: (request) => upstream.fetch(request), backgroundPollMs: 1, backgroundOutageMs: 5_000, startPollMs: 1, ...(options.createAdmission === undefined ? {} : { createAdmission: options.createAdmission }), ...(options.customerNetwork === undefined ? {} : { customerNetwork: options.customerNetwork }) })));
     },
     /** One agent reaper run, as the Worker's cron does. */
     reap,
@@ -465,8 +481,21 @@ export async function makeHarness(options: HarnessOptions = {}) {
       if (found === undefined) throw new Error("expireKey: no such key");
       keys[index] = { ...found, expiresAt: new Date(Date.now() - 1000) };
     },
+    /** Moves an API key's expiry and revoke `ms` further into the past, as time passing would. */
+    ageKey(id: string, ms: number) {
+      const index = keys.findIndex((key) => key.id === id);
+      const found = keys[index];
+      if (found === undefined) throw new Error("ageKey: no such key");
+      keys[index] = {
+        ...found,
+        expiresAt: found.expiresAt === null ? null : new Date(found.expiresAt.getTime() - ms),
+        ...(found.revokedAt === undefined ? {} : { revokedAt: new Date(found.revokedAt.getTime() - ms) }),
+      };
+    },
     /** Whether the ownership row for `cmuxId` is marked deleted. */
     isDeleted: (cmuxId: string) => deleted.has(cmuxId),
+    /** Tombstones an ownership row without touching the provider, as a sweep elsewhere would. */
+    tombstone: (cmuxId: string) => { deleted.add(cmuxId); },
     audit,
     /** Whether `tenant`'s plan allows creating VMs (team_alpha and team_bravo do by default). */
     /** Simulates a redeployed operator catalog while retaining the tenant ledger. */
@@ -486,6 +515,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
       tenant: string,
       state = "running",
       labels: Readonly<Record<string, string>> = {},
+      row: { readonly createdAt?: Date; readonly committed?: boolean } = {},
     ): { readonly vmId: VmId; readonly upstreamId: string } {
       const vmId = newVmId();
       const upstreamId = upstream.addVm(state).id;
@@ -495,9 +525,10 @@ export async function makeHarness(options: HarnessOptions = {}) {
         cmuxId: vmId,
         upstreamId: UpstreamId.make(upstreamId),
         createdBy: "user:test",
-        createdAt: nextCreatedAt(new Date()),
+        createdAt: row.createdAt ?? nextCreatedAt(new Date()),
         displayName: null,
         labels,
+        ...(row.committed === false ? { committed: false } : {}),
       });
       return { vmId, upstreamId };
     },
@@ -659,6 +690,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
           headers: body === null ? headers : { ...headers, "content-type": "application/json" },
           body,
         }),
+        options.defer,
       );
     },
     /** Sends raw bytes, as a file upload does. */

@@ -6,9 +6,11 @@ import OSLog
 /// Pin, color, order, read marks and Clear All Notifications on the linked
 /// Mac, with the commands the Mac's own sidebar sends (cmux-next-ios/SECURITY.md
 /// "Workspace pins, order and Clear All Notifications"):
-/// - Pin: `set-workspace-metadata {pinned: true}`. A Mac whose sidebar has
+/// - Pin / Unpin on a Mac with the sidebar document: `sidebar.pin` / `sidebar.unpin` of
+///   the workspace's document item, as the Mac's own sidebar does.
+/// - Pin otherwise: `set-workspace-metadata {pinned: true}`. A Mac whose sidebar has
 ///   pinned tiles turns the flag into its tile (its legacy-pin migration).
-/// - Unpin: `sidebar_layout.update {item.remove}` of the tile (else the flag off).
+/// - Unpin otherwise: `sidebar_layout.update {item.remove}` of the tile (else the flag off).
 /// - Color: `set-workspace-metadata {color}` (a palette name, or null to reset).
 /// - Move Up / Down: `set-personal-workspace {index}` in the person's order, or
 ///   `move-workspace {index}` on a Mac without personal order.
@@ -20,7 +22,12 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
 
     public func setPinned(_ workspace: Workspace, _ pinned: Bool) async throws {
         let client = try daemonClient(workspace.macID)
-        if !pinned, let item = workspace.pinItemID {
+        if let items = sync.arrangement?.documentItems, let registry = sync.tree?.registryID,
+           let resourceID = workspace.resourceID,
+           let item = items[SidebarArrangement.refValue(registryID: registry, resourceID: resourceID)] {
+            try await resource(client, pinned ? "sidebar.pin" : "sidebar.unpin", ["items": [item]],
+                               key: pinned ? "cmux-next-ios-pin" : "cmux-next-ios-unpin")
+        } else if !pinned, let item = workspace.pinItemID {
             try await resource(client, "sidebar_layout.update", ["op": ["kind": "item.remove", "id": item]], key: "cmux-next-ios-unpin")
             // A flag the Mac has not turned into a tile yet goes too.
             if sync.tree?.legacyPinned.contains(workspace.id) == true {
@@ -152,24 +159,11 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
         return unread.isEmpty && workspace.hasUnread ? surfaces : unread
     }
 
-    /// The personal index `compute` reads from the phone's copy of the Mac's order; when that copy
-    /// has no row for it yet (a workspace made or moved on the Mac since the last read), the order
-    /// is read again once and asked again, rather than refusing a move the person would only repeat.
-    private func freshPersonalIndex(_ arrangement: SidebarArrangement,
-                                    _ compute: (SidebarArrangement) -> Int?) async -> Int? {
-        if let index = compute(arrangement) { return index }
-        sync.invalidateArrangement()
-        _ = try? await sync.listNow()
-        return sync.arrangement.flatMap(compute)
-    }
-
     public func move(_ workspace: Workspace, by offset: Int, among visible: [Workspace]) async throws {
         let client = try daemonClient(workspace.macID)
         if let arrangement = sync.arrangement, arrangement.rows != nil, let registry = sync.tree?.registryID {
-            guard let index = await freshPersonalIndex(arrangement, {
-                $0.personalIndex(moving: workspace, by: offset, among: visible, registryID: registry)
-            }) else {
-                throw WorkspaceCreationError("The Mac doesn't list this workspace's place.", isForPerson: true)
+            guard let index = arrangement.personalIndex(moving: workspace, by: offset, among: visible, registryID: registry) else {
+                throw WorkspaceCreationError("The Mac doesn't list this workspace's place. Try again in a moment.", isForPerson: true)
             }
             try await run(client, "set-personal-workspace", ["session_id": registry, "workspace_key": workspace.id, "index": index])
         } else {
@@ -192,10 +186,8 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
     public func place(_ workspace: Workspace, next anchor: Workspace, after: Bool) async throws {
         let client = try daemonClient(workspace.macID)
         if let arrangement = sync.arrangement, arrangement.rows != nil, let registry = sync.tree?.registryID {
-            guard let index = await freshPersonalIndex(arrangement, {
-                $0.personalIndex(placing: workspace, next: anchor, after: after, registryID: registry)
-            }) else {
-                throw WorkspaceCreationError("The Mac doesn't list this workspace's place.", isForPerson: true)
+            guard let index = arrangement.personalIndex(placing: workspace, next: anchor, after: after, registryID: registry) else {
+                throw WorkspaceCreationError("The Mac doesn't list this workspace's place. Try again in a moment.", isForPerson: true)
             }
             // The next step of a sort reads the order this move made (the list below reads it again).
             try await run(client, "set-personal-workspace", ["session_id": registry, "workspace_key": workspace.id, "index": index])

@@ -155,7 +155,7 @@
   font-weight: var(--weight-regular);
 }
 .acpmux-location-readonly {
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   height: 22px;
   padding: 0 6px;
   border-radius: 6px;
@@ -184,11 +184,55 @@
   position: absolute;
   inset: -3px 0;
 }
-.acpmux-location-button:active { background: color-mix(in srgb, var(--agent-text) 18%, var(--agent-page-bg, var(--acpmux-base))); }
+.acpmux-location-button:active { background: var(--ds-color-pressed); }
 .acpmux-location-button:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--agent-text) 72%, transparent);
   outline-offset: 2px;
   color: var(--agent-text);
+}
+/* ONE STRIP INK (https://github.com/manaflow-ai/cmux/issues/72448): every control in the location
+   strip (the folder, the computer, the environment, the branch, and the Cloud options sliders, a
+   picker button) draws its words and its glyphs in one ink, --acpmux-chip-ink, the token New Tab's
+   chips and the chat's bottom-row chips read too. Before, the sliders were a picker button: at rest
+   it took the picker's primary text ink, and over art composerStates.css lifted every picker
+   button's muted ink three quarters toward the text, but not the location buttons beside it, so the
+   sliders drew bright white next to a gray folder and cloud. The strip itself now takes that lift
+   (composerStates.css), so the token resolves once on the strip and every control inherits it.
+   Hover, an open menu and keyboard focus draw them all in the text ink; a disabled one keeps the
+   strip ink. A glyph inside a control never sets a color of its own: it inherits its button's.
+   test/composer-strip-ink.test.ts holds this. */
+.acpmux-composer-context {
+  --acpmux-chip-ink: var(--agent-muted);
+}
+.acpmux-composer-context :is(.acpmux-location-button, .acpmux-location-readonly, .acpmux-picker-button) {
+  color: var(--acpmux-chip-ink, var(--agent-muted));
+}
+.acpmux-composer-context
+  :is(.acpmux-location-button, .acpmux-location-readonly, .acpmux-picker-button)
+  :is(.acpmux-icon, .ui-ghost-icon, .acpmux-cloud-options-icon, .acpmux-cloud-options-lock) {
+  color: inherit;
+}
+.acpmux-composer-context
+  :is(.acpmux-location-button, .acpmux-picker-button):is([aria-expanded="true"], [data-popup-open], :focus-visible) {
+  color: var(--agent-text);
+}
+.acpmux-composer-context .acpmux-picker-button:is([aria-expanded="true"], [data-popup-open]) {
+  background: var(--acpmux-composer-hover);
+}
+.acpmux-composer-context
+  :is(.acpmux-location-button, .acpmux-picker-button):is(:disabled, [data-disabled], [aria-disabled="true"]) {
+  color: var(--acpmux-chip-ink, var(--agent-muted));
+}
+@media (hover: hover) and (pointer: fine) {
+  /* The sliders hover as the location chips beside them do: the text ink, no pill (the open state
+     above keeps its pill). */
+  .acpmux-composer-context
+    :is(.acpmux-location-button, .acpmux-picker-button):hover:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    color: var(--agent-text);
+  }
+  .acpmux-composer-context .acpmux-picker-button:hover:not([aria-expanded="true"], [data-popup-open]) {
+    background: transparent;
+  }
 }
 /* The icon column (Leo 2026-11-07, of New Tab's project chip: "I think they should be sort of like
    center aligned with the bypass permissions symbols"; leo-workspace design/composer.md rule 15): a
@@ -348,7 +392,7 @@
   transform-origin: var(--transform-origin);
 }
 /* An agent reports as many modes as it has: a list taller than this scrolls inside, as the + menu's
-   does (styles.css), and only its rows near view draw (menuWindow.tsx). --popup-scroll-cap is the
+   does (styles.css), and only its rows near view draw (menuWindow.ts). --popup-scroll-cap is the
    bound for popupHost.ts. Claude Code's and Codex's few modes never reach it. */
 .ui-popup.acpmux-access-menu {
   --popup-scroll-cap: 420px;
@@ -361,7 +405,7 @@
   grid-template-columns: 16px minmax(0, 1fr) 16px;
   align-items: center;
   /* menu-gutter-allow: Claude Code's mode menu, a trailing number or check column by design (Leo 2026-10-19) */
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
   min-height: var(--ui-row-height);
   /* Tight, as the references (Leo 2026-10-21, "STOP WITH THE INCESSANT LEFT-RIGHT PADDING"): the
      popup's 4px and the row's 4px put the text about 8pt from the menu's edge. */
@@ -438,7 +482,7 @@
   .acpmux-composer-context { --acpmux-location-gap: 4px; }
   .acpmux-location-button,
   .acpmux-location-readonly { max-width: 145px; }
-  .acpmux-location-readonly { padding-inline: 4px; }
+  .acpmux-location-readonly { padding-inline: var(--ds-space-fixed-1); }
 }
 
 /* The top row is a compact control rail. Keep the selected value visible so the model, effort,
@@ -463,7 +507,6 @@
    step smaller (the tokens on the composer's root). + is a 16 px glyph in a 28 px button at Default,
    so the button keeps the row's inset. The provider mark is the model chip's first child. New Tab's +
    is outside a bar and drew 18 px before. */
-:is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button .acpmux-icon,
 :is(.acpmux-composer, .nt-composer) .acpmux-picker-button > :is(.acpmux-icon, .agent-mark):first-child {
   width: var(--acpmux-composer-glyph);
   height: var(--acpmux-composer-glyph);
@@ -483,6 +526,13 @@
 :is(.acpmux-composer, .nt-composer) .acpmux-location-button > .ui-ghost-icon:last-child > .acpmux-icon {
   width: var(--acpmux-composer-chevron);
   height: var(--acpmux-composer-chevron);
+}
+/* The location chips' chevron box is the chevron's size, as the picker chips' bare chevron is: in the
+   glyph-sized box the smaller chevron sat centered, 2 px further from its words than the mode chip's
+   and past the 8 px rule (Leo, 2026-11-27: "these chevrons are too close dont we have any guidelines
+   for these yet?"; test/composer-chevron-after-label.test.ts). */
+:is(.acpmux-composer, .nt-composer) .acpmux-location-button > .ui-ghost-icon:last-child:not(:first-child) {
+  width: var(--acpmux-composer-chevron);
 }
 /* A leading glyph that changed size stays on the column it stood on. The mode's shield drew 18 px:
    it keeps that box's center, under + (composer-alignment-centers.test.ts). The margins take up the
@@ -514,8 +564,12 @@
   font-size: var(--text-control);
   line-height: var(--text-control--line-height);
 }
-/* The trailing glyphs, Send (and Stop in its slot) and the mic, one size and one line weight in
-   both looks and on New Tab (newtab/screen.css restates the tokens). */
+/* The composer's action glyphs, + and the trailing Send (and Stop in its slot) and mic: one size and
+   one line weight in both looks and on New Tab (newtab/screen.css restates the tokens). + drew the
+   shield's 18 px box at a 1.25 line, a step bigger than Stop and the mic beside it (cmux#66236,
+   cmux#68791; the person: "the + sign is a little too big ... it should match the microphone icon
+   size"). test/composer-action-glyph-parity.test.ts fails a rule that sizes + off these tokens. */
+:is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button > .acpmux-icon,
 :is(.acpmux-composer, .nt-composer) :is(.acpmux-send, .acpmux-mic) > .acpmux-icon,
 :is(.acpmux-composer, .nt-composer) .acpmux-send > .acpmux-send-layer > .acpmux-icon {
   width: var(--acpmux-composer-trail-glyph);
@@ -569,7 +623,7 @@
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-access-trigger {
   position: relative;
   width: auto;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
 }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-model .acpmux-picker-button,
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-effort .acpmux-picker-button,
@@ -577,7 +631,7 @@
   height: var(--acpmux-composer-control, 28px);
   /* The model and access chips are capsules at every density (Lucas 2026-11-14). */
   border-radius: var(--acpmux-permission-pill-radius, 999px); /* radius-allow: capsule chips (Lucas 2026-11-14) */
-  color: var(--agent-muted);
+  color: var(--acpmux-chip-ink, var(--agent-muted));
 }
 /* Every chip: its text and icons the row's inset from both edges, an icon or chevron the same
    distance from the text. */
@@ -607,8 +661,7 @@
   :is(.acpmux-composer-bar, .nt-pickers) .acpmux-plan:hover,
   :is(.acpmux-composer-bar, .nt-pickers) .acpmux-steer:hover,
   :is(.acpmux-composer-bar, .nt-pickers) .acpmux-mic:not([data-state="starting"], [data-state="listening"], [data-state="finalizing"]):hover,
-  :is(.acpmux-composer-bar, .nt-pickers) .acpmux-send.acpmux-resume:not(:disabled):hover,
-  :is(.acpmux-composer-bar, .nt-pickers) .acpmux-fast:hover {
+  :is(.acpmux-composer-bar, .nt-pickers) .acpmux-send.acpmux-resume:not(:disabled):hover {
     background: var(--acpmux-row-hover);
     color: var(--agent-text);
   }
@@ -620,8 +673,7 @@
     .acpmux-picker-button,
     .acpmux-plan,
     .acpmux-steer,
-    .acpmux-mic:not([data-state="starting"], [data-state="listening"], [data-state="finalizing"]),
-    .acpmux-fast
+    .acpmux-mic:not([data-state="starting"], [data-state="listening"], [data-state="finalizing"])
   ):focus-visible {
   background: var(--acpmux-row-hover);
   box-shadow: none;
@@ -641,12 +693,12 @@
     background: var(--acpmux-pill-hover, var(--acpmux-row-hover));
   }
 }
-:is(.acpmux-composer-bar, .nt-pickers) :is(.acpmux-picker-button, .acpmux-plan, .acpmux-steer, .acpmux-mic, .acpmux-fast):focus-visible {
+:is(.acpmux-composer-bar, .nt-pickers) :is(.acpmux-picker-button, .acpmux-plan, .acpmux-steer, .acpmux-mic):focus-visible {
   outline: 2px solid color-mix(in srgb, var(--agent-text) 72%, transparent);
   outline-offset: 0;
 }
 @media (prefers-contrast: more) {
-  :is(.acpmux-composer-bar, .nt-pickers) :is(.acpmux-picker-button, .acpmux-plan, .acpmux-steer, .acpmux-mic, .acpmux-fast):focus-visible {
+  :is(.acpmux-composer-bar, .nt-pickers) :is(.acpmux-picker-button, .acpmux-plan, .acpmux-steer, .acpmux-mic):focus-visible {
     outline-offset: 2px;
   }
 }
@@ -771,10 +823,36 @@
    NewTabScreen.tsx), the model's family and short names draw as they do in the chat's row. */
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-picker-button { position: relative; overflow: clip; }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-picker-button [data-fit-part] { display: block; white-space: nowrap; }
+/* The mode's longest name (AccessMenu's `.acpmux-mode-room`), unseen and out of the row: the row's
+   fit counts its room (composerRowFit.ts), so a mode pick never changes the row's forms and the model
+   chip never moves or shortens (Leo, cmux#53226), while the chip hugs its label and its chevron sits
+   right after it (cmux#68790: the label held that room as a blank gap, "Auto      ⌄"). Drawn from
+   `data-label`, so the label's text stays the mode's name alone. */
+.acpmux-mode-room {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.acpmux-mode-room::before { content: attr(data-label); }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-picker-button > span { overflow: visible; text-overflow: clip; }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-model-name[data-short] { display: none; }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-model-short { color: var(--agent-text); }
 .acpmux-fit-label::before { content: attr(data-label); }
+/* A form swap is one frame: the old form leaves as the new one comes, never both at once. Reduce
+   Motion's clamp (shared/desktop.css) gives every element a 0.01ms transition of every property, so a
+   part's visibility kept its old value for a frame: "Opus 5.5 Medium" drew over "Opus Med" (Leo,
+   2026-11-28: "we just have insanely wack looking loading states"). The short and family forms draw
+   their words in ::before, which inherits the part's visibility and carries the clamp's own 0.01ms
+   transition, so it needs the rule too: without it "Opus" stayed drawn a frame after its span hid,
+   over "Opus 5.5" (Leo, 2026-11-28: "this happens a lot on loading chat pages"). */
+:is(.acpmux-composer-bar, .nt-pickers) :is([data-fit-part], .acpmux-fit-label),
+:is(.acpmux-composer-bar, .nt-pickers) :is([data-fit-part], .acpmux-fit-label)::before,
+:is(.acpmux-composer-bar, .nt-pickers) :is([data-fit-part], .acpmux-fit-label)::after { transition: none !important; }
 .acpmux-composer-bar .acpmux-composer-actions { position: relative; }
 .acpmux-fit-mic { display: inline-flex; }
 /* A mic hidden from the row by its menu leaves no empty slot (and no gap) before Send. */
@@ -954,13 +1032,13 @@
 .acpmux-permission-panel .acpmux-permission-card.acpmux-permission-surface {
   border: var(--cmux-hairline, .5px) solid var(--acpmux-composer-edge);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--agent-text) 5%, var(--agent-surface-elevated));
+  background: linear-gradient(var(--ds-surface-card), var(--ds-surface-card)), var(--agent-surface-elevated);
   box-shadow: var(--elevation-2);
 }
-.acpmux-permission-card-heading { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.acpmux-permission-card-heading { display: flex; align-items: flex-start; gap: var(--ds-space-fixed-2); min-width: 0; }
 .acpmux-permission-card-heading strong { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-title); letter-spacing: var(--text-title--letter-spacing); }
 .acpmux-permission-card-leading { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--agent-muted); }
-.acpmux-permission-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; color: var(--agent-muted); font-size: var(--text-detail); letter-spacing: var(--text-detail--letter-spacing); }
+.acpmux-permission-card-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-fixed-2); margin-top: 2px; color: var(--agent-muted); font-size: var(--text-detail); letter-spacing: var(--text-detail--letter-spacing); }
 .acpmux-permission-card-meta .acpmux-permission-coverage { margin-left: auto; }
 .acpmux-permission-panel .acpmux-permission-surface .acpmux-permission-buttons button { border-radius: var(--ds-radius-control); }
 .acpmux-permission-panel .acpmux-permission-surface .acpmux-permission-buttons button:not(.acpmux-permission-deny) { background: var(--agent-accent); color: var(--agent-accent-text, #fff); }
@@ -1026,6 +1104,14 @@
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0), var(--acpmux-seam);
   mask-composite: exclude;
+}
+/* Internal hairline between the queued prompts (or their foldbar) and the input box in the default
+   joined layout, matching the row dividers (.acpmux-composer-queue > li + li) without brightening
+   with the focused outer rim. Top-strip variants and stacked-glass already separate them. */
+:root:not([data-top-strip])
+  .acpmux-composer[data-queue]:not([data-shell-look^="stacked-glass"])
+  > :is(.acpmux-composer-queue, .acpmux-queue-foldbar):has(+ .acpmux-composer-box) {
+  border-bottom: var(--cmux-hairline, .5px) solid var(--acpmux-composer-edge);
 }
 
 /* The top strip's Debug variants (agentPane.debug.topStripStyle, DEV and NIGHTLY; the app sets
@@ -1171,7 +1257,7 @@
    (composerLook.css), not over the solid tray tone (accent-glass-invariants). */
 @media not (prefers-reduced-transparency: reduce) {
   :root[data-top-strip="tray"]:not([data-reduce-transparency], [data-glass="off"]) .acpmux-composer > .acpmux-composer-strip {
-    background: color-mix(in srgb, var(--agent-text) 5%, var(--glass-tint));
+    background: linear-gradient(var(--ds-surface-card), var(--ds-surface-card)), var(--glass-tint);
   }
 }
 :root[data-top-strip="tray"] .acpmux-composer[data-queue] > .acpmux-composer-strip {
@@ -1185,7 +1271,7 @@
 /* Focus paints only, as in plain above: margin and padding stay off the focused selector. */
 :root[data-top-strip="tray"] .acpmux-composer > .acpmux-composer-queue {
   margin: 0 var(--acpmux-tray-inset) calc(-1 * var(--acpmux-tray-tuck));
-  padding: 4px 0 calc(4px + var(--acpmux-tray-tuck));
+  padding: var(--ds-space-fixed-1) 0 calc(var(--ds-space-fixed-1) + var(--acpmux-tray-tuck));
 }
 :root[data-top-strip="tray"] .acpmux-composer > .acpmux-composer-queue,
 :root[data-top-strip="tray"] .acpmux-composer:not([data-shell])[data-focused][data-focused] > .acpmux-composer-queue {
@@ -1216,7 +1302,7 @@
 :root[data-top-strip="tray"] .acpmux-composer:not([data-shell]):has(> .acpmux-queue-foldbar)
   > .acpmux-composer-queue:has(+ .acpmux-queue-foldbar) {
   margin-bottom: 0;
-  padding-bottom: 4px;
+  padding-bottom: var(--ds-space-fixed-1);
 }
 :root[data-top-strip="tray"] .acpmux-composer[data-strip] > .acpmux-queue-foldbar {
   margin-bottom: 0;
@@ -1311,7 +1397,7 @@
   width: 0;
   min-width: 100%;
   height: var(--ui-row-height);
-  margin: 0 0 4px;
+  margin: 0 0 var(--ds-space-fixed-1);
   padding: 0 var(--ui-row-padding-inline);
   border: 0;
   border-bottom: .5px solid color-mix(in srgb, var(--agent-text) 12%, transparent);
@@ -1328,7 +1414,7 @@
 .acpmux-folder-popover .acpmux-menu-item { display: flex; align-items: center; min-width: 0; border-radius: var(--ui-row-radius, 6px); }
 .acpmux-location-row,
 .acpmux-location-action { display: flex; align-items: center; gap: var(--cmux-menu-icon-gap); width: 100%; min-width: 0; }
-.acpmux-folder-popover .ui-combobox-pinned[data-placement="top"]::after { content: ""; display: block; height: 1px; margin: 4px 6px 0; background: color-mix(in srgb, currentColor 12%, transparent); }
+.acpmux-folder-popover .ui-combobox-pinned[data-placement="top"]::after { content: ""; display: block; height: 1px; margin: 4px 6px 0; background: var(--ds-color-divider); }
 /* The rule separates the pinned action from the folder choices. */
 .acpmux-folder-popover .ui-combobox-pinned[data-placement="bottom"]::before { content: ""; display: block; height: 0; margin: 0 var(--cmux-menu-highlight-inset) var(--ds-space-1); border-top: var(--cmux-hairline) solid color-mix(in srgb, currentColor 12%, transparent); }
 .acpmux-location-action-icon,
@@ -1342,7 +1428,9 @@
   order: -1;
   flex: 0 0 var(--cmux-menu-icon-size);
 }
-.acpmux-folder-choices .acpmux-location-row[data-no-folder] { color: var(--agent-muted); }
+/* Add project… and No folder share one muted color, label and icon. */
+.acpmux-folder-choices .acpmux-location-row[data-no-folder],
+.acpmux-folder-choices .acpmux-location-action:not([data-choose]) { color: var(--agent-muted); }
 /* A project's badge takes the icon column the actions use, so badges, icons and labels share one left edge. */
 .acpmux-folder-choices .acpmux-project-badge { --acpmux-project-badge-size: var(--cmux-menu-icon-size); }
 /* Match the environment picker (#33137): hover/search/arrow navigation is neutral; the check
@@ -1406,34 +1494,6 @@
 .acpmux-location-lock { display: inline-flex; flex: none; align-items: center; margin-left: auto; color: var(--agent-muted); }
 .acpmux-location-lock + .acpmux-location-check { margin-left: 0; }
 
-/* Codex's speed bolt (FastToggle.tsx; Leo 2026-10-21: "KEEP it for Codex"), just left of the mic and
-   drawn as the mic is: a 28 px button with no bezel and no disc, a plain 16 px outline glyph in muted
-   ink, the soft pill only on hover or keyboard focus. On, the glyph takes the theme accent; nothing
-   fills. It never leaves a row (Codex has no menu row for it): the prompt gives way, as for the mic. */
-.acpmux-fast {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  place-items: center;
-  width: auto;
-  height: 28px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--agent-muted);
-}
-.acpmux-speed { display: inline-flex; flex: none; align-items: center; font-size: var(--text-detail); letter-spacing: var(--text-detail--letter-spacing); }
-.acpmux-speed-choices { min-width: 16px; width: 16px; height: 28px; border: 0; border-radius: 6px; padding: 0; background: none; color: var(--agent-muted); font: inherit; }
-.acpmux-fast .acpmux-icon { width: 16px; height: 16px; }
-.acpmux-fast:focus-visible { outline: 1.5px solid var(--agent-text); outline-offset: 2px; }
-@media (hover: hover) and (pointer: fine) {
-  .acpmux-fast:hover { background: var(--acpmux-row-hover, var(--acpmux-composer-hover)); color: var(--agent-text); }
-}
-.acpmux-fast[aria-pressed="true"],
-.acpmux-fast[aria-pressed="true"]:hover { color: var(--agent-lit-glyph, var(--agent-accent, var(--agent-text))); }
-
 /* Claude Code's split (Leo 2026-10-19, "stick it to the bottom"; ComposerFoot.tsx): under the plain
    footer look the box keeps +, the prompt, the mic and Send or Stop, and the mode, model and effort
    sit in a quiet row under it. As Claude Code draws it (measured from its composer at 1x): the
@@ -1460,7 +1520,7 @@
      much space at the bottom compared to Claude Code). The floating dock's composer adds nothing
      under the row (below), so these 8 px are all the room there is: never on the window's edge
      (Leo 2026-10-20), room for a control's focus outline, and no band. */
-  margin-bottom: calc(8px * var(--acpmux-density, 1));
+  margin-bottom: calc(var(--ds-space-fixed-2) * var(--acpmux-density, 1));
   padding-block: 0;
   /* The row spans the box (Leo 2026-10-21: "stop with the left right padding"): the mode's pill
      starts on the box's left edge and the last control's ends on its right edge, so the row adds no
@@ -1508,7 +1568,7 @@
    look already drops the shield and the chevrons), one muted label, as every composer's model chip
    is. The mode was in the soft (tertiary) tone: #838383, 3.84:1 on the light page and 2.04:1 over a
    picture, under the 4.5:1 a button's text holds (test/control-contrast-N.test.ts). */
-.acpmux-composer-foot :is(.acpmux-access, .acpmux-model, .acpmux-effort) .acpmux-picker-button { color: var(--agent-muted); }
+.acpmux-composer-foot :is(.acpmux-access, .acpmux-model, .acpmux-effort) .acpmux-picker-button { color: var(--acpmux-chip-ink, var(--agent-muted)); }
 /* The model button is a quiet text button (Leo 2026-10-21, of a bordered capsule: "WTF IS THIS UGLY
    BULLSHIT"): the model's name in the row's muted ink, its effort one step back of it (secondary
    ink, in every theme and on hover), no edge and no capsule at rest. Hover draws the row's soft pill, as the mic's. Keyboard focus
@@ -1542,7 +1602,7 @@
    sibling after it, and each transcript row that arrived or changed kind restyled the whole thread
    (bench/transcript-replay.bench.ts INVALIDATIONS=1; test/css-invalidation-scope.test.ts). */
 .acpmux-composer-foot .acpmux-chips > :not(.acpmux-access):not(:first-child) {
-  margin-inline-start: calc(8px - 2 * var(--acpmux-row-inset));
+  margin-inline-start: calc(var(--ds-space-fixed-2) - 2 * var(--acpmux-row-inset));
 }
 .acpmux-composer-foot .acpmux-chips > .acpmux-effort:not(:first-child) {
   margin-inline-start: calc(9px - 2 * var(--acpmux-row-inset));
@@ -1757,15 +1817,28 @@
   align-items: center;
   height: var(--acpmux-composer-control);
 }
-/* Claude Code's +: a bare glyph at rest, a step over the other icons (ask-bfa9b41590, Leo 2026-11-23: "our +
-   symbol is too small"), with no edge (Lucas 2026-11-23). Its hover chip's corner is the box's minus the inset
+/* Claude Code's +: a bare glyph at rest with no edge (Lucas 2026-11-23), the action glyphs' size (the rule
+   beside Send's and the mic's above). Its hover chip's corner is the box's minus the inset
    (--acpmux-plus-chip-radius), so the two stay concentric. The round look (codex) draws its own +. */
 :is(.acpmux-composer:not([data-composer-look="codex"]), .nt-composer) .acpmux-composer-plus .acpmux-picker-button {
   border-radius: var(--acpmux-plus-chip-radius); /* radius-allow: concentric with the composer's corner */
 }
-:is(.acpmux-composer:not([data-composer-look="codex"]), .nt-composer) .acpmux-composer-plus .acpmux-picker-button .acpmux-icon {
-  width: var(--acpmux-shield-box);
-  height: var(--acpmux-shield-box);
+/* + rests in the action glyphs' ink, the mic's and Stop's. Over art composerStates.css lifts every
+   picker button's --agent-muted three quarters toward the text, and + is a picker button while the mic
+   and Stop are not, so + drew brighter than them (cmux#68791: "a little bit of a brighter white than
+   the other stuff around it"). --acpmux-composer-action-ink resolves the muted ink on +'s wrapper, inside
+   the box's glass (which sets its own --agent-muted, the one the mic and Stop read) and outside the
+   button's lift, and the button takes it back. Hover and an open menu still draw it in the text ink, as
+   the mic. Its glyph is its button's only child, so the chips' chevron rule (`.acpmux-picker-button
+   .acpmux-icon:last-child`, styles.css) held it muted under the pointer; it draws in its button's ink. */
+:is(.acpmux-composer, .nt-composer) .acpmux-composer-plus {
+  --acpmux-composer-action-ink: var(--agent-muted);
+}
+:root :is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button.acpmux-picker-button {
+  --agent-muted: var(--acpmux-composer-action-ink);
+}
+:is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button > .acpmux-icon {
+  color: inherit;
 }
 .acpmux-composer-extension-tools,
 .acpmux-composer-extension-buttons {
@@ -1795,7 +1868,7 @@
   /* A growing row keeps the first line at its fixed padding inset. */
   align-self: start;
   padding: calc(var(--acpmux-prompt-inset) + var(--acpmux-prompt-drop))
-    max(0px, calc(8px * var(--cmux-interface-scale, 1) - var(--cmux-scroller-size, 8px)))
+    max(0px, calc(var(--ds-space-fixed-2) * var(--cmux-interface-scale, 1) - var(--cmux-scroller-size, 8px)))
     calc(var(--acpmux-prompt-inset) - var(--acpmux-prompt-drop)) var(--acpmux-composer-lead-gap);
 }
 /* The draft's scrollbar runs in a lane between the text and the actions, down to the box's bottom
@@ -1833,6 +1906,14 @@
   --acpmux-shell-inset-bottom: calc(var(--acpmux-prompt-inset) - var(--acpmux-prompt-drop));
   --acpmux-shell-inset-left: var(--acpmux-composer-lead-gap);
 }
+/* A subagent's relay composer draws no + (Composer.tsx `useRelayProps`), so its text starts where +'s
+   glyph would: under the subagent's mark in the header over it, which is centred in +'s box. With
+   the plain lead gap the text stood on the box's edge. */
+.acpmux-composer[data-composer-relay] .acpmux-composer-box[data-composer-grid] {
+  --acpmux-composer-lead-gap: calc(
+    var(--acpmux-composer-inset) + (var(--acpmux-composer-control) - var(--acpmux-composer-glyph)) / 2
+  );
+}
 /* Under the attachments' band the prompt starts one gap down, as in the other look
    (composerAttachments.css), at this look's specificity. Shell mode takes the band there, through
    the one inset it draws from, for this look too. */
@@ -1853,7 +1934,7 @@
 /* One compact ring in the main and quiet rows (#24661): the base 22 px box, not the 24 px a scale
    snap gave the quiet row. The Claude look draws it left of the model chip (its margins below, in the
    ring-left rule); these margins are the main row's and the Codex look's. */
-.acpmux-composer-foot .acpmux-context-ring { width: 22px; height: 22px; margin-inline-start: 4px; margin-inline-end: 11px; }
+.acpmux-composer-foot .acpmux-context-ring { width: 22px; height: 22px; margin-inline-start: var(--ds-space-fixed-1); margin-inline-end: 11px; }
 .acpmux-composer-foot .acpmux-context-ring:focus-visible { outline-offset: 0; }
 
 /* The environment picker (EnvironmentPicker.tsx, preview): the folder popover's rows, as Codex's
@@ -1926,7 +2007,7 @@
 .acpmux-location-picker[data-face="chip"] .acpmux-location-button {
   box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) color-mix(in srgb, var(--agent-text) 18%, transparent);
   border-radius: var(--ds-radius-control);
-  padding-inline: 8px;
+  padding-inline: var(--ds-space-fixed-2);
 }
 /* The machine control's live dot (ComposerContext stripLayout): filled while a chat can start on
    the machine, a ring when not, as the machine list's own status. It stays when a narrow strip drops
@@ -1957,7 +2038,7 @@
 .acpmux-composer-context > .acpmux-location-picker[data-rows="run"] + .acpmux-location-picker[data-kind="branch"] { margin-left: var(--acpmux-location-gap, 4px); }
 /* Its menu's question, as ChatGPT's "Where should this chat run?": one quiet line over the rows. */
 .acpmux-env-popover .acpmux-env-heading {
-  padding: 4px calc(var(--cmux-menu-icon-x) - var(--ui-popup-padding)) 4px;
+  padding: var(--ds-space-fixed-1) calc(var(--cmux-menu-icon-x) - var(--ui-popup-padding)) var(--ds-space-fixed-1);
   color: var(--agent-muted);
   font-size: var(--text-caption);
   line-height: 16px;
@@ -2007,7 +2088,7 @@
    `data-divider`) opens with a hairline across the list, the heading under it, then its rows
    (cmux#53226: GitHub ran on from the last folder). Each heading is a quiet caption that starts where
    the rows' icons do. */
-.acpmux-folder-popover .acpmux-menu-item:has(> .acpmux-location-row[data-divider]) { margin-top: 32px; }
+.acpmux-folder-popover .acpmux-menu-item:has(> .acpmux-location-row[data-divider]) { margin-top: var(--ds-space-fixed-6); }
 .acpmux-folder-popover .acpmux-menu-item:has(> .acpmux-location-row[data-divider])::before {
   content: "";
   position: absolute;
@@ -2053,8 +2134,11 @@
   border-radius: 50%;
   box-sizing: border-box;
 }
-/* The status in words, for screen readers only (the pane does not load ui.css's .ui-sr-only). */
-.acpmux-env-status-text {
+/* The status in words, for screen readers only. The pane does not load ui.css, so .ui-sr-only takes this rule
+   too: without it the composer status dot's aria-live line ("Codex didn't start") drew in the footer,
+   wrapped beside the model chip (RFD 0128 capture 9e3a4b3cbfc241774a319ac2). */
+.acpmux-env-status-text,
+.ui-sr-only {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -2079,22 +2163,43 @@
 .acpmux-env-row:not([data-ready]) .acpmux-env-state { color: var(--agent-muted); }
 /* A ready machine at its CPU or memory budget says so in the warning colour, as the plain menu does. */
 .acpmux-env-row .acpmux-env-state[data-warning="true"] { color: var(--acpmux-warning); }
+/* The warning is the row's status, never the row: the machine's name keeps its room and a long
+   warning ("High load: 15/4 cores busy") shortens with an ellipsis instead of squeezing the name out. */
+.acpmux-env-row:has(> .acpmux-env-state[data-warning="true"]) > .acpmux-location-name { flex: 1 0 auto; max-width: 60%; }
+.acpmux-env-row .acpmux-env-state[data-warning="true"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* A machine list's Unavailable row (Leo, 2026-11-09: "drop retired and unreachable machines from the
    list, or group them at the bottom"): muted like the machines it holds, its chevron turning down
    while the group is open, as a Mac outline's disclosure does. */
 .acpmux-env-row.acpmux-env-unavailable { color: var(--agent-muted); }
+/* Cloud rows of the list kept from the last launch (EnvironmentPicker `lastSeenLook`): dimmed under
+   their "Last seen" caption (the row's data-section heading), or a notice with Retry over the list. */
+/* The row's children, not the row: its "Last seen" caption (a data-section heading) stays readable. */
+.acpmux-env-row[data-last-seen="dimmed-header"] > * { opacity: .55; }
+.acpmux-env-popover .acpmux-env-last-seen-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.acpmux-env-last-seen-text { flex: 1; min-width: 0; white-space: normal; line-height: 1.3; }
+.acpmux-env-last-seen-retry { flex: none; font-size: var(--text-caption); }
 .acpmux-env-unavailable-chevron { transition: transform var(--cmux-motion-quick, 80ms) var(--cmux-ease-out); }
 .acpmux-env-unavailable[data-expanded] .acpmux-env-unavailable-chevron { transform: rotate(90deg); }
 /* A new chat's extra folders (ExtraFolderList.tsx), under the folder menu's list: a quiet heading,
    then one row per folder in the same name column as the folders above, × at the end. */
 .acpmux-extra-folders {
   margin: var(--ds-space-1) 0 0;
-  padding: 4px 0 0;
+  padding: var(--ds-space-fixed-1) 0 0;
   border-top: 1px solid color-mix(in srgb, var(--agent-text) 12%, transparent);
 }
-.acpmux-extra-folders-heading { padding: 4px 8px; color: var(--agent-muted); font-size: var(--text-detail); line-height: 16px; }
+.acpmux-extra-folders-heading { padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2); color: var(--agent-muted); font-size: var(--text-detail); line-height: 16px; }
 .acpmux-extra-folders-list { margin: 0; padding: 0; list-style: none; }
-.acpmux-extra-folder { display: flex; align-items: center; gap: var(--cmux-menu-icon-gap); min-width: 0; min-height: var(--ui-row-height); padding: 0 4px 0 8px; }
+.acpmux-extra-folder { display: flex; align-items: center; gap: var(--cmux-menu-icon-gap); min-width: 0; min-height: var(--ui-row-height); padding: 0 var(--ds-space-fixed-1) 0 var(--ds-space-fixed-2); }
 .acpmux-extra-folder-icon { flex: none; width: 20px; color: var(--agent-muted); }
 .acpmux-extra-folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acpmux-extra-folder-remove { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; color: var(--agent-muted); }
@@ -2142,7 +2247,7 @@
 
 /* The active team tag (TeamTag.tsx, drawn by the ActiveTeamDesigns gallery; the Environment menu's Cloud row
    says only Cloud, https://github.com/manaflow-ai/cmux/issues/45695): its icon and name in the secondary ink. */
-.acpmux-team-tag { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; color: var(--agent-muted); font-size: var(--text-detail); letter-spacing: var(--text-detail--letter-spacing); white-space: nowrap; }
+.acpmux-team-tag { display: inline-flex; flex: 0 1 auto; align-items: center; gap: var(--ds-space-fixed-1); min-width: 0; color: var(--agent-muted); font-size: var(--text-detail); letter-spacing: var(--text-detail--letter-spacing); white-space: nowrap; }
 .acpmux-team-tag > svg { flex: none; }
 .acpmux-team-tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Composer chips keep the MacBook's wide aspect; menus keep their shared icon column. */
@@ -2151,10 +2256,9 @@
   height: var(--ui-ghost-icon-size);
 }
 
-/* A location menu sized by a drag (ui/PopupResize.tsx, cmux#51745): its list takes the height the
-   person gave it, not its own cap, and scrolls inside it; the search field and the actions keep theirs.
-   A popover only: a location menu that is a menu (Branch, Cloud environment) scrolls its rows in the
-   menu's own scroller (popupSurface.css). */
+/* The folder location menu sized by a drag (ui/PopupResize.tsx, cmux#51745): its list takes the
+   height the person gave it, not its own cap, and scrolls inside it; the search field and the actions
+   keep theirs. A popover only: a location menu that is a menu (Branch) does not resize. */
 .acpmux-menu.acpmux-location-menu[data-resized-height]:not(.ui-menu, .acpmux-folder-popover) {
   display: flex;
   flex-direction: column;
@@ -2253,7 +2357,7 @@
 .acpmux-env-popover .acpmux-env-back {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   width: 100%;
   margin: 0;
   border: 0;
@@ -2262,12 +2366,10 @@
   text-align: start;
   cursor: default;
 }
-.acpmux-env-popover .acpmux-env-back:hover { color: var(--agent-text); background: color-mix(in srgb, var(--agent-text) 8%, transparent); }
+.acpmux-env-popover .acpmux-env-back:hover { color: var(--agent-text); background: var(--ds-surface-hover); }
 .acpmux-env-popover .acpmux-env-back-chevron { display: inline-flex; rotate: 180deg; }
 .acpmux-env-popover .acpmux-env-back-chevron:dir(rtl) { rotate: 0deg; }
-/* Cloud's options, indented under it (Leo 2026-11-24: "Cloud's options are indented rows under Cloud"). */
-.acpmux-env-popover .acpmux-env-row[data-indent] > :first-child { margin-inline-start: 16px; }
 /* The agent machines' row while their list is open to the side: highlighted, as a Mac menu's open submenu row. */
 .acpmux-env-popover .acpmux-menu-item:has(> [data-action="agentMachines"][data-expanded]) {
-  background: color-mix(in srgb, var(--agent-text) 8%, transparent);
+  background: var(--ds-color-selection);
 }

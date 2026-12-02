@@ -456,18 +456,20 @@ private final class LiveResizeWindow: NSWindow {
     }
 }
 
-/// Window frame sync (fork API 32, hq#11877): in a page sync (S5: a drag, a key resize, a pane spring) every resize of a
-/// hosted page's view hands the fork the window's Core Animation fence for this turn, one fence per window per turn,
-/// and the main thread never waits for it. Outside a page sync, or with the page in its own window, no fence is asked.
-/// The fence here is a port of the test's own (its receive right kept, so its send rights can be counted).
+/// Window frame sync (fork API 32, hq#11877), off by default since 2026-11-28 (``ResizeNeverWaitsTests``), on here
+/// (`joinsFences: true`): in a page sync (S5: a drag, a key resize, a pane spring) every resize of a hosted page's view
+/// hands the fork the window's fence for the turn, one per window per turn (the next turn's drawing waits for it on the
+/// main thread); none outside one or alone in its window. The test's own port (receive right kept) counts send rights.
 @MainActor
 @Suite(.closesItsWindows) struct CEFResizeFenceWiringTests {
     final class FenceFork {
         private(set) var fences: [(browser: Int32, port: mach_port_t, timeoutMs: Int32)] = []
         var dones: [@MainActor (Bool) -> Void] = []
         var takes = true
+        var detachable = false
         var fork: CEFLayerHosting.Fork {
             CEFLayerHosting.Fork(setLayerHosting: { _, enabled in enabled ? 7 : 0 },
+                                 setDetachedHosting: detachable ? { _, _ in true } : nil,
                                  resizeFence: { [self] browser, port, timeout, done in
                                      guard takes else { return false }
                                      fences.append((browser, port, timeout))
@@ -513,7 +515,7 @@ private final class LiveResizeWindow: NSWindow {
         let hosting = CEFLayerHosting(isEnabled: { enabled }, schedule: { $0() },
                                       makePage: { CEFHostedPageView(frame: $0, makeLayerHost: { _ in CALayer() }) },
                                       refreshIntervals: { [1.0 / 60] },
-                                      resizeFences: CEFResizeFences(clock: clock, makePort: { _ in ports.make() }))
+                                      resizeFences: CEFResizeFences(clock: clock, makePort: { _ in ports.make() }), joinsFences: true)
         hosting.view = view
         hosting.pageWindowCreated(browser: 3, fork: fork.fork)
         return (hosting, view, window)
@@ -521,6 +523,22 @@ private final class LiveResizeWindow: NSWindow {
 
     /// Runs the blocks queued for the end of this turn (``CEFLayerHosting/atEndOfTurn(_:)``).
     func endTurn() { CFRunLoopRunInMode(.defaultMode, 0.005, false) }
+
+    @Test func aDetachedPageJoinsNoFence() {
+        let (hosting, _, window) = makeHosted()
+        defer { window.close() }
+        fork.detachable = true
+        hosting.pageWindowCreated(browser: 3, fork: fork.fork)
+        hosting.paneResizeDrag(active: true)
+        hosting.resizeMotion(active: true)
+        #expect(hosting.isDetached)
+        hosting.pageViewResized()
+        #expect(fork.fences.isEmpty, "a detached page cannot present to the fence: it would cost its whole deadline")
+        hosting.resizeMotion(active: false)
+        #expect(!hosting.isDetached)
+        hosting.pageViewResized()
+        #expect(fork.fences.count == 1)
+    }
 
     @Test func aResizeOutsideAPageSyncAsksNoFence() {
         let (hosting, _, window) = makeHosted()
@@ -595,7 +613,7 @@ private final class LiveResizeWindow: NSWindow {
         let fenceless = CEFLayerHosting(schedule: { $0() },
                                         makePage: { CEFHostedPageView(frame: $0, makeLayerHost: { _ in CALayer() }) },
                                         refreshIntervals: { [1.0 / 60] },
-                                        resizeFences: CEFResizeFences(clock: clock, makePort: { _ in nil }))
+                                        resizeFences: CEFResizeFences(clock: clock, makePort: { _ in nil }), joinsFences: true)
         fenceless.view = view
         fenceless.pageWindowCreated(browser: 4, fork: CEFLayerHosting.Fork(setLayerHosting: { _, enabled in enabled ? 8 : 0 }))
         #expect(fenceless.page != nil)
@@ -621,6 +639,26 @@ private final class LiveResizeWindow: NSWindow {
         #expect(CEFHostView.trackerStats.reportFields["fence_join_ms"] != nil)
         for done in fork.dones { done(true) }
         endTurn()
+    }
+
+    /// Each page's reply to its fence counts its time from the join (`fence_reply_ms` in `debug.cef`), and a reply past
+    /// ``CEFTrackerStats/lateFenceReplySeconds`` counts as late (`fence_reply_late`), so a split-scale row says whether a
+    /// missed page or the commit held the frame.
+    @Test func aFenceReplyCountsItsTimeAndALateOne() throws {
+        let (hosting, _, window) = makeHosted()
+        defer { window.close() }
+        let seconds = CEFHostView.trackerStats.resizeFenceReplySeconds
+        let late = CEFHostView.trackerStats.resizeFenceRepliesLate
+        hosting.paneResizeDrag(active: true)
+        hosting.pageViewResized()
+        let done = try #require(fork.dones.first)
+        Thread.sleep(forTimeInterval: CEFTrackerStats.lateFenceReplySeconds + 0.02)
+        done(false)
+        endTurn()
+        #expect(CEFHostView.trackerStats.resizeFenceReplySeconds > seconds + CEFTrackerStats.lateFenceReplySeconds)
+        #expect(CEFHostView.trackerStats.resizeFenceRepliesLate >= late + 1)
+        #expect(CEFHostView.trackerStats.reportFields["fence_reply_ms"] != nil)
+        #expect(CEFHostView.trackerStats.reportFields["fence_reply_late"] != nil)
     }
 
     /// After its turn, a fence with a page still out keeps its send right until that page reports, then lets it go: a
@@ -675,8 +713,31 @@ private final class LiveResizeWindow: NSWindow {
         clock.advance(by: .milliseconds(40))
         for _ in 0..<50 where sendRights(fence.port) != 0 { await Task.yield() }
         #expect(sendRights(fence.port) == 0)
+        for _ in 0..<50 where CEFHostView.trackerStats.resizeFencesExpired == expired { await Task.yield() }
         #expect(CEFHostView.trackerStats.resizeFencesExpired == expired + 1)
         // A late report finds the right gone and changes nothing.
+        for done in fork.dones { done(false) }
+        #expect(sendRights(fence.port) == 0)
+    }
+
+    /// The deadline frees the fence while the main thread is busy: the render server holds every later commit of the
+    /// window until then, so a deadline that needed the main thread held the window's frames for as long as the main
+    /// thread was busy (nightly c6ff12463, s9-browser-w30 divider drag: both fences expired each round, frame p50
+    /// 242 ms).
+    @Test func aFenceGoesAtItsDeadlineWhileTheMainThreadIsBusy() async throws {
+        let (hosting, _, window) = makeHosted()
+        defer { window.close() }
+        hosting.paneResizeDrag(active: true)
+        hosting.pageViewResized()
+        let fence = try #require(fork.fences.first)
+        endTurn()
+        try await clock.waitForSleeper()
+        let clock = clock
+        Thread.detachNewThread { clock.advance(by: .milliseconds(40)) }
+        // The main thread stays busy (no await, no run loop) until the right is gone or 2 s passed.
+        let start = Date()
+        while sendRights(fence.port) != 0, Date().timeIntervalSince(start) < 2 { usleep(1_000) }
+        #expect(sendRights(fence.port) == 0, "the fence's deadline waited for the main thread")
         for done in fork.dones { done(false) }
         #expect(sendRights(fence.port) == 0)
     }

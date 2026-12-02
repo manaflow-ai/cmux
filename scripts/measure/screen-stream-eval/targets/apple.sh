@@ -168,10 +168,17 @@ connect() {
   # launched, never a Screen Sharing window someone else opened.
   local before new count pid candidate expected
   before=" $(viewer_pids | tr '\n' ' ') "
-  if ! open -g -n -a "$app" "vnc://$host" >/dev/null 2>&1; then
+  # The login (vnc_url.py: the --vnc-login step's file, the login file, the fleet keychain item):
+  # without one Screen Sharing stops at its login sheet and the scene never shows. The URL holds
+  # the password: only `open` sees it, never a log (screen-share-vs.py opens the same form).
+  local vnc
+  vnc=$(python3 -I "$EVAL_ROOT/scripts/measure/screen-stream-eval/vnc_url.py" "$host") || vnc="vnc://$host"
+  if ! open -g -n -a "$app" "$vnc" >/dev/null 2>&1; then
+    unset vnc
     echo "apple-$mode: Screen Sharing.app could not open the connection" >&2
     return 1
   fi
+  unset vnc
   new="" count=0
   for _ in $(seq 1 150); do
     new="" count=0
@@ -233,36 +240,14 @@ connect() {
   [[ "$mode" == high ]] && quality_item="Full Quality"
   # `set frontmost` and AXRaise take focus (the View menu acts only on the frontmost app). This
   # runs only on a dedicated fleet Mac: person_guard.py refuses apple* targets on a person's Mac.
-  osascript - "$quality_item" "$viewer_pid" <<'OSA' || return 1
-on run argv
-  tell application "System Events"
-    set selected_pid to (item 2 of argv) as integer
-    tell (first application process whose unix id is selected_pid)
-      repeat 50 times
-        try
-          if (count of windows) is not 1 then error "ambiguous Screen Sharing windows"
-          set selected_window to window 1
-          set frontmost to true
-          perform action "AXRaise" of selected_window
-          if (value of attribute "AXMain" of selected_window) is not true then error "selected window is not main"
-          click menu bar item "View" of menu bar 1
-          set item_name to item 1 of argv
-          click menu item item_name of menu 1 of menu bar item "View" of menu bar 1
-          delay 0.1
-          click menu bar item "View" of menu bar 1
-          set mark to value of attribute "AXMenuItemMarkChar" of menu item item_name of menu 1 of menu bar item "View" of menu bar 1
-          if (mark is "✓" or mark is "checkmark") and (count of windows) is 1 and (value of attribute "AXMain" of selected_window) is true then
-            key code 53
-            return
-          end if
-        end try
-        delay 0.1
-      end repeat
-    end tell
-  end tell
-  error "Screen Sharing quality menu is unavailable or the requested item is not selected"
-end run
-OSA
+  local osa_err rc=0
+  osa_err=$(osascript "$(dirname "${BASH_SOURCE[0]}")/apple-quality.applescript" "$quality_item" "$viewer_pid" 2>&1 >/dev/null) || rc=$?
+  if (( rc != 0 )); then
+    # osascript's own message (e.g. "...: execution error: ... (-1719)") is the last line, so the
+    # eval's "window N failed:" reason names it.
+    echo "apple-$mode: quality menu ($quality_item) failed, osascript exit $rc: $(printf '%s' "$osa_err" | tr '\n' ' ' | cut -c1-400)" >&2
+    return 1
+  fi
   # Recheck the native window identity after the app-wide menu action.
   [[ "$("$EVAL_BIN/screen-eval-window-id" "Screen Sharing" "$viewer_pid" "$window_id")" == "$window_id" ]] || return 1
   python3 -I - "$EVAL_STATE/apple-connection.json" "$host" "$mode" "$quality_item" "$window_id" "$viewer_pid" <<'PY'
@@ -357,6 +342,9 @@ PY
 }
 
 case "$verb" in
+  # Apple's OCR error is the comparison every quality-ladder run owes (eval.py OWED); the viewer
+  # half takes Screen Sharing's grants on the viewer Mac.
+  caps) printf 'viewer-grants\nowes-ocr\n' ;;
   build)
     screen_sharing_app >/dev/null || { echo "apple-$mode: Screen Sharing.app is unavailable" >&2; exit 1; }
     command -v screencapture >/dev/null || { echo "apple-$mode: screencapture is unavailable" >&2; exit 1; }

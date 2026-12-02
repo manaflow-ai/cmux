@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::{Config, StoreMode};
-use crate::mesh::BookDaemon;
+use crate::mesh::{BookDaemon, Heartbeat, SessionRow};
 
 fn hub() -> Arc<Hub> {
     let mut config: Config = serde_json::from_value(json!({})).expect("config");
@@ -11,7 +11,13 @@ fn hub() -> Arc<Hub> {
 }
 
 fn daemon(id: &str, host: &str, user: &str) -> BookDaemon {
-    BookDaemon { daemon_id: id.into(), host: host.into(), user: user.into(), last_seen_at: 5 }
+    BookDaemon {
+        daemon_id: id.into(),
+        host: host.into(),
+        user: user.into(),
+        last_seen_at: 5,
+        ..Default::default()
+    }
 }
 
 fn session(id: &str, name: &str, host: &str, daemon: &str, state: &str) -> BookSession {
@@ -22,6 +28,7 @@ fn session(id: &str, name: &str, host: &str, daemon: &str, state: &str) -> BookS
         daemon_id: daemon.into(),
         harness: "claude".into(),
         state: state.into(),
+        stuck_reason: None,
         last_seen_at: 5,
         ..Default::default()
     }
@@ -96,6 +103,32 @@ async fn a_hub_machines_chat_is_listed_resolved_and_its_machine_is_a_peer() {
     assert_eq!(hub.remote_matches("machine-b/fix-login"), 0);
 }
 
+/// A hub machine the hub knows as a Cloud machine says `where: "cloud"` on its chats and its
+/// peer row; the person's other machines say `where: "device"`.
+#[tokio::test]
+async fn a_cloud_machines_rows_say_where_it_runs() {
+    let hub = hub();
+    let mut book = book();
+    book.daemons[1].cloud = true;
+    book.daemons.push(daemon("d-c", "machine-c", "person-1"));
+    book.sessions.push(session(
+        "0198f2a4-0000-7000-8000-00000000000e",
+        "desk",
+        "machine-c",
+        "d-c",
+        "ready",
+    ));
+    hub.apply_mesh_book(book, "person-1", Some("d-a"));
+    let all = hub.all_session_summaries();
+    let row = |id: &str| all.iter().find(|s| s["sessionId"] == id).cloned().expect("listed");
+    assert_eq!(row(B_ID)["where"], "cloud");
+    assert_eq!(row("0198f2a4-0000-7000-8000-00000000000e")["where"], "device");
+    let peers = hub.peers();
+    let peer = |name: &str| peers.iter().find(|p| p["name"] == name).cloned().expect("a peer");
+    assert_eq!(peer("machine-b")["where"], "cloud");
+    assert_eq!(peer("machine-c")["where"], "device");
+}
+
 /// The hub's row notices `events` holds now, as `(kind, row)`; other notices are skipped.
 fn notices(events: &mut tokio::sync::broadcast::Receiver<HubEvent>) -> Vec<(String, Value)> {
     let mut out = Vec::new();
@@ -130,12 +163,33 @@ async fn only_a_change_is_announced_and_a_stop_empties_the_list() {
 
     let mut waiting = book();
     waiting.sessions[1].state = "waiting".into();
-    hub.apply_mesh_book(waiting, "person-1", Some("d-a"));
+    hub.apply_mesh_book(waiting.clone(), "person-1", Some("d-a"));
     let changed = notices(&mut events);
     assert_eq!(changed.len(), 1, "{changed:?}");
     assert_eq!(changed[0].1["status"], "waiting");
     let pending = hub.pending_session_summaries();
     assert_eq!(pending.len(), 1, "a waiting hub chat is listed with the asks: {pending:?}");
+
+    // A sandbox refusal is part of the row's identity: it emits once, then an unchanged
+    // heartbeat stays quiet, and recovery emits a row that has cleared the reason.
+    waiting.sessions[1].state = "failed".into();
+    waiting.sessions[1].stuck_reason = Some("cannot create .git/index.lock".into());
+    hub.apply_mesh_book(waiting.clone(), "person-1", Some("d-a"));
+    let failed = notices(&mut events);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].1["status"], "idle");
+    assert_eq!(failed[0].1["lastTurn"]["status"], "failed");
+    assert_eq!(failed[0].1["stuckReason"], "cannot create .git/index.lock");
+    hub.apply_mesh_book(waiting.clone(), "person-1", Some("d-a"));
+    assert_eq!(notices(&mut events), [], "an unchanged failure heartbeat announces nothing");
+
+    waiting.sessions[1].state = "waiting".into();
+    waiting.sessions[1].stuck_reason = None;
+    hub.apply_mesh_book(waiting, "person-1", Some("d-a"));
+    let recovered = notices(&mut events);
+    assert_eq!(recovered.len(), 1, "{recovered:?}");
+    assert_eq!(recovered[0].1["status"], "waiting");
+    assert!(recovered[0].1.get("stuckReason").is_none(), "{recovered:?}");
 
     hub.set_mesh_book(Default::default(), Vec::new());
     let gone = notices(&mut events);
@@ -145,6 +199,74 @@ async fn only_a_change_is_announced_and_a_stop_empties_the_list() {
     );
     assert!(hub.all_session_summaries().is_empty());
     assert!(hub.peers().is_empty());
+}
+
+#[test]
+fn a_failed_heartbeat_without_a_reason_still_projects_failure() {
+    let row = row_of(
+        "s-1",
+        &Fields {
+            name: "child",
+            harness: "claude",
+            state: "failed",
+            stuck_reason: None,
+            cwd: None,
+            title: None,
+            title_source: None,
+            name_given: None,
+            model: None,
+            agent_session_id: None,
+            host_build: None,
+            handle: None,
+            tags: None,
+            updated_at: None,
+            call_started_at: None,
+            call_bound_ms: None,
+        },
+    );
+    assert_eq!(row["status"], "idle");
+    assert_eq!(row["lastTurn"]["status"], "failed");
+}
+
+#[test]
+fn heartbeat_roundtrip_preserves_an_optional_stuck_reason() {
+    let heartbeat = Heartbeat {
+        host: "machine-b".into(),
+        sessions: vec![SessionRow {
+            name: "blocked".into(),
+            session_id: "s-1".into(),
+            harness: "claude".into(),
+            state: "failed".into(),
+            stuck_reason: Some("cannot write .git".into()),
+            team_address: None,
+            cwd: None,
+            title: None,
+            title_source: None,
+            name_given: None,
+            model: None,
+            agent_session_id: None,
+            host_build: None,
+            handle: None,
+            former_names: Vec::new(),
+            roles: Vec::new(),
+            tags: None,
+            updated_at: None,
+            call_started_at: None,
+            call_bound_ms: None,
+        }],
+        leaving: false,
+        health: None,
+    };
+    let wire = serde_json::to_value(&heartbeat).expect("heartbeat JSON");
+    assert_eq!(wire["sessions"][0]["stuckReason"], "cannot write .git");
+    let decoded: Heartbeat = serde_json::from_value(wire).expect("heartbeat decode");
+    assert_eq!(decoded, heartbeat);
+
+    let mut without_reason_heartbeat = heartbeat.clone();
+    without_reason_heartbeat.sessions[0].stuck_reason = None;
+    let without_reason =
+        serde_json::to_value(without_reason_heartbeat).expect("heartbeat without reason JSON");
+    assert!(without_reason["sessions"][0].get("stuckReason").is_none());
 }
 
 /// Every session row lists the same keys whichever machine it came from: a hub row lists each of
@@ -172,6 +294,7 @@ async fn a_hub_row_lists_every_key_a_local_row_does() {
     b.model = Some("opus".into());
     b.agent_session_id = Some("agent-b".into());
     b.host_build = Some("build-b".into());
+    b.tags = Some([("succeeds".to_owned(), "gcp-agent-lane-5/old".to_owned())].into());
     hub.apply_mesh_book(full, "person-1", Some("d-a"));
 
     let all = hub.all_session_summaries();
@@ -193,6 +316,50 @@ async fn a_hub_row_lists_every_key_a_local_row_does() {
     assert_eq!(rich["agentSessionId"], "agent-b");
     assert_eq!(rich["sessionReceipt"]["agentSessionId"], "agent-b");
     assert_eq!(rich["hostBuild"], "build-b");
+    assert_eq!(rich["tags"], json!({"succeeds": "gcp-agent-lane-5/old"}));
+    assert_eq!(bare["tags"], Value::Null);
+}
+
+/// A hub row's tags changing builds it again and tells clients: a `succeeds=` tag set on another
+/// machine reaches this one's list (Leo, 2026-11-21: "We cannot ever afford to let these things
+/// get away from us.").
+#[tokio::test]
+async fn a_hub_rows_tags_change_is_announced() {
+    let hub = hub();
+    let mut events = hub.events.subscribe();
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    let _ = notices(&mut events);
+    let mut tagged = book();
+    tagged.sessions[1].tags = Some([("goal".to_owned(), "ci-linux".to_owned())].into());
+    hub.apply_mesh_book(tagged.clone(), "person-1", Some("d-a"));
+    assert_eq!(notices(&mut events).len(), 1);
+    let row =
+        hub.all_session_summaries().into_iter().find(|s| s["sessionId"] == B_ID).expect("row");
+    assert_eq!(row["tags"], json!({"goal": "ci-linux"}));
+    hub.apply_mesh_book(tagged, "person-1", Some("d-a"));
+    assert!(notices(&mut events).is_empty(), "the same tags again announce nothing");
+}
+
+/// The tags a heartbeat lists: strings only, keys and values bounded, at most `MAX_TAGS`, and the
+/// whole set under the hub's byte cap; none when nothing is left.
+#[test]
+fn heartbeat_tags_are_bounded() {
+    use crate::mesh::{MAX_TAG_VALUE, MAX_TAGS, MAX_TAGS_BYTES, heartbeat_tags};
+    assert_eq!(heartbeat_tags(&json!({})), None);
+    assert_eq!(heartbeat_tags(&Value::Null), None);
+    let kept = heartbeat_tags(&json!({
+        "succeeds": "a/b", "n": 1, "": "x", "long": "v".repeat(MAX_TAG_VALUE + 1),
+    }))
+    .expect("one kept");
+    assert_eq!(kept, [("succeeds".to_owned(), "a/b".to_owned())].into());
+    let many: serde_json::Map<String, Value> =
+        (0..MAX_TAGS + 8).map(|i| (format!("k{i:03}"), json!("v"))).collect();
+    assert_eq!(heartbeat_tags(&Value::Object(many)).expect("many").len(), MAX_TAGS);
+    let big: serde_json::Map<String, Value> =
+        (0..MAX_TAGS).map(|i| (format!("k{i:03}"), json!("v".repeat(MAX_TAG_VALUE)))).collect();
+    let cut = heartbeat_tags(&Value::Object(big)).expect("cut");
+    assert!(serde_json::to_vec(&cut).unwrap().len() <= MAX_TAGS_BYTES);
+    assert!(cut.len() < MAX_TAGS && cut.contains_key("k000"));
 }
 
 /// A hub row's folder or title changing builds it again and tells clients; the same book again
@@ -399,6 +566,78 @@ fn a_machine_read_goes_through_one_of_its_own_listed_sessions() {
     assert_eq!(hub.mesh_book_session_on("machine-b"), None);
 }
 
+/// A machine only the hub reaches that pushed its health on its heartbeat reads as a reading in
+/// the host row (`health`, `healthAt`), is not pulled, and a pull newer than the push wins
+/// (RFD 0181 T1). One that sent none, or sent long ago, keeps the pull.
+#[tokio::test]
+async fn a_pushed_reading_fills_the_host_row_and_spares_the_pull() {
+    let hub = hub();
+    let now = crate::store::now_ms();
+    let mut b = book();
+    let d = b.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap();
+    d.health = Some(json!({"cpus": 8, "liveSessions": 2}));
+    d.health_at = Some(now);
+    // A teammate's push is no one of ours.
+    let t = b.daemons.iter_mut().find(|d| d.daemon_id == "d-t").unwrap();
+    t.health = Some(json!({"cpus": 1}));
+    t.health_at = Some(now);
+    hub.apply_mesh_book(b, "person-1", Some("d-a"));
+    let rows = hub.mesh_book_hosts();
+    let machine_b = rows.iter().find(|row| row["name"] == "machine-b").expect("machine-b row");
+    assert_eq!(machine_b["health"], json!({"cpus": 8, "liveSessions": 2}));
+    assert_eq!(machine_b["healthAt"], json!(now));
+    assert!(
+        !hub.mesh_health_hosts(now).pull.contains(&"machine-b".to_owned()),
+        "no ask for a machine that pushed"
+    );
+
+    assert!(hub.mesh_health_hosts(now).listed.contains("machine-b"));
+
+    // A pull newer than the push survives the next refresh and replaces it.
+    hub.hub_health.lock().unwrap().answered("machine-b", Some(json!({"cpus": 16})), now + 1);
+    hub.mesh_health_hosts(now).due(&mut hub.hub_health.lock().unwrap(), now);
+    let machine_b = hub
+        .mesh_book_hosts()
+        .into_iter()
+        .find(|row| row["name"] == "machine-b")
+        .expect("machine-b row");
+    assert_eq!(machine_b["health"], json!({"cpus": 16}));
+
+    // A later failed pull survives cache maintenance and makes this host unreachable.
+    hub.hub_health.lock().unwrap().answered("machine-b", None, now + 2);
+    hub.mesh_health_hosts(now + 2).due(&mut hub.hub_health.lock().unwrap(), now + 2);
+    let machine_b =
+        hub.mesh_book_hosts().into_iter().find(|row| row["name"] == "machine-b").unwrap();
+    assert!(crate::placement::reach::row_unreachable(&machine_b, now + 2).is_some());
+
+    // A still newer heartbeat proves contact and supersedes the failed pull.
+    let mut back = book();
+    let d = back.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap();
+    d.health = Some(json!({"cpus": 4}));
+    d.health_at = Some(now + 3);
+    hub.apply_mesh_book(back, "person-1", Some("d-a"));
+    let machine_b =
+        hub.mesh_book_hosts().into_iter().find(|row| row["name"] == "machine-b").unwrap();
+    assert_eq!(machine_b["health"], json!({"cpus": 4}));
+    assert!(crate::placement::reach::row_unreachable(&machine_b, now + 3).is_none());
+
+    // A push gone stale is ignored: the pull is the fallback again.
+    let hub = self::hub();
+    let mut old = book();
+    let d = old.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap();
+    d.health = Some(json!({"cpus": 8}));
+    d.health_at = Some(now - 10 * 60_000);
+    hub.apply_mesh_book(old, "person-1", Some("d-a"));
+    let machine_b = hub
+        .mesh_book_hosts()
+        .into_iter()
+        .find(|row| row["name"] == "machine-b")
+        .expect("machine-b row");
+    assert!(machine_b.get("health").is_none());
+    assert!(crate::placement::reach::row_unreachable(&machine_b, now).is_some());
+    assert!(hub.mesh_health_hosts(now).pull.contains(&"machine-b".to_owned()));
+}
+
 /// A just-started daemon's `transfer_hub {resolve}` waits for its first book read rather than
 /// calling a listed machine unlisted (session-move-gcp, 2026-11-27 00:52Z: a move 3 s after a
 /// restart), and a later one answers from the read list at once.
@@ -419,6 +658,132 @@ async fn a_resolve_before_the_first_book_read_waits_for_it() {
     let gone = hub.transfer_hub(&json!({"resolve": "machine-z"})).await;
     assert!(gone.is_err(), "a read list that lacks it says so");
     assert!(began.elapsed() < std::time::Duration::from_secs(1), "no wait once read");
+}
+
+/// A daemon whose relay runs but has not read the list yet (its first read slow, or a read in
+/// flight after a restart) asks for a heartbeat and waits for the read, however long ago it
+/// started, rather than refusing: a drain 2026-11-30 10:52Z had 33 moves after a restart
+/// refused "has not read the team hub's machine list".
+#[cfg(feature = "hub-carrier")]
+#[tokio::test]
+async fn a_resolve_with_a_relay_asks_for_a_heartbeat_and_waits_for_the_read() {
+    let hub = hub();
+    let beat = Arc::new(crate::server::mesh_relay::Beat::new());
+    *hub.mesh_beat.lock().unwrap() = Arc::downgrade(&beat);
+    let asked = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.transfer_hub(&json!({"resolve": "machine-b"})).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(!asked.is_finished(), "a running relay's unread list is not an answer yet");
+    assert!(beat.covers() >= 1, "it asked for a heartbeat, which a book read follows");
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    let found = asked.await.expect("join").expect("listed once read");
+    assert_eq!(found["host"], "machine-b");
+}
+
+/// A hub that is failing (503 `mesh.unavailable`) is not a hub that lacks the machine: `resolve`
+/// looks again within 2 s, answers a machine the next read lists, and when none comes says the hub
+/// is unavailable (never "not one of your machines"). A healthy hub's miss stays immediate.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test(start_paused = true)]
+async fn a_resolve_while_the_hub_fails_retries_and_names_the_hub() {
+    use super::transfer_pull::HUB_UNAVAILABLE;
+    let hub = hub();
+    hub.apply_mesh_book(
+        AddressBook { daemons: vec![daemon("d-a", "machine-a", "person-1")], ..book() },
+        "person-1",
+        Some("d-a"),
+    );
+    hub.set_mesh_hub_failure(Some("the hub answered 503 mesh.unavailable".into()));
+
+    // The next read lists it within the retry window: found.
+    let asked = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.transfer_hub(&json!({"resolve": "machine-b"})).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    let found = asked.await.expect("join").expect("listed by the next read");
+    assert_eq!(found["host"], "machine-b");
+
+    // No read comes: a bounded wait, then the hub is named, not the machine.
+    hub.set_mesh_hub_failure(Some("the hub answered 503 mesh.unavailable".into()));
+    let began = tokio::time::Instant::now();
+    let err = hub.transfer_hub(&json!({"resolve": "machine-z"})).await.expect_err("unlisted");
+    assert!(err.message.contains(HUB_UNAVAILABLE), "{}", err.message);
+    assert!(!err.message.contains("not one of your machines"), "{}", err.message);
+    assert_eq!(err.data.as_ref().expect("data")["retryable"], true);
+    assert_eq!(began.elapsed(), std::time::Duration::from_secs(2));
+
+    // A known machine is answered from the last list at once, hub failing or not.
+    let began = tokio::time::Instant::now();
+    hub.transfer_hub(&json!({"resolve": "machine-b"})).await.expect("last-known list");
+    assert_eq!(began.elapsed(), std::time::Duration::ZERO);
+
+    // A read that succeeds clears the failure: a miss is the plain, immediate "not listed".
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    let began = tokio::time::Instant::now();
+    let err = hub.transfer_hub(&json!({"resolve": "machine-z"})).await.expect_err("unlisted");
+    assert!(err.message.contains("not one of your machines"), "{}", err.message);
+    assert_eq!(began.elapsed(), std::time::Duration::ZERO);
+}
+
+/// A miss in the last read of the hub book is not a verdict while a relay runs: the gates and
+/// `resolve` ask for a heartbeat and look again in the next read (session-move-gcp 2026-12-01
+/// 04:48Z: a rollout restarted both VMs, each first read lacked the other, and the move was
+/// refused "not in team hub list" from a read seconds old). With no relay the miss stays at once.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test(start_paused = true)]
+async fn a_book_miss_asks_for_a_fresh_read_before_refusing() {
+    let hub = hub();
+    hub.apply_mesh_book(
+        AddressBook { daemons: vec![daemon("d-a", "machine-a", "person-1")], ..book() },
+        "person-1",
+        Some("d-a"),
+    );
+
+    // No relay: no read is coming, so the gate and resolve answer the miss at once.
+    let began = tokio::time::Instant::now();
+    assert!(hub.mesh_book_machine_fresh("d-b").await.is_none());
+    let err = hub.transfer_hub(&json!({"resolve": "machine-b"})).await.expect_err("unlisted");
+    assert!(err.message.contains("not one of your machines"), "{}", err.message);
+    assert_eq!(began.elapsed(), std::time::Duration::ZERO);
+
+    let beat = Arc::new(crate::server::mesh_relay::Beat::new());
+    *hub.mesh_beat.lock().unwrap() = Arc::downgrade(&beat);
+
+    // A gate's miss asks for a heartbeat and admits the machine the next read lists.
+    let gate = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.mesh_book_machine_fresh("d-b").await })
+    };
+    let resolve = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.transfer_hub(&json!({"resolve": "machine-b"})).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!gate.is_finished() && !resolve.is_finished(), "a read is asked for, not refused");
+    assert!(beat.covers() >= 1, "it asked for a heartbeat, which a book read follows");
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(gate.await.expect("join").as_deref(), Some("machine-b"));
+    assert_eq!(resolve.await.expect("join").expect("listed by the next read")["host"], "machine-b");
+
+    // A read that still lacks it, landing before the asked heartbeat is taken, may be an older
+    // one: no verdict from it. With no heartbeat taken the gate refuses at its bound, inside the
+    // dialer's 10 s answer wait.
+    let began = tokio::time::Instant::now();
+    let gate = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.mesh_book_machine_fresh("d-z").await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!gate.is_finished(), "a read before the heartbeat is taken is not the verdict");
+    assert!(gate.await.expect("join").is_none());
+    assert_eq!(began.elapsed(), super::mesh_book::GATE_RELIST_WAIT);
+    assert!(began.elapsed() < std::time::Duration::from_secs(10));
 }
 
 /// A hub row's `updatedAt` is when the chat last changed on its machine, as its heartbeat says,
@@ -495,4 +860,102 @@ async fn a_row_back_after_a_hub_outage_keeps_its_updated_at() {
     changed.sessions[1].state = "idle".into();
     hub.apply_mesh_book(changed, "person-1", Some("d-a"));
     assert!(updated(&hub).expect("listed") > first, "back changed: stamped anew");
+}
+
+/// A watch needs the hub's word on an ssh peer before it calls it offline
+/// (`peer_link::offline_verdict`): the book keeps every one of this person's machines'
+/// heartbeats, ssh peers included, though their session rows stay out of the list.
+#[test]
+fn an_ssh_peers_hub_heartbeat_is_kept_for_the_offline_verdict() {
+    let beats = beats(&book(), "person-1", Some("d-a"));
+    assert_eq!(beats.keys().collect::<Vec<_>>(), ["machine-b", "ssh-box"]);
+    let hub = hub();
+    assert_eq!(hub.mesh_book_beat("ssh-box"), None, "nothing read yet");
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(hub.mesh_book_beat("ssh-box"), Some(5));
+    assert_eq!(hub.mesh_book_beat("teammate-box"), None, "a teammate's machine is not mine");
+}
+
+#[tokio::test]
+async fn a_heartbeat_lists_past_256_open_chats_when_the_hub_takes_them() {
+    // cherry-chi-1 and -2 each listed exactly 256 of their open chats in the fleet (2026-11-30).
+    let hub = hub();
+    for i in 0..300 {
+        let meta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": format!("s{i}"), "name": format!("chat-{i}"),
+            "harness": "fake", "cwd": "/work", "status": "idle", "createdAt": 1, "updatedAt": i + 1,
+        }))
+        .expect("meta");
+        let session = hub.make_session(meta);
+        hub.sessions.lock().unwrap().insert(session.id.clone(), session.clone());
+        hub.update_live_session_index(&session);
+    }
+    assert_eq!(hub.mesh_rows().await.len(), crate::mesh::MAX_HEARTBEAT_SESSIONS);
+    let all = hub.mesh_rows_up_to(crate::mesh::heartbeat_session_limit(Some(1024))).await;
+    assert_eq!(all.len(), 300);
+    assert_eq!(all[0].session_id, "s299", "the most recently changed first");
+}
+
+/// A hub-served row carries the running call's start and bound as `turn.wchan`, the shape a
+/// local row has, so a reader's stuck-call check sees a call stuck on another machine.
+#[test]
+fn a_hub_row_carries_the_long_running_call_as_turn_wchan() {
+    let mut long = session("s-1", "busy", "machine-b", "d-b", "running");
+    long.call_started_at = Some(1_000);
+    long.call_bound_ms = Some(600_000);
+    let row = row_of("s-1", &Fields::of(&long));
+    assert_eq!(row["turn.wchan"], json!({"startedAt": 1_000, "boundMs": 600_000}));
+
+    long.call_bound_ms = None;
+    let row = row_of("s-1", &Fields::of(&long));
+    assert_eq!(row["turn.wchan"], json!({"startedAt": 1_000, "boundMs": null}));
+
+    let idle = session("s-2", "idle", "machine-b", "d-b", "idle");
+    assert!(row_of("s-2", &Fields::of(&idle)).get("turn.wchan").is_none());
+
+    // A bound without a start says nothing; a zero start is no call.
+    let mut odd = session("s-3", "odd", "machine-b", "d-b", "running");
+    odd.call_bound_ms = Some(5);
+    assert!(row_of("s-3", &Fields::of(&odd)).get("turn.wchan").is_none());
+    odd.call_started_at = Some(0);
+    assert!(row_of("s-3", &Fields::of(&odd)).get("turn.wchan").is_none());
+}
+
+/// The heartbeat names a call only once it has run 5 minutes, so short calls cost no bytes,
+/// and an old hub's book without the fields still parses.
+#[test]
+fn the_heartbeat_names_only_a_call_past_five_minutes() {
+    use crate::mesh::{HEARTBEAT_CALL_AFTER_MS, heartbeat_call};
+    use crate::protocol::session::Wchan;
+    let now = 10 * 60_000;
+    let call = |started_at: u64, bound_ms: Option<u64>| -> Wchan {
+        serde_json::from_value(json!({
+            "toolCallId": "t-1", "title": "Bash", "startedAt": started_at, "boundMs": bound_ms,
+        }))
+        .expect("wchan")
+    };
+    assert_eq!(heartbeat_call(None, now), (None, None));
+    let fresh = call(now - HEARTBEAT_CALL_AFTER_MS + 1, Some(60_000));
+    assert_eq!(heartbeat_call(Some(&fresh), now), (None, None));
+    let old = call(now - HEARTBEAT_CALL_AFTER_MS, Some(60_000));
+    assert_eq!(
+        heartbeat_call(Some(&old), now),
+        (Some(now - HEARTBEAT_CALL_AFTER_MS), Some(60_000))
+    );
+    assert_eq!(heartbeat_call(Some(&call(1, Some(0))), now), (Some(1), None));
+
+    let row: SessionRow = serde_json::from_value(json!({
+        "name": "a", "sessionId": "s-1", "harness": "claude", "state": "running",
+        "callStartedAt": 7, "callBoundMs": 9,
+    }))
+    .expect("heartbeat row");
+    assert_eq!((row.call_started_at, row.call_bound_ms), (Some(7), Some(9)));
+    let wire = serde_json::to_value(&row).expect("row JSON");
+    assert_eq!((wire["callStartedAt"].clone(), wire["callBoundMs"].clone()), (json!(7), json!(9)));
+    let old_book: BookSession = serde_json::from_value(json!({
+        "name": "a", "sessionId": "s-1", "host": "h", "daemonId": "d", "harness": "claude",
+        "state": "running", "lastSeenAt": 5,
+    }))
+    .expect("old book row");
+    assert_eq!((old_book.call_started_at, old_book.call_bound_ms), (None, None));
 }

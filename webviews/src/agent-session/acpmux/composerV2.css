@@ -31,11 +31,11 @@
    not the key one draws no light (its field can hold focus in the background). */
 @media not (prefers-contrast: more) {
   /* hairline: one 1 px accent ring inside the edge. */
-  :root:not([data-page-inactive]) .acpmux-composer-box[data-composer-v2="hairline"]:focus-within {
+  :root:not([data-page-inactive]) .acpmux-composer-box[data-composer-v2="hairline"][data-focused] {
     --acpmux-card-ring: inset 0 0 0 var(--cmux-hairline-ring, 1px) var(--acpmux-v2-accent);
   }
   /* halo: the accent edge and a soft band of it all round, two rings stepping out (spread, no blur). */
-  :root:not([data-page-inactive]) .acpmux-composer-box[data-composer-v2="halo"]:focus-within {
+  :root:not([data-page-inactive]) .acpmux-composer-box[data-composer-v2="halo"][data-focused] {
     --acpmux-card-ring:
       inset 0 0 0 var(--cmux-hairline-ring, 1px) color-mix(in srgb, var(--acpmux-v2-accent) 70%, transparent),
       0 0 0 2px color-mix(in srgb, var(--acpmux-v2-accent) 22%, transparent),
@@ -72,11 +72,11 @@
   pointer-events: none;
 }
 @media not (prefers-contrast: more) {
-  :root:not([data-page-inactive]) .acpmux-composer-box[data-composer-v2="rim"]:focus-within::after {
+  :root:not([data-page-inactive]) .acpmux-composer-box[data-composer-v2="rim"][data-focused]::after {
     opacity: 1;
   }
   /* The light's glint over the top edge: the same ring token, a spread-only band above the line. */
-  :root:not([data-page-inactive]) .acpmux-composer-box[data-composer-v2="rim"]:focus-within {
+  :root:not([data-page-inactive]) .acpmux-composer-box[data-composer-v2="rim"][data-focused] {
     --acpmux-card-ring:
       inset 0 0 0 var(--cmux-hairline, 0.5px) var(--acpmux-composer-edge-focus, transparent),
       0 -1px 0 0 color-mix(in srgb, var(--acpmux-v2-accent) 24%, transparent);
@@ -95,7 +95,7 @@
 .acpmux-composer-box[data-composer-v2] .acpmux-composer-foot :where(button).acpmux-plan {
   border-radius: var(--acpmux-permission-pill-radius, 999px); /* radius-allow: the composer's chips are capsules, as the access chip (composerFooterShared.css) */
   background: none;
-  color: var(--agent-muted);
+  color: var(--acpmux-chip-ink, var(--agent-muted));
 }
 .acpmux-composer-box[data-composer-v2] .acpmux-composer-foot .acpmux-picker-button[aria-expanded="true"],
 .acpmux-composer-box[data-composer-v2] .acpmux-composer-foot .acpmux-access.acpmux-unrestricted .acpmux-picker-button,
@@ -134,7 +134,7 @@
 }
 .acpmux-composer[data-composer-look="codex"] > .acpmux-composer-box[data-composer-v2] > .acpmux-chrome-area > .acpmux-composer-inner > :not(.acpmux-composer-actions) {
   grid-column: 2;
-  margin-inline: 0 calc(4px * var(--acpmux-density, 1));
+  margin-inline: 0 calc(var(--ds-space-fixed-1) * var(--acpmux-density, 1));
 }
 /* The mode follows the model in the row (it led the row at the left before), and the context ring
    ends the chips at the row's right, before +. */
@@ -215,7 +215,7 @@
     transition: box-shadow var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-agent-motion="reduced"])
-    .acpmux-composer-box[data-composer-v2]:focus-within {
+    .acpmux-composer-box[data-composer-v2][data-focused] {
     transition-duration: var(--cmux-motion-micro, 120ms);
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-agent-motion="reduced"])
@@ -223,7 +223,7 @@
     transition: opacity var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-agent-motion="reduced"])
-    .acpmux-composer-box[data-composer-v2="rim"]:focus-within::after {
+    .acpmux-composer-box[data-composer-v2="rim"][data-focused]::after {
     transition-duration: var(--cmux-motion-micro, 120ms);
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-agent-motion="reduced"])

@@ -1,6 +1,8 @@
 import React, { memo, useEffect, useRef, useState, useSyncExternalStore, useLayoutEffect, useReducer } from "react";
 import { Icon } from "../icons/Icon";
+import { NeedsYouLabel } from "../needsYou/NeedsYouMark";
 import { useT, type StringKey } from "../i18n";
+import { askTagText } from "../question/askTag";
 import { ArrowRight } from "./icons";
 import { focusRoute } from "../../../ui/focusRoute";
 import { inlineText } from "../question/inlineText";
@@ -11,19 +13,20 @@ import {
   idleRun,
   runCustomize,
   runReducer,
+  type CustomizeRun,
   shareLine,
   shareTarget,
-  type CustomizeRun,
 } from "./customizeRun";
 import { answerPrompt, type NextStepAsk, type NextStepOption } from "./nextStepAsk";
+import { shownQuestion, WRAP_UP } from "./wrapUp";
 import type { AnswerBlock } from "../subagents/restart";
 import {
   answerState,
   claimAnswer,
-  givenAnswer,
   setAnswerState,
   subscribeAnswers,
   type AnswerState,
+  givenAnswer,
 } from "./waitingAskStore";
 import "./NextStepCard.css";
 
@@ -43,8 +46,6 @@ import "./NextStepCard.css";
 /// answer may wait in the queue behind a running turn, where no row settles it until the turn ends
 /// (Leo, 2026-11-17, on a card that kept its buttons after "Plugged in": "after i click the
 /// behaviour is very weird"). A send that fails brings the buttons back with "not sent".
-/// The agent's own wrap-up call (wrapUp.ts) adds its recap, muted at the top of the same box
-/// (reference claude/web/october-recap-card); with no question the box holds the recap alone.
 /// It is drawn as the question card (QuestionCard.tsx, Lucas 2026-11-24: one look for every ask): the
 /// "Needs your input" line (with close where it can be dismissed), the question as the title, the
 /// answers as numbered rows where a click (or its number key) sends, the arrow on the row ⌘↩ sends,
@@ -130,7 +131,6 @@ export const NextStepCard = memo(function NextStepCard({
     line?: string;
     note?: string;
   }>();
-  // A recap alone has no answer to send, so it leaves ⌘↩ to the composer.
   const shown = answer ?? givenAnswer(state);
   const settled = shown !== undefined || superseded;
   const pending = !settled && onAnswer !== undefined && ask.options.length > 0;
@@ -138,6 +138,12 @@ export const NextStepCard = memo(function NextStepCard({
     if (!pending || !registerKey) return;
     return registerKey(() => primary.current?.click());
   }, [pending, registerKey]);
+  // The ask's tag (a tagged ask's, or a wrap-up question's own leading word, wrapUp.ts) as a quiet
+  // chip before the question, the hat's chip (hatQuestions.css), never as raw "[trust]" text.
+  // Leo, 2026-11-19, on a pinned "[trust] Trust ~/fun/cmux ...?": "odd looking".
+  const tag = ask.label ?? (ask.tag === WRAP_UP ? undefined : ask.tag);
+  const chip = tag ? <span className="acpmux-next-step__tag">{askTagText(tag, t)}</span> : null;
+  const question = shownQuestion(ask);
   // A failed send gives the typed answer back with the keyboard, so Return retries it.
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -180,18 +186,19 @@ export const NextStepCard = memo(function NextStepCard({
     observer.observe(element);
     return () => observer.disconnect();
   }, [ask.question, ask.detail, whole, settled]);
-  const recap = ask.recap ? <p className="acpmux-next-step__recap">{inlineText(ask.recap)}</p> : null;
-  // A wrap-up with nothing to decide (wrapUp.ts): the recap alone, in the same box.
-  if (!ask.question) return recap ? <div className="acpmux-next-step acpmux-next-step--recap">{recap}</div> : null;
+  // A wrap-up with nothing to decide (wrapUp.ts) draws nothing: its recap is the agent's answer.
+  if (!ask.question) return null;
   if (settled) {
     // An answer the card made up (Yes, Not now) reads in the pane's words.
     const made = ask.options.find((option) => option.key && option.label === shown)?.key;
     return (
       <div className="acpmux-question-answered acpmux-next-step acpmux-next-step--answered">
-        {recap}
         <span className="acpmux-hidden-label">{t("question.answered")}</span>
         <div className="acpmux-question-answered-item">
-          <span className="acpmux-question-answered-prompt">{inlineText(ask.question)}</span>
+          <span className="acpmux-question-answered-prompt">
+            {chip}
+            {inlineText(question)}
+          </span>
           {shown !== undefined && (
             <span className="acpmux-question-answered-answer">{made ? t(made) : inlineText(shown)}</span>
           )}
@@ -216,9 +223,10 @@ export const NextStepCard = memo(function NextStepCard({
     dispatchRun({ type: "start" });
     void runCustomize(action).then((result) => dispatchRun({ type: "done", run: action, ok: result.ok }));
   };
-  // After a try-on the card offers Keep and Revert; once either ran, the typed answers are done.
+  // After a try-on the card offers Keep and Revert, and Go first when a PR was tried (it marks the
+  // PR merge-ready at the head seen); once one ran, the typed answers are done.
   const tried = run.phase === "tried";
-  const done = run.phase === "kept" || run.phase === "reverted";
+  const done = run.phase === "kept" || run.phase === "reverted" || run.phase === "went";
   // Save is Keep: a kept try-on stays in the person's library (RFD 0150). Share copies the line
   // (code as it is; a profile as the setup repo the daemon writes; a folder as its pushed branch)
   // that tries the same code on another cmux, while it is on and once it is kept.
@@ -227,6 +235,7 @@ export const NextStepCard = memo(function NextStepCard({
   const share: NextStepOption[] = canShare ? [{ label: t("liveCustomize.share"), share: target }] : [];
   const shownOptions: NextStepOption[] = tried
     ? [
+        ...(run.pr ? [{ label: t("liveCustomize.go"), run: { customize: "go", target: run.pr } as const }] : []),
         { label: t("liveCustomize.keep"), run: { customize: "keep" } },
         { label: t("liveCustomize.revert"), run: { customize: "revert" } },
         ...share,
@@ -250,17 +259,18 @@ export const NextStepCard = memo(function NextStepCard({
         ? customize(option.run)
         : send(option.label);
   return (
-    <fieldset ref={card} className={`acpmux-next-step${className ? ` ${className}` : ""}`} aria-label={ask.question}>
+    <fieldset ref={card} className={`acpmux-next-step${className ? ` ${className}` : ""}`} aria-label={question}>
       <div className="acpmux-question-bar acpmux-next-step__bar">
         <span>
-          <Icon name="status.question" size={14} />
-          {t("question.needsInput")}
+          <NeedsYouLabel />
         </span>
         {onDismiss && <CardDismiss label={t("message.dismiss")} onDismiss={onDismiss} />}
       </div>
-      {recap}
       <div ref={textRef} className="acpmux-next-step__text" data-whole={whole || undefined}>
-        <p className="acpmux-next-step__question">{inlineText(ask.question)}</p>
+        <p className="acpmux-next-step__question">
+          {chip}
+          {inlineText(question)}
+        </p>
         {ask.detail && <p className="acpmux-next-step__detail">{inlineText(ask.detail)}</p>}
       </div>
       {(clipped || whole) && (
@@ -279,7 +289,13 @@ export const NextStepCard = memo(function NextStepCard({
             ? t("liveCustomize.running")
             : run.failed
               ? t("liveCustomize.failed")
-              : t(run.phase === "kept" ? "liveCustomize.kept" : "liveCustomize.reverted")}
+              : t(
+                  run.phase === "kept"
+                    ? "liveCustomize.kept"
+                    : run.phase === "went"
+                      ? "liveCustomize.went"
+                      : "liveCustomize.reverted",
+                )}
         </output>
       )}
       {shared && (

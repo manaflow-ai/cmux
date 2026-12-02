@@ -22,7 +22,7 @@
 #                                   Every copy shows the SIM icon (side-icon/AppIcon-Side.icns: a dark tile
 #                                   with an amber SIM band) so it is never taken for the real app in the Dock or
 #                                   the app switcher; --keep-icon keeps the original's icon (a look of the icon)
-#   side-instance.sh launch NAME [--parked|--shown|--front] [-- ARGS...]
+#   side-instance.sh launch NAME [--parked|--shown|--front] [--env KEY=VALUE] [-- ARGS...]
 #                                   open it and record its pid. Where its windows go (CMUX_SIDE_PLACEMENT
 #                                   parked|shown|front sets the default; parked when unset):
 #                                   --parked  on a virtual display no person looks at (park-display.m, held
@@ -44,11 +44,27 @@
 #                                   and is recorded with its owner and a deadline for the budget's reaper
 #   side-instance.sh stop NAME      quit it: the pid launch recorded, then what still runs from the copy
 #                                   (its terminal daemon and helpers outlive the app otherwise)
-#   side-instance.sh env NAME       the exports that point web-overlay.sh at it (eval "$(... env NAME)")
+#   side-instance.sh env NAME       the exports that point web-overlay.sh at it (eval "$(... env NAME)"), and
+#                                   the copy's bundled CLI at the copy: CMUX_SOCKET_PATH (its control socket) and
+#                                   CMUX_BUNDLE_ID and CMUX_TAG (its build key, so the CLI derives the copy's
+#                                   ~/.acpmux/builds home), with the caller's acpmux names unset (FOREIGN_CLI_KEYS). Eval it
+#                                   before driving the copy's `cmux`, from bash or a Python child
+#   side-instance.sh cli-env NAME   only those CLI exports and unsets (eval "$(... cli-env NAME)")
+#   side-instance.sh cli NAME -- ARGS...
+#                                   run the copy's bundled `cmux` with that environment
+#   side-instance.sh agents-ready NAME [--timeout S]
+#                                   fail fast unless the copy's bundled CLI, under cli-env, reaches the copy's acpmux: the
+#                                   app answers `agent.acpmux` and that daemon lists models (`app health`), and the
+#                                   daemon the CLI itself dials answers (`acp daemon status`). Waits up to S seconds
+#                                   (default 120) for a just-launched copy's daemon. Exit 1: the copy's app or its
+#                                   acpmux failed (the product's); exit 2: the app's acpmux answers but the CLI dials
+#                                   another daemon (the caller's environment); each names the failed check
 #   side-instance.sh path NAME      the copy's .app
 #   side-instance.sh socket NAME    the copy's control socket (CMUX_NEXT_SOCKET_PATH in its LSEnvironment), for
 #                                   `cmux --app-socket` and hot-verify.py: NAME/control.sock, or
 #                                   cmux-side-<hash>.sock in the per-user TMPDIR when that is too long for a Unix socket
+#   side-instance.sh logs NAME      the files launch sends the copy's stdout and stderr to (one per line):
+#                                   hot-verify.py reads their ends when the copy's socket never answers
 #   side-instance.sh list           the side instances and whether each runs
 #   side-instance.sh remove NAME [--keep-sign-in]
 #                                   stop it, then delete the folder make wrote and the state the copy
@@ -70,8 +86,7 @@
 #   config/         its cmux-next.json and web-dev.json (CMUX_NEXT_CONFIG_FILE in its LSEnvironment), its
 #                   customize/ folder (CMUX_CUSTOMIZE_DIR: local/customize, the folder its daemon watches), and
 #                   its debug-tunables.json (CMUX_NEXT_DEBUG_TUNABLES_FILE) with Live web reload on, so it
-#                   loads its web overlay. A copy of cmux NEXT DEV cannot: the app reads web-dev.json
-#                   only under DEV's own bundle id (WebDevOverride.isAvailable); a nightly's copy can.
+#                   loads its web overlay (every build reads web-dev.json, under any bundle id).
 #   web-overlay/    its web overlay (CMUX_WEB_OVERLAY_DIR), web-slot/ its dev server state
 #   live-code/      with --live-code, the folder its live code watcher reads (CMUX_LIVE_CODE_DIR)
 # A side instance starts signed out with fresh settings; its own sign-in survives a remake through
@@ -112,16 +127,91 @@ dir="$root/$name"
 marker="$dir/.side-instance"
 
 # The copy's .app, from the marker make wrote.
-app_of() { [[ -f "$marker" ]] || die "no side instance $name (side-instance.sh make $name)"; sed -n 's/^app=//p' "$marker"; }
+app_of() {
+  [[ -f "$marker" ]] || die "no side instance $name (side-instance.sh make $name)"
+  half_made && die "$name is half made (a make that did not finish); side-instance.sh make $name again"
+  sed -n 's/^app=//p' "$marker"
+}
+# make writes the marker with state=making before its first step can fail, and the whole marker as its last step: a make
+# that died or was killed in between (a re-seal that did not verify, a look's timeout) is remade over, not refused.
+half_made() { grep -qx 'state=making' "$marker" 2>/dev/null; }
+# What a make creates before its marker is whole. A folder holding only these, and no marker, is a make from before the
+# state=making marker that died part way: hv-fleet on a fleet Mac refused every look in 1 s for hours that way
+# (cmux#46348's look, 2026-11-29: "hv-fleet exists and is not a side instance").
+only_make_layout() {
+  local entry
+  for entry in "$dir"/* "$dir"/.[!.]*; do
+    [[ -e "$entry" ]] || continue
+    case "$(basename "$entry")" in
+      config|web-overlay|web-slot|live-code|customize|shell-home|*.app) ;;
+      *) return 1 ;;
+    esac
+  done
+}
 pid_of() { [[ -f "$dir/pid" ]] && cat "$dir/pid" || true; }
+# The caller's acpmux and sign-in names, never the copy's: with the runner's ACPMUX_SOCKET and no CMUX_SOCKET_PATH,
+# the copy's CLI asked a daemon nobody started (chat-move readback runs 46212427562 and 46217165940: "cannot start the
+# chat: no acpmux daemon at /tmp/acpmux-501/<hash>.sock"). cmux#66509 fixed that one script; every copy needs it.
+FOREIGN_CLI_KEYS=(ACPMUX_HOME ACPMUX_SOCKET ACPMUX_SESSION_ID CMUX_CI_SIGNIN_FILE)
+socket_of() { sed -n 's/^socket=//p' "$marker"; }
+cli_env() {
+  local copy sock bundle
+  copy="$(app_of)"; sock="$(socket_of)"
+  bundle="$("$buddy" -c "Print :CFBundleIdentifier" "$copy/Contents/Info.plist" 2>/dev/null || true)"
+  printf 'unset %s\n' "${FOREIGN_CLI_KEYS[*]}"
+  [[ -n "$bundle" ]] && printf 'export CMUX_BUNDLE_ID=%q\n' "$bundle"
+  [[ -n "$sock" ]] && printf 'export CMUX_SOCKET_PATH=%q\n' "$sock"
+  # The copy's build key, so its CLI derives the copy's ~/.acpmux/builds home.
+  local tag
+  tag="$("$buddy" -c "Print :LSEnvironment:CMUX_TAG" "$copy/Contents/Info.plist" 2>/dev/null || true)"
+  if [[ -n "$tag" ]]; then printf 'export CMUX_TAG=%q\n' "$tag"; else echo "unset CMUX_TAG"; fi
+  return 0
+}
 # True when the recorded pid is still that copy's process.
+# A fleet step's own keychain. A step runs with its own empty HOME (build-fleet buildEnv: HOME=<job>/home), where the
+# Security framework finds no keychain preferences and no login keychain, so the copy's first login-Keychain write
+# (the Cloud install key's Secure Enclave blob, MacInstallStore.enclave) asks SecurityAgent to create one, a dialog
+# nobody answers, and LoginKeychain's no-UI call answers -25308 instead: the copy never mints its install token and
+# every Cloud call fails "credential.mint_failed" (cloud-mvp readback run 46230376495, 2026-11-29). Pair e2e met the
+# same gap and fixed it in its own rig only (cmux_next_pair_e2e.py RigKeychain); here every side copy's launch gets
+# one. Only in a fleet step (CMUX_CI_STEP_KEY) whose HOME is not the account's, and only when that HOME has no
+# default keychain: a person's keychains, and a step HOME that has one, are never touched. The keychain is
+# HOME/Library/Keychains/login.keychain-db, unlocked with no lock timeout, its random password only in argv; it goes
+# with the step HOME. SIDE_INSTANCE_STEP_KEYCHAIN=0 turns it off; SIDE_INSTANCE_SECURITY stands in for tests.
+step_keychain() {
+  [[ "${SIDE_INSTANCE_STEP_KEYCHAIN:-1}" != 0 && -n "${CMUX_CI_STEP_KEY:-}" ]] || return 0
+  local sec="${SIDE_INSTANCE_SECURITY:-/usr/bin/security}" account home kc pw out
+  [[ -x "$sec" ]] || return 0
+  account="$(python3 -c 'import os, pwd; print(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))')" || return 0
+  home="$(cd "$HOME" 2>/dev/null && pwd -P)" || return 0
+  [[ "$home" != "$account" ]] || return 0
+  # The default it names, when it names one that exists (`security` prints it quoted and indented).
+  out="$("$sec" default-keychain -d user 2>/dev/null | tr -d '"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" || out=""
+  [[ -n "$out" && -f "$out" ]] && return 0
+  mkdir -p "$HOME/Library/Preferences" "$HOME/Library/Keychains" && chmod 700 "$HOME/Library/Preferences" "$HOME/Library/Keychains"
+  kc="$HOME/Library/Keychains/login.keychain-db"
+  pw="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+  [[ -f "$kc" ]] || "$sec" create-keychain -p "$pw" "$kc" >/dev/null 2>&1 \
+    || { echo "side-instance: $name: the step's keychain could not be made; Keychain writes of the copy will fail" >&2; return 0; }
+  # A keychain left by an earlier launch of this step keeps its own password: unlock fails, and it is made anew.
+  if ! "$sec" unlock-keychain -p "$pw" "$kc" >/dev/null 2>&1; then
+    "$sec" delete-keychain "$kc" >/dev/null 2>&1 || true
+    "$sec" create-keychain -p "$pw" "$kc" >/dev/null 2>&1 && "$sec" unlock-keychain -p "$pw" "$kc" >/dev/null 2>&1 \
+      || { echo "side-instance: $name: the step's keychain could not be unlocked" >&2; return 0; }
+  fi
+  "$sec" set-keychain-settings "$kc" >/dev/null 2>&1 || true
+  "$sec" list-keychains -d user -s "$kc" >/dev/null 2>&1 && "$sec" default-keychain -d user -s "$kc" >/dev/null 2>&1 \
+    || { echo "side-instance: $name: the step's keychain could not be made the default" >&2; return 0; }
+  echo "$name: the step's own login keychain (its HOME had none): $kc"
+}
 running() {
   local pid; pid="$(pid_of)"; [[ -n "$pid" ]] || return 1
   local exe; exe="$(ps -o comm= -p "$pid" 2>/dev/null || true)"
   [[ -n "$exe" && "$exe" == "$(app_of)/Contents/MacOS/"* ]]
 }
 # Every process running from the copy: the app, its terminal daemon and its helpers.
-copy_pids() { local app; app="$(app_of)"; ps -axo pid=,comm= | awk -v p="$app/" 'index($0, p) { print $1 }'; }
+# Reads app= itself: app_of refuses a half-made copy, and an empty path would match every process.
+copy_pids() { local app; app="$(sed -n 's/^app=//p' "$marker" 2>/dev/null)"; [[ -n "$app" ]] || return 0; ps -axo pid=,comm= | awk -v p="$app/" 'index($0, p) { print $1 }'; }
 # PlistBuddy takes the rest of a Set or Add command as the value, spaces and # included (checked
 # with "cmux PR #35" and an Application Support path), so VALUE needs no quoting.
 plist_set() { # FILE KEY VALUE: set a string key, adding it when missing
@@ -251,7 +341,8 @@ park_start() {
   done
   if [[ ! -s "$ready" ]]; then
     echo "side-instance: the park display was not ready: $(tail -c 300 "$dir/park.log" 2>/dev/null)" >&2
-    pkill -f "$park/Contents/MacOS/park-display --pid-file $dir/pid" 2>/dev/null || true
+    # No kill by name: park-display ends itself when it cannot get a screen (10 s, park-display.m), and the
+    # memo below stops later starts from opening another until the Mac restarts.
     [[ -n "$boot" ]] && { mkdir -p "$root/.park-display"; echo "$park $boot" >"$memo"; }
     return 1
   fi
@@ -260,6 +351,22 @@ park_start() {
   [[ -n "$pid" ]] && echo "$pid" >"$dir/park.pid"
   sed -n 's/^ready .*screen=\([0-9][0-9]*\).*/\1/p' "$ready"
 }
+# side_log EVENT [KEY=VALUE...]: one JSON line in ROOT/instances.jsonl (append-only), so how many copies ran at once
+# is measured from what happened: launch (with its pid and placement) and stop.
+side_log() {
+  python3 -I - "$root/instances.jsonl" "$1" "$name" "${@:2}" <<'PY' 2>/dev/null || true
+import json, os, sys, time
+path, event, name = sys.argv[1:4]
+rec = {"ts": int(time.time()), "instance": name, "event": event, "owner": next((os.environ[k] for k in ("CMUX_AGENT_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "USER") if os.environ.get(k)), "")}
+for kv in sys.argv[4:]:
+    k, _, v = kv.partition("=")
+    rec[k] = v
+fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+try: os.write(fd, (json.dumps(rec, sort_keys=True) + "\n").encode())
+finally: os.close(fd)
+PY
+}
+
 # Ends this copy's park display: the pid park_start recorded, only while it is still a park display.
 park_stop() {
   local pid
@@ -305,12 +412,18 @@ case "$cmd" in
       # The identity this make replaces: a copy remade from another app (a nightly, then a rebuild's
       # DEV build) gets another bundle id or key, and the old one's state would be left behind.
       old_bundle="$(sed -n 's/^bundle=//p' "$marker")" old_key="$(sed -n 's/^key=//p' "$marker")"
-      old="$(app_of)"; if [[ -n "$old" && -d "$old" ]]; then rm -rf "$old"; fi
+      old="$(sed -n 's/^app=//p' "$marker")"; if [[ -n "$old" && -d "$old" ]]; then rm -rf "$old"; fi
+    elif [[ -e "$dir" ]] && only_make_layout; then
+      for old in "$dir"/*.app; do [[ -d "$old" ]] && rm -rf "$old"; done
+      echo "$name: remaking a make that did not finish (no marker, only make's own folders)"
     elif [[ -e "$dir" ]]; then
       die "$dir exists and is not a side instance"
     fi
     mkdir -p "$dir/config" "$dir/web-overlay" "$dir/web-slot"
     app="$dir/$label.app"
+    # bundle= and key= name the identity whose state is on disk until this make finishes: the one it replaces, which a
+    # make over this half-made one still clears.
+    printf 'app=%s\nstate=making\nbundle=%s\nkey=%s\n' "$app" "$old_bundle" "$old_key" >"$dir/.side-instance"
     # A clone on APFS: no extra space until a file changes.
     cp -cR "$from" "$app" 2>/dev/null || { rm -rf "$app"; cp -R "$from" "$app"; }
     plist="$app/Contents/Info.plist"
@@ -449,12 +562,15 @@ PY
     echo "$name: $app ($bundle)"
     ;;
   launch)
-    placement="${CMUX_SIDE_PLACEMENT:-parked}" args=()
+    placement="${CMUX_SIDE_PLACEMENT:-parked}" args=() launch_env=()
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --front) placement=front; shift ;;
         --shown) placement=shown; shift ;;
         --parked) placement=parked; shift ;;
+        --env)
+          [[ $# -ge 2 && "$2" =~ ^[A-Z_][A-Z_0-9]*= ]] || die "--env needs KEY=VALUE"
+          launch_env+=(--env "$2"); shift 2 ;;
         --) shift; args=("$@"); break ;;
         *) usage 1 ;;
       esac
@@ -476,7 +592,12 @@ PY
     rm -f "$dir/pid"
     park_stop
     # -n: a new process even when Launch Services still maps the id elsewhere; -g: behind the front app.
-    open_args=(-n)
+    # --stdout/--stderr: the copy's own output, which `open` otherwise drops, so a copy that dies or hangs before
+    # its socket answers says why (hot-verify.py launch_failure; a look on 2026-11-28 said only "nothing within
+    # 120 s").
+    step_keychain
+    rm -f "$dir/app.stdout.log" "$dir/app.stderr.log"
+    open_args=(-n --stdout "$dir/app.stdout.log" --stderr "$dir/app.stderr.log")
     [[ "$placement" == front ]] || open_args+=(-g)
     if [[ "$placement" == parked ]]; then
       # The app never activates and no window of it becomes key; every window opens on the park display's screen
@@ -492,7 +613,10 @@ PY
     # copy under test never writes the account's ~/Downloads, whose first write waits on macOS's access
     # prompt, a prompt nobody answers on a fleet Mac (browser-auth-webkit.sh, as kit_downloads.py).
     [[ -n "${CMUX_NEXT_DOWNLOADS_DIR:-}" ]] && open_args+=(--env CMUX_NEXT_DOWNLOADS_DIR="$CMUX_NEXT_DOWNLOADS_DIR")
-    if ! open "${open_args[@]}" "$app" ${args[@]+--args "${args[@]}"}; then park_stop; die "open $app failed"; fi
+    # A driver that reads the copy's web pages through the accessibility tree (CuaDriver holds no grant that makes
+    # CEF build one): CMUX_NEXT_ACCESSIBILITY=1 in the driver's environment goes to the copy (AssistiveClientRequests).
+    [[ "${CMUX_NEXT_ACCESSIBILITY:-}" == 1 ]] && open_args+=(--env CMUX_NEXT_ACCESSIBILITY=1)
+    if ! open "${open_args[@]}" ${launch_env[@]+"${launch_env[@]}"} "$app" ${args[@]+--args "${args[@]}"}; then park_stop; die "open $app failed"; fi
     exe="$app/Contents/MacOS/$("$buddy" -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")"
     launched=""
     # The newest process whose executable is exactly the copy's (a plain comparison: the path holds
@@ -505,17 +629,52 @@ PY
     done
     [[ -n "$launched" ]] || { park_stop; die "$name did not start"; }
     echo "$launched" >"$dir/pid"
+    side_log launch "pid=$launched" "placement=$placement"
     if [[ -n "$budget" ]]; then
       "$budget" record --name "$name" --kind side --app "$app" --pid "$launched" \
         --stop-argv "[\"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")\", \"stop\", \"$name\"]" \
         --stop-env "{\"CMUX_SIDE_ROOT\": \"$root\"}" || true
     fi
     echo "$name: pid $launched ($placement$([[ -f "$dir/park.pid" ]] && echo ", on park display screen $(sed -n 's/.*screen=\([0-9]*\).*/\1/p' "$dir/park.ready")"))"
+    # Fail fast when the copy's own CLI cannot reach the copy's app: every later `cmux` step would read as a
+    # product failure (or ask the runner's daemon). Up to SIDE_INSTANCE_CLI_WAIT_S (default 90); 0 skips it.
+    cli_wait="${SIDE_INSTANCE_CLI_WAIT_S:-90}"
+    if [[ "$cli_wait" != 0 && -x "$app/Contents/Resources/bin/cmux" && -n "$(socket_of)" ]]; then
+      health="" rc=3
+      cli_deadline=$((SECONDS + cli_wait))
+      while (( SECONDS < cli_deadline )); do
+        # perl's alarm bounds one call (macOS has no timeout(1)): a socket that accepts and never answers.
+        # Exit 3 is the CLI's "no app answered" (cmux#66509's app_health); 142 is the alarm. Any other exit is an
+        # answer, a build without `app health` included.
+        rc=0
+        health="$( (eval "$(cli_env)"; exec perl -e 'alarm shift; exec @ARGV' 20 "$app/Contents/Resources/bin/cmux" app health --json) 2>&1)" || rc=$?
+        [[ "$rc" != 3 && "$rc" != 142 ]] && break
+        kill -0 "$launched" 2>/dev/null || break
+        /bin/sleep 1
+      done
+      printf '%s\n' "$health" >"$dir/app-health.json"
+      if [[ "$rc" == 3 || "$rc" == 142 ]]; then
+        die "$name: its own CLI got no answer from its app at $(socket_of) within ${cli_wait} s (exit $rc: ${health: -300}); every \`cmux\` step would fail. Its logs: $dir/app.stderr.log"
+      fi
+      bad="$(python3 - "$dir/app-health.json" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit()
+d = d.get("result", d) if isinstance(d, dict) else {}
+checks = d.get("checks") if isinstance(d.get("checks"), list) else []
+print("; ".join("%s: %s" % (c.get("name"), c.get("reason")) for c in checks if isinstance(c, dict) and not c.get("ok")))
+PY
+)"
+      if [[ -n "$bad" ]]; then echo "$name: app health: $bad (in $dir/app-health.json)" >&2; fi
+    fi
     ;;
   stop)
     [[ -f "$marker" ]] || { echo "$name is not running"; exit 0; }
     if running; then
       recorded="$(pid_of)"
+      side_log stop "pid=$recorded"
       kill -TERM "$recorded" 2>/dev/null || true
       for _ in $(seq 1 150); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.2; done
       kill -0 "$recorded" 2>/dev/null && die "$name (pid $recorded) is still running after 30 s"
@@ -528,30 +687,110 @@ PY
       # shellcheck disable=SC2086 # one pid per word
       kill -TERM $left 2>/dev/null || true
       for _ in $(seq 1 75); do [[ -z "$(copy_pids)" ]] && break; /bin/sleep 0.2; done
-      if [[ -n "$(copy_pids)" ]]; then die "processes of $name still run: $(copy_pids | tr '\n' ' ')"; fi
+      # A helper that ignores TERM for 15 s gets KILL: copy_pids matches only executables inside this
+      # copy's own bundle, so nothing else can be hit. Before, stop died here and hot-verify marked a
+      # look whose every step passed as failed (cmux#38805, 2 helpers left after TERM).
+      left="$(copy_pids)"
+      if [[ -n "$left" ]]; then
+        echo "side-instance: $name: $(echo $left | wc -w | tr -d ' ') process(es) ignored TERM for 15 s, sending KILL: $(echo $left)" >&2
+        # shellcheck disable=SC2086 # one pid per word
+        kill -KILL $left 2>/dev/null || true
+        for _ in $(seq 1 25); do [[ -z "$(copy_pids)" ]] && break; /bin/sleep 0.2; done
+      fi
+      if [[ -n "$(copy_pids)" ]]; then die "processes of $name still run after KILL: $(copy_pids | tr '\n' ' ')"; fi
     fi
     if command -v mac-budget >/dev/null 2>&1; then mac-budget release --name "$name" || true; fi
     echo "$name stopped"
     ;;
   env)
-    app_of >/dev/null
-    printf 'export CMUX_NEXT_CONFIG_FILE=%q CMUX_CUSTOMIZE_DIR=%q CMUX_WEB_OVERLAY_DIR=%q CMUX_WEB_SLOT_STATE_DIR=%q\n' \
-      "$dir/config/cmux-next.json" "$dir/config/customize" "$dir/web-overlay" "$dir/web-slot"
+    copy="$(app_of)"
+    # CMUX_WEB_OVERLAY_APP: web-overlay.sh checks the overlay's web ABI against this copy, not the
+    # installed NIGHTLY. Without it, hot-verify's look of cmux#62321 (2026-11-27) was refused: the
+    # worker's stale installed NIGHTLY had ABI 7, while the copy, from NIGHTLY 4605751670101, had the
+    # head's ABI 9.
+    printf 'export CMUX_NEXT_CONFIG_FILE=%q CMUX_CUSTOMIZE_DIR=%q CMUX_WEB_OVERLAY_DIR=%q CMUX_WEB_SLOT_STATE_DIR=%q CMUX_WEB_OVERLAY_APP=%q\n' \
+      "$dir/config/cmux-next.json" "$dir/config/customize" "$dir/web-overlay" "$dir/web-slot" "$copy"
+    cli_env
+    ;;
+  cli-env)
+    cli_env
+    ;;
+  cli)
+    [[ "${1:-}" == -- ]] && shift
+    copy="$(app_of)"
+    eval "$(cli_env)"
+    exec "$copy/Contents/Resources/bin/cmux" "$@"
+    ;;
+  agents-ready)
+    timeout=120
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --timeout) [[ "${2:-}" =~ ^[0-9]+$ ]] || die "--timeout needs seconds"; timeout="$2"; shift 2 ;;
+        *) usage 1 ;;
+      esac
+    done
+    copy="$(app_of)"
+    cli="$copy/Contents/Resources/bin/cmux"
+    [[ -x "$cli" ]] || die "$name: no bundled CLI at $cli"
+    exports="$("$0" cli-env "$name")" || exit 1
+    eval "$exports"
+    deadline=$(( SECONDS + timeout ))
+    why="" code=1
+    while :; do
+      # app + models: the app names its acpmux and that daemon answers. The other checks (relay, terminal)
+      # are not this question.
+      health="$("$cli" app health --json 2>&1)" || true
+      why="$(printf '%s' "$health" | python3 -c '
+import json, sys
+text = sys.stdin.read()
+try:
+    body = json.loads(text)
+except ValueError:
+    print("app health: " + (text.strip()[-300:] or "no answer")); sys.exit()
+for key in ("result", "data"):
+    if isinstance(body, dict) and "checks" not in body and isinstance(body.get(key), dict):
+        body = body[key]
+checks = {c.get("name"): c for c in (body.get("checks") or []) if isinstance(c, dict)} if isinstance(body, dict) else {}
+bad = []
+for n in ("app", "models"):
+    c = checks.get(n)
+    if c is None:
+        bad.append(n + ": not reported")
+    elif not c.get("ok"):
+        bad.append("{}: {} {}".format(n, c.get("reason"), str(c.get("detail") or "")[:200]).strip())
+print("; ".join(bad))
+')"
+      code=1
+      if [[ -z "$why" ]]; then
+        code=2
+        status="$("$cli" acp --json daemon status 2>&1)" && { echo "$name: agents ready (the app's acpmux lists models; the CLI's daemon answers)"; exit 0; }
+        why="acp daemon status (the daemon this CLI dials): $(printf %s "$status" | tail -c 300)"
+      fi
+      (( SECONDS < deadline )) || break
+      /bin/sleep 3
+    done
+    echo "side-instance: $name: agents not ready after ${timeout} s: $why (CMUX_SOCKET_PATH=$CMUX_SOCKET_PATH CMUX_BUNDLE_ID=$CMUX_BUNDLE_ID; side-instance.sh logs $name names its logs)" >&2
+    exit "$code"
     ;;
   socket)
     app_of >/dev/null
-    sock="$(sed -n 's/^socket=//p' "$marker")"
+    sock="$(socket_of)"
     [[ -n "$sock" ]] || die "$name was made before side instances named their socket: side-instance.sh make $name again"
     echo "$sock"
     ;;
   path)
     app_of
     ;;
+  logs)
+    app_of >/dev/null
+    printf '%s\n%s\n' "$dir/app.stdout.log" "$dir/app.stderr.log"
+    ;;
   list)
     [[ -d "$root" ]] || exit 0
     for m in "$root"/*/.side-instance; do
       [[ -f "$m" ]] || continue
       name="$(basename "$(dirname "$m")")" dir="$root/$name" marker="$m"
+      if half_made; then echo "$name  (half made: side-instance.sh make $name again)"; continue; fi
       state=stopped; running && state="running, pid $(pid_of)"
       echo "$name  $(app_of)  ($state)"
     done
