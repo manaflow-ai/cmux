@@ -68,8 +68,10 @@ public nonisolated final class CEFLaunchPrefetch: Sendable {
     @MainActor
     public func preload(_ engine: CEFEngine, firstFrame: FirstFrameGate) {
         engine.initializeAfter(initializeGate(firstFrame) { [weak engine] in
-            guard !WebDevOverride.current.isActive, !WebProjection.shared.isActive else { return }
-            engine?.prepareKeychainForRestoredChat()
+            guard let engine, !WebDevOverride.current.isActive, !WebProjection.shared.isActive,
+                  engine.unavailableReason == nil else { return }
+            engine.adoptStores()
+            _ = CEFRuntime.shared.prepareKeychain(environment: ProcessInfo.processInfo.environment)
         })
         engine.preload()
     }

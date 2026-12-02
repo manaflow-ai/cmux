@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextPages
-import Darwin
 import ImageIO
 import Foundation
 import os
@@ -313,18 +312,9 @@ final class CEFRuntime {
         if let keychainTask { return keychainTask }
         let bundle = Bundle.main.bundleIdentifier
         guard !CEFSwitches.current(forkAPIVersion: 0, bundleIdentifier: bundle, environment: environment).useMockKeychain else { return nil }
-        let item = CEFKeychainItem.forApplication(bundleIdentifier: bundle)
-        let root = storage.root
         CEFStartSteps.shared.point("keychain_scheduled")
-        // task-owner: one process-wide preparation shared by the first Chromium callers
-        let task = Task.detached(priority: .userInitiated) {
-            let started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-            let outcome = CEFKeychainMigration.prepare(item: item, profileRoot: root, keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
-            let prepared = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-            CEFRuntime.markOffMain("keychain_started", at: started)
-            CEFRuntime.markOffMain("keychain_prepared", at: prepared)
-            return outcome
-        }
+        let item = CEFKeychainItem.forApplication(bundleIdentifier: bundle)
+        let task = CEFKeychainMigration.prepareForStartup(item: item, root: storage.root, keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
         keychainTask = task
         return task
     }
