@@ -676,10 +676,14 @@ final class NotificationCenterService {
     }
 
     /// The name a banner or the Chief pet gives `tab`: a Home conversation tab its conversation's
-    /// (a Chief's own name, as its tab strip shows it), any other tab its record's.
+    /// (a Chief's own name, as its tab strip shows it), an agent chat tab (also a conversation
+    /// record) its chat's as its tab strip shows it (``TabTitleResolver``), never Home's "Chief",
+    /// any other tab its record's.
     func shownName(of tab: TabModel) -> String {
-        guard tab.kind == .conversation, let home = services?.home else { return tab.displayTitle }
-        return home.tabTitle(for: tab)
+        guard let services else { return tab.displayTitle }
+        if tab.agentSession != nil { return TabTitleResolver(services: services).title(tab) }
+        guard tab.kind == .conversation else { return tab.displayTitle }
+        return services.home.tabTitle(for: tab)
     }
 
     private func scheduleTimeout(_ seconds: Double, tabID: String) {

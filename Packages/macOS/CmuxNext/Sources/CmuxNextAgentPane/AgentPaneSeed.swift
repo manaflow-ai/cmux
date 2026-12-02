@@ -163,6 +163,9 @@ public final class AgentPaneSeedSource {
             && value.adopt == nil && value.surface == nil
             && value.harness == nil && value.model == nil && value.mode == nil && value.effort == nil && value.host == nil && value.folderNeeded == nil && value.pastChat == nil && !value.showsHarnesses
             && !value.picksCloud && value.cloudStartHandoff == nil
+            // An engine page to show (Show Agent Stats' usage page, the providers page) is told to the
+            // page when it boots (``AgentPaneEngineLink``): a warm page booted already and stayed on New thread.
+            && value.engineRoute == nil
     }
 
     /// The seed names a chat of this Mac: an outside chat it resumes (`adopt`) or a past chat of
