@@ -2158,18 +2158,6 @@ public protocol ChannelHandleProtocol: AnyObject, Sendable {
     
     func send(data: Data) async throws 
     
-    /**
-     * As send, with chunk progress and cancellation scoped to this write.
-     */
-    func sendObserved(data: Data, watch: ChannelWriteWatch) async throws 
-    
-    /**
-     * Payload bytes this channel has queued for the transport so far. It moves while a long
-     * write is taken by the link and stops when the link stalls: a request's deadline reads it
-     * as progress, not a wall clock (`DaemonClient` on iOS).
-     */
-    func sentBytes()  -> UInt64
-    
 }
 /**
  * One multiplexed channel.
@@ -2292,39 +2280,6 @@ open func send(data: Data)async throws   {
         )
 }
     
-    /**
-     * As send, with chunk progress and cancellation scoped to this write.
-     */
-open func sendObserved(data: Data, watch: ChannelWriteWatch)async throws   {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_method_channelhandle_send_observed(
-                    self.uniffiCloneHandle(),
-                    FfiConverterData.lower(data),FfiConverterTypeChannelWriteWatch_lower(watch)
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_void,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_void,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_void,
-            liftFunc: { $0 },
-            errorHandler: FfiConverterTypeCmuxMobileError_lift
-        )
-}
-    
-    /**
-     * Payload bytes this channel has queued for the transport so far. It moves while a long
-     * write is taken by the link and stops when the link stalls: a request's deadline reads it
-     * as progress, not a wall clock (`DaemonClient` on iOS).
-     */
-open func sentBytes() -> UInt64  {
-    return try!  FfiConverterUInt64.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_channelhandle_sent_bytes(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
 
     
 }
@@ -2368,152 +2323,6 @@ public func FfiConverterTypeChannelHandle_lift(_ handle: UInt64) throws -> Chann
 #endif
 public func FfiConverterTypeChannelHandle_lower(_ value: ChannelHandle) -> UInt64 {
     return FfiConverterTypeChannelHandle.lower(value)
-}
-
-
-
-
-
-
-/**
- * Progress and cancellation for one outgoing message. While waiting to write, its progress
- * includes the serialized writes ahead of it.
- */
-public protocol ChannelWriteWatchProtocol: AnyObject, Sendable {
-    
-    func cancel() 
-    
-    /**
-     * Whether this write or one ahead of it queued bytes since the previous observation.
-     */
-    func takeProgress()  -> Bool
-    
-}
-/**
- * Progress and cancellation for one outgoing message. While waiting to write, its progress
- * includes the serialized writes ahead of it.
- */
-open class ChannelWriteWatch: ChannelWriteWatchProtocol, @unchecked Sendable {
-    fileprivate let handle: UInt64
-
-    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public struct NoHandle {
-        public init() {}
-    }
-
-    // TODO: We'd like this to be `private` but for Swifty reasons,
-    // we can't implement `FfiConverter` without making this `required` and we can't
-    // make it `required` without making it `public`.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    required public init(unsafeFromHandle handle: UInt64) {
-        self.handle = handle
-    }
-
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public init(noHandle: NoHandle) {
-        self.handle = 0
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public func uniffiCloneHandle() -> UInt64 {
-        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_channelwritewatch(self.handle, $0) }
-    }
-public convenience init() {
-    let handle =
-        try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_constructor_channelwritewatch_new($0
-    )
-}
-    self.init(unsafeFromHandle: handle)
-}
-
-    deinit {
-        if handle == 0 {
-            // Mock objects have handle=0 don't try to free them
-            return
-        }
-
-        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_channelwritewatch(handle, $0) }
-    }
-
-    
-
-    
-open func cancel()  {try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_channelwritewatch_cancel(
-            self.uniffiCloneHandle(),$0
-    )
-}
-}
-    
-    /**
-     * Whether this write or one ahead of it queued bytes since the previous observation.
-     */
-open func takeProgress() -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_channelwritewatch_take_progress(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-
-    
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeChannelWriteWatch: FfiConverter {
-    typealias FfiType = UInt64
-    typealias SwiftType = ChannelWriteWatch
-
-    public static func lift(_ handle: UInt64) throws -> ChannelWriteWatch {
-        return ChannelWriteWatch(unsafeFromHandle: handle)
-    }
-
-    public static func lower(_ value: ChannelWriteWatch) -> UInt64 {
-        return value.uniffiCloneHandle()
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChannelWriteWatch {
-        let handle: UInt64 = try readInt(&buf)
-        return try lift(handle)
-    }
-
-    public static func write(_ value: ChannelWriteWatch, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(value))
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeChannelWriteWatch_lift(_ handle: UInt64) throws -> ChannelWriteWatch {
-    return try FfiConverterTypeChannelWriteWatch.lift(handle)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeChannelWriteWatch_lower(_ value: ChannelWriteWatch) -> UInt64 {
-    return FfiConverterTypeChannelWriteWatch.lower(value)
 }
 
 
@@ -2597,12 +2406,6 @@ public protocol ChatPromptOutboxProtocol: AnyObject, Sendable {
      * Prompts not ended yet.
      */
     func pending()  -> UInt32
-    
-    /**
-     * Every prompt still on its way at `now_ms`, in tap order, with the actions each has: the
-     * chat's pending rows (no pending send is ever without an exit).
-     */
-    func pendingSends(nowMs: UInt64)  -> [ChatPendingSend]
     
     /**
      * The link made progress at `now_ms` (bytes heard from the Mac, a channel bound, a write
@@ -2934,19 +2737,6 @@ open func pending() -> UInt32  {
     return try!  FfiConverterUInt32.lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_pending(
             self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-    /**
-     * Every prompt still on its way at `now_ms`, in tap order, with the actions each has: the
-     * chat's pending rows (no pending send is ever without an exit).
-     */
-open func pendingSends(nowMs: UInt64) -> [ChatPendingSend]  {
-    return try!  FfiConverterSequenceTypeChatPendingSend.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_pending_sends(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(nowMs),$0
     )
 })
 }
@@ -4055,236 +3845,6 @@ public func FfiConverterTypeGroupEditLedger_lower(_ value: GroupEditLedger) -> U
 
 
 
-public protocol LastPlaceStoreProtocol: AnyObject, Sendable {
-    
-    /**
-     * Writes a waiting change now (the app goes to the background). Returns whether it wrote.
-     */
-    func flush()  -> Bool
-    
-    /**
-     * The person moved (`workspace_id` `None`: the list). Returns when to call `tick`.
-     */
-    func noteLocation(workspaceId: String?, screen: LastPlaceScreen?, itemId: String?, nowMs: UInt64)  -> UInt64?
-    
-    /**
-     * The reader of a chat or terminal came to rest (`anchor` `None`: on the newest row).
-     * Returns when to call `tick`.
-     */
-    func noteScroll(workspaceId: String, itemId: String, anchor: LastPlaceAnchor?, nowMs: UInt64)  -> UInt64?
-    
-    /**
-     * The place to open at launch, checked against the cached workspace ids (and, when the
-     * cache has them, that workspace's tab ids). `None`: the list.
-     */
-    func restore(workspaceIds: [String], itemIds: [String]?)  -> LastPlaceRecord?
-    
-    /**
-     * Where that chat or terminal was scrolled, if it is the saved place.
-     */
-    func scrollFor(workspaceId: String, itemId: String)  -> LastPlaceAnchor?
-    
-    /**
-     * Writes a waiting change whose time came. Returns when to call again.
-     */
-    func tick(nowMs: UInt64)  -> UInt64?
-    
-}
-open class LastPlaceStore: LastPlaceStoreProtocol, @unchecked Sendable {
-    fileprivate let handle: UInt64
-
-    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public struct NoHandle {
-        public init() {}
-    }
-
-    // TODO: We'd like this to be `private` but for Swifty reasons,
-    // we can't implement `FfiConverter` without making this `required` and we can't
-    // make it `required` without making it `public`.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    required public init(unsafeFromHandle handle: UInt64) {
-        self.handle = handle
-    }
-
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public init(noHandle: NoHandle) {
-        self.handle = 0
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public func uniffiCloneHandle() -> UInt64 {
-        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_lastplacestore(self.handle, $0) }
-    }
-    // No primary constructor declared for this class.
-
-    deinit {
-        if handle == 0 {
-            // Mock objects have handle=0 don't try to free them
-            return
-        }
-
-        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_lastplacestore(handle, $0) }
-    }
-
-    
-    /**
-     * Reads the file at `path` now. A missing, corrupt or newer file is no place.
-     */
-public static func `open`(path: String) -> LastPlaceStore  {
-    return try!  FfiConverterTypeLastPlaceStore_lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_constructor_lastplacestore_open(
-        FfiConverterString.lower(path),$0
-    )
-})
-}
-    
-
-    
-    /**
-     * Writes a waiting change now (the app goes to the background). Returns whether it wrote.
-     */
-open func flush() -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_lastplacestore_flush(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-    /**
-     * The person moved (`workspace_id` `None`: the list). Returns when to call `tick`.
-     */
-open func noteLocation(workspaceId: String?, screen: LastPlaceScreen?, itemId: String?, nowMs: UInt64) -> UInt64?  {
-    return try!  FfiConverterOptionUInt64.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_lastplacestore_note_location(
-            self.uniffiCloneHandle(),
-        FfiConverterOptionString.lower(workspaceId),
-        FfiConverterOptionTypeLastPlaceScreen.lower(screen),
-        FfiConverterOptionString.lower(itemId),
-        FfiConverterUInt64.lower(nowMs),$0
-    )
-})
-}
-    
-    /**
-     * The reader of a chat or terminal came to rest (`anchor` `None`: on the newest row).
-     * Returns when to call `tick`.
-     */
-open func noteScroll(workspaceId: String, itemId: String, anchor: LastPlaceAnchor?, nowMs: UInt64) -> UInt64?  {
-    return try!  FfiConverterOptionUInt64.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_lastplacestore_note_scroll(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(workspaceId),
-        FfiConverterString.lower(itemId),
-        FfiConverterOptionTypeLastPlaceAnchor.lower(anchor),
-        FfiConverterUInt64.lower(nowMs),$0
-    )
-})
-}
-    
-    /**
-     * The place to open at launch, checked against the cached workspace ids (and, when the
-     * cache has them, that workspace's tab ids). `None`: the list.
-     */
-open func restore(workspaceIds: [String], itemIds: [String]?) -> LastPlaceRecord?  {
-    return try!  FfiConverterOptionTypeLastPlaceRecord.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_lastplacestore_restore(
-            self.uniffiCloneHandle(),
-        FfiConverterSequenceString.lower(workspaceIds),
-        FfiConverterOptionSequenceString.lower(itemIds),$0
-    )
-})
-}
-    
-    /**
-     * Where that chat or terminal was scrolled, if it is the saved place.
-     */
-open func scrollFor(workspaceId: String, itemId: String) -> LastPlaceAnchor?  {
-    return try!  FfiConverterOptionTypeLastPlaceAnchor.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_lastplacestore_scroll_for(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(workspaceId),
-        FfiConverterString.lower(itemId),$0
-    )
-})
-}
-    
-    /**
-     * Writes a waiting change whose time came. Returns when to call again.
-     */
-open func tick(nowMs: UInt64) -> UInt64?  {
-    return try!  FfiConverterOptionUInt64.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_lastplacestore_tick(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(nowMs),$0
-    )
-})
-}
-    
-
-    
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeLastPlaceStore: FfiConverter {
-    typealias FfiType = UInt64
-    typealias SwiftType = LastPlaceStore
-
-    public static func lift(_ handle: UInt64) throws -> LastPlaceStore {
-        return LastPlaceStore(unsafeFromHandle: handle)
-    }
-
-    public static func lower(_ value: LastPlaceStore) -> UInt64 {
-        return value.uniffiCloneHandle()
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LastPlaceStore {
-        let handle: UInt64 = try readInt(&buf)
-        return try lift(handle)
-    }
-
-    public static func write(_ value: LastPlaceStore, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(value))
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLastPlaceStore_lift(_ handle: UInt64) throws -> LastPlaceStore {
-    return try FfiConverterTypeLastPlaceStore.lift(handle)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLastPlaceStore_lower(_ value: LastPlaceStore) -> UInt64 {
-    return FfiConverterTypeLastPlaceStore.lower(value)
-}
-
-
-
-
-
-
 /**
  * A connected link to one Mac.
  */
@@ -4353,16 +3913,6 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
      */
     func openSurface(argsJson: String, observer: BrowserObserver) async throws  -> BrowserStream
     
-    /**
-     * Before the OS suspends the app: ask the Mac to hold this link for up
-     * to `hold_ms` (at most 10 minutes) while the phone is silent, waiting
-     * at most `timeout_ms` for the answer (PROTOCOL.md "Parked link").
-     * `true`: parked, and nothing on the link wakes the phone until
-     * `resume`. `false`: an older Mac, no answer in time, or a WebRTC link,
-     * which cannot be held; the link closes on silence as before.
-     */
-    func park(holdMs: UInt32, timeoutMs: UInt32) async throws  -> Bool
-    
     func path()  -> LinkPath
     
     /**
@@ -4379,13 +3929,6 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func ping() async throws  -> UInt32
     
     /**
-     * Wake the radio before a keystroke (the terminal's keyboard took focus
-     * or a finger touched it): one datagram ping on a link quiet for a
-     * second. Free when the link is busy, parked or closed. `true` when sent.
-     */
-    func prewake()  -> Bool
-    
-    /**
      * Whether the link is alive within `timeout_ms`: the round trip in
      * milliseconds on the pong, `None` when other frames from the Mac came
      * first (a slow relay's queue; the link is alive), an error only when
@@ -4396,27 +3939,6 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func probe(timeoutMs: UInt32) async throws  -> UInt32?
     
     /**
-     * How long a probe may wait for its pong on this link: `floor_ms`, or
-     * three smoothed round trips when longer (at most 5 s). The standby loop
-     * uses it, so a 1 s round trip does not time out every probe.
-     */
-    func probeTimeoutMs(floorMs: UInt32)  -> UInt32
-    
-    /**
-     * Milliseconds since the link last made progress: anything heard from
-     * the Mac, or a write other than a keepalive taken by the transport
-     * (`Link::progress_ago`). The one progress clock a send's hold reads:
-     * `ChatPromptOutbox.progressed(nowMs - progressAgoMs())` is the adapter.
-     */
-    func progressAgoMs()  -> UInt64
-    
-    /**
-     * How many times the link made progress; monotonic, so a change since
-     * the last read means it moved in between (`Link::progress_count`).
-     */
-    func progressCount()  -> UInt64
-    
-    /**
      * Milliseconds since the link last received any frame from the Mac.
      * Any frame proves the link alive as a probe's pong would, so the app's
      * heartbeat probes only a link quiet for a whole beat.
@@ -4424,23 +3946,10 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func receivedAgoMs()  -> UInt64
     
     /**
-     * Back from the background: the link expects the Mac again. `true` when
-     * it was parked and its hold has not passed. The tunnel then moves onto
-     * a fresh socket (as on a network change) and the caller probes; the
-     * first frame back ends the park on both sides.
      * This link's relay-held send route (RFD 0142 R8), or `None` while [`relay_hold::set_relay_hold_enabled`]
      * is off or the link is not a WireGuard session. One per link: keep it while the link lives.
      */
     func relayHold()  -> RelayHoldRoute?
-    
-    func resume()  -> Bool
-    
-    /**
-     * How long a resumed parked link may stay silent before the app races a
-     * fresh dial against it: three smoothed round trips plus 100 ms, within
-     * 250 ms and 1.5 s (500 ms before any round trip was measured).
-     */
-    func resumeHedgeMs()  -> UInt32
     
     /**
      * The latest WireGuard roam of this link (`network_changed`,
@@ -4448,14 +3957,6 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
      * ...), in milliseconds since the network changed; empty before any.
      */
     func roamTimings()  -> [TimingMark]
-    
-    /**
-     * The app is in the foreground with a terminal or chat on screen
-     * (`true`), or not. While it is and the link's pings travel as
-     * WireGuard datagrams, the link probes every 3 s and is suspect after
-     * two unanswered probes; otherwise it pings on its 15 s keepalive alone.
-     */
-    func setForegroundProbe(on: Bool) 
     
     /**
      * The dial's steps (`signaling_open`, `ice_connected`, `channel_open`,
@@ -4725,31 +4226,6 @@ open func openSurface(argsJson: String, observer: BrowserObserver)async throws  
         )
 }
     
-    /**
-     * Before the OS suspends the app: ask the Mac to hold this link for up
-     * to `hold_ms` (at most 10 minutes) while the phone is silent, waiting
-     * at most `timeout_ms` for the answer (PROTOCOL.md "Parked link").
-     * `true`: parked, and nothing on the link wakes the phone until
-     * `resume`. `false`: an older Mac, no answer in time, or a WebRTC link,
-     * which cannot be held; the link closes on silence as before.
-     */
-open func park(holdMs: UInt32, timeoutMs: UInt32)async throws  -> Bool  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_park(
-                    self.uniffiCloneHandle(),
-                    FfiConverterUInt32.lower(holdMs),FfiConverterUInt32.lower(timeoutMs)
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_i8,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_i8,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_i8,
-            liftFunc: FfiConverterBool.lift,
-            errorHandler: FfiConverterTypeCmuxMobileError_lift
-        )
-}
-    
 open func path() -> LinkPath  {
     return try!  FfiConverterTypeLinkPath_lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_path(
@@ -4793,19 +4269,6 @@ open func ping()async throws  -> UInt32  {
 }
     
     /**
-     * Wake the radio before a keystroke (the terminal's keyboard took focus
-     * or a finger touched it): one datagram ping on a link quiet for a
-     * second. Free when the link is busy, parked or closed. `true` when sent.
-     */
-open func prewake() -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_prewake(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-    /**
      * Whether the link is alive within `timeout_ms`: the round trip in
      * milliseconds on the pong, `None` when other frames from the Mac came
      * first (a slow relay's queue; the link is alive), an error only when
@@ -4831,46 +4294,6 @@ open func probe(timeoutMs: UInt32)async throws  -> UInt32?  {
 }
     
     /**
-     * How long a probe may wait for its pong on this link: `floor_ms`, or
-     * three smoothed round trips when longer (at most 5 s). The standby loop
-     * uses it, so a 1 s round trip does not time out every probe.
-     */
-open func probeTimeoutMs(floorMs: UInt32) -> UInt32  {
-    return try!  FfiConverterUInt32.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_probe_timeout_ms(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt32.lower(floorMs),$0
-    )
-})
-}
-    
-    /**
-     * Milliseconds since the link last made progress: anything heard from
-     * the Mac, or a write other than a keepalive taken by the transport
-     * (`Link::progress_ago`). The one progress clock a send's hold reads:
-     * `ChatPromptOutbox.progressed(nowMs - progressAgoMs())` is the adapter.
-     */
-open func progressAgoMs() -> UInt64  {
-    return try!  FfiConverterUInt64.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_progress_ago_ms(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-    /**
-     * How many times the link made progress; monotonic, so a change since
-     * the last read means it moved in between (`Link::progress_count`).
-     */
-open func progressCount() -> UInt64  {
-    return try!  FfiConverterUInt64.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_progress_count(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-    /**
      * Milliseconds since the link last received any frame from the Mac.
      * Any frame proves the link alive as a probe's pong would, so the app's
      * heartbeat probes only a link quiet for a whole beat.
@@ -4884,37 +4307,12 @@ open func receivedAgoMs() -> UInt64  {
 }
     
     /**
-     * Back from the background: the link expects the Mac again. `true` when
-     * it was parked and its hold has not passed. The tunnel then moves onto
-     * a fresh socket (as on a network change) and the caller probes; the
-     * first frame back ends the park on both sides.
      * This link's relay-held send route (RFD 0142 R8), or `None` while [`relay_hold::set_relay_hold_enabled`]
      * is off or the link is not a WireGuard session. One per link: keep it while the link lives.
      */
 open func relayHold() -> RelayHoldRoute?  {
     return try!  FfiConverterOptionTypeRelayHoldRoute.lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_relay_hold(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-open func resume() -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_resume(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-    /**
-     * How long a resumed parked link may stay silent before the app races a
-     * fresh dial against it: three smoothed round trips plus 100 ms, within
-     * 250 ms and 1.5 s (500 ms before any round trip was measured).
-     */
-open func resumeHedgeMs() -> UInt32  {
-    return try!  FfiConverterUInt32.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_resume_hedge_ms(
             self.uniffiCloneHandle(),$0
     )
 })
@@ -4931,20 +4329,6 @@ open func roamTimings() -> [TimingMark]  {
             self.uniffiCloneHandle(),$0
     )
 })
-}
-    
-    /**
-     * The app is in the foreground with a terminal or chat on screen
-     * (`true`), or not. While it is and the link's pings travel as
-     * WireGuard datagrams, the link probes every 3 s and is suspect after
-     * two unanswered probes; otherwise it pings on its 15 s keepalive alone.
-     */
-open func setForegroundProbe(on: Bool)  {try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_set_foreground_probe(
-            self.uniffiCloneHandle(),
-        FfiConverterBool.lower(on),$0
-    )
-}
 }
     
     /**
@@ -7228,373 +6612,6 @@ public func FfiConverterTypePhoneReadStore_lower(_ value: PhoneReadStore) -> UIn
 
 
 /**
- * The person's vault on this phone.
- */
-public protocol PhoneVaultProtocol: AnyObject, Sendable {
-    
-    /**
-     * Approve the waiting device whose safety code is `code`. Answers the device's JSON.
-     */
-    func approve(code: String) async throws  -> String
-    
-    /**
-     * Keep the picked `names` of `env_text` in `scope`, the app syncs after it. Answers how
-     * many were kept.
-     */
-    func importNames(envText: String, names: [String], scope: String) async throws  -> UInt32
-    
-    /**
-     * The names `env_text` sets, in file order, each with whether the vault keeps such a name and
-     * whether it already holds it in `scope`: `{rows:[{name, line, keepable, alreadyKept,
-     * masked}], skippedLines:[n]}`. No value comes back.
-     */
-    func importPreview(envText: String, scope: String) async throws  -> String
-    
-    /**
-     * Remove `name` from `scope`. Answers how many items went.
-     */
-    func remove(name: String, scope: String) async throws  -> UInt32
-    
-    /**
-     * Remove a device, then rotate the vault key. Answers the new epoch.
-     */
-    func removeDevice(deviceId: String) async throws  -> UInt64
-    
-    /**
-     * Keep `value` for `name` in `scope` (wire text, from [`vault_scope`]), the app syncs after it
-     * (`sync`). Answers the item's revision.
-     */
-    func set(name: String, scope: String, value: String) async throws  -> UInt64
-    
-    /**
-     * The vault as this phone sees it: the JSON of `cmux_vault_e2e::client::Status`
-     * (`{vault, state, epoch, deviceId, safetyCode, devices:[…], items:[…]}`); `state` is `off`,
-     * `pending`, `active` or `not_enrolled`. Never makes a key.
-     */
-    func status() async throws  -> String
-    
-    /**
-     * Seal each of the person's machines (spares too) what it should hold, where its delivery
-     * is missing or old. Sends nothing when this phone holds no vault key, and one sync at a
-     * time: `{outcome: "off" | "pending" | "busy" | "done", machines: [{id, name, spare, outcome,
-     * names}]}`. Bounded by [`SYNC_BUDGET`].
-     */
-    func sync() async throws  -> String
-    
-    /**
-     * Turn the vault on for this phone: the first device makes the vault; a later one asks to
-     * join and waits for an approve by its safety code. Answers the new status.
-     */
-    func turnOn() async throws  -> String
-    
-}
-/**
- * The person's vault on this phone.
- */
-open class PhoneVault: PhoneVaultProtocol, @unchecked Sendable {
-    fileprivate let handle: UInt64
-
-    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public struct NoHandle {
-        public init() {}
-    }
-
-    // TODO: We'd like this to be `private` but for Swifty reasons,
-    // we can't implement `FfiConverter` without making this `required` and we can't
-    // make it `required` without making it `public`.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    required public init(unsafeFromHandle handle: UInt64) {
-        self.handle = handle
-    }
-
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public init(noHandle: NoHandle) {
-        self.handle = 0
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public func uniffiCloneHandle() -> UInt64 {
-        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_phonevault(self.handle, $0) }
-    }
-public convenience init(http: VaultHttp, store: VaultKeyStore, label: String) {
-    let handle =
-        try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_constructor_phonevault_new(
-        FfiConverterTypeVaultHttp_lower(http),
-        FfiConverterTypeVaultKeyStore_lower(store),
-        FfiConverterString.lower(label),$0
-    )
-}
-    self.init(unsafeFromHandle: handle)
-}
-
-    deinit {
-        if handle == 0 {
-            // Mock objects have handle=0 don't try to free them
-            return
-        }
-
-        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_phonevault(handle, $0) }
-    }
-
-    
-
-    
-    /**
-     * Approve the waiting device whose safety code is `code`. Answers the device's JSON.
-     */
-open func approve(code: String)async throws  -> String  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_method_phonevault_approve(
-                    self.uniffiCloneHandle(),
-                    FfiConverterString.lower(code)
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterString.lift,
-            errorHandler: FfiConverterTypeVaultError_lift
-        )
-}
-    
-    /**
-     * Keep the picked `names` of `env_text` in `scope`, the app syncs after it. Answers how
-     * many were kept.
-     */
-open func importNames(envText: String, names: [String], scope: String)async throws  -> UInt32  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_method_phonevault_import_names(
-                    self.uniffiCloneHandle(),
-                    FfiConverterString.lower(envText),FfiConverterSequenceString.lower(names),FfiConverterString.lower(scope)
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u32,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u32,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u32,
-            liftFunc: FfiConverterUInt32.lift,
-            errorHandler: FfiConverterTypeVaultError_lift
-        )
-}
-    
-    /**
-     * The names `env_text` sets, in file order, each with whether the vault keeps such a name and
-     * whether it already holds it in `scope`: `{rows:[{name, line, keepable, alreadyKept,
-     * masked}], skippedLines:[n]}`. No value comes back.
-     */
-open func importPreview(envText: String, scope: String)async throws  -> String  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_method_phonevault_import_preview(
-                    self.uniffiCloneHandle(),
-                    FfiConverterString.lower(envText),FfiConverterString.lower(scope)
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterString.lift,
-            errorHandler: FfiConverterTypeVaultError_lift
-        )
-}
-    
-    /**
-     * Remove `name` from `scope`. Answers how many items went.
-     */
-open func remove(name: String, scope: String)async throws  -> UInt32  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_method_phonevault_remove(
-                    self.uniffiCloneHandle(),
-                    FfiConverterString.lower(name),FfiConverterString.lower(scope)
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u32,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u32,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u32,
-            liftFunc: FfiConverterUInt32.lift,
-            errorHandler: FfiConverterTypeVaultError_lift
-        )
-}
-    
-    /**
-     * Remove a device, then rotate the vault key. Answers the new epoch.
-     */
-open func removeDevice(deviceId: String)async throws  -> UInt64  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_method_phonevault_remove_device(
-                    self.uniffiCloneHandle(),
-                    FfiConverterString.lower(deviceId)
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u64,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u64,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u64,
-            liftFunc: FfiConverterUInt64.lift,
-            errorHandler: FfiConverterTypeVaultError_lift
-        )
-}
-    
-    /**
-     * Keep `value` for `name` in `scope` (wire text, from [`vault_scope`]), the app syncs after it
-     * (`sync`). Answers the item's revision.
-     */
-open func set(name: String, scope: String, value: String)async throws  -> UInt64  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_method_phonevault_set(
-                    self.uniffiCloneHandle(),
-                    FfiConverterString.lower(name),FfiConverterString.lower(scope),FfiConverterString.lower(value)
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u64,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u64,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u64,
-            liftFunc: FfiConverterUInt64.lift,
-            errorHandler: FfiConverterTypeVaultError_lift
-        )
-}
-    
-    /**
-     * The vault as this phone sees it: the JSON of `cmux_vault_e2e::client::Status`
-     * (`{vault, state, epoch, deviceId, safetyCode, devices:[…], items:[…]}`); `state` is `off`,
-     * `pending`, `active` or `not_enrolled`. Never makes a key.
-     */
-open func status()async throws  -> String  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_method_phonevault_status(
-                    self.uniffiCloneHandle()
-                    
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterString.lift,
-            errorHandler: FfiConverterTypeVaultError_lift
-        )
-}
-    
-    /**
-     * Seal each of the person's machines (spares too) what it should hold, where its delivery
-     * is missing or old. Sends nothing when this phone holds no vault key, and one sync at a
-     * time: `{outcome: "off" | "pending" | "busy" | "done", machines: [{id, name, spare, outcome,
-     * names}]}`. Bounded by [`SYNC_BUDGET`].
-     */
-open func sync()async throws  -> String  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_method_phonevault_sync(
-                    self.uniffiCloneHandle()
-                    
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterString.lift,
-            errorHandler: FfiConverterTypeVaultError_lift
-        )
-}
-    
-    /**
-     * Turn the vault on for this phone: the first device makes the vault; a later one asks to
-     * join and waits for an approve by its safety code. Answers the new status.
-     */
-open func turnOn()async throws  -> String  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_method_phonevault_turn_on(
-                    self.uniffiCloneHandle()
-                    
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterString.lift,
-            errorHandler: FfiConverterTypeVaultError_lift
-        )
-}
-    
-
-    
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypePhoneVault: FfiConverter {
-    typealias FfiType = UInt64
-    typealias SwiftType = PhoneVault
-
-    public static func lift(_ handle: UInt64) throws -> PhoneVault {
-        return PhoneVault(unsafeFromHandle: handle)
-    }
-
-    public static func lower(_ value: PhoneVault) -> UInt64 {
-        return value.uniffiCloneHandle()
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PhoneVault {
-        let handle: UInt64 = try readInt(&buf)
-        return try lift(handle)
-    }
-
-    public static func write(_ value: PhoneVault, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(value))
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypePhoneVault_lift(_ handle: UInt64) throws -> PhoneVault {
-    return try FfiConverterTypePhoneVault.lift(handle)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypePhoneVault_lower(_ value: PhoneVault) -> UInt64 {
-    return FfiConverterTypePhoneVault.lower(value)
-}
-
-
-
-
-
-
-/**
  * One link's relay-held send route.
  */
 public protocol RelayHoldRouteProtocol: AnyObject, Sendable {
@@ -8522,267 +7539,6 @@ public func FfiConverterTypeRowSpillPages_lift(_ handle: UInt64) throws -> RowSp
 #endif
 public func FfiConverterTypeRowSpillPages_lower(_ value: RowSpillPages) -> UInt64 {
     return FfiConverterTypeRowSpillPages.lower(value)
-}
-
-
-
-
-
-
-/**
- * The phone's copy of the Mac's tab list for one link. Make one per Mac; it lives across
- * reconnects so a reconnect resumes from its rev instead of reading the manifest again.
- */
-public protocol TabsMirrorProtocol: AnyObject, Sendable {
-    
-    /**
-     * The frames to write when the `tabs` channel opens, in order: `have`, `resume` (after
-     * a first manifest), then `viewport`.
-     */
-    func linkUp(viewport: TabsViewport)  -> [Data]
-    
-    /**
-     * Bytes read from the channel, cut wherever the link cut them. One event per frame
-     * they complete, in order; none when a frame is still arriving.
-     */
-    func receive(chunk: Data)  -> [TabsEvent]
-    
-    /**
-     * The rev of the last manifest or delta applied, if any.
-     */
-    func rev()  -> UInt64?
-    
-    /**
-     * The rows as last applied, in tab order.
-     */
-    func rows()  -> [TabsRow]
-    
-    /**
-     * The overview's cards nearest the open tab, nearest first (the cards on screen). The
-     * frames to write: a reordered `want`, or nothing when the order of what is missing did
-     * not change.
-     */
-    func setNear(tabIds: [String])  -> [Data]
-    
-    /**
-     * Of `on_disk`, the blob names no row shows any more: the ones the phone deletes.
-     * Before a first manifest nothing is known to be unused, so nothing is returned.
-     * The mirror stops holding them: the mirror lives across reconnects, and a `have` that
-     * still named a deleted blob would keep the Mac from sending it when a row names it again
-     * (a page reopened shows its old favicon hash).
-     */
-    func unreferenced(onDisk: [String])  -> [String]
-    
-    /**
-     * A `want` for one tab's page-size frame, written when the person opens the tab.
-     * Nothing when the row has none or the phone holds it.
-     */
-    func wantFrame(tabId: String)  -> [Data]
-    
-}
-/**
- * The phone's copy of the Mac's tab list for one link. Make one per Mac; it lives across
- * reconnects so a reconnect resumes from its rev instead of reading the manifest again.
- */
-open class TabsMirror: TabsMirrorProtocol, @unchecked Sendable {
-    fileprivate let handle: UInt64
-
-    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public struct NoHandle {
-        public init() {}
-    }
-
-    // TODO: We'd like this to be `private` but for Swifty reasons,
-    // we can't implement `FfiConverter` without making this `required` and we can't
-    // make it `required` without making it `public`.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    required public init(unsafeFromHandle handle: UInt64) {
-        self.handle = handle
-    }
-
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public init(noHandle: NoHandle) {
-        self.handle = 0
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public func uniffiCloneHandle() -> UInt64 {
-        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_tabsmirror(self.handle, $0) }
-    }
-    /**
-     * `held` are the hashes of the blobs on disk from earlier launches (a name that is not
-     * a sha256 hex is skipped).
-     */
-public convenience init(held: [String]) {
-    let handle =
-        try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_constructor_tabsmirror_new(
-        FfiConverterSequenceString.lower(held),$0
-    )
-}
-    self.init(unsafeFromHandle: handle)
-}
-
-    deinit {
-        if handle == 0 {
-            // Mock objects have handle=0 don't try to free them
-            return
-        }
-
-        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_tabsmirror(handle, $0) }
-    }
-
-    
-
-    
-    /**
-     * The frames to write when the `tabs` channel opens, in order: `have`, `resume` (after
-     * a first manifest), then `viewport`.
-     */
-open func linkUp(viewport: TabsViewport) -> [Data]  {
-    return try!  FfiConverterSequenceData.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_tabsmirror_link_up(
-            self.uniffiCloneHandle(),
-        FfiConverterTypeTabsViewport_lower(viewport),$0
-    )
-})
-}
-    
-    /**
-     * Bytes read from the channel, cut wherever the link cut them. One event per frame
-     * they complete, in order; none when a frame is still arriving.
-     */
-open func receive(chunk: Data) -> [TabsEvent]  {
-    return try!  FfiConverterSequenceTypeTabsEvent.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_tabsmirror_receive(
-            self.uniffiCloneHandle(),
-        FfiConverterData.lower(chunk),$0
-    )
-})
-}
-    
-    /**
-     * The rev of the last manifest or delta applied, if any.
-     */
-open func rev() -> UInt64?  {
-    return try!  FfiConverterOptionUInt64.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_tabsmirror_rev(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-    /**
-     * The rows as last applied, in tab order.
-     */
-open func rows() -> [TabsRow]  {
-    return try!  FfiConverterSequenceTypeTabsRow.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_tabsmirror_rows(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-    /**
-     * The overview's cards nearest the open tab, nearest first (the cards on screen). The
-     * frames to write: a reordered `want`, or nothing when the order of what is missing did
-     * not change.
-     */
-open func setNear(tabIds: [String]) -> [Data]  {
-    return try!  FfiConverterSequenceData.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_tabsmirror_set_near(
-            self.uniffiCloneHandle(),
-        FfiConverterSequenceString.lower(tabIds),$0
-    )
-})
-}
-    
-    /**
-     * Of `on_disk`, the blob names no row shows any more: the ones the phone deletes.
-     * Before a first manifest nothing is known to be unused, so nothing is returned.
-     * The mirror stops holding them: the mirror lives across reconnects, and a `have` that
-     * still named a deleted blob would keep the Mac from sending it when a row names it again
-     * (a page reopened shows its old favicon hash).
-     */
-open func unreferenced(onDisk: [String]) -> [String]  {
-    return try!  FfiConverterSequenceString.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_tabsmirror_unreferenced(
-            self.uniffiCloneHandle(),
-        FfiConverterSequenceString.lower(onDisk),$0
-    )
-})
-}
-    
-    /**
-     * A `want` for one tab's page-size frame, written when the person opens the tab.
-     * Nothing when the row has none or the phone holds it.
-     */
-open func wantFrame(tabId: String) -> [Data]  {
-    return try!  FfiConverterSequenceData.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_method_tabsmirror_want_frame(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(tabId),$0
-    )
-})
-}
-    
-
-    
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeTabsMirror: FfiConverter {
-    typealias FfiType = UInt64
-    typealias SwiftType = TabsMirror
-
-    public static func lift(_ handle: UInt64) throws -> TabsMirror {
-        return TabsMirror(unsafeFromHandle: handle)
-    }
-
-    public static func lower(_ value: TabsMirror) -> UInt64 {
-        return value.uniffiCloneHandle()
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TabsMirror {
-        let handle: UInt64 = try readInt(&buf)
-        return try lift(handle)
-    }
-
-    public static func write(_ value: TabsMirror, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(value))
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeTabsMirror_lift(_ handle: UInt64) throws -> TabsMirror {
-    return try FfiConverterTypeTabsMirror.lift(handle)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeTabsMirror_lower(_ value: TabsMirror) -> UInt64 {
-    return FfiConverterTypeTabsMirror.lower(value)
 }
 
 
@@ -10045,472 +8801,6 @@ public func FfiConverterTypeUploadObserver_lower(_ value: UploadObserver) -> UIn
 
 
 /**
- * The app's HTTP path to the vault routes as the signed-in person.
- */
-public protocol VaultHttp: AnyObject, Sendable {
-    
-    func send(request: VaultHttpRequest) async throws  -> VaultHttpReply
-    
-}
-/**
- * The app's HTTP path to the vault routes as the signed-in person.
- */
-open class VaultHttpImpl: VaultHttp, @unchecked Sendable {
-    fileprivate let handle: UInt64
-
-    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public struct NoHandle {
-        public init() {}
-    }
-
-    // TODO: We'd like this to be `private` but for Swifty reasons,
-    // we can't implement `FfiConverter` without making this `required` and we can't
-    // make it `required` without making it `public`.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    required public init(unsafeFromHandle handle: UInt64) {
-        self.handle = handle
-    }
-
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public init(noHandle: NoHandle) {
-        self.handle = 0
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public func uniffiCloneHandle() -> UInt64 {
-        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_vaulthttp(self.handle, $0) }
-    }
-    // No primary constructor declared for this class.
-
-    deinit {
-        if handle == 0 {
-            // Mock objects have handle=0 don't try to free them
-            return
-        }
-
-        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_vaulthttp(handle, $0) }
-    }
-
-    
-
-    
-open func send(request: VaultHttpRequest)async throws  -> VaultHttpReply  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_method_vaulthttp_send(
-                    self.uniffiCloneHandle(),
-                    FfiConverterTypeVaultHttpRequest_lower(request)
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_rust_buffer,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_rust_buffer,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterTypeVaultHttpReply_lift,
-            errorHandler: FfiConverterTypeVaultBridgeError_lift
-        )
-}
-    
-
-    
-}
-
-
-
-// Put the implementation in a struct so we don't pollute the top-level namespace
-fileprivate struct UniffiCallbackInterfaceVaultHttp {
-
-    // Create the VTable using a series of closures.
-    // Swift automatically converts these into C callback functions.
-    //
-    // Store the vtable directly.
-    static let vtable: UniffiVTableCallbackInterfaceVaultHttp = UniffiVTableCallbackInterfaceVaultHttp(
-        uniffiFree: { (uniffiHandle: UInt64) -> () in
-            do {
-                try FfiConverterTypeVaultHttp.handleMap.remove(handle: uniffiHandle)
-            } catch {
-                print("Uniffi callback interface VaultHttp: handle missing in uniffiFree")
-            }
-        },
-        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
-            do {
-                return try FfiConverterTypeVaultHttp.handleMap.clone(handle: uniffiHandle)
-            } catch {
-                fatalError("Uniffi callback interface VaultHttp: handle missing in uniffiClone")
-            }
-        },
-        send: { (
-            uniffiHandle: UInt64,
-            request: RustBuffer,
-            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
-            uniffiCallbackData: UInt64,
-            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
-        ) in
-            let makeCall = {
-                () async throws -> VaultHttpReply in
-                guard let uniffiObj = try? FfiConverterTypeVaultHttp.handleMap.get(handle: uniffiHandle) else {
-                    throw UniffiInternalError.unexpectedStaleHandle
-                }
-                return try await uniffiObj.send(
-                     request: try FfiConverterTypeVaultHttpRequest_lift(request)
-                )
-            }
-
-            let uniffiHandleSuccess = { (returnValue: VaultHttpReply) in
-                uniffiFutureCallback(
-                    uniffiCallbackData,
-                    UniffiForeignFutureResultRustBuffer(
-                        returnValue: FfiConverterTypeVaultHttpReply_lower(returnValue),
-                        callStatus: RustCallStatus()
-                    )
-                )
-            }
-            let uniffiHandleError = { (statusCode, errorBuf) in
-                uniffiFutureCallback(
-                    uniffiCallbackData,
-                    UniffiForeignFutureResultRustBuffer(
-                        returnValue: RustBuffer.empty(),
-                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
-                    )
-                )
-            }
-            uniffiTraitInterfaceCallAsyncWithError(
-                makeCall: makeCall,
-                handleSuccess: uniffiHandleSuccess,
-                handleError: uniffiHandleError,
-                lowerError: FfiConverterTypeVaultBridgeError_lower,
-                droppedCallback: uniffiOutDroppedCallback
-            )
-        }
-    )
-
-    // Rust stores this pointer for future callback invocations, so it must live
-    // for the process lifetime (not just for the init function call).
-    static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceVaultHttp> = {
-        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceVaultHttp>.allocate(capacity: 1)
-        ptr.initialize(to: vtable)
-        return UnsafePointer(ptr)
-    }()
-}
-
-private func uniffiCallbackInitVaultHttp() {
-    uniffi_cmux_mobile_link_ffi_fn_init_callback_vtable_vaulthttp(UniffiCallbackInterfaceVaultHttp.vtablePtr)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeVaultHttp: FfiConverter {
-    fileprivate static let handleMap = UniffiHandleMap<VaultHttp>()
-
-    typealias FfiType = UInt64
-    typealias SwiftType = VaultHttp
-
-    public static func lift(_ handle: UInt64) throws -> VaultHttp {
-        if ((handle & 1) == 0) {
-            // Rust-generated handle, construct a new class that uses the handle to implement the
-            // interface
-            return VaultHttpImpl(unsafeFromHandle: handle)
-        } else {
-            // Swift-generated handle, get the object from the handle map
-            return try handleMap.remove(handle: handle)
-        }
-    }
-
-    public static func lower(_ value: VaultHttp) -> UInt64 {
-         if let rustImpl = value as? VaultHttpImpl {
-             // Rust-implemented object.  Clone the handle and return it
-            return rustImpl.uniffiCloneHandle()
-         } else {
-            // Swift object, generate a new vtable handle and return that.
-            return handleMap.insert(obj: value)
-         }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VaultHttp {
-        let handle: UInt64 = try readInt(&buf)
-        return try lift(handle)
-    }
-
-    public static func write(_ value: VaultHttp, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(value))
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVaultHttp_lift(_ handle: UInt64) throws -> VaultHttp {
-    return try FfiConverterTypeVaultHttp.lift(handle)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVaultHttp_lower(_ value: VaultHttp) -> UInt64 {
-    return FfiConverterTypeVaultHttp.lower(value)
-}
-
-
-
-
-
-
-/**
- * This phone's vault device record, one Keychain item (this device only, after first unlock).
- */
-public protocol VaultKeyStore: AnyObject, Sendable {
-    
-    /**
-     * The record's bytes, or nil when this phone never turned the vault on.
-     */
-    func load() throws  -> Data?
-    
-    func save(record: Data) throws 
-    
-}
-/**
- * This phone's vault device record, one Keychain item (this device only, after first unlock).
- */
-open class VaultKeyStoreImpl: VaultKeyStore, @unchecked Sendable {
-    fileprivate let handle: UInt64
-
-    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public struct NoHandle {
-        public init() {}
-    }
-
-    // TODO: We'd like this to be `private` but for Swifty reasons,
-    // we can't implement `FfiConverter` without making this `required` and we can't
-    // make it `required` without making it `public`.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    required public init(unsafeFromHandle handle: UInt64) {
-        self.handle = handle
-    }
-
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public init(noHandle: NoHandle) {
-        self.handle = 0
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public func uniffiCloneHandle() -> UInt64 {
-        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_vaultkeystore(self.handle, $0) }
-    }
-    // No primary constructor declared for this class.
-
-    deinit {
-        if handle == 0 {
-            // Mock objects have handle=0 don't try to free them
-            return
-        }
-
-        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_vaultkeystore(handle, $0) }
-    }
-
-    
-
-    
-    /**
-     * The record's bytes, or nil when this phone never turned the vault on.
-     */
-open func load()throws  -> Data?  {
-    return try  FfiConverterOptionData.lift(try rustCallWithError(FfiConverterTypeVaultBridgeError_lift) {
-    uniffi_cmux_mobile_link_ffi_fn_method_vaultkeystore_load(
-            self.uniffiCloneHandle(),$0
-    )
-})
-}
-    
-open func save(record: Data)throws   {try rustCallWithError(FfiConverterTypeVaultBridgeError_lift) {
-    uniffi_cmux_mobile_link_ffi_fn_method_vaultkeystore_save(
-            self.uniffiCloneHandle(),
-        FfiConverterData.lower(record),$0
-    )
-}
-}
-    
-
-    
-}
-
-
-
-// Put the implementation in a struct so we don't pollute the top-level namespace
-fileprivate struct UniffiCallbackInterfaceVaultKeyStore {
-
-    // Create the VTable using a series of closures.
-    // Swift automatically converts these into C callback functions.
-    //
-    // Store the vtable directly.
-    static let vtable: UniffiVTableCallbackInterfaceVaultKeyStore = UniffiVTableCallbackInterfaceVaultKeyStore(
-        uniffiFree: { (uniffiHandle: UInt64) -> () in
-            do {
-                try FfiConverterTypeVaultKeyStore.handleMap.remove(handle: uniffiHandle)
-            } catch {
-                print("Uniffi callback interface VaultKeyStore: handle missing in uniffiFree")
-            }
-        },
-        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
-            do {
-                return try FfiConverterTypeVaultKeyStore.handleMap.clone(handle: uniffiHandle)
-            } catch {
-                fatalError("Uniffi callback interface VaultKeyStore: handle missing in uniffiClone")
-            }
-        },
-        load: { (
-            uniffiHandle: UInt64,
-            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
-            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
-        ) in
-            let makeCall = {
-                () throws -> Data? in
-                guard let uniffiObj = try? FfiConverterTypeVaultKeyStore.handleMap.get(handle: uniffiHandle) else {
-                    throw UniffiInternalError.unexpectedStaleHandle
-                }
-                return try uniffiObj.load(
-                )
-            }
-
-            
-            let writeReturn = { uniffiOutReturn.pointee = FfiConverterOptionData.lower($0) }
-            uniffiTraitInterfaceCallWithError(
-                callStatus: uniffiCallStatus,
-                makeCall: makeCall,
-                writeReturn: writeReturn,
-                lowerError: FfiConverterTypeVaultBridgeError_lower
-            )
-        },
-        save: { (
-            uniffiHandle: UInt64,
-            record: RustBuffer,
-            uniffiOutReturn: UnsafeMutableRawPointer,
-            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
-        ) in
-            let makeCall = {
-                () throws -> () in
-                guard let uniffiObj = try? FfiConverterTypeVaultKeyStore.handleMap.get(handle: uniffiHandle) else {
-                    throw UniffiInternalError.unexpectedStaleHandle
-                }
-                return try uniffiObj.save(
-                     record: try FfiConverterData.lift(record)
-                )
-            }
-
-            
-            let writeReturn = { () }
-            uniffiTraitInterfaceCallWithError(
-                callStatus: uniffiCallStatus,
-                makeCall: makeCall,
-                writeReturn: writeReturn,
-                lowerError: FfiConverterTypeVaultBridgeError_lower
-            )
-        }
-    )
-
-    // Rust stores this pointer for future callback invocations, so it must live
-    // for the process lifetime (not just for the init function call).
-    static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceVaultKeyStore> = {
-        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceVaultKeyStore>.allocate(capacity: 1)
-        ptr.initialize(to: vtable)
-        return UnsafePointer(ptr)
-    }()
-}
-
-private func uniffiCallbackInitVaultKeyStore() {
-    uniffi_cmux_mobile_link_ffi_fn_init_callback_vtable_vaultkeystore(UniffiCallbackInterfaceVaultKeyStore.vtablePtr)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeVaultKeyStore: FfiConverter {
-    fileprivate static let handleMap = UniffiHandleMap<VaultKeyStore>()
-
-    typealias FfiType = UInt64
-    typealias SwiftType = VaultKeyStore
-
-    public static func lift(_ handle: UInt64) throws -> VaultKeyStore {
-        if ((handle & 1) == 0) {
-            // Rust-generated handle, construct a new class that uses the handle to implement the
-            // interface
-            return VaultKeyStoreImpl(unsafeFromHandle: handle)
-        } else {
-            // Swift-generated handle, get the object from the handle map
-            return try handleMap.remove(handle: handle)
-        }
-    }
-
-    public static func lower(_ value: VaultKeyStore) -> UInt64 {
-         if let rustImpl = value as? VaultKeyStoreImpl {
-             // Rust-implemented object.  Clone the handle and return it
-            return rustImpl.uniffiCloneHandle()
-         } else {
-            // Swift object, generate a new vtable handle and return that.
-            return handleMap.insert(obj: value)
-         }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VaultKeyStore {
-        let handle: UInt64 = try readInt(&buf)
-        return try lift(handle)
-    }
-
-    public static func write(_ value: VaultKeyStore, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(value))
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVaultKeyStore_lift(_ handle: UInt64) throws -> VaultKeyStore {
-    return try FfiConverterTypeVaultKeyStore.lift(handle)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVaultKeyStore_lower(_ value: VaultKeyStore) -> UInt64 {
-    return FfiConverterTypeVaultKeyStore.lower(value)
-}
-
-
-
-
-
-
-/**
  * One channel's decoder. It keeps the stream's context across messages, so a failure loses
  * it: every later call fails too and the channel must reopen.
  */
@@ -11711,118 +10001,6 @@ public func FfiConverterTypeChatAttachment_lower(_ value: ChatAttachment) -> Rus
 
 
 /**
- * A prompt still on its way, as the chat draws its row, with the actions it has: Stop (its
- * text back in the composer to edit and send again) and Delete always, Send now when offered.
- */
-public struct ChatPendingSend: Equatable, Hashable {
-    public var promptId: String
-    public var text: String
-    /**
-     * Its attachments' upload ids.
-     */
-    public var uploadIds: [String]
-    public var look: ChatPromptLook
-    /**
-     * Until it goes again after a "not now", when it waits on one.
-     */
-    public var retryInMs: UInt64?
-    /**
-     * The chat shows its row (attachments, waiting, or being stopped).
-     */
-    public var shown: Bool
-    /**
-     * Send now is offered (link up, unwritten, waiting).
-     */
-    public var canSendNow: Bool
-    /**
-     * Stopped after it may have reached the Mac: the Mac's removal is awaited.
-     */
-    public var stopping: Bool
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(promptId: String, text: String, 
-        /**
-         * Its attachments' upload ids.
-         */uploadIds: [String], look: ChatPromptLook, 
-        /**
-         * Until it goes again after a "not now", when it waits on one.
-         */retryInMs: UInt64?, 
-        /**
-         * The chat shows its row (attachments, waiting, or being stopped).
-         */shown: Bool, 
-        /**
-         * Send now is offered (link up, unwritten, waiting).
-         */canSendNow: Bool, 
-        /**
-         * Stopped after it may have reached the Mac: the Mac's removal is awaited.
-         */stopping: Bool) {
-        self.promptId = promptId
-        self.text = text
-        self.uploadIds = uploadIds
-        self.look = look
-        self.retryInMs = retryInMs
-        self.shown = shown
-        self.canSendNow = canSendNow
-        self.stopping = stopping
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension ChatPendingSend: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeChatPendingSend: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatPendingSend {
-        return
-            try ChatPendingSend(
-                promptId: FfiConverterString.read(from: &buf), 
-                text: FfiConverterString.read(from: &buf), 
-                uploadIds: FfiConverterSequenceString.read(from: &buf), 
-                look: FfiConverterTypeChatPromptLook.read(from: &buf), 
-                retryInMs: FfiConverterOptionUInt64.read(from: &buf), 
-                shown: FfiConverterBool.read(from: &buf), 
-                canSendNow: FfiConverterBool.read(from: &buf), 
-                stopping: FfiConverterBool.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: ChatPendingSend, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.promptId, into: &buf)
-        FfiConverterString.write(value.text, into: &buf)
-        FfiConverterSequenceString.write(value.uploadIds, into: &buf)
-        FfiConverterTypeChatPromptLook.write(value.look, into: &buf)
-        FfiConverterOptionUInt64.write(value.retryInMs, into: &buf)
-        FfiConverterBool.write(value.shown, into: &buf)
-        FfiConverterBool.write(value.canSendNow, into: &buf)
-        FfiConverterBool.write(value.stopping, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeChatPendingSend_lift(_ buf: RustBuffer) throws -> ChatPendingSend {
-    return try FfiConverterTypeChatPendingSend.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeChatPendingSend_lower(_ value: ChatPendingSend) -> RustBuffer {
-    return FfiConverterTypeChatPendingSend.lower(value)
-}
-
-
-/**
  * A prompt that ended, with what the composer may get back.
  */
 public struct ChatPromptDone: Equatable, Hashable {
@@ -12551,7 +10729,7 @@ public struct ConnectOptions: Equatable, Hashable {
     public var noWebrtcMedia: Bool
     /**
      * WireGuard: the person's Settings > Transport > Ultra Mode, as the app
-     * stores it: `"off"`, `"auto"` (the default: no extra data on a clean
+     * stores it: `"off"` (the default), `"auto"` (no extra data on a clean
      * link, repair data once packets are lost, capped while
      * `set_cellular_path` says cellular) or `"always"` (repair data on
      * every datagram, about 2-3x the bytes).
@@ -12599,11 +10777,11 @@ public struct ConnectOptions: Equatable, Hashable {
          */noWebrtcMedia: Bool = false, 
         /**
          * WireGuard: the person's Settings > Transport > Ultra Mode, as the app
-         * stores it: `"off"`, `"auto"` (the default: no extra data on a clean
+         * stores it: `"off"` (the default), `"auto"` (no extra data on a clean
          * link, repair data once packets are lost, capped while
          * `set_cellular_path` says cellular) or `"always"` (repair data on
          * every datagram, about 2-3x the bytes).
-         */ultra: String = "auto") {
+         */ultra: String = "off") {
         self.relayOnly = relayOnly
         self.blockUdp = blockUdp
         self.proxyOnly = proxyOnly
@@ -13429,244 +11607,6 @@ public func FfiConverterTypeKeychainLeftover_lower(_ value: KeychainLeftover) ->
 
 
 /**
- * The row at the top of the visible part and how far past its top the reader was, in points.
- */
-public struct LastPlaceAnchor: Equatable, Hashable {
-    public var row: String
-    public var offset: Double
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(row: String, offset: Double) {
-        self.row = row
-        self.offset = offset
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension LastPlaceAnchor: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeLastPlaceAnchor: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LastPlaceAnchor {
-        return
-            try LastPlaceAnchor(
-                row: FfiConverterString.read(from: &buf), 
-                offset: FfiConverterDouble.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: LastPlaceAnchor, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.row, into: &buf)
-        FfiConverterDouble.write(value.offset, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLastPlaceAnchor_lift(_ buf: RustBuffer) throws -> LastPlaceAnchor {
-    return try FfiConverterTypeLastPlaceAnchor.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLastPlaceAnchor_lower(_ value: LastPlaceAnchor) -> RustBuffer {
-    return FfiConverterTypeLastPlaceAnchor.lower(value)
-}
-
-
-public struct LastPlaceRecord: Equatable, Hashable {
-    public var workspaceId: String
-    public var screen: LastPlaceScreen?
-    public var itemId: String?
-    public var anchor: LastPlaceAnchor?
-    public var selection: String?
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(workspaceId: String, screen: LastPlaceScreen?, itemId: String?, anchor: LastPlaceAnchor?, selection: String?) {
-        self.workspaceId = workspaceId
-        self.screen = screen
-        self.itemId = itemId
-        self.anchor = anchor
-        self.selection = selection
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension LastPlaceRecord: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeLastPlaceRecord: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LastPlaceRecord {
-        return
-            try LastPlaceRecord(
-                workspaceId: FfiConverterString.read(from: &buf), 
-                screen: FfiConverterOptionTypeLastPlaceScreen.read(from: &buf), 
-                itemId: FfiConverterOptionString.read(from: &buf), 
-                anchor: FfiConverterOptionTypeLastPlaceAnchor.read(from: &buf), 
-                selection: FfiConverterOptionString.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: LastPlaceRecord, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.workspaceId, into: &buf)
-        FfiConverterOptionTypeLastPlaceScreen.write(value.screen, into: &buf)
-        FfiConverterOptionString.write(value.itemId, into: &buf)
-        FfiConverterOptionTypeLastPlaceAnchor.write(value.anchor, into: &buf)
-        FfiConverterOptionString.write(value.selection, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLastPlaceRecord_lift(_ buf: RustBuffer) throws -> LastPlaceRecord {
-    return try FfiConverterTypeLastPlaceRecord.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLastPlaceRecord_lower(_ value: LastPlaceRecord) -> RustBuffer {
-    return FfiConverterTypeLastPlaceRecord.lower(value)
-}
-
-
-/**
- * One resolved address of a discovered ad, as the platform prints it: `192.168.1.5`,
- * `fe80::1%en0` or `fe80::1%awdl0` (a scope is an interface name or its index).
- */
-public struct LocalEndpoint: Equatable, Hashable {
-    public var host: String
-    public var port: UInt16
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(host: String, port: UInt16) {
-        self.host = host
-        self.port = port
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension LocalEndpoint: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeLocalEndpoint: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalEndpoint {
-        return
-            try LocalEndpoint(
-                host: FfiConverterString.read(from: &buf), 
-                port: FfiConverterUInt16.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: LocalEndpoint, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.host, into: &buf)
-        FfiConverterUInt16.write(value.port, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLocalEndpoint_lift(_ buf: RustBuffer) throws -> LocalEndpoint {
-    return try FfiConverterTypeLocalEndpoint.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLocalEndpoint_lower(_ value: LocalEndpoint) -> RustBuffer {
-    return FfiConverterTypeLocalEndpoint.lower(value)
-}
-
-
-/**
- * One TXT pair of a discovered ad (`id`, `v`, `k`).
- */
-public struct LocalTxt: Equatable, Hashable {
-    public var key: String
-    public var value: String
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(key: String, value: String) {
-        self.key = key
-        self.value = value
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension LocalTxt: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeLocalTxt: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalTxt {
-        return
-            try LocalTxt(
-                key: FfiConverterString.read(from: &buf), 
-                value: FfiConverterString.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: LocalTxt, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.key, into: &buf)
-        FfiConverterString.write(value.value, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLocalTxt_lift(_ buf: RustBuffer) throws -> LocalTxt {
-    return try FfiConverterTypeLocalTxt.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLocalTxt_lower(_ value: LocalTxt) -> RustBuffer {
-    return FfiConverterTypeLocalTxt.lower(value)
-}
-
-
-/**
  * What `mac_reachability_resolve` reads.
  */
 public struct MacReachabilityInput: Equatable, Hashable {
@@ -14338,258 +12278,6 @@ public func FfiConverterTypeMailboxTarget_lift(_ buf: RustBuffer) throws -> Mail
 #endif
 public func FfiConverterTypeMailboxTarget_lower(_ value: MailboxTarget) -> RustBuffer {
     return FfiConverterTypeMailboxTarget.lower(value)
-}
-
-
-/**
- * One waiting request as a card on the phone.
- */
-public struct PairRequestCard: Equatable, Hashable {
-    /**
-     * The asking device's id (what `answer` names).
-     */
-    public var deviceId: String
-    /**
-     * The name it asked under ("Probe iPhone"); its id when it gave none.
-     */
-    public var name: String
-    /**
-     * `phone`, `mac` or `linux`.
-     */
-    public var kind: String
-    /**
-     * The fingerprint hostd listed (lowercase hex, what `answer` sends back).
-     */
-    public var fingerprint: String
-    /**
-     * The fingerprint for the person: groups of four ("1a2b 3c4d 5e6f 7a8b").
-     */
-    public var fingerprintShown: String
-    /**
-     * How long it has waited, in whole seconds.
-     */
-    public var waitedSeconds: UInt64
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(
-        /**
-         * The asking device's id (what `answer` names).
-         */deviceId: String, 
-        /**
-         * The name it asked under ("Probe iPhone"); its id when it gave none.
-         */name: String, 
-        /**
-         * `phone`, `mac` or `linux`.
-         */kind: String, 
-        /**
-         * The fingerprint hostd listed (lowercase hex, what `answer` sends back).
-         */fingerprint: String, 
-        /**
-         * The fingerprint for the person: groups of four ("1a2b 3c4d 5e6f 7a8b").
-         */fingerprintShown: String, 
-        /**
-         * How long it has waited, in whole seconds.
-         */waitedSeconds: UInt64) {
-        self.deviceId = deviceId
-        self.name = name
-        self.kind = kind
-        self.fingerprint = fingerprint
-        self.fingerprintShown = fingerprintShown
-        self.waitedSeconds = waitedSeconds
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension PairRequestCard: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypePairRequestCard: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PairRequestCard {
-        return
-            try PairRequestCard(
-                deviceId: FfiConverterString.read(from: &buf), 
-                name: FfiConverterString.read(from: &buf), 
-                kind: FfiConverterString.read(from: &buf), 
-                fingerprint: FfiConverterString.read(from: &buf), 
-                fingerprintShown: FfiConverterString.read(from: &buf), 
-                waitedSeconds: FfiConverterUInt64.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: PairRequestCard, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.deviceId, into: &buf)
-        FfiConverterString.write(value.name, into: &buf)
-        FfiConverterString.write(value.kind, into: &buf)
-        FfiConverterString.write(value.fingerprint, into: &buf)
-        FfiConverterString.write(value.fingerprintShown, into: &buf)
-        FfiConverterUInt64.write(value.waitedSeconds, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypePairRequestCard_lift(_ buf: RustBuffer) throws -> PairRequestCard {
-    return try FfiConverterTypePairRequestCard.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypePairRequestCard_lower(_ value: PairRequestCard) -> RustBuffer {
-    return FfiConverterTypePairRequestCard.lower(value)
-}
-
-
-/**
- * The overview's filter: a scope, and whether browsers and simulator
- * screens show.
- */
-public struct PaneFilter: Equatable, Hashable {
-    public var scope: PaneScope
-    public var showBrowsers: Bool
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(scope: PaneScope, showBrowsers: Bool) {
-        self.scope = scope
-        self.showBrowsers = showBrowsers
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension PaneFilter: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypePaneFilter: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PaneFilter {
-        return
-            try PaneFilter(
-                scope: FfiConverterTypePaneScope.read(from: &buf), 
-                showBrowsers: FfiConverterBool.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: PaneFilter, into buf: inout [UInt8]) {
-        FfiConverterTypePaneScope.write(value.scope, into: &buf)
-        FfiConverterBool.write(value.showBrowsers, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypePaneFilter_lift(_ buf: RustBuffer) throws -> PaneFilter {
-    return try FfiConverterTypePaneFilter.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypePaneFilter_lower(_ value: PaneFilter) -> RustBuffer {
-    return FfiConverterTypePaneFilter.lower(value)
-}
-
-
-/**
- * What the overview shows under a filter.
- */
-public struct PaneFilterResult: Equatable, Hashable {
-    /**
-     * Indices into the panes, in their order, of the panes shown.
-     */
-    public var shown: [UInt32]
-    /**
-     * Panes hidden, by what hid them, for the control's count and the
-     * header's "3 of 7": a hidden browser never looks lost.
-     */
-    public var hiddenTerminals: UInt32
-    public var hiddenBrowsers: UInt32
-    /**
-     * The filter hides something: the control shows as on.
-     */
-    public var filtering: Bool
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(
-        /**
-         * Indices into the panes, in their order, of the panes shown.
-         */shown: [UInt32], 
-        /**
-         * Panes hidden, by what hid them, for the control's count and the
-         * header's "3 of 7": a hidden browser never looks lost.
-         */hiddenTerminals: UInt32, hiddenBrowsers: UInt32, 
-        /**
-         * The filter hides something: the control shows as on.
-         */filtering: Bool) {
-        self.shown = shown
-        self.hiddenTerminals = hiddenTerminals
-        self.hiddenBrowsers = hiddenBrowsers
-        self.filtering = filtering
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension PaneFilterResult: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypePaneFilterResult: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PaneFilterResult {
-        return
-            try PaneFilterResult(
-                shown: FfiConverterSequenceUInt32.read(from: &buf), 
-                hiddenTerminals: FfiConverterUInt32.read(from: &buf), 
-                hiddenBrowsers: FfiConverterUInt32.read(from: &buf), 
-                filtering: FfiConverterBool.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: PaneFilterResult, into buf: inout [UInt8]) {
-        FfiConverterSequenceUInt32.write(value.shown, into: &buf)
-        FfiConverterUInt32.write(value.hiddenTerminals, into: &buf)
-        FfiConverterUInt32.write(value.hiddenBrowsers, into: &buf)
-        FfiConverterBool.write(value.filtering, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypePaneFilterResult_lift(_ buf: RustBuffer) throws -> PaneFilterResult {
-    return try FfiConverterTypePaneFilterResult.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypePaneFilterResult_lower(_ value: PaneFilterResult) -> RustBuffer {
-    return FfiConverterTypePaneFilterResult.lower(value)
 }
 
 
@@ -16193,222 +13881,6 @@ public func FfiConverterTypeSizingViewInput_lower(_ value: SizingViewInput) -> R
 
 
 /**
- * One card. Hashes are lowercase sha256 hex, the name a blob is saved under.
- */
-public struct TabsRow: Equatable, Hashable {
-    public var tabId: String
-    /**
-     * The tab's durable id on the Mac (the daemon's `tab_resource_id`): `tab_id` names a tab
-     * only within one epoch, this one stays the tab's across them. Empty when unknown.
-     */
-    public var tabKey: String
-    public var title: String
-    /**
-     * `browser`, `terminal`, `agent`, or a kind a newer Mac names.
-     */
-    public var kind: String
-    public var faviconHash: String?
-    public var thumbHash: String?
-    public var thumbW: UInt32
-    public var thumbH: UInt32
-    /**
-     * The thumbnail's mime type (`image/jpeg`, `image/png`).
-     */
-    public var thumbMime: String
-    /**
-     * A terminal's screen as text (`text/x-cmux-screen`), `screen_cols` by `screen_rows`.
-     */
-    public var screenHash: String?
-    public var screenCols: UInt32
-    public var screenRows: UInt32
-    /**
-     * The page-size picture, asked for only when a tab opens.
-     */
-    public var frameHash: String?
-    public var capturedAtMs: Int64
-    /**
-     * Every blob the card shows is on the phone.
-     */
-    public var filled: Bool
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(tabId: String, 
-        /**
-         * The tab's durable id on the Mac (the daemon's `tab_resource_id`): `tab_id` names a tab
-         * only within one epoch, this one stays the tab's across them. Empty when unknown.
-         */tabKey: String, title: String, 
-        /**
-         * `browser`, `terminal`, `agent`, or a kind a newer Mac names.
-         */kind: String, faviconHash: String?, thumbHash: String?, thumbW: UInt32, thumbH: UInt32, 
-        /**
-         * The thumbnail's mime type (`image/jpeg`, `image/png`).
-         */thumbMime: String, 
-        /**
-         * A terminal's screen as text (`text/x-cmux-screen`), `screen_cols` by `screen_rows`.
-         */screenHash: String?, screenCols: UInt32, screenRows: UInt32, 
-        /**
-         * The page-size picture, asked for only when a tab opens.
-         */frameHash: String?, capturedAtMs: Int64, 
-        /**
-         * Every blob the card shows is on the phone.
-         */filled: Bool) {
-        self.tabId = tabId
-        self.tabKey = tabKey
-        self.title = title
-        self.kind = kind
-        self.faviconHash = faviconHash
-        self.thumbHash = thumbHash
-        self.thumbW = thumbW
-        self.thumbH = thumbH
-        self.thumbMime = thumbMime
-        self.screenHash = screenHash
-        self.screenCols = screenCols
-        self.screenRows = screenRows
-        self.frameHash = frameHash
-        self.capturedAtMs = capturedAtMs
-        self.filled = filled
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension TabsRow: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeTabsRow: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TabsRow {
-        return
-            try TabsRow(
-                tabId: FfiConverterString.read(from: &buf), 
-                tabKey: FfiConverterString.read(from: &buf), 
-                title: FfiConverterString.read(from: &buf), 
-                kind: FfiConverterString.read(from: &buf), 
-                faviconHash: FfiConverterOptionString.read(from: &buf), 
-                thumbHash: FfiConverterOptionString.read(from: &buf), 
-                thumbW: FfiConverterUInt32.read(from: &buf), 
-                thumbH: FfiConverterUInt32.read(from: &buf), 
-                thumbMime: FfiConverterString.read(from: &buf), 
-                screenHash: FfiConverterOptionString.read(from: &buf), 
-                screenCols: FfiConverterUInt32.read(from: &buf), 
-                screenRows: FfiConverterUInt32.read(from: &buf), 
-                frameHash: FfiConverterOptionString.read(from: &buf), 
-                capturedAtMs: FfiConverterInt64.read(from: &buf), 
-                filled: FfiConverterBool.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: TabsRow, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.tabId, into: &buf)
-        FfiConverterString.write(value.tabKey, into: &buf)
-        FfiConverterString.write(value.title, into: &buf)
-        FfiConverterString.write(value.kind, into: &buf)
-        FfiConverterOptionString.write(value.faviconHash, into: &buf)
-        FfiConverterOptionString.write(value.thumbHash, into: &buf)
-        FfiConverterUInt32.write(value.thumbW, into: &buf)
-        FfiConverterUInt32.write(value.thumbH, into: &buf)
-        FfiConverterString.write(value.thumbMime, into: &buf)
-        FfiConverterOptionString.write(value.screenHash, into: &buf)
-        FfiConverterUInt32.write(value.screenCols, into: &buf)
-        FfiConverterUInt32.write(value.screenRows, into: &buf)
-        FfiConverterOptionString.write(value.frameHash, into: &buf)
-        FfiConverterInt64.write(value.capturedAtMs, into: &buf)
-        FfiConverterBool.write(value.filled, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeTabsRow_lift(_ buf: RustBuffer) throws -> TabsRow {
-    return try FfiConverterTypeTabsRow.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeTabsRow_lower(_ value: TabsRow) -> RustBuffer {
-    return FfiConverterTypeTabsRow.lower(value)
-}
-
-
-/**
- * The phone's card geometry, so the Mac cuts thumbnails at the card's pixel size.
- */
-public struct TabsViewport: Equatable, Hashable {
-    public var cardPixelWidth: UInt32
-    public var cardAspect: Double
-    public var displayScale: Double
-    public var screenPixelW: UInt32
-    public var screenPixelH: UInt32
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(cardPixelWidth: UInt32, cardAspect: Double, displayScale: Double, screenPixelW: UInt32, screenPixelH: UInt32) {
-        self.cardPixelWidth = cardPixelWidth
-        self.cardAspect = cardAspect
-        self.displayScale = displayScale
-        self.screenPixelW = screenPixelW
-        self.screenPixelH = screenPixelH
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension TabsViewport: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeTabsViewport: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TabsViewport {
-        return
-            try TabsViewport(
-                cardPixelWidth: FfiConverterUInt32.read(from: &buf), 
-                cardAspect: FfiConverterDouble.read(from: &buf), 
-                displayScale: FfiConverterDouble.read(from: &buf), 
-                screenPixelW: FfiConverterUInt32.read(from: &buf), 
-                screenPixelH: FfiConverterUInt32.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: TabsViewport, into buf: inout [UInt8]) {
-        FfiConverterUInt32.write(value.cardPixelWidth, into: &buf)
-        FfiConverterDouble.write(value.cardAspect, into: &buf)
-        FfiConverterDouble.write(value.displayScale, into: &buf)
-        FfiConverterUInt32.write(value.screenPixelW, into: &buf)
-        FfiConverterUInt32.write(value.screenPixelH, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeTabsViewport_lift(_ buf: RustBuffer) throws -> TabsViewport {
-    return try FfiConverterTypeTabsViewport.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeTabsViewport_lower(_ value: TabsViewport) -> RustBuffer {
-    return FfiConverterTypeTabsViewport.lower(value)
-}
-
-
-/**
  * A tap's outcome: what it did, and the chosen agents after it (harness ids, in the order they
  * were chosen). Swift keeps each kept agent's settings and makes a fresh pick for a new id.
  */
@@ -17671,152 +15143,6 @@ public func FfiConverterTypeUploadSpec_lift(_ buf: RustBuffer) throws -> UploadS
 #endif
 public func FfiConverterTypeUploadSpec_lower(_ value: UploadSpec) -> RustBuffer {
     return FfiConverterTypeUploadSpec.lower(value)
-}
-
-
-/**
- * The service's answer, whatever its status.
- */
-public struct VaultHttpReply: Equatable, Hashable {
-    public var status: UInt16
-    public var body: String
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(status: UInt16, body: String) {
-        self.status = status
-        self.body = body
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension VaultHttpReply: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeVaultHttpReply: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VaultHttpReply {
-        return
-            try VaultHttpReply(
-                status: FfiConverterUInt16.read(from: &buf), 
-                body: FfiConverterString.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: VaultHttpReply, into buf: inout [UInt8]) {
-        FfiConverterUInt16.write(value.status, into: &buf)
-        FfiConverterString.write(value.body, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVaultHttpReply_lift(_ buf: RustBuffer) throws -> VaultHttpReply {
-    return try FfiConverterTypeVaultHttpReply.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVaultHttpReply_lower(_ value: VaultHttpReply) -> RustBuffer {
-    return FfiConverterTypeVaultHttpReply.lower(value)
-}
-
-
-/**
- * One request to the vault routes. `path` starts with `/v1/cloud/vault`.
- */
-public struct VaultHttpRequest: Equatable, Hashable {
-    public var method: String
-    public var path: String
-    /**
-     * This phone's vault device id, sent as `x-cmux-vault-device` (the server answers that
-     * device's wrap of the vault key).
-     */
-    public var device: String?
-    /**
-     * A JSON body, when the request has one. It holds sealed bytes only, never a value.
-     */
-    public var body: String?
-    /**
-     * Give up after this long.
-     */
-    public var timeoutMs: UInt64
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(method: String, path: String, 
-        /**
-         * This phone's vault device id, sent as `x-cmux-vault-device` (the server answers that
-         * device's wrap of the vault key).
-         */device: String?, 
-        /**
-         * A JSON body, when the request has one. It holds sealed bytes only, never a value.
-         */body: String?, 
-        /**
-         * Give up after this long.
-         */timeoutMs: UInt64) {
-        self.method = method
-        self.path = path
-        self.device = device
-        self.body = body
-        self.timeoutMs = timeoutMs
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension VaultHttpRequest: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeVaultHttpRequest: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VaultHttpRequest {
-        return
-            try VaultHttpRequest(
-                method: FfiConverterString.read(from: &buf), 
-                path: FfiConverterString.read(from: &buf), 
-                device: FfiConverterOptionString.read(from: &buf), 
-                body: FfiConverterOptionString.read(from: &buf), 
-                timeoutMs: FfiConverterUInt64.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: VaultHttpRequest, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.method, into: &buf)
-        FfiConverterString.write(value.path, into: &buf)
-        FfiConverterOptionString.write(value.device, into: &buf)
-        FfiConverterOptionString.write(value.body, into: &buf)
-        FfiConverterUInt64.write(value.timeoutMs, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVaultHttpRequest_lift(_ buf: RustBuffer) throws -> VaultHttpRequest {
-    return try FfiConverterTypeVaultHttpRequest.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVaultHttpRequest_lower(_ value: VaultHttpRequest) -> RustBuffer {
-    return FfiConverterTypeVaultHttpRequest.lower(value)
 }
 
 
@@ -20747,77 +18073,10 @@ public func FfiConverterTypeHeldKeysExpiryReason_lower(_ value: HeldKeysExpiryRe
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-public enum LastPlaceScreen: Equatable, Hashable {
-    
-    case chat
-    case terminal
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension LastPlaceScreen: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeLastPlaceScreen: FfiConverterRustBuffer {
-    typealias SwiftType = LastPlaceScreen
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LastPlaceScreen {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .chat
-        
-        case 2: return .terminal
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: LastPlaceScreen, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .chat:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .terminal:
-            writeInt(&buf, Int32(2))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLastPlaceScreen_lift(_ buf: RustBuffer) throws -> LastPlaceScreen {
-    return try FfiConverterTypeLastPlaceScreen.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLastPlaceScreen_lower(_ value: LastPlaceScreen) -> RustBuffer {
-    return FfiConverterTypeLastPlaceScreen.lower(value)
-}
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
  * Link state events, in order: `Connecting`, then `Connected` (or
  * `Disconnected` when the dial fails), then any number of `PathChanged`,
- * `Rtt`, `Media` and `Suspect`, then one `Disconnected`.
+ * `Rtt` and `Media`, then one `Disconnected`.
  */
 
 public enum LinkEvent: Equatable, Hashable {
@@ -20836,17 +18095,6 @@ public enum LinkEvent: Equatable, Hashable {
     case media(state: MediaState
     )
     case disconnected(reason: String
-    )
-    /**
-     * The link heard nothing for `silent_millis` after a ping
-     * (`Link::suspect_state`): a dead or silent Mac, a dead network, a
-     * blackout. The link stays open and probes every second; the next
-     * `Rtt` says it answered again, and it closes (`Disconnected`) only
-     * after its keepalive timeout (45 s), so a blackout it survives keeps
-     * the session. Last in the enum so the other variants keep their
-     * numbers in the bindings.
-     */
-    case suspect(silentMillis: UInt32
     )
 
 
@@ -20887,9 +18135,6 @@ public struct FfiConverterTypeLinkEvent: FfiConverterRustBuffer {
         case 6: return .disconnected(reason: try FfiConverterString.read(from: &buf)
         )
         
-        case 7: return .suspect(silentMillis: try FfiConverterUInt32.read(from: &buf)
-        )
-        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -20927,11 +18172,6 @@ public struct FfiConverterTypeLinkEvent: FfiConverterRustBuffer {
         case let .disconnected(reason):
             writeInt(&buf, Int32(6))
             FfiConverterString.write(reason, into: &buf)
-            
-        
-        case let .suspect(silentMillis):
-            writeInt(&buf, Int32(7))
-            FfiConverterUInt32.write(silentMillis, into: &buf)
             
         }
     }
@@ -22766,189 +20006,6 @@ public func FfiConverterTypeNewTabSlot_lower(_ value: NewTabSlot) -> RustBuffer 
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/**
- * What a pane is, as the overview sorts it.
- */
-
-public enum PaneKind: Equatable, Hashable {
-    
-    /**
-     * An agent session (a chat).
-     */
-    case agent
-    /**
-     * A terminal.
-     */
-    case terminal
-    /**
-     * A web page.
-     */
-    case browser
-    /**
-     * A streamed simulator screen: the same dev-server case as a browser.
-     */
-    case simulator
-    /**
-     * A kind this build does not know (a newer Mac's): always shown, since a
-     * filter must never hide what it cannot name.
-     */
-    case other
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension PaneKind: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypePaneKind: FfiConverterRustBuffer {
-    typealias SwiftType = PaneKind
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PaneKind {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .agent
-        
-        case 2: return .terminal
-        
-        case 3: return .browser
-        
-        case 4: return .simulator
-        
-        case 5: return .other
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: PaneKind, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .agent:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .terminal:
-            writeInt(&buf, Int32(2))
-        
-        
-        case .browser:
-            writeInt(&buf, Int32(3))
-        
-        
-        case .simulator:
-            writeInt(&buf, Int32(4))
-        
-        
-        case .other:
-            writeInt(&buf, Int32(5))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypePaneKind_lift(_ buf: RustBuffer) throws -> PaneKind {
-    return try FfiConverterTypePaneKind.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypePaneKind_lower(_ value: PaneKind) -> RustBuffer {
-    return FfiConverterTypePaneKind.lower(value)
-}
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/**
- * The overview's main choice.
- */
-
-public enum PaneScope: Equatable, Hashable {
-    
-    /**
-     * Agent sessions only.
-     */
-    case agents
-    /**
-     * Agent sessions and terminals.
-     */
-    case agentsAndTerminals
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension PaneScope: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypePaneScope: FfiConverterRustBuffer {
-    typealias SwiftType = PaneScope
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PaneScope {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .agents
-        
-        case 2: return .agentsAndTerminals
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: PaneScope, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .agents:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .agentsAndTerminals:
-            writeInt(&buf, Int32(2))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypePaneScope_lift(_ buf: RustBuffer) throws -> PaneScope {
-    return try FfiConverterTypePaneScope.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypePaneScope_lower(_ value: PaneScope) -> RustBuffer {
-    return FfiConverterTypePaneScope.lower(value)
-}
-
-
 
 /**
  * Why the store refused.
@@ -23495,141 +20552,6 @@ public func FfiConverterTypeTabFace_lift(_ buf: RustBuffer) throws -> TabFace {
 #endif
 public func FfiConverterTypeTabFace_lower(_ value: TabFace) -> RustBuffer {
     return FfiConverterTypeTabFace.lower(value)
-}
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/**
- * What one frame from the Mac did. `send` is what to write back, in order, each already
- * behind its length.
- */
-
-public enum TabsEvent: Equatable, Hashable {
-    
-    /**
-     * The rows changed (a manifest or a delta): show them. `send` asks for what is missing.
-     * `epoch` names the Mac's run that handed out the tab ids: under another epoch the same
-     * id is another tab, so what was kept by id under the old one is void.
-     */
-    case rows(epoch: String, rev: UInt64, rows: [TabsRow], send: [Data]
-    )
-    /**
-     * A blob whose bytes match its hash: save `bytes` under `hash`. `tab_ids` are the cards
-     * it completes a part of. `fresh` is false when the phone held it already.
-     */
-    case blob(hash: String, mime: String, bytes: Data, fresh: Bool, tabIds: [String]
-    )
-    /**
-     * A delta that does not start at the phone's rev: nothing changed; `send` asks the Mac
-     * to resume from the phone's rev.
-     */
-    case gap(send: [Data]
-    )
-    /**
-     * A frame that does not decode, a blob whose bytes do not hash to its name, or a kind a
-     * newer Mac sends: dropped, and the link stays up.
-     */
-    case dropped(reason: String
-    )
-    /**
-     * The stream cannot be read further (a frame announced longer than the cap): close the
-     * channel. The next link-up resumes from the phone's rev.
-     */
-    case broken(reason: String
-    )
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension TabsEvent: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeTabsEvent: FfiConverterRustBuffer {
-    typealias SwiftType = TabsEvent
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TabsEvent {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .rows(epoch: try FfiConverterString.read(from: &buf), rev: try FfiConverterUInt64.read(from: &buf), rows: try FfiConverterSequenceTypeTabsRow.read(from: &buf), send: try FfiConverterSequenceData.read(from: &buf)
-        )
-        
-        case 2: return .blob(hash: try FfiConverterString.read(from: &buf), mime: try FfiConverterString.read(from: &buf), bytes: try FfiConverterData.read(from: &buf), fresh: try FfiConverterBool.read(from: &buf), tabIds: try FfiConverterSequenceString.read(from: &buf)
-        )
-        
-        case 3: return .gap(send: try FfiConverterSequenceData.read(from: &buf)
-        )
-        
-        case 4: return .dropped(reason: try FfiConverterString.read(from: &buf)
-        )
-        
-        case 5: return .broken(reason: try FfiConverterString.read(from: &buf)
-        )
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: TabsEvent, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case let .rows(epoch,rev,rows,send):
-            writeInt(&buf, Int32(1))
-            FfiConverterString.write(epoch, into: &buf)
-            FfiConverterUInt64.write(rev, into: &buf)
-            FfiConverterSequenceTypeTabsRow.write(rows, into: &buf)
-            FfiConverterSequenceData.write(send, into: &buf)
-            
-        
-        case let .blob(hash,mime,bytes,fresh,tabIds):
-            writeInt(&buf, Int32(2))
-            FfiConverterString.write(hash, into: &buf)
-            FfiConverterString.write(mime, into: &buf)
-            FfiConverterData.write(bytes, into: &buf)
-            FfiConverterBool.write(fresh, into: &buf)
-            FfiConverterSequenceString.write(tabIds, into: &buf)
-            
-        
-        case let .gap(send):
-            writeInt(&buf, Int32(3))
-            FfiConverterSequenceData.write(send, into: &buf)
-            
-        
-        case let .dropped(reason):
-            writeInt(&buf, Int32(4))
-            FfiConverterString.write(reason, into: &buf)
-            
-        
-        case let .broken(reason):
-            writeInt(&buf, Int32(5))
-            FfiConverterString.write(reason, into: &buf)
-            
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeTabsEvent_lift(_ buf: RustBuffer) throws -> TabsEvent {
-    return try FfiConverterTypeTabsEvent.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeTabsEvent_lower(_ value: TabsEvent) -> RustBuffer {
-    return FfiConverterTypeTabsEvent.lower(value)
 }
 
 
@@ -24212,179 +21134,6 @@ public func FfiConverterTypeUploadStage_lower(_ value: UploadStage) -> RustBuffe
     return FfiConverterTypeUploadStage.lower(value)
 }
 
-
-
-/**
- * A request that got no answer, or a Keychain that could not be read or written.
- */
-public enum VaultBridgeError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
-
-    
-    
-    case Failed(message: String
-    )
-
-    
-
-    
-
-    
-    public var errorDescription: String? {
-        String(reflecting: self)
-    }
-    
-}
-
-#if compiler(>=6)
-extension VaultBridgeError: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeVaultBridgeError: FfiConverterRustBuffer {
-    typealias SwiftType = VaultBridgeError
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VaultBridgeError {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-
-        
-
-        
-        case 1: return .Failed(
-            message: try FfiConverterString.read(from: &buf)
-            )
-
-         default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: VaultBridgeError, into buf: inout [UInt8]) {
-        switch value {
-
-        
-
-        
-        
-        case let .Failed(message):
-            writeInt(&buf, Int32(1))
-            FfiConverterString.write(message, into: &buf)
-            
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVaultBridgeError_lift(_ buf: RustBuffer) throws -> VaultBridgeError {
-    return try FfiConverterTypeVaultBridgeError.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVaultBridgeError_lower(_ value: VaultBridgeError) -> RustBuffer {
-    return FfiConverterTypeVaultBridgeError.lower(value)
-}
-
-
-/**
- * Why an operation failed.
- */
-public enum VaultError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
-
-    
-    
-    /**
-     * No answer (no network, the time budget ran out). The same call may work later.
-     */
-    case Unreachable(message: String
-    )
-    /**
-     * The vault refused: a stable code (`vault.not_approved`, `vault.bad_name`, …) and words
-     * free of any value.
-     */
-    case Refused(code: String, message: String
-    )
-
-    
-
-    
-
-    
-    public var errorDescription: String? {
-        String(reflecting: self)
-    }
-    
-}
-
-#if compiler(>=6)
-extension VaultError: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeVaultError: FfiConverterRustBuffer {
-    typealias SwiftType = VaultError
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VaultError {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-
-        
-
-        
-        case 1: return .Unreachable(
-            message: try FfiConverterString.read(from: &buf)
-            )
-        case 2: return .Refused(
-            code: try FfiConverterString.read(from: &buf), 
-            message: try FfiConverterString.read(from: &buf)
-            )
-
-         default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: VaultError, into buf: inout [UInt8]) {
-        switch value {
-
-        
-
-        
-        
-        case let .Unreachable(message):
-            writeInt(&buf, Int32(1))
-            FfiConverterString.write(message, into: &buf)
-            
-        
-        case let .Refused(code,message):
-            writeInt(&buf, Int32(2))
-            FfiConverterString.write(code, into: &buf)
-            FfiConverterString.write(message, into: &buf)
-            
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVaultError_lift(_ buf: RustBuffer) throws -> VaultError {
-    return try FfiConverterTypeVaultError.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVaultError_lower(_ value: VaultError) -> RustBuffer {
-    return FfiConverterTypeVaultError.lower(value)
-}
 
 
 /**
@@ -25295,78 +22044,6 @@ fileprivate struct FfiConverterOptionTypeFeedInsertEdit: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionTypeLastPlaceAnchor: FfiConverterRustBuffer {
-    typealias SwiftType = LastPlaceAnchor?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeLastPlaceAnchor.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeLastPlaceAnchor.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterOptionTypeLastPlaceRecord: FfiConverterRustBuffer {
-    typealias SwiftType = LastPlaceRecord?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeLastPlaceRecord.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeLastPlaceRecord.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterOptionTypeMacRecoveryAttemptState: FfiConverterRustBuffer {
-    typealias SwiftType = MacRecoveryAttemptState?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeMacRecoveryAttemptState.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeMacRecoveryAttemptState.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterOptionTypeParsedCmuxLink: FfiConverterRustBuffer {
     typealias SwiftType = ParsedCmuxLink?
 
@@ -25695,30 +22372,6 @@ fileprivate struct FfiConverterOptionTypeHeldKeysExpiryReason: FfiConverterRustB
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeHeldKeysExpiryReason.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterOptionTypeLastPlaceScreen: FfiConverterRustBuffer {
-    typealias SwiftType = LastPlaceScreen?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeLastPlaceScreen.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeLastPlaceScreen.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -26292,31 +22945,6 @@ fileprivate struct FfiConverterSequenceTypeChatAttachment: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterSequenceTypeChatPendingSend: FfiConverterRustBuffer {
-    typealias SwiftType = [ChatPendingSend]
-
-    public static func write(_ value: [ChatPendingSend], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeChatPendingSend.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatPendingSend] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [ChatPendingSend]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeChatPendingSend.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterSequenceTypeChatPromptDone: FfiConverterRustBuffer {
     typealias SwiftType = [ChatPromptDone]
 
@@ -26567,81 +23195,6 @@ fileprivate struct FfiConverterSequenceTypeKeychainLeftover: FfiConverterRustBuf
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterSequenceTypeLocalEndpoint: FfiConverterRustBuffer {
-    typealias SwiftType = [LocalEndpoint]
-
-    public static func write(_ value: [LocalEndpoint], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeLocalEndpoint.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [LocalEndpoint] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [LocalEndpoint]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeLocalEndpoint.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceTypeLocalTxt: FfiConverterRustBuffer {
-    typealias SwiftType = [LocalTxt]
-
-    public static func write(_ value: [LocalTxt], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeLocalTxt.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [LocalTxt] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [LocalTxt]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeLocalTxt.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceTypeMacRecoveryAttemptState: FfiConverterRustBuffer {
-    typealias SwiftType = [MacRecoveryAttemptState]
-
-    public static func write(_ value: [MacRecoveryAttemptState], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeMacRecoveryAttemptState.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MacRecoveryAttemptState] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [MacRecoveryAttemptState]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeMacRecoveryAttemptState.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterSequenceTypeMacScreenDisplay: FfiConverterRustBuffer {
     typealias SwiftType = [MacScreenDisplay]
 
@@ -26684,31 +23237,6 @@ fileprivate struct FfiConverterSequenceTypeMacScreenIceServer: FfiConverterRustB
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeMacScreenIceServer.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceTypePairRequestCard: FfiConverterRustBuffer {
-    typealias SwiftType = [PairRequestCard]
-
-    public static func write(_ value: [PairRequestCard], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypePairRequestCard.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PairRequestCard] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [PairRequestCard]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypePairRequestCard.read(from: &buf))
         }
         return seq
     }
@@ -26909,31 +23437,6 @@ fileprivate struct FfiConverterSequenceTypeSizingRow: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeSizingRow.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceTypeTabsRow: FfiConverterRustBuffer {
-    typealias SwiftType = [TabsRow]
-
-    public static func write(_ value: [TabsRow], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeTabsRow.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [TabsRow] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [TabsRow]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeTabsRow.read(from: &buf))
         }
         return seq
     }
@@ -27267,31 +23770,6 @@ fileprivate struct FfiConverterSequenceTypeFeedStackRow: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterSequenceTypePaneKind: FfiConverterRustBuffer {
-    typealias SwiftType = [PaneKind]
-
-    public static func write(_ value: [PaneKind], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypePaneKind.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PaneKind] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [PaneKind]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypePaneKind.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterSequenceTypeProjectionSegment: FfiConverterRustBuffer {
     typealias SwiftType = [ProjectionSegment]
 
@@ -27334,31 +23812,6 @@ fileprivate struct FfiConverterSequenceTypeRowLayoutDiff: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeRowLayoutDiff.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceTypeTabsEvent: FfiConverterRustBuffer {
-    typealias SwiftType = [TabsEvent]
-
-    public static func write(_ value: [TabsEvent], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeTabsEvent.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [TabsEvent] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [TabsEvent]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeTabsEvent.read(from: &buf))
         }
         return seq
     }
@@ -27436,32 +23889,6 @@ fileprivate struct FfiConverterSequenceSequenceUInt32: FfiConverterRustBuffer {
             seq.append(try FfiConverterSequenceUInt32.read(from: &buf))
         }
         return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterDictionaryStringString: FfiConverterRustBuffer {
-    public static func write(_ value: [String: String], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for (key, value) in value {
-            FfiConverterString.write(key, into: &buf)
-            FfiConverterString.write(value, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String: String] {
-        let len: Int32 = try readInt(&buf)
-        var dict = [String: String]()
-        dict.reserveCapacity(Int(len))
-        for _ in 0..<len {
-            let key = try FfiConverterString.read(from: &buf)
-            let value = try FfiConverterString.read(from: &buf)
-            dict[key] = value
-        }
-        return dict
     }
 }
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
@@ -27823,19 +24250,6 @@ public func setNetworkKind(kind: String)  {try! rustCall() {
 }
 }
 /**
- * Keep the IP literals every dialed host (TURN, STUN, signaling, API) last resolved to in the
- * file at `path` (an Application Support file of this build's own), so a dial after a relaunch
- * with DNS down still reaches them (`cmux_mobile_link::route_literals`). Without a call they
- * are kept for this process only. Returns how many hosts the file remembered.
- */
-public func setRouteLiteralsPath(path: String) -> UInt32  {
-    return try!  FfiConverterUInt32.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_set_route_literals_path(
-        FfiConverterString.lower(path),$0
-    )
-})
-}
-/**
  * The Tailscale-only failure `message` (a dial error's text) names, if any.
  */
 public func tailnetFailure(message: String) -> TailnetFailure?  {
@@ -28062,17 +24476,6 @@ public func feedStacking(items: [FeedStackItem], expanded: [String], `open`: [St
 })
 }
 /**
- * The folder (in the app's own container) where the LAN direct path keeps
- * this phone's key and what each Mac told it; `None` turns the path off.
- * Call once at launch, before `connect`.
- */
-public func setLanMemoryDir(dir: String?)  {try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_set_lan_memory_dir(
-        FfiConverterOptionString.lower(dir),$0
-    )
-}
-}
-/**
  * Keys held for a detached terminal, typed `typed_ages_ms` ago: why they go now, or none while
  * they wait. `offline_age_ms`: how long the Mac has been called offline, while it is;
  * `progress_age_ms`: how long since the link's last progress (`LinkProgressClock`), if it made
@@ -28098,98 +24501,6 @@ public func linkOpenSide(url: String) -> LinkOpenSide  {
     return try!  FfiConverterTypeLinkOpenSide_lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_func_link_open_side(
         FfiConverterString.lower(url),$0
-    )
-})
-}
-/**
- * Dial Mac `mac_device_id` from this phone (`device_id`) through its local hub at `endpoints`
- * (what the browser resolved; best first is decided here), with no service involved. The
- * everyday dial (`connect`) already takes this path by itself when the Mac is nearby; this is the
- * explicit form, for a caller that holds the addresses.
- */
-public func connectLocal(deviceId: String, macDeviceId: String, endpoints: [LocalEndpoint], transport: Transport, observer: LinkObserver?)async throws  -> LinkHandle  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cmux_mobile_link_ffi_fn_func_connect_local(FfiConverterString.lower(deviceId),FfiConverterString.lower(macDeviceId),FfiConverterSequenceTypeLocalEndpoint.lower(endpoints),FfiConverterTypeTransport_lower(transport),FfiConverterOptionTypeLinkObserver.lower(observer)
-                )
-            },
-            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u64,
-            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u64,
-            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u64,
-            liftFunc: FfiConverterTypeLinkHandle_lift,
-            errorHandler: FfiConverterTypeCmuxMobileError_lift
-        )
-}
-/**
- * Whether the ad with TXT `txt` is Mac `mac_device_id` (and the key `identity_public_key`, when
- * both the ad and the caller carry one). For a browser that wants to filter before it resolves.
- */
-public func localLinkMatches(txt: [LocalTxt], macDeviceId: String, identityPublicKey: Data?) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_local_link_matches(
-        FfiConverterSequenceTypeLocalTxt.lower(txt),
-        FfiConverterString.lower(macDeviceId),
-        FfiConverterOptionData.lower(identityPublicKey),$0
-    )
-})
-}
-/**
- * Whether Mac `mac_device_id` is nearby now (its ad is live and matches).
- */
-public func localLinkNearby(macDeviceId: String) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_local_link_nearby(
-        FfiConverterString.lower(macDeviceId),$0
-    )
-})
-}
-/**
- * The browser resolved (or refreshed) service `instance`. Returns whether it is a cmux ad with an
- * address the phone can dial (anything else is ignored).
- */
-public func localLinkObserve(instance: String, txt: [LocalTxt], endpoints: [LocalEndpoint]) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_local_link_observe(
-        FfiConverterString.lower(instance),
-        FfiConverterSequenceTypeLocalTxt.lower(txt),
-        FfiConverterSequenceTypeLocalEndpoint.lower(endpoints),$0
-    )
-})
-}
-/**
- * The phone paired with Mac `mac_device_id`, whose identity public key is `identity_public_key`
- * (nil: forget the key). Its ad is then trusted only with the key tag of that key. The key is the
- * bytes the Mac hashes for its tag: its X9.63 identity key as lowercase hex (`MacPins`), so a
- * phone hands over exactly what it pinned. Device ids compare without case, as the pins do.
- */
-public func localLinkPair(macDeviceId: String, identityPublicKey: Data?)  {try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_local_link_pair(
-        FfiConverterString.lower(macDeviceId),
-        FfiConverterOptionData.lower(identityPublicKey),$0
-    )
-}
-}
-/**
- * The browser saw service `instance` go away.
- */
-public func localLinkRemove(instance: String)  {try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_local_link_remove(
-        FfiConverterString.lower(instance),$0
-    )
-}
-}
-/**
- * Whether the browser should resolve service `instance` (ad TXT `txt`) now. Resolving opens a
- * connection to the Mac's hub, so it is worth it only for the ad of a Mac this phone paired with,
- * carrying the tag of the key it pinned, and not again while that instance's addresses are still
- * live (a TXT refresh of the same ad changes nothing). Another phone's Mac is never touched.
- */
-public func localLinkWantsResolve(instance: String, txt: [LocalTxt]) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_local_link_wants_resolve(
-        FfiConverterString.lower(instance),
-        FfiConverterSequenceTypeLocalTxt.lower(txt),$0
     )
 })
 }
@@ -28238,17 +24549,6 @@ public func macRecoveryAdvanced(attempt: MacRecoveryAttemptState, observation: M
     uniffi_cmux_mobile_link_ffi_fn_func_mac_recovery_advanced(
         FfiConverterTypeMacRecoveryAttemptState_lower(attempt),
         FfiConverterTypeMacRecoveryObservation_lower(observation),$0
-    )
-})
-}
-/**
- * One Retry over several Macs (All Macs): running while any runs, at the furthest step any
- * reached; connected once one connected; else failed at the furthest step. Nil with none.
- */
-public func macRecoveryCombined(attempts: [MacRecoveryAttemptState]) -> MacRecoveryAttemptState?  {
-    return try!  FfiConverterOptionTypeMacRecoveryAttemptState.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_mac_recovery_combined(
-        FfiConverterSequenceTypeMacRecoveryAttemptState.lower(attempts),$0
     )
 })
 }
@@ -28354,127 +24654,6 @@ public func mailboxTrustedBoxKey(mac: String, boxKey: String?, boxSignature: Str
         FfiConverterOptionString.lower(boxKey),
         FfiConverterOptionString.lower(boxSignature),
         FfiConverterOptionString.lower(pinnedIdentity),$0
-    )
-})
-}
-/**
- * The `answer` channel's args for `card`.
- */
-public func pairRequestsAnswerArgs(card: PairRequestCard, allow: Bool) -> [String: String]  {
-    return try!  FfiConverterDictionaryStringString.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_pair_requests_answer_args(
-        FfiConverterTypePairRequestCard_lower(card),
-        FfiConverterBool.lower(allow),$0
-    )
-})
-}
-/**
- * The `list` channel's args.
- */
-public func pairRequestsListArgs() -> [String: String]  {
-    return try!  FfiConverterDictionaryStringString.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_pair_requests_list_args($0
-    )
-})
-}
-/**
- * The cards of a `list` reply: `{"requests":[{"deviceId","name","kind","fingerprint","waitingMs"}]}`.
- * A row without a device id or with a fingerprint that is not 8 to 64 hex digits is dropped
- * (hostd could not take an answer to it); anything unreadable gives no cards.
- */
-public func pairRequestsParse(reply: String) -> [PairRequestCard]  {
-    return try!  FfiConverterSequenceTypePairRequestCard.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_pair_requests_parse(
-        FfiConverterString.lower(reply),$0
-    )
-})
-}
-/**
- * How long to wait before listing again: `shown` cards show now, and the last foreground, link
- * open or shown card was `quiet_ms` ago. `None`: stop (the next foreground or link open lists
- * again).
- */
-public func pairRequestsPollDelayMs(shown: UInt32, quietMs: UInt64) -> UInt64?  {
-    return try!  FfiConverterOptionUInt64.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_pair_requests_poll_delay_ms(
-        FfiConverterUInt32.lower(shown),
-        FfiConverterUInt64.lower(quietMs),$0
-    )
-})
-}
-/**
- * The service name, for Swift.
- */
-public func pairRequestsService() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_pair_requests_service($0
-    )
-})
-}
-/**
- * Whether a Mac whose hostd lists `capabilities` serves `pair-requests`.
- */
-public func pairRequestsSupported(capabilities: [String]) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_pair_requests_supported(
-        FfiConverterSequenceString.lower(capabilities),$0
-    )
-})
-}
-/**
- * The panes the overview shows. `active` is the open pane's index: it always
- * shows, so opening the overview from a pane the filter hides still zooms
- * out of its own card, and the way back to it is one tap.
- */
-public func paneFilterApply(kinds: [PaneKind], active: UInt32?, filter: PaneFilter) -> PaneFilterResult  {
-    return try!  FfiConverterTypePaneFilterResult_lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_pane_filter_apply(
-        FfiConverterSequenceTypePaneKind.lower(kinds),
-        FfiConverterOptionUInt32.lower(active),
-        FfiConverterTypePaneFilter_lower(filter),$0
-    )
-})
-}
-/**
- * A saved filter back; anything unreadable (an empty or newer setting) is
- * the default, so a bad value can never hide panes.
- */
-public func paneFilterDecode(saved: String) -> PaneFilter  {
-    return try!  FfiConverterTypePaneFilter_lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_pane_filter_decode(
-        FfiConverterString.lower(saved),$0
-    )
-})
-}
-/**
- * The overview's filter until the person picks another: agent sessions and
- * terminals with browsers shown.
- */
-public func paneFilterDefault() -> PaneFilter  {
-    return try!  FfiConverterTypePaneFilter_lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_pane_filter_default($0
-    )
-})
-}
-/**
- * The filter as one stable word, for the phone's settings: it never changes
- * for a filter, so a saved choice survives updates.
- */
-public func paneFilterEncode(filter: PaneFilter) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_pane_filter_encode(
-        FfiConverterTypePaneFilter_lower(filter),$0
-    )
-})
-}
-/**
- * Whether one pane of `kind` shows under `filter`, before the open-pane rule.
- */
-public func paneFilterShows(filter: PaneFilter, kind: PaneKind) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_pane_filter_shows(
-        FfiConverterTypePaneFilter_lower(filter),
-        FfiConverterTypePaneKind_lower(kind),$0
     )
 })
 }
@@ -28884,29 +25063,6 @@ public func terminalStreamPlan(facts: TerminalStreamFacts) -> TerminalStreamPlan
     return try!  FfiConverterTypeTerminalStreamPlan_lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_func_terminal_stream_plan(
         FfiConverterTypeTerminalStreamFacts_lower(facts),$0
-    )
-})
-}
-/**
- * The scope wire text for what the person picked: `all` (every machine), `repo` with
- * `owner/name`, or `machine` with `vm_…`. Nil when the target is not one the vault takes.
- */
-public func vaultScope(kind: String, target: String) -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_vault_scope(
-        FfiConverterString.lower(kind),
-        FfiConverterString.lower(target),$0
-    )
-})
-}
-/**
- * Whether the vault keeps `name` (an environment name that the shell, the loader and cmux
- * do not own).
- */
-public func vaultValidName(name: String) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_vault_valid_name(
-        FfiConverterString.lower(name),$0
     )
 })
 }
@@ -29473,9 +25629,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_network_kind() != 35548) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_set_route_literals_path() != 31443) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_tailnet_failure() != 62433) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -29536,34 +25689,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_feed_stacking() != 45213) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_set_lan_memory_dir() != 45946) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_held_keys_expiry() != 25051) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_link_open_side() != 2441) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_connect_local() != 37246) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_local_link_matches() != 16597) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_local_link_nearby() != 37142) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_local_link_observe() != 50449) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_local_link_pair() != 8011) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_local_link_remove() != 50001) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_local_link_wants_resolve() != 31019) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_mac_reachability_action() != 9011) {
@@ -29579,9 +25708,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_mac_recovery_advanced() != 61462) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_mac_recovery_combined() != 49049) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_mac_recovery_timed_out() != 35581) {
@@ -29609,39 +25735,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_mailbox_trusted_box_key() != 23702) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_pair_requests_answer_args() != 5979) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_pair_requests_list_args() != 54786) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_pair_requests_parse() != 42023) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_pair_requests_poll_delay_ms() != 55499) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_pair_requests_service() != 63916) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_pair_requests_supported() != 49678) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_pane_filter_apply() != 17630) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_pane_filter_decode() != 25789) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_pane_filter_default() != 37152) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_pane_filter_encode() != 63147) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_pane_filter_shows() != 3846) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_relay_hold_enabled() != 23892) {
@@ -29744,12 +25837,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_stream_plan() != 31789) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_vault_scope() != 16234) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_vault_valid_name() != 36180) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_vnc_json() != 29563) {
@@ -29875,18 +25962,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_channelhandle_send() != 33874) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_channelhandle_send_observed() != 65000) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_channelhandle_sent_bytes() != 4104) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_channelwritewatch_cancel() != 17976) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_channelwritewatch_take_progress() != 45961) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_close() != 25269) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -29917,9 +25992,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_surface() != 44893) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_park() != 63347) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_path() != 46489) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -29929,37 +26001,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_ping() != 22934) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_prewake() != 45304) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_probe() != 33821) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_probe_timeout_ms() != 8844) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_progress_ago_ms() != 45731) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_progress_count() != 51728) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_received_ago_ms() != 55134) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_relay_hold() != 44510) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_resume() != 26847) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_resume_hedge_ms() != 7041) {
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_relay_hold() != 39842) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_roam_timings() != 26202) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_set_foreground_probe() != 19184) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_timings() != 339) {
@@ -30163,9 +26214,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_pending() != 54210) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_pending_sends() != 15921) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_progressed() != 31423) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -30266,24 +26314,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_followcamera_source() != 22030) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_lastplacestore_flush() != 17890) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_lastplacestore_note_location() != 60958) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_lastplacestore_note_scroll() != 53411) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_lastplacestore_restore() != 25933) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_lastplacestore_scroll_for() != 17952) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_lastplacestore_tick() != 16119) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkprogressclock_last_progress_ms() != 56760) {
@@ -30445,27 +26475,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_rowspillpages_stored_count() != 64160) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_tabsmirror_link_up() != 53128) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_tabsmirror_receive() != 24002) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_tabsmirror_rev() != 23077) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_tabsmirror_rows() != 44270) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_tabsmirror_set_near() != 32850) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_tabsmirror_unreferenced() != 27006) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_tabsmirror_want_frame() != 2782) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_terminalfitpolicy_claims() != 22980) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -30586,42 +26595,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_terminalprojection_transcript_rows_above() != 55469) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_phonevault_approve() != 20311) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_phonevault_import_names() != 17891) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_phonevault_import_preview() != 58220) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_phonevault_remove() != 12924) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_phonevault_remove_device() != 35256) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_phonevault_set() != 3334) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_phonevault_status() != 13805) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_phonevault_sync() != 8347) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_phonevault_turn_on() != 52424) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_vaulthttp_send() != 18373) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_vaultkeystore_load() != 25790) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_vaultkeystore_save() != 39407) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_groupeditledger_answered() != 30620) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -30646,9 +26619,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_zstdstreamdecoder_decode() != 4528) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_channelwritewatch_new() != 60331) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_attachmentuploads_new() != 13417) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -30670,9 +26640,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_followcamera_new() != 52189) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_lastplacestore_open() != 12350) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_linkprogressclock_new() != 49746) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -30691,9 +26658,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_rowspillpages_new() != 5551) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_tabsmirror_new() != 62444) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_terminalfitpolicy_new() != 32938) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -30701,9 +26665,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_terminalprojection_new() != 52508) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_phonevault_new() != 63026) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_groupeditledger_new() != 12374) {
@@ -30720,8 +26681,6 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitMailboxSigner()
     uniffiCallbackInitRelayViewerKey()
     uniffiCallbackInitUploadObserver()
-    uniffiCallbackInitVaultHttp()
-    uniffiCallbackInitVaultKeyStore()
     return InitializationResult.ok
 }()
 
