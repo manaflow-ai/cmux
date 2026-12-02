@@ -3,7 +3,7 @@ import { ChevronIcon } from "../ComposerPickers";
 import { EnvironmentIcon } from "../EnvironmentPicker";
 import { useT, type Translate } from "../i18n";
 import type { PlaceMode, PlaceState } from "./placeModel";
-import { faceText, placeName } from "./placeText";
+import { cloudName, faceText, placeName } from "./placeText";
 import "./place.css";
 
 /// How the control draws (PlaceControl.gallery.tsx compares them): `segmented`, Local, Cloud and Auto
@@ -117,7 +117,7 @@ export function PlaceControl({
                 {mode === "local"
                   ? t("place.thisMac")
                   : mode === "cloud"
-                    ? (place.cloudName ?? t("place.ownVm"))
+                    ? (cloudName(place) ?? t("place.ownVm"))
                     : rule}
               </span>
             </span>
