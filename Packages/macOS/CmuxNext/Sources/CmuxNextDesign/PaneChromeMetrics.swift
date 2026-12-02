@@ -1,5 +1,5 @@
 public import CoreGraphics
-internal import CmuxNextCompat
+import CmuxNextCompat
 
 /// The one set of numbers a pane's chrome lays out from (dogfood
 /// 2026-10-01: "spacing above/below tab is not perfectly equal ... left
@@ -169,8 +169,9 @@ public nonisolated struct PaneChromeMetrics: Hashable, Sendable, Encodable {
         if let kept = Self.resolvedReplies.withLock({ $0[key] }) { return kept }
         guard let reply = Self.ask(self, scale: scale) else { return unresolved }
         Self.resolvedReplies.withLock { replies in
-            // Bounded: only distinct densities and scales make keys, a handful in a session.
-            if replies.count >= 64 { replies.removeAll(keepingCapacity: true) }
+            // Bounded as `DesignCore.Cache` is: densities, settings and scales make keys, and so do strips sized from their
+            // own view (`TabStripMetrics.tabTop`). An entry is about 80 bytes.
+            if replies.count >= 4096 { replies.removeAll(keepingCapacity: true) }
             replies[key] = reply
         }
         return reply

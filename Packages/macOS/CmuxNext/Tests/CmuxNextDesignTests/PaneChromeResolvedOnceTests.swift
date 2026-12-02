@@ -10,7 +10,8 @@ import Testing
 /// The op is pure on its request, so the reply is kept per request: one bridge call per distinct (metrics, scale), and
 /// a new call when any input changes (another density's metrics, another display's scale).
 @Suite struct PaneChromeResolvedOnceTests {
-    /// Metrics no other test reads, so the first read here is the first anywhere in the process.
+    /// Metrics no other test reads, so the first read here is the first anywhere in the process (a second pass of these
+    /// tests in one process, `--repetitions`, finds them kept and sees no call).
     private static func unique(_ padding: CGFloat) -> PaneChromeMetrics {
         PaneChromeMetrics(stripHeight: 37.25, tabHeight: 26.5, panePadding: padding, outlinedContent: false)
     }
