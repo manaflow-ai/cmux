@@ -127,7 +127,7 @@ extension CEFSparePageSuites {
         @Test(arguments: [FreezeCase(forkAPI: 27, rendererFreezes: true, viaDevTools: true),
                           FreezeCase(forkAPI: 29, rendererFreezes: true, viaDevTools: false),
                           FreezeCase(forkAPI: 29, rendererFreezes: false, viaDevTools: true)])
-        func theWaitingSparePageIsFrozenAndATakeThawsItBeforeItShows(_ freeze: FreezeCase) async throws {
+        func theWaitingSparePageIsFrozenAndATakeThawsItBeforeItShows(_ freeze: FreezeCase) throws {
             let (runtime, root) = try Self.runtime(forkAPI: freeze.forkAPI)
             defer { Self.tearDown(runtime, root) }
             let (host, _, container) = try Self.liveHost(runtime)
@@ -155,46 +155,6 @@ extension CEFSparePageSuites {
             #expect(SpareSpy.log == ["thaw \(page)\(suffix)", "move \(page)", "activate \(page)", "load \(page)"],
                     "thawed, then moved, shown and loaded in the take's turn")
             #expect(host.hostView.layerHosting.browser == page, "shown in the same turn")
-
-            // The DevTools freeze also hid the page to Chromium (`WasHidden`): once the thaw is answered the page
-            // reads its visibility again (`CEFRuntime.thawDevToolsFreeze`). The renderer-path freeze hid nothing.
-            for _ in 0..<50 { await Task.yield() }
-            #expect(!SpareSpy.log.contains("visibility \(page)"), "no read before the thaw's answer: \(SpareSpy.log)")
-            if let thaw = SpareSpy.devToolsSent.last(where: { $0.browser == page && $0.params.contains("active") }) {
-                runtime.handle(.devToolsResult(browser: page, messageID: thaw.message, success: true, json: "{}"))
-            }
-            for _ in 0..<50 { await Task.yield() }
-            let reads = SpareSpy.log.filter { $0 == "visibility \(page)" }.count
-            #expect(reads == (freeze.viaDevTools ? 1 : 0), "\(SpareSpy.log)")
-            if freeze.viaDevTools { #expect(SpareSpy.log.last == "visibility \(page)", "after the take's turn and the answer") }
-        }
-
-        /// A tab frozen through DevTools (the hidden-tab freeze, `BrowserHibernation`, on a shim without
-        /// `cmux_shim_tab_set_frozen`) was hidden to Chromium by the freeze itself. Its thaw (shown again, a neighbor
-        /// wake, or driven by an agent) has it read its visibility once Chromium answered, exactly once. The read is
-        /// Chromium's own (`-updateWebContentsVisibility`), so what it decides (a background tab stays hidden, a shown
-        /// one shows) is Chromium's and is checked live (scripts/cmux-next/adopted-page-visibility-live.py, hidden
-        /// tab); this stand-in shim checks only when the read happens. A freeze reads nothing, and the renderer-path
-        /// thaw (which hid nothing) reads nothing either.
-        @Test(arguments: [Int32(27), 29])
-        func aTabsDevToolsThawReadsItsVisibilityOnceAnswered(forkAPI: Int32) async throws {
-            let (runtime, root) = try Self.runtime(forkAPI: forkAPI)
-            defer { Self.tearDown(runtime, root) }
-            let (_, tab, _) = try Self.liveHost(runtime)
-            let viaDevTools = forkAPI < CEFForkFeatures.rendererPathsForkAPI
-            SpareSpy.clearRecords()
-
-            #expect(tab.setFrozen(true))
-            #expect(tab.setFrozen(false))
-            for _ in 0..<50 { await Task.yield() }
-            #expect(SpareSpy.log == (viaDevTools ? ["freeze 10 devtools", "thaw 10 devtools"] : ["freeze 10", "thaw 10"]),
-                    "no read before the thaw's answer: \(SpareSpy.log)")
-            for sent in SpareSpy.devToolsSent where sent.browser == 10 && sent.method == "Page.setWebLifecycleState" {
-                runtime.handle(.devToolsResult(browser: 10, messageID: sent.message, success: true, json: "{}"))
-            }
-            for _ in 0..<50 { await Task.yield() }
-            #expect(SpareSpy.log.filter { $0 == "visibility 10" }.count == (viaDevTools ? 1 : 0), "\(SpareSpy.log)")
-            #expect(runtime.thawVisibilityReads.reads == (viaDevTools ? 1 : 0))
         }
 
         /// Only a tab the person sees takes the spare page. A tab made hidden (an agent drives a

@@ -43,10 +43,6 @@ extension CEFSparePageSuites.CEFSparePageTests {
     /// runs in the next pass. Then the spare closes and the switch goes back to its default.
     static func tearDown(_ runtime: CEFRuntime, _ root: URL) {
         for _ in 0..<8 { RunLoop.main.run(mode: .default, before: .distantPast) }
-        // A thaw no test answered ends now, as at quit: its wait would otherwise end at the DevTools timeout, in a
-        // later test, and read the page's visibility into that test's records (`CEFRuntime.thawDevToolsFreeze`).
-        runtime.devToolsCalls.failAll(where: { _ in true }, with: BrowserTabError.closed)
-        runtime.unawaitedDevTools.removeAll()
         runtime.spareWindow.drop(runtime: runtime)
         runtime.spareWindow.onNeeded = nil
         setSparePage(nil)
@@ -109,7 +105,6 @@ extension CEFSparePageSuites.CEFSparePageTests {
 /// `cmux_shim_fork_api_version` is `forkAPI` (27 by default: layer hosting, no renderer paths);
 /// `cmux_shim_tab_set_webauthn_mode` is recorded and logged (`webauthn <b> <mode>`);
 /// `cmux_shim_tab_set_history_actor` is recorded and logged (`history <b> <is_agent>`);
-/// `cmux_shim_tab_update_visibility` is logged (`visibility <b>`) and answers `visibilityViews`;
 /// `cmux_shim_popup_window_attach` answers `popupAttachAnswer`;
 /// every other function does nothing and returns 0.
 nonisolated enum SpareSpy {
@@ -129,8 +124,7 @@ nonisolated enum SpareSpy {
     nonisolated(unsafe) static var createdURLs: [String] = []
     nonisolated(unsafe) static var windows: [Int32: Int32] = [:]
     nonisolated(unsafe) static var nextBrowser: Int32 = 30
-    /// Every page-state call in order: `freeze <b>`, `thaw <b>` (either freeze path), `move <b>`, `activate <b>`, `load <b>`,
-    /// `visibility <b>` (the page's views read their visibility again).
+    /// Every page-state call in order: `freeze <b>`, `thaw <b>` (either freeze path), `move <b>`, `activate <b>`, `load <b>`.
     nonisolated(unsafe) static var log: [String] = []
     /// Each `cmux_shim_devtools_call`: the browser, method, parameters and the message id it answered (unique,
     /// as Chromium's are, so one call's answer never ends another's wait).
@@ -138,8 +132,6 @@ nonisolated enum SpareSpy {
     nonisolated(unsafe) static var nextDevToolsMessage: Int32 = 1
     /// What `cmux_shim_tab_set_frozen` answers (1: the renderer-path freeze took the page).
     nonisolated(unsafe) static var setFrozenAnswer: Int32 = 1
-    /// What `cmux_shim_tab_update_visibility` answers: the page views that read their visibility.
-    nonisolated(unsafe) static var visibilityViews: Int32 = 1
     nonisolated(unsafe) static var forkAPI: Int32 = 27
     /// What `cmux_shim_tab_move_to_window` answers (0: the fork could not move the tab).
     nonisolated(unsafe) static var moveAnswer: Int32 = 1
@@ -157,7 +149,6 @@ nonisolated enum SpareSpy {
         windows = [:]
         nextBrowser = 30
         setFrozenAnswer = 1
-        visibilityViews = 1
         moveAnswer = 1
         chromiumTabInNextAdd = nil
         clock = ContinuousClock.now
@@ -237,10 +228,6 @@ nonisolated enum SpareSpy {
             SpareSpy.devToolsSent.append((browser, name, text, message))
             return message
         }
-        let updateVisibility: @convention(c) (Int32) -> Int32 = { browser in
-            SpareSpy.log.append("visibility \(browser)")
-            return SpareSpy.visibilityViews
-        }
         let setWebAuthnMode: @convention(c) (Int32, Int32) -> Int32 = { browser, mode in
             SpareSpy.webAuthnModes.append((browser, mode))
             SpareSpy.log.append("webauthn \(browser) \(mode)")
@@ -265,7 +252,6 @@ nonisolated enum SpareSpy {
             case "cmux_shim_load_url": unsafeBitCast(loadURL, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_tab_set_frozen": unsafeBitCast(setFrozen, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_devtools_call": unsafeBitCast(devToolsCall, to: UnsafeMutableRawPointer.self)
-            case "cmux_shim_tab_update_visibility": unsafeBitCast(updateVisibility, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_fork_api_version": unsafeBitCast(forkAPIVersion, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_tab_set_webauthn_mode": unsafeBitCast(setWebAuthnMode, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_tab_set_history_actor": unsafeBitCast(setHistoryActor, to: UnsafeMutableRawPointer.self)
