@@ -213,7 +213,11 @@ class CloseShots:
 
     def run(self):
         index, window = 0, self.main_window()
-        target = ["--window-id", str(window)] if window else []
+        # The page draws in Chromium's own child window: compose every on-screen window of the app into one shot.
+        target = ["--with-popups"] + (["--window-id", str(window)] if window else [])
+        with open(os.path.join(self.folder, "windows.json"), "w") as f:
+            f.write(subprocess.run(["bash", os.environ["NX_CAPTURE"], "windows", "--all-layers", "--pid", str(app.pid)],
+                                   capture_output=True, text=True, timeout=20).stdout)
         while time.monotonic() - self.began < self.seconds:
             path = os.path.join(self.folder, f"shot-{index:03d}.png")
             begun = time.monotonic()
