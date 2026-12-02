@@ -52,6 +52,13 @@ import Testing
         #expect(search.state == .alternateScreen)
     }
 
+    @Test func theButtonShowsAPartialLoadApartFromAWholeOne() {
+        let whole = SurfaceSearchFullHistoryButton.symbolName(for: .loaded(historyRows: 9, truncated: false))
+        let partial = SurfaceSearchFullHistoryButton.symbolName(for: .loaded(historyRows: 9, truncated: true))
+        #expect(partial != whole)
+        #expect(partial != SurfaceSearchFullHistoryButton.symbolName(for: .failed))
+    }
+
     @Test func anotherSeedOfThePaneForgetsAFinishedLoad() async {
         let search = RemoteTmuxFullHistorySearch(
             reseed: { .loaded(historyRows: 9, truncated: false) },
