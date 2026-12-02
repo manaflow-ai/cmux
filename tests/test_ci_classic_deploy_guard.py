@@ -112,16 +112,20 @@ class JudgeTests(unittest.TestCase):
 
 class FakeApi:
     def __init__(self, routes: dict[str, object]):
-        self.routes, self.calls = routes, []
+        self.routes, self.calls, self.bodies = routes, [], []
 
     def __call__(self, url: str, token: str | None, method: str = "GET", accept: str = "", timeout: float = 30,
-                 sleep: object = None):
+                 sleep: object = None, body: object = None):
         self.calls.append((method, url))
+        if body is not None:
+            self.bodies.append(body)
         for key, value in self.routes.items():
             if re.search(key, url) and (method == "GET" or key.startswith(method)):
                 return value(url) if callable(value) else value
         if method == "PATCH":
             return {"state": "CANCELED"}
+        if method == "POST":
+            return {"id": "dpl_new", "url": "cmux-new.vercel.app", "readyState": "QUEUED"}
         raise guard.Unreadable(f"no route for {url}")
 
 
@@ -624,6 +628,57 @@ class CancelTests(unittest.TestCase):
         self.assertIn("already stopped", lines[-1])
 
 
+class EnsureDeployTests(unittest.TestCase):
+    """Vercel's Git integration made no deployment at all for most main pushes from 2026-11-22 (#50837, #72717):
+    after the guard approves a push, the push run makes sure Vercel builds it."""
+
+    def run_ensure(self, lists: list[list[dict]], head: str = SHA, wait: float = 60) -> tuple[int, list[str], FakeApi]:
+        answers = iter(lists)
+        last = {"deployments": []}
+
+        def listing(_url: str) -> dict:
+            nonlocal last
+            last = {"deployments": next(answers, last["deployments"])}
+            return last
+
+        api = FakeApi({r"/v6/deployments": listing})
+        now = [0.0]
+        code, lines = guard.ensure_deploy(CFG, SHA, "t", "team", 1144115288, lambda: head, wait, step_s=15,
+                                          request=api, sleep=lambda s: now.__setitem__(0, now[0] + s),
+                                          clock=lambda: now[0])
+        return code, lines, api
+
+    def test_vercel_s_own_deployment_is_left_alone(self) -> None:
+        code, lines, api = self.run_ensure([[], [CancelTests.dep("BUILDING")]])
+        self.assertEqual(code, 0, lines)
+        self.assertFalse([c for c in api.calls if c[0] == "POST"])
+        self.assertIn("dpl_1", lines[-1])
+
+    def test_a_skipped_ignore_step_build_counts_as_deployed(self) -> None:
+        code, lines, api = self.run_ensure([[CancelTests.dep("CANCELED")]])
+        self.assertEqual(code, 0, lines)
+        self.assertFalse([c for c in api.calls if c[0] == "POST"])
+
+    def test_no_deployment_creates_one_from_git(self) -> None:
+        code, lines, api = self.run_ensure([[CancelTests.dep("READY", sha="f" * 40, uid="older")]], wait=60)
+        self.assertEqual(code, 0, lines)
+        posts = [url for method, url in api.calls if method == "POST"]
+        self.assertEqual(len(posts), 1)
+        self.assertIn("/v13/deployments", posts[0])
+        self.assertIn("teamId=team", posts[0])
+        self.assertEqual(api.bodies, [{"name": "cmux", "project": "cmux", "target": "production",
+                                       "gitSource": {"type": "github", "repoId": 1144115288, "ref": "main",
+                                                     "sha": SHA}}])
+        self.assertIn("dpl_new", lines[-1])
+        self.assertEqual(len([c for c in api.calls if "/v6/deployments" in c[1]]), 5)  # waited 60 s first
+
+    def test_main_moved_on_creates_nothing(self) -> None:
+        code, lines, api = self.run_ensure([], head="b" * 40)
+        self.assertEqual(code, 0, lines)
+        self.assertFalse([c for c in api.calls if c[0] == "POST"])
+        self.assertIn("bbbbbbbbbbbb", lines[-1])
+
+
 class WiringTests(unittest.TestCase):
     def test_config_names_known_deploys_and_teammates_with_ids(self) -> None:
         g = CFG["deploy_guard"]
@@ -651,6 +706,14 @@ class WiringTests(unittest.TestCase):
         self.assertIn("actions: read", text)
         self.assertIn("'before' || 'auto'", text)
         self.assertNotIn("pull_request", text.split("jobs:")[0])
+
+    def test_workflow_ensures_the_deploy_only_after_a_passed_push_run(self) -> None:
+        text = WORKFLOW.read_text()
+        ensure = text[text.index("Make sure Vercel deploys"):text.index("Cancel the refused")]
+        self.assertIn("classic_deploy_guard.py ensure", ensure)
+        self.assertIn("success()", ensure)
+        self.assertIn("github.event_name == 'push'", ensure)
+        self.assertIn("inputs.role != 'docs'", ensure)
 
     def test_docs_deploy_waits_for_the_guard(self) -> None:
         text = DOCS.read_text()
