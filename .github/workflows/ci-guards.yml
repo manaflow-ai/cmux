@@ -785,6 +785,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_release_configuration.sh
 
+      - name: Validate reload logs per account, so another account's log can't end it
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_log_per_account.sh
+
       - name: Validate reload signs ad hoc unless CMUX_DEV_SIGN_IDENTITY names a present identity
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_dev_sign_identity.sh
@@ -2069,6 +2073,14 @@ jobs:
       - name: Validate registered ios sim bundles
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_sim_bundles.py
+
+      - name: Validate the iOS sim step's kept DerivedData and its kit retry
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_sim_warm_dd.py
+
+      - name: Validate the kit test width cap
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_kit_test_width.py
 
       - name: Validate registered nightly pr build
         if: ${{ !cancelled() && matrix.group == 'ci' }}
