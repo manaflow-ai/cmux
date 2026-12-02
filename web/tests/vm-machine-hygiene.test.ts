@@ -389,6 +389,30 @@ describe("cmux-machine-hygiene", () => {
     }
   });
 
+  test("keeps artifacts of a project whose file a running process holds open", async () => {
+    const m = machine();
+    const app = project(m, "app", "node_modules", "package.json");
+    age(app, 30);
+    // Its cwd is outside the project: only the open file descriptor marks it in use.
+    const held = path.join(app, "src", "main.ts");
+    const busy = spawn("sh", ["-c", 'exec 3<"$1"; echo ready; exec sleep 30 >/dev/null', "sh", held], {
+      cwd: m.root,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    await new Promise((resolve) => busy.stdout.once("data", resolve));
+    try {
+      const report = await run(m, ["--apply", "--only", "project-artifacts"]);
+      expect(report.items).toContainEqual(
+        expect.objectContaining({ path: path.join(app, "node_modules"), action: "skipped", reason: "project-in-use" }),
+      );
+      expect(existsSync(path.join(app, "node_modules", "pkg", "index.js"))).toBe(true);
+    } finally {
+      const exited = new Promise((resolve) => busy.once("exit", resolve));
+      busy.kill();
+      await exited;
+    }
+  });
+
   test("finishes a removal an interrupted run left behind, but not one still running", async () => {
     const m = machine();
     const deadPid = 2_147_483_000;
