@@ -1645,7 +1645,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// Heights held now (tests).
     var heldHeightCount: Int { heldHeights.count }
     /// The held heights, `id:height` (tests: cmux#72002).
-    var heldHeightLine: String { heldHeights.map { "\($0.key):\(Int($0.value.height.rounded()))" }.sorted().joined(separator: ",") }
+    var heldHeightIDs: [String] { heldHeights.map { "\($0.key):\(Int($0.value.height.rounded()))" }.sorted() }
     /// Times the Feed was marked moving, and the offset and content height of the last few (tests: cmux#72002).
     private(set) var movingMarks = 0
     private(set) var movingOffsets: [String] = []

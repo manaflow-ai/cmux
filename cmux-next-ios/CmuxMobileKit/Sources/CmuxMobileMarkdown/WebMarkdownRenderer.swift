@@ -428,12 +428,31 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         var stalePainted = 0
         var answers = 0
         var dropped = 0
+        /// Loads of the template finished, failed (the last error's code), and web processes that ended.
+        var loaded = 0
+        var failed = 0
+        var lastError = 0
+        var terminated = 0
     }
     private(set) var pageTrace = PageTrace()
     var pageTraceLine: String {
         let t = pageTrace
         return "ready=\(isReady)/\(t.ready) renders=\(t.renders) heights=\(t.heights)/\(t.staleHeights) "
-            + "painted=\(t.painted)/\(t.stalePainted) snaps=\(t.answers)/\(t.dropped) alpha=\(webView.alpha)"
+            + "painted=\(t.painted)/\(t.stalePainted) snaps=\(t.answers)/\(t.dropped) alpha=\(webView.alpha) "
+            + "loads=\(t.loaded)/\(t.failed)(\(t.lastError)) ended=\(t.terminated) loading=\(webView.isLoading) "
+            + "inWindow=\(window != nil) hidden=\(window?.isHidden == true)"
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { pageTrace.loaded += 1 }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        pageTrace.failed += 1
+        pageTrace.lastError = (error as NSError).code
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        pageTrace.failed += 1
+        pageTrace.lastError = (error as NSError).code
     }
     #endif
 
@@ -656,6 +675,9 @@ final class PooledWebView: UIView, WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        #if DEBUG
+        pageTrace.terminated += 1
+        #endif
         isReady = false
         renderedKey = nil
         isPainted = false
@@ -818,6 +840,8 @@ public final class WebMarkdownUIView: UIView {
     #if DEBUG
     /// The height its web view drew the current body at (tests: a drawing taller than its row stays hidden).
     var drawnBodyHeight: CGFloat? { drawnHeight }
+    /// Web views it has taken since it was made (tests: a cell built for a row off screen never takes one).
+    private(set) var attachCount = 0
     #endif
 
     /// Takes, keeps or gives back a web view as `demand` says, and renders the body into the one it holds.
@@ -861,6 +885,9 @@ public final class WebMarkdownUIView: UIView {
 
     private func attach(_ view: PooledWebView) {
         WebMarkdownRenderer.shared.attaches &+= 1
+        #if DEBUG
+        attachCount &+= 1
+        #endif
         web = view
         drawnHeight = nil
         insertSubview(view, belowSubview: fallback)
