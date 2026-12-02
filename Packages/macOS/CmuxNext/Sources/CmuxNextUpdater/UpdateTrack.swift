@@ -29,6 +29,10 @@ nonisolated public enum UpdateTrack: String, Sendable, CaseIterable, Codable {
         }
     }
 
+    /// Whether large agent chats run in a renderer apart from small chats by default (`AgentLargeChats`): DEV and
+    /// both nightly rings until it has run there, not yet stable or RC.
+    public var runsLargeChatsApartByDefault: Bool { allowsTestFeed }
+
     /// Whether `bundleIdentifier` is a DEV (`com.cmuxterm.app.debug[.<tag>]`)
     /// or staging (`com.cmuxterm.app.staging[.<tag>]`) build.
     public static func isDevelopmentBundle(_ bundleIdentifier: String?) -> Bool {

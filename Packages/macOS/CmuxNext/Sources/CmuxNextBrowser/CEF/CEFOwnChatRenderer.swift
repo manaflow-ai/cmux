@@ -23,6 +23,12 @@ import Foundation
 /// stands in front of the typed-in chat, and the isolated renderer is a whole renderer more in memory, about
 /// a tenth of an empty launch (goal memory-per-chat, chat_memory_vs_empty_ratio <= 1.2). A load while nothing
 /// streams shares; `CMUX_NEXT_OWN_CHAT_RENDERER=always` keeps the renderer whatever streams (A/B).
+///
+/// A large chat (``setDedicated(_:browser:_:)``, a session past `AgentLargeChats`' threshold) gets the isolated
+/// renderer always, streaming or not (`cmux_shim_page_dedicated_renderer`): a chat of millions of events kept every
+/// small chat in its renderer waiting behind its layout and stream work. Small chats keep sharing their one renderer,
+/// so the memory of grouping stays. While any large chat is dedicated the focused chat is named only when it is one
+/// of them: a small chat named then would join the large chats' renderer, the wait this avoids.
 @MainActor
 final class CEFOwnChatRenderer {
     /// The page host of agent chats (`PageEnginePolicy.agentPageID`, the shim's `kOwnRendererPageId`).
@@ -37,10 +43,47 @@ final class CEFOwnChatRenderer {
     /// The browser last named to the shim; 0 for none.
     private(set) var named: Int32 = 0
     private let name: @MainActor (Int32) -> Void
+    /// Large chats by page, with their browser once it exists (0 before).
+    private(set) var dedicated: [ObjectIdentifier: Int32] = [:]
+    /// Tells the shim whether a browser is a large chat's.
+    private let mark: @MainActor (Int32, Bool) -> Void
 
-    init(always: Bool = CEFOwnChatRenderer.alwaysFromEnvironment(), name: @escaping @MainActor (Int32) -> Void) {
+    init(always: Bool = CEFOwnChatRenderer.alwaysFromEnvironment(), name: @escaping @MainActor (Int32) -> Void,
+         mark: @escaping @MainActor (Int32, Bool) -> Void = { _, _ in }) {
         self.always = always
         self.name = name
+        self.mark = mark
+    }
+
+    /// The runtime's: names and marks through the shim it has then (an older shim: no-ops).
+    convenience init(shim: @escaping @MainActor () -> CEFShimLibrary?) {
+        self.init(name: { shim()?.pageOwnRenderer?($0) }, mark: { shim()?.pageDedicatedRenderer?($0, $1 ? 1 : 0) })
+    }
+
+    /// Whether `page` holds a large chat, whose next load runs in the isolated renderer. `browser` is its browser
+    /// when it exists; one made later is marked in ``attached(_:browser:)``.
+    func setDedicated(_ page: ObjectIdentifier, browser: Int32?, _ on: Bool) {
+        if on {
+            let known = dedicated[page] ?? 0
+            let browser = browser ?? known
+            if dedicated[page] != nil, browser == known { return }
+            if known > 0, known != browser { mark(known, false) }
+            dedicated[page] = browser
+            if browser > 0 { mark(browser, true) }
+        } else {
+            guard let known = dedicated.removeValue(forKey: page) else { return }
+            if known > 0 { mark(known, false) }
+        }
+        update()
+    }
+
+    /// A page closed: it is no large chat any more, nor the owner.
+    func closed(_ page: ObjectIdentifier) {
+        setDedicated(page, browser: nil, false)
+        guard page == owner else { return }
+        owner = nil
+        ownerBrowser = 0
+        update()
     }
 
     nonisolated static func alwaysFromEnvironment(_ env: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
@@ -78,13 +121,19 @@ final class CEFOwnChatRenderer {
     /// A page's browser exists (`CEFTab.attach`), in the turn that created it: the shim decides the chat's
     /// document after that turn, so the owner's first load already gets its renderer.
     func attached(_ page: ObjectIdentifier, browser: Int32) {
+        if let known = dedicated[page], known != browser {
+            if known > 0 { mark(known, false) }
+            dedicated[page] = browser
+            mark(browser, true)
+        }
         guard page == owner else { return }
         ownerBrowser = browser
         update()
     }
 
     private func update() {
-        let browser = always || streaming ? ownerBrowser : 0
+        let ownerIsLarge = owner.map { dedicated[$0] != nil } ?? false
+        let browser = (always || streaming) && (dedicated.isEmpty || ownerIsLarge) ? ownerBrowser : 0
         guard browser != named else { return }
         named = browser
         name(browser)

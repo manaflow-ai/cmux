@@ -64,4 +64,44 @@ import Testing
         #expect(CEFOwnChatRenderer.alwaysFromEnvironment(["CMUX_NEXT_OWN_CHAT_RENDERER": "always"]))
         #expect(!CEFOwnChatRenderer.alwaysFromEnvironment([:]))
     }
+
+    /// A large chat's browser is marked to the shim whatever streams, from the browser it has or the one it gets.
+    @Test func aLargeChatIsMarkedWithItsBrowser() {
+        var marks: [String] = []
+        let renderer = CEFOwnChatRenderer(always: false, name: { _ in }, mark: { marks.append("\($0):\($1)") })
+        let big = Page(), later = Page()
+        renderer.setDedicated(ObjectIdentifier(big), browser: 4, true)
+        renderer.setDedicated(ObjectIdentifier(big), browser: 4, true)
+        renderer.setDedicated(ObjectIdentifier(later), browser: nil, true)
+        renderer.attached(ObjectIdentifier(later), browser: 7)
+        renderer.attached(ObjectIdentifier(later), browser: 8)
+        renderer.setDedicated(ObjectIdentifier(big), browser: 4, false)
+        renderer.closed(ObjectIdentifier(later))
+        #expect(marks == ["4:true", "7:true", "7:false", "8:true", "4:false", "8:false"])
+        #expect(renderer.dedicated.isEmpty)
+    }
+
+    /// While a large chat runs in the isolated renderer, a small focused chat is not named: it would join the large
+    /// chat there. A large focused chat stays named; with no large chat left the small one is named again.
+    @Test func aSmallChatNeverJoinsTheLargeChats() {
+        var named: [Int32] = []
+        let renderer = CEFOwnChatRenderer(always: true, name: { named.append($0) })
+        let small = Page(), big = Page()
+        renderer.focused(ObjectIdentifier(small), url: chat, browser: 3)
+        renderer.setDedicated(ObjectIdentifier(big), browser: 5, true)
+        renderer.focused(ObjectIdentifier(big), url: chat, browser: 5)
+        renderer.focused(ObjectIdentifier(small), url: chat, browser: 3)
+        renderer.setDedicated(ObjectIdentifier(big), browser: 5, false)
+        #expect(named == [3, 0, 5, 0, 3])
+    }
+
+    /// A closed owner is no longer named.
+    @Test func aClosedOwnerIsUnnamed() {
+        var named: [Int32] = []
+        let renderer = CEFOwnChatRenderer(always: true, name: { named.append($0) })
+        let a = Page()
+        renderer.focused(ObjectIdentifier(a), url: chat, browser: 3)
+        renderer.closed(ObjectIdentifier(a))
+        #expect(named == [3, 0])
+    }
 }

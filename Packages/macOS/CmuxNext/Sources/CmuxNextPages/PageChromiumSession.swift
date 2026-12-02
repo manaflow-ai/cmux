@@ -1,5 +1,6 @@
 /// The Chromium side of one ``PageWebView`` in Chromium mode: the page, its bridge and the
 /// deadline by which the page must reach the host (else the view falls back to WebKit).
+import CmuxNextCompat
 import CmuxNextWakeups
 
 @MainActor
@@ -12,6 +13,8 @@ final class PageChromiumSession {
     var questionKeys: ChromiumQuestionKeyChannel?
     /// Follows the renderer's hang state for app health (PageWebView+Chromium).
     var hangWatch: Task<Void, Never>?
+    /// Follows whether the page holds a large agent chat (``PageWebView/chromiumDedicatedRenderer``).
+    var dedicatedWatch: Task<Void, Never>?
     /// Restarts this page's renderer when it stays hung (agent chats only; ``AgentRendererHangRestart``).
     var hangRestart: AgentRendererHangRestart?
     /// What the page view told ``page`` last: it shows. ``setVisible(_:)`` is its only writer.
@@ -33,10 +36,22 @@ final class PageChromiumSession {
         toldHidden = !visible
     }
 
+    /// Tells the page whether it holds a large agent chat before its first load, then on each change
+    /// (``PageWebView/chromiumDedicatedRenderer``, ``PageChromiumPage/setDedicatedRenderer(_:)``).
+    func followDedicated(_ dedicated: @escaping @MainActor @Sendable () -> Bool) {
+        let (large, later) = ObservationStream.current(dedicated)
+        page.setDedicatedRenderer(large)
+        // task-owner: this session (`end`); event driven (Observation on the chat's size).
+        dedicatedWatch = Task { [weak page = self.page] in
+            for await large in later { page?.setDedicatedRenderer(large) }
+        }
+    }
+
     /// Stops the bridge and closes the page. Idempotent.
     func end() {
         questionKeys?.invalidate()
         hangWatch?.cancel()
+        dedicatedWatch?.cancel()
         hangRestart?.cancel()
         deadline.cancel()
         bridge.uninstall()

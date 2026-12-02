@@ -39,6 +39,8 @@ public protocol PageHealthFeed: AnyObject {
 }
 
 extension PageWebView {
+    /// Unsaved edits the host or the page knows of: app health's repairs leave such a page alone.
+    public var holdsEdits: Bool { reportsUnsavedEdits || holdsUnsavedEdits() }
     /// This view's health part (`page:<instance>`, the `debug.page` instance).
     public var healthPartID: String { "page:\(PageRegistry.instance(of: self))" }
 
