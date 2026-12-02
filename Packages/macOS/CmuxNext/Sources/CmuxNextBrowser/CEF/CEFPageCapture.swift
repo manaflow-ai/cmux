@@ -207,7 +207,9 @@ import os
             waiter.resume(returning: .listed(Self.sources(body)))
         case "error":
             let code = body["code"] as? String
-            if let id = (body["id"] as? NSNumber)?.int32Value, let waiter = sourceWaiters.removeValue(forKey: id) {
+            // Only an error that answers a `sources` (`of`): a capture's start with the same number answers its own.
+            if body["of"] as? String == "sources", let id = (body["id"] as? NSNumber)?.int32Value,
+               let waiter = sourceWaiters.removeValue(forKey: id) {
                 if code == "needs_grant" { workerSawGrantOff = true }
                 waiter.resume(returning: code == "needs_grant" ? .needsGrant : .failed)
             } else if body["id"] == nil, code == "capture_failed", !grantWaiters.isEmpty {

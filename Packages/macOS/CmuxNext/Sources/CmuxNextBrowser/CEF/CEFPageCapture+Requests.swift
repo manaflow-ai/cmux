@@ -68,7 +68,8 @@ extension CEFPageCapture {
         Task { await probe() }
     }
 
-    /// Chromium ended the request (the page went away or navigated): its question leaves the bar.
+    /// Chromium ended the request (the page went away or navigated, its renderer crashed, the tab closed; the shim's
+    /// `DropDisplayCaptures`): its question leaves the bar.
     func forget(token: Int32) {
         guard let request = requests[token] else { return }
         settle(request, granted: false)
@@ -78,9 +79,10 @@ extension CEFPageCapture {
         guard !request.isFinished else { return }
         guard await startWorker(), let granted = await screenRecordingGranted() else { return refuse(request) }
         if granted { return await offerSources(request, justGranted: false) }
-        // The bar asks first: macOS's own prompt for the helper comes only after the person's Continue, so a reflexive
-        // Don't Allow in it never costs a trip to System Settings.
-        wait(request, stage: .ask)
+        // Before macOS ever asked for the helper, the bar asks first: macOS's own prompt comes only after the person's
+        // Continue, so a reflexive Don't Allow in it never costs a trip to System Settings. Once macOS asked (it never
+        // asks again), the grant is off by the person's choice: the bar gives the steps.
+        wait(request, stage: askedMacOS ? .needed : .ask)
     }
 
     /// The picker: the person's pick is the grant (the shim mints its consent and continues Chromium's request).
@@ -137,6 +139,7 @@ extension CEFPageCapture {
     }
 
     private func askMacOS(_ request: ScreenShareRequest) async {
+        askedMacOS = true
         let granted = await screenRecordingGranted(request: true)
         guard !request.isFinished else { return }
         if granted == true {
@@ -181,6 +184,15 @@ extension CEFPageCapture {
     }
 
     // MARK: - The probe
+
+    /// Whether macOS was ever asked for the helper's Screen Recording, by this app: macOS shows its prompt only the
+    /// first time, and reads a refusal the same as never asked, so the app remembers it (per app, as the helper is).
+    var askedMacOS: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.askedMacOSKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.askedMacOSKey) }
+    }
+
+    private static let askedMacOSKey = "browser.screenShare.helperScreenRecordingAsked"
 
     private var waitingOnGrant: [ScreenShareRequest] {
         requests.values.filter { $0.stage != nil }

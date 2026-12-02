@@ -10,6 +10,7 @@
 
 #include <map>
 #include <string>
+#include <vector>
 
 #include "cmux_page_path.h"
 #include "include/cef_permission_handler.h"
@@ -181,6 +182,21 @@ bool ContinueDisplayCapture(int token, uint32_t grant) {
     request.callback->Cancel();
   }
   return granted != 0;
+}
+
+void DropDisplayCaptures(int browser_id) {
+  std::vector<int> dropped;
+  for (auto it = displayCaptures().begin(); it != displayCaptures().end();) {
+    if (it->second.browser_id != browser_id) {
+      ++it;
+      continue;
+    }
+    it->second.callback->Cancel();
+    dropped.push_back(it->first);
+    it = displayCaptures().erase(it);
+  }
+  // getDisplayMedia() has no OnDismissPermissionPrompt: the host hears it here.
+  for (int token : dropped) Emit(CMUX_SHIM_PERMISSION_DISMISSED, browser_id, token);
 }
 
 void ForgetPermissionPrompts() {

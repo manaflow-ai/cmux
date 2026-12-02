@@ -14,9 +14,11 @@
 //!   (`LOCAL_PEERTOKEN`): it must be the process that started this one (the parent), and when
 //!   this helper is signed by a team, that process's running code must satisfy `anchor apple
 //!   generic` with this helper's own Team ID and a `com.cmuxterm.app*` signing identifier (as
-//!   `webrtc_child.rs` checks its child). Every later line must come from that same process (pid
-//!   and pid version). An ad hoc (DEV) helper has no team to compare: its grants are keyed to its
-//!   own code hash, so they are that dev build's alone, as with `__webrtc-host`.
+//!   `webrtc_child.rs` checks its child). The kernel fixes a socket pair's peer when the pair is
+//!   made, so this says the app made the pair; that only the app writes on it holds because the
+//!   app's end is close-on-exec and the worker's ends reach no process but this one. An ad hoc
+//!   (DEV) helper has no team to compare: its grants are keyed to its own code hash, so they are
+//!   that dev build's alone, as with `__webrtc-host`.
 //! - Every capture carries the app's consent. The first line (`hello`) gives a 32-byte key;
 //!   each `start` carries `token = HMAC-SHA256(key, "cmux-capture-v1\n{kind}\n{source}\n{grant}\n
 //!   {browser}\n{origin}\n{not_after_ms}")`, minted by the app only when the person allowed that
@@ -41,9 +43,12 @@
 //!   location_open, location_close, location_watch, location_unwatch and
 //!   {"request_permission":{"kind":"location"}}: pages' location (src/browser_location.rs)
 //! Worker to app, unasked: {"ended":{"id":N,"reason":".."}} (the capture ended by itself).
-//! Any refusal or failure: {"error":{"id":N (when the line had one),"code":"..","message":".."}};
-//! codes: peer_refused, hello_required, bad_request, consent_refused, needs_grant,
-//! capture_failed, frames_unavailable.
+//! Any refusal or failure: {"error":{"id":N,"of":"<the line's verb>" (both when the line had an
+//! id),"code":"..","message":".."}}; codes: peer_refused, hello_required, bad_request,
+//! consent_refused, needs_grant, capture_failed, frames_unavailable. A `sources` id and a `start`
+//! id are the app's own two counters, so `of` says which request an error answers: a failed
+//! `sources` never reads as the end of a capture with the same number, nor a failed `start` as an
+//! answer to a `sources`.
 
 use crate::browser_location::PageLocation;
 use crate::mac::frame_port::{FrameInfo, FramePort, SendError};
@@ -68,8 +73,10 @@ pub const MAX_LIFETIME_MS: u64 = 60_000;
 const MAX_LINE: usize = 64 * 1024;
 /// Captures running at once (a page asks for one; a few tabs may share at once).
 const MAX_STREAMS: usize = 8;
-/// Frames sent and still retained here, so no surface is written while a message naming it is on
-/// its way (the receiver's contract: queue limit 1, a use count on receipt; src/mac/frame_port.rs).
+/// The last frames sent, never written again while listed (ScreenCaptureKit's stay retained here,
+/// the synthetic ring skips their slots), so no surface is written while a message naming it is
+/// on its way (the receiver's contract: queue limit 1, a use count on receipt;
+/// src/mac/frame_port.rs).
 const HELD_FRAMES: usize = 3;
 /// Frame rates a page may ask for.
 const FPS_RANGE: std::ops::RangeInclusive<u32> = 1..=60;
@@ -88,16 +95,13 @@ pub fn run(args: &[String]) -> i32 {
     let out = Arc::new(Out);
     let lines = out.clone();
     let location = PageLocation::new(Arc::new(move |line: &Value| lines.line(line)));
-    let peer = match peer::verify(libc::STDIN_FILENO) {
-        Ok(peer) => peer,
-        Err(e) => {
-            eprintln!("cmux-screen-sharing {MODE}: refused: {e}");
-            out.error(None, "peer_refused", &e);
-            return EXIT_REFUSED;
-        }
-    };
+    if let Err(e) = peer::verify(libc::STDIN_FILENO) {
+        eprintln!("cmux-screen-sharing {MODE}: refused: {e}");
+        out.error(None, "peer_refused", &e);
+        return EXIT_REFUSED;
+    }
     let mut worker =
-        Worker { out, peer, consent: None, frames: None, streams: HashMap::new(), location };
+        Worker { out, consent: None, frames: None, streams: HashMap::new(), location };
     let code = worker.serve();
     worker.stop_all();
     code
@@ -115,10 +119,19 @@ impl Out {
         let _ = stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush());
     }
 
+    /// An error that answers no request (a line with no id, or none to read).
     fn error(&self, id: Option<u64>, code: &str, message: &str) {
+        self.answer_error("", id, code, message);
+    }
+
+    /// An error answering the request `of` (the line's verb) with `id`: both go in when it had one.
+    fn answer_error(&self, of: &str, id: Option<u64>, code: &str, message: &str) {
         let mut error = json!({ "code": code, "message": message });
         if let (Some(id), Some(map)) = (id, error.as_object_mut()) {
             map.insert("id".into(), json!(id));
+            if !of.is_empty() {
+                map.insert("of".into(), json!(of));
+            }
         }
         self.line(&json!({ "error": error }));
     }
@@ -280,7 +293,6 @@ impl Stream {
 
 struct Worker {
     out: Arc<Out>,
-    peer: peer::Peer,
     consent: Option<Consent>,
     frames: Option<Arc<FramePort>>,
     streams: HashMap<u64, Stream>,
@@ -310,12 +322,6 @@ impl Worker {
                     return 1;
                 }
             }
-            // Every line comes from the process the start-up check accepted.
-            if let Err(e) = self.peer.same(libc::STDIN_FILENO) {
-                eprintln!("cmux-screen-sharing {MODE}: refused: {e}");
-                self.out.error(None, "peer_refused", &e);
-                return EXIT_REFUSED;
-            }
             if let Some(code) = self.handle(line.trim_end()) {
                 return code;
             }
@@ -342,7 +348,7 @@ impl Worker {
             return self.hello(body);
         }
         if self.consent.is_none() {
-            self.out.error(id, "hello_required", "the first line must be hello");
+            self.out.answer_error(verb, id, "hello_required", "the first line must be hello");
             return Some(2);
         }
         if let Some(consent) = self.consent.as_mut() {
@@ -354,7 +360,12 @@ impl Worker {
             "permissions" => self.permissions(),
             "request_permission" => {
                 if body.get("kind").and_then(Value::as_str) != Some("screen") {
-                    self.out.error(id, "bad_request", "kind must be screen or location");
+                    self.out.answer_error(
+                        verb,
+                        id,
+                        "bad_request",
+                        "kind must be screen or location",
+                    );
                 } else {
                     if let Err(e) =
                         crate::permissions::request(crate::permissions::Grant::ScreenRecording)
@@ -375,7 +386,9 @@ impl Worker {
                 }
                 None => self.out.error(None, "bad_request", "stop needs an id"),
             },
-            other => self.out.error(id, "bad_request", &format!("unknown line {other}")),
+            other => {
+                self.out.answer_error(other, id, "bad_request", &format!("unknown line {other}"))
+            }
         }
         None
     }
@@ -435,7 +448,7 @@ impl Worker {
             Err(e) => {
                 let granted = crate::permissions::screen_recording_granted().unwrap_or(true);
                 let code = if granted { "capture_failed" } else { "needs_grant" };
-                return self.out.error(id, code, &e.to_string());
+                return self.out.answer_error("sources", id, code, &e.to_string());
             }
         };
         let displays: Vec<Value> = ids
@@ -461,7 +474,9 @@ impl Worker {
         let id = body.get("id").and_then(Value::as_u64);
         let start = match Start::deserialize(body) {
             Ok(start) => start,
-            Err(e) => return self.out.error(id, "bad_request", &format!("start: {e}")),
+            Err(e) => {
+                return self.out.answer_error("start", id, "bad_request", &format!("start: {e}"))
+            }
         };
         let ask = Ask {
             kind: &start.kind,
@@ -474,17 +489,28 @@ impl Worker {
         };
         // A location grant (src/browser_location.rs) never starts a screen capture.
         if !matches!(ask.kind, "display" | "window") {
-            return self.out.error(id, "bad_request", "kind must be display or window");
+            return self.out.answer_error(
+                "start",
+                id,
+                "bad_request",
+                "kind must be display or window",
+            );
         }
         let Some(consent) = self.consent.as_mut() else {
-            return self.out.error(id, "hello_required", "the first line must be hello");
+            return self.out.answer_error(
+                "start",
+                id,
+                "hello_required",
+                "the first line must be hello",
+            );
         };
         if let Err(reason) = consent.check(&ask, now_ms()) {
             eprintln!("cmux-screen-sharing {MODE}: start {} refused: {reason}", start.id);
-            return self.out.error(id, "consent_refused", reason);
+            return self.out.answer_error("start", id, "consent_refused", reason);
         }
         let Some(source) = Source::parse(&start.kind, &start.source) else {
-            return self.out.error(
+            return self.out.answer_error(
+                "start",
                 id,
                 "bad_request",
                 "the source does not name a display or window of that kind",
@@ -492,17 +518,27 @@ impl Worker {
         };
         self.streams.retain(|_, stream| stream.thread.as_ref().is_some_and(|t| !t.is_finished()));
         if self.streams.contains_key(&start.id) {
-            return self.out.error(id, "bad_request", "a capture with that id is running");
+            return self.out.answer_error(
+                "start",
+                id,
+                "bad_request",
+                "a capture with that id is running",
+            );
         }
         if self.streams.len() >= MAX_STREAMS {
-            return self.out.error(id, "capture_failed", "too many captures at once");
+            return self.out.answer_error(
+                "start",
+                id,
+                "capture_failed",
+                "too many captures at once",
+            );
         }
         let Some(frames) = self.frames.clone() else {
-            return self.out.error(id, "frames_unavailable", "no frame port");
+            return self.out.answer_error("start", id, "frames_unavailable", "no frame port");
         };
         let (stop_read, stop_write) = match pipe() {
             Ok(ends) => ends,
-            Err(e) => return self.out.error(id, "capture_failed", &e.to_string()),
+            Err(e) => return self.out.answer_error("start", id, "capture_failed", &e.to_string()),
         };
         let fps = start.fps.unwrap_or(DEFAULT_FPS).clamp(*FPS_RANGE.start(), *FPS_RANGE.end());
         let job = Job {
@@ -521,7 +557,7 @@ impl Worker {
                 self.streams
                     .insert(start.id, Stream { stop: Some(stop_write), thread: Some(thread) });
             }
-            Err(e) => self.out.error(id, "capture_failed", &e.to_string()),
+            Err(e) => self.out.answer_error("start", id, "capture_failed", &e.to_string()),
         }
     }
 
@@ -578,8 +614,9 @@ impl Job {
     fn run(self, stop: &OwnedFd) {
         let ended = match self.source {
             Source::Display(display) => self.capture(
+                // `only:`: the consented display or none, never the main one in its place.
                 crate::mac::capture::Capture::start_for_session(
-                    &format!("id:{display}"),
+                    &format!("only:{display}"),
                     self.fps,
                     self.max_width,
                     true,
@@ -619,7 +656,7 @@ impl Job {
             Err(e) => {
                 let granted = crate::permissions::screen_recording_granted().unwrap_or(true);
                 let code = if granted { "capture_failed" } else { "needs_grant" };
-                self.out.error(Some(self.id), code, &e.to_string());
+                self.out.answer_error("start", Some(self.id), code, &e.to_string());
                 return None;
             }
         };
@@ -687,7 +724,7 @@ impl Job {
         let mut surfaces = match surfaces {
             Ok(surfaces) => surfaces,
             Err(e) => {
-                self.out.error(Some(self.id), "capture_failed", &e.to_string());
+                self.out.answer_error("start", Some(self.id), "capture_failed", &e.to_string());
                 return None;
             }
         };
@@ -760,19 +797,14 @@ fn protocol_to_uptime_us(protocol_us: u64) -> i64 {
     i64::try_from(then).unwrap_or(0)
 }
 
-/// The control socket's peer, checked at start and on every line.
+/// The control socket's peer, checked at start: the kernel fixes a socket pair's peer when the
+/// pair is made, so a later line has no other peer to check (module doc, SECURITY).
 mod peer {
     use std::os::fd::RawFd;
 
     /// `SOL_LOCAL` and `LOCAL_PEERTOKEN` from `<sys/un.h>`.
     const SOL_LOCAL: libc::c_int = 0;
     const LOCAL_PEERTOKEN: libc::c_int = 0x006;
-
-    /// The accepted process: its pid and pid version (audit token words 5 and 7).
-    pub(super) struct Peer {
-        pid: u32,
-        version: u32,
-    }
 
     fn audit_token(fd: RawFd) -> Result<[u32; 8], String> {
         let mut token = [0u32; 8];
@@ -796,15 +828,11 @@ mod peer {
         Ok(token)
     }
 
-    fn identity(token: &[u32; 8]) -> (u32, u32) {
-        let [_, _, _, _, _, pid, _, version] = *token;
-        (pid, version)
-    }
-
     /// The peer is the parent and, for a team-signed helper, a cmux app of this helper's team.
-    pub(super) fn verify(fd: RawFd) -> Result<Peer, String> {
+    pub(super) fn verify(fd: RawFd) -> Result<(), String> {
         let token = audit_token(fd)?;
-        let (pid, version) = identity(&token);
+        // The pid: audit token word 5.
+        let [_, _, _, _, _, pid, _, _] = token;
         // SAFETY: no preconditions.
         let parent = unsafe { libc::getppid() };
         if parent <= 1 || u32::try_from(parent).ok() != Some(pid) {
@@ -812,19 +840,6 @@ mod peer {
                 "the channel's peer (pid {pid}) is not the process that started this one"
             ));
         }
-        crate::webrtc_child::check_audit_token_peer(&token)?;
-        Ok(Peer { pid, version })
-    }
-
-    impl Peer {
-        /// The line just read came from the accepted process.
-        pub(super) fn same(&self, fd: RawFd) -> Result<(), String> {
-            let (pid, version) = identity(&audit_token(fd)?);
-            if (pid, version) == (self.pid, self.version) {
-                Ok(())
-            } else {
-                Err(format!("a line came from pid {pid}, not the app (pid {})", self.pid))
-            }
-        }
+        crate::webrtc_child::check_audit_token_peer(&token)
     }
 }
