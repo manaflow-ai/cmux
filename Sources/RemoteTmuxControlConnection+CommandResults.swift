@@ -231,8 +231,11 @@ extension RemoteTmuxControlConnection {
                 } else if var awaiting = initialBatchAwaiting {
                     awaiting.formIntersection(liveIDs)
                     initialBatchAwaiting = awaiting
-                    flushInitialBatchIfDrained()
                 }
+                // The snapshot may have removed the last window the batch was waiting for. When
+                // every window it lists is already staged, the loop below skips them all as
+                // current and no rects reply will come to flush the batch, so flush it here.
+                flushInitialBatchIfDrained()
                 // Only a window whose layout differs from the newest one cmux already verified
                 // or is fetching needs its rects. A list runs for every window added, closed or
                 // reordered, and refetching every window each time costs one `list-panes` per
