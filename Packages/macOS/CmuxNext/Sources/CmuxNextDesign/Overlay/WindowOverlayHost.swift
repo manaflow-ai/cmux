@@ -143,14 +143,13 @@ public final class WindowOverlayHost {
             // main-proof: observer on queue: .main
             MainActor.assumeIsolated { host?.tearDown() }
         })
-        // In-tree pages turned off at launch (an engine without the in-tree calls): overlays go back to the panel.
-        host.observers.append(NotificationCenter.default.addObserver(
-            forName: InTreePages.activeDidChange, object: nil, queue: .main
-        ) { [weak host] _ in
-            // main-proof: observer on queue: .main
-            MainActor.assumeIsolated { host?.syncPanel() }
-        })
         return host
+    }
+
+    /// In-tree pages turned off at launch (an engine without the in-tree calls, ``InTreePages/engineResolved(_:)``):
+    /// every open window's overlays go back to its panel.
+    static func inTreePagesActiveDidChange() {
+        for host in Array(hosts.values) where host.window != nil && !host.isTearingDown { host.syncPanel() }
     }
 
     /// `window` is closing (its controller tears down): its host tears down, also a host made

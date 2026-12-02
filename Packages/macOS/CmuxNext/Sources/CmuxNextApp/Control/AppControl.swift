@@ -408,9 +408,9 @@ final class AppControl {
             .mainActor("debug.app_activation") { call in
                 .value(DebugAppActivation.send(call.params))
             },
-            // The main window off the screen and back without activating, its page layers sampled (DebugPageReveal).
-            .mainActor("debug.page_reveal") { call in
-                .value(DebugPageReveal.run(call.params))
+            // The main window off the screen and back without activating, its page layers sampled (CEFPageRevealProbe).
+            .mainActor("debug.page_reveal") { [probe = CEFPageRevealProbe()] call in
+                .value(CmuxNextSettings.JSONValue(foundation: probe.run(action: call.params["action"]?.stringValue ?? "samples")) ?? .null)
             },
             .mainActor("debug.palette.capture") { [weak services] call in
                 guard let services else { return .value(.null) }
@@ -700,8 +700,8 @@ final class AppControl {
             },
             // `debug.views_at {x, y}`: every view of the main window over a window point, with its layer's moves and masks.
             .mainActor("debug.views_at") { [weak services] call in
-                guard let services else { return .value(.null) }
-                return .value(DebugViewsAt.report(call.params, services: services))
+                guard let window = services?.windows.controllers.first?.window else { return .value(.object(["error": .string("no window")])) }
+                return .value(CmuxNextSettings.JSONValue(foundation: ViewsAtReport.report(in: window, x: call.params["x"]?.doubleValue ?? 0, y: call.params["y"]?.doubleValue ?? 0)) ?? .null)
             },
             // `debug.view_key {view, key, modifiers?, window?}`: a real key-down/up into a
             // named view made first responder; `debug.focus_ring`: the sidebar's ring (cx-tupd).

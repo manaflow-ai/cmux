@@ -69,6 +69,16 @@ enum InTreePageGeometry {
 }
 
 extension InTreePageContainer {
+    /// This page's `debug.layers` `page_views` row, less where it sits (the App adds its pane, or where it is parked):
+    /// its frame in the window ([x, y, w, h]), its census and its geometry. Plain Foundation values.
+    public var censusRow: [String: Any] {
+        let frame = convert(bounds, to: nil)
+        let census = inTreeCensus
+        return ["frame_in_window": [frame.minX, frame.minY, frame.width, frame.height].map { Double($0) },
+                "rwhv_in_window": census.contentInWindow, "widget_drawing": Double(census.widgetDrawing),
+                "geometry": inTreeGeometry]
+    }
+
     /// ``InTreePageGeometry/report(_:)`` of this container as JSON text (`debug.layers` `page_views[].geometry`).
     public var inTreeGeometry: String {
         let report = InTreePageGeometry.report(self)

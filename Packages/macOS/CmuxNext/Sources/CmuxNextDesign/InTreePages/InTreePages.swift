@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextDesignTokens
 
 /// In-tree Chromium pages (plans/cmux-next/in-tree-pages.md): the mode in which a Chromium page's own view
@@ -65,9 +66,6 @@ public final class InTreePages {
     /// The engine's support, once Chromium loaded.
     public private(set) var engine = Engine.unknown
 
-    /// Posted (object nil) when ``isActive`` changed: the engine turned out to lack the calls.
-    public static let activeDidChange = Notification.Name("cmux.inTreePages.activeDidChange")
-
     /// Decides the switch for this launch. The first call wins; later calls change nothing.
     ///
     /// - Parameters:
@@ -95,7 +93,7 @@ public final class InTreePages {
     /// `browser.inTreePages` as the Debug Settings file `url` holds it at launch (nil without an override).
     public nonisolated static func fileOverride(_ url: URL?) -> Bool? {
         // concurrency-allow: one small Debug Settings file, read once at launch before the first window
-        guard let url, let data = try? Data(contentsOf: url) else { return nil }
+        guard let url, let data = try? Data(blockingContentsOf: url) else { return nil }
         return TunableFile.decode(data)[key] as? Bool
     }
 
@@ -126,12 +124,13 @@ public final class InTreePages {
         return true
     }
 
-    /// The browser read the engine's support once Chromium loaded.
+    /// The browser read the engine's support once Chromium loaded. When that changes ``isActive`` (the engine turned out
+    /// to lack the calls), the overlay hosts are told directly: their overlays go back to their panels.
     public func engineResolved(_ resolved: Engine) {
         guard engine != resolved else { return }
         let was = isActive
         engine = resolved
-        if isActive != was { NotificationCenter.default.post(name: Self.activeDidChange, object: nil) }
+        if isActive != was { WindowOverlayHost.inTreePagesActiveDidChange() }
     }
 
     /// `debug.cef` / `debug.layers` `in_tree`: `off`, `on`, `pending` (on, the engine not loaded yet) or
@@ -143,6 +142,16 @@ public final class InTreePages {
         case .supported: return "on"
         case .unsupported(let reason): return "unsupported_fork: \(reason)"
         }
+    }
+
+    /// `debug.focus` `in_tree`: the mode, the page focus gate's moves, and the retired child-window guards, each of
+    /// which must stay 0 with the mode on (``InTreeRetiredGuards``). Plain Foundation values.
+    public var focusReport: [String: Any] {
+        let gate = InTreePageFocus.shared
+        return [
+            "status": status, "gate_allowed": gate.allowed, "gate_refused": gate.refused,
+            "gate_last_refusal": gate.lastRefusal.map { $0 as Any } ?? NSNull(), "in_tree_guards": InTreeRetiredGuards.shared.counts,
+        ]
     }
 
     #if DEBUG
