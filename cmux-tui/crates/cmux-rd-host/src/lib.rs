@@ -118,6 +118,8 @@ mod serve;
 mod serve_wish;
 #[cfg(target_os = "linux")]
 mod shm;
+// `cmux-screen-sharing __shortcut-tap`: Send System Shortcuts under the helper's Accessibility.
+pub mod shortcut_tap;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod stream;
 #[cfg(target_os = "macos")]
@@ -315,6 +317,11 @@ pub fn run_cli(args: &[String]) -> i32 {
     // helper's Screen Recording and Accessibility grants; stdio is the app's, passed through.
     if cmd == webrtc_child::MODE {
         return webrtc_child::run(&args[1..]);
+    }
+    // The Mac Screen viewer's Send System Shortcuts tap (src/shortcut_tap.rs): stdin and stdout
+    // are the app's, so nothing else may print there.
+    if cmd == shortcut_tap::MODE {
+        return shortcut_tap::run(&args[1..]);
     }
     if matches!(cmd.as_str(), "-h" | "--help" | "help") {
         println!("{USAGE}");
