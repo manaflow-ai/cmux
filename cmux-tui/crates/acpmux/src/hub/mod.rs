@@ -34,6 +34,7 @@ mod approval_review_tests;
 pub mod approvers;
 mod aside;
 pub(crate) mod ask_choices;
+pub mod asks;
 mod asks_below;
 mod atomic_json;
 mod audit_entries;
@@ -651,8 +652,10 @@ pub use turn_errors::transient_cause;
 /// [`Hub::withdraws`]: each withdraw's answer once its notice is accepted or refused.
 type WithdrawsInFlight =
     HashMap<(String, String), tokio::sync::watch::Receiver<Option<Result<Value, RpcError>>>>;
+pub(crate) use crate::questions;
 pub(crate) use crate::shell_readonly;
 pub(crate) use crate::time_breakdown;
+pub use moved_forward::{MAX_MOVES_FOLLOWED, MOVED_HOPS_FIELD};
 pub use new_request::{
     NewRequest, SUFFIX_TAKEN_NAME, declared_model_json, profile_takes_model_at_spawn,
     suffixed_name, terminal_harness_refusal,
@@ -661,34 +664,19 @@ pub use paging::{
     DEFAULT_PAGE_BYTES, EventFilter, EventPage, MAX_PAGE_BYTES, fit_reply, page_bytes,
 };
 pub use peer_lease::PeerLease;
+#[cfg(debug_assertions)]
+pub use peer_snapshot::{peer_snapshot_bound, peer_snapshot_reads_fail};
+pub(crate) use peers::{
+    PEER_LAGGED, PEER_PERMISSION_PENDING, PEER_ROWS_CHANGED, PEER_SETTLE_BUDGET, is_permission_ask,
+};
+pub use permission_groups::PERMISSION_GROUP_OPERATIONS;
+pub(crate) use permissions::drop_display_lines;
 pub(super) use session::{newest_first, prompt_text, short_text};
 pub use shutdown::SHUTTING_DOWN;
 pub(crate) use shutdown::{
     AGENT_END_BUDGET, CREATED as REFUSED_CREATED, shutting_down_before_create,
 };
 pub use spawn::expand_env_value;
-/// Debug builds only: the next `n` reads of whether a copy of `peer` is ahead fail, as a timed
-/// out or dead store would (`peer_snapshot/restore.rs`).
-#[cfg(debug_assertions)]
-#[doc(hidden)]
-pub fn peer_snapshot_reads_fail(peer: &str, n: u32) {
-    peer_snapshot::reads_fail(peer, n);
-}
-
-/// Debug builds only: each copy keeps at most `n` records from its next change on (0: the
-/// bound as built), as a turn past the bound would leave it (`peer_snapshot.rs` `bound`).
-#[cfg(debug_assertions)]
-#[doc(hidden)]
-pub fn peer_snapshot_bound(n: usize) {
-    peer_snapshot::BOUND_EVENTS.store(n, std::sync::atomic::Ordering::SeqCst);
-}
-pub(crate) use crate::questions;
-pub use moved_forward::{MAX_MOVES_FOLLOWED, MOVED_HOPS_FIELD};
-pub(crate) use peers::{
-    PEER_LAGGED, PEER_PERMISSION_PENDING, PEER_ROWS_CHANGED, PEER_SETTLE_BUDGET, is_permission_ask,
-};
-pub use permission_groups::PERMISSION_GROUP_OPERATIONS;
-pub(crate) use permissions::drop_display_lines;
 pub(crate) use start_gate::host_label;
 pub use subsession_send::Delivery;
 pub use vm_boundary::vm_boundary_peer_approves;
@@ -1261,6 +1249,8 @@ pub struct Hub {
     pub(crate) usage_answers: usage_answer::UsageAnswers,
     /// What every turn here cost, indexed by day and session (`hub/ledger`, `_acpmux/ledger`).
     pub(crate) ledger: ledger::Ledger,
+    /// The person's messages here and the pull requests that name them (`hub/asks`).
+    pub(crate) asks: asks::AskLedger,
     /// `_acpmux/models` replies now asking peers for theirs
     /// (`server/models_fanout.rs`): a remote asker meanwhile gets this
     /// daemon's own catalog, so mutual peers cannot ping-pong.
@@ -1886,6 +1876,7 @@ impl Hub {
         let suggestion_gate = StdMutex::new(crate::suggestion_gate::Gate::open(home.as_deref()));
         // Beside the session store in its home; a memory store keeps it in memory only.
         let ledger = ledger::Ledger::open(home.as_ref().map(|h| h.join("ledger")));
+        let asks = asks::AskLedger::open(home.as_ref().map(|h| h.join("asks")));
         let team_settings_path = home.as_ref().map(|h| h.join(team_settings::FILE));
         let peer_snapshots = peer_snapshot::PeerSnapshots::open(home);
         let briefs = dispatch::Briefs::open(store.briefs_path());
@@ -1952,6 +1943,7 @@ impl Hub {
             usage_stats,
             usage_answers: Default::default(),
             ledger,
+            asks,
             models_fanouts: std::sync::atomic::AtomicUsize::new(0),
             review_index: Default::default(),
             audit,
@@ -3496,6 +3488,10 @@ impl Hub {
         reply_slot::observe(session, &record);
         // The cost ledger's index: O(1), no IO (its writer thread writes the file).
         self.ledger.observe(session, &record);
+        // The Ask ledger: the person's prompts, not a fork's or purged chat's (the ledger's fence).
+        if record.kind == "user_message" && !self.ledger.blocks(&session.id) {
+            self.asks.observe(session, &record);
+        }
         // Its row's sequence numbers and date moved, sent or not: its cached closed row is stale.
         session.summary_gen.fetch_add(1, Ordering::SeqCst);
         if matches!(

@@ -5516,6 +5516,12 @@
       "title" : "Show App Store",
       "type" : "boolean"
     },
+    "labs.askLedger" : {
+      "default" : false,
+      "description" : "Keep your chat requests on this Mac and link them to pull requests in History. Takes effect after cmux restarts.",
+      "title" : "Your Asks",
+      "type" : "boolean"
+    },
     "labs.automations" : {
       "default" : false,
       "description" : "Show the cloud automations and webhook editor in Settings. Still being shaped.",
