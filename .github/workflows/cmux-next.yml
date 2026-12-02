@@ -1,6 +1,6 @@
 name: cmux-next
 
-# Why: docs/ci/cmux-next-workflow-notes.md#note-411
+# Why: docs/ci/cmux-next-workflow-notes.md#note-411 (a bare note-N is a note there too; a bare NAME.md is docs/ci/cmux-next-workflow-notes/NAME.md)
 
 on:
   pull_request:
@@ -121,6 +121,7 @@ on:
       - tests/test_web_bundle_key_inputs.sh
       - tests/test_web_ota_pointer.sh
       - tests/test_web_ota_publication_contract.py
+      - tests/test_web_ota_pointer_openssl.py
       - scripts/cmux-next/web-ota-pointer.py
       - scripts/cmux-next/web-pieces-file.py
       - scripts/cmux-next/web-pieces-publish.sh
@@ -528,6 +529,7 @@ on:
       - tests/test_web_bundle_key_inputs.sh
       - tests/test_web_ota_pointer.sh
       - tests/test_web_ota_publication_contract.py
+      - tests/test_web_ota_pointer_openssl.py
       - scripts/cmux-next/web-ota-pointer.py
       - scripts/cmux-next/web-pieces-file.py
       - scripts/cmux-next/web-pieces-publish.sh
@@ -859,6 +861,7 @@ env:
   # Why: note-357
   CMUX_NEXT_SIDE_ROUTE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && contains(fromJSON('["pull_request","push","workflow_dispatch"]'), github.event_name) && github.run_attempt == 1 && vars.CI_SIDE_LANE_RUNNER || (vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || 'cmux-mac')) }}
   # Why: note-468
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 concurrency:
@@ -2151,6 +2154,7 @@ jobs:
         continue-on-error: true
         run: |
           python3 tests/test_web_ota_publication_contract.py
+          python3 tests/test_web_ota_pointer_openssl.py
           bash tests/test_web_ota_pointer.sh
           bash tests/test_web_pieces_file.sh
 
@@ -2790,7 +2794,7 @@ jobs:
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
+        run: &clear-stale-git-locks |
           ws="${GITHUB_WORKSPACE:-$PWD}"
           rm -f "$ws/.git/index.lock" 2>/dev/null || true
 
@@ -3234,9 +3238,7 @@ jobs:
       - name: Clear stale git locks (self-hosted reused workspace)
         if: env.CMUX_FAST_TIER_FLEET != 'report'
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout
         if: env.CMUX_FAST_TIER_FLEET != 'report'
@@ -3335,7 +3337,7 @@ jobs:
           CMUX_SPM_SCRATCH_SEED_EVICT: ${{ vars.CI_SPM_SCRATCH_SEED_EVICT || '1' }}
           CMUX_FAST_TIER_SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}  # passed as is: `== '0'` coerces an unset var (null) to 0 and matches
           CMUX_FAST_TIER_THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}  # as the second's
-        run: |
+        run: &owned-spm-scratch-prefetch |
           python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
           python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
           python3 scripts/ci/github_fetch_auth.py || true
@@ -3986,7 +3988,7 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        run: |
+        run: &pool-mirror-checkout-fetch |
           cd "$GITHUB_WORKSPACE"
           for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
             [ -d "$c" ] || continue
@@ -4001,9 +4003,7 @@ jobs:
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout (host git mirror)
         id: mirror-1
@@ -4463,7 +4463,7 @@ jobs:
         # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
-        run: |
+        run: &drop-mirror-git-dir |
           d="$GITHUB_WORKSPACE"
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   daemon-test-fleet:
@@ -4536,24 +4536,13 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+        run: *pool-mirror-checkout-fetch
       - name: Give this job its own acpmux home
         run: *give-this-job-its-own-acpmux-home-run
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout (host git mirror)
         id: mirror-1
@@ -4655,10 +4644,7 @@ jobs:
           CMUX_SPM_SCRATCH_SEED_EVICT: ${{ vars.CI_SPM_SCRATCH_SEED_EVICT || '1' }}
           # Why: 2026-11-26-mac-github-403.md
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
-          python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
-          python3 scripts/ci/github_fetch_auth.py || true
+        run: *owned-spm-scratch-prefetch
 
       # Why: note-378
       - name: Compute the fast-tier seed keys
@@ -4988,9 +4974,7 @@ jobs:
         # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+        run: *drop-mirror-git-dir
   generated-files-base-red:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [path_route]
@@ -5228,24 +5212,13 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+        run: *pool-mirror-checkout-fetch
       - name: Give this job its own acpmux home
         run: *give-this-job-its-own-acpmux-home-run
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout (host git mirror)
         id: mirror-1
@@ -5357,10 +5330,7 @@ jobs:
           CMUX_SPM_SCRATCH_SEED_EVICT: ${{ vars.CI_SPM_SCRATCH_SEED_EVICT || '1' }}
           CMUX_FAST_TIER_SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}  # passed as is: `== '0'` coerces an unset var (null) to 0 and matches
           CMUX_FAST_TIER_THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}  # as the second's
-        run: |
-          python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
-          python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
-          python3 scripts/ci/github_fetch_auth.py || true
+        run: *owned-spm-scratch-prefetch
 
       # Why: note-379
       - name: Compute the fast-tier seed keys
@@ -5628,9 +5598,7 @@ jobs:
         # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+        run: *drop-mirror-git-dir
   generated-verdict:
     needs: [path_route, swift-test, daemon-test]
     if: ${{ !cancelled() && ((needs.path_route.outputs.generated_host == 'swift-test' && needs.swift-test.result != 'skipped' || needs.path_route.outputs.generated_host == 'daemon-test' && needs.daemon-test.result != 'skipped')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
@@ -5789,7 +5757,7 @@ jobs:
 
   release-compile:
     environment: ${{ github.event_name != 'pull_request' && 'ci-build-cache-reader' || '' }}
-    # Why: note-cheap-gate
+    # Why: note-cheap-gate (a PR head's Release compile starts only after Linux cargo is not red, as macos-placement)
     needs: [path_route, macos-placement, push-head-preflight, app-compile-fleet, release-compile-fast, pure-checks-coalesce, fast-tier-cargo, compile-status, release-compile-fleet]
     # Why: 2026-11-27-release-compile-pr-fleet-pass.md (undo: vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC = '0')
     if: ${{ github.event_name != 'pull_request' && ((always() && !cancelled() && (github.event_name != 'pull_request' || needs.fast-tier-cargo.result == 'success' || needs.fast-tier-cargo.result == 'skipped') && needs.pure-checks-coalesce.outputs.run != 'false' && needs.path_route.outputs.native == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (needs.release-compile-fast.result == 'skipped' || needs.release-compile-fast.outputs.verdict == 'unavailable' || (needs.release-compile-fast.result == 'failure' || needs.release-compile-fast.result == 'success') && needs.release-compile-fast.outputs.verdict == '') && (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' && contains(needs.path_route.outputs.labels, ',full-ci,') || github.event.pull_request.head.repo.full_name != github.repository && needs.path_route.outputs.cmuxnext_swift == 'true' || github.event.pull_request.head.repo.full_name == github.repository && needs.path_route.outputs.mac_release == 'true' && needs.app-compile-fleet.outputs.verdict != 'fail' && needs.app-compile-fleet.outputs.verdict != 'awaiting_land' && (needs.path_route.outputs.cef_shim == 'true' || needs.app-compile-fleet.outputs.verdict != 'pass' && !(needs.compile-status.outputs.state == 'pass' && (vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC || '1') != '0')))) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && !contains(fromJSON('["pass","fail"]'), needs.release-compile-fleet.outputs.verdict) }}
@@ -5816,9 +5784,7 @@ jobs:
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       # Why: 2026-11-26-release-compile-borrow-the-host-s-git-mirror.md
       - name: Borrow the host's git mirror
@@ -6300,9 +6266,7 @@ jobs:
           fi
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout
         id: checkout
@@ -7175,6 +7139,7 @@ jobs:
       contents: read
     steps:
       - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 70 * 60 ))" >> "$GITHUB_ENV"'
 
       - name: Mint the handoff token
@@ -7442,6 +7407,7 @@ jobs:
             scripts/ci
 
       - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
 
       - name: Mint the cmux-bot status token
@@ -7509,6 +7475,7 @@ jobs:
             scripts/ci
 
       - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
 
       - name: Mint the cmux-bot status token
