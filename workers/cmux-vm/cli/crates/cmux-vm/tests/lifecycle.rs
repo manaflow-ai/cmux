@@ -3126,13 +3126,13 @@ async fn a_kept_run_deletes_a_vm_whose_network_was_not_confirmed() {
         .await;
     let out = cli(&server, &["run", "--keep", "--public-egress", "--", "true"]).await;
     assert_eq!(out.code, exit::UNEXPECTED, "{}", out.stderr);
+    // The VM's end is noted before the error that ended the run.
     assert!(
-        out.stderr
-            .trim_end()
-            .ends_with(&format!("vm {VM_ID} deleted")),
+        out.stderr.contains(&format!("vm {VM_ID} deleted")),
         "{}",
         out.stderr
     );
+    assert!(!out.stderr.contains("paused"), "{}", out.stderr);
 }
 
 /// A create whose answer was lost is read back by its key; the creation's
