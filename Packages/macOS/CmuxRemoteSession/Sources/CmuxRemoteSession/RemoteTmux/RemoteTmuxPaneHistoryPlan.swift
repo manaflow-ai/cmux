@@ -88,8 +88,9 @@ public struct RemoteTmuxPaneHistoryPlan: Equatable, Sendable {
     /// wide pane fits in ``maximumChunks``.
     public let isTruncated: Bool
     /// Rows the oldest chunk reads above the oldest row planned, for rows that scroll into
-    /// history before tmux runs it. 0 for a truncated plan, and for a pane so wide that a
-    /// chunk holds one row.
+    /// history before tmux runs it. 0 for a truncated plan, for a pane so wide that a
+    /// chunk holds one row, and for a history so close to ``maximumChunks`` that the
+    /// extra room would take one chunk more.
     public let growthRows: Int
 
     /// How many of the newest rows to capture to measure a pane's row size: at most
@@ -172,10 +173,13 @@ public struct RemoteTmuxPaneHistoryPlan: Equatable, Sendable {
 
     /// Whether the oldest chunk came back holding every row it asks for, so tmux's history
     /// may now reach past it: more than ``growthRows`` rows scrolled in before tmux ran it.
+    /// A plan with no growth room can't tell late rows from planned ones, so any full reply
+    /// counts.
     /// - Parameter returnedRows: The rows tmux answered the oldest chunk with.
-    /// - Returns: false for a plan with no growth room, which reads exactly what it planned.
+    /// - Returns: false for a truncated plan, whose ``isTruncated`` already says older rows
+    ///   went unread.
     public func oldestChunkMayHaveMissedRows(returnedRows: Int) -> Bool {
-        guard growthRows > 0, let oldest = chunks.first else { return false }
+        guard !isTruncated, let oldest = chunks.first else { return false }
         return returnedRows >= oldest.rowCount
     }
 
