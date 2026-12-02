@@ -38,7 +38,8 @@ public final class PageHostPool {
     var claimed: [ObjectIdentifier: WeakHost] = [:]
     var building = false
     var activityMark: UInt64 = 0
-    /// The app's memory pressure events; a warning or critical level drops the spare.
+    /// The app's memory pressure events: a warning or critical level drops the spare, and no spare is built or kept
+    /// while they do not allow warming (``MemoryPressureEvents/allowsWarming()``).
     let memoryPressure: MemoryPressureEvents
     var pressureObservation: MainActorHandlerRegistration<MemoryPressureLevel>?
     var windowObservers: [any NSObjectProtocol] = []
@@ -61,7 +62,7 @@ public final class PageHostPool {
     }
 
     /// - Parameter memoryPressure: the app's one memory pressure service (a test passes events from a
-    ///   source it drives); a warning or critical level drops the parked spare.
+    ///   source it drives); a warning or critical level drops the parked spare, and none is made until normal.
     public init(memoryPressure: MemoryPressureEvents, policy: Policy = Policy(), options: PageEngineOptions = .standard,
                 clock: any Clock<Duration> = ContinuousClock(),
                 activity: @escaping () -> UInt64 = { ExpectedActivity.shared.total },
@@ -134,7 +135,8 @@ public final class PageHostPool {
             host.close()
             return
         }
-        if !host.touched, spare == nil, !projectionIsOpen(), let content = target?.contentView, canUseSpare {
+        if !host.touched, spare == nil, !projectionIsOpen(), let content = target?.contentView, canUseSpare,
+           memoryPressure.allowsWarming() {
             host.countsTouches = false
             park(host, in: content)
             spare = host

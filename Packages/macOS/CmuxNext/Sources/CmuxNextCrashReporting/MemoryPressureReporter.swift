@@ -163,6 +163,23 @@ public final class MemoryPressureReporter: Sendable {
         self.uptime = uptime
     }
 
+    /// Notes each level `events` hand it, with a footprint sample taken off the main thread (`sample`, the process tree
+    /// by default). The events hand a subscriber a level only when it changed, so a reading that repeats the level (each
+    /// re-read under lasting pressure: a New Tab's warm, a hibernation pass) starts no sample and sends no report.
+    ///
+    /// - Parameters:
+    ///   - events: The app's memory pressure events.
+    ///   - sample: Samples the footprint (off the main thread); a test passes its own.
+    /// - Returns: The registration; keep it in a stored property.
+    public func follow(_ events: MemoryPressureEvents,
+                       sample: @escaping @Sendable () -> MemoryPressureSnapshot = { MemoryPressureSnapshot.current() })
+        -> MainActorHandlerRegistration<MemoryPressureLevel> {
+        events.observe { [weak self] level in
+            guard let self else { return }
+            Task.detached(priority: .utility) { self.note(level: level, snapshot: sample()) }
+        }
+    }
+
     /// Reports a kernel pressure transition with its contemporaneous sample.
     @discardableResult
     public func note(level: MemoryPressureLevel, snapshot: MemoryPressureSnapshot) -> Bool {
