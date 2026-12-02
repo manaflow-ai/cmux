@@ -24,6 +24,7 @@ pub use dpi::dropped_wireguard_datagrams;
 pub mod turn_hold;
 /// Measurement support (cmux-mobile-path-probe).
 pub use turn::{TimedAllocation, TurnTransport, timed_allocation};
+pub mod tailnet;
 pub use turn_hold::{HOLD_MAX_AGE, TurnHold};
 pub use wireguard::EarlyTurn;
 pub mod webrtc;
@@ -34,6 +35,10 @@ pub mod wireguard;
 pub enum TransportKind {
     WebRtc,
     WireGuard,
+    /// Tailscale only (PROTOCOL.md "Tailscale-only links"): plain TCP between
+    /// the two sides' tailnet addresses, through the Tailscale app's tunnel;
+    /// nothing of the built-in transport runs.
+    Tailnet,
 }
 
 impl TransportKind {
@@ -47,6 +52,7 @@ impl TransportKind {
             SignalPayload::WgInit { .. }
             | SignalPayload::WgRelay { .. }
             | SignalPayload::WgResumed { .. } => Some(Self::WireGuard),
+            SignalPayload::TailnetInit { .. } => Some(Self::Tailnet),
             _ => None,
         }
     }
@@ -55,6 +61,7 @@ impl TransportKind {
         match self {
             Self::WebRtc => Box::new(webrtc::WebRtcDialer),
             Self::WireGuard => Box::new(wireguard::WireGuardDialer),
+            Self::Tailnet => Box::new(tailnet::TailnetDialer),
         }
     }
 }
@@ -109,11 +116,12 @@ impl LinkPath {
 }
 
 impl TransportKind {
-    /// The transport's wire name (`link_stat`): `webrtc` or `wireguard`.
+    /// The transport's wire name (`link_stat`): `webrtc`, `wireguard` or `tailnet`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::WebRtc => "webrtc",
             Self::WireGuard => "wireguard",
+            Self::Tailnet => "tailnet",
         }
     }
 }
@@ -589,6 +597,23 @@ pub(crate) fn offered_lanes(options: &DialOptions, video: bool, webrtc_media: bo
     lanes
 }
 
+/// Lanes an answer advertises after both sides have negotiated reliability.
+/// Reliable links carry input on their main carrier, so omit the legacy
+/// second stream. The initial phone offer still includes `input` so an older
+/// Mac can keep using that lane when reliability is not mutually supported.
+pub(crate) fn answered_lanes(
+    options: &DialOptions,
+    video: bool,
+    webrtc_media: bool,
+    reliable: bool,
+) -> Vec<String> {
+    let mut lanes = offered_lanes(options, video, webrtc_media);
+    if reliable {
+        lanes.retain(|lane| lane != crate::link::INPUT_LANE);
+    }
+    lanes
+}
+
 /// Whether both sides speak the reliable link.
 pub(crate) fn reliable_agreed(options: &DialOptions, peer_lanes: &[String]) -> bool {
     options.reliable && peer_lanes.iter().any(|lane| lane == crate::RELIABLE_LANE)
@@ -984,10 +1009,15 @@ async fn dial_transport(
     };
     // A WireGuard dial whose last way (the relay) failed too ends then, with
     // why, instead of waiting out its timeout.
+    // Armed while the dial awaits the Mac: a caller that drops this future (a stale-socket
+    // retry, a cancelled redial) ends the session, so the Mac does not hold a tunnel for a
+    // phone that left until its own timeout. Every path below says its own bye.
+    let abandoned = Abandoned { signaling, mac, session_id: &session_id };
     let result = tokio::select! {
         result = tokio::time::timeout(options.timeout, dial) => result,
         () = options.diagnosis.given_up() => Ok(Err(options.diagnosis.blocked())),
     };
+    std::mem::forget(abandoned);
     let dialed = match result {
         Ok(Ok(dialed)) => dialed,
         Ok(Err(error)) => {
@@ -1002,6 +1032,25 @@ async fn dial_transport(
         }
     };
     Ok((dialed, session_id))
+}
+
+/// Armed while a phone dial awaits its answer: dropped there (the caller gave the dial up),
+/// it says `bye`, so the Mac does not hold the session until its own timeout.
+struct Abandoned<'a> {
+    signaling: &'a SignalingClient,
+    mac: &'a str,
+    session_id: &'a str,
+}
+
+impl Drop for Abandoned<'_> {
+    fn drop(&mut self) {
+        self.signaling.unsubscribe(self.session_id);
+        let _ = self.signaling.send_signal(
+            self.mac,
+            self.session_id,
+            SignalPayload::Bye { reason: "abandoned".into() },
+        );
+    }
 }
 
 /// Mac side: answer `first` and run a link on the result.
