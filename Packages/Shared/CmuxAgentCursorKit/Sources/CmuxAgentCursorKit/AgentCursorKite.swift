@@ -100,6 +100,11 @@ public final class AgentCursorKite {
     private var nextEffect = 0
     /// The tip in the host's coordinates, once placed.
     public private(set) var tip: CGPoint?
+    /// When (media time) the running glide reaches ``tip``; now or earlier when none runs.
+    private var arrival: CFTimeInterval = 0
+    /// Seconds until the pointer is drawn at ``tip``: 0 unless a glide is on its way. Click
+    /// feedback waits this long, so a ripple plays where and when the pointer lands.
+    public var timeToArrival: CFTimeInterval { max(0, arrival - CACurrentMediaTime()) }
     /// The host layer's y axis points down (an `isFlipped` view's layer).
     public let yDown: Bool
     /// The pixel density every layer draws at.
@@ -238,22 +243,26 @@ public final class AgentCursorKite {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         body.removeAnimation(forKey: "glide")
+        body.removeAnimation(forKey: "drag")
         body.removeAnimation(forKey: "fade")
         body.position = point
         body.opacity = 1
         CATransaction.commit()
         tip = point
+        arrival = 0
     }
 
     /// Glides the tip to `point` (host coordinates) from where it is: the straight, critically
     /// damped Computer Use motion with a comet trail. Unplaced, or with `animated` false, it moves
-    /// at once. Returns the seconds the glide plays (0 when it jumped).
+    /// at once. Already there or on its way there, a running glide plays on. Returns the seconds
+    /// until the pointer arrives (0 when it jumped).
     @discardableResult
     public func glide(to point: CGPoint, animated: Bool, speed: Double) -> CFTimeInterval {
-        guard let from = tip, animated, hypot(from.x - point.x, from.y - point.y) >= 1 else {
+        guard let from = tip, animated else {
             place(at: point)
             return 0
         }
+        guard hypot(from.x - point.x, from.y - point.y) >= 1 else { return timeToArrival }
         let start = (body.presentation() ?? body).position
         let plan = GlideMotion().codexPlan(fromX: start.x, fromY: start.y, toX: point.x, toY: point.y, endHeading: 0)
         return play(plan, from: start, animated: true, speed: speed)
@@ -261,9 +270,11 @@ public final class AgentCursorKite {
 
     /// Plays `plan` (host coordinates; its samples end at the new tip) from `start`. A host with
     /// its own plan (a traced human path) uses this; ``glide(to:animated:speed:)`` makes one.
+    /// `trail` false draws no comet (a streamed human path: one short segment per sample).
     /// Returns the seconds it plays.
     @discardableResult
-    public func play(_ plan: GlidePlan, from start: CGPoint, animated: Bool, speed: Double) -> CFTimeInterval {
+    public func play(_ plan: GlidePlan, from start: CGPoint, animated: Bool, speed: Double,
+                     trail: Bool = true) -> CFTimeInterval {
         guard let last = plan.samples.last else { return 0 }
         let end = CGPoint(x: last.x, y: last.y)
         place(at: end)
@@ -272,7 +283,10 @@ public final class AgentCursorKite {
         let move = plan.positionAnimation(from: start)
         move.duration = plan.duration / max(speed, 0.25)
         body.add(move, forKey: "glide")
-        comet(along: [start] + plan.samples.map { CGPoint(x: $0.x, y: $0.y) }, duration: move.duration, speed: speed)
+        arrival = CACurrentMediaTime() + move.duration
+        if trail {
+            comet(along: [start] + plan.samples.map { CGPoint(x: $0.x, y: $0.y) }, duration: move.duration, speed: speed)
+        }
         return move.duration
     }
 
@@ -526,6 +540,18 @@ public final class AgentCursorKite {
         Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.dropEffect(id) } // main-proof: scheduled from the main actor, fires on the main run loop
         }
+    }
+
+    /// The tip moves to `point` without ending a running glide (a drag's own move follows it).
+    func moveTip(to point: CGPoint) { tip = point }
+
+    /// The pointer lands at ``tip`` at media time `time`.
+    func landAt(_ time: CFTimeInterval) { arrival = time }
+
+    /// Removes every effect layer now (a ripple or trail of a session the host no longer shows).
+    public func clearEffects() {
+        for layers in effectsShown.values { layers.forEach { $0.removeFromSuperlayer() } }
+        effectsShown.removeAll()
     }
 
     private func dropEffect(_ id: Int) {
