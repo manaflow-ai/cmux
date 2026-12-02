@@ -79,7 +79,7 @@ struct CloudStartChat {
             return AgentPaneReply.success(["machine": machine])
         } catch is CloudMoveFolder.Gone { // the card's own words, with no Retry: picking another folder is the way on
             return AgentPaneCloudFolderRefusal.missing.reply
-        } catch let needs as CloudMachineRoute.NeedsClaudeLogin { if await start.runsAgainOnConnection(after: needs, rerun: connectionRerun, setup: services.cloud.setup) { return await replyOnce(start, tab: tab, report: report, failed: &failed, connectionRerun: true) }; return await start.needsConnectionReply(needs.message, machine: needs.machine, setup: services.cloud.setup)
+        } catch let needs as CloudMachineRoute.NeedsMachineLogin { if await start.runsAgainOnConnection(after: needs, rerun: connectionRerun, setup: services.cloud.setup) { return await replyOnce(start, tab: tab, report: report, failed: &failed, connectionRerun: true) }; return await start.needsConnectionReply(needs.message, machine: needs.machine, setup: services.cloud.setup)
         } catch let needs as CloudMachineRoute.NeedsConnection { if await start.runsAgainOnConnection(after: needs, rerun: connectionRerun, setup: services.cloud.setup) { return await replyOnce(start, tab: tab, report: report, failed: &failed, connectionRerun: true) }; return await start.needsConnectionReply(needs.message, setup: services.cloud.setup) // its agent reaches no model there (cmux#45773)
         } catch is CloudMachineCap.RunHere { // the cap card's Run on This Mac: the page sends it here (cloudRun.ts)
             return AgentPaneReply.failure(code: CloudMachineCap.runHereCode, message: CloudMachineCap.runHereCode)

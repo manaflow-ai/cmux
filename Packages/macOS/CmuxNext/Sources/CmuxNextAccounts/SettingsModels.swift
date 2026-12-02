@@ -56,7 +56,7 @@ public final class SettingsModels {
     @ObservationIgnored var cloudGoogleLoginTimers: [String: DemandTimer] = [:]
     @ObservationIgnored var cloudGoogleLoginAttempts: [String: ClaudeLoginAttempt] = [:]
     @ObservationIgnored var cloudGoogleLoginCancellations: Set<String> = []
-    @ObservationIgnored var onCloudClaudeSignIn: (@MainActor (String) -> Void)?
+    @ObservationIgnored var onCloudSignIn: (@MainActor (String, String) -> Void)?
     @ObservationIgnored var presentClaudeCallback: CloudClaudeMachine.CallbackOpener?
     @ObservationIgnored var claudeLoginAttempts: [ClaudeLoginTarget: ClaudeLoginAttempt] = [:]
     @ObservationIgnored var claudeLoginCancellations: Set<ClaudeLoginTarget> = []
