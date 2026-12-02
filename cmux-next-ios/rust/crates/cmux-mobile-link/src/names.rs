@@ -86,7 +86,6 @@ host_services! {
     (PhonePage, "phone-page"),
     (PhoneFrames, "phone-frames"),
     (Tabs, "tabs"),
-    (Lan, "lan"),
 }
 
 /// One capability name and its one-line meaning.
