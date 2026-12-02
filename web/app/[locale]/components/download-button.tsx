@@ -160,7 +160,7 @@ export function DownloadButton({
             style={downloadStyle}
           >
             {macIcon}
-            {t("downloadForMac")}
+            {t("download")}
           </a>
         ) : (
           <Link
@@ -170,7 +170,7 @@ export function DownloadButton({
             style={downloadStyle}
           >
             {macIcon}
-            {t("downloadForMac")}
+            {t("download")}
           </Link>
         )}
 

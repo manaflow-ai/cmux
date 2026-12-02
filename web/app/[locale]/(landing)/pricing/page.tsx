@@ -128,11 +128,14 @@ export default async function PricingPage({
 }) {
   const { locale } = await params;
   const t = await getTranslations({ locale, namespace: "pricing" });
+  // The streamed shell must lay out the same cards as the personalized page
+  // that replaces it, or every load reflows the grid. Plus is offered to every
+  // visitor, so the shell shows it too.
   const fallback = {
     t,
     query: {},
     snapshot: unknownPlan,
-    goPlanEnabled: false,
+    goPlanEnabled: await isGoPlanEnabled(),
     pending: true,
   };
   const personalize = (section: "individual" | "team" | "comparison") => (
