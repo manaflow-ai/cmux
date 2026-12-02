@@ -1020,6 +1020,9 @@ impl IdleWatch {
     }
 }
 
+/// The runtime's unpark hook (`cli/entry.rs`, beside `runtime_stall::unparked`): a worker woke.
+pub(crate) fn runtime_unparked() {}
+
 /// Whether any worker of the runtime is unparked now: tokio counts each park and each unpark of a
 /// worker, from 0 for a worker that starts awake, so an even count is a worker awake.
 fn workers_running(metrics: &tokio::runtime::RuntimeMetrics) -> bool {
