@@ -23,12 +23,24 @@ class Test(unittest.TestCase):
     def test_routing(self):
         names = lambda ch: [g[0] for g in mod.selected(ch)]
         self.assertEqual(names(["README.md", "docs/x.md"]), [])
-        self.assertEqual(names(["cmux-tui/src/main.rs"]), ["No literal state roots (per-build isolation S7, cx-is1kf.8)"])
+        self.assertEqual(names(["cmux-tui/crates/sample/src/lib.rs"]),
+                         ["No literal state roots (per-build isolation S7, cx-is1kf.8)"])
         swift = names(["Packages/macOS/CmuxNext/Sources/A.swift"])
         self.assertEqual(sorted(swift), sorted(n for n, _, _ in mod.GUARDS
                                                if n not in ("XCStrings structure", "Localization parity")))
         self.assertIn("Reduce Motion audit", names(["webviews/src/x.tsx"]))
         self.assertNotIn("Main-thread concurrency", names(["webviews/src/x.tsx"]))
+
+    def test_state_root_guard_routes_only_on_its_input_directories(self):
+        guard = "No literal state roots (per-build isolation S7, cx-is1kf.8)"
+        for path in ("Packages/iOS/Package.swift", "cmux-tui/src/main.rs", "scripts/measure/launch-ready.sh"):
+            with self.subTest(path=path):
+                self.assertNotIn(guard, [g[0] for g in mod.selected([path])])
+        for path in ("Packages/macOS/CmuxUpdater/Sources/A.swift", "webviews/src/x.ts",
+                     "scripts/cmux-next/check-state-roots.sh", "scripts/cmux-next/state-roots-baseline.tsv",
+                     "scripts/cmux-next/classic-ids-baseline.d/entry.tsv"):
+            with self.subTest(path=path):
+                self.assertIn(guard, [g[0] for g in mod.selected([path])])
 
     def test_catalog_checks_route_on_any_catalog(self):
         # cmux#55708 (2026-11-27) dropped a catalog's "version" key under webviews/ and no pull request check saw it.

@@ -67,7 +67,8 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
      ["python3", "-I", S + "check-no-swiftui.py", "{root}"], ("Packages/", S + "check-no-swiftui")),
     ("No literal state roots (per-build isolation S7, cx-is1kf.8)",
      ["bash", S + "check-state-roots.sh", "{root}", "--strict-rows"],
-     ("Packages/", "cmux-tui/", "webviews/", "scripts/", S + "check-state-roots", S + "classic-ids-baseline")),
+     # check-state-roots.sh scans these directories. Its script and baselines also live under S.
+     ("Packages/macOS/", "cmux-tui/crates/", "webviews/", S)),
     ("Main-thread concurrency (main-actor work)",
      ["python3", "-I", S + "check-main-actor-work.py", "--root", "{root}"], (PKG, S + "check-main-actor-work")),
     # ci.yml's Fast static checks (scripts/verify-local.py) skips every pull request into feat-cmux-next, so these
