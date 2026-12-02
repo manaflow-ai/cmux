@@ -28,7 +28,7 @@ import os
 ///   spring;
 /// - `turn`: every main run-loop turn's busy time while a gesture is on (a step in the last 250 ms), `stepped=1` for the
 ///   turn of a step: the other turns are the work between steps (Chromium's tasks, timers);
-/// - facts reported later for a step (``ResizeStepTimes/note(_:ms:step:value:detail:)``: the resize fence's outcome).
+/// - facts reported later for a step (``ResizeStepTimes/note(_:ms:step:value:detail:)``: the resize fence's outcome);
 /// - `log_dropped` when more lines waited for the writer than it holds (``ResizeStepLines``): how many went, and the
 ///   steps and times of the first and last.
 ///

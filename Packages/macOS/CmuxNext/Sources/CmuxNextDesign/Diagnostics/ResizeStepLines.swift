@@ -21,7 +21,7 @@ import os
 /// waits at most for the writer's O(1) swap of the batch: the lock is held only to append one line or to take them all.
 nonisolated final class ResizeStepLines: Sendable {
     /// One line's fields, as ``ResizeStepLog/log(_:_:_:step:detail:)`` had them.
-    nonisolated struct Line: Sendable, Equatable {
+    nonisolated struct Line: Sendable {
         let kind: String
         let step: UInt64
         let phase: String
@@ -37,7 +37,7 @@ nonisolated final class ResizeStepLines: Sendable {
     }
 
     /// The lines dropped since the last batch was taken: how many, and the first and last one's step and time.
-    nonisolated struct Dropped: Sendable, Equatable {
+    nonisolated struct Dropped: Sendable {
         var lines = 0
         var firstStep: UInt64 = 0
         var firstAt: UInt64 = 0
@@ -67,22 +67,33 @@ nonisolated final class ResizeStepLines: Sendable {
 
     let capacity: Int
     private let queued = Mutex(Queued())
-    private let writer: DispatchQueue
+    private let writer = DispatchQueue(label: "com.cmuxterm.next.live-resize-log", qos: .utility)
     private let sink: @Sendable (String) -> Void
 
     /// - Parameters:
-    ///   - capacity: Lines waiting at most before one is dropped.
-    ///   - writer: The serial queue the lines are written on (a test passes its own, to hold it).
+    ///   - capacity: Lines waiting at most before one is dropped (at least 1: a queue that held none would drop every
+    ///     line unreported).
     ///   - sink: Writes one line.
-    init(capacity: Int = ResizeStepLines.defaultCapacity, writer: DispatchQueue? = nil, sink: @escaping @Sendable (String) -> Void) {
-        self.capacity = capacity
-        self.writer = writer ?? DispatchQueue(label: "com.cmuxterm.next.live-resize-log", qos: .utility)
+    init(capacity: Int, sink: @escaping @Sendable (String) -> Void) {
+        self.capacity = max(1, capacity)
         self.sink = sink
     }
 
-    /// The lines written as `logger`'s debug messages.
+    /// The lines written as `logger`'s debug messages, with ``defaultCapacity`` or a bench's own (``benchCapacity``).
     static func logging(to logger: Logger) -> ResizeStepLines {
-        ResizeStepLines { text in logger.debug("\(text, privacy: .public)") }
+        ResizeStepLines(capacity: benchCapacity ?? defaultCapacity) { text in logger.debug("\(text, privacy: .public)") }
+    }
+
+    /// DEBUG and bench builds: `CMUX_NEXT_RESIZE_LOG_CAPACITY` (a positive line count) sets a small queue, so a
+    /// streamed drag on a loaded Mac shows its drops and their `log_dropped` marker; nil otherwise, and in Release.
+    static var benchCapacity: Int? {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        guard let value = ProcessInfo.processInfo.environment["CMUX_NEXT_RESIZE_LOG_CAPACITY"].flatMap(Int.init),
+              value > 0 else { return nil }
+        return value
+        #else
+        return nil
+        #endif
     }
 
     /// Queues one line, stamped now. Returns at once: the write happens on the writer queue.
