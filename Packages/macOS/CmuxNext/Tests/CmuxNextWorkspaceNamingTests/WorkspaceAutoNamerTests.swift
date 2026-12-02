@@ -42,7 +42,7 @@ struct WorkspaceAutoNamerTests {
             turns.localHost = WorkspaceAutoNamerTests.host
         }
 
-        private static func snapshot(name: String, source: WorkspaceNameSource, revision: UInt64,
+        static func snapshot(name: String, source: WorkspaceNameSource, revision: UInt64,
                                      tabs: [TabSnapshot]) -> WorkspaceSnapshot {
             let pane = PaneSnapshot(id: 1, tabs: tabs)
             let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [pane])
@@ -63,15 +63,18 @@ struct WorkspaceAutoNamerTests {
                         generatedTitle: AgentTurnStates.title(summary, includingPrompt: false), detail: nil)
         }
 
-        lazy var namer: WorkspaceAutoNamer = {
-            let reader = WorkspaceAutoNameReader(
+        var reader: WorkspaceAutoNameReader {
+            WorkspaceAutoNameReader(
                 enabled: { [weak self] in self?.enabled ?? false },
                 isNewTabPage: { [weak self] _ in self?.isNewTabPage ?? true },
                 livePage: { _ in nil }, incognitoTitle: { _ in nil },
                 terminal: { tab in .init(kind: .terminal, userName: nil, title: tab.titleText,
                                          pageTitle: nil, url: nil, cwd: tab.cwd) },
                 turns: turns, hold: WorkspaceAutoNameHold())
-            return WorkspaceAutoNamer(
+        }
+
+        lazy var namer: WorkspaceAutoNamer = {
+            WorkspaceAutoNamer(
                 names: reader,
                 workspaces: { [weak self] in
                     guard let self, includesWorkspace else { return [] }
@@ -366,6 +369,66 @@ struct WorkspaceAutoNamerTests {
         fixture.includesWorkspace = true
         fixture.namer.apply(fixture.namer.pending())
         #expect(fixture.sent == ["First title", "First title"])
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func queuedRenameCannotCrossAReplacementBeforeMembershipRefresh() async throws {
+        let fixture = Fixture()
+        fixture.title("First title")
+        let store = DaemonStore()
+        let generation = DaemonGeneration(rawValue: "naming-boot")
+        let snapshot = Fixture.snapshot(name: "workspace-7", source: .auto, revision: 0, tabs: [Self.chat()])
+        let tree = DaemonTree(generation: generation, workspaces: [snapshot])
+        store.noteHandshake(DaemonIdentity(capabilities: [DaemonCapability.workspaceNameSource.rawValue],
+                                           generation: generation))
+        store.apply(snapshot: tree)
+        let firstWorkspace = try #require(store.workspaces.first)
+        let sends = AsyncStream<@MainActor @Sendable () -> Bool>.makeStream()
+        let worker = Task {
+            await WorkspaceAutoNamer.follow(
+                names: fixture.reader,
+                sources: { [.init(machineID: DaemonCommandScope.localMachine, store: store)] },
+                selection: { _, _ in nil },
+                rename: { _, _, _, maySend, _ in
+                    sends.continuation.yield(maySend)
+                    return true
+                })
+        }
+        defer { worker.cancel(); sends.continuation.finish() }
+        var iterator = sends.stream.makeAsyncIterator()
+        let firstSend = try #require(await iterator.next())
+        #expect(firstSend())
+
+        store.apply(snapshot: DaemonTree(generation: generation))
+        store.apply(snapshot: tree)
+        #expect(store.workspaces.first !== firstWorkspace)
+        #expect(!firstSend())
+
+        let secondSend = try #require(await iterator.next())
+        #expect(secondSend())
+        store.noteHandshake(DaemonIdentity(capabilities: [DaemonCapability.workspaceNameSource.rawValue],
+                                           generation: DaemonGeneration(rawValue: "next-boot")))
+        #expect(!secondSend())
+
+        worker.cancel()
+        await worker.value
+    }
+
+    @Test func namingWaitsForALiveTreeFromTheCurrentDaemon() {
+        let store = DaemonStore()
+        let first = DaemonGeneration(rawValue: "first")
+        let next = DaemonGeneration(rawValue: "next")
+        let capabilities = [DaemonCapability.workspaceNameSource.rawValue]
+        store.applyProvisional(snapshot: DaemonTree(generation: first))
+        store.noteHandshake(DaemonIdentity(capabilities: capabilities, generation: first))
+        #expect(WorkspaceAutoNamer.nameSourceGeneration(in: store) == nil)
+        store.apply(snapshot: DaemonTree(generation: first))
+        #expect(WorkspaceAutoNamer.nameSourceGeneration(in: store) == first)
+
+        store.noteHandshake(DaemonIdentity(capabilities: capabilities, generation: next))
+        #expect(WorkspaceAutoNamer.nameSourceGeneration(in: store) == nil)
+        store.apply(snapshot: DaemonTree(generation: next))
+        #expect(WorkspaceAutoNamer.nameSourceGeneration(in: store) == next)
     }
 
     @Test func aQueuedRenameIsDroppedWhenTheSettingTurnsOff() {

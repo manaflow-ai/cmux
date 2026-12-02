@@ -22,12 +22,13 @@ struct WorkspaceAutoNameMembershipTests {
         let remoteStore = remote.daemon.store
         let local = [Self.workspace(1), Self.workspace(2)]
         let remoteWorkspaces = (3...1_002).map(Self.workspace)
+        let generation = DaemonGeneration(rawValue: "naming-test")
         for store in [localStore, remoteStore] {
             store.noteHandshake(DaemonIdentity(capabilities: [DaemonCapability.workspaceNameSource.rawValue],
-                                               generation: DaemonGeneration(rawValue: "naming-test")))
+                                               generation: generation))
         }
-        localStore.apply(snapshot: DaemonTree(workspaces: local))
-        remoteStore.apply(snapshot: DaemonTree(workspaces: remoteWorkspaces))
+        localStore.apply(snapshot: DaemonTree(generation: generation, workspaces: local))
+        remoteStore.apply(snapshot: DaemonTree(generation: generation, workspaces: remoteWorkspaces))
 
         let initialLocalReads = localStore.workspaceListReads
         let initialRemoteReads = remoteStore.workspaceListReads
@@ -37,13 +38,13 @@ struct WorkspaceAutoNameMembershipTests {
             localStore.workspaceListReads > initialLocalReads && remoteStore.workspaceListReads > initialRemoteReads
         })
 
-        localStore.apply(snapshot: DaemonTree(workspaces: local.reversed()))
+        localStore.apply(snapshot: DaemonTree(generation: generation, workspaces: local.reversed()))
         let afterReorderLocal = localStore.workspaceListReads
         let afterReorderRemote = remoteStore.workspaceListReads
         for _ in 0..<80 { await Task.yield() }
         let reorderReads = (localStore.workspaceListReads - afterReorderLocal, remoteStore.workspaceListReads - afterReorderRemote)
 
-        localStore.apply(snapshot: DaemonTree(workspaces: local + [Self.workspace(1_003)]))
+        localStore.apply(snapshot: DaemonTree(generation: generation, workspaces: local + [Self.workspace(1_003)]))
         let afterAddLocal = localStore.workspaceListReads
         let afterAddRemote = remoteStore.workspaceListReads
         try #require(await Self.waitUntil { localStore.workspaceListReads > afterAddLocal })

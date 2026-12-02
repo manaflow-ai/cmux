@@ -33,11 +33,6 @@ public final class WorkspaceAutoNamer {
         }
     }
 
-    private nonisolated struct Membership: Equatable, Sendable {
-        let generation: DaemonGeneration
-        let revision: UInt64
-    }
-
     /// The identity and name state read immediately before an automatic rename.
     /// A target is supplied by the App so the naming module never conflates a
     /// workspace with a machine header or routes a remote row to the local daemon.
@@ -180,50 +175,7 @@ public final class WorkspaceAutoNamer {
         await run(updates: ObservationStream({ ObservationTrigger(self.workspaces()) })) { $0.value }
     }
 
-    /// Follows machine topology separately from membership so a change on one
-    /// machine does not read other stores. A reorder keeps the same membership.
-    public static func follow(
-        names: WorkspaceAutoNameReader,
-        sources: @escaping @MainActor @Sendable () -> [Source],
-        selection: @escaping @MainActor (WorkspaceModel, PaneModel) -> String?,
-        rename: @escaping @MainActor (DaemonStore, Target, String, @escaping @MainActor @Sendable () -> Bool,
-                                      @escaping @MainActor @Sendable () -> Void) -> Bool
-    ) async {
-        var watches: [ObjectIdentifier: Task<Void, Never>] = [:]
-        defer { for watch in watches.values { watch.cancel() } }
-        for await sources in ObservationStream(sources) {
-            let listed = Set(sources.map { ObjectIdentifier($0.store) })
-            for id in watches.keys where !listed.contains(id) {
-                watches.removeValue(forKey: id)?.cancel()
-            }
-            for source in sources {
-                let id = ObjectIdentifier(source.store)
-                guard watches[id] == nil else { continue }
-                watches[id] = Task { // task-owner: cancelled when this store leaves sources or the follower ends
-                    let store = source.store
-                    let namer = WorkspaceAutoNamer(names: names, workspaces: {
-                        guard let generation = nameSourceGeneration(in: store) else { return [] }
-                        return store.workspaces.map {
-                            Shown(machineID: source.machineID, workspace: $0, supportsNameSource: true,
-                                  daemonGeneration: generation)
-                        }
-                    }, selection: selection, rename: { target, name, maySend, onFailure in
-                        rename(store, target, name, maySend, onFailure)
-                    })
-                    await namer.run(updates: ObservationStream {
-                        nameSourceGeneration(in: store).map { Membership(generation: $0, revision: store.workspaceSetRevision) }
-                    }) { _ in namer.workspaces() }
-                }
-            }
-        }
-    }
-
-    private static func nameSourceGeneration(in store: DaemonStore) -> DaemonGeneration? {
-        guard let identity = store.identity, identity.supports(DaemonCapability.workspaceNameSource.rawValue) else { return nil }
-        return identity.generation
-    }
-
-    private func run<Update: Sendable>(updates: ObservationStream<Update>, listedWorkspaces: (Update) -> [Shown]) async {
+    func run<Update: Sendable>(updates: ObservationStream<Update>, listedWorkspaces: (Update) -> [Shown]) async {
         var watches: [Slot: (shown: Shown, task: Task<Void, Never>)] = [:]
         defer {
             list([])
