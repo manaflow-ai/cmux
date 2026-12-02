@@ -3,6 +3,9 @@ extension DaemonStore {
     /// the store keeps (StoreIndex). It reads `workspaces` first, so a tracked
     /// caller still hears a workspace come or go.
     public func workspace(id: String) -> WorkspaceModel? {
+        #if DEBUG
+        workspaceLookupCount &+= 1
+        #endif
         _ = workspaces
         return index.workspacesByID[id]
     }

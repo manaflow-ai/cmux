@@ -65,13 +65,13 @@ enum EphemeralWorkspaces {
     /// Placements for ephemeral workspaces no window lists and no claim
     /// names: the incognito window waiting for one, else a new incognito
     /// window (a workspace another client made ephemeral).
-    static func placements(_ manager: WindowManager, live: [String], placements: [String: String]) -> [String: String] {
+    static func placements(_ manager: WindowManager, live: [String], placements: [String: String], isEphemeral: (String) -> Bool) -> [String: String] {
         guard manager.agentIncognito.creating.isEmpty else { return [:] } // an agent session's create claims its own first
         let registered = manager.registry.value
         var result: [String: String] = [:]
         var waiting = manager.pendingEphemeralWindows.filter { registered.window($0) == nil }
         for id in live where registered.owner(of: id) == nil && placements[id] == nil && !registered.discarding.contains(id) {
-            guard isEphemeral(id, manager) else { continue }
+            guard isEphemeral(id) else { continue }
             let window = waiting.isEmpty ? UUID().uuidString.lowercased() : waiting.removeFirst()
             manager.registry.apply { registry in
                 registry.markIncognito(window)
