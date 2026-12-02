@@ -328,7 +328,9 @@ fn a_backed_off_canary_wakes_no_runtime_worker() {
     let (before, after, status) = idle_canary(2, None, Duration::from_millis(1000));
     assert_eq!(before, after, "a worker woke on a quiet runtime: {status}");
     assert!(status["samples"].as_u64().unwrap() >= 1, "the watch recorded no look: {status}");
-    assert_eq!(status["maxMs"], 0.0, "{status}");
+    // No lag. The watch's first look can land while a worker still runs the canary's own start
+    // and wake it once (0.04 ms on cmux32): that is a poll, not a block.
+    assert!(status["maxMs"].as_f64().unwrap() < 5.0, "{status}");
     assert_eq!(status["periodMs"], CANARY_IDLE_PERIOD.as_millis() as u64, "{status}");
 }
 
