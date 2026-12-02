@@ -55,7 +55,8 @@ typedef enum {
   CMUX_SHIM_FIND_RESULT = 14,     // request = find id, a = count, b = active | final << 32
   CMUX_SHIM_CLOSE_REQUESTED = 15, // the page asked to close (window.close)
   CMUX_SHIM_TAB_EVENT = 16,       // request = cmux_tab_event_t, a = window id, b = value
-  CMUX_SHIM_POPUP = 17,           // s1 = url, a = WindowOpenDisposition, b = 1 with a user gesture
+  CMUX_SHIM_POPUP = 17,           // s1 = url, a = WindowOpenDisposition, b = 1 with a user gesture; request -1:
+                                  // a link's tab, inserted: a = window, b = AFTER_CREATED's opener packing
   // Reply to an async site call (ABI 3): request = the caller's reply id,
   // a = result (1 success, or the deleted cookie count), s1 = JSON.
   CMUX_SHIM_REPLY = 18,
@@ -732,6 +733,37 @@ CMUX_SHIM_EXPORT int cmux_shim_download_control(int download_id, int command);
 // it unanswered (no dismissal is recorded; Chromium ends it with the page).
 // Returns 0 when the prompt is not waiting.
 CMUX_SHIM_EXPORT int cmux_shim_permission_continue(int prompt_token, int result);
+// Page capture in the Screen Sharing helper (plans/cmux-next/browser-permissions-shared-helper.md;
+// CEFShim/src/shim_capture.mm). 1 when the engine takes captures from the host (the fork's external
+// capture API, fork version >= 42); without it every call below does nothing and screen sharing
+// stays in cmux. From cmux_shim_shutdown on, every call below does nothing too.
+CMUX_SHIM_EXPORT int cmux_shim_capture_supported(void);
+// The worker's lines, on the CEF UI (main) thread: each JSON line it sends ({"ready":..},
+// {"permissions":..}, {"sources":..}, {"error":..}, {"ended":..}, ...;
+// cmux-tui/crates/cmux-rd-host/src/browser_capture.rs), {"gone":{}} once its channel closed (it
+// exited, or refused this process), and last a NULL line: the shim is done with `context` (the
+// worker was replaced, or the shim shut down) and never passes it again.
+typedef void (*cmux_shim_capture_line_fn)(void* context, const char* line);
+// Makes the channel and frame port of a new worker, whose lines go to on_line(context, ...), and
+// returns the descriptor the host starts `cmux-screen-sharing __browser-capture` with, as its stdin
+// and stdout. A previous worker's captures end, its channel closes and its context gets its NULL
+// line. -1 on failure: the shim keeps nothing and never calls on_line.
+CMUX_SHIM_EXPORT int cmux_shim_capture_prepare(cmux_shim_capture_line_fn on_line, void* context);
+// The host started the worker as `pid` on that descriptor: the shim closes its own copy, says hello
+// and reads the worker. Returns 0 when nothing was prepared.
+CMUX_SHIM_EXPORT int cmux_shim_capture_attach(int pid);
+// Asks the worker: what 1 its grants, 2 macOS's Screen Recording prompt for the helper (then its
+// grants), 3 its displays and windows (request = the answer's id). The answer is a line.
+CMUX_SHIM_EXPORT int cmux_shim_capture_ask(int what, int request);
+// Answers a screen-share PERMISSION_PROMPT (prompt_token) with the person's pick: source is a
+// "display:<id>" or "window:<id>" the worker listed, label the name the page's track gets (UTF-8,
+// cut to 256 bytes at a character boundary, the engine's limit). Mints
+// that capture's single-use consent (60 s), registers it with the engine and grants the request
+// (video only). Returns 0, leaving the request waiting, when the prompt is not waiting, the source
+// is not one of those forms, no worker is attached or the engine refused the source.
+CMUX_SHIM_EXPORT int cmux_shim_display_capture_allow(int prompt_token, const char* source, const char* label);
+// Stops the screen captures of browser_id (the host's Stop Sharing).
+CMUX_SHIM_EXPORT void cmux_shim_browser_stop_capture(int browser_id);
 // Answers AUTH_PROMPT (token): a non-NULL user continues with user and password;
 // NULL cancels (the server's 401 page loads). Returns 0 when it is not waiting.
 CMUX_SHIM_EXPORT int cmux_shim_auth_continue(int token, const char* user, const char* password);

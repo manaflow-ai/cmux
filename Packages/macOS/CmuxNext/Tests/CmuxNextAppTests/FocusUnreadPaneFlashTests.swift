@@ -45,7 +45,7 @@ struct FocusUnreadPaneFlashTests {
     static func open(unreadKind: TabKind = .pty, agentChat: Bool = false) async throws -> Fixture {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]), keyWindowSource: { nil }, appActiveSource: { true },
-                                   heldKeyReplay: { event, _, _ in NSApp?.sendEvent(event) })
+                                   heldKeyReplay: { event, _, _ in NSApp?.sendEvent(event) }, memoryPressureSource: ManualMemoryPressureSource())
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false
         let store = services.machines.local.store
