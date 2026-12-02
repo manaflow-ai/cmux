@@ -728,7 +728,8 @@ CMUX_SHIM_EXPORT int cmux_shim_capture_attach(int pid);
 // grants), 3 its displays and windows (request = the answer's id). The answer is a line.
 CMUX_SHIM_EXPORT int cmux_shim_capture_ask(int what, int request);
 // Answers a screen-share PERMISSION_PROMPT (prompt_token) with the person's pick: source is a
-// "display:<id>" or "window:<id>" the worker listed, label the name the page's track gets. Mints
+// "display:<id>" or "window:<id>" the worker listed, label the name the page's track gets (UTF-8,
+// cut to 256 bytes at a character boundary, the engine's limit). Mints
 // that capture's single-use consent (60 s), registers it with the engine and grants the request
 // (video only). Returns 0, leaving the request waiting, when the prompt is not waiting, the source
 // is not one of those forms, no worker is attached or the engine refused the source.

@@ -87,6 +87,18 @@ std::unique_ptr<cmux_capture::Client> DetachClient(std::set<uint64_t>* devices) 
   return std::move(s.client);
 }
 
+// The fork keeps a track label of at most 256 bytes of UTF-8 and refuses a longer one
+// (cmux_browser_set_display_capture_source): a long window title is cut at a character boundary.
+std::string TrackLabel(const char* label) {
+  constexpr size_t kMaxLabelBytes = 256;
+  std::string text = label ? label : "";
+  if (text.size() <= kMaxLabelBytes) return text;
+  size_t end = kMaxLabelBytes;
+  while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
+  text.resize(end);
+  return text;
+}
+
 void EndDevices(const std::set<uint64_t>& devices, const char* reason) {
   for (uint64_t device : devices) FailDevice(device, reason);
 }
@@ -309,7 +321,8 @@ int cmux_shim_display_capture_allow(int prompt_token, const char* source, const 
     s.consents[consent.grant] = consent;
   }
   const int surface = kind == "display" ? 1 : 2;
-  if (!fork_api().browser_set_display_capture_source(browser_id, surface, consent.grant.c_str(), label ? label : "")) {
+  const std::string track_label = TrackLabel(label);
+  if (!fork_api().browser_set_display_capture_source(browser_id, surface, consent.grant.c_str(), track_label.c_str())) {
     std::lock_guard<std::mutex> hold(lock());
     state().consents.erase(consent.grant);
     return 0;
