@@ -51,15 +51,25 @@ struct SidebarActions: OptionSet {
 
 /// v1.1: a context-menu item that runs a closure (for `menuItemsFor`).
 final class SidebarMenuItem: NSMenuItem {
-    private let handler: () -> Void
-    init(title: String, image: NSImage? = nil, handler: @escaping () -> Void) {
+    private var handler: (() -> Void)?
+    /// cmux: Convenience, so the item keeps NSMenuItem's designated initializers: AppKit's copy of the item (or of its
+    /// menu) sends -init to this class, and with an own designated init that traps (manaflow-ai/cmux#72444).
+    convenience init(title: String, image: NSImage? = nil, handler: @escaping () -> Void) {
+        self.init(title: title, action: #selector(SidebarMenuItem.run), keyEquivalent: "")
         self.handler = handler
-        super.init(title: title, action: #selector(run), keyEquivalent: "")
         self.image = image
         target = self
     }
-    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-    @objc private func run() { handler() }
+    /// cmux: a copy runs the same handler, targeting itself.
+    override func copy(with zone: NSZone? = nil) -> Any {
+        let copy = super.copy(with: zone)
+        if let item = copy as? SidebarMenuItem {
+            item.handler = handler
+            if target === self { item.target = item }
+        }
+        return copy
+    }
+    @objc private func run() { handler?() }
 }
 
 /// v1.1: one row of a host's extra search section.

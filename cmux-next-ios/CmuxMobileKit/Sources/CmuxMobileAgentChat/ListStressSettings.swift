@@ -33,6 +33,9 @@ import Foundation
 ///   seconds (mock mode has no live refresh), for the pull-to-refresh rig (verify/pull-to-refresh.md).
 /// - `CMUX_MOBILE_LIST_PULL_TRACE=1` (with `LIST_PASSES=0`): log one `PULL` line per frame that changes:
 ///   the list's offset and top inset, the refresh wheel's and the search field's frames in the window.
+/// - `CMUX_MOBILE_LIST_READER_WATCH=1` (with `LIST_PASSES=0`): every display frame the person does not
+///   move the list, whether the row being read moved, as an invisible element "list.reader.watch"
+///   (`ListReaderWatch`; WorkspacesStressUITests reads it).
 /// - `CMUX_MOBILE_LIST_FLOOD=N` (workspaces, feed): a busy Mac through the real live path (`LiveFloodRig`):
 ///   N working agents whose titles change `CMUX_MOBILE_LIST_FLOOD_TITLE_HZ` times a second each (default 3),
 ///   a new workspace every `CMUX_MOBILE_LIST_FLOOD_ADD_SECONDS` (default 2) and a notification (a Feed item)
