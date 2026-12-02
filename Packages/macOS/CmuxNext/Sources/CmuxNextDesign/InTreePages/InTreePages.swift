@@ -156,12 +156,15 @@ public final class InTreePages {
     }
 
     #if DEBUG
-    /// Tests set the mode directly (the latch keeps the first value otherwise).
+    /// Tests set the mode directly (the latch keeps the first value otherwise). Live overlay hosts follow a change of
+    /// ``isActive``, as with ``engineResolved(_:)``, so a pinned test's restore leaves no window's overlays in the tree.
     public func setForTesting(requested: Bool?, engine: Engine = .unknown) {
+        let was = isActive
         latched = requested
         buildDefault = true
         source = "test"
         self.engine = engine
+        if isActive != was { WindowOverlayHost.inTreePagesActiveDidChange() }
     }
     #endif
 }

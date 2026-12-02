@@ -253,8 +253,8 @@ class Cmux:
             self.app.launch(timeout=180)
         except LaunchError as error:
             raise NotRun(f"cmux did not launch: {error.reason}") from error
-        self.in_tree_status = in_tree_mode.read(self.app.rpc)
-        problem = in_tree_mode.mismatch(self.in_tree, self.in_tree_status)
+        self.in_tree_requested, self.in_tree_status = self.in_tree, in_tree_mode.read(self.app.rpc)
+        problem = in_tree_mode.mismatch(self.in_tree_requested, self.in_tree_status)
         if problem:
             self.quit()
             raise NotRun(f"cmux: {problem}")
@@ -773,7 +773,7 @@ def cmux_row(bundle, out, server, screen, hz, row, load, run_index, note="", dis
     try:
         cmux = Cmux(bundle, os.path.join(out, "work", f"cmux-{row}-{load}-{run_index}"), server, screen).launch()
         base["gui_session"] = cmux.app.gui_session
-        base.update(in_tree_mode.record(Cmux.in_tree, cmux.in_tree_status))
+        base.update(in_tree_mode.record(cmux.in_tree_requested, cmux.in_tree_status))
         result = RUNNERS[row](cmux, server, hz, load == "load", random.Random(f"{row}-{load}-{run_index}"))
         fault = screen_fault(result, hz, display_wanted)
         if fault:

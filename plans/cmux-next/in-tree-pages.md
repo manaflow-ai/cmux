@@ -134,6 +134,10 @@ image-copy-menu, key-style-vim-newtab, new-tab-resume, new-tab-return-navigates,
   harnesses above measure the default. Until then the capture states
   `scripts/cmux-next/media/states/browser-shortcuts-{cmd-b,focus-mode,in-focus-mode}.json` fail their page keys on an
   in-tree build (`cmux-ci capture --state` sets no in-tree pin for them), so they wait on these routes.
+- The `debug.motion` page sampler (`CEFHostView+MotionSample`) reads a page's child window or layer-hosted root only.
+  With it reading the in-tree page view (its width and screen x), the frame-pacing golden run
+  (`scripts/ci/frame-pacing/golden.sh`, launched with `CMUX_IN_TREE_PAGES=0` and its mode in `in-tree.json`) drops its
+  pin and its Chromium gestures (browser_resize, split_resize) measure the default.
 - `InTreePages.shared` out of a static: one instance made in AppServices and passed to the overlay host factory, the
   browser, the layout and the responder gate (the removal named by arch exception `47146-in-tree-singletons`, whose
   trigger was this default).

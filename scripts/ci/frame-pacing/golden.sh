@@ -74,7 +74,10 @@ fi
 
 printf '{}\n' > "$out/cmux-next.json"
 rm -f "$socket"
-env CMUX_TAG="$tag" CMUX_NEXT_AGENT_PANE_MOCK=1 CMUX_NEXT_SOCKET_MODE=automation CMUX_NEXT_NO_ACTIVATE=1 \
+# In-tree Chromium pages off (on by default): the page sampler (debug.motion, CEFHostView+MotionSample) finds a page by
+# its child window or a layer-hosted root, and in tree there is neither, so the Chromium gestures would time nothing.
+# in-tree.json records the mode the app ran (debug.cef in_tree). plans/cmux-next/in-tree-pages.md, follow-ups.
+env CMUX_TAG="$tag" CMUX_IN_TREE_PAGES=0 CMUX_NEXT_AGENT_PANE_MOCK=1 CMUX_NEXT_SOCKET_MODE=automation CMUX_NEXT_NO_ACTIVATE=1 \
   CMUX_DEV_BACKEND_MODE=local CMUX_NEXT_AGENT_PANE_FULL_RATE=1 CMUX_NEXT_CONFIG_FILE="$out/cmux-next.json" \
   CMUX_NEXT_TEST_WINDOW_SCREEN=last CMUX_NEXT_TEST_WINDOW_FRAME=80,80,1100,720 \
   "$binary" >"$out/app.log" 2>&1 </dev/null &
@@ -84,5 +87,8 @@ if [ ! -S "$socket" ]; then
   echo "error: no socket at $socket" | tee "$out/error.txt"
   exit 0
 fi
+python3 "$here/app-rpc.py" "$socket" debug.cef 2>/dev/null \
+  | python3 -c 'import json, sys; print(json.dumps({"in_tree_requested": "off", "in_tree": json.load(sys.stdin).get("in_tree")}))' \
+  >"$out/in-tree.json" || printf '{"in_tree_requested": "off", "in_tree": null}\n' >"$out/in-tree.json"
 # golden.py drive waits for the window and for the launch layout to settle before its first scenario.
 python3 "$here/golden.py" drive "$socket" "$out"

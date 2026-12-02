@@ -46,8 +46,8 @@ def read(rpc):
     reply = rpc("debug.cef")
     if not isinstance(reply, dict) or not reply:
         return "unread: no reply"
-    if "in_tree" not in reply and reply.get("error"):
-        return f"unread: {str(reply['error'])[:200]}"
+    if "in_tree" not in reply and "error" in reply:  # a not-ok reply with no message is {"error": None}
+        return f"unread: {str(reply['error'] or 'an error with no message')[:200]}"
     return reply.get("in_tree")
 
 
