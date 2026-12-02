@@ -198,8 +198,20 @@ class Tree:
                     self.by_stem.setdefault(Path(f).parent.name, []).append(f)
 
     def read(self, path: str) -> str | None:
+        """A file's text. A tracked file a sparse checkout left off the disk is read from the index, so a sparse
+        clone and CI's full checkout reach the same files (a sparse lane once wrote a guard-reads.txt short
+        cmux-next-ios/verify/agentqa/aq.py, and CI's drift check failed on it)."""
         try:
             return (self.root / path).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            if path not in self.files:
+                return None
+            done = subprocess.run(["git", "show", f":{path}"], cwd=self.root, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL)
+            try:
+                return done.stdout.decode("utf-8") if done.returncode == 0 else None
+            except UnicodeError:
+                return None
         except (OSError, UnicodeError):
             return None
 

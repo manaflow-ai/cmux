@@ -1,0 +1,35 @@
+# hosted#1651: cmux#60636 and cmux#60912 changed files release-notary guards read and merged with the guards
+# skipped, because the routes that run a guard on a pull request were hand lists. The read lists
+# (ci/guard-reads.txt, ci/release-notary-reads.txt) are what guard-steps-reached and nightly-guards route on; this
+# step keeps them true (test_guard_read_paths: they match what the steps read) and keeps every route taking every
+# read (test_guard_filter_coverage: no gap beyond ci/guard-filter-gaps.txt, and the cmux#60636 fixture). Routed by
+# every guard read, so a change that adds one runs it.
+[step.guard-read-routes]
+job = "linux"
+# land_gate: --pr-scope keeps the read list's `**` globs, as nightly-guards' (ci_steps.named_input).
+land_gate = true
+# 85 s for the read lists, 60 s for the coverage pass on a 48-core host (2026-12-01).
+timeout = 600
+title = "Every file a guard reads runs that guard on a pull request (hosted#1651)"
+about = "the generated guard read lists match the steps, and guard-steps-reached, nightly-guards and the release-notary job route every read"
+inputs = [
+  "ci/guard-reads.txt",
+  "ci/release-notary-reads.txt",
+  "ci/guard-filter-gaps.txt",
+  "ci/steps.toml",
+  "ci/steps.d/*.toml",
+  ".github/workflows/ci-guards.yml",
+  "scripts/ci/guard_read_paths.py",
+  "scripts/ci/guard_step_inputs.py",
+  "scripts/ci/guard_filter_coverage.py",
+  "scripts/ci/ci_steps.py",
+  "scripts/ci/run_ci_guards.py",
+  "scripts/ci/detect_linux_guard_changes.py",
+  "tests/test_guard_read_paths.py",
+  "tests/test_guard_filter_coverage.py",
+]
+inputs_from = "ci/guard-reads.txt"
+run = '''
+python3 tests/test_guard_read_paths.py
+python3 tests/test_guard_filter_coverage.py
+'''
