@@ -328,6 +328,19 @@ extension AgentPaneView {
                 return menu.linkItems(for: url)
             },
             pathItems: { [weak self] path in self?.pathMenuItems(path) },
+            openSession: { [weak self] session, sender in
+                guard let self else { return }
+                AgentPanePersonInput.record(self.model.gestures, sources: self.eventSources)
+                AgentPaneOfferOpen.open(session, sender: sender, in: self.model)
+            },
+            goToSession: { [weak self] session, sender in
+                guard let self, let goTo = AgentPaneOfferOpen.goTo(session, sender: sender, in: self.model) else { return nil }
+                return { [weak self] in
+                    guard let self else { return }
+                    AgentPanePersonInput.record(self.model.gestures, sources: self.eventSources)
+                    goTo()
+                }
+            },
             sessionItems: { [weak self] session in self?.model.sessionMenuItems?(session) ?? [] },
             search: { [weak self] text in self?.model.onSearchWeb?(text) },
             pinChapter: { [weak self] rowId, sessionId in
