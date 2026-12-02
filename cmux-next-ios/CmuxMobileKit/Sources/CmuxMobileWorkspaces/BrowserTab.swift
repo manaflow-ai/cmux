@@ -37,8 +37,6 @@ public final class BrowserTabModel: BrowserTabState {
     public private(set) var isLoading = false
     public private(set) var progress: Double = 1
     public private(set) var snapshot: UIImage?
-    /// A snapshot was taken (`WorkspaceTabsSource` keeps it as the tab's last-known picture).
-    @ObservationIgnored var onSnapshot: (@MainActor (UIImage) -> Void)?
     /// Why the phone's page shows no page (a tab opened on the iPhone from the Mac):
     /// an address only the Mac can open, or a host this iPhone could not reach.
     public private(set) var problem: Problem?
@@ -541,9 +539,7 @@ public final class BrowserTabModel: BrowserTabState {
         guard webView.window != nil else { return }
         webView.takeSnapshot(with: nil) { [weak self] image, _ in
             MainActor.assumeIsolated {
-                guard let image, let self else { return }
-                self.snapshot = image
-                self.onSnapshot?(image)
+                if let image { self?.snapshot = image }
             }
         }
     }
@@ -802,14 +798,10 @@ struct BrowserPage: UIViewRepresentable {
     }
 }
 
-/// A browser tab's grid card: its last snapshot, else its last-known picture, else the page's background.
+/// A browser tab's grid card: its last snapshot, else a blank page.
 struct BrowserCard: View {
     let model: BrowserTabModel?
     var insets: EdgeInsets
-    /// The tab's last-known picture (`TabCardSnapshots`): shown until this launch has a snapshot.
-    var lastKnown: UIImage?
-    var lastKnownPixelWidth: Int = 0
-    var lastKnownPixelHeight: Int = 0
     /// The card's tab, for the UI tests' face probe (`TabCardFaceRecord`).
     var tabID: String?
     /// The page's host, for the site monogram (`SiteMonogram`, off by default).
@@ -824,17 +816,20 @@ struct BrowserCard: View {
                     Image(uiImage: image).resizable().interpolation(.medium)
                         .frame(width: geo.size.width, height: geo.size.width * image.size.height / max(1, image.size.width))
                 }
-            } else if lastKnown != nil || (lastKnownPixelWidth > 0 && lastKnownPixelHeight > 0) {
-                TabSnapshotPicture(image: lastKnown, pixelWidth: lastKnownPixelWidth, pixelHeight: lastKnownPixelHeight)
             } else if monograms, SiteMonogram.letter(host) != nil {
                 SiteMonogramFace(host: host)
+            } else {
+                Image(systemName: "globe")
+                    .font(.system(size: 72, weight: .light))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .placeholderBound("tabgrid.browser.globe", .milliseconds(1000))
             }
-            // No picture yet: the page's background, never a stand-in glyph (Leo, 2026-11-24, on
-            // a grid of globes: "wer need to chase all these placeholders doen and prevent them").
         }
         .modifier(TabCardFaceRecord(tabID: tabID,
-                                    face: model?.snapshot != nil ? "snapshot" : lastKnown != nil || (lastKnownPixelWidth > 0 && lastKnownPixelHeight > 0) ? "lastKnown"
-                                        : monograms && SiteMonogram.letter(host) != nil ? "monogram" : "nothing"))
+                                    face: model?.snapshot != nil ? "snapshot"
+                                        : monograms && SiteMonogram.letter(host) != nil ? "monogram" : "placeholder"))
     }
 }
 

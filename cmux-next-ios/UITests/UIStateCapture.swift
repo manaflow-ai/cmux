@@ -181,10 +181,8 @@ class UIStateCaptureCase: XCTestCase {
         }
         if let gallery = value("-cmux-mobile-recovery-gallery") { return "recoveryGallery.\(gallery)" }
         if args.contains("-cmux-mobile-browser-events") { return "browser.page" }
-        if args.contains("-CmuxMobileScreenSharingDemo") {
-            // Connected: the trackpad's notch shows; a locked or asleep Mac's notice once the picture is judged.
-            return args.contains("-CmuxMobileScreenSharingDemoSource") ? "screen.sourceNotice" : "screen.trackpad.handle"
-        }
+        // Connected: the trackpad's notch shows.
+        if args.contains("-CmuxMobileScreenSharingDemo") { return "screen.trackpad.handle" }
         if args.contains("-CmuxMobileTerminalDemo") || args.contains("-CmuxMobileDemo") { return "" }
         return nil
     }

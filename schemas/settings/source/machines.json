@@ -706,7 +706,7 @@
         {
           "key": "cloud.defaultMachineSize",
           "name": "defaultMachineSize",
-          "note": "The default size for new Cloud machines and pre-warmed spares (Settings > Cloud > Default Machine Size): `auto` uses the standard start shape (2 vCPU / 4 GB / 20 GB); `sm`/`md`/`lg`/`xl`/`2xl` pick a size on the Cloud ladder, gated by the account's plan (Plus up to 4 vCPU / 16 GB, Pro up to 8 vCPU / 32 GB, Max up to 16 vCPU / 64 GB; no cmux NEXT plan makes 2xl, classic Max does). Settings draws it as a plan-aware menu (webviews settings editors/DefaultMachineSizeEditor.tsx).",
+          "note": "The default size for new Cloud machines and pre-warmed spares (Settings > Cloud > Default Machine Size): `auto` uses the standard start shape (2 vCPU / 4 GB / 20 GB); `sm`/`md`/`lg`/`xl`/`2xl` pick a size on the Cloud ladder, gated by the account's plan (Plus up to 4 vCPU / 16 GB, Pro up to 8 vCPU / 32 GB, Max up to 32 vCPU / 64 GB). Settings draws it as a plan-aware menu (webviews settings editors/DefaultMachineSizeEditor.tsx).",
           "title": {
             "key": "settings.cloud.defaultMachineSize",
             "text": "Default Machine Size"
@@ -763,7 +763,7 @@
                 "key": "settings.choice.cloudMachineSize2xl",
                 "text": "2XL (32 vCPU · 64 GB)"
               },
-              "note": "32 vCPU / 64 GB / 128 GB (classic Max only; cmux NEXT Max stops at XL).",
+              "note": "32 vCPU / 64 GB / 128 GB (Max).",
               "swift_case": "twoXL"
             }
           ],
