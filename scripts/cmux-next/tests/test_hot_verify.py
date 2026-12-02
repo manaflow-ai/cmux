@@ -1460,43 +1460,158 @@ class RecycledCheckoutTest(unittest.TestCase):
             return subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True,
                                   env=env).stdout.strip()
         run("init", "-q")
+        (repo / ".gitignore").write_text("node_modules/\n")
         heads = []
         for n in range(3):
             (repo / "scripts/ci").mkdir(parents=True, exist_ok=True)
+            (repo / "webviews").mkdir(exist_ok=True)
             (repo / hv.ROUTE).write_text(f"# {n}\n")
             (repo / "other.txt").write_text(f"{n}\n")
+            (repo / "webviews/bun.lock").write_text("a\n" if n < 2 else "b\n")  # the third head changes the lockfile
             run("add", "-A")
             run("commit", "-qm", str(n))
             heads.append(run("rev-parse", "HEAD"))
         return repo, heads
 
+    def setUp(self):
+        self.addCleanup(hv.HELD.close)  # the in-use and pool locks a call takes for the rest of the process
+
+    def rules_trees(self, repo: Path, heads: list[str], sparse=None) -> list[Path]:
+        """rules_root for each head in turn, as separate processes: each one's locks go when it ends."""
+        trees = []
+        for n, head in enumerate(heads):
+            with unittest.mock.patch.object(hv, "base_tip", return_value=head), \
+                    unittest.mock.patch.object(hv, "RULES_SPARSE", sparse[n] if sparse else hv.RULES_SPARSE):
+                trees.append(hv.rules_root(repo))
+            hv.HELD.close()
+            os.utime(trees[-1], (len(trees) * 1000, len(trees) * 1000))
+        return trees
+
+    def web(self, *args, **kw) -> Path:
+        """web_checkout with web-bundle-key.py (absent from the test repo) naming no extra input."""
+        real = subprocess.run
+
+        def run(argv, *a, **k):
+            if any(str(arg).endswith("web-bundle-key.py") for arg in argv):
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return real(argv, *a, **k)
+        with unittest.mock.patch.object(hv, "WEB_SPARSE", ["/*"]), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+            return hv.web_checkout(*args, **kw)
+
+    def other_fd_lock(self, path: Path, how: int):
+        """PATH locked from another open file, as another process's look or rules read would hold it."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        held = open(path, "a")
+        self.addCleanup(held.close)
+        hv.fcntl.flock(held, how | hv.fcntl.LOCK_NB)
+
     def test_rules_root_reuses_the_oldest_tree_for_a_third_tip(self):
         with tempfile.TemporaryDirectory() as tmp, \
                 unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
             repo, heads = self.make_repo(Path(tmp))
-            trees = []
-            for head in heads:
-                with unittest.mock.patch.object(hv, "base_tip", return_value=head):
-                    trees.append(hv.rules_root(repo))
-                os.utime(trees[-1], (len(trees) * 1000, len(trees) * 1000))
+            trees = self.rules_trees(repo, heads)
             self.assertEqual(trees[2].name, heads[2])
             self.assertEqual((trees[2] / hv.ROUTE).read_text(), "# 2\n")
             self.assertFalse(trees[0].exists())
             self.assertTrue(trees[1].exists())
 
-    def test_web_checkout_moves_a_pooled_tree(self):
+    def test_a_recycled_rules_tree_takes_todays_sparse_patterns(self):
+        # Side effect 3: a tree made under older RULES_SPARSE kept them after `worktree move` + checkout.
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
+            repo, heads = self.make_repo(Path(tmp))
+            old, new = ["/scripts/"], ["/scripts/", "/other.txt"]
+            trees = self.rules_trees(repo, heads, sparse=[old, old, new])
+            self.assertFalse((trees[1] / "other.txt").exists())
+            self.assertFalse(trees[0].exists())  # the third tree is the first one, moved
+            self.assertEqual((trees[2] / "other.txt").read_text(), "2\n")
+
+    def test_a_rules_tree_another_process_reads_is_never_moved_or_removed(self):
+        # Side effect 4: rules_root's flock covered the move, not the callers reading a tree after it returned.
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
+            repo, heads = self.make_repo(Path(tmp))
+            trees = self.rules_trees(repo, heads[:2])
+            self.other_fd_lock(hv.rules_use(trees[0].parent, heads[0]), hv.fcntl.LOCK_SH)
+            trees += self.rules_trees(repo, heads[2:])
+            self.assertEqual((trees[0] / hv.ROUTE).read_text(), "# 0\n")
+            self.assertFalse(trees[1].exists())  # the oldest tree no one reads went to the new tip
+            self.assertEqual((trees[2] / hv.ROUTE).read_text(), "# 2\n")
+
+    def test_web_checkout_moves_a_pooled_tree_without_the_last_heads_leftovers(self):
+        # Side effect 2: a plain checkout carried edits to tracked files and left untracked files for the next head.
         with tempfile.TemporaryDirectory() as tmp:
             repo, heads = self.make_repo(Path(tmp))
-            pool = Path(tmp) / "pool"
-            with unittest.mock.patch.object(hv, "WEB_SPARSE", ["/*"]), \
-                    unittest.mock.patch.object(hv.subprocess, "run", return_value=unittest.mock.Mock(stdout="")):
-                first = hv.web_checkout(repo, heads[0], Path(tmp) / "s", pool)
-                marker = first / "marker"
-                marker.write_text("x")
-                second = hv.web_checkout(repo, heads[1], Path(tmp) / "s", pool)
+            pool, scratch = Path(tmp) / "pool", Path(tmp) / "s"
+            first = self.web(repo, heads[0], scratch, pool)
+            (first / "marker").write_text("x")
+            (first / "other.txt").write_text("edited\n")
+            (first / "webviews/node_modules").mkdir()
+            second = self.web(repo, heads[1], scratch, pool)
             self.assertEqual(first, second)
-            self.assertTrue(marker.exists())
+            self.assertFalse((second / "marker").exists())
             self.assertEqual((second / "other.txt").read_text(), "1\n")
+            self.assertTrue((second / "webviews/node_modules").is_dir())  # same lockfile: the packages stay
+
+    def test_a_head_with_another_lockfile_gets_its_packages_again(self):
+        # Side effect 2: web-overlay.sh installs only when node_modules is missing, so a moved tree kept the old ones.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, heads = self.make_repo(Path(tmp))
+            pool, scratch = Path(tmp) / "pool", Path(tmp) / "s"
+            first = self.web(repo, heads[1], scratch, pool)
+            (first / "webviews/node_modules").mkdir()
+            with unittest.mock.patch.object(hv.shutil, "which", return_value=None):
+                third = self.web(repo, heads[2], scratch, pool)
+            self.assertFalse((third / "webviews/node_modules").exists())  # the dev server's start installs anew
+            installs = []
+            (third / "webviews/node_modules").mkdir()
+            real = subprocess.run
+            with unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=lambda argv, *a, **k: (
+                        installs.append((argv, k.get("cwd"))) or subprocess.CompletedProcess(argv, 0, "", ""))
+                    if argv[0] == "bun" else real(argv, *a, **k)):
+                hv.refresh_packages(third, heads[0], heads[2])
+            self.assertEqual(installs, [(["bun", "install", "--frozen-lockfile"], third / "webviews")])
+
+    def test_a_pooled_tree_a_dev_server_still_serves_is_not_moved(self):
+        # Side effect 1: a kept or --watch dev server serves the pooled tree's files; moving it changes its head.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, heads = self.make_repo(Path(tmp))
+            pool, scratch = Path(tmp) / "pool", Path(tmp) / "s"
+            first = self.web(repo, heads[0], scratch, pool)
+            state = {"dev_server_tree": str(first), "dev_server_port": 5173, "dev_server_head": heads[0]}
+            with unittest.mock.patch.object(hv, "dev_server_answers", return_value=True):
+                second = self.web(repo, heads[1], scratch, pool, state)
+            self.assertEqual(second, scratch / "web-tree")
+            self.assertEqual((first / "other.txt").read_text(), "0\n")
+            self.assertEqual((second / "other.txt").read_text(), "1\n")
+            with unittest.mock.patch.object(hv, "dev_server_answers", return_value=False):
+                self.assertEqual(self.web(repo, heads[1], Path(tmp) / "s2", pool, state), first)
+
+    def test_another_look_of_the_side_holding_the_pool_gets_a_scratch_tree(self):
+        # Side effect 4: two looks of one side could check out two heads in one pooled tree at once.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, heads = self.make_repo(Path(tmp))
+            pool, scratch = Path(tmp) / "pool", Path(tmp) / "s"
+            self.other_fd_lock(pool / ".lock", hv.fcntl.LOCK_EX)
+            tree = self.web(repo, heads[0], scratch, pool)
+            self.assertEqual(tree, scratch / "web-tree")
+            self.assertFalse((pool / "web-tree").exists())
+
+    def test_a_pooled_trees_dev_server_is_kept_only_for_its_own_head(self):
+        # Side effect 1: the pooled path is the same for every head, so the path alone named the wrong head's server.
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": tmp}), \
+                unittest.mock.patch.object(hv, "dev_server_answers", return_value=True):
+            tree = Path(tmp) / "web-trees/side/web-tree"
+            state = {"dev_server_tree": str(tree), "dev_server_port": 5173, "dev_server_head": "a" * 40}
+            self.assertEqual(hv.kept_dev_server(state, tree, "a" * 40), 5173)
+            self.assertIsNone(hv.kept_dev_server(state, tree, "b" * 40))
+            self.assertIsNone(hv.kept_dev_server(state, tree))
+            # A person's own checkout: its path is its identity (its server serves its files live).
+            own = {**state, "dev_server_tree": "/tree"}
+            self.assertEqual(hv.kept_dev_server(own, Path("/tree"), "b" * 40), 5173)
 
 
 class KeptWebTest(unittest.TestCase):
@@ -1591,7 +1706,8 @@ class KeptDevServerTest(unittest.TestCase):
         served = [argv for argv in ran if Path(argv[0]).name == "web-overlay.sh"]
         self.assertEqual(len(served), 1)
         self.assertEqual(served[0][-1], "5173")
-        self.assertIn({"dev_server_tree": str(self.TREE), "dev_server_port": 5173}, remembered)
+        self.assertIn({"dev_server_tree": str(self.TREE), "dev_server_port": 5173, "dev_server_head": "a" * 40},
+                      remembered)
 
 
 class GoldenCopyTest(unittest.TestCase):
