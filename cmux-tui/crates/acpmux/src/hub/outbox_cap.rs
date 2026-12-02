@@ -20,6 +20,15 @@ pub const MAX_SETTLED: usize = 5_000;
 /// Measured: 73,000 receipts were 26 MB on disk, so 20,000 are about 7 MB.
 pub const MAX_SETTLED_RECEIPTS: usize = 20_000;
 
+/// At most this many deliveries open on their peer (`open_on_peer`: the peer took the message and
+/// its journal was not seen to hold it yet) kept at once. Each is a whole request tree in memory
+/// and in every snapshot, for up to 30 days, and nothing else bounded them: a daemon held 4,875 of
+/// them (18 MB of `outbox.json`) beside its 5,000 settled ones, 3,000 of them from the last day
+/// (2026-12-01). Past it ([`Book::cap_settled`]) the ones handed over longest ago stop being open:
+/// they stay `delivered` (the peer did take them) and leave with the settled ones, giving up only
+/// the resend a peer that lost its disk would get.
+pub const MAX_OPEN_ON_PEER: usize = 5_000;
+
 impl Book {
     /// Drops the settled deliveries past [`MAX_SETTLED`] (and the team receipts past
     /// [`MAX_SETTLED_RECEIPTS`]), the ones settled longest ago first. It runs only once a class is
@@ -30,6 +39,7 @@ impl Book {
         if self.deliveries.len() <= MAX_SETTLED + MAX_SETTLED / 10 {
             return dropped;
         }
+        self.cap_open();
         for (receipts, cap) in [(false, MAX_SETTLED), (true, MAX_SETTLED_RECEIPTS)] {
             let mut kept: Vec<(u64, &String)> = self
                 .deliveries
@@ -55,6 +65,34 @@ impl Book {
         dropped
     }
 
+    /// Closes the open deliveries past [`MAX_OPEN_ON_PEER`], the ones handed over longest ago
+    /// first, once the class is a tenth over; they become plain settled ones for the count bound.
+    fn cap_open(&mut self) {
+        let mut open: Vec<(u64, &String)> = self
+            .deliveries
+            .iter()
+            .filter(|(_, d)| d.open_on_peer && d.settled())
+            .map(|(id, d)| (d.created_at, id))
+            .collect();
+        if open.len() <= MAX_OPEN_ON_PEER + MAX_OPEN_ON_PEER / 10 {
+            return;
+        }
+        open.sort_unstable();
+        let close: Vec<String> =
+            open.iter().take(open.len() - MAX_OPEN_ON_PEER).map(|(_, id)| (*id).clone()).collect();
+        tracing::warn!(
+            closed = close.len(),
+            "open deliveries past their bound; no longer kept open"
+        );
+        for id in close {
+            if let Some(d) = self.deliveries.get_mut(&id) {
+                d.open_on_peer = false;
+                d.proof = None;
+            }
+            self.dirty.insert(id);
+        }
+    }
+
     /// How many changes that leave a delivery settled can pass before [`Self::cap_settled`]
     /// has anything to drop: it drops only from a class past its bound, and each such change
     /// grows a class by at most one. A busy daemon holding up to 20,000 receipts is always
@@ -66,7 +104,10 @@ impl Book {
             let count = if d.is_team_receipt() { &mut receipts } else { &mut settled };
             *count = count.saturating_add(1);
         }
-        room(settled, MAX_SETTLED).min(room(receipts, MAX_SETTLED_RECEIPTS))
+        let open = self.deliveries.values().filter(|d| d.open_on_peer && d.settled()).count();
+        room(settled, MAX_SETTLED)
+            .min(room(receipts, MAX_SETTLED_RECEIPTS))
+            .min(room(open, MAX_OPEN_ON_PEER))
     }
 }
 
