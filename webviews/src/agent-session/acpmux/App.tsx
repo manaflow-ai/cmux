@@ -1914,7 +1914,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// An agent CLI update on offer (hq#2569 #12): the model chip's dot and picker row, not a banner.
   const [updateOffer, setUpdateOffer] = useState<UpdateOffer>();
   // A fresh chat has no summary but its composer names a harness: read that harness's health so
-  // Log In works before the first send. Before acpmux lists harnesses, the catalog's first is read.
+  // Log In works before the first send. Before acpmux lists harnesses none is read (unknown, not a guess).
   const harnessesListed = useHarnessesListed();
   const healthHarness = composerHealthHarness(snapshot, pickerCatalog, harnessesListed);
   const healthLocal =
