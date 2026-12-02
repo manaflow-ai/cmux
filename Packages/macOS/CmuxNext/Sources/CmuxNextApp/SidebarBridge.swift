@@ -95,7 +95,7 @@ final class SidebarBridge {
         // The pages a row's click would show wake once the pointer rests on it (plans/cmux-next/hover-preload-DESIGN.md).
         container.sidebarView.onHoverWorkspace = { [weak self] id in
             guard let self, let window = self.state?.id else { return }
-            self.services.cache.hibernation?.noteWorkspaceHover(id?.rawValue, window: window)
+            self.services.cache.hibernation?.noteWorkspaceHover(id?.rawValue, window: window); self.services.windows.controller(for: window)?.prewarm.noteRow(id?.rawValue) // and its view, terminals, chats
         }
         container.sidebarView.resourceSource = services.resources
         container.sidebarView.hoverCards = services.hoverCards

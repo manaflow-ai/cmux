@@ -780,21 +780,28 @@ impl Hub {
             .and_then(Value::as_str)
             .filter(|mode| !super::start_mode::is_full_access(mode) || off.allows_full_access())
         {
-            let wire = {
+            let wire_standin = {
                 let meta = session.meta();
                 let family = crate::web_modes::family_of(&meta);
-                super::start_mode::standin_wire_mode(&family, &meta, mode)
-                    .unwrap_or(mode)
-                    .to_owned()
+                super::start_mode::standin_wire_mode(&family, &meta, mode).map(str::to_owned)
             };
+            let _synthetic_guard = (wire_standin.is_some()
+                && mode == super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
+            .then(|| session.begin_synthetic_full_access());
+            let wire = wire_standin.as_deref().unwrap_or(mode);
             if let Err(e) = child
                 .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": wire}))
                 .await
             {
                 tracing::warn!(session = %session.id, "replay mode {mode}: {}", e.message);
             } else {
-                self.write_mode_state(session, [ModeWrite::CurrentMode(json!(mode))]);
-                self.restore_mode_mark(session, mode);
+                let last =
+                    session.applied.lock().unwrap_or_else(|e| e.into_inner()).replay_mark.clone();
+                let mut writes = vec![ModeWrite::CurrentMode(json!(mode))];
+                if last.as_deref() == Some(mode) {
+                    writes.push(ModeWrite::MarkSetByCmux(mode.to_owned()));
+                }
+                self.write_mode_state(session, writes);
             }
         }
         let opts: Vec<(String, Value)> = saved
