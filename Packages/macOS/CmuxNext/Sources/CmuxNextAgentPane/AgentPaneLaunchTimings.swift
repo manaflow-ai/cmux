@@ -12,6 +12,16 @@ import os
 /// mark made before that is kept with its time until then.
 /// The relaunch-reconnect bench reads them (scripts/cmux-next/bench_relaunch_reconnect.py).
 public nonisolated final class AgentPaneLaunchTimings: Sendable {
+    public nonisolated enum ChatStage: String, Sendable {
+        case snapshotPainted = "snapshot_painted"
+        case composerVisible = "composer_visible"
+        case transcriptRead = "transcript_read"
+        case paintGateOpen = "paint_gate_open"
+        case heightsReleased = "heights_released"
+        case snapshotWaitingForRows = "snapshot_waiting_for_rows"
+        case snapshotRemoved = "snapshot_removed"
+    }
+
     // lint:allow singleton: one process-wide launch-mark recorder; marks come from any thread before the App
     // can hand an instance around (the host actor's acpmux lookup, the first page), 17 call sites.
     public static let shared = AgentPaneLaunchTimings()
@@ -21,6 +31,7 @@ public nonisolated final class AgentPaneLaunchTimings: Sendable {
         var listeners: [@Sendable (String) -> Void] = []
         var layoutSettled = false
         var inputEchoed = false
+        var chatStages: Set<ChatStage> = []
     }
 
     // Lock carve-out: a synchronous swap of the receiver, early marks and once-flags from any marking thread,
@@ -52,6 +63,13 @@ public nonisolated final class AgentPaneLaunchTimings: Sendable {
         }
         receiver?(name, date)
         for listener in listeners { listener(name) }
+    }
+
+    /// Only a measured launch records the page's restore milestones, once each.
+    func chatStage(_ stage: ChatStage, at date: Date) {
+        guard LaunchMarkSink.shared.isActive else { return }
+        guard state.withLock({ $0.chatStages.insert(stage).inserted }) else { return }
+        mark("agent_pane.restore.\(stage.rawValue)", at: date)
     }
 
     /// The first chat composer's echo of a typed key (`pane.inputEchoed`, webviews launchInputEcho.ts), once per

@@ -4,6 +4,20 @@ import Testing
 @testable import CmuxNextAgentPane
 
 @Suite struct AgentPaneRequestDescriptionTests {
+    @Test func launchStageAcceptsOnlyNamedMilestonesAndNumericTimes() {
+        let method = "pane.launchChatStage"
+        let valid = AgentPaneRequest(body: ["method": method, "params": ["stage": "snapshot_removed", "epochMs": 1532.5]])
+        #expect(valid == .launchChatStage(.snapshotRemoved, at: Date(timeIntervalSince1970: 1.5325)))
+
+        for params: [String: Any] in [
+            ["stage": "arbitrary", "epochMs": 1532.5],
+            ["stage": "snapshot_removed", "epochMs": true],
+            ["stage": "snapshot_removed", "epochMs": -1]
+        ] {
+            #expect(AgentPaneRequest(body: ["method": method, "params": params]) == .unsupported(method))
+        }
+    }
+
     @Test func descriptionsNeverIncludeAssociatedUserContent() {
         let secret = "secret-user-content-123"
         let requests: [AgentPaneRequest] = [

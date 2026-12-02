@@ -62,6 +62,7 @@ public nonisolated struct AgentPageOps {
             // The page's flicker detector (``AgentPageFlickerLog``): answered by ``onFlicker`` before
             // the model, never logged. Without it the page host's pages wrote no line of their own.
             AgentPageFlickerLog.method,
+            "pane.launchChatStage",
             // A chat's unsent prompts (``AgentPaneUnsentPrompts``): answered before the model, never logged.
             "chat.unsentPrompt.put", "chat.unsentPrompt.remove", "chat.unsentPrompts.get", "chat.rows.open", "chat.rows.close", "chat.rows.page", "chat.rows.blob", "chat.rows.taken",
         ].map { ($0, $0) })

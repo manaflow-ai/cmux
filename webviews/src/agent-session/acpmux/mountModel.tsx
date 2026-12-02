@@ -24,11 +24,13 @@ import { reportHostGlass } from "../../ui/glass/hostGlass";
 import { chatUnderHoverCard, hostGlassCover } from "./chatUnderGlass";
 import { installUiPointer, type UiPointerControl } from "./uiPointer/picker";
 import { reportChatSnapshot } from "./chatSnapshot/live";
+import { watchChatLaunchStages } from "./launchChatStages";
 import { PaneViewContext } from "./paneViewStore";
 
 // The chat's snapshot drew in the document's first frame (chatSnapshot/boot.ts): the host shows the
 // page now, before the handshake, instead of keeping its loading state until the rows are read.
 reportChatSnapshot(postNative);
+watchChatLaunchStages(postNative);
 
 // Inspect Element's page side (uiPointer/picker.ts), driven by the native own-window picker. Its
 // report goes on the normal host protocol so the shared page host and the legacy WKWebView use the
