@@ -10,6 +10,11 @@
 # .github/workflows/classic-deploy-guard.yml refusing the commit instead; its run
 # on that push names why. That guard judges only commits after the one cmux.com
 # serves, so commits already live do not block later deploys.
+#
+# A main commit with no Vercel deployment at all never reached this script.
+# Look for an open pull request whose head branch is main: Vercel then handles
+# main pushes as updates of that pull request and skipped most of them
+# (2026-11-22 to 2026-12-02, #50837).
 
 previous_sha="${VERCEL_GIT_PREVIOUS_SHA:-}"
 current_sha="${VERCEL_GIT_COMMIT_SHA:-HEAD}"
