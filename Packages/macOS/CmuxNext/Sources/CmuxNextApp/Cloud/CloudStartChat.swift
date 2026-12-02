@@ -86,17 +86,12 @@ struct CloudStartChat {
         } catch let refusal as CloudMoveCLI.StartChatPreflightRefusal { return refusal.reply // the repos inside it, another folder or none; no Retry
         } catch let refusal as AgentPaneCloudRepositoryRefusal { return refusal.reply } catch let locked as CloudSizeLocked { return locked.reply(planMax: nil) // a repository's clone: Connect GitHub, then Retry; a size the plan lacks: its upgrade
         } catch {
-            let move = error as? CloudMove.Failure, api = error as? CloudAPIError
+            let move = error as? CloudMove.Failure, plan = CloudMachineCreation.proRefusal(error) != nil
             let message = move?.message ?? (error as? ActionFailure)?.message ?? CloudStrings.startFailed(CloudStrings.errorText(error))
             services.cloud.logger.error("cloud start chat failed: \(message, privacy: .public) [\(String(reflecting: type(of: error)), privacy: .public): \(String(describing: error), privacy: .private)]")
-            // A failure a retry can help gets the card's Retry (and the pane's own bounded rerun first): a move's,
-            // or a Cloud call that timed out, went unreached or met a 502-504 or an owner timeout (error.rs
-            // `retryable`). Signed out on the way gets the sign-in card; a plan refusal keeps its code and the teams.
-            let plan = CloudMachineCreation.proRefusal(error) != nil
-            let retryable = move.map { $0.retry != nil || $0.sendAgain } ?? api?.isRetryable ?? false
-            let code = plan ? "cloud_plan_required" : move?.code ?? (api?.code == "not_signed_in" ? "not_signed_in" : "cloud_start_failed")
-            if !plan, move != nil || retryable { failed = .init(code: code, message: message, retryable: retryable) }
-            return AgentPaneReply.failure(code: code, message: message, details: plan ? AgentPaneCloudMachines.Plan.requiredDetails(services.cloud.auth.planRefusalTeams) : CloudStartCore().paneSurfaceDetails(code: move?.code, message: message), retryable: retryable, origin: "native")
+            let f = CloudStartCore().startFailure(plan: plan, message: message, move: move.map { ($0.code, $0.retry != nil || $0.sendAgain) }, api: error as? CloudAPIError) // its rule and why: there
+            if !plan, move != nil || f.retryable { failed = f }
+            return AgentPaneReply.failure(code: f.code ?? "", message: message, details: plan ? AgentPaneCloudMachines.Plan.requiredDetails(services.cloud.auth.planRefusalTeams) : CloudStartCore().paneSurfaceDetails(code: move?.code, message: message), retryable: f.retryable, origin: "native")
         }
     }
 
