@@ -176,9 +176,6 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
     public func moveTab(_ tab: WorkspaceTab, toPane pane: Int, in workspace: Workspace) async throws {
         try await backend(workspace.macID).moveTab(tab, toPane: pane, in: workspace)
     }
-    public func moveTab(_ tab: WorkspaceTab, toPane pane: Int, before anchor: WorkspaceTab?, in workspace: Workspace) async throws {
-        try await backend(workspace.macID).moveTab(tab, toPane: pane, before: anchor, in: workspace)
-    }
     public func setSplitRatio(_ split: Int, to ratio: Double, in workspace: Workspace) async throws {
         try await backend(workspace.macID).setSplitRatio(split, to: ratio, in: workspace)
     }
@@ -252,6 +249,12 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
                                  in workspace: Workspace) async throws -> WorkspaceTab {
         try await backend(workspace.macID).launchAgentTeams(teams, beside: tab, folder: folder, in: workspace)
     }
+    // The Mac's own session only (no idle stand-in): what its acpmux told this phone.
+    public func agentChatsRevision(on macID: String) -> Int { linked(macID)?.agentChatsRevision(on: macID) ?? 0 }
+    public func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges {
+        linked(macID)?.agentChatChanges(on: macID, since: revision) ?? AgentChatChanges(revision: revision, ids: [])
+    }
+    public func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive? { linked(macID)?.liveAgentChat(id, on: macID) }
 
     // MARK: TerminalChatBackend
 

@@ -181,9 +181,8 @@ pub(in crate::server::agent_session_attach) fn prewarm(
     writer: &MessageWriter,
 ) -> bool {
     let (surface, workspace_key, params) = raw.into_parts();
-    let workspace_key_ok = workspace_key
-        .as_deref()
-        .is_none_or(crate::workspace_registry::is_canonical_workspace_key);
+    let workspace_key_ok =
+        workspace_key.as_deref().is_none_or(crate::workspace_registry::is_canonical_workspace_key);
     if !workspace_key_ok || (surface.is_some() && workspace_key.is_some()) {
         return super::super::bad_field::refuse_field(writer, id, Some("workspace_key"));
     }
@@ -254,7 +253,7 @@ pub(in crate::server::agent_session_attach) fn prewarm(
     // The start's own folder, resolved as the start resolves it (`agent_session_start::start`):
     // an explicit folder, or with none picked the chat's own `~/chats/<id>`, made now as the
     // start would make it, so the start that follows runs in the folder its agent warmed in.
-    let Some(cwd) = match surface {
+    let Some(cwd) = (match surface {
         Some(surface) => super::super::agent_session_trust::owner_cloud_cwd(
             own,
             params.cwd.as_deref(),
@@ -263,7 +262,7 @@ pub(in crate::server::agent_session_attach) fn prewarm(
         )
         .or_else(|| params.cwd.clone()),
         None => params.cwd.clone(),
-    } else {
+    }) else {
         return super::super::bad_field::refuse_field(writer, id, Some("cwd"));
     };
     if let Err(refusal) = super::super::agent_session_trust::home_rule(&cwd, params.home_confirmed)
