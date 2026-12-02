@@ -1,5 +1,5 @@
-import { isWebPlusPlanEnabled } from "../../services/billing/goPlanFlag";
 import { AppPricingContent, type AppPlanSnapshot } from "./pricing-content";
+import { isWebPlusPlanEnabledImmediately } from "../../services/billing/goPlanFlag";
 
 export const unknownPlan: AppPlanSnapshot = {
   authenticated: false,
@@ -10,18 +10,14 @@ export const unknownPlan: AppPlanSnapshot = {
   email: null,
 };
 
-/**
- * Prices are immediately available. External purchase actions wait for request
- * context. The cards match the personalized page (Plus included) so the grid
- * does not reflow when it streams in.
- */
-export async function AppPricingFallback() {
+/** Prices are immediately available. External purchase actions wait for request context. */
+export function AppPricingFallback() {
   return (
     <AppPricingContent
       params={{ cmux_app: "1", cmux_distribution: "appstore" }}
       headersList={new Headers()}
       snapshot={unknownPlan}
-      goPlanEnabled={await isWebPlusPlanEnabled()}
+      goPlanEnabled={isWebPlusPlanEnabledImmediately()}
       pending
     />
   );

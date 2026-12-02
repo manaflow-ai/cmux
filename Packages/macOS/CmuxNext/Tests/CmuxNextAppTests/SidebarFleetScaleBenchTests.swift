@@ -81,6 +81,63 @@ import Testing
         print("FLEET-BENCH mixedSections machines=\(Self.machines) rows=\(personal.workspaces.count) pass_ms=\(String(format: "%.3f", passMs))")
     }
 
+    /// The walk `mixedSections` made before it walked only its own session's rows: every machine's rows, per machine.
+    static func everyRowMixedSections(_ workspaces: [WorkspaceModel], groups: [WorkspaceGroupModel], session: String,
+                                      personal: PersonalStore) -> [[String]] {
+        let all = personal.workspacesInOrder
+        let rows = personal.workspaces(session: session)
+        let ordered = personal.ordered(workspaces, session: session)
+        let known = Set(groups.map(\.id))
+        let byKey = Dictionary(ordered.map { (($0.key?.rawValue ?? $0.id), $0) }, uniquingKeysWith: { first, _ in first })
+        let membersByGroup = Dictionary(grouping: ordered.filter { rows[($0.key?.rawValue ?? $0.id)]?.group != nil }) { rows[($0.key?.rawValue ?? $0.id)]?.group }
+        let groupsAt = Dictionary(grouping: groups.filter { $0.topIndex != nil }) { $0.topIndex }
+        var sections: [[String]] = [], loose: [String] = []
+        func emit(_ group: WorkspaceGroupModel) {
+            let members = membersByGroup[group.id] ?? []
+            guard !members.isEmpty else { return }
+            if !loose.isEmpty { sections.append(["-"] + loose) }
+            loose = []
+            sections.append([group.id.rawValue] + members.map(\.id))
+        }
+        for (index, row) in all.enumerated() {
+            for group in groupsAt[index] ?? [] { emit(group) }
+            if row.sessionID == session, let workspace = byKey[row.workspaceKey.rawValue],
+               rows[(workspace.key?.rawValue ?? workspace.id)]?.group.map({ !known.contains($0) }) ?? true { loose.append(workspace.id) }
+        }
+        loose += ordered.filter { rows[($0.key?.rawValue ?? $0.id)] == nil }.map(\.id)
+        for group in groups where group.topIndex.map({ $0 >= all.count }) ?? true { emit(group) }
+        if !loose.isEmpty || sections.isEmpty { sections.append(["-"] + loose) }
+        return sections
+    }
+
+    /// Grouped rows on every machine, groups placed at row positions (some shared, past the end and unplaced): the
+    /// own-rows walk draws the sections the every-row walk drew, and the bench times both.
+    @Test func mixedSectionsWithGroupsMatchesEveryRowWalk() throws {
+        let personal = PersonalStore()
+        let groupIDs = (0..<40).map { WorkspaceGroupID(rawValue: "g\($0)") }
+        var rows = Self.rows()
+        for index in rows.indices where index % 3 == 0 { rows[index].group = groupIDs[index % groupIDs.count] }
+        personal.workspaces = rows
+        let count = rows.count
+        let groups = groupIDs.enumerated().map { offset, id in
+            WorkspaceGroupModel(WorkspaceGroupSnapshot(id: id, name: id.rawValue, index: offset,
+                                                       topIndex: offset % 7 == 0 ? nil : offset % 11 == 0 ? count + 5 : (offset * 977) % count))
+        }
+        let inputs = (0..<Self.machines).map { (Self.models($0), Self.session($0)) }
+        var before: [[[String]]] = [], after: [[[String]]] = []
+        let beforeMs = Self.time {
+            before = inputs.map { Self.everyRowMixedSections($0.0, groups: groups, session: $0.1, personal: personal) }
+        }
+        let afterMs = Self.time {
+            after = inputs.map { models, session in
+                PersonalSidebar.mixedSections(models, groups: groups, session: session, personal: personal, keepsEmptyGroups: false)
+                    .map { [$0.group?.id.rawValue ?? "-"] + $0.workspaces.map(\.id) }
+            }
+        }
+        print("FLEET-BENCH mixedSections-groups machines=\(Self.machines) rows=\(count) groups=\(groups.count) before_pass_ms=\(String(format: "%.3f", beforeMs)) after_pass_ms=\(String(format: "%.3f", afterMs))")
+        #expect(before == after, "the own-rows walk draws the sections every machine's rows drew")
+    }
+
     /// `MachineRegistry.withMachineIcons` over one header per machine, each a Cloud record in the home registry.
     @Test func withMachineIconsAtFleetScale() throws {
         _ = NSApplication.shared
