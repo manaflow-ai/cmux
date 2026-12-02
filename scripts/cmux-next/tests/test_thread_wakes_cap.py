@@ -42,6 +42,21 @@ class Cap(unittest.TestCase):
         self.assertIn("free", got["error"])
         run.assert_not_called()
 
+    def test_the_floor_is_the_size_cap_above_the_workers_hard_floor(self):
+        # cmux20-bench 2026-12-02: the only bench host holds 15-37 GiB free between steps, so a 30 GiB floor refused
+        # every trace there ("only 3 GiB free ... not recorded"). A trace writes at most MAX_BYTES (the size watch
+        # ends it there), so it needs that much above the 10 GiB a fleet worker keeps free (disk-policy hard_bytes).
+        self.assertEqual(thread_wakes.MIN_FREE, thread_wakes.MAX_BYTES + thread_wakes.WORKER_HARD_FLOOR)
+        with mock.patch.object(thread_wakes, "free_bytes", return_value=20 << 30), \
+                mock.patch.object(thread_wakes, "_run_bounded", return_value=(1, "")) as run:
+            thread_wakes.record(1, 5)
+        run.assert_called_once()
+        with mock.patch.object(thread_wakes, "free_bytes", return_value=13 << 30), \
+                mock.patch.object(thread_wakes, "_run_bounded") as run:
+            got = thread_wakes.record(1, 5)
+        self.assertIn("free", got["error"])
+        run.assert_not_called()
+
     def test_nothing_is_left_after_an_oversize_recording(self):
         made = []
         real = tempfile.mkdtemp
