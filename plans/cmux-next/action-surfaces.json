@@ -29949,7 +29949,7 @@
         "title_table" : "Localizable"
       },
       "palette_suggested" : null,
-      "title" : "Allow and Go to Next Waiting Agent",
+      "title" : "Allow, Then Next Waiting Agent",
       "title_key" : "action.agent.triage.answer",
       "title_table" : "ActionCatalog"
     },
