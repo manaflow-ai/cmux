@@ -78,7 +78,9 @@ import Testing
             let first = String(describing: fork.draws.first)
             #expect(fork.draws.first?.containerSize == CGSize(width: 361, height: 250),
                     "the draw-now call came before the page's view took the step's size: \(first)")
-            #expect(fork.draws.allSatisfy(\.mainThread))
+            // Out of #expect: its expansion of a rethrows call with a key path argument does not compile.
+            let onMain = fork.draws.allSatisfy(\.mainThread)
+            #expect(onMain, "a draw-now call ran off the main thread")
         }
     }
 
