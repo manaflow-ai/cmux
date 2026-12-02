@@ -8,22 +8,10 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 
 fn running_turn() -> TurnInfo {
-    TurnInfo {
-        trigger: false,
-        started_at: 1,
-        client: "test".into(),
-        prompt_preview: String::new(),
-        masked_preview: String::new(),
-        turn_id: "turn-busy".into(),
-        prompt_id: "prompt-busy".into(),
-        turn_seq: 1,
-        control: Control::Web,
-        doing: Default::default(),
-        notice: false,
-        persons: false,
-        accepted: true,
-        device: None,
-    }
+    let mut turn = TurnInfo::prompted("test", "", "turn-busy", "prompt-busy", Control::Web);
+    turn.started_at = 1;
+    turn.turn_seq = 1;
+    turn
 }
 
 #[tokio::test]
