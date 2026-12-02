@@ -255,6 +255,17 @@ class Api:
 # ---- the decision
 
 
+# glaeda's version-free owned Mac labels, the shape of pr_runner_pool.VERSION_FREE_LABEL (this script imports nothing
+# of the pickers; tests/test_nightly_next_stuck_run.py keeps the two patterns one).
+VERSION_FREE_LABEL = re.compile(
+    r"mac-(?:std|light|gui|gateway|sim|trusted-(?:xl|std|light|gui)|(?:nightly|dev|fast)(?:-(?:xl|light))?)")
+
+
+def owned_label(label: str) -> bool:
+    """A label of the owned Macs, whose queued jobs owned-pool recovery handles: glaeda-*, or a version-free one."""
+    return label.startswith("glaeda-") or bool(VERSION_FREE_LABEL.fullmatch(label))
+
+
 def started_job(job: Job) -> bool:
     """Whether GitHub records that this job acquired execution, rather than only being queued."""
     return job.started is not None and (job.status == "in_progress" or (
@@ -285,7 +296,7 @@ def stuck_job(run: Run, jobs: list[Job], now: dt.datetime) -> Job | None:
     # A queued owned build may be the dependency of an already-created signer.
     # Leave the entire run to owned-pool recovery rather than treating that signer
     # as proof that the run is stalled on a non-owned label.
-    if any(job.status == "queued" and any(label.startswith("glaeda-") for label in job.labels) for job in jobs):
+    if any(job.status == "queued" and any(owned_label(label) for label in job.labels) for job in jobs):
         return None
 
     # GitHub can create downstream job records before their dependencies complete. Using
@@ -294,7 +305,7 @@ def stuck_job(run: Run, jobs: list[Job], now: dt.datetime) -> Job | None:
     # even when that job is not this one's dependency; no workflow graph read is needed.
     completed = max((job.completed for job in jobs if job.completed is not None), default=None)
     stuck = [job for job in jobs if queued_without_runner(job)
-             and not any(label.startswith("glaeda-") for label in job.labels)
+             and not any(owned_label(label) for label in job.labels)
              and (now - max(job.created, completed or job.created)).total_seconds() / 60 >= STUCK_MINUTES]
     if stuck and all(job.status == "completed" or queued_without_runner(job) for job in jobs):
         return stuck[0]
@@ -332,7 +343,7 @@ def lost_job(job: Job) -> bool:
     """A job that ended failed or cancelled without ever getting a runner, on a label that is not owned."""
     return (job.status == "completed" and job.conclusion in ("failure", "cancelled", "timed_out")
             and job.runner is None and job.started is None
-            and not any(label.startswith("glaeda-") for label in job.labels))
+            and not any(owned_label(label) for label in job.labels))
 
 
 def rerun_lost(api: Api, tip: str, log: Callable[[str], None], warn: Callable[[str], None]) -> None:

@@ -93,7 +93,7 @@ The fast pass (nightly_fast_pass.py; Leo, 2026-11-25: "when can we get the next 
 pass way to go"): when everything between nightly-next's head and the tip is a safe fix (a few small commits,
 none on the release surface, CI, build or dependency files; the diff read from this checkout, the
 surface from main's .github/release-surface.txt), the even cadence is
-FAST_PASS_CADENCE_MINUTES (5) instead of 20. Nothing else changes: a running build still holds the next start.
+FAST_PASS_CADENCE_MINUTES (5) instead of 10. Nothing else changes: a running build still holds the next start.
 
 usage: nightly_next_rolling.py --repo OWNER/NAME --tip SHA [--window-minutes 10] [--cadence-minutes 20] [--slots N]
 Writes go=true|false, fast_pass=true|false and reason=... to $GITHUB_OUTPUT when it is set.
@@ -125,9 +125,12 @@ WINDOW_MINUTES = 10.0
 # promotion that may still start one). Replaying the 97 nightly-next push starts of 2026-11-23 12:00Z to
 # 2026-11-25 12:00Z: 25 starts came under 10 min after the one before (13 under 5); with 20 none comes under 20,
 # the median gap goes 25.1 -> 29.0 min, and the newest commit a start takes waits at most 19.6 min more (p50 0).
-# The tick's 5-minute cron runs the start that falls due. vars.NIGHTLY_NEXT_CADENCE_MINUTES overrides it; 0 is
-# the rule before it.
-CADENCE_MINUTES = 20.0
+# 20 then cost a landing up to 20 min of an idle wait before its build started: 2026-11-29 22:35-23:59Z, four
+# landings waited 12-21 min with the slot free, and a 20-30 min build left no landing inside the 30 min goal
+# (ask-f1544451a4, Leo: "within 30 minutes should be too"). 10 still spaces starts (none under 10 min apart) and
+# caps that wait at 10 min. The tick's 5-minute cron runs the start that falls due.
+# vars.NIGHTLY_NEXT_CADENCE_MINUTES overrides it; 0 is the rule before it.
+CADENCE_MINUTES = 10.0
 # A promotion run is created, decides and moves nightly-next in a few minutes;
 # one older than this that has not finished is stuck, not about to start a build.
 PROMOTION_MINUTES = 15.0
@@ -275,13 +278,29 @@ def retry_of(run: dict, head: str) -> bool:
             and (run.get("head_sha") or "").lower() == head.lower())
 
 
+def superseded_pending(run: dict, jobs: list[dict], published) -> bool:
+    """Whether an open push run holds nothing because its head is already in the feed and its nightly-next-one
+    never started: queued or pending with no runner. A promotion can then only get that pending job replaced,
+    and it would build a commit another run already published. 2026-11-30: push run 46511828638 of 0df778f
+    waited at nightly-next-one pinned to cmux15 from 21:02Z with no runner while dispatch run 46513535192
+    published 0df778f at 21:08Z; every tick read it as building ("every one of 2 slots is taken") and
+    nightly-next stood still for over an hour with 112 commits waiting (tick 46523052191)."""
+    if (run.get("head_sha") or "").lower() not in published:
+        return False
+    one = next((job for job in jobs if job.get("name") == ONE_JOB), None)
+    return (one is not None and one.get("status") in ("queued", "pending", "requested")
+            and not one.get("runner_name"))
+
+
 def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
            promotions: list[dict], oldest_waiting,
            window_minutes: float = WINDOW_MINUTES,
            promotion_minutes: float = PROMOTION_MINUTES,
            starts: list[dict] | None = None, slots: int = SLOTS,
-           cadence_minutes: float = CADENCE_MINUTES) -> tuple[bool, str]:
-    """(promote now, why). head: nightly-next's commit; head_runs: nightly.yml runs on nightly-next
+           cadence_minutes: float = CADENCE_MINUTES,
+           published: frozenset[str] | set[str] = frozenset()) -> tuple[bool, str]:
+    """(promote now, why). published: heads (lowercase) a completed nightly-next run of any event already
+    published (superseded_pending). head: nightly-next's commit; head_runs: nightly.yml runs on nightly-next
     for it; promotions: recent nightly.yml workflow_dispatch runs on main; oldest_waiting: the
     oldest feat-cmux-next commit after head and when it landed, None when nothing waits, or
     UNKNOWN (oldest_after); starts: recent nightly.yml push runs on nightly-next (any commit).
@@ -328,10 +347,34 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
                 pass
             open_runs.append(run)
         busy_count = 0
+        jobs_by_id: dict = {}
+
+        def jobs_once(run: dict) -> list[dict]:
+            if run.get("id") not in jobs_by_id:
+                jobs_by_id[run.get("id")] = jobs_of(run)
+            return jobs_by_id[run.get("id")]
+
+        def only_open_holder(retry: dict) -> bool:
+            """Whether no other open loop run holds the push group. A run whose nightly-next-one left the slot
+            (or finished) keeps running its tail but holds nothing: 2026-11-29, push run 46214298365 of b9665b95
+            left the slot at 02:25 and ran on to 02:33; tick 46215681987 at 02:27 counted two open runs, so it
+            did not skip the head's retry 46215755555 (in resolve), read it as building and promoted nothing.
+            That retry then left the slot too, and no nightly built from 02:25 to 02:55."""
+            if len(every_open) == 1:
+                return True
+            others = [run for run in open_runs if run is not retry]
+            if len(others) + 1 < len(every_open):
+                # An open run outside RUN_LOOKBACK is not read here: keep the old answer.
+                return False
+            return not any(watch.run_holds_group(run, jobs_once(run), now) and not leaving_slot(jobs_once(run))
+                           for run in others)
+
         for run in open_runs:
-            jobs = jobs_of(run)
-            if (oldest_waiting is not None and len(every_open) == 1 and retry_of(run, head)
-                    and not retry_may_be_replaced(jobs)):
+            jobs = jobs_once(run)
+            if oldest_waiting is not None and superseded_pending(run, jobs, published):
+                continue
+            if (oldest_waiting is not None and retry_of(run, head)
+                    and not retry_may_be_replaced(jobs) and only_open_holder(run)):
                 skipped_retry = True
                 continue
             # A finishing holder lets ONE run be promoted: only while no more loop runs are open than there are
@@ -636,8 +679,10 @@ def _evaluate_runs(now, repo, tip, head, local, api, window_minutes, slots, cade
         base = f"repos/{repo}/actions/workflows/nightly.yml/runs?"
         # One listing of nightly-next's recent runs, kept to the push group's (pushes and the loop's
         # retry dispatches, watch.holds_push_group): its head's runs, and the newest start.
-        recent = [run for run in api(base + urllib.parse.urlencode(
-            {"branch": "nightly-next", "per_page": 50}))["workflow_runs"] if watch.holds_push_group(run)]
+        listed = api(base + urllib.parse.urlencode({"branch": "nightly-next", "per_page": 50}))["workflow_runs"]
+        recent = [run for run in listed if watch.holds_push_group(run)]
+        published = {(run.get("head_sha") or "").lower() for run in listed
+                     if run.get("status") == "completed" and run.get("conclusion") == "success"} - {""}
     except Exception as error:  # noqa: BLE001
         why = (f"could not read the running builds ({error!r}); a nightly-next push run created in the last "
                f"{RUN_LOOKBACK.total_seconds() / 3600:g} h can't be ruled out, and a promotion while one waits at the push "
@@ -660,7 +705,7 @@ def _evaluate_runs(now, repo, tip, head, local, api, window_minutes, slots, cade
 
         return decide(now, head=head, head_runs=head_runs, jobs_of=jobs_of, promotions=promotions,
                       oldest_waiting=gap(), window_minutes=window_minutes,
-                      starts=recent, slots=slots, cadence_minutes=cadence_minutes)
+                      starts=recent, slots=slots, cadence_minutes=cadence_minutes, published=published)
     except Exception as error:  # noqa: BLE001
         if since_start is not None and since_start < window_minutes:
             print(f"::warning title=nightly-next rolling rule::could not read the running builds ({error!r}); "

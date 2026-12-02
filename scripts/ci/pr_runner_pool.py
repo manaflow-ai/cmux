@@ -347,6 +347,18 @@ ROLE_NAMES = ("root", "side", "gui")
 # rescue watches jobs on them (owned_pool_rescue.job_pool()) and the janitor's snapshot counts them
 # (queue_janitor.pool_load_snapshot()), so a placement or the rescue can tell a lane label that runs nothing.
 LANE_LABEL = re.compile(rf"glaeda-(?:aws-)?(?:session-|fast-|dev-|nightly-)(?:xl|std|light)-xcode-{XCODE_VERSION}")
+# glaeda's version-free labels (cmuxterm-hq RFD 0185; glaeda scripts/glaeda_fleet_labels.py unified_label()): every
+# owned runner also answers to one that names no Xcode, so a job on it runs the Xcode its lane pins
+# (CMUX_CI_XCODE_APP_*) on whichever Mac has it. Leo, 2026-11-26: "i've started thinking we want to have xcode 27.2
+# across the fleet standardized, no more old versions". glaeda folds root, side and pool runners into mac-std (std,
+# xl) or mac-light, and gui and session runners into mac-gui; gateway, sim, trusted, nightly, dev and fast keep their
+# own. So a version-free label is no pool to this picker (persistent() leaves it out: it names no role, and the
+# picker's slots count a pool's machines by role): like a lane label it is its own queue, which the rescue watches
+# (owned_pool_rescue.job_pool()) and the janitor's snapshot counts (queue_janitor.lane_label()), and a repository
+# variable may name it (runner_label_policy.py).
+VERSION_FREE_CLASS = {"mac-std": "std", "mac-light": "light", "mac-gui": "gui-std", "mac-gateway": "gateway"}
+VERSION_FREE_LABEL = re.compile(
+    r"mac-(?:std|light|gui|gateway|sim|trusted-(?:xl|std|light|gui)|(?:nightly|dev|fast)(?:-(?:xl|light))?)")
 # Capability labels glaeda puts on some runners of an owned pool, requested
 # beside the pool label, never alone. `glaeda-ios-sim`: a mini with an iOS
 # simulator role and an iOS 26.x runtime (ios_runner_pool.py). They are not
@@ -552,6 +564,17 @@ def nightly_dedicated(label: str) -> bool:
 def persistent(label: str) -> bool:
     """An owned pool: its machines outlive the job, so a queued job there can wait for good."""
     return bool(OWNED_LABEL.fullmatch(label or ""))
+
+
+def version_free(label: str) -> bool:
+    """One of glaeda's version-free owned Mac labels (VERSION_FREE_LABEL): owned machines, but no pool of this picker."""
+    return bool(VERSION_FREE_LABEL.fullmatch(label or ""))
+
+
+def version_free_class(label: str) -> str:
+    """The slot class a version-free label's runners are (VERSION_FREE_CLASS: std, light, gui-std, gateway), or ""
+    for one that has none (sim, trusted, nightly, dev, fast) and for any other label."""
+    return VERSION_FREE_CLASS.get(label or "", "")
 
 
 def sim_first(label: str) -> bool:
@@ -1122,6 +1145,7 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
         return {}, [f"{SLOTS_VARIABLE} is not a JSON object or a whole number"]
     match = XCODE_APP.search(pr_xcode_app or "")
     counted, by_class, problems = {}, {}, []
+    free: dict[str, int] = {}
     # A full label is more specific than its class, even when its own count is
     # invalid: that entry is reported, never replaced by the class count.
     explicit = {str(label) for label in data if persistent(str(label))}
@@ -1135,6 +1159,11 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
                             "as the pool's machines less its root runners")
         elif label in CAPABILITY_LABELS:
             continue
+        elif version_free_class(label):
+            # A version-free label's runners (mac-std: every std root, side and pool runner): counted as given. It
+            # names no Xcode, so it is never one of the pin's pools (owned_pools()) and takes no part in the pin
+            # check below; pool() reads it as that label's capacity.
+            free[label] = count
         elif persistent(label):
             counted[label] = count
         elif OWNED_LABEL.fullmatch(f"glaeda-{label}-xcode-0"):
@@ -1147,7 +1176,8 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
                                 "names no Xcode version to pair it with")
         else:
             problems.append(f"{SLOTS_VARIABLE} entry {label!r} is not an owned pool label "
-                            "(glaeda-[root-|gui-]<class>-xcode-<version>) or class (std, light, xl, root-std, gui-std, ...)")
+                            "(glaeda-[root-|gui-]<class>-xcode-<version>), class (std, light, xl, root-std, gui-std, ...) "
+                            "or version-free label (mac-std, mac-light, mac-gui, mac-gateway)")
     # A full label is more specific than its class, so it wins.
     counted = {**by_class, **counted}
     for label, count in list(counted.items()):
@@ -1159,7 +1189,18 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
             problems.append(f"{SLOTS_VARIABLE} gives {label} {count} {kind} runners, more than the "
                             f"{machines} machines of {pool_label(label)}")
             del counted[label]
-    return counted, problems
+    # The picker only takes labels for the pin's Xcode (owned_pools()), so slots that all name another
+    # version read as no owned machines: every owned PR job goes to Blacksmith and the media tour, which
+    # never falls back, is skipped (2026-11-28: CMUX_CI_XCODE_APP_PR moved to Xcode_27.2 while every slot
+    # still named 26.6; nightly media runs from 22:26Z toured nothing).
+    if match and counted:
+        suffix = f"-xcode-{match.group(1)}"
+        if not any(label.endswith(suffix) for label in counted):
+            versions = sorted({label.rsplit("-xcode-", 1)[1] for label in counted if "-xcode-" in label})
+            problems.append(f"{SLOTS_VARIABLE} names owned pools only for Xcode {', '.join(versions)}, but "
+                            f"{PR_XCODE_VARIABLE} pins Xcode {match.group(1)}, so no owned pool routes; "
+                            "move the pin back or give the pin's labels their machines")
+    return {**counted, **free}, problems
 
 
 def pool(snapshot: Mapping[str, Any], label: str, owned_slots: Mapping[str, int] | None = None) -> Mapping[str, int]:
@@ -1175,7 +1216,7 @@ def pool(snapshot: Mapping[str, Any], label: str, owned_slots: Mapping[str, int]
               for key in ("queued", "running", "reserved_queued", "oldest_queued_minutes", "committed")}
     if "future" in entry:
         counts["future"] = int(entry.get("future") or 0)
-    counts["capacity"] = (int((owned_slots or {}).get(label) or 0) if persistent(label)
+    counts["capacity"] = (int((owned_slots or {}).get(label) or 0) if persistent(label) or version_free(label)
                            else BLACKSMITH_CAPACITIES.get(label, POOL_CAPACITY))
     counts["cold"] = int(cold(label))
     return counts

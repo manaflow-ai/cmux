@@ -17,8 +17,8 @@ permissions:
   contents: read
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   validate:
@@ -38,6 +38,9 @@ jobs:
     # On a reused runner every later job would inherit that.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write # The tailnet join for the Claude login pool (.github/actions/claude-pool).
     env:
       CMUX_PORT: "3000"
       # GhosttyKit comes prebuilt; skip the ghostty CLI helper zig build.
@@ -54,6 +57,19 @@ jobs:
           ref: ${{ github.ref }}
           persist-credentials: false
           submodules: recursive
+
+      # The streamed claude session uses the pool's logins instead of the one shared token when the pool answers;
+      # '' keeps the token. Same client path as the other Claude workflows and AutoCloud: tailnet identity -> sr2.
+      - name: Reach the Claude login pool
+        id: pool
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/claude-pool
+        with:
+          oauth-client-id: ${{ vars.CLAUDE_POOL_TS_OIDC_CLIENT_ID }}
+          audience: ${{ vars.CLAUDE_POOL_TS_OIDC_AUDIENCE }}
+          # A secret, not a variable: the runner masks a secret's value in this public log, and prints a variable's in the step header.
+          pool-url: ${{ secrets.CLAUDE_POOL_URL }}
 
       - name: Select Xcode
         # Canonical fleet selector: ranks by macOS SDK version (picks 26.x over
@@ -265,8 +281,10 @@ jobs:
           # natively; codex/opencode/pi get FAKE per-provider auth (seeded below)
           # so each resumes its own recorded model (no DeepSeek fallback).
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CLAUDE_POOL_URL: ${{ steps.pool.outputs.base-url }}
         run: |
           set -euo pipefail
+          if [ -n "${CLAUDE_POOL_URL:-}" ]; then export ANTHROPIC_BASE_URL="$CLAUDE_POOL_URL" ANTHROPIC_AUTH_TOKEN=subrouter2; unset CLAUDE_CODE_OAUTH_TOKEN; fi
           export PATH="/tmp/idbvenv/bin:$HOME/.bun/bin:$PATH"
           # Prereqs: idb on PATH + the web backend still serving sign-in/pairing.
           command -v idb >/dev/null || { echo "::error::idb not on PATH"; exit 1; }
@@ -289,6 +307,7 @@ jobs:
           # Push the agent auth into the GUI session env BEFORE launching so the
           # workspace shells (and the agents they run) inherit it.
           [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && launchctl setenv CLAUDE_CODE_OAUTH_TOKEN "$CLAUDE_CODE_OAUTH_TOKEN" || true
+          [ -n "${ANTHROPIC_BASE_URL:-}" ] && launchctl setenv ANTHROPIC_BASE_URL "$ANTHROPIC_BASE_URL" && launchctl setenv ANTHROPIC_AUTH_TOKEN "$ANTHROPIC_AUTH_TOKEN" || true
           # The fresh CI runner boots in Light Mode, so cmux resolves a LIGHT
           # terminal theme and streams a white background -> the phone shows white
           # bands on unpainted cells. Force cmux to a dark appearance for the
@@ -342,3 +361,5 @@ jobs:
           rm -f "$HOME/.secrets/cmuxterm-dev.env"
           rmdir "$HOME/.secrets" 2>/dev/null || true
           launchctl unsetenv CLAUDE_CODE_OAUTH_TOKEN 2>/dev/null || true
+          launchctl unsetenv ANTHROPIC_BASE_URL 2>/dev/null || true
+          launchctl unsetenv ANTHROPIC_AUTH_TOKEN 2>/dev/null || true

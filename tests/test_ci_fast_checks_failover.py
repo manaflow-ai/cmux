@@ -154,7 +154,9 @@ class FastChecksFailoverTests(unittest.TestCase):
         self.assertIn("needs.admit.outputs.runner", line, line.strip())
         self.assertNotIn("CI_CONTROL_RUNNER", line, line.strip())
         self.assertNotIn("RUNNER_POOLS", line, line.strip())
-        self.assertIn("blacksmith-8vcpu-ubuntu-2404", line, line.strip())
+        # An empty admit output falls back to the owned fleet through the overflow switch (Blacksmith retired, Leo
+        # 2026-11-29).
+        self.assertIn("vars.CI_OVERFLOW_LINUX || 'cmux-linux'", line, line.strip())
 
     def test_the_linux_pool_is_selected_from_the_live_pool_variable(self) -> None:
         line = checks_runs_on()
@@ -210,6 +212,10 @@ class FastChecksFailoverTests(unittest.TestCase):
         self.assertRegex(text, r"sparse-checkout: \|\n\s+scripts/ci/fast_checks_runner\.py\n\s+scripts/ci/pr_runner_pool\.py")
         # pr_runner_pool imports github_spend at load (#34270): without it every admit step failed.
         self.assertRegex(admission, r"\n\s+scripts/ci/github_spend\.py\n")
+        # The #52730 pin imports deadline_http at load, and reads the published census (its fleet tallies) first:
+        # #34270's live read saw 500 of the fleet group's ~3,700 registrations, none online (run 46049698131).
+        self.assertRegex(admission, r"\n\s+scripts/ci/deadline_http\.py\n")
+        self.assertIn("CI_RUNNER_STATE: ${{ vars.FAST_CHECKS_LIVE_CENSUS != '1' && vars.CI_RUNNER_STATE || '' }}", admission)
         self.assertIn("needs: admit", text)
         self.assertIn("if: startsWith(needs.admit.outputs.runner, 'blacksmith-')", text)
 
