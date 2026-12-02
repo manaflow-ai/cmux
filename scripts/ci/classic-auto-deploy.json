@@ -111,6 +111,10 @@
     "seed_baseline_note": "the merge of #40119, where this guard landed: the baseline until its first green push run",
     "vercel_project": "cmux",
     "production_domain": "cmux.com",
+    "ensure_projects": [
+      {"project": "cmux", "domain": "cmux.com"},
+      {"project": "cmux-staging", "domain": "cmux-staging.vercel.app"}
+    ],
     "teammates": [
       {"login": "austinywang", "id": 38676809},
       {"login": "azooz2003-bit", "id": 67667005},
