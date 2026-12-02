@@ -6,6 +6,9 @@ import type { MachineBoot, MachineDriver } from "./types.ts";
 
 const MACHINE_MAIN = resolve(import.meta.dir, "../../../../apps/machine/src/main.ts");
 
+/** Env names a machine never inherits: the control plane's own secrets. */
+const CONTROL_SECRET = /^(CLOUD_TS_.*(KEY|TOKEN|SECRET|PASSWORD).*|FREESTYLE_API_KEY)$/;
+
 /**
  * Machines as local processes, each with its own home folder. For development and for
  * measuring the platform's own overhead: "boot" is a process start, pause is SIGSTOP (memory
@@ -28,9 +31,14 @@ export class LocalDriver implements MachineDriver {
   private spawn(providerId: string, boot: MachineBoot) {
     const home = this.home(providerId);
     mkdirSync(home, { recursive: true });
+    // A local machine is a process of this computer and takes its environment, except the
+    // control plane's own secrets (the platform model keys, the operator token, the GitHub
+    // App key, the provider key): a machine never holds those.
+    const inherited: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !CONTROL_SECRET.test(k)) inherited[k] = v;
     const proc = Bun.spawn(["bun", MACHINE_MAIN], {
       env: {
-        ...process.env,
+        ...inherited,
         BUN_OPTIONS: "",
         CLOUD_TS_LOCAL: "1",
         CLOUD_TS_CONTROL: boot.controlUrl,

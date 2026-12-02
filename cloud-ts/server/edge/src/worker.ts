@@ -37,7 +37,10 @@ export function createWorker(cfg: WorkerConfig = {}) {
       }
 
       // The two trusted headers are always set or removed here; a caller cannot supply them.
-      const fwd = new Request(url.toString(), req);
+      // The body is read here, not streamed on: an answer that does not read it (an unknown
+      // route, a refusal) would otherwise fail the stream after the response, as an uncaught error.
+      const body = req.body && !req.headers.has("upgrade") ? await req.arrayBuffer() : undefined;
+      const fwd = new Request(url.toString(), { method: req.method, headers: req.headers, body });
       fwd.headers.set(TEAM_HEADER, team);
       if (principal) fwd.headers.set(PRINCIPAL_HEADER, principal);
       else fwd.headers.delete(PRINCIPAL_HEADER);

@@ -319,7 +319,7 @@ test("AutoCloud: when the computer goes away mid-work, Cloud takes the chat over
   local.stop();
   const again = await presence(client, { hostId: "mac-2", state: "awake", chats: [{ id: chatId, working: true }] });
   expect(again.actions.filter((a) => a.chatId === chatId).map((a) => a.action)).toEqual(["stop_local"]);
-});
+}, 20_000); // a machine boot, a restore and a harness load: over the 5 s default when the whole suite runs
 
 test("a chat is its owner's, and chunks are checked", async () => {
   const other = moveFeature({ sweepMs: 0 });

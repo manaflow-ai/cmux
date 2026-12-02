@@ -203,7 +203,11 @@ export function compactEvents(events: StoredEvent[]): StoredEvent[] {
   return out;
 }
 
-/** The newest turn of a thread, built from its events in order. */
+/**
+ * The newest turn of a thread, built from its events in order. A prompt sent while a turn runs
+ * does not start a turn: it waits in the queue (`queue` events) or steers the running turn, so
+ * a turn's end is the chat's end only when nothing is queued behind it.
+ */
 class Turn {
   reply = "";
   ended = false;
@@ -214,6 +218,7 @@ class Turn {
   queue: QueuedPrompt[] = [];
   options: SessionOptions | undefined;
   prompted = false;
+  private over = false; // a turn ended and another follows from the queue
   lastSeq: number;
   firstTextAt: number | undefined;
   constructor(since: number) {
@@ -226,10 +231,18 @@ class Turn {
     const ev = e.ev;
     switch (ev.t) {
       case "user":
+        if (this.prompted && !this.ended) return; // queued behind the running turn, or steered into it
         this.reply = "";
         this.ended = false;
         this.stop = this.error = this.permission = this.question = undefined;
         this.prompted = true;
+        return;
+      case "turn_start":
+        if (this.over) {
+          this.over = false;
+          this.reply = "";
+          this.stop = undefined;
+        }
         return;
       case "text":
         this.firstTextAt ??= performance.now();
@@ -258,9 +271,10 @@ class Turn {
         this.options = ev.options;
         return;
       case "turn_end":
-        this.ended = true;
         this.stop = ev.stop;
         this.permission = this.question = undefined;
+        if (this.queue.length) this.over = true;
+        else this.ended = true;
         return;
       case "error":
         this.error = ev.message;
@@ -405,8 +419,7 @@ export class Ops {
   }
 
   /**
-   * The newest turn's state. `since` undefined: read the whole log and take the turn after the
-   * last user message. Waits up to `waitMs` for it to settle (ended, failed, a permission card,
+   * The newest turn's state. `since` undefined: read the whole log and take its newest turn. Waits up to `waitMs` for it to settle (ended, failed, a permission card,
    * or, with no prompt outstanding, the agent being ready).
    */
   private async turn(threadId: string, a: { since?: number; waitMs: number; onText?: (s: string) => void; thread?: ThreadInfo }) {
@@ -418,10 +431,9 @@ export class Ops {
         Promise.all([this.client.events(threadId, 0), this.client.thread(threadId)]),
       );
       thread = t;
-      let from = 0;
-      for (const e of events) if (e.ev.t === "user") from = e.seq - 1;
-      turn = new Turn(from);
-      for (const e of events) turn.feed(e, a.onText);
+      turn = new Turn(0);
+      for (const e of events) turn.feed(e);
+      if (turn.reply) a.onText?.(turn.reply);
     } else turn = new Turn(a.since);
     let timedOut = false;
     if (a.waitMs > 0 && !(a.since === undefined && settled(turn.state(thread)))) {
@@ -1415,7 +1427,7 @@ function limitsView(r: LimitsResponse) {
 
 function exitOf(s: TurnState, timedOut: boolean): number {
   if (s === "failed") return EXIT.failed;
-  if (s === "permission_waiting") return EXIT.usage;
+  if (s === "permission_waiting" || s === "question_waiting") return EXIT.usage;
   return timedOut ? EXIT.timeout : EXIT.ok;
 }
 

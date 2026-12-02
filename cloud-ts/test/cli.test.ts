@@ -99,6 +99,31 @@ test("a turn that outlasts --timeout exits 3, and interrupt ends it", async () =
   expect(ended.json()).toMatchObject({ state: "ended", stop: "cancelled" });
 });
 
+test("a prompt sent during a turn is queued: state lists it, unqueue drops it, --wait answers the queued turn's reply; harness ls", async () => {
+  const short = Array.from({ length: 60 }, (_, i) => `w${i}`).join(" "); // about 1.2 s at 10 ms a token
+  const started = (await cli(["start-chat", "--agent", "echo", "-p", short, "--json"])).json<{ thread_id: string }>();
+  const id = started.thread_id;
+  const dropped = (await cli(["chat", "send", id, "never runs", "--json"])).json<{ prompt_id: string }>();
+  expect(dropped.prompt_id).toMatch(/^p_/);
+  const second = cli(["chat", "send", id, "Reply with exactly: second", "--wait", "--json"]);
+  let state: { state: string; queued?: { prompt_id: string; text: string }[] } = { state: "" };
+  for (const end = Date.now() + 5000; Date.now() < end && (state.queued?.length ?? 0) < 2; await Bun.sleep(30)) state = (await cli(["chat", "state", id, "--json"])).json();
+  expect(state.state).toBe("running");
+  expect(state.queued?.map((q) => q.text)).toEqual(["never runs", "Reply with exactly: second"]);
+  expect((await cli(["chat", "unqueue", id, dropped.prompt_id, "--json"])).json()).toMatchObject({ unqueued: true });
+  // The wait does not end with the first turn: it answers the queued prompt's own turn.
+  const r = await second;
+  expect(r.code).toBe(0);
+  expect(r.json()).toMatchObject({ state: "ended", reply: "second" });
+  const after = (await cli(["chat", "state", id, "--json"])).json<{ state: string; reply: string; queued?: unknown }>();
+  expect([after.state, after.reply, after.queued]).toEqual(["ended", "second", undefined]);
+  expect((await cli(["chat", "read", id])).stdout).not.toContain("echo: never runs");
+
+  const hs = (await cli(["harness", "ls", "--json"])).json<{ harnesses: { id: string; available: boolean }[] }>().harnesses;
+  expect(hs.map((h) => h.id)).toEqual(expect.arrayContaining(["claude", "codex"]));
+  expect((await cli(["chat", "config", id, "--json"])).code).toBe(2);
+});
+
 test("machine verbs: new, ls, exec, pause, resume, snapshot, rm, and exit codes", async () => {
   const made = (await cli(["machine", "new", "--name", "dev", "--size", "small", "--json"])).json<{ machine_id: string; name: string; size: string }>();
   expect(made).toMatchObject({ name: "dev", size: "sm" });

@@ -31,6 +31,11 @@ const BIN = join(TMP, "bin", "cloud-ts");
 const OPERATOR = `op-${newId("t")}`;
 const PLATFORM_KEY = "sk-platform-anthropic-SMOKE-SECRET";
 const FAKE_ACP = `bun ${join(ROOT, "test", "fake-acp-session.ts")}`;
+const FAKE_RICH_ACP = `bun ${join(ROOT, "test", "fake-acp.ts")}`;
+// AcpHost reads its adapter command from this process's env: the local harness session the Move
+// step makes must be the fake, never the real Claude Code.
+process.env.CLOUD_TS_CLAUDE_ACP = FAKE_ACP;
+const STEP_MS = 180_000;
 const PW = { alice: "correct horse battery", bob: "staple battery horse" };
 
 // ---------- small helpers ----------
@@ -83,7 +88,9 @@ function makeRepo(dir: string, files: Record<string, string>): string {
 const procs = new Set<Bun.Subprocess>();
 const stops: (() => unknown)[] = [];
 function spawn(cmd: string[], o: { env?: Record<string, string | undefined>; cwd?: string; stdin?: "pipe" | "ignore" } = {}) {
-  const p = Bun.spawn(cmd, { cwd: o.cwd ?? ROOT, env: { ...process.env, BUN_OPTIONS: "", ...o.env }, stdin: o.stdin ?? "ignore", stdout: "pipe", stderr: "pipe" });
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries({ ...process.env, BUN_OPTIONS: "", ...o.env })) if (v !== undefined) env[k] = v;
+  const p = Bun.spawn(cmd, { cwd: o.cwd ?? ROOT, env, stdin: o.stdin ?? "ignore", stdout: "pipe", stderr: "pipe" });
   procs.add(p);
   void p.exited.then(() => procs.delete(p));
   return p;
@@ -334,9 +341,9 @@ const S: {
   env?: { name: string };
 } = {};
 
-type Step = { name: string; fn: () => Promise<void>; always?: boolean };
+type Step = { name: string; fn: () => Promise<void>; always?: boolean; ms?: number };
 const steps: Step[] = [];
-const step = (name: string, fn: () => Promise<void>, always = false) => void steps.push({ name, fn, always });
+const step = (name: string, fn: () => Promise<void>, always = false, ms?: number) => void steps.push({ name, fn, always, ms });
 const savedToken = (who: string, url: string) => (JSON.parse(readFileSync(join(cfgDir(who), "config.json"), "utf8")) as { servers: Record<string, { token: string }> }).servers[url]!.token;
 const LONG = Array.from({ length: 1500 }, (_, i) => `w${i}`).join(" ");
 
@@ -371,6 +378,9 @@ step(
       CLOUD_TS_LIFECYCLE_SWEEP_MS: "200",
       ECHO_TOKEN_MS: "10", // a long prompt is a turn long enough to interrupt
       CLOUD_TS_CLAUDE_ACP: FAKE_ACP, // the "claude" harness here is the repo's fake ACP agent
+      CLOUD_TS_PI_ACP: FAKE_RICH_ACP, // and "pi" is the fake with pickers, questions and steering
+      FAKE_ACP_FLAGS: "steer",
+      FAKE_ACP_STATE: join(TMP, "fake-acp"),
       CLOUD_TS_GITHUB_APP_ID: "4242",
       CLOUD_TS_GITHUB_APP_PRIVATE_KEY: S.gh.pem.replace(/\n/g, "\\n"),
       CLOUD_TS_GITHUB_API_URL: S.gh.api,
@@ -550,12 +560,17 @@ step("caps: a team at its machine limit is refused, and the limit lifts", async 
   eq((await cli(["limits", "set", "--team", a.team_id, "--max-machines", "0", "--json"], { ok: false })).code, 4, "a team admin cannot set its own caps");
   const set = await j(["limits", "set", "--team", a.team_id, "--max-machines", String(before.machines)], { who: "operator", token: OPERATOR });
   eq(set.max_machines, before.machines, "limits set by the operator");
-  const refused = await cli(["machine", "new", "--name", "over", "--json"], { ok: false });
-  assert(refused.code !== 0, "a machine over the cap was created");
-  has(refused.stderr, /limit/, "the refusal says why");
-  const chat = await cli(["start-chat", "--agent", "echo", "--no-pool", "-p", "x", "--json"], { ok: false });
-  assert(chat.code !== 0 || chat.json().state === "failed", `a chat that needs a new machine over the cap: ${chat.stdout}`);
-  eq((await j(["limits", "set", "--team", a.team_id, "--max-machines", "none"], { who: "operator", token: OPERATOR })).max_machines, null, "the cap lifts");
+  try {
+    const refused = await cli(["machine", "new", "--name", "over", "--json"], { ok: false });
+    assert(refused.code !== 0, "a machine over the cap was created");
+    has(refused.stderr, /limit/, "the refusal says why");
+    // A chat's machine is made after the request answers, so the refusal is the chat's failed start.
+    const chat = await cli(["start-chat", "--agent", "echo", "--no-pool", "-p", "x", "-w", "--json"], { ok: false });
+    assert(chat.code === 1 && chat.json().state === "failed", `a chat that needs a new machine over the cap: exit ${chat.code} ${chat.stdout}`);
+    has(String(chat.json().error), /limit/, "the chat's failure says why");
+  } finally {
+    eq((await j(["limits", "set", "--team", a.team_id, "--max-machines", "none"], { who: "operator", token: OPERATOR })).max_machines, null, "the cap lifts");
+  }
   const m = await j(["machine", "new", "--name", "under"]);
   await cli(["machine", "rm", m.machine_id, "--yes"]);
 });
@@ -602,6 +617,52 @@ step("chat permission: the card shows, the answer reaches the agent", async () =
   eq([done.state, done.reply], ["ended", "allowed"], "after allow");
 });
 
+step("harnesses: ls with pickers, chat config mid-chat, a question, queue, unqueue, steer", async () => {
+  const hs = (await j(["harness", "ls", "--probe", "pi"])).harnesses as { id: string; available: boolean; options?: { models?: string[]; modes?: string[] } }[];
+  const pi = hs.find((h) => h.id === "pi");
+  assert(pi?.available && pi.options?.models?.includes("beta") && pi.options.modes?.includes("plan"), `harness ls: pi is ${JSON.stringify(pi)}`);
+  assert(hs.some((h) => h.id === "claude") && hs.some((h) => h.id === "codex"), `harness ls: ${hs.map((h) => h.id)}`);
+  has((await cli(["harness", "ls"])).stdout, /pi\s+yes/, "harness ls as text");
+
+  const c = await j(["start-chat", "--agent", "pi", "--model", "beta", "-p", "!config", "-w"]);
+  has(String(c.reply), "model=beta", "the chat starts on the model asked for");
+  const cfg = await j(["chat", "config", c.thread_id, "--model", "haiku", "--effort", "high", "--mode", "plan"]);
+  eq([cfg.model, cfg.effort, cfg.mode], ["haiku", "high", "plan"], "chat config");
+  has((await cli(["chat", "send", c.thread_id, "-w", "!config"])).stdout, "model=haiku effort=high mode=plan", "the harness runs with the new settings");
+  eq((await cli(["chat", "config", c.thread_id], { ok: false })).code, 2, "chat config with nothing to change exits");
+
+  const asked = await cli(["chat", "send", c.thread_id, "-w", "!ask", "--json"], { ok: false });
+  const q = asked.json();
+  assert(asked.code === 2, `a turn waiting on a question exits 2, not ${asked.code}: ${asked.stdout.slice(0, 600)}`);
+  eq([q.state, q.question?.message], ["question_waiting", "Which database?"], "the question");
+  assert((q.question.fields as { key: string }[]).some((f) => f.key === "question_0"), `the question's fields: ${JSON.stringify(q.question.fields)}`);
+  await j(["chat", "answer", c.thread_id, q.question.request_id, "--content", '{"question_0":"SQLite"}']);
+  const answered = await j(["chat", "state", c.thread_id, "--wait", "20s"]);
+  eq(answered.state, "ended", "after the answer");
+  has(String(answered.reply), 'ask:accept:{"question_0":"SQLite"}', "the answer reached the agent");
+
+  await j(["chat", "send", c.thread_id, "!slow 240"]); // about 6 s unless steered or stopped
+  await until(async () => (await j(["chat", "state", c.thread_id])).state === "running", "the slow turn to run");
+  const sent = await j(["chat", "send", c.thread_id, "queued one"]);
+  has(String(sent.prompt_id), /^p_/, "send answers the prompt id");
+  const waiting = await until(async () => {
+    const s = await j(["chat", "state", c.thread_id]);
+    return s.queued?.length ? s : null;
+  }, "the prompt to show as queued");
+  eq([waiting.state, waiting.queued], ["running", [{ prompt_id: sent.prompt_id, text: "queued one" }]], "the queue");
+  await j(["chat", "unqueue", c.thread_id, sent.prompt_id]);
+  await until(async () => !(await j(["chat", "state", c.thread_id])).queued, "the queue to empty");
+  await j(["chat", "send", c.thread_id, "--steer", "go left"]);
+  const steered = await until(async () => {
+    const s = await j(["chat", "state", c.thread_id]);
+    return String(s.partial_reply ?? s.reply ?? "").includes("steered:go left") ? s : null;
+  }, "the steered prompt to reach the running turn");
+  assert(!String(steered.partial_reply ?? steered.reply).includes("queued one"), "the dropped prompt ran");
+  await j(["chat", "interrupt", c.thread_id]);
+  const end = (await cli(["chat", "state", c.thread_id, "--wait", "20s", "--json"], { ok: false })).json();
+  eq([end.state, end.stop], ["ended", "cancelled"], "the slow turn after interrupt");
+});
+
 step("start-chat in a repo (local file:// git), then chat cd to another", async () => {
   const one = makeRepo(join(TMP, "repos", "one"), { "one.txt": "first repo\n" });
   const two = makeRepo(join(TMP, "repos", "two"), { "two.txt": "second repo\n" });
@@ -620,16 +681,16 @@ step("start-chat in a repo (local file:// git), then chat cd to another", async 
 
 step("environment: create, build, start-chat from its snapshot; setup did not run again", async () => {
   const url = need(S.repoUrl, "the repo");
-  const made = await cli(["env", "new", "web", "--repo", url, "--setup", 'echo ran >> "$HOME/setup-runs"; echo deps > deps.txt', "--wait", "--timeout", "120s", "--json"], { ok: false });
+  const made = await cli(["env", "new", "web", "--repo", url, "--setup", "echo ran >> setup-runs; echo deps > deps.txt", "--wait", "--timeout", "120s", "--json"], { ok: false });
   assert(made.code === 0, `env new --wait exited ${made.code}: ${made.stderr.trim()} ${made.stdout.slice(0, 300)}`);
   const env = await j(["env", "show", "web"]);
-  assert(env.status === "ready" && env.snapshot_id, `env show: ${JSON.stringify(env).slice(0, 300)}`);
+  assert(env.status === "ready" && env.snapshot?.build_id, `env show: ${JSON.stringify(env)}`);
   has((await cli(["env", "log", "web"])).stdout, /./, "the build log");
   S.env = { name: "web" };
   for (const n of [1, 2]) {
     const c = await j(["start-chat", "--agent", "echo", "--environment", "web", "-p", `Reply with exactly: env ${n}`, "-w"]);
     eq(c.reply, `env ${n}`, "the reply");
-    const seen = (await cli(["machine", "exec", c.machine_id, "--cwd", c.cwd, "--", 'cat deps.txt; wc -l < "$HOME/setup-runs"'])).stdout.replace(/ /g, "");
+    const seen = (await cli(["machine", "exec", c.machine_id, "--cwd", c.cwd, "--", "cat deps.txt; wc -l < setup-runs"])).stdout.replace(/ /g, "");
     eq(seen, "deps\n1\n", `chat ${n}: the snapshot holds the setup's work, and setup ran exactly once`);
     eq((await j(["machine", "status", c.machine_id])).environment_id, env.environment_id, "the machine's environment");
   }
@@ -687,6 +748,7 @@ step("Move to Cloud and Bring Back: a local git folder and harness session", asy
   writeFileSync(join(repo, "new.txt"), "untracked\n");
   // The fixture: a harness session on "this computer" (the repo's fake ACP agent keeps a transcript as Claude Code does).
   const home = join(TMP, "local", "home");
+  eq(process.env.CLOUD_TS_CLAUDE_ACP, FAKE_ACP, "the local harness is the fake");
   const local = new AcpHost("claude", join(home, "chats"), { ...process.env, CLOUD_TS_HOME: home, CLOUD_TS_CLAUDE_ACP: FAKE_ACP });
   let said = "";
   const { session } = await local.start({ sessionId: newId("s"), cwd: repo }, (e) => void (e.t === "text" && (said += e.text)));
@@ -747,7 +809,7 @@ step("host call: an agent in a Cloud chat reaches an allowed operation on this c
 
 // ----- MCP -----
 
-const WANT_TOOLS = ["machine_list", "machine_create", "machine_exec", "chat_start", "chat_send", "chat_state", "chat_read", "chat_interrupt", "environment_list", "github_status", "team_list", "token_list", "file_read", "file_write"];
+const WANT_TOOLS = ["harness_list", "chat_config", "chat_answer", "chat_unqueue", "chat_permission", "machine_list", "machine_create", "machine_exec", "chat_start", "chat_send", "chat_state", "chat_read", "chat_interrupt", "environment_list", "github_status", "team_list", "token_list", "file_read", "file_write"];
 
 step("MCP over stdio (`cloud-ts mcp`): initialize, tools/list, drive a chat and a machine", async () => {
   const a = need(S.alice, "alice");
@@ -766,7 +828,9 @@ step("MCP over stdio (`cloud-ts mcp`): initialize, tools/list, drive a chat and 
     eq((await mcp.tool("file_read", { machine: started.machine_id, path: "mcp/note.txt" })).structuredContent.content, "written over mcp\n", "file_read");
     const bad = await mcp.tool("machine_status", { machine: "no-such-machine" });
     eq([bad.isError, bad.structuredContent.error.code], [true, "machine.not_found"], "a tool error");
-    eq((await mcp.tool("whoami")).structuredContent.user_id, a.user_id, "whoami");
+    eq((await mcp.tool("account_get")).structuredContent.user_id, a.user_id, "account_get");
+    const hs = (await mcp.tool("harness_list")).structuredContent.harnesses as { id: string }[];
+    assert(hs.some((h) => h.id === "claude"), `harness_list: ${JSON.stringify(hs).slice(0, 200)}`);
   } finally {
     await mcp.close();
   }
@@ -877,7 +941,7 @@ step("paused spare: a new chat claims it instead of booting a machine", async ()
     assert(c.path !== "cold" || c.stages.machine_ready < 2000, `the chat booted cold: ${JSON.stringify(c.stages)}`);
     const mine = (await j(["machine", "ls"], o)).machines as { machine_id: string; name: string }[];
     eq(mine.map((m) => m.machine_id), [c.machine_id], "the chat's machine is the claimed spare");
-    has(mine[0]!.name, /spare/, "the claimed machine");
+    has(mine[0]!.name, /^chat-/, "the claimed spare is renamed for its chat");
     await until(async () => ((await j(["machine", "spares"], o)).spares as { paused: number; warming: number }[])[0]!.paused === 1, "the spare pool to refill");
   } finally {
     await plane.stop();
@@ -908,32 +972,56 @@ if (flag("claude"))
     const plane = await startPlane("claude", { CLOUD_TS_POOL: "", CLOUD_TS_MODEL_ROUTE: "off" });
     try {
       const o = { url: plane.url, who: "claude" };
-      const r = await cli(["start-chat", "--agent", "claude", "--model", "claude-haiku-5-5", "-p", "Reply with exactly the word: pineapple", "-w", "--timings", "--timeout", "180s", "--json"], { ...o, ok: false });
+      // Prompts whose answers are not in them: an echo or a fake cannot pass.
+      const r = await cli(["start-chat", "--agent", "claude", "--model", "claude-haiku-5-5", "-p", "What is 17 + 25? Answer with the number only.", "-w", "--timings", "--timeout", "180s", "--json"], { ...o, ok: false });
       const c = r.json();
       assert(r.code === 0 && c.state === "ended", `the turn did not end: exit ${r.code}, ${JSON.stringify(c).slice(0, 400)} ${r.stderr.slice(-300)}`);
-      has(String(c.reply).toLowerCase(), "pineapple", "the real reply");
-      console.log(`      real claude: first text after ${Math.round(c.stages.first_text)} ms, turn end after ${Math.round(c.stages.turn_end)} ms, path ${c.path}`);
-      const next = await cli(["chat", "send", c.thread_id, "-w", "--timeout", "120s", "What word did I ask you for? One word."], o);
-      has(next.stdout.toLowerCase(), "pineapple", "the follow-up remembers the first turn");
-      has((await cli(["chat", "read", c.thread_id], o)).stdout, "pineapple", "read");
+      has(String(c.reply), "42", "the real reply");
+      const h = ((await j(["harness", "ls"], o)).harnesses as { id: string; version?: string; auth?: string; options?: { model?: string } }[]).find((x) => x.id === "claude");
+      console.log(`      real claude: reply ${JSON.stringify(c.reply)}, model ${c.model}, adapter ${h?.version ?? "?"}, first text after ${Math.round(c.stages.first_text)} ms, turn end after ${Math.round(c.stages.turn_end)} ms, path ${c.path}`);
+      const next = await cli(["chat", "send", c.thread_id, "-w", "--timeout", "120s", "Multiply that by 2. Answer with the number only."], o);
+      has(next.stdout, "84", "the follow-up remembers the first turn");
+      console.log(`      real claude: follow-up reply ${JSON.stringify(next.stdout.trim())}`);
+      has((await cli(["chat", "read", c.thread_id], o)).stdout, "84", "read");
     } finally {
       await plane.stop();
     }
-  });
+  }, false, 420_000);
 
 // ---------- run ----------
 
 type Row = { name: string; result: "PASS" | "FAIL" | "SKIP"; ms: number; note?: string };
 const rows: Row[] = [];
 const t00 = Date.now();
+let cleaned = false;
+/** Stops every process this run started and removes its temp folder. */
+async function cleanup() {
+  if (cleaned) return;
+  cleaned = true;
+  for (const stop of stops.reverse()) await Promise.resolve(stop()).catch(() => {});
+  for (const p of procs) p.kill("SIGKILL");
+  if (flag("keep")) console.log(`kept ${TMP}`);
+  else rmSync(TMP, { recursive: true, force: true });
+}
+for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void cleanup().finally(() => process.exit(130)));
 try {
   for (const s of steps) {
     if (only && !s.always && !s.name.toLowerCase().includes(only.toLowerCase())) continue;
     const t0 = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await s.fn();
+      // A step that hangs is a failure, not a hung run.
+      const limit = s.ms ?? STEP_MS;
+      await Promise.race([
+        s.fn(),
+        new Promise<never>((_, rej) => {
+          timer = setTimeout(() => rej(new Error(`no result in ${limit / 1000} s`)), limit);
+        }),
+      ]);
+      clearTimeout(timer);
       rows.push({ name: s.name, result: "PASS", ms: Date.now() - t0 });
     } catch (e) {
+      clearTimeout(timer);
       const skipped = e instanceof Skip;
       rows.push({ name: s.name, result: skipped ? "SKIP" : "FAIL", ms: Date.now() - t0, note: (e as Error).message });
     }
@@ -941,10 +1029,7 @@ try {
     console.log(`${r.result}  ${String(r.ms).padStart(6)} ms  ${r.name}${r.note ? `\n      ${r.note.split("\n").join("\n      ")}` : ""}`);
   }
 } finally {
-  for (const stop of stops.reverse()) await Promise.resolve(stop()).catch(() => {});
-  for (const p of procs) p.kill("SIGKILL");
-  if (flag("keep")) console.log(`kept ${TMP}`);
-  else rmSync(TMP, { recursive: true, force: true });
+  await cleanup();
 }
 
 const w = Math.max(...rows.map((r) => r.name.length));

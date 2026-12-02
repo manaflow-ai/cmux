@@ -51,7 +51,8 @@ export const projects: Feature = {
     `);
   },
   onThreadCreated(thread, principal, ctx) {
-    if (thread.projectId || !thread.repo) return;
+    // A repo named only by its clone URL has no owner/name to file the thread under.
+    if (thread.projectId || !thread.repo?.owner || !thread.repo.name) return;
     const p = ensureRepoProject(ctx, thread.teamId ?? teamOf(principal), thread.repo);
     ctx.control.updateThread(thread.id, { projectId: p.id });
   },
