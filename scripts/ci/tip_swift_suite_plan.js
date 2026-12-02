@@ -22,10 +22,12 @@
 //     whether that diff reaches the suite's tier, and dispatches only then.
 // A verdict is read from the suite's job, never from the run's overall conclusion.
 //
-// The Swift suite runs first the suites whose test files changed since the newest tip suite run with a
-// verdict (cmux-next.yml's tip_priority_suites input, its SWIFT_PRIORITY_FILTER): the broad pass runs
-// largest shards first and spills what its deadline leaves, so on 2026-12-02 three suites merged that
+// The Swift suite runs first the suites whose test files changed since the newest tip suite run that ran
+// its package tests (cmux-next.yml's tip_priority_suites input, its SWIFT_PRIORITY_FILTER): the broad pass
+// runs largest shards first and spills what its deadline leaves, so on 2026-12-02 three suites merged that
 // morning had run nowhere by evening (four tip runs red or cancelled, the later shards never reached).
+// HQ's fleet-reconciler-tip-suite-dispatch.yml starts most Swift suite runs with its own plan; it calls this
+// file's dispatch() without a `since`, which then finds it (prioritySince()).
 //
 // A run is a tip suite run by its name, `<title><tested sha>`. The daemon suite's tree may still be
 // publishing when it starts; its same-tree run then tests the recorded sha after the tip has moved
@@ -71,6 +73,9 @@ const TEST_FILE = /^Packages\/macOS\/CmuxNext\/Tests\/([^/]+)\/(?:[^/]+\/)*([A-Z
 const OWN_STEP_TARGETS = new Set(['CmuxNextControlTests']);
 const OWN_STEP_SUITES = new Set(['BranchStateResourcesTests', 'CLISurfaceParityTests', 'CloudBringBackTests',
   'CommitBoundaryAppKitTests']);
+// Suite families the broad pass runs in a shard of their own, never beside other suites (feat-cmux-next's
+// swift-test-shards.py OWN_SHARDS: the Cloud suites drive brokers and daemons under 30-60 s deadlines): never first.
+const OWN_SHARD_FAMILIES = [['CmuxNextAppTests', 'Cloud']];
 // GitHub lists at most this many files of a comparison; a longer diff may leave a changed suite out (it
 // still runs in the broad pass, as before).
 const COMPARE_FILES_CAP = 300;
@@ -183,7 +188,8 @@ async function plan({ github, context, now = Date.now(), suite: requested }) {
   // after the last green does not make every later tick dispatch again.
   let latest = '';
   // The suites changed since the newest verdict run whose package tests ran go first (dispatch()); the daemon
-  // suite has no such order. A pass ran them, so the loop's green stop never comes before it.
+  // suite has no such order. A pass whose job ran ran them, so the loop's green stop never comes before it (a pass
+  // reused from an earlier run skipped every step: since is then older or empty, never wrong).
   let since = '';
   for (const run of runs) {
     const v = await verdict({ github, owner, repo, run, reads, suite });
@@ -238,7 +244,9 @@ async function changedSuites({ github, owner, repo, since, tip }) {
   const names = new Set();
   for (const file of files) {
     const match = file.status === 'removed' ? null : TEST_FILE.exec(file.filename || '');
-    if (match && !OWN_STEP_TARGETS.has(match[1]) && !OWN_STEP_SUITES.has(match[2])) names.add(match[2]);
+    if (!match || OWN_STEP_TARGETS.has(match[1]) || OWN_STEP_SUITES.has(match[2])) continue;
+    if (OWN_SHARD_FAMILIES.some(([target, prefix]) => match[1] === target && match[2].startsWith(prefix))) continue;
+    names.add(match[2]);
   }
   const sorted = [...names].sort();
   const partial = files.length >= COMPARE_FILES_CAP ? `; GitHub listed only ${files.length} changed files` : '';
@@ -248,15 +256,52 @@ async function changedSuites({ github, owner, repo, since, tip }) {
   return { names: sorted, note: `${sorted.length} suite(s) changed since ${since}${partial}` };
 }
 
+// The commit of the newest finished tip Swift suite run whose package tests ran ('' when none is found within
+// MAX_JOB_READS job reads): what dispatch() lists the changed suites from when its caller's plan names none.
+async function prioritySince({ github, owner, repo }) {
+  const suite = SUITES.swift;
+  const { data } = await github.rest.actions.listWorkflowRuns({
+    owner, repo, workflow_id: WORKFLOW, event: 'workflow_dispatch', branch: SOURCE, per_page: 100,
+  });
+  const runs = (data.workflow_runs || []).filter((r) => r.status === 'completed' && testedSha(suite, r))
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  const reads = { count: 0, tested: new Map() };
+  for (const run of runs) {
+    const v = await verdict({ github, owner, repo, run, reads, suite });
+    if (v === undefined) break;
+    if ((v === 'pass' || v === 'fail') && reads.tested.get(run.id) === true) return testedSha(suite, run);
+  }
+  return '';
+}
+
 // Asks cmux-next.yml for the suite's run on the feat-cmux-next tip. The Swift suite's run takes the suites
-// changed since `since` (the plan's newest verdict commit) first.
-async function dispatch({ github, context, suite: requested, core, tip = '', since = '' }) {
+// changed since `since` first: the plan's newest run that ran its package tests, or with none given (HQ's
+// dispatcher, whose plan does not compute it) prioritySince()'s.
+async function dispatch({ github, context, suite: requested, core, tip = '', since }) {
   const name = requested || 'swift';
   const suite = suiteOf(name);
   const { owner, repo } = context.repo;
   const inputs = { [suite.input]: 'true' };
   if (suite.priorityInput) {
-    const { names, note } = await changedSuites({ github, owner, repo, since, tip });
+    // The run tests the branch head when GitHub takes the dispatch, which can be many minutes past the plan's
+    // tip (its job reads wait out rate limits): list the suites changed up to the head read now.
+    let head = tip;
+    try {
+      const { data: ref } = await github.rest.git.getRef({ owner, repo, ref: `heads/${SOURCE}` });
+      head = ref.object.sha;
+    } catch (error) {
+      if (core) core.warning(`cannot read the ${SOURCE} head (${error.message}): suites changed up to the plan's tip`);
+    }
+    let from = since;
+    if (from === undefined || from === null) {
+      try {
+        from = await prioritySince({ github, owner, repo });
+      } catch (error) {
+        from = '';
+        if (core) core.warning(`cannot find the newest tip suite run that ran its package tests: ${error.message}`);
+      }
+    }
+    const { names, note } = await changedSuites({ github, owner, repo, since: from, tip: head });
     if (core) core.notice(`suites first: ${names.length ? names.join(', ') : 'none'} (${note})`);
     if (names.length) inputs[suite.priorityInput] = names.join(',');
   }
@@ -295,6 +340,6 @@ async function dispatch({ github, context, suite: requested, core, tip = '', sin
 }
 
 module.exports = {
-  plan, dispatch, verdict, testedSha, changedSuites, SUITES, MIN_GAP_MS, MAX_ATTEMPTS, DEFERRED_GRACE_MS,
+  plan, dispatch, verdict, testedSha, changedSuites, prioritySince, SUITES, MIN_GAP_MS, MAX_ATTEMPTS, DEFERRED_GRACE_MS,
   STALE_INFLIGHT_MS, SWIFT_JOB, MAX_PRIORITY_SUITES,
 };

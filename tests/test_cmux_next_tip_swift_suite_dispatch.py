@@ -51,9 +51,16 @@ check(re.search(r"matrix:\n\s+suite: \[swift, daemon\]", text) is not None,
 check('sed -n "s/^${SUITE}=//p"' in text, "the router verdict read is the suite's own tier (swift= or daemon=)")
 check(text.count("SUITE: ${{ matrix.suite }}") == 3, "the plan, router and dispatch steps all take the leg's suite")
 check("core.setOutput('since', p.since || '');" in text and "SINCE: ${{ steps.plan.outputs.since }}" in text
-      and "dispatch({ github, context, suite, core, tip, since })" in text,
+      and "dispatch({ github, context, suite, core, tip, since })" in text
+      and "const { TIP: tip, SINCE: since, SUITE: suite } = process.env;" in text,
       "the dispatch step must hand the plan's tip and newest verdict commit to dispatch()")
 # The router on feat-cmux-next emits both tier lines the legs read (a pull_request event routes per path).
+# The since is the newest run whose "Run package tests" step ran: the step must still be cmux-next.yml's.
+next_workflow = subprocess.run(["git", "-C", str(ROOT), "show", "origin/feat-cmux-next:.github/workflows/cmux-next.yml"],
+                               capture_output=True, text=True).stdout
+if next_workflow:
+    check(re.search(r"\n +- name: Run package tests\b", next_workflow) is not None,
+          "feat-cmux-next's swift test job must still have the \"Run package tests\" step the since reads")
 route_text = subprocess.run(["git", "-C", str(ROOT), "show", "origin/feat-cmux-next:scripts/ci/cmux_next_route.py"],
                             capture_output=True, text=True).stdout
 if route_text:
@@ -65,8 +72,16 @@ HARNESS = r"""
 const fixture = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));
 const { plan, dispatch } = require(process.argv[3]);
 const calls = [];
+let refReads = 0;
 const github = { rest: {
-  git: { getRef: async () => ({ data: { object: { sha: fixture.tip } } }) },
+  // The plan reads the head first, dispatch() again just before its compare: successive reads take `heads` in turn.
+  git: { getRef: async () => {
+    const heads = fixture.heads || [];
+    const sha = heads.length ? heads[Math.min(refReads++, heads.length - 1)] : fixture.tip;
+    calls.push(['head', sha]);
+    if (sha === 'throw') { const e = new Error('Server Error'); e.status = 502; throw e; }
+    return { data: { object: { sha } } };
+  } },
   repos: { compareCommitsWithBasehead: async (args) => {
     calls.push(['compare', args.basehead]);
     const base = args.basehead.split('...')[0];
@@ -98,13 +113,16 @@ const github = { rest: {
 const context = { repo: { owner: 'o', repo: 'r' } };
 const core = { warning: (m) => calls.push(['warning', m]), notice: (m) => calls.push(['notice', m]) };
 (async () => {
-  const p = await plan({ github, context, now: fixture.now, suite: fixture.suite });
+  // HQ's dispatcher plans with its own plan, then calls this dispatch() with no tip and no since.
+  const p = fixture.no_since ? { action: 'dispatch', reason: "HQ's plan" }
+    : await plan({ github, context, now: fixture.now, suite: fixture.suite });
   let sent = null;
   let thrown = null;
   // The workflow dispatches on the plan's word, or on a route plan once the router says the tier is reached.
   if (p.action === 'dispatch' || (p.action === 'route' && fixture.reached)) {
     try {
-      sent = await dispatch({ github, context, suite: fixture.suite, core, tip: p.tip, since: p.since });
+      sent = fixture.no_since ? await dispatch({ github, context, suite: fixture.suite, core })
+        : await dispatch({ github, context, suite: fixture.suite, core, tip: p.tip, since: p.since });
     } catch (e) { thrown = e.message; }
   }
   console.log(JSON.stringify({ plan: p, calls, sent, thrown }));
@@ -143,7 +161,7 @@ def swift_job(conclusion, failed_step=None):
 
 
 def run(runs, jobs=None, compare="ahead", suite=None, ahead_by=1, refuse=False, ahead_by_from=None,
-        files_from=None, reached=False, undeclared=None, compare_throws=None):
+        files_from=None, reached=False, undeclared=None, compare_throws=None, heads=None, no_since=False):
     from datetime import datetime, timezone
     for r in runs:
         r["created_at"] = datetime.fromtimestamp(r.pop("created_at_ms") / 1000, timezone.utc).isoformat().replace("+00:00", "Z")
@@ -155,7 +173,7 @@ def run(runs, jobs=None, compare="ahead", suite=None, ahead_by=1, refuse=False, 
                "ahead_by_from": ahead_by_from or {},
                "refuse": refuse, "jobs": {str(k): v for k, v in jobs.items()},
                "files_from": files_from or {}, "reached": reached, "undeclared": undeclared or [],
-               "compare_throws": compare_throws or []}
+               "compare_throws": compare_throws or [], "heads": heads or [], "no_since": no_since}
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "fixture.json").write_text(json.dumps(fixture))
         (Path(tmp) / "run.js").write_text(HARNESS)
@@ -397,6 +415,8 @@ CHANGED = [
     {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudBringBackTests.swift", "status": "modified"},
     {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CommitBoundaryAppKitTests.swift", "status": "modified"},
     {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/BranchStateResourcesTests.swift", "status": "modified"},
+    # CmuxNextAppTests' Cloud suites run in a shard of their own (swift-test-shards.py OWN_SHARDS), never beside others.
+    {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudChatFocusPathsTests.swift", "status": "modified"},
 ]
 FIRST = "InTreePageWindowPlacementTests,NewTabSparePressureTests,PaneCommitMotionTests,RelaunchBeforeHomeEnsuredTests"
 RUN_STEP = "Run package tests (changed suites first, then selected targets)"
@@ -489,6 +509,45 @@ streak = [tip_run(TIP, age_min=40)] + [tip_run(f"{i:x}".rjust(40, "2"), age_min=
 p, calls = run(streak, jobs={x["id"]: swift_job("failure", "Set up runner") for x in streak})
 check(p["action"] == "dispatch" and not p.get("since") and len([c for c in calls if c[0] == "jobs"]) <= 10,
       f"a no-verdict streak must stay within ten job reads and name no since, got {p}")
+
+# The 422 names only tip_swift_suite (an old cmux-next.yml) while the priority input was sent: not the priority
+# input's refusal, so the tick fails after one dispatch call.
+p, calls = retry(CHANGED, undeclared=["tip_swift_suite"])
+check(len(dispatched(calls)) == 1 and "tip_swift_suite" in (thrown(calls) or ""),
+      f"a 422 naming only tip_swift_suite must fail the tick with one dispatch, got {calls}")
+
+# The head moved between the plan and the dispatch (the plan's job reads can wait out rate limits for minutes):
+# the run tests the new head, so the suites are listed up to it.
+NEWER = "9" * 40
+p, calls = retry(CHANGED, heads=[TIP, NEWER])
+compares = [c[1] for c in calls if c[0] == "compare"]
+check(compares[-1:] == [f"{VERDICT}...{NEWER}"] and priority_inputs(calls) == [FIRST],
+      f"the suites must be listed up to the head read at dispatch time, got {compares}")
+p, calls = retry(CHANGED, heads=[TIP, "throw"])
+compares = [c[1] for c in calls if c[0] == "compare"]
+check(compares[-1:] == [f"{VERDICT}...{TIP}"] and priority_inputs(calls) == [FIRST]
+      and any(c[0] == "warning" and "head" in c[1] for c in calls),
+      f"an unreadable head must fall back to the plan's tip with a warning, got {calls}")
+
+# HQ's dispatcher (fleet-reconciler-tip-suite-dispatch.yml, which starts most Swift suite runs) calls dispatch()
+# with no since: it finds the newest finished run that ran its package tests itself.
+p, calls = retry(CHANGED, no_since=True)
+check(priority_inputs(calls) == [FIRST] and [c[1] for c in calls if c[0] == "compare"][-1:] == [f"{VERDICT}...{TIP}"],
+      f"a dispatch with no since must find the newest tested run and order its changed suites, got {calls}")
+lost, build_red, tests_red = tip_run(TIP, age_min=40), tip_run(VERDICT, age_min=100), tip_run(OLDER, age_min=200)
+going = tip_run("7" * 40, status="in_progress", conclusion=None, age_min=20)
+p, calls = run([going, lost, build_red, tests_red],
+               jobs={lost["id"]: swift_job("failure", "Set up runner"),
+                     build_red["id"]: swift_job("failure", "Build package and tests"),
+                     tests_red["id"]: swift_job("failure", RUN_STEP)},
+               files_from={OLDER: CHANGED, VERDICT: []}, no_since=True)
+check([c[1] for c in calls if c[0] == "compare"][-1:] == [f"{OLDER}...{TIP}"],
+      f"with no since, a build red and an in-flight run are passed over for the run that ran its tests, got {calls}")
+streak = [tip_run(f"{i:x}".rjust(40, "3"), age_min=30 + 30 * i) for i in range(14)]
+p, calls = run(streak, jobs={x["id"]: swift_job("failure", "Set up runner") for x in streak}, no_since=True)
+own_reads = [c for c in calls if c[0] == "jobs"]
+check(priority_inputs(calls) == [None] and len(own_reads) == 10 and ["sent", True] in calls,
+      f"with no since, a no-verdict streak stays within ten job reads and orders nothing, got {own_reads}")
 
 # The daemon suite orders nothing: no compare for it, no input.
 p, calls = run([daemon_run(VERDICT)], jobs={}, suite="daemon", files_from={VERDICT: CHANGED}, reached=True)
