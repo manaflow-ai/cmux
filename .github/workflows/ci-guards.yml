@@ -194,6 +194,14 @@ jobs:
           python3 scripts/ci/polling_scan/test_polling_scan.py
           python3 scripts/ci/polling_scan/polling_scan.py --root . --allowlist scripts/ci/polling_scan/allowlist.json
 
+      # A published plugin or MCP config names a stable origin, never a quick
+      # tunnel: the cmux-cloud plugin's trycloudflare URL broke every install.
+      - name: Refuse tunnel URLs in published plugin and MCP configs
+        if: ${{ matrix.group == 'ci' }}
+        run: |
+          python3 tests/test_check_mcp_config_urls.py
+          python3 scripts/ci/check_mcp_config_urls.py
+
       - name: Validate the repository variable check
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_check_repo_variables.py

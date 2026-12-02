@@ -43,6 +43,13 @@ FAKE_TREE_KEY = 'import sys\nprint("f" * 40)\n'
 REQUEST_WITH_PRECHECK = "#!/usr/bin/env bash\nfleet_verdict() { :; }\n"
 
 
+class Server(http.server.ThreadingHTTPServer):
+    # The scan reads in parallel: the default backlog of 5 refuses some of its connections on macOS, and a read
+    # with no answer asks, so a test of a skip would fail on the test's own server.
+    request_queue_size = 128
+    daemon_threads = True
+
+
 class Results(http.server.BaseHTTPRequestHandler):
     records: dict[str, tuple[int, dict | None]] = {}
     hits: list[str] = []
@@ -65,10 +72,12 @@ def record(sha: str, state: str) -> tuple[int, dict]:
     return 200, {"sha": sha, "repo": REPO, "recipe_version": 2, "configuration": "release-onone", "state": state}
 
 
-class ScanTests(unittest.TestCase):
+class ScanCase(unittest.TestCase):
+    """The scratch repository and the local results service; ScanTests and TreeScanTests scan it."""
+
     @classmethod
     def setUpClass(cls) -> None:
-        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Results)
+        cls.server = Server(("127.0.0.1", 0), Results)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.url = f"http://127.0.0.1:{cls.server.server_address[1]}/compile-checks/v1"
 
@@ -107,9 +116,10 @@ class ScanTests(unittest.TestCase):
         self.commits.append(sha)
         return sha
 
-    def scan(self, *extra: str) -> dict[str, tuple[str, str]]:
+    def scan(self, *extra: str, **more: str) -> dict[str, tuple[str, str]]:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "CMUX_NIGHTLY_NEXT_"))}
         env["CMUX_NIGHTLY_NEXT_PRECHECK_RESULTS"] = self.url
+        env.update(more)
         out = subprocess.run(
             [sys.executable, str(SCAN), "--repo", REPO, "--workspace", str(self.repo), *extra],
             env=env, capture_output=True, text=True, timeout=60,
@@ -121,6 +131,8 @@ class ScanTests(unittest.TestCase):
             plan[sha] = (verdict, reason)
         return plan
 
+
+class ScanTests(ScanCase):
     def test_tick_45821041380_walks_past_unchecked_commits_to_the_newest_green_one(self) -> None:
         green = self.commit("app/a.swift")
         Results.records[green] = record(green, "pass")
@@ -282,6 +294,225 @@ case "$(cat "$BEHAVIOR/$sha" 2>/dev/null)" in
   *) echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet" ;;
 esac
 """
+
+
+# A tree key per commit and version, from the commit's own tree.txt, as cmux_tui_tree_key.py keys a revision.
+KEYED_TREE_KEY = '''
+import hashlib, subprocess, sys
+version, rev = sys.argv[2], sys.argv[3]
+text = subprocess.run(["git", "show", f"{rev}:tree.txt"], capture_output=True, text=True, check=True).stdout
+print(hashlib.sha1(f"{version} {text}".encode()).hexdigest())
+'''
+# The lines of the real scripts the tree read stands for (scan constants TREE_RESOLVE, TREE_REFUSAL,
+# MARKER_CHECK, MARKER_REFUSAL, TREE_OBJECT_READ, TREE_BASE_LINE, MARKER_OBJECT_READ, MARKER_BASE_LINE).
+REQUEST_WITH_TREE = REQUEST_WITH_PRECHECK + """
+if ! resolved="$(env CMUX_TUI_TREE_DISPATCH=0 \\
+    CMUX_TUI_TREE_SEARCH_COMMITS=1 bash "$script_dir/pin-cmux-tui.sh" resolve-newest-published 2>&1)"; then
+  echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet"
+fi
+if ! bash "$script_dir/tree-commit-marker.sh" check "$1"; then
+  echo "not promoting ${sha:0:12}: its tree is ready but it has no tree-commit marker yet"
+fi
+"""
+PIN_WITH_TREE = """#!/usr/bin/env bash
+BASE="${CMUX_TUI_PIN_BASE:-https://files.cmux.com/cmux-tui}"
+download "$BASE/tree/$key/cmux-tui-$TARGET.sha256?t=$(date +%s)" "$dir/sha256"
+"""
+MARKER_WITH_TREE = """#!/usr/bin/env bash
+base="${CMUX_TUI_PIN_BASE:-https://files.cmux.com/cmux-tui}"
+url="$base/tree-commits/$sha.json"
+"""
+MARK_WINDOW = 40  # the scan's TREE_MARK_WINDOW
+
+
+class Trees(http.server.BaseHTTPRequestHandler):
+    published: set[str] = set()  # tree keys
+    marked: set[str] = set()  # commits
+    bodies: dict[str, dict] = {}  # commit -> the marker served for it
+    answers: dict[str, int] = {}  # key or commit -> a status other than 200 or 404
+    hits: list[str] = []
+
+    def do_GET(self) -> None:  # noqa: N802
+        parts = self.path.split("?")[0].strip("/").split("/")
+        if len(parts) >= 3 and parts[-3] == "tree":
+            name = parts[-2]
+            code, body = (200, b"a" * 64 + b"\n") if name in Trees.published else (404, b"no")
+        else:
+            name = parts[-1].removesuffix(".json")
+            marker = Trees.bodies.get(name) or ({"commit": name} if name in Trees.marked else None)
+            code, body = (200, json.dumps(marker).encode()) if marker else (404, b"no")
+        Trees.hits.append(name)
+        if name in Trees.answers:
+            code, body = Trees.answers[name], b"no"
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args) -> None:
+        pass
+
+
+class TreeScanTests(ScanCase):
+    """Tick 46637644924 (2026-12-01 11:35Z): 349 commits waited, 86 asked ones were refused one by one for an
+    unpublished cmux-tui tree, the 900 s walk ended at the 122nd, and the newest commit with a published tree,
+    86 down, was never asked. The scan reads each asked commit's tree-commit marker (and, near the tip, its
+    tree keys) and the walk passes over a commit its script can only refuse."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.trees = Server(("127.0.0.1", 0), Trees)
+        threading.Thread(target=cls.trees.serve_forever, daemon=True).start()
+        cls.tree_base = f"http://127.0.0.1:{cls.trees.server_address[1]}/cmux-tui"
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.trees.shutdown()
+        super().tearDownClass()
+
+    def setUp(self) -> None:
+        super().setUp()
+        Trees.published, Trees.marked, Trees.bodies, Trees.answers, Trees.hits = set(), set(), {}, {}, []
+        (self.repo / "scripts/ci/cmux_tui_tree_key.py").write_text(KEYED_TREE_KEY)
+        (self.repo / "scripts/cmux-next/request-nightly-next.sh").write_text(REQUEST_WITH_TREE)
+        (self.repo / "scripts/cmux-next/pin-cmux-tui.sh").write_text(PIN_WITH_TREE)
+        (self.repo / "scripts/cmux-next/tree-commit-marker.sh").write_text(MARKER_WITH_TREE)
+
+    def scan(self, *extra: str, **more: str) -> dict[str, tuple[str, str]]:
+        more.setdefault("CMUX_NIGHTLY_NEXT_TREE_BASE", self.tree_base)
+        return super().scan(*extra, **more)
+
+    def tree_commit(self, tree: str) -> str:
+        (self.repo / "tree.txt").write_text(tree + "\n")
+        sha = self.commit("app/a.swift")
+        Results.records[sha] = record(sha, "pass")
+        return sha
+
+    def bury(self, commits: int = MARK_WINDOW) -> None:
+        """Put `commits` more commits, each marked, above the ones so far."""
+        for n in range(commits):
+            Trees.marked.add(self.tree_commit(f"above {len(self.commits)} {n}"))
+
+    def key(self, sha: str, version: str = "v2") -> str:
+        return subprocess.run(
+            [sys.executable, str(self.repo / "scripts/ci/cmux_tui_tree_key.py"), "--version", version, sha],
+            cwd=self.repo, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    def test_tick_46637644924_passes_over_unmarked_commits_to_the_newest_marked_one(self) -> None:
+        marked = self.tree_commit("t0")
+        unmarked_deep = [self.tree_commit(f"deep{n}") for n in range(3)]
+        self.bury(MARK_WINDOW - 3)
+        unpublished_near = [self.tree_commit(f"near{n}") for n in range(3)]
+        tip = self.tree_commit("t-tip")
+        Trees.marked.add(marked)
+        plan = self.scan()
+        for sha in unmarked_deep:
+            self.assertEqual(plan[sha][0], "skip", plan[sha])
+            # The NOW row's tick-tree-wait reading keys on these words.
+            self.assertIn("cmux-tui tree", plan[sha][1])
+            self.assertIn("no tree-commit marker", plan[sha][1])
+            self.assertNotIn(self.key(sha), Trees.hits)  # no key is read for a deep commit
+        for sha in unpublished_near:
+            self.assertEqual(plan[sha][0], "skip", plan[sha])
+            self.assertIn("the nightly cannot resolve a published cmux-tui tree for it yet", plan[sha][1])
+            self.assertIn(self.key(sha)[:12], plan[sha][1])
+        self.assertEqual(plan[marked][0], "ask", plan[marked])
+        # The walk's first commit is always asked: its script starts the tip's missing tree.
+        self.assertEqual(plan[tip][0], "ask", plan[tip])
+        self.assertNotIn(tip, Trees.hits)
+
+    def test_a_published_tree_near_the_tip_is_asked_so_its_script_gets_it_marked(self) -> None:
+        for version in ("v2", "v2-legacy", "v1"):
+            with self.subTest(version=version):
+                old = self.tree_commit(f"old-{version}")
+                self.tree_commit(f"tip-{version}")
+                Trees.published = {self.key(old, version)}
+                self.assertEqual(self.scan()[old][0], "ask")
+
+    def test_a_published_tree_deeper_than_the_marking_window_is_passed_over(self) -> None:
+        old = self.tree_commit("old")
+        Trees.published = {self.key(old)}
+        self.bury(MARK_WINDOW)
+        self.assertEqual(self.scan()[old][0], "ask")  # MARK_WINDOW commits down: still inside
+        self.bury(1)
+        plan = self.scan()
+        self.assertEqual(plan[old][0], "skip", plan[old])
+        self.assertIn("more than 40 commits from the tip", plan[old][1])
+
+    def test_a_read_that_is_not_a_200_or_a_404_asks(self) -> None:
+        near = self.tree_commit("t1")
+        self.tree_commit("t-tip")
+        for code in (403, 500, 503):
+            for name in (near, self.key(near)):
+                with self.subTest(code=code, name=name):
+                    Trees.answers = {name: code}
+                    self.assertEqual(self.scan()[near][0], "ask")
+        Trees.answers = {}
+        self.bury()
+        for code in (403, 500, 503):
+            with self.subTest(code=code, deep=True):
+                Trees.answers = {near: code}
+                self.assertEqual(self.scan()[near][0], "ask")
+
+    def test_a_marker_for_another_commit_asks(self) -> None:
+        old = self.tree_commit("t1")
+        self.bury(MARK_WINDOW + 1)
+        Trees.bodies = {old: {"commit": "0" * 40}}
+        self.assertEqual(self.scan()[old][0], "ask")
+        Trees.bodies = {}
+        self.assertEqual(self.scan()[old][0], "skip")
+
+    def test_an_unreachable_tree_store_asks(self) -> None:
+        old = self.tree_commit("t1")
+        self.bury(MARK_WINDOW + 1)
+        plan = self.scan(CMUX_NIGHTLY_NEXT_TREE_BASE="http://127.0.0.1:9/cmux-tui")
+        self.assertEqual(plan[old][0], "ask")
+
+    def test_a_commit_whose_scripts_this_read_does_not_stand_for_is_asked(self) -> None:
+        cases = {
+            "scripts/cmux-next/request-nightly-next.sh": [
+                (REQUEST_WITH_TREE, REQUEST_WITH_TREE + "CMUX_TUI_TREE_CHANNEL_LOOK=1\n"),
+                (REQUEST_WITH_TREE, REQUEST_WITH_TREE.replace('tree-commit-marker.sh" check', 'tree-commit-marker.sh" look')),
+            ],
+            "scripts/cmux-next/pin-cmux-tui.sh": [
+                (PIN_WITH_TREE, PIN_WITH_TREE.replace("cmux-tui-$TARGET.sha256", "$TARGET.digest")),
+            ],
+            "scripts/cmux-next/tree-commit-marker.sh": [
+                (MARKER_WITH_TREE, MARKER_WITH_TREE.replace("tree-commits/$sha.json", "ready/$sha")),
+            ],
+            # Keyed by another revision of the key script: its keys are not this checkout's to compute.
+            "scripts/ci/cmux_tui_tree_key.py": [(KEYED_TREE_KEY, KEYED_TREE_KEY + "# another revision\n")],
+        }
+        for path, pairs in cases.items():
+            for n, (ours, theirs) in enumerate(pairs):
+                with self.subTest(path=path, n=n):
+                    (self.repo / path).write_text(theirs)
+                    other = self.tree_commit(f"other {path} {n}")
+                    (self.repo / path).write_text(ours)
+                    self.tree_commit(f"tip {path} {n}")
+                    self.assertEqual(self.scan()[other][0], "ask")
+
+    def test_a_precheck_skip_is_not_read_for_its_tree(self) -> None:
+        red = self.tree_commit("t1")
+        Results.records[red] = record(red, "fail")
+        self.tree_commit("t-tip")
+        plan = self.scan()
+        self.assertEqual(plan[red][0], "skip")
+        self.assertIn("precheck red", plan[red][1])
+        self.assertNotIn(red, Trees.hits)
+
+    def test_the_tree_read_turns_off_and_a_spent_bound_asks(self) -> None:
+        old = self.tree_commit("t1")
+        self.tree_commit("t-tip")
+        self.assertEqual(self.scan()[old][0], "skip")
+        self.assertEqual(self.scan(CMUX_NIGHTLY_NEXT_TREE_SCAN="0")[old][0], "ask")
+        self.assertEqual(self.scan(CMUX_NIGHTLY_NEXT_TREE_SCAN_SECONDS="0")[old][0], "ask")
+        # The tick stops a scan at TICK_SCAN_SECONDS and then has no plan at all: with too little of it left,
+        # the tree is not read and the precheck's plan still goes out.
+        self.assertEqual(self.scan(TICK_SCAN_SECONDS="15")[old][0], "ask")
+        self.assertEqual(self.scan(TICK_SCAN_SECONDS="180")[old][0], "skip")
 
 
 def request_step() -> dict:
