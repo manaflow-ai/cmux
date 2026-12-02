@@ -38,11 +38,14 @@
 //!     "browser":B,"origin":"https://..","not_after_ms":T,"token":"<64 hex>","fps":F,"max_width":W}}
 //!     -> {"started":{"id":N,"width":W,"height":H}}, then frames on the frame port
 //!   {"stop":{"id":N}} -> {"stopped":{"id":N}}
+//!   location_open, location_close, location_watch, location_unwatch and
+//!   {"request_permission":{"kind":"location"}}: pages' location (src/browser_location.rs)
 //! Worker to app, unasked: {"ended":{"id":N,"reason":".."}} (the capture ended by itself).
 //! Any refusal or failure: {"error":{"id":N (when the line had one),"code":"..","message":".."}};
 //! codes: peer_refused, hello_required, bad_request, consent_refused, needs_grant,
 //! capture_failed, frames_unavailable.
 
+use crate::browser_location::PageLocation;
 use crate::mac::frame_port::{FrameInfo, FramePort, SendError};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
@@ -83,6 +86,8 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     }
     let out = Arc::new(Out);
+    let lines = out.clone();
+    let location = PageLocation::new(Arc::new(move |line: &Value| lines.line(line)));
     let peer = match peer::verify(libc::STDIN_FILENO) {
         Ok(peer) => peer,
         Err(e) => {
@@ -91,7 +96,8 @@ pub fn run(args: &[String]) -> i32 {
             return EXIT_REFUSED;
         }
     };
-    let mut worker = Worker { out, peer, consent: None, frames: None, streams: HashMap::new() };
+    let mut worker =
+        Worker { out, peer, consent: None, frames: None, streams: HashMap::new(), location };
     let code = worker.serve();
     worker.stop_all();
     code
@@ -152,7 +158,7 @@ impl Consent {
 
     /// Ok once per valid token; the reason otherwise.
     pub fn check(&mut self, ask: &Ask<'_>, now_ms: u64) -> Result<(), &'static str> {
-        if !matches!(ask.kind, "display" | "window") {
+        if !matches!(ask.kind, "display" | "window" | "location") {
             return Err("unknown capture kind");
         }
         if ask.grant.len() != 32
@@ -278,6 +284,8 @@ struct Worker {
     consent: Option<Consent>,
     frames: Option<Arc<FramePort>>,
     streams: HashMap<u64, Stream>,
+    /// Pages' location sessions and the helper's CoreLocation while one is open.
+    location: PageLocation,
 }
 
 impl Worker {
@@ -337,11 +345,16 @@ impl Worker {
             self.out.error(id, "hello_required", "the first line must be hello");
             return Some(2);
         }
+        if let Some(consent) = self.consent.as_mut() {
+            if self.location.handle(verb, body, consent, now_ms()) {
+                return None;
+            }
+        }
         match verb.as_str() {
             "permissions" => self.permissions(),
             "request_permission" => {
                 if body.get("kind").and_then(Value::as_str) != Some("screen") {
-                    self.out.error(id, "bad_request", "kind must be screen");
+                    self.out.error(id, "bad_request", "kind must be screen or location");
                 } else {
                     if let Err(e) =
                         crate::permissions::request(crate::permissions::Grant::ScreenRecording)
@@ -459,6 +472,10 @@ impl Worker {
             not_after_ms: start.not_after_ms,
             token: &start.token,
         };
+        // A location grant (src/browser_location.rs) never starts a screen capture.
+        if !matches!(ask.kind, "display" | "window") {
+            return self.out.error(id, "bad_request", "kind must be display or window");
+        }
         let Some(consent) = self.consent.as_mut() else {
             return self.out.error(id, "hello_required", "the first line must be hello");
         };
@@ -512,6 +529,7 @@ impl Worker {
         for (_, mut stream) in self.streams.drain() {
             stream.end();
         }
+        self.location.end();
     }
 }
 
