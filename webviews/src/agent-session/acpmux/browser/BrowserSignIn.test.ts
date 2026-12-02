@@ -1,5 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserSignInGate } from "./BrowserSignIn";
 import {
   browserSignInNeeded,
   clearBrowserDeviceIdentity,
@@ -111,5 +114,69 @@ describe("browser sign-in", () => {
     await expect(flow.complete("000000")).rejects.toMatchObject({ reason: "browser.sign_in.refused" });
     expect(browserSignInNeeded()).toBe("device.identity_required");
     flow.close();
+  });
+
+  test("a consumed code returns to the same email and retries with a fresh attempt", async () => {
+    signOutBrowserDevice();
+    const sockets: FakeSocket[] = [];
+    const savedSocket = scope.WebSocket;
+    const savedAct = scope.IS_REACT_ACT_ENVIRONMENT;
+    scope.IS_REACT_ACT_ENVIRONMENT = true;
+    scope.WebSocket = class extends FakeSocket {
+      constructor(url: string, protocols: string[]) {
+        let pending = false;
+        super(url, protocols, (method, params) => {
+          if (method === "_acpmux/browser_sign_in_start") {
+            pending = true;
+            return { result: {} };
+          }
+          const reason = pending ? "browser.sign_in.refused" : "browser.sign_in.not_started";
+          const accepted = pending && params.code === "123456";
+          pending = false;
+          return accepted ? { result: { accessToken: "access", publicKey: "AAAA" } } : { error: { data: { reason } } };
+        });
+        sockets.push(this);
+      }
+    };
+    const host = dom.window.document.createElement("main");
+    dom.window.document.body.append(host);
+    const root = createRoot(host);
+    const field = () => host.querySelector("input")!;
+    const type = (value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(field(), value);
+        field().dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      });
+    const submit = () =>
+      act(async () => {
+        host.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      });
+    try {
+      await act(async () => root.render(createElement(BrowserSignInGate)));
+      await type("person@example.com");
+      await submit();
+      expect(field().autocomplete).toBe("one-time-code");
+      await type("000000");
+      await submit();
+      expect(sockets[0]?.closed).toBe(true);
+      expect(host.querySelector('[role="alert"]')).not.toBeNull();
+      expect(field().type).toBe("email");
+      expect(field().value).toBe("person@example.com");
+
+      await submit();
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(field().value).toBe("");
+      await type("123456");
+      await submit();
+      expect(sockets).toHaveLength(2);
+      expect(sockets[1]?.sent[0]?.params.email).toBe("person@example.com");
+      expect(host.querySelector("form")).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      scope.WebSocket = savedSocket;
+      if (savedAct === undefined) delete scope.IS_REACT_ACT_ENVIRONMENT;
+      else scope.IS_REACT_ACT_ENVIRONMENT = savedAct;
+    }
   });
 });

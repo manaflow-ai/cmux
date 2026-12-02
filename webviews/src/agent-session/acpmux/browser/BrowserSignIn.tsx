@@ -105,12 +105,14 @@ async function runSignInStep(
   work: () => Promise<void>,
   setBusy: (busy: boolean) => void,
   setError: (error: string | undefined) => void,
+  onFailure?: () => void,
 ): Promise<void> {
   setBusy(true);
   setError(undefined);
   try {
     await work();
   } catch (failure) {
+    onFailure?.();
     const why = (failure as { reason?: unknown } | null)?.reason;
     setError(typeof why === "string" ? why : "signin.failed");
   } finally {
@@ -142,21 +144,31 @@ export function BrowserSignInGate() {
     setError(undefined);
   }, [reason]);
   if (reason === undefined) return null;
-  const run = (work: () => Promise<void>) => runSignInStep(work, setBusy, setError);
+  const resetAttempt = () => {
+    flow.current?.close();
+    flow.current = undefined;
+    setStep("email");
+    setCode("");
+  };
   const onSubmit = () =>
-    void run(async () => {
-      if (step === "email") {
-        flow.current?.close();
-        flow.current = openBrowserSignIn();
-        await flow.current.start(email);
-        setStep("code");
-      } else {
-        const current = flow.current ?? openBrowserSignIn();
-        flow.current = current;
-        await current.complete(code);
-        flow.current = undefined;
-      }
-    });
+    void runSignInStep(
+      async () => {
+        if (step === "email") {
+          flow.current?.close();
+          flow.current = openBrowserSignIn();
+          await flow.current.start(email);
+          setStep("code");
+        } else {
+          const current = flow.current ?? openBrowserSignIn();
+          flow.current = current;
+          await current.complete(code);
+          flow.current = undefined;
+        }
+      },
+      setBusy,
+      setError,
+      step === "code" ? resetAttempt : undefined,
+    );
   return (
     <BrowserSignIn
       reason={reason}
@@ -169,10 +181,7 @@ export function BrowserSignInGate() {
       onCode={setCode}
       onSubmit={onSubmit}
       onBack={() => {
-        flow.current?.close();
-        flow.current = undefined;
-        setStep("email");
-        setCode("");
+        resetAttempt();
         setError(undefined);
       }}
     />

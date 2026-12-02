@@ -39,8 +39,8 @@ export default componentEntry<Props>({
       props: { ...base, reason: "device.revoked" },
     },
     refused: {
-      note: "The daemon refused the code: the card stays and says to check it.",
-      props: { ...base, step: "code", code: "000000", error: "browser.sign_in.refused" },
+      note: "The daemon consumed the refused code: the same email is ready to request a new one.",
+      props: { ...base, email: "person@example.com", error: "browser.sign_in.refused" },
     },
     unconfigured: {
       note: "The machine isn't joined to a cmux account (signin.unconfigured).",
