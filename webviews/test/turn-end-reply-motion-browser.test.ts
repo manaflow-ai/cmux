@@ -237,6 +237,8 @@ await requireBrowserLane("turn-end-reply-motion-browser.test.ts", async () => {
     summary.family = "claude";
     events.length = opened;
     const page = await browser!.newPage({ viewport: { width: 900, height: 520 } });
+    // The `fade` look, whose fold plays and eases (the shipped `anchored-snap` draws the swap in one frame).
+    await page.addInitScript(() => Object.assign(window, { cmuxExperiments: { "turn-end-fold-look": "fade" } }));
     await installPaintedFrames(page);
     runningOn = page;
     const { port } = vite!.httpServer!.address() as { port: number };

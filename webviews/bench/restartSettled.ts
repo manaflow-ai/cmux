@@ -101,6 +101,19 @@ const liveLineEnded = (why: string) => {
   return replaced !== null && liveTurnLine(replaced[1]!);
 };
 
+/// A shift that is only a row drawn under the bottom one while nothing in view moved
+/// (firstLoadFrames.ts `bottom row X replaced by Y` with X still drawn where it was): the turn's footer
+/// landing in the space the live line kept, rendered in place, not a move under the reader.
+const drawnInPlace = (frames: readonly FrameRecord[], index: number, why: string) => {
+  const replaced = /^bottom row (\S+) replaced by /.exec(why);
+  const before = frames[index - 1];
+  const after = frames[index];
+  if (!replaced || !before || !after) return false;
+  const held = before.rows.find((row) => row.id === replaced[1]);
+  const still = after.rows.find((row) => row.id === replaced[1]);
+  return !!held && !!still && Math.abs(held.top - still.top) <= MOVE_TOLERANCE_PX && movedPx(before, after) === 0;
+};
+
 /// The running turn's own header or thinking line (turns.ts WORKING, THINKING), not its work.
 export const liveTurnLine = (id: string) => id.startsWith("working-") || id === "thinking-live";
 
@@ -150,6 +163,8 @@ export function restartSettled(
     turnEndShifts:
       ended === undefined
         ? 0
-        : metrics.shiftAt.filter(({ index, why }) => index >= ended && !liveLineEnded(why)).length,
+        : metrics.shiftAt.filter(
+            ({ index, why }) => index >= ended && !liveLineEnded(why) && !drawnInPlace(frames, index, why),
+          ).length,
   };
 }

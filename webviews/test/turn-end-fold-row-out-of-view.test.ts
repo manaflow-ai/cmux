@@ -48,9 +48,13 @@ const ENDED = [row("worked-u", "worked"), row("answer")];
 
 /// A transcript inside a scroller, both laid out by their inline `top` and `height`.
 function page(view: { top: number; height: number }) {
-  const dom = new JSDOM('<!doctype html><div class="acpmux-scroll"><main class="acpmux-thread"></main></div>', {
-    pretendToBeVisual: true,
-  });
+  // The `fade` look, whose fold plays (the shipped `anchored-snap` draws the swap in one frame).
+  const dom = new JSDOM(
+    '<!doctype html><div class="acpmux-scroll" data-turn-end-fold="fade"><main class="acpmux-thread"></main></div>',
+    {
+      pretendToBeVisual: true,
+    },
+  );
   const { window } = dom;
   const proto = window.HTMLElement.prototype;
   Object.defineProperty(proto, "offsetTop", {

@@ -5,6 +5,9 @@ import type { AcpmuxRow } from "../model";
 import { endsTurn, hasLiveLine, turnEndLook, drawsCopy } from "./turnEndFold";
 import { LIVE_THINKING } from "./turns";
 
+/// A page whose folds play the `fade` look (the shipped `anchored-snap` draws the swap in one frame).
+const FADE_PAGE = '<!doctype html><html data-turn-end-fold="fade"><main></main></html>';
+
 const row = (id: string, kind: AcpmuxRow["kind"] = "assistant"): AcpmuxRow => ({ id, version: 1, at: 1, kind });
 
 test("the running turn's line near the end marks a turn that runs", () => {
@@ -100,11 +103,11 @@ test("a turn's end drawn with the next prompt and its line still ends the turn",
   ).toBe(false);
 });
 
-test("the look comes from the nearest attribute, else the shipped fade", () => {
+test("the look comes from the nearest attribute, else the shipped anchored-snap", () => {
   const node = { closest: () => ({ getAttribute: () => "tuck" }) } as unknown as Element;
   expect(turnEndLook(node)).toBe("tuck");
-  expect(turnEndLook({ closest: () => null } as unknown as Element)).toBe("fade");
-  expect(turnEndLook({ closest: () => ({ getAttribute: () => "spin" }) } as unknown as Element)).toBe("fade");
+  expect(turnEndLook({ closest: () => null } as unknown as Element)).toBe("anchored-snap");
+  expect(turnEndLook({ closest: () => ({ getAttribute: () => "spin" }) } as unknown as Element)).toBe("anchored-snap");
 });
 
 test("a capture from another chat plays nothing and draws nothing of it", async () => {
@@ -135,7 +138,7 @@ test("a capture from another chat plays nothing and draws nothing of it", async 
 test("folded work stays between the header and final answer while they move", async () => {
   const { JSDOM } = await import("jsdom");
   const { captureTurnEnd, playTurnEnd, settleTurnEnd } = await import("./turnEndFold");
-  const dom = new JSDOM("<!doctype html><main></main>", { pretendToBeVisual: true });
+  const dom = new JSDOM(FADE_PAGE, { pretendToBeVisual: true });
   const thread = dom.window.document.querySelector<HTMLElement>("main")!;
   const proto = dom.window.HTMLElement.prototype;
   Object.defineProperty(proto, "offsetTop", {
@@ -348,7 +351,7 @@ test("a wipe's edge runs over the changed rows only, never pausing on the rows b
 /// each element was last given.
 async function foldDom() {
   const { JSDOM } = await import("jsdom");
-  const dom = new JSDOM("<!doctype html><main></main>", { pretendToBeVisual: true });
+  const dom = new JSDOM(FADE_PAGE, { pretendToBeVisual: true });
   const thread = dom.window.document.querySelector<HTMLElement>("main")!;
   const proto = dom.window.HTMLElement.prototype;
   Object.defineProperty(proto, "offsetTop", {

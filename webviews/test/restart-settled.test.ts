@@ -205,5 +205,18 @@ describe("restart to settled", () => {
     expect(settled.turnEndShifts).toBeGreaterThan(0);
     const still = [live(80, 100), done(112, 100), done(128, 100)];
     expect(restartSettled(still, classifyFrames(still), 100, true).turnEndShifts).toBe(0);
+    // The turn's footer drawn under the answer in the space the live line kept, nothing moving, is no
+    // shift; the same footer pushing the answer up is one.
+    const footer = (t: number, top: number) =>
+      frame(t, [
+        { id: "worked-user-2", top },
+        { id: "answer", top: top + 40 },
+        { id: "summary-turn-2", top: top + 80 },
+      ]);
+    const inPlace = [live(80, 100), done(112, 100), footer(128, 100)];
+    expect(classifyFrames(inPlace).shiftAt.length).toBe(2);
+    expect(restartSettled(inPlace, classifyFrames(inPlace), 100, true).turnEndShifts).toBe(0);
+    const pushed = [live(80, 100), done(112, 100), footer(128, 60)];
+    expect(restartSettled(pushed, classifyFrames(pushed), 100, true).turnEndShifts).toBe(1);
   });
 });

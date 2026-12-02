@@ -21,6 +21,7 @@ import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import {
   TURN_END_ATTR,
+  TURN_END_LOOK_ATTR,
   captureTurnEnd,
   playTurnEnd,
   settleTurnEnd,
@@ -225,9 +226,30 @@ test("a held Worked for closes with no motion out of the view, and folds in it",
   }
 });
 
+test("the shipped anchored-snap draws the swap in its frame: nothing plays and no copy stays", () => {
+  const sheet = page({ top: 0, height: 300 });
+  try {
+    sheet.thread.setAttribute(TURN_END_LOOK_ATTR, "anchored-snap");
+    sheet.running(0);
+    const capture = captureTurnEnd(sheet.thread, sheet.scroller, ENDED, "chat") as TurnEndCapture;
+    expect(capture.rows.some((entry) => entry.copy !== undefined)).toBe(true);
+    sheet.swapped();
+    expect(playTurnEnd(sheet.thread, capture, "chat", sheet.scroller)).toBeUndefined();
+    expect(sheet.thread.hasAttribute(TURN_END_ATTR)).toBe(false);
+    expect([...sheet.thread.children].map((node) => (node as HTMLElement).dataset.rowId)).toEqual([
+      "worked-u",
+      "answer",
+    ]);
+  } finally {
+    sheet.dom.window.close();
+  }
+});
+
 /// A fold in flight over a scroller the reader can act on.
 function folding() {
   const sheet = page({ top: 0, height: 300 });
+  // A fold that plays: the `fade` look (the shipped `anchored-snap` draws the swap in one frame).
+  sheet.thread.setAttribute(TURN_END_LOOK_ATTR, "fade");
   sheet.running(0);
   const capture = captureTurnEnd(sheet.thread, sheet.scroller, ENDED, "chat") as TurnEndCapture;
   expect(capture).toBeDefined();

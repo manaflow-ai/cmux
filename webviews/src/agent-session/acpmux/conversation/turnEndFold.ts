@@ -320,6 +320,8 @@ export type TurnEndCapture = {
   /// rule 1). Still captured so the end settles the earlier fold, follow motion and tail glide's held clip;
   /// without it a paused clip hid the reply's last lines (review of cmux#41034).
   silent?: boolean;
+  /// The view was at its end then (the reader following the latest row): `anchored-snap` keeps it there.
+  atEnd?: boolean;
 };
 
 /// What a fold plays, so a later fold or an unmount can settle it first.
@@ -456,7 +458,8 @@ export function captureTurnEnd(
         (replaces || (swapsSubagents && isSubagentNode(node))) && { snapshot: snapshotOf(node, id) }),
     };
   });
-  return { rows, scrollTop: scroller.scrollTop, sessionId };
+  const atEnd = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
+  return { rows, scrollTop: scroller.scrollTop, sessionId, ...(atEnd && { atEnd }) };
 }
 
 /// Kept rows the swap draws across a person's message from where they are now (turns.ts
@@ -519,7 +522,7 @@ export function turnEndLook(node: Element): TurnEndLook {
   const set = node.closest(`[${TURN_END_LOOK_ATTR}]`)?.getAttribute(TURN_END_LOOK_ATTR);
   if (TURN_END_LOOKS.includes(set as TurnEndLook)) return set as TurnEndLook;
   const arm = experimentArm(turnEndFoldLook);
-  return TURN_END_LOOKS.includes(arm) ? arm : "fade";
+  return TURN_END_LOOKS.includes(arm) ? arm : "anchored-snap";
 }
 
 /// `glide`'s curve: soft start and landing, so no frame takes the biggest step first.
@@ -1224,9 +1227,13 @@ function readerRow(rows: readonly Drawn[], scroller: HTMLElement): Drawn | undef
 
 /// `anchored-snap`: the swap is drawn as rendered, in its frame, and the view scrolls once so the row
 /// the reader is on (``readerRow``) is where it was. What folds above or below it closes around it.
-/// Following at the latest row the scroll is already at its end, and the bottom stays put.
+/// Following at the latest row (`atEnd`) the view stays at its end, so the answer and its footer stay put.
 function snapToReader(thread: HTMLElement, capture: TurnEndCapture, scroller: HTMLElement | null | undefined) {
   if (!scroller) return;
+  if (capture.atEnd) {
+    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
+    return;
+  }
   const anchor = readerRow(capture.rows, scroller);
   if (!anchor) return;
   for (const node of mounted(thread)) {
