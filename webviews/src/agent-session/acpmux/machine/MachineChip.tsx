@@ -274,7 +274,12 @@ export function MachineChipView({
           <>
             {card.header}
             {card.actions.map((action) => (
-              <MenuItem key={action.id} data-value={`machine-${action.id}`} onSelect={action.run}>
+              <MenuItem
+                key={action.id}
+                data-value={`machine-${action.id}`}
+                closeOnClick={action.id !== "wake"}
+                onSelect={action.run}
+              >
                 {action.text}
               </MenuItem>
             ))}

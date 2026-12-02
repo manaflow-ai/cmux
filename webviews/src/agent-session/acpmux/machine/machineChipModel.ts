@@ -106,7 +106,7 @@ export const STATE_WORDS: Readonly<Partial<Record<MachineChipState, StringKey>>>
   restoring: "machineChip.state.restoring",
   partial: "machineChip.state.partial",
   failed: "machineChip.state.failed",
-  paused: "machineChip.state.paused",
+  paused: "machineCard.asleep",
   reconnecting: "machineChip.state.reconnecting",
   waking: "machineCard.waking",
   machineFailed: "machineCard.failed",
