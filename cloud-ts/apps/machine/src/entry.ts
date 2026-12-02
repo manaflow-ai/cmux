@@ -4,3 +4,5 @@
 // again inside every harness that asked for its MCP server.
 if (process.argv[2] === "host-mcp") await import("./ext/host-mcp.ts");
 else await import("./main.ts");
+
+export {};

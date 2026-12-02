@@ -396,8 +396,12 @@ async function handle(m: ToMachine) {
       await session.prompt(m.text, { content: m.content, promptId: m.promptId, steer: m.steer });
       return remember(m.sessionId);
     }
-    case "session.cancel":
-      return sessions.get(m.sessionId)?.cancel();
+    case "session.cancel": {
+      // A cancel that arrives while the session is still starting is for its pipelined first
+      // prompt: wait for the start (its handler sends that prompt first), then cancel.
+      const live = sessions.get(m.sessionId) ?? (await opening.get(m.sessionId)?.p);
+      return live?.cancel();
+    }
     case "session.permission":
       return sessions.get(m.sessionId)?.answerPermission(m.requestId, m.optionId);
     case "session.config": {
