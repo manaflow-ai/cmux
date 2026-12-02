@@ -321,7 +321,7 @@ if refs="$(origin_refs)"; then
       refs/tags/nightly-next) [[ -n "$published" ]] || published="$oid" ;;
       'refs/tags/nightly-next^{}') published="$oid" ;;  # an annotated tag's commit
     esac
-  done <<<"$refs"
+  done < <(printf '%s\n' "$refs")
 else
   promoted_unknown=1
 fi
@@ -727,7 +727,7 @@ request_tree_pending() {
   # The whole file first: `git show | grep -q` fails under pipefail on an early match.
   local workflow
   workflow="$(git show "$sha:.github/workflows/nightly.yml" 2>/dev/null)" || return 1
-  grep -qxE '[[:space:]]*NIGHTLY_NEXT_TREE_AT_INSTALL: v1[[:space:]]*' <<<"$workflow" || return 1
+  grep -qxE '[[:space:]]*NIGHTLY_NEXT_TREE_AT_INSTALL: v1[[:space:]]*' < <(printf '%s\n' "$workflow") || return 1
   tip_key="$(python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version v2 "$sha" 2>/dev/null)" || return 1
   bash "$script_dir/pin-cmux-tui.sh" verify-key "$tip_key" >/dev/null 2>&1 || verify=$?
   (( verify == 1 )) || return 1
@@ -879,7 +879,7 @@ if ! resolved="$(env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY CMUX_TUI_TREE_DISPA
   fi
   exit 0
 fi
-key="$(sed -n 's/^key=//p' <<<"$resolved" | head -1)"
+key="$(sed -n 's/^key=//p' < <(printf '%s\n' "$resolved") | head -1)"
 [[ "$key" =~ ^[0-9a-f]{40}$ ]] || { printf '%s\n' "$resolved" >&2; echo "error: the resolver printed no tree key" >&2; exit 1; }
 
 # The tree's daemon tests are not awaited (2026-10-28, tree-commit-marker.sh's
@@ -983,8 +983,8 @@ while read -r run_sha; do
       quarantined_list=""
     fi
   fi
-  if held_by="$(grep -m1 "^$run_sha " <<<"$quarantined_list")"; then
-    read -r _ q_culprit q_pusher <<<"$held_by"
+  if held_by="$(grep -m1 "^$run_sha " < <(printf '%s\n' "$quarantined_list"))"; then
+    read -r _ q_culprit q_pusher < <(printf '%s\n' "$held_by")
     echo "not promoting ${run_sha:0:12}: quarantined since direct push $q_culprit by $q_pusher failed the direct-push gates; a later push that passes them (a fix or a revert) is promoted"
     continue
   fi

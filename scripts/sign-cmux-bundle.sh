@@ -301,7 +301,7 @@ fi
 "$SCRIPT_DIR/cmux-next/check-cef-helper-jit.sh" "$APP_PATH"
 
 APP_ID="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" \
-  /dev/stdin <<<"$(plutil -convert xml1 -o - "$APP_ENTITLEMENTS")" 2>/dev/null || true)"
+  /dev/stdin < <(printf '%s\n' "$(plutil -convert xml1 -o - "$APP_ENTITLEMENTS")") 2>/dev/null || true)"
 
 if [[ -n "$APP_ID" ]]; then
   [[ "$(/usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>&1 || true)" == *"$APP_ID"* ]] || {

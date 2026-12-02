@@ -32,7 +32,7 @@ check_dir() {
       continue
     fi
     ents="$(/usr/bin/codesign -d --entitlements :- "$helper" 2>/dev/null || true)"
-    value="$(/usr/libexec/PlistBuddy -c "Print :com.apple.security.cs.allow-jit" /dev/stdin <<<"$ents" 2>/dev/null || true)"
+    value="$(/usr/libexec/PlistBuddy -c "Print :com.apple.security.cs.allow-jit" /dev/stdin < <(printf '%s\n' "$ents") 2>/dev/null || true)"
     if [[ "$value" != true ]]; then
       echo "error: $name has the hardened runtime and no com.apple.security.cs.allow-jit; its pages and extensions would crash with SIGTRAP" >&2
       failed=$((failed + 1))

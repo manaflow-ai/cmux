@@ -39,7 +39,7 @@ SIGNED_ENTITLEMENTS="$work/signed.entitlements"
   exit 1
 }
 APP_ID="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" \
-  /dev/stdin <<<"$(plutil -convert xml1 -o - "$APP_ENTITLEMENTS")" 2>/dev/null || true)"
+  /dev/stdin < <(printf '%s\n' "$(plutil -convert xml1 -o - "$APP_ENTITLEMENTS")") 2>/dev/null || true)"
 if [[ -n "$APP_ID" ]] && ! grep -q "$APP_ID" "$SIGNED_ENTITLEMENTS"; then
   echo "error: signed app missing application-identifier $APP_ID" >&2
   exit 1
