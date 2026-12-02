@@ -1,17 +1,16 @@
-// The chat the person last sent a message in is what the next new chat starts as (Austin 2026-12-01:
-// "instead of cmd N doing it from the last selected workspace, maybe we just do the last used one
-// instead ... we should do this for cloud and local stuff"). Cmd+N, Cmd+D and Cmd+Shift+D all open a
-// New Tab page, which starts on the remembered agent and model (lastPick.ts for This Mac,
-// cloudLastPick.ts for Cloud), the remembered place (lastNewChatPlace.ts) and the remembered folder
-// (newtab/startedProject.ts: This Mac's started project, Cloud's repository pick). A started chat
-// writes its own agent, model, place and folder there when the person sends in it
-// (``announceChatSent``, from the composer's send), never when it merely takes focus or its workspace
-// is shown: clicking through workspaces leaves the next new chat where the person last worked.
+// The chat the person is on is what the next new chat starts as (Austin 2026-12-01: "it should carry
+// over whatever old chat that i had (whatever is currently selected) and it should take account cloud
+// chats ... cmd d should be similar as well and cmd shift d as well.. it should take from what was
+// selected or what was last selected"). Cmd+N, Cmd+D and Cmd+Shift+D all open a New Tab page, which
+// starts on the remembered agent and model (lastPick.ts for This Mac, cloudLastPick.ts for Cloud) and
+// the remembered place (lastNewChatPlace.ts). A started chat writes its own agent, model and place
+// there while it has the keyboard: when it takes focus, and when its agent or model changes while it
+// has it. The chat left last is then the "last selected" one, so a New Tab opened from a page that is
+// no chat (a terminal, a browser) starts as that chat.
 //
-// Before (#71718), a chat wrote them when it took the keyboard or became visible, so Cmd+N followed the
-// selected workspace. Before that, a pick in a started chat was that chat's only (#63966).
-import { useEffect } from "react";
-import { callNative } from "./callNative";
+// Before, a pick in a started chat was that chat's only (#63966, Leo 2026-11-27: "it should purely
+// just be new tab"), so Cmd+N from a chat on Fable 5.2 opened on Opus 5.5, New Tab's own last pick.
+import { useEffect, useRef } from "react";
 import { chatMachine, chatPlace } from "./chatMachine";
 import { cloudLastPick, rememberCloudPick } from "./cloudLastPick";
 import { isDefaultChoice } from "./defaultChoice";
@@ -19,13 +18,6 @@ import { type PickedPlace, lastNewChatPlace, rememberNewChatPlace } from "./last
 import { DEFAULT_PICK_MODEL, type LastPick, isLastPick, lastPick, rememberPick } from "./lastPick";
 import type { AcpmuxSnapshot } from "./model";
 import { newChatModeFor, rememberNewChatMode } from "./newChatMode";
-import {
-  cloudPickChoices,
-  rememberCloudPick as rememberCloudFolder,
-  rememberedStartedProject,
-  rememberStartedProject,
-} from "./newtab/startedProject";
-import { cloudRepositoryPick } from "./sourcePickerModel";
 
 /// A started chat as the next new chat would start: its agent, its model (none: the agent's own
 /// default), its level, its Fast mode, its permission mode, its folder and where it runs.
@@ -77,12 +69,6 @@ export type SelectedChatStores = {
   rememberNewChatMode: typeof rememberNewChatMode;
   rememberNewChatPlace: (place: PickedPlace) => void;
   lastNewChatPlace: () => PickedPlace | undefined;
-  /// This Mac's started project (newtab/startedProject.ts): the folder a local New Tab starts in.
-  startedProject: () => string | undefined;
-  rememberStartedProject: (folder: string) => void;
-  /// Cloud's folder pick (`github:owner/name`, `git:URL`): the folder a Cloud New Tab starts in.
-  cloudFolder: () => string | undefined;
-  rememberCloudFolder: (folder: string) => void;
 };
 
 const pageStores: SelectedChatStores = {
@@ -95,18 +81,12 @@ const pageStores: SelectedChatStores = {
   rememberNewChatMode,
   rememberNewChatPlace: (place) => rememberNewChatPlace(place),
   lastNewChatPlace: () => lastNewChatPlace(),
-  startedProject: () => rememberedStartedProject(),
-  rememberStartedProject: (folder) => rememberStartedProject(folder, callNative),
-  cloudFolder: () => cloudPickChoices()[0],
-  rememberCloudFolder: (folder) => rememberCloudFolder(folder, callNative),
 };
 
-/// Remembers `chat` as the next new chat's start: This Mac's last pick (model, level, Fast, mode) and
-/// started project for a chat here, Cloud's (model, level, mode) and repository for a Cloud chat (a
-/// Cloud chat's own folder is the machine's: only a `github:`/`git:` pick is portable, so a chat on a
-/// machine's checkout leaves Cloud's last repository), only the machine for a peer's chat (its models
-/// and folders are that machine's).
-/// What is already remembered is not written again: sending twice in the same chat sends the app nothing.
+/// Remembers `chat` as the next new chat's start: This Mac's last pick (model, level, Fast, mode) for
+/// a chat here, Cloud's (model, level, mode) for a Cloud chat, only the machine for a peer's chat
+/// (its models are that machine's).
+/// What is already remembered is not written again: focusing the same chat twice sends the app nothing.
 export function noteSelectedChat(chat: SelectedChat, stores: SelectedChatStores = pageStores): void {
   if (!chat.harness) return;
   const exactOptions = chat.optionsLoaded !== false;
@@ -126,8 +106,6 @@ export function noteSelectedChat(chat: SelectedChat, stores: SelectedChatStores 
     if (!stores.isLastPick(pick, chat.folder)) stores.rememberPick(pick, chat.folder, undefined, true);
     if (chat.mode && stores.newChatModeFor("local", chat.harness) !== chat.mode)
       stores.rememberNewChatMode("local", chat.harness, chat.mode);
-    const folder = chat.folder?.replace(/(.)\/+$/, "$1");
-    if (folder && stores.startedProject() !== folder) stores.rememberStartedProject(folder);
   } else if (chat.place.kind === "cloud") {
     const model = chat.model && !isDefaultChoice({ id: chat.model }) ? chat.model : undefined;
     const before = stores.cloudLastPick();
@@ -144,66 +122,61 @@ export function noteSelectedChat(chat: SelectedChat, stores: SelectedChatStores 
       );
     if (chat.mode && stores.newChatModeFor("cloud", chat.harness) !== chat.mode)
       stores.rememberNewChatMode("cloud", chat.harness, chat.mode);
-    const repository = cloudRepositoryPick(chat.folder);
-    if (repository && stores.cloudFolder() !== repository) stores.rememberCloudFolder(repository);
   }
   if (!samePlace(stores.lastNewChatPlace(), chat.place)) stores.rememberNewChatPlace(chat.place);
 }
 
-/// The composer's send in a started chat (`sessionId`): that chat becomes the next new chat's start.
-const CHAT_SENT_EVENT = "cmux:selected-chat-sent";
-
-/// The person sent a message in started chat `sessionId` (the composer's send, whichever way it is
-/// delivered: at once, queued, held for trust or offline). Its picker notes it (``useSelectedChatPick``).
-export function announceChatSent(sessionId: string): void {
+function pageHasFocus(): boolean {
   try {
-    globalThis.dispatchEvent?.(new CustomEvent(CHAT_SENT_EVENT, { detail: { sessionId } }));
+    return globalThis.document?.hasFocus?.() === true;
   } catch {
-    // No event target (a test without a DOM): nothing listens either.
+    return false;
   }
 }
 
-/// `send` (the composer's `onSend`), announcing the chat `sessionId()` names at the press
-/// (``announceChatSent``) once the send went: a result other than false, or a promise that resolved
-/// (the host took it). False (the prompt stays) or a rejected promise (refused) announces nothing.
-export function announcingSend<A extends unknown[], R>(
-  sessionId: () => string | undefined,
-  send: (...args: A) => R,
-): (...args: A) => R {
-  return (...args: A): R => {
-    const chat = sessionId();
-    const sent = send(...args);
-    if (!chat) return sent;
-    if (typeof (sent as { then?: unknown } | undefined)?.then === "function") {
-      void (sent as PromiseLike<unknown>).then(
-        () => announceChatSent(chat),
-        () => undefined,
-      );
-    } else if (sent !== false) {
-      announceChatSent(chat);
-    }
-    return sent;
-  };
+function pageIsVisible(): boolean {
+  try {
+    return globalThis.document?.visibilityState === "visible";
+  } catch {
+    return false;
+  }
 }
 
-/// Notes `chat` (``noteSelectedChat``) when the person sends in it (``announceChatSent`` for
-/// `sessionId`). Focusing the chat or showing its workspace notes nothing. Undefined (no started chat,
-/// a harness still switching) notes nothing.
-export function useSelectedChatPick(
-  chat: SelectedChat | undefined,
-  sessionId?: string,
-  stores: SelectedChatStores = pageStores,
-): void {
-  // The chat as it is now, by value: the listener re-subscribes when it changes.
+/// Notes `chat` (``noteSelectedChat``) while its page is shown or has the keyboard: when it takes
+/// focus, when its workspace/tab becomes visible (e.g. switching workspaces from the sidebar while
+/// focus stays outside the chat WebView), when its agent, model, level, folder or place changes while
+/// focused, or once its session/options load while already visible. Undefined (no started chat, a
+/// harness still switching) notes nothing.
+export function useSelectedChatPick(chat: SelectedChat | undefined, sessionId?: string): void {
   const key = chat ? JSON.stringify(chat) : "";
+  const visibleKey = chat
+    ? `${sessionId ?? ""}\u0000${chat.optionsLoaded !== false ? "1" : "0"}\u0000${chat.mode ? "1" : "0"}`
+    : "";
+  const notedVisible = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!sessionId || !key) return;
-    const current = JSON.parse(key) as SelectedChat;
-    const onSent = (event: Event) => {
-      if ((event as CustomEvent<{ sessionId?: string }>).detail?.sessionId !== sessionId) return;
-      noteSelectedChat(current, stores);
+    if (!key) return;
+    const parsed = JSON.parse(key) as SelectedChat;
+    const note = () => {
+      if (pageIsVisible()) notedVisible.current = visibleKey;
+      noteSelectedChat(parsed);
     };
-    globalThis.addEventListener?.(CHAT_SENT_EVENT, onSent);
-    return () => globalThis.removeEventListener?.(CHAT_SENT_EVENT, onSent);
-  }, [key, sessionId, stores]);
+    if (pageHasFocus()) {
+      note();
+    } else if (pageIsVisible() && notedVisible.current !== visibleKey) {
+      note();
+    }
+    const onVisibility = () => {
+      if (pageIsVisible()) {
+        note();
+      } else {
+        notedVisible.current = undefined;
+      }
+    };
+    globalThis.addEventListener?.("focus", note);
+    globalThis.document?.addEventListener?.("visibilitychange", onVisibility);
+    return () => {
+      globalThis.removeEventListener?.("focus", note);
+      globalThis.document?.removeEventListener?.("visibilitychange", onVisibility);
+    };
+  }, [key, visibleKey]);
 }
