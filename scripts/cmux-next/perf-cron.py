@@ -300,7 +300,9 @@ PARTS = [
     # Late frames and the frame's commit time while a pane divider drags and the window zooms beside a Chromium page
     # (cef-resize-cron.py: cef-resize-sync-bench.py's light bench on the build as it ships): cef_resize.<action>.<layout>
     # .missed (budget 0) and .commit_p95_ms (budget half a display frame), from plans/cmux-next/cef-layer-hosting-DESIGN.md
-    # "Live resize". The bench build, like memory-agents and throughput: the frames people see are Release frames.
+    # "Live resize". The bench build, like memory-agents and throughput: the frames people see are Release frames. Since
+    # cmux#72530 the build ships in-tree pages (layer-hosted child windows before it); the part's report.json names the
+    # mode (`in_tree`, on the report and each row).
     {"name": "cef-resize", "args": [*MEASURE, "--config=bench", "--suite=cef-resize"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "cef-resize",
      "run_seconds": 1800},  # 156 s with the bench app cached (step 5574ba49fb74, 2026-11-19); a cold bench build adds ~800 s

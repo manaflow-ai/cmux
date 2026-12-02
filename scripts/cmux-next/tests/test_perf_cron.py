@@ -1305,8 +1305,11 @@ class WebUiTests(unittest.TestCase):
             {"layout": "4x2-inactive", "action": "drag", "missed": 2, "commit_p95_ms": 3.1, "commit_max_ms": 7.0,
              "refresh_ms": 8.33},
             {"layout": "1x2", "action": "window-zoom", "missed": 0, "commit_p95_ms": 5.0, "refresh_ms": 16.67},
-            {"layout": "1x2", "action": "window-unzoom", "missed": None, "commit_p95_ms": None, "refresh_ms": 8.33}]}
+            {"layout": "1x2", "action": "window-unzoom", "missed": None, "commit_p95_ms": None, "refresh_ms": 8.33}],
+            "in_tree": "on"}
         bench_rows = cr.rows_from(summary)
+        self.assertEqual({r["in_tree"] for r in bench_rows}, {"on"},
+                         "every row names the page mode it measured: in-tree since cmux#72530, child windows before")
         self.assertEqual(cr.missing_from(bench_rows), ["window-unzoom 1x2: no rows", "window-zoom 4x2: no rows",
                                                        "window-unzoom 4x2: no rows"],
                          "each layout and action the bench gives with no number; 1x2 has no divider to drag")

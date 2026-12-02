@@ -7,10 +7,13 @@ of things". cef-resize-sync-bench.py measured a hosted page's resize wait only i
 
 This runs that bench's `light` command on the cron's app: pane-perf-terminal.py --browser (the top-left pane is a
 Chromium page), layouts 1x2 and 4x2, actions `drag` (a pane divider dragged out and back, one event per 120 Hz frame)
-and `window` (Window > Zoom and back, the window's own animated resize). It runs the build as it ships: layer hosting
-on and every resize deadline 0 (CEFLayerHosting's defaults; the browserResize.layerHosting and .syncDeadline tunables
-that cef-resize-sync-bench.py's modes set are gone, and the app refuses them as unknown keys). Per layout and action it
-writes report.json's `rows` (perf-cron.py's budgets kind):
+and `window` (Window > Zoom and back, the window's own animated resize). It runs the build as it ships: in-tree pages on
+(the default since cmux#72530; on an engine before fork API 39, x86_64 included, pages stay layer-hosted child windows)
+and every resize deadline 0 (CEFLayerHosting's defaults; the browserResize.layerHosting and .syncDeadline tunables that
+cef-resize-sync-bench.py's modes set are gone, and the app refuses them as unknown keys). Rows from before cmux#72530
+measured layer-hosted child windows, so report.json and each of its rows name the mode the app reported (`in_tree`:
+`on`, `off` or `unsupported_fork: ...`, pane-perf-terminal.py's read of `debug.cef`). Per layout and action it writes
+report.json's `rows` (perf-cron.py's budgets kind):
 - cef_resize.<action>.<layout>.missed: display frames missed during the resize (median of the rounds), budget 0:
   plans/cmux-next/cef-layer-hosting-DESIGN.md "Live resize": "Every motion frame must show the page at that frame's
   size, in the same CA transaction as the pane";
@@ -46,6 +49,7 @@ INACTIVE = "-inactive"  # pane-perf-terminal.py's layout suffix when the window 
 def rows_from(report: dict) -> list[dict]:
     """perf-cron rows from pane-perf-terminal.py's report.json `summary` (pure)."""
     rows = []
+    mode = report.get("in_tree")  # the page mode the bench's app reported (None: a bench before the field)
     for r in report.get("summary") if isinstance(report.get("summary"), list) else []:
         if not isinstance(r, dict):
             continue
@@ -60,12 +64,12 @@ def rows_from(report: dict) -> list[dict]:
         if isinstance(r.get("missed"), (int, float)):
             rows.append({"name": f"{prefix}.missed", "p50": r["missed"], "p95": r["missed"], "unit": "frames",
                          "budget": 0, "floor": MISSED_FLOOR, "refresh_ms": refresh,
-                         "window_inactive": inactive})
+                         "window_inactive": inactive, "in_tree": mode})
         if isinstance(r.get("commit_p95_ms"), (int, float)):
             budget = round((refresh or DEFAULT_REFRESH_MS) / 2, 2)
             rows.append({"name": f"{prefix}.commit_p95_ms", "p50": r["commit_p95_ms"], "p95": r["commit_p95_ms"],
                          "unit": "ms", "budget": budget, "floor": COMMIT_FLOOR_MS, "refresh_ms": refresh,
-                         "commit_max_ms": r.get("commit_max_ms"), "window_inactive": inactive})
+                         "commit_max_ms": r.get("commit_max_ms"), "window_inactive": inactive, "in_tree": mode})
     return rows
 
 
@@ -100,7 +104,8 @@ def main(argv: list[str] | None = None) -> int:
         bench = {}
     rows = rows_from(bench)
     report = {"rows": rows, "bench_status": status, "layouts": LAYOUTS, "actions": ACTIONS,
-              "summary": bench.get("summary"), "macos": bench.get("macos"), "host": bench.get("host")}
+              "in_tree": bench.get("in_tree"), "summary": bench.get("summary"), "macos": bench.get("macos"),
+              "host": bench.get("host")}
     missing = missing_from(rows)
     if missing:
         report["incomplete"] = missing
