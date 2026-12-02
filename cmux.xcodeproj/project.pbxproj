@@ -1869,7 +1869,6 @@
 		1322F13D9B823BB4630B8989 /* CommandPaletteAuthCommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25DB476025F922037411EA98 /* CommandPaletteAuthCommandTests.swift */; };
 		C0DE86060000000000000001 /* CommandPaletteFocusRestoreCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE86060000000000000002 /* CommandPaletteFocusRestoreCoordinator.swift */; };
 		C0DE32470000000000000005 /* CommandPaletteIdentifierClipboardUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE32470000000000000006 /* CommandPaletteIdentifierClipboardUITests.swift */; };
-		AA4201D3ABFA4EF158F514A7 /* CommandPaletteInteractionDismissal+FindWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 263CD880A410B45BCDB5FF95 /* CommandPaletteInteractionDismissal+FindWindow.swift */; };
 		3B44C32A4C664FA41D520289 /* CommandPaletteNativeTextField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 199CCC71E8E2D9496A1FF59F /* CommandPaletteNativeTextField.swift */; };
 		C0DEC0DE000000000000F202 /* CommandPaletteNucleoFFILibrarySupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000F201 /* CommandPaletteNucleoFFILibrarySupport.swift */; };
 		C0DEC0DE000000000000F102 /* CommandPaletteNucleoFFITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000F101 /* CommandPaletteNucleoFFITests.swift */; };
@@ -6622,7 +6621,6 @@
 		25DB476025F922037411EA98 /* CommandPaletteAuthCommandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommandPaletteAuthCommandTests.swift"; sourceTree = "<group>"; };
 		C0DE86060000000000000002 /* CommandPaletteFocusRestoreCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteFocusRestoreCoordinator.swift; sourceTree = "<group>"; };
 		C0DE32470000000000000006 /* CommandPaletteIdentifierClipboardUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteIdentifierClipboardUITests.swift; sourceTree = "<group>"; };
-		263CD880A410B45BCDB5FF95 /* CommandPaletteInteractionDismissal+FindWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommandPaletteInteractionDismissal+FindWindow.swift"; sourceTree = "<group>"; };
 		199CCC71E8E2D9496A1FF59F /* CommandPaletteNativeTextField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPalette/CommandPaletteNativeTextField.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000F201 /* CommandPaletteNucleoFFILibrarySupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteNucleoFFILibrarySupport.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000F101 /* CommandPaletteNucleoFFITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteNucleoFFITests.swift; sourceTree = "<group>"; };
@@ -12824,7 +12822,6 @@
 				6E91905FF0470C120D7ACFED /* RemoteTmuxFindWindowTextBudget.swift */,
 				17A22999A4C0E113B255C2E7 /* NotificationsPopoverView.swift */,
 				067ED4C318664E11B67921F3 /* AppDelegate+NotificationsPopoverDigits.swift */,
-				263CD880A410B45BCDB5FF95 /* CommandPaletteInteractionDismissal+FindWindow.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -16167,7 +16164,6 @@
 				D3AD00000000000000000005 /* CodexTurnRestoreIntentPolicy.swift in Sources */,
 				C4041001000000000000001B /* CommandClickFileOpenRouter.swift in Sources */,
 				C0DE86060000000000000001 /* CommandPaletteFocusRestoreCoordinator.swift in Sources */,
-				AA4201D3ABFA4EF158F514A7 /* CommandPaletteInteractionDismissal+FindWindow.swift in Sources */,
 				3B44C32A4C664FA41D520289 /* CommandPaletteNativeTextField.swift in Sources */,
 				C0DEFF200000000000000001 /* CommandPaletteOverlay.swift in Sources */,
 				C0DE86060000000000000003 /* CommandPaletteRestoreFocusTarget.swift in Sources */,

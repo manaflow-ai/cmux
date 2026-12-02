@@ -1,5 +1,3 @@
-import CmuxCommandPalette
-
 extension CommandPaletteInteractionDismissal {
     /// Whether closing find-window for this interaction puts focus back where it was when
     /// find-window opened.
@@ -10,7 +8,7 @@ extension CommandPaletteInteractionDismissal {
     /// - Parameter windowIsKey: Whether find-window's own window is key. Every window
     ///   sees the menu bar begin tracking, and only the key window's find-window gives
     ///   focus back.
-    func restoresFindWindowFocus(windowIsKey: Bool) -> Bool {
+    public func restoresFindWindowFocus(windowIsKey: Bool) -> Bool {
         self == .mainMenuBeganTracking && windowIsKey
     }
 }
