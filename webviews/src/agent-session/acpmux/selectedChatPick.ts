@@ -10,7 +10,7 @@
 //
 // Before (#71718), a chat wrote them when it took the keyboard or became visible, so Cmd+N followed the
 // selected workspace. Before that, a pick in a started chat was that chat's only (#63966).
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { callNative } from "./callNative";
 import { chatMachine, chatPlace } from "./chatMachine";
 import { cloudLastPick, rememberCloudPick } from "./cloudLastPick";
@@ -171,15 +171,16 @@ export function useSelectedChatPick(
   sessionId?: string,
   stores: SelectedChatStores = pageStores,
 ): void {
-  const latest = useRef(chat);
-  latest.current = chat;
+  // The chat as it is now, by value: the listener re-subscribes when it changes.
+  const key = chat ? JSON.stringify(chat) : "";
   useEffect(() => {
-    if (!sessionId) return;
+    if (!sessionId || !key) return;
+    const current = JSON.parse(key) as SelectedChat;
     const onSent = (event: Event) => {
       if ((event as CustomEvent<{ sessionId?: string }>).detail?.sessionId !== sessionId) return;
-      if (latest.current) noteSelectedChat(latest.current, stores);
+      noteSelectedChat(current, stores);
     };
     globalThis.addEventListener?.(CHAT_SENT_EVENT, onSent);
     return () => globalThis.removeEventListener?.(CHAT_SENT_EVENT, onSent);
-  }, [sessionId, stores]);
+  }, [key, sessionId, stores]);
 }
