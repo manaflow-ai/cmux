@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import SwiftUI
 
 /// The app's root: the engine client (threads, turns, approvals, diffs and terminals of the
@@ -11,7 +12,9 @@ import SwiftUI
 /// The Mac entry is built once and stays mounted behind the engine, hidden until the person
 /// opens it: its sign-in restore, Mac link, notification and link routing and (DEBUG) the
 /// hand-off's readiness receipt run from launch, as they did when it was the app's root, and
-/// opening it shows that same instance instead of building a second one.
+/// opening it shows that same instance instead of building a second one. While hidden it holds
+/// its own root sheets, alerts and call screen (`cmuxMobileRootIsFront`), so they never show over
+/// the engine; a call brings it to front (`cmuxMobileBringRootToFront`).
 @MainActor
 public struct CmuxEngineHome<MacEntry: View>: View {
     @State private var model: FeatureRootModel
@@ -27,6 +30,8 @@ public struct CmuxEngineHome<MacEntry: View>: View {
     public var body: some View {
         ZStack {
             macEntry()
+                .environment(\.cmuxMobileRootIsFront, showsMac)
+                .environment(\.cmuxMobileBringRootToFront, CmuxMobileBringRootToFront { showsMac = true })
                 .overlay(alignment: .topTrailing) {
                     if showsMac {
                         Button("Close", systemImage: "xmark") { showsMac = false }
@@ -66,6 +71,9 @@ public struct CmuxEngineHome<MacEntry: View>: View {
 extension CmuxEngineHome {
     fileprivate static func sharedModel() -> FeatureRootModel {
         if let engineRootModel { return engineRootModel }
+        #if DEBUG
+        EngineDebugFixture.installIfRequested(catalogURL: EnvironmentStore().fileURL)
+        #endif
         let made = FeatureRootModel(client: NativeFeatureClient())
         engineRootModel = made
         return made

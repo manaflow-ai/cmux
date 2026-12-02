@@ -74,6 +74,9 @@ public struct RootView: View {
     /// The app's keyboard notifications, for every keyboard-pinned composer.
     @State private var keyboard = MobileKeyboardFrameTracker()
     @Environment(\.scenePhase) private var scenePhase
+    /// False while another root (the engine home) is in front of this one: the root sheets wait.
+    @Environment(\.cmuxMobileRootIsFront) private var isFront
+    @Environment(\.cmuxMobileBringRootToFront) private var bringToFront
     @State private var launchFinished = false
     /// The startup spring: the shell's arrival from the launch mark.
     private static let startupSpring = Animation.spring(response: 0.55, dampingFraction: 0.86)
@@ -336,14 +339,22 @@ public struct RootView: View {
             guard let url = activity.webpageURL, let opened = OpenedURL(url: url) else { return }
             open(opened)
         }
-        .sheet(item: $machineInvite) { invite in
+        // Held while another root is in front (cmuxMobileRootIsFront); they show when this one is.
+        .sheet(item: $machineInvite.shown(when: isFront)) { invite in
             NavigationStack {
                 MachineInviteSheet(invite: invite) { machineInvite = nil }
             }
         }
-        .sheet(item: $chatSharePage) { page in
+        .sheet(item: $chatSharePage.shown(when: isFront)) { page in
             ChatShareSafariView(url: page.url).ignoresSafeArea()
         }
+        #if DEBUG
+        // `CMUX_MOBILE_DEBUG_FRONT_ON_HELD=1`: a held invite brings this root to front, so a
+        // simulator run shows a held sheet being shown (scripts/ci/cmux-next-ios-sim.sh shots).
+        .onChange(of: machineInvite != nil && !isFront, initial: true) { _, held in
+            if held, ProcessInfo.processInfo.environment["CMUX_MOBILE_DEBUG_FRONT_ON_HELD"] == "1" { bringToFront?() }
+        }
+        #endif
         .onChange(of: auth.teamList.phase, initial: true) { _, _ in planSetup() }
         .onChange(of: asksNotifications) { _, _ in planSetup() }
         .task(id: auth.isSignedIn) {
@@ -660,6 +671,9 @@ final class KeptModel<Model: AnyObject> {
 struct ShellView: View {
     /// App Store plans from the root (nil hides Settings → Plan).
     @Environment(BillingModel.self) private var billing: BillingModel?
+    /// False while another root (the engine home) is in front of this one: the root sheets wait.
+    @Environment(\.cmuxMobileRootIsFront) private var isFront
+    @Environment(\.cmuxMobileBringRootToFront) private var bringToFront
     @State private var shell: ShellModel
     private let options: ShellLaunchOptions
     /// RootView's coordinator; it can arrive after the shell is built.
@@ -719,20 +733,20 @@ struct ShellView: View {
             if let requests = live?.pairRequests { PairRequestsOverlay(requests: requests) }
         }
         #endif
-        .sheet(item: $shell.shareURL) { item in
+        .sheet(item: $shell.shareURL.shown(when: isFront)) { item in
             ShareSheet(url: item.url).presentationDetents([.medium, .large])
         }
-        .sheet(item: $shell.messagingChief) { subject in
+        .sheet(item: $shell.messagingChief.shown(when: isFront)) { subject in
             ChiefMessageAboutSheet(subject: subject, sending: shell.sendingToChief) { text in shell.sendToChief(text, about: subject) }
         }
-        .sheet(item: $shell.messagingChiefText) { draft in
+        .sheet(item: $shell.messagingChiefText.shown(when: isFront)) { draft in
             ChiefMessageAboutSheet(subject: nil, initialText: draft.text, sending: shell.sendingToChief) { text in shell.sendToChief(text) }
         }
-        .sheet(item: $shell.editingTeam) { team in
+        .sheet(item: $shell.editingTeam.shown(when: isFront)) { team in
             TeamAppearanceEditor(team: team) { shell.saveAppearance($0, for: team) }
         }
         // A Mac screen link: Screen Sharing, that Mac's share asked for (View Only unless the link asks for control).
-        .sheet(item: $shell.macScreenLink) { item in
+        .sheet(item: $shell.macScreenLink.shown(when: isFront)) { item in
             if let service = shell.screenSharing {
                 NavigationStack {
                     ScreenSharingPage(service: service)
@@ -751,12 +765,12 @@ struct ShellView: View {
                 }
             }
         }
-        .sheet(item: $shell.connectedDevices) { item in
+        .sheet(item: $shell.connectedDevices.shown(when: isFront)) { item in
             TerminalConnectedDevicesSheet(live: item.live, macID: item.macID, surface: item.surface, service: shell.sizingService)
                 .presentationDetents([.medium, .large])
         }
         .alert("Invite to \(shell.invitingTeam?.name ?? "team")", isPresented: Binding(
-            get: { shell.invitingTeam != nil },
+            get: { isFront && shell.invitingTeam != nil },
             set: { if !$0 { shell.invitingTeam = nil } }
         )) {
             // The address stays until it is sent (ShellModel.inviteEmailDraft); Send waits for one.
@@ -783,6 +797,8 @@ struct ShellView: View {
         // Notification taps: open now, or once the Mac's tree places the tab.
         .onChange(of: NotificationRouter.shared.pending, initial: true) { _, route in
             guard let route else { return }
+            // The person tapped this root's notification: bring it to front to show it.
+            bringToFront?()
             if shell.open(route) { NotificationRouter.shared.opened() }
         }
         .modifier(NotificationRouteObserver(shell: shell))
@@ -993,6 +1009,8 @@ extension CmuxMobileModel.TransportKind {
 /// (``ChiefCallLauncher``) routed to ``ShellModel/callChief()``.
 private struct LiveCallHost: ViewModifier {
     let shell: ShellModel
+    @Environment(\.cmuxMobileRootIsFront) private var isFront
+    @Environment(\.cmuxMobileBringRootToFront) private var bringToFront
     private let call = ChiefLiveCall.shared
     private let voice = AgentVoiceMode.shared
 
@@ -1013,12 +1031,16 @@ private struct LiveCallHost: ViewModifier {
             .animation(theme.motion.snappy.animation.unlessReduceMotion, value: call.isMinimized)
             .animation(theme.motion.snappy.animation.unlessReduceMotion, value: voice.session?.id)
             .fullScreenCover(isPresented: Binding(
-                get: { call.showsScreen },
+                get: { isFront && call.showsScreen },
                 set: { if !$0 { call.isMinimized = true } }
             )) {
                 if let session = call.session {
                     LiveCallScreen(call: call, session: session) { shell.openChiefCallSettings() }
                 }
+            }
+            // A call needs the person now: its screen brings this root to front, never over another.
+            .onChange(of: call.showsScreen && !isFront, initial: true) { _, waiting in
+                if waiting { bringToFront?() }
             }
             .task(id: shell.auth.isSignedIn ? shell.auth.user?.id : nil) {
                 let user = shell.auth.isSignedIn ? shell.auth.user : nil
