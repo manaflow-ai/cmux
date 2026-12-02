@@ -775,9 +775,9 @@ enum MenuBarIconDebugSettings {
 
 enum MenuBarIconRenderer {
 
-    static func makeImage(unreadCount: Int) -> NSImage {
+    static func makeImage(unreadCount: Int, defaults: UserDefaults = .standard) -> NSImage {
         let badgeText = MenuBarBadgeLabelFormatter.badgeText(for: unreadCount)
-        let config = MenuBarIconDebugSettings.badgeRenderConfig()
+        let config = MenuBarIconDebugSettings.badgeRenderConfig(defaults: defaults)
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size)
         image.lockFocus()
