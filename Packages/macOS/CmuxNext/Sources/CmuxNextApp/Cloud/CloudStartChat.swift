@@ -89,8 +89,7 @@ struct CloudStartChat {
             let move = error as? CloudMove.Failure, plan = CloudMachineCreation.proRefusal(error) != nil
             let message = move?.message ?? (error as? ActionFailure)?.message ?? CloudStrings.startFailed(CloudStrings.errorText(error))
             services.cloud.logger.error("cloud start chat failed: \(message, privacy: .public) [\(String(reflecting: type(of: error)), privacy: .public): \(String(describing: error), privacy: .private)]")
-            let f = CloudStartCore().startFailure(plan: plan, message: message, move: move.map { ($0.code, $0.retry != nil || $0.sendAgain) }, api: error as? CloudAPIError) // its rule and why: there
-            if !plan, move != nil || f.retryable { failed = f }
+            let f = CloudStartCore().startFailure(plan: plan, message: message, move: move.map { ($0.code, $0.retry != nil || $0.sendAgain) }, api: error as? CloudAPIError); if !plan, move != nil || f.retryable { failed = f } // its rule and why: CloudStartCore.startFailure
             return AgentPaneReply.failure(code: f.code ?? "", message: message, details: plan ? AgentPaneCloudMachines.Plan.requiredDetails(services.cloud.auth.planRefusalTeams) : CloudStartCore().paneSurfaceDetails(code: move?.code, message: message), retryable: f.retryable, origin: "native")
         }
     }
