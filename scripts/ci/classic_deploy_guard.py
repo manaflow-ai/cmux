@@ -251,10 +251,10 @@ class GitHub:
         return isinstance(compare, dict) and compare.get("status") == "ahead"
 
     def run_going(self, workflow: str, sha: str) -> bool:
-        """A push run of WORKFLOW for SHA has not finished (it may still refuse SHA and cancel its deploy)."""
+        """A push run of WORKFLOW for SHA has not finished, or none is listed yet (it may still refuse SHA)."""
         runs = self.get(f"actions/workflows/{workflow}/runs?head_sha={sha}&event=push", sleep=_no_wait)
         listed = runs.get("workflow_runs") if isinstance(runs, dict) else None
-        return listed is None or any(run.get("status") != "completed" for run in listed)
+        return not listed or any(run.get("status") != "completed" for run in listed)  # none listed: not yet
 
     def commits(self, before: str, after: str) -> list[str]:
         """The commits from BEFORE to AFTER, oldest first, all of them (compare pages past its 250-commit answer).
