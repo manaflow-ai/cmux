@@ -340,6 +340,25 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine drain",
+        &[
+            (
+                "Say what emptying mini-3 would carry, wait for and leave",
+                "acpmux machine drain mini-3 --dry-run",
+            ),
+            ("Empty mini-3 between its chats' turns", "acpmux machine drain mini-3"),
+            (
+                "Empty it onto one machine within two hours, running turns moved live",
+                "acpmux machine drain mini-3 --to mini-4 --deadline 2h",
+            ),
+            (
+                "Keep it empty: move what arrives until the hold ends",
+                "acpmux machine drain mini-3 --sweep",
+            ),
+        ],
+    ),
+    ("machine undrain", &[("Let work be placed on mini-3 again", "acpmux machine undrain mini-3")]),
+    (
         "machine hold",
         &[
             (
@@ -462,8 +481,8 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
         "machine broker-forward",
         &[(
-            "Reach huge-blue's lane-gh broker over the carrier for lane-gh here",
-            "acpmux machine broker-forward huge-blue --socket ~/.cache/lane-gh/carrier.sock",
+            "Reach build-box's lane-gh broker over the carrier for lane-gh here",
+            "acpmux machine broker-forward build-box --socket ~/.cache/lane-gh/carrier.sock",
         )],
     ),
     (
@@ -606,32 +625,5 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
         "machine approvals grant",
         &[("Record a standing pre-grant on this machine", "acpmux machine approvals grant")],
-    ),
-    (
-        "machine working-set",
-        &[
-            (
-                "Measure this machine's session working set, on an idle machine",
-                "acpmux machine working-set",
-            ),
-            (
-                "Measure one cgroup in finer steps",
-                "acpmux machine working-set --cgroup user.slice --step-permille 10",
-            ),
-        ],
-    ),
-    (
-        "machine pipe",
-        &[
-            ("Carry stdin and stdout to ssh on a machine, held", "acpmux machine pipe build-1"),
-            ("The same to another loopback port there", "acpmux machine pipe build-1 --port 2222"),
-        ],
-    ),
-    (
-        "machine echo",
-        &[
-            ("Time 20 round trips to a hub-listed machine", "acpmux machine echo build-1"),
-            ("Time 200 for steadier percentiles", "acpmux machine echo build-1 -n 200"),
-        ],
     ),
 ];

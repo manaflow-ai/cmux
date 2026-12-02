@@ -95,6 +95,22 @@ pub const TRANSFER_LIVE: &str = "transfer-live-v1";
 /// A chat move whose history follows the chat as a session pack (`hub/transfer_history.rs`).
 pub const TRANSFER_HISTORY_LATER: &str = "transfer-history-later-v1";
 
+/// One opt-in a client names in its `initialize` params (`_meta.acpmux.<flag>: true`,
+/// `server/requests.rs` `note_initialize`), and the notifications the daemon sends it only then.
+/// A client that did not name the flag hears the older form of the same news.
+pub struct ClientOptIn {
+    pub flag: &'static str,
+    pub gates: &'static [&'static str],
+}
+
+/// Every client opt-in the daemon reads; the wire manifest (`spec/wire/acpmux.json`) lists each as
+/// capability `client:<flag>`.
+pub const CLIENT_OPT_INS: &[ClientOptIn] = &[
+    ClientOptIn { flag: "chunkDeltas", gates: &[method::MUX_CHUNK] },
+    ClientOptIn { flag: "peerRowBatches", gates: &[method::MUX_PEER_ROWS_CHANGED] },
+    ClientOptIn { flag: "sessionChangedDelta", gates: &[method::MUX_SESSION_PATCH] },
+];
+
 /// A `session/prompt` with `_meta.acpmux.waitForLink: true` for a chat on a peer that is down hears
 /// `_acpmux/prompt_held` at once when it is held or kept for the link instead of refused
 /// (`server/peer_forward.rs` `wait_for_prompt_link`). Older daemons ignore the field.
@@ -408,6 +424,9 @@ pub const CAPABILITIES: &[Capability] = &[
     // A chat's newest agent replies from its O(1) slot (`hub/reply_slot.rs`): `acpmux last`
     // without a read of the log's tail.
     Capability { id: "last-replies-v1", wire: &[method::MUX_LAST_REPLIES] },
+    // A chat as windows of its newest turns (`_acpmux/events` `turns` and `cursor`,
+    // `hub/turn_window.rs`): one read costs the window, not the chat.
+    Capability { id: "turn-window-v1", wire: &[method::MUX_EVENTS] },
     // A paused machine's file tree and search with no wake; the reply says when it did not
     // answer (setting off, machine running, replica stale), and the client asks the machine.
     Capability { id: PAUSED_READS, wire: &[method::MUX_PAUSED_FILES] },
@@ -771,6 +790,6 @@ pub fn render(json: bool) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "capabilities_tests.rs"]
 mod tests;
