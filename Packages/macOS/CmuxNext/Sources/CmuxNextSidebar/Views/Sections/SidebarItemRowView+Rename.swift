@@ -19,10 +19,8 @@ extension SidebarItemRowView: SidebarRenameTitle {
     /// The editor ends where the title does: before the hover more button, the trailing dot, the status and the count.
     var titleEditMaxX: CGFloat { title.frame.maxX - title.alignmentRectInsets.right }
 
-    func setTitleHidden(_ hidden: Bool) {
-        isRenaming = hidden
-        title.isHidden = style.isIconOnly || hidden
-    }
+    var renameFill: NSColor? { isRenaming && !info.isActive && !isPressed ? Palette.hoverFill : nil }
+    func setTitleHidden(_ hidden: Bool) { (isRenaming, title.isHidden, needsLayout, needsDisplay) = (hidden, style.isIconOnly || hidden, true, true) }
 
     /// Whether `event`, a press on the row's fill, is the second click of a double-click that renames: a plain one on
     /// a row that names an open workspace, outside edit mode.
