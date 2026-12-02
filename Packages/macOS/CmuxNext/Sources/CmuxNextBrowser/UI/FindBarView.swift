@@ -56,7 +56,7 @@ final class FindBarView: NSView, FindFieldOwner {
         closeButton = ChromeImageButton(icon: .browserToolbarClose, size: Chrome.iconSize, label: Strings.findDone, id: "cmux.browser.find.close")
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        surface.cornerRadius = Chrome.cornerRadius
+        surface.cornerRadius = Chrome.cornerRadius // concentric-allow: Chrome 156's measured find bar corner (kFindBarViewRadius 8); concentric with its 28 pt round buttons would make it a capsule, which Chrome's is not
         surface.elevation = Chrome.elevation
         surface.fill = { BrowserMaterial.current.findBarBackground.nsColor }
         addSubview(surface)
