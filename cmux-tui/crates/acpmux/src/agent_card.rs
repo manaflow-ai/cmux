@@ -419,8 +419,19 @@ pub fn enabled(place: Place, servers: &[String]) -> Vec<Enabled> {
         .map(|c| Enabled { id: c.id, line: c.line, detail: c.detail })
         .collect();
     if cloud {
-        let verbs = cmux_host::cloud::agent_scope::working();
-        out.extend(verbs.map(|v| Enabled { id: v.id, line: v.line, detail: v.line }));
+        // A table verb backed by a tool server here (computer use) shows only when the chat has
+        // that server, and its Cloud line replaces the Mac one.
+        let has = |id: &str| {
+            CAPABILITIES
+                .iter()
+                .find(|c| c.id == id)
+                .and_then(|c| c.server)
+                .is_none_or(|s| s == agent_tools::CMUX_SERVER || servers.iter().any(|n| n == s))
+        };
+        let verbs: Vec<_> =
+            cmux_host::cloud::agent_scope::working().filter(|v| has(v.id)).collect();
+        out.retain(|c| !verbs.iter().any(|v| v.id == c.id));
+        out.extend(verbs.iter().map(|v| Enabled { id: v.id, line: v.line, detail: v.line }));
     }
     out
 }
