@@ -40,9 +40,9 @@ struct AgentCursorSnapshotBuilder {
     }
 
     private func workspaceID(containingPane pane: String, _ services: AppServices) -> String? {
-        services.machines.allWorkspaces.first { workspace, _ in
+        services.machines.workspaceModels.first { workspace in
             workspace.screens.contains { $0.panes.contains { $0.id == pane } }
-        }?.0.id
+        }?.id
     }
 
     // MARK: Windows

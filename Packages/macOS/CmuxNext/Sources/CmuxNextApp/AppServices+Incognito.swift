@@ -19,7 +19,7 @@ extension AppServices {
 
     /// The workspace that holds tab group `group`.
     func workspaceID(ofTabGroup group: TabGroupID) -> String? {
-        for (workspace, _) in machines.allWorkspaces
+        for workspace in machines.workspaceModels
         where workspace.screens.contains(where: { $0.panes.contains { $0.tabGroups.contains { $0.id == group } } }) {
             return workspace.id
         }

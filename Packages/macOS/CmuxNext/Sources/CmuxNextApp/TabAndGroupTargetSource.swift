@@ -22,7 +22,7 @@ final class TabAndGroupTargetSource: PaletteTargetSource {
     func targets(of kind: ActionTargetKind) -> [PaletteTargetOption] {
         switch kind {
         case .tabGroup:
-            services.machines.allWorkspaces.map(\.0).flatMap { workspace in
+            services.machines.workspaceModels.flatMap { workspace in
                 workspace.screens.flatMap(\.panes).flatMap(\.tabGroups).map { group in
                     PaletteTargetOption(id: group.id.rawValue, title: ScreenStrings.groupName(group.name), subtitle: workspace.displayName, symbol: "circle.fill")
                 }
@@ -72,7 +72,7 @@ final class TabAndGroupTargetSource: PaletteTargetSource {
 
     /// Every pane on every machine.
     private var panes: [PaneModel] {
-        services.machines.allWorkspaces.map(\.0).flatMap { $0.screens.flatMap(\.panes) }
+        services.machines.workspaceModels.flatMap { $0.screens.flatMap(\.panes) }
     }
 
     /// Descriptions belong to kinds `next` lists.
