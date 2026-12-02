@@ -261,8 +261,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   /// was sent meanwhile waits here, and the note says until when instead of leaving it unsaid.
   heldUntil?: number;
   /// Whether a turn is currently running in this chat. While idle (e.g. queue paused after an
-  /// error or stop), the row action sends immediately with no running turn to interrupt or steer,
-  /// so it labels itself "Send now" with no stop-turn tooltip.
+  /// error or stop), there is no running turn to interrupt, so the row action omits the stop-turn
+  /// tooltip.
   running?: boolean;
   /// Whether the running harness takes a mid-turn steer (`summary.steering !== false`). When false
   /// (Antigravity, Gemini) while a turn runs, clicking the row action cancels the running turn and
@@ -987,7 +987,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         ]
       : [];
   const willStopTurn = running && !canSteer;
-  const sendNowLabel = t(running ? "composer.queueSteer" : "steer.sendNow");
+  const sendNowLabel = t("composer.queueSteer");
   const sendNowTitle = willStopTurn
     ? t(hasRunningSubagents ? "composer.queueStopAndSendSubagentsTooltip" : "composer.queueStopAndSendTooltip")
     : undefined;
