@@ -129,9 +129,6 @@
   border-radius: 50%;
   background: var(--agent-muted);
 }
-.acpmux-machine-chip-dot[data-dot="live"] {
-  background: var(--agent-success, var(--acpmux-add, currentColor));
-}
 .acpmux-machine-chip-dot[data-dot="busy"] {
   background: var(--agent-warning, currentColor);
 }

@@ -70,7 +70,15 @@ import { useMachineCard, useMachineName } from "../../useMachineCard";
 import { useHeaderState } from "../../header/headerState";
 import { offloadReasonsOf } from "../../environments";
 import { machineChipActions } from "../../machine/machineChipActions";
-import { machineWhere } from "../../machine/machineChipModel";
+import {
+  machineCardReadings,
+  machineCardResources,
+  machineChipStatus,
+  machineWhere,
+} from "../../machine/machineChipModel";
+import { refreshCloudMachines, useCloudMachines } from "../../cloudMachines";
+import { peerCloudMachine } from "../../peerCloudMachine";
+import type { MachineResources } from "../../machineResources";
 import { machineMenuEntries, offloadsOf, sessionMachineMoves } from "../../machine/sessionMachineMoves";
 
 const NO_SCHEDULED: readonly SummaryWakeup[] = [];
@@ -109,6 +117,10 @@ export type NativeSessionInfoProps = {
   usage?: { used: number; size: number };
   machineName?: string;
   peerKinds?: Readonly<Record<string, "ssh" | "cloud">>;
+  /// acpmux's last reading and link per peer (the snapshot's `peerResources`, `peerConnected`): the machine card's meters,
+  /// the composer chip's own.
+  peerResources?: Readonly<Record<string, MachineResources>>;
+  peerConnected?: Readonly<Record<string, boolean>>;
   /// The page's route to the chat (chatMachine.ts `chatPlace`).
   place?: ChatPlace;
   repository?: string;
@@ -348,16 +360,44 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   );
   // A Cloud chat's machine card, the composer chip's own (useMachineCard), drawn as native rows (environment.ts).
   const machineNow = chatMachine(summary, props.machineName, props.peerKinds, props.place);
+  // The machine row's status is the composer chip's (machineChipModel.ts `machineChipStatus`, Rust's `machine_chip`):
+  // the chat's place from `pane.tabState`, then the account's record of its Cloud machine. Leo, 2026-12-01: "does this
+  // session info have updated chip or does this need more prs".
+  const header = useHeaderState();
+  const chatPlaceNow =
+    header.place && (!header.place.move?.session || header.place.move.session === summary?.sessionId)
+      ? header.place
+      : undefined;
+  const chipWhere = machineWhere(chatPlaceNow, {
+    kind: machineNow.kind,
+    ...(machineNow.name ? { name: machineNow.name } : {}),
+  });
+  const chipRecord = peerCloudMachine(useCloudMachines(), chipWhere.kind === "cloud" ? chipWhere.name : undefined);
+  const chipStatus = machineChipStatus(chatPlaceNow, chipRecord?.stage);
+  // The card's link and meters as the chip's card has them: never stale pre-sleep readings, never a fake load.
+  const peer = summary?.peer;
+  const peerLink = peer ? props.peerConnected?.[peer] : undefined;
+  const peerReading = peer ? props.peerResources?.[peer] : undefined;
   const cardComputer = useMemo(
     () =>
       machineNow.kind === "cloud" && machineNow.name
-        ? { id: machineNow.name, label: machineNow.name, kind: "cloud" }
+        ? {
+            id: machineNow.name,
+            label: machineNow.name,
+            kind: "cloud",
+            ...(chipRecord ? { cloudMachine: chipRecord } : {}),
+            ...machineCardReadings(chipStatus.state, peerLink, machineCardResources(peerReading)),
+          }
         : undefined,
-    [machineNow.kind, machineNow.name],
+    [machineNow.kind, machineNow.name, chipRecord, chipStatus.state, peerLink, peerReading],
   );
   const machineCard = useMachineCard(cardComputer, cardComputer !== undefined);
+  // Fresh status as Session Info opens, as the chip's menu reads it on open: the machine's record (Asleep, Waking).
+  const cloudChat = machineNow.kind === "cloud";
+  useEffect(() => {
+    if (shown && cloudChat) void refreshCloudMachines();
+  }, [shown, cloudChat]);
   // The machine row's menu: the composer chip's (MachineChip.tsx), from the same `pane.tabState` state and actions.
-  const header = useHeaderState();
   const machineTitle = useMachineName(machineNow.kind, machineNow.name).name;
   const sessionForMenu = summary?.sessionId;
   const machineMenu = useMemo(() => {
@@ -417,6 +457,8 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           ...(machineCard.model
             ? { machineCard: { model: machineCard.model, ...(machineCard.wake ? { wake: machineCard.wake } : {}) } }
             : {}),
+          machineChip: { dot: chipStatus.dot, ...(chipStatus.word ? { word: t(chipStatus.word) } : {}) },
+          onMachineMenuOpen: () => void refreshCloudMachines(),
           cloudRepositoryAvailable: props.cloudRepositoryAvailable,
           onAddCloudRepository: cloud.open,
           onOpenCloudEnvironment: () => openCloudEnvironment({ section: "overview" }),

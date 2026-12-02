@@ -12,8 +12,11 @@ import {
   moveDestinationName,
   otherMoveTargets,
   shownMachineName,
+  machineChipStatus,
 } from "./machineChipModel";
 import { isRawMachineId } from "../machineCardText";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const MOVE: MoveView = {
   session: "s",
@@ -86,9 +89,9 @@ test("a finished or cancelled move says nothing; a sleeping machine is paused an
     at: "cloud",
     status: { session_id: "s", home: "cloud", phase: "sleeping", size: { mode: "auto" }, sleep: { mode: "auto" } },
   });
-  expect(machineChipState(sleeping)).toBe("paused");
-  expect(machineChipDot("paused")).toBe("idle");
-  expect(machineChipDot("ready")).toBe("live");
+  expect(machineChipState(sleeping)).toBe("asleep");
+  expect(machineChipDot("asleep")).toBe("idle");
+  expect(machineChipDot("ready")).toBe("none");
 });
 
 test("the app's place names where the chat runs over the page's guess", () => {
@@ -121,8 +124,8 @@ test("an id is never shown as a machine's name; a name that only looks technical
 });
 
 test("with no move and no app status, the account's record of the machine sets the chip's state", () => {
-  expect(machineChipStateWith("ready", "paused")).toBe("paused");
-  expect(machineChipStateWith("ready", "pausing")).toBe("paused");
+  expect(machineChipStateWith("ready", "paused")).toBe("asleep");
+  expect(machineChipStateWith("ready", "pausing")).toBe("asleep");
   for (const stage of ["requesting", "creating", "booting", "connecting", "resuming"])
     expect(machineChipStateWith("ready", stage)).toBe("waking");
   expect(machineChipStateWith("ready", "failed")).toBe("machineFailed");
@@ -231,4 +234,62 @@ test("otherMoveTargets excludes local and the current machine case-insensitively
   ];
   expect(otherMoveTargets(targets, { kind: "cloud", name: "atlas-box" }).map((t) => t.id)).toEqual(["vm-2"]);
   expect(otherMoveTargets(targets, { kind: "cloud" }, "ATLAS-BOX").map((t) => t.id)).toEqual(["vm-2"]);
+});
+
+// The one table Rust's `machine_chip` runs too (cmux-cloud-start-core machine_chip_tests.rs): the composer chip and
+// Session Info's machine row draw machineChipStatus, so neither can drift from Rust or from the other.
+type ChipCase = {
+  facts: { move?: NonNullable<MoveView["chipState"]>; phase?: string; movingToMac?: boolean; stage?: string };
+  state: string;
+  dot: string;
+};
+const CASES: ChipCase[] = JSON.parse(
+  readFileSync(
+    fileURLToPath(
+      new URL("../../../../../cmux-tui/crates/cmux-cloud-start-core/src/machine_chip_cases.json", import.meta.url),
+    ),
+    "utf8",
+  ),
+).cases;
+
+function placeFor(facts: ChipCase["facts"]): PlaceState | undefined {
+  return placeOf({
+    mode: "cloud",
+    at: "cloud",
+    ...(facts.move
+      ? {
+          move: {
+            session: "s",
+            direction: "toCloud",
+            state: facts.move === "failed" || facts.move === "partial" ? "failed" : "moving",
+            chipState: facts.move,
+            step: "preflight",
+            stepIndex: 0,
+            stepCount: 8,
+          },
+        }
+      : {}),
+    ...(facts.phase
+      ? {
+          status: {
+            session_id: "s",
+            home: "cloud",
+            phase: facts.phase,
+            size: { mode: "auto" },
+            sleep: { mode: "auto" },
+            ...(facts.movingToMac ? { move: { direction: "to_mac" } } : {}),
+          },
+        }
+      : {}),
+  });
+}
+
+test("the chip's status is Rust's machine_chip table, case for case (no dot at rest, steady busy, Asleep)", () => {
+  expect(CASES.length).toBeGreaterThan(20);
+  for (const c of CASES) {
+    const got = machineChipStatus(placeFor(c.facts), c.facts.stage);
+    expect({ facts: c.facts, state: got.state, dot: got.dot }).toEqual({ facts: c.facts, state: c.state, dot: c.dot });
+  }
+  expect(machineChipStatus(undefined, "paused").word).toBe("machineCard.asleep");
+  expect(machineChipStatus(undefined, "ready").word).toBeUndefined();
 });

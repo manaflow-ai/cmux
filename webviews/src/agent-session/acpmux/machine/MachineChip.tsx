@@ -55,11 +55,8 @@ import { peerCloudMachine } from "../peerCloudMachine";
 import type { PlaceClaims } from "../place/usePlace";
 import { useMachineCard, useMachineName } from "../useMachineCard";
 import {
-  STATE_WORDS,
   anyMachineMenuRow,
   machineChipDot,
-  machineChipState,
-  machineChipStateWith,
   machineMenuRows,
   machineWhere,
   moveDestinationName,
@@ -67,6 +64,8 @@ import {
   shownMachineName,
   type MachineChipState,
   type MachineChipWhere,
+  machineCardReadings,
+  machineChipStatus,
 } from "./machineChipModel";
 import { machineChipActions } from "./machineChipActions";
 import "./machineChip.css";
@@ -118,8 +117,9 @@ function machineName(where: MachineChipWhere, t: Translate): string {
 }
 
 function StateDot({ state }: { state: MachineChipState }) {
-  if (state === "ready") return null;
-  return <span className="acpmux-machine-chip-dot" data-dot={machineChipDot(state)} aria-hidden="true" />;
+  const dot = machineChipDot(state);
+  if (dot === "none") return null;
+  return <span className="acpmux-machine-chip-dot" data-dot={dot} aria-hidden="true" />;
 }
 
 /// Past this many characters a name may be cut by the menu's width, so its row carries the whole
@@ -170,26 +170,22 @@ export function MachineChipView({
   // The account's record of the chat's Cloud machine, found by the name the app gave (an id still
   // finds its record; only what is shown is made friendly).
   const record = peerCloudMachine(useCloudMachines(), onCloud ? where.name : undefined);
-  const state = machineChipStateWith(machineChipState(place), record?.stage);
+  const status = machineChipStatus(place, record?.stage);
+  const state = status.state;
   const lookup = where.name ?? name;
-  // Never show stale pre-sleep meters or report a sleeping/down machine as Awake.
-  const asleepOrDown = state === "paused" || state === "leaving" || state === "machineFailed";
-  const cardConnected = asleepOrDown ? false : connected !== undefined ? connected : resources ? true : undefined;
-  const cardResources = asleepOrDown ? undefined : resources;
   const cardComputer = onCloud
     ? {
         id: lookup,
         label: name,
         kind: "cloud",
         ...(record ? { cloudMachine: record } : {}),
-        ...(cardConnected !== undefined ? { connected: cardConnected } : {}),
-        ...(cardResources ? { resources: cardResources } : {}),
+        // Never stale pre-sleep meters, never an asleep or failed machine as Awake (shared with Session Info).
+        ...machineCardReadings(state, connected, resources),
       }
     : undefined;
   const { card } = useMachineCard(cardComputer, onCloud);
   const move = place?.move;
-  const wordKey = STATE_WORDS[state];
-  const word = wordKey ? t(wordKey) : undefined;
+  const word = status.word ? t(status.word) : undefined;
   const thisMac = shownMachineName(localName) ?? t("place.thisMac");
   // The person's devices by name: this Mac (Bring Back) first, then each other non-local device.
   const devices = otherMoveTargets(targets, where, name);

@@ -26,7 +26,6 @@ mod catch_up;
 mod chat_prompt_outbox;
 mod classic_leftovers;
 mod cloud_wake;
-mod machine_chip;
 mod cmux_link;
 mod composer_outbox;
 mod feed_list_edit;
@@ -37,6 +36,7 @@ mod link_side;
 pub mod local_link;
 mod mac_reachability;
 mod mac_screen;
+mod machine_chip;
 mod mailbox_client;
 mod read_store;
 mod relay_hold;
@@ -78,7 +78,6 @@ pub use chat_prompt_outbox::{
     ChatPromptOutcome, ChatPromptRequest, ChatPromptTaken, ChatUploadState, ChatUploadedAttachment,
 };
 pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
-pub use machine_chip::{MachineChip, machine_chip};
 pub use cloud_wake::{
     CloudWakeAnswer, CloudWakeHint, CloudWakeIdle, CloudWakeOutcome, cloud_wake_hint, cloud_wake_idle,
     cloud_wake_input, cloud_wake_resumed, cloud_wake_version,
@@ -97,6 +96,7 @@ pub use mac_reachability::{
     mac_recovery_advanced, mac_recovery_timed_out,
 };
 pub use mac_screen::{MacScreenAnswer, MacScreenDisplay, MacScreenIceServer, MacScreenObserver, MacScreenRd};
+pub use machine_chip::{MachineChip, machine_chip};
 pub use read_store::{PhoneReadKey, PhoneReadStore, PhoneReadStoreError};
 pub use row_spill::{RowSpillPages, row_spill_folder_name, row_spill_purge_runs};
 pub use share_approval::{ShareApprovalDraft, ShareAsk, share_approval_draft, share_approval_signed};
