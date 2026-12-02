@@ -29,7 +29,8 @@ extension PaneCommitMotion {
         // The part of the move that is left when one side's size is zero: that size is its rest plus the change times
         // the part left. A side that keeps room asks for no wait (1: from the start).
         func left(_ rest: CGFloat, _ change: CGFloat) -> Double { rest + change < 0 ? max(0, Double(rest / -change)) : 1 }
-        let key = "pane.commit.\(serial).opacity"
+        // Its own key: an unzoom fades the others' rings with `pane.commit.N.opacity` (`closeOver`).
+        let key = "pane.commit.\(serial).room"
         layer.add(Motion.panes.hiddenUntil(token, left: min(left(rest.width, size.width), left(rest.height, size.height))), forKey: key)
         moved.append((layer: layer, key: key))
     }
