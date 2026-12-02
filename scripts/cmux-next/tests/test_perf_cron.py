@@ -185,6 +185,19 @@ class CloudClaimRowsTests(unittest.TestCase):
 
 
 class DecideTests(unittest.TestCase):
+    def test_bench_configuration_build_runs_before_first_release_suite(self):
+        state = cron.empty_state(T0)
+        todo = cron.with_build(["stress", "memory-agents", "throughput", "web-ui"])
+        self.assertEqual(todo, ["build", "build-bench", "stress", "memory-agents", "throughput", "web-ui"])
+        self.assertEqual(cron.with_build(["memory-agents", "web-ui"]), ["build-bench", "memory-agents", "web-ui"])
+        self.assertEqual(cron.with_build(["web-ui"]), ["web-ui"])
+        order = cron.part_order(state, todo, T0)
+        self.assertEqual(order[:3], ["build", "stress", "build-bench"])
+        self.assertLess(order.index("build-bench"), order.index("memory-agents"))
+        batch = cron.batch_parts(state, {"parts_todo": todo}, "build", T0)
+        self.assertLess(batch.index("build-bench"), batch.index("memory-agents"))
+        self.assertIn("--config=bench", cron.PART_BY_NAME["build-bench"]["args"])
+
     def test_a_new_tip_builds_once_then_measures_the_parts_the_commit_has(self):
         state = cron.empty_state(T0)
         d = cron.decide(state, T0, "a" * 40, None, lambda sha: ["motion", "sidebar"], None)
@@ -900,6 +913,29 @@ class FinishTests(OneRunRule):
 
 
 class PartTests(unittest.TestCase):
+    def test_build_failure_only_ends_suites_for_that_configuration(self):
+        for build, skipped, remaining in (("build-bench", "memory-agents", "motion"),
+                                          ("build", "motion", "memory-agents")):
+            with self.subTest(build=build):
+                cur = cron.new_measurement("a" * 40, "tip",
+                                           ["build", "build-bench", "motion", "memory-agents", "web-ui"], T0)
+                result = cron.result_files({"part": build, "state": "failed"})
+                cron.record_part(cur, build, result, "r", T0)
+                self.assertEqual(cur["parts"][skipped]["state"], "build_failed")
+                self.assertIn(remaining, cur["parts_todo"])
+                self.assertIn("web-ui", cur["parts_todo"])
+
+    def test_bench_configuration_build_produces_no_measurement_rows(self):
+        cur = cron.new_measurement("a" * 40, "tip", ["build-bench"], T0)
+        state = cron.empty_state(T0)
+        report = {"rows": {"memory.app_agents.idle_gpu_device_pct": {"p95": 0.0}}}
+        self.assertEqual(cron.store_part_rows(state, cur, "build-bench", {"worker": "bench"}, report,
+                                             None, {}, "r", T0), 0)
+        self.assertNotIn("build-bench", state.get("part_stored", {}))
+        feed = {"results": [{"sha": cur["sha"], "part": "build-bench", "state": "done", "step_id": "b",
+                             "ended_at": cron.iso(at(1))}]}
+        self.assertEqual(cron.controller_done_parts(feed, cur), set())
+
     def test_parts_on_the_virtual_display_hold_it_no_longer_than_they_run(self):
         stress = cron.PART_BY_NAME["stress"]
         self.assertEqual(stress["run_seconds"], 1500, "STRESS keeps its 25-minute cap until it is timed")
