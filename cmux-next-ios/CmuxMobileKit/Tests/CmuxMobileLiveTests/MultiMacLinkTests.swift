@@ -19,8 +19,9 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
     let silentNotifications: Bool
     /// Macs whose dials the cmux service refuses as unauthorized (a revoked session).
     let refused: Set<String>
-    /// Macs whose dials fail the way an unreachable host's do (presence online, nothing answers).
-    let unreachable: Set<String>
+    /// Macs whose dials fail the way an unreachable host's do (presence online, nothing answers),
+    /// after a wait as a real dial's timeout. `setUnreachable` fails a Mac's dials at once instead.
+    let timesOut: Set<String>
 
     init(screens: [String: String] = [:], acpmux: (@Sendable (String, Data) -> [Data])? = nil, silentNotifications: Bool = false,
          refused: Set<String> = [], unreachable: Set<String> = []) {
@@ -28,7 +29,7 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         self.acpmux = acpmux
         self.silentNotifications = silentNotifications
         self.refused = refused
-        self.unreachable = unreachable
+        self.timesOut = unreachable
     }
 
     func dialCount(_ macID: String) -> Int { lock.withLock { dials[macID] ?? 0 } }
@@ -49,7 +50,7 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         if refused.contains(mac) {
             throw LinkError(code: LinkError.unauthorized, message: "signaling connect failed: 401 Unauthorized")
         }
-        if unreachable.contains(mac) {
+        if timesOut.contains(mac) {
             // A real unreachable dial waits out its timeout before it fails; an instant throw left
             // `.connecting` for microseconds, too short for a test to see a redial.
             try await Task.sleep(for: .milliseconds(200)) // test: stands in for the dial timeout

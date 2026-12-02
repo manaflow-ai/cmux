@@ -215,6 +215,8 @@ public struct ConnectMacSteps: View {
     private func approvalAction(_ approval: MacApproval) -> (title: LocalizedStringKey, id: String)? {
         switch approval.state {
         case .refused: ("Ask Again", "connect-mac.ask-again")
+        // retry-prompt-ok: the link redials on its own; Try Again dials now, which re-asks the
+        // Mac's Allow prompt (a side effect on the Mac).
         case .unreachable: ("Try Again", "connect-mac.try-again")
         case .failed(_, let canRetry): canRetry ? ("Try Again", "connect-mac.try-again") : nil
         case .connecting, .asking, .signedOut, .allowed: nil

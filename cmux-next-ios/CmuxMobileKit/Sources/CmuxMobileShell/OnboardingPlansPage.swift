@@ -23,6 +23,8 @@ struct OnboardingPlansPage: View {
     /// The tier the switcher shows; nil until offers load, then Pro (or the first sold).
     @State private var tier: BillingPlanID?
     @State private var left = false
+    /// Plans that didn't load load again on their own while the page shows (no Try again button).
+    @State private var autoRetry = AutoRetry()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -186,10 +188,11 @@ struct OnboardingPlansPage: View {
                 .foregroundStyle(theme.colors.label2)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            TextCTA("Try again") { Task { await billing.refresh() } }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
+        // Retried on its own (AutoRetry, jittered backoff while shown): no Try again button.
+        .autoRetry(autoRetry, failing: true) { await billing.refresh() }
         .accessibilityIdentifier("setup.plans.failed")
     }
 
@@ -288,6 +291,7 @@ struct OnboardingPlansPage: View {
         case .failed(let failure):
             failure == .purchasesNotAllowed
                 ? "Purchases aren't allowed on this iPhone. You can start on Free."
+                // retry-prompt-ok: buying again re-sends a paid request, the person's choice.
                 : "The purchase didn't go through. Try again, or start on Free."
         }
     }
