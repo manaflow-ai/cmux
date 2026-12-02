@@ -660,14 +660,14 @@ impl Job {
     /// the frames, at `fps`, until stopped. Exercises everything but ScreenCaptureKit.
     #[cfg(feature = "bench")]
     fn synthetic(&self, stop: &OwnedFd) -> Option<String> {
-        use crate::mac::synthetic::PixelBuffer;
+        use crate::mac::synthetic::Surface;
         let width = self.max_width.unwrap_or(640).clamp(640, 1920) & !1;
         let height = (width * 9 / 16) & !1;
-        // A ring longer than the frames held: the next one is never among those just sent.
-        let buffers: crate::Res<Vec<PixelBuffer>> =
-            (0..HELD_FRAMES + 2).map(|_| PixelBuffer::new(width, height)).collect();
-        let mut buffers = match buffers {
-            Ok(buffers) => buffers,
+        // A ring longer than the frames held, so one is always free to paint.
+        let surfaces: crate::Res<Vec<Surface>> =
+            (0..HELD_FRAMES + 2).map(|_| Surface::new(width, height)).collect();
+        let mut surfaces = match surfaces {
+            Ok(surfaces) => surfaces,
             Err(e) => {
                 self.out.error(Some(self.id), "capture_failed", &e.to_string());
                 return None;
@@ -683,15 +683,18 @@ impl Job {
         let content = [0.0, 0.0, f64::from(width), f64::from(height)];
         let mut sequence = 0u64;
         let mut slot = 0usize;
+        // The slots of the last frames sent, as `capture` holds ScreenCaptureKit's: one may still
+        // be queued on the frame port, where no use count marks it yet.
+        let mut held = VecDeque::with_capacity(HELD_FRAMES + 1);
         loop {
             sequence += 1;
-            slot = (slot + 1) % buffers.len();
-            let Some(buffer) = buffers.get_mut(slot) else { return None };
-            let Some(surface) = buffer.io_surface() else { return Some("no surface".into()) };
-            // The receiver still holds it: this frame is skipped, as a full queue skips one.
-            if !crate::mac::frame_port::in_use(surface) {
+            slot = (slot + 1) % surfaces.len();
+            let surface = surfaces.get_mut(slot)?;
+            // On its way, or the receiver still holds it: this frame is skipped, as a full queue
+            // skips one.
+            if !held.contains(&slot) && !crate::mac::frame_port::in_use(surface.as_ptr()) {
                 let counter = u32::try_from(sequence & 0xffff).unwrap_or(0);
-                if let Err(e) = buffer.paint(&painter, (width, height), counter, counter) {
+                if let Err(e) = surface.paint(&painter, (width, height), counter, counter) {
                     return Some(e.to_string());
                 }
                 let info = FrameInfo {
@@ -701,8 +704,15 @@ impl Job {
                     content,
                     scale: 2.0,
                 };
-                if let Err(e) = self.send(surface, &info) {
-                    return Some(e);
+                match self.send(surface.as_ptr(), &info) {
+                    Ok(true) => {
+                        held.push_back(slot);
+                        if held.len() > HELD_FRAMES {
+                            held.pop_front();
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(e) => return Some(e),
                 }
             }
             // The frame pace: the stop pipe's wait doubles as the frame timer.
