@@ -193,7 +193,9 @@ def identity_list(valid_only=True):
     args = ["security", "find-identity", "-p", "codesigning"] + (["-v"] if valid_only else [])
     out = subprocess.run(args, capture_output=True, text=True).stdout
     found = {}
-    for m in re.finditer(r'^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"([^"]*)"\s*(?:\(([^)]*)\))?', out, re.M):
+    # [ \t], never \s: a \s* after the name would run into the next line and eat its indent, and that line's `^`
+    # would then not match (every identity after one without a problem was lost).
+    for m in re.finditer(r'^[ \t]*\d+\)[ \t]+([0-9A-Fa-f]{40})[ \t]+"([^"\n]*)"[ \t]*(?:\(([^)\n]*)\))?', out, re.M):
         found.setdefault(m.group(1).upper(), (m.group(1).upper(), m.group(2), m.group(3) or ""))
     return list(found.values())
 

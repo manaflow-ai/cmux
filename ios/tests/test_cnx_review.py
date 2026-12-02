@@ -3284,14 +3284,19 @@ class SignerIdentityTests(unittest.TestCase):
   Matching identities
   1) 1111111111111111111111111111111111111111 "Apple Development: Jane (ABCDE12345)"
   2) 2222222222222222222222222222222222222222 "Apple Development: Old (ZZZZZ12345)" (CSSMERR_TP_CERT_EXPIRED)
-     2 identities found
+  3) 3333333333333333333333333333333333333333 "Apple Development: Jane (FGHIJ67890)"
+     3 identities found
 
   Valid identities only
   1) 1111111111111111111111111111111111111111 "Apple Development: Jane (ABCDE12345)"
-     1 valid identities found
+  2) 3333333333333333333333333333333333333333 "Apple Development: Jane (FGHIJ67890)"
+     2 valid identities found
 '''
+    # Two valid ones in a row: a pattern whose space class runs past the line end loses the second (the first
+    # fleet run of these tests caught it).
     VALID = '''  1) 1111111111111111111111111111111111111111 "Apple Development: Jane (ABCDE12345)"
-     1 valid identities found
+  2) 3333333333333333333333333333333333333333 "Apple Development: Jane (FGHIJ67890)"
+     2 valid identities found
 '''
 
     def test_identity_list_reads_find_identity(self):
@@ -3301,8 +3306,9 @@ class SignerIdentityTests(unittest.TestCase):
         with mock.patch.object(s.subprocess, 'run', fake):
             self.assertEqual(s.identity_list(valid_only=False), [
                 ('1' * 40, 'Apple Development: Jane (ABCDE12345)', ''),
-                ('2' * 40, 'Apple Development: Old (ZZZZZ12345)', 'CSSMERR_TP_CERT_EXPIRED')])
-            self.assertEqual(s.identities(), {'1' * 40})
+                ('2' * 40, 'Apple Development: Old (ZZZZZ12345)', 'CSSMERR_TP_CERT_EXPIRED'),
+                ('3' * 40, 'Apple Development: Jane (FGHIJ67890)', '')])
+            self.assertEqual(s.identities(), {'1' * 40, '3' * 40})
 
     def test_fit_bundle_covers_every_bundle_before_an_app_exists(self):
         s = load_signer()
