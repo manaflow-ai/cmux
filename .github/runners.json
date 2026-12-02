@@ -539,7 +539,10 @@
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "nightly.yml#nightly-next-one": "apple-signing-release",
+    "nightly.yml#nightly-next-one": {
+      "class": "apple-signing-release",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "nightly.yml#build-nightly-deltas": "apple-signing-release",
     "nightly.yml#generate-nightly-deltas": {
       "class": "apple-signing-release",
@@ -844,7 +847,8 @@
       "class": "apple-signing-release"
     },
     "nightly.yml#nightly-next-deltas": {
-      "class": "apple-signing-release"
+      "class": "apple-signing-release",
+      "picker_followup": "Kept in the maintainers' notes."
     },
     "nightly.yml#published-build": {
       "class": "portable-checks"
