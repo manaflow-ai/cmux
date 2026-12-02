@@ -232,6 +232,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/tip_compile_watch.py
+            scripts/ci/gh_pages.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:

@@ -360,6 +360,7 @@ scripts/cmux-next/pin-cmux-tui.sh
 scripts/cmux-next/private-bun.sh
 scripts/cmux-next/publish-remote-browser-host.sh
 scripts/cmux-next/recording-shifts-report.py
+scripts/cmux-next/remote-browser-host-layout.sh
 scripts/cmux-next/remote-browser-host.pin.json
 scripts/cmux-next/request-nightly-next.sh
 scripts/cmux-next/request-tree-publish.sh
@@ -544,6 +545,7 @@ tests/test_ci_zig_tarball_r2.sh
 tests/test_cmux_next_fast_gates.py
 tests/test_cmux_tui_release_profile.py
 tests/test_cmux_tui_ssh_payload_bundle.sh
+tests/test_codesign_timestamp_retry.sh
 tests/test_compress_markdown_viewer_assets.sh
 tests/test_fetch_ghostty_zig_packages.sh
 tests/test_fetch_previous_nightly_dmgs.sh
