@@ -403,6 +403,16 @@ class LiveProductionBaselineTests(unittest.TestCase):
         self.assertIn(f"compare/{A}...{B}?per_page=100", " ".join(url for _m, url in api.calls))
         self.assertIn("production", out)
 
+    def test_a_cli_deploy_names_its_commit_as_git_commit_sha(self) -> None:
+        # 2026-12-02: `vercel deploy --prod` (dpl_G6z45v8gpxcXiqC8W9ZqP93PfX5R, ad5ddb94) set only meta.gitCommitSha;
+        # githubCommitSha comes from the Git integration alone, so the guard fell back and stayed red.
+        live = production(A)
+        live["meta"] = {"gitCommitSha": A, "gitCommitRef": "HEAD"}
+        api = live_api(live, {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [B])
+        code, out = self.run_live(api)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"compare/{A}...{B}?per_page=100", " ".join(url for _m, url in api.calls))
+
     def test_a_refused_commit_that_went_live_before_its_cancel_passes_the_next_push(self) -> None:
         # A is a non-teammate PR without the label (refused); its deploy reached READY before the cancel.
         api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [B])
