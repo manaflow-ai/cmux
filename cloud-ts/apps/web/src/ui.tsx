@@ -7,7 +7,7 @@ import type { Resource, Result } from "./api/http.ts";
 // ---------- slots: components another workstream supplies ----------
 
 /** The machine's terminals (the terminals feature: its own socket, binary frames). The component owns its PTYs. */
-export type TerminalProps = { machineId: string; onClose: () => void };
+export type TerminalProps = { machineId: string; cwd?: string | null; onClose: () => void };
 export type FilesProps = { machineId: string; cwd?: string | null };
 export type Slots = { Terminal: ComponentType<TerminalProps>; Files: ComponentType<FilesProps> | null };
 export const SlotsContext = createContext<Slots | null>(null);

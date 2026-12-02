@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import "./io.css";
 import type { FsEntry, FsListed } from "@cloud-ts/protocol/ext/index";
 
-// A machine's files: browse, preview, upload (button or drop), download, new folder, rename,
-// delete. The listing follows the machine live through the watch stream. Self-contained:
+// A machine's files: browse, preview, edit a text file, upload (button or drop), download,
+// new folder, rename, delete. The listing follows the machine live through the watch stream. Self-contained:
 //
 //   <Files machineId path? />      `path` is where to start (default: the machine's home)
 
@@ -31,7 +31,8 @@ export function Files(p: { machineId: string; path?: string }) {
   const [list, setList] = useState<FsListed | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ entry: FsEntry; text: string; cut: boolean } | null>(null);
+  const [preview, setPreview] = useState<{ entry: FsEntry; text: string; cut: boolean; binary: boolean } | null>(null);
+  const [edit, setEdit] = useState<string | null>(null); // the edited text of the previewed file
   const [drop, setDrop] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
 
@@ -57,6 +58,7 @@ export function Files(p: { machineId: string; path?: string }) {
   // Load the folder, then follow it: any change there reloads the listing.
   useEffect(() => {
     setPreview(null);
+    setEdit(null);
     void load(dir);
     const es = new EventSource(api(p.machineId, "watch", { path: dir }));
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -102,10 +104,29 @@ export function Files(p: { machineId: string; path?: string }) {
       if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? r.statusText);
       const bytes = new Uint8Array(await r.arrayBuffer());
       const binary = bytes.subarray(0, 4096).includes(0);
-      setPreview({ entry: e, text: binary ? "(binary file: download it to open)" : new TextDecoder().decode(bytes), cut: !binary && e.size > bytes.length });
+      setEdit(null);
+      setPreview({ entry: e, text: binary ? "(binary file: download it to open)" : new TextDecoder().decode(bytes), cut: !binary && e.size > bytes.length, binary });
     } catch (err) {
       setError((err as Error).message);
     }
+  };
+  const saveEdit = () =>
+    preview &&
+    edit !== null &&
+    act("Saving…", async () => {
+      await call(fetch(api(p.machineId, "content", { path: preview.entry.path }), { method: "PUT", body: edit }));
+      setPreview({ ...preview, text: edit });
+      setEdit(null);
+    });
+  const newFile = () => {
+    const name = prompt("New file name");
+    if (!name) return;
+    const path = `${cwd}/${name}`;
+    void act("Creating…", async () => {
+      await call(fetch(api(p.machineId, "content", { path }), { method: "PUT", body: "" }));
+      setPreview({ entry: { name, path, type: "file", size: 0, mtime: Date.now() } as FsEntry, text: "", cut: false, binary: false });
+      setEdit("");
+    });
   };
   const isFile = (e: FsEntry) =>
     fetch(api(p.machineId, "content", { path: e.path, length: "0" })).then(
@@ -152,6 +173,7 @@ export function Files(p: { machineId: string; path?: string }) {
         >
           New folder
         </button>
+        <button onClick={newFile}>New file</button>
         <button onClick={() => picker.current?.click()}>Upload</button>
         <input ref={picker} type="file" multiple hidden onChange={(e) => (e.target.files?.length && void upload(Array.from(e.target.files)), (e.target.value = ""))} />
       </div>
@@ -196,6 +218,39 @@ export function Files(p: { machineId: string; path?: string }) {
         {list?.truncated && <div className="io-note">Showing the first {list.entries.length} entries.</div>}
       </div>
       {preview && (
+        <div className="io-bar io-preview-bar">
+          <span className="io-crumbs">{preview.entry.name}</span>
+          {edit === null ? (
+            // A file shown only in part cannot be saved back whole, so it is not editable here.
+            !preview.binary &&
+            !preview.cut && <button onClick={() => setEdit(preview.text)}>Edit</button>
+          ) : (
+            <>
+              <button disabled={edit === preview.text || !!busy} onClick={() => void saveEdit()}>
+                Save
+              </button>
+              <button onClick={() => setEdit(null)}>Cancel</button>
+            </>
+          )}
+          <button onClick={() => (setPreview(null), setEdit(null))}>Close</button>
+        </div>
+      )}
+      {preview && edit !== null && (
+        <textarea
+          className="io-preview io-edit"
+          aria-label={`Edit ${preview.entry.name}`}
+          spellCheck={false}
+          value={edit}
+          onChange={(e) => setEdit(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === "s") {
+              e.preventDefault();
+              void saveEdit();
+            }
+          }}
+        />
+      )}
+      {preview && edit === null && (
         <pre className="io-preview">
           {preview.text}
           {preview.cut ? `\n… (first ${size(PREVIEW_BYTES)} of ${size(preview.entry.size)})` : ""}

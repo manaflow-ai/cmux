@@ -110,8 +110,9 @@ export default function MachinesPage() {
         <ErrorNote>{create.error}</ErrorNote>
       </Section>
 
-      <Section title="Warm spares" description="Booted machines with an agent already running, kept ready so a new thread starts at once.">
-        {spares.length ? (
+      {/* Shared spares belong to no team until claimed, so a team's members do not see them: the section shows only what this caller can see. */}
+      {spares.length > 0 && (
+        <Section title="Warm spares" description="Booted machines with an agent already running, kept ready so a new thread starts at once.">
           <div className="table">
             {spares.map((m) => (
               <div key={m.id} className="table-row static">
@@ -122,10 +123,8 @@ export default function MachinesPage() {
               </div>
             ))}
           </div>
-        ) : (
-          <div className="muted small">No spares right now. A new thread boots a machine instead.</div>
-        )}
-      </Section>
+        </Section>
+      )}
     </Page>
   );
 }

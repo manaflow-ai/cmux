@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { ThreadInfo } from "@cloud-ts/protocol";
 import { searchThreads } from "../search.ts";
-import { HARNESSES, labelOf } from "../catalog.ts";
+import { harnessName } from "../catalog.ts";
 import { Link } from "../router.tsx";
 import { useLists } from "../store.ts";
 import { ago, Dot, Empty, Page } from "../ui.tsx";
@@ -27,7 +27,7 @@ export function ThreadTable({ threads, machines }: { threads: ThreadInfo[]; mach
             </span>
           )}
           <span className="muted small cell-agent">
-            {labelOf(HARNESSES, t.agent)}
+            {harnessName(undefined, t.agent)}
             {t.model ? ` · ${t.model}` : ""}
           </span>
           {machines && <span className="muted small cell-machine ellipsis">{t.machineId ? (machines[t.machineId]?.name ?? "") : ""}</span>}

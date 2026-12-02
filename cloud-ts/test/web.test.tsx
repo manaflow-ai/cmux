@@ -1,13 +1,15 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { CreateThreadRequest, FromControl, HarnessInfo, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
-import { EFFORTS, effortChoices, harnessChoices, HARNESSES, modeChoices, modelChoices, modelsOf, MODES, parseRepo, valid } from "../apps/web/src/catalog.ts";
+import type { CreateThreadRequest, FromControl, HarnessInfo, PromptPart, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
+import { matchCommands, readAttachment } from "../apps/web/src/composer.tsx";
+import { usageText } from "../apps/web/src/pages/thread.tsx";
+import { EFFORTS, effortChoices, harnessChoices, harnessName, HARNESSES, modeChoices, modelChoices, modelsOf, MODES, parseRepo, valid } from "../apps/web/src/catalog.ts";
 import { diffStat, lineDiff, looksLikeDiff, parseUnifiedDiff } from "../apps/web/src/diff.ts";
 import { Markdown, parseBlocks, safeHref } from "../apps/web/src/markdown.tsx";
 import { match } from "../apps/web/src/router.tsx";
 import { searchThreads } from "../apps/web/src/search.ts";
-import { Store } from "../apps/web/src/store.ts";
-import { apply, emptyTranscript, splitAttachments, startSteps, withAttachments } from "../apps/web/src/transcript.ts";
+import { forgetSavedThreads, Store } from "../apps/web/src/store.ts";
+import { apply, emptyTranscript, plainTerminal, splitAttachments, startSteps, withAttachments } from "../apps/web/src/transcript.ts";
 
 // The web app's data layer and renderers, without a browser.
 
@@ -272,4 +274,106 @@ test("store: answering a permission marks it and tells the server", () => {
   h.store.answer("th_1", "p", "allow");
   expect(h.sent.at(-1)).toEqual({ op: "permission", threadId: "th_1", requestId: "p", optionId: "allow" });
   expect(h.store.view("th_1").items[0]).toMatchObject({ answered: "allow" });
+});
+
+test("transcript: terminal output of a tool call, its exit code, slash commands, a restart note, a permission's details", () => {
+  seq = 0;
+  const t = emptyTranscript();
+  apply(t, ev({ t: "user", text: "run it" }));
+  apply(t, ev({ t: "tool", id: "sh", title: "echo hi", status: "running", kind: "execute", content: [{ type: "terminal", terminalId: "t1" }] }));
+  expect(apply(t, ev({ t: "tool_output", id: "sh", terminalId: "t1", data: "\x1b[32mhi\x1b[0m\r\n" }))).toBe(true);
+  apply(t, ev({ t: "tool_output", id: "sh", terminalId: "t1", data: "10%\r50%\rdone\r\n" }));
+  apply(t, ev({ t: "tool", id: "sh", title: "echo hi", status: "failed", exit: { code: 3 } }));
+  expect(t.items[1]).toMatchObject({ k: "tool", term: "hi\ndone\n", exit: 3, status: "failed" });
+  expect(apply(t, ev({ t: "tool_output", id: "nope", data: "x" }))).toBe(false);
+  expect(plainTerminal("a\x1b]0;title\x07b\x1b[2Kc")).toBe("abc");
+
+  expect(apply(t, ev({ t: "commands", commands: [{ name: "compact", description: "Summarize" }, { name: "review", hint: "what" }] }))).toBe(true);
+  expect(t.commands.map((c) => c.name)).toEqual(["compact", "review"]);
+  expect(matchCommands("/re", t.commands).map((c) => c.name)).toEqual(["review"]);
+  expect(matchCommands("/", t.commands)).toHaveLength(2);
+  expect(matchCommands("/review now", t.commands)).toEqual([]);
+  expect(matchCommands("say /re", t.commands)).toEqual([]);
+
+  expect(apply(t, ev({ t: "resumed", how: "load", reason: "machine restarted" }))).toBe(false);
+  apply(t, ev({ t: "resumed", how: "new", reason: "no session to load" }));
+  expect(t.items.at(-1)).toMatchObject({ k: "note" });
+
+  apply(t, ev({ t: "permission", id: "p", title: "Write a.txt", options: [], tool: { input: { path: "a.txt" }, content: [{ type: "diff", path: "a.txt", oldText: "one", newText: "two" }] } }));
+  expect(t.items.at(-1)).toMatchObject({ k: "permission", diffs: [{ path: "a.txt", oldText: "one", newText: "two" }] });
+});
+
+test("attachments travel as content blocks: an image, a text file and a binary file; the store sends them and shows them at once", async () => {
+  const img = await readAttachment(new File([new Uint8Array([137, 80, 78, 71, 0, 1])], "dot.png", { type: "image/png" }));
+  const txt = await readAttachment(new File(["alpha\n"], "notes.txt", { type: "text/plain" }));
+  const bin = await readAttachment(new File([new Uint8Array([0, 1, 2, 255])], "blob.bin"));
+  expect(img).toEqual({ type: "image", mimeType: "image/png", data: "iVBORwAB", uri: "dot.png" });
+  expect(txt).toEqual({ type: "file", name: "notes.txt", mimeType: expect.stringContaining("text/plain"), text: "alpha\n" });
+  expect(bin).toEqual({ type: "file", name: "blob.bin", mimeType: "application/octet-stream", data: "AAEC/w==" });
+  expect(await readAttachment(new File([new Uint8Array(5_000_001)], "big.bin"))).toBe("big.bin is larger than 5 MB.");
+
+  const h = harness();
+  seq = 0;
+  h.receive({ op: "thread", thread: thread() });
+  h.store.open("th_1");
+  h.receive({ op: "snapshot", threadId: "th_1", thread: thread(), events: [] });
+  const content = [img, txt] as PromptPart[];
+  h.store.prompt("th_1", "look", false, content);
+  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_1", text: "look", content });
+  const pending = h.store.view("th_1").items[0]!;
+  expect(pending).toMatchObject({ k: "user", pending: true, text: "look", attachments: [{ name: "dot.png", mime: "image/png", url: "data:image/png;base64,iVBORwAB" }, { name: "notes.txt", text: "alpha\n" }] });
+  // The stored event takes the pending message's place, attachments and all.
+  h.receive({ op: "event", threadId: "th_1", e: ev({ t: "user", text: "look", id: "p1", content }) });
+  h.store.flush();
+  const items = h.store.view("th_1").items;
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({ k: "user", attachments: [{ name: "dot.png" }, { name: "notes.txt" }] });
+  expect((items[0] as { pending?: boolean }).pending).toBeUndefined();
+
+  // A new thread carries them in the create request; a prompt with no text is still a prompt.
+  const id = h.store.createThread({ agent: "echo", content: [img as PromptPart] });
+  expect(h.created.at(-1)).toEqual({ agent: "echo", content: [img as PromptPart] });
+  expect(h.store.view(id).items[0]).toMatchObject({ k: "user", pending: true, attachments: [{ name: "dot.png" }] });
+  // A steer keeps its attachments too.
+  h.store.steer("th_1", "and this", [txt as PromptPart]);
+  expect(h.sent.at(-1)).toEqual({ op: "prompt", threadId: "th_1", text: "and this", content: [txt as PromptPart], steer: true });
+});
+
+test("store: slash commands reach the view and survive a reload from this browser's copy", () => {
+  const kv = new Kv();
+  const h = harness(kv);
+  seq = 0;
+  h.receive({ op: "thread", thread: thread() });
+  h.store.open("th_1");
+  h.receive({ op: "snapshot", threadId: "th_1", thread: thread(), events: [ev({ t: "user", text: "q" }), ev({ t: "commands", commands: [{ name: "compact" }] }), ev({ t: "turn_end", stop: "end_turn" })] });
+  h.store.flush();
+  expect(h.store.view("th_1").commands).toEqual([{ name: "compact", description: undefined, hint: undefined }]);
+  h.store.close("th_1");
+  const again = harness(kv);
+  again.store.open("th_1");
+  expect(again.store.view("th_1").commands.map((c) => c.name)).toEqual(["compact"]);
+});
+
+test("usage line: context in use, the last turn's tokens and cost, from the thread record", () => {
+  expect(usageText(null)).toBe("");
+  expect(usageText({ used: 12_000, size: 200_000, turn: { input: 900, output: 120 }, cost: { amount: 0.0123, currency: "USD" } })).toBe("context 12k of 200k (6%) · last turn 900 in, 120 out · 0.0123 USD");
+  expect(usageText({ turn: { total: 50 } })).toBe("last turn 50 tokens");
+});
+
+test("catalog: a harness's name comes from the server's list, then the built-in one, then its id", () => {
+  expect(harnessName([{ id: "pi", name: "Pi", available: true }], "pi")).toBe("Pi");
+  expect(harnessName(undefined, "claude")).toBe("Claude Code");
+  expect(harnessName([], "newone")).toBe("newone");
+});
+
+test("signing out forgets the saved threads and drafts, and nothing else", () => {
+  const kv = (init: Record<string, string>) => {
+    const m = new Map(Object.entries(init));
+    return { m, get length() { return m.size; }, key: (i: number) => [...m.keys()][i] ?? null, removeItem: (k: string) => void m.delete(k) };
+  };
+  const local = kv({ "cloud-ts.t.index": "[]", "cloud-ts.t.th_1": "{}", "cloud-ts.lists": "{}", "cloud-ts.defaults": "{}", other: "1" });
+  const session = kv({ "cloud-ts.draft.new": "secret plan", keep: "1" });
+  forgetSavedThreads(local, session);
+  expect([...local.m.keys()]).toEqual(["cloud-ts.defaults", "other"]);
+  expect([...session.m.keys()]).toEqual(["keep"]);
 });

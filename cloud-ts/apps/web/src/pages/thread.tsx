@@ -1,15 +1,17 @@
 import { memo, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { QuestionField, ThreadInfo } from "@cloud-ts/protocol";
+import type { QuestionField, ThreadInfo, Usage } from "@cloud-ts/protocol";
 import { projects } from "../api/features.ts";
+import * as github from "../api/github.ts";
+import * as harnesses from "../api/harnesses.ts";
 import { invalidate, useResource } from "../api/http.ts";
-import { EFFORTS, HARNESSES, labelOf, MODES } from "../catalog.ts";
+import { EFFORTS, harnessName, labelOf, MODES } from "../catalog.ts";
 import { Composer } from "../composer.tsx";
 import { diffStat, type FileDiff, rowsOf } from "../diff.ts";
 import { Markdown } from "../markdown.tsx";
 import { Link, navigate } from "../router.tsx";
 import { store, useLists, useThreadView } from "../store.ts";
 import { type Attachment, isStarting, type Item, startSteps } from "../transcript.ts";
-import { Dot, Empty, useSlots } from "../ui.tsx";
+import { Dot, Empty, ErrorNote, num, useAction, useSlots } from "../ui.tsx";
 
 // The chat view. It paints whatever this browser already has for the thread, subscribes with
 // `since`, and then only the last block re-renders as tokens arrive.
@@ -22,6 +24,9 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
   const view = useThreadView(id);
   const slots = useSlots();
   const [panel, setPanel] = useState<"terminal" | "files" | null>(null);
+  // The same answer the new-thread page keeps: harness names, and what each one can take.
+  const reported = useResource("harnesses:", () => harnesses.list(), 30_000);
+  const harness = reported.data?.harnesses.find((h) => h.id === thread?.agent);
 
   // A thread made in this session gets its server id a moment later; the address follows.
   useEffect(() => {
@@ -65,7 +70,7 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
         <div className="chat-meta">
           {thread && (
             <>
-              <span className="tag">{labelOf(HARNESSES, thread.agent)}</span>
+              <span className="tag">{harnessName(reported.data?.harnesses, thread.agent)}</span>
               <ConfigPickers thread={thread} onChange={(patch) => s.configure(id, patch)} />
               {thread.repo && (
                 <span className="tag">
@@ -109,6 +114,7 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
             <div className="chat-foot muted small">
               {thread.marks.path && <span>start: {thread.marks.path}</span>}
               {thread.marks.first_text !== undefined && <span>first answer {Math.round(thread.marks.first_text)} ms</span>}
+              {usageText(thread.usage) && <span className="usage">{usageText(thread.usage)}</span>}
               {view.loadMs !== undefined && (
                 <span>
                   loaded in {view.loadMs} ms{view.fromCache ? " (shown from this browser first)" : ""}
@@ -122,7 +128,7 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
       {/* Terminal and files mount here; the components come from the slots set in app.tsx. */}
       {panel === "terminal" && machine && (
         <div className="chat-panel">
-          <slots.Terminal machineId={machine.id} onClose={() => setPanel(null)} />
+          <slots.Terminal machineId={machine.id} cwd={thread?.cwd} onClose={() => setPanel(null)} />
         </div>
       )}
       {panel === "files" && machine && slots.Files && (
@@ -132,6 +138,7 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
       )}
 
       <div className="chat-dock">
+        {thread?.repo && !id.startsWith("local_") && <GithubCard thread={thread} />}
         {view.queue.length > 0 && (
           <div className="queue" aria-label="Queued messages">
             {/* The server's queue (its latest `queue` event), then what waits here for the agent to exist. */}
@@ -164,10 +171,92 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
           busy={busy}
           autoFocus
           draftKey={id.startsWith("local_") ? undefined : id}
-          onSend={(text, how) => (how === "steer" ? s.steer(id, text) : s.prompt(id, text))}
+          commands={view.commands}
+          images={harness?.caps?.images}
+          onSend={(text, how, content) => (how === "steer" ? s.steer(id, text, content) : s.prompt(id, text, false, content))}
           onStop={view.working ? () => s.cancel(id) : undefined}
         />
       </div>
+    </div>
+  );
+}
+
+/** Context in use and the last turn's tokens, as the harness reports them (`usage` events, kept on the thread). */
+export function usageText(u: Usage | null | undefined): string {
+  if (!u) return "";
+  const parts: string[] = [];
+  if (u.used !== undefined) parts.push(u.size ? `context ${num(u.used)} of ${num(u.size)} (${Math.round((u.used / u.size) * 100)}%)` : `context ${num(u.used)}`);
+  const t = u.turn;
+  if (t && (t.input !== undefined || t.output !== undefined)) parts.push(`last turn ${num(t.input ?? 0)} in, ${num(t.output ?? 0)} out`);
+  else if (t?.total !== undefined) parts.push(`last turn ${num(t.total)} tokens`);
+  if (u.cost) parts.push(`${u.cost.amount.toFixed(u.cost.amount < 1 ? 4 : 2)} ${u.cost.currency}`);
+  return parts.join(" · ");
+}
+
+/**
+ * GitHub access for a thread in a repository. Shown only when something needs doing or is worth
+ * knowing: no credential serves the repository (connect the App, or carry your own login for
+ * this thread), or your own login is the one in use.
+ */
+function GithubCard({ thread }: { thread: ThreadInfo }) {
+  const st = useResource(`github.thread.${thread.id}`, () => github.threadStatus(thread.id), 30_000);
+  const act = useAction();
+  const [tok, setTok] = useState("");
+  const d = st.data;
+  if (!d || (!d.needs && d.githubLogin !== "carried" && !d.loginRejected)) return null;
+  const reload = () => invalidate(`github.thread.${thread.id}`);
+  if (d.githubLogin === "carried") {
+    return (
+      <div className="gh-card">
+        <span className="small">
+          This thread uses your GitHub login{d.githubUser ? ` (${d.githubUser})` : ""} for {d.repo}. It is kept in memory for this thread only.
+        </span>
+        <button
+          type="button"
+          className="btn sm ghost"
+          disabled={act.pending}
+          onClick={async () => {
+            if (await act.run(() => github.forgetLogin(thread.id))) reload();
+          }}
+        >
+          Stop using it
+        </button>
+        <ErrorNote>{act.error}</ErrorNote>
+      </div>
+    );
+  }
+  return (
+    <div className="gh-card" role="group" aria-label="GitHub access">
+      <div className="small">
+        {d.loginRejected
+          ? "GitHub refused the login you gave. "
+          : d.needs === "not_connected"
+            ? `Your team has not connected GitHub, so the agent cannot push to ${d.repo} or read it if it is private. `
+            : d.needs === "not_configured"
+              ? "GitHub is not set up on this server. "
+              : `The connected GitHub App cannot reach ${d.repo}. `}
+        {d.needs !== "not_configured" && (
+          <>
+            <Link to="/app/integrations">Connect GitHub</Link> for the team, or use your own GitHub login for this thread:
+          </>
+        )}
+      </div>
+      <form
+        className="toolbar"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (await act.run(() => github.carryLogin(thread.id, tok.trim()))) {
+            setTok("");
+            reload();
+          }
+        }}
+      >
+        <input className="input sm grow" type="password" autoComplete="off" placeholder="A GitHub token of yours (kept in memory, for this thread only)" value={tok} onChange={(e) => setTok(e.target.value)} aria-label="GitHub token" />
+        <button type="submit" className="btn sm" disabled={act.pending || !tok.trim()}>
+          Use my GitHub login
+        </button>
+      </form>
+      <ErrorNote>{act.error}</ErrorNote>
     </div>
   );
 }
@@ -253,6 +342,14 @@ function Timeline(p: {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   });
+
+  // When the transcript is first on screen, for measurements (`performance.getEntriesByName`).
+  const painted = useRef(false);
+  useEffect(() => {
+    if (painted.current || !p.items.length) return;
+    painted.current = true;
+    requestAnimationFrame(() => performance.mark("cloud-ts:history-paint"));
+  }, [p.items.length]);
 
   const last = p.items[p.items.length - 1];
   const starting = p.thread ? isStarting(p.thread) && p.items.some((i) => i.k === "user") : false;
@@ -443,7 +540,7 @@ const ItemView = memo(function ItemView({ item, live, onAnswer, onQuestion }: { 
       const stats = item.diffs.map((d) => diffStat(rowsOf(d)));
       const add = stats.reduce((n, s) => n + s.add, 0);
       const del = stats.reduce((n, s) => n + s.del, 0);
-      const has = !!item.input || !!item.output || item.diffs.length > 0;
+      const has = !!item.input || !!item.output || !!item.term || item.diffs.length > 0;
       return (
         <details className={`tool ${item.status}`} open={item.diffs.length > 0 && item.diffs.length <= 2 ? true : undefined}>
           <summary className={has ? "" : "flat"}>
@@ -452,6 +549,7 @@ const ItemView = memo(function ItemView({ item, live, onAnswer, onQuestion }: { 
             </span>
             {item.kind && <span className="tool-kind">{item.kind}</span>}
             <span className="tool-title">{item.title}</span>
+            {item.exit !== undefined && item.exit !== null && item.exit !== 0 && <span className="small del-text">exit {item.exit}</span>}
             {(add > 0 || del > 0) && (
               <span className="small">
                 <span className="add-text">+{add}</span> <span className="del-text">−{del}</span>
@@ -464,7 +562,8 @@ const ItemView = memo(function ItemView({ item, live, onAnswer, onQuestion }: { 
               {item.diffs.map((d, i) => (
                 <DiffView key={i} diff={d} />
               ))}
-              {item.output && <pre className="tool-output">{item.output}</pre>}
+              {item.term && <pre className="tool-output term">{item.term}</pre>}
+              {item.output && item.output !== item.term?.trimEnd() && <pre className="tool-output">{item.output}</pre>}
             </div>
           )}
         </details>
@@ -491,6 +590,8 @@ const ItemView = memo(function ItemView({ item, live, onAnswer, onQuestion }: { 
         <div className={`ask${closed ? " closed" : ""}`} role={closed ? undefined : "group"} aria-label="Permission">
           <div className="card-label">Needs your approval</div>
           <div className="ask-title">{item.title}</div>
+          {!closed && item.diffs?.map((d, i) => <DiffView key={i} diff={d} />)}
+          {!closed && !item.diffs?.length && item.input && <pre className="tool-input">{item.input}</pre>}
           {closed ? (
             <div className="muted small">{chosen ? `Answered: ${chosen.label}` : item.answered !== undefined ? "Answered" : "No longer waiting"}</div>
           ) : (
@@ -515,6 +616,8 @@ const ItemView = memo(function ItemView({ item, live, onAnswer, onQuestion }: { 
           {item.message}
         </div>
       );
+    case "note":
+      return <div className="note">{item.text}</div>;
     case "stop":
       return <div className="stop muted small">{item.stop === "cancelled" ? "Stopped" : `Turn ended: ${item.stop.replace(/_/g, " ")}`}</div>;
   }
@@ -524,13 +627,17 @@ function Attachments({ files }: { files: Attachment[] }) {
   return (
     <div className="chips">
       {files.map((f, i) =>
-        f.text ? (
+        f.url && f.mime?.startsWith("image/") ? (
+          <a key={i} href={f.url} target="_blank" rel="noreferrer noopener" title={f.name}>
+            <img className="attached-image" src={f.url} alt={f.name} />
+          </a>
+        ) : f.text ? (
           <details key={i} className="chip file">
             <summary>{f.name}</summary>
             <pre>{f.text}</pre>
           </details>
         ) : f.url ? (
-          <a key={i} className="chip" href={f.url} target="_blank" rel="noreferrer noopener">
+          <a key={i} className="chip" href={f.url} download={f.name}>
             {f.name}
           </a>
         ) : (

@@ -37,6 +37,24 @@ export function harnessChoices(list: HarnessInfo[] | undefined, keep?: AgentKind
   return out;
 }
 
+/** A harness's name as the server reports it, else the built-in one, else its id. */
+export const harnessName = (list: HarnessInfo[] | undefined, id: string): string => list?.find((h) => h.id === id)?.name || HARNESS_NAMES[id] || id;
+
+/** Names for lists that have no server answer at hand (thread rows, usage). The server's list (GET /v1/harnesses) wins where there is one. */
+const HARNESS_NAMES: Record<string, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  gemini: "Gemini CLI",
+  opencode: "OpenCode",
+  pi: "Pi",
+  cursor: "Cursor",
+  antigravity: "Antigravity",
+  hermes: "Hermes Agent",
+  openclaw: "OpenClaw",
+  muse: "Muse Code",
+  echo: "Echo",
+};
+
 const withDefault = (current: string | null | undefined, list: { id: string; name: string; description?: string }[]): Choice[] => [
   { value: "", label: list.find((c) => c.id === current) ? `Default (${list.find((c) => c.id === current)!.name})` : "Default" },
   ...list.map((c) => ({ value: c.id, label: c.name || c.id, hint: c.description })),

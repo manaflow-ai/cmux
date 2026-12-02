@@ -1,19 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { AgentKind, Effort, MachineSize, PermissionMode } from "@cloud-ts/protocol";
 import * as accounts from "../api/accounts.ts";
 import { invalidate, setToken, token, useResource } from "../api/http.ts";
-import {
-  type Defaults,
-  EFFORTS,
-  FACTORY_DEFAULTS,
-  HARNESSES,
-  loadDefaults,
-  MODES,
-  saveDefaults,
-  SIZE_CHOICES,
-  modelsOf,
-} from "../catalog.ts";
+import * as environments from "../api/environments.ts";
+import * as harnesses from "../api/harnesses.ts";
+import { type Defaults, effortChoices, FACTORY_DEFAULTS, harnessChoices, loadDefaults, modeChoices, modelChoices, saveDefaults, SIZE_CHOICES } from "../catalog.ts";
 import { navigate } from "../router.tsx";
+import { forgetSavedThreads } from "../store.ts";
 import { dateTime, Empty, ErrorNote, Field, Loaded, Page, Section, Tabs, Unavailable, useAction } from "../ui.tsx";
 
 type Tab = "profile" | "team" | "tokens" | "defaults";
@@ -85,7 +78,7 @@ function Profile({ me }: { me: accounts.Me | undefined }) {
             className="btn ghost"
             title="Removes the copies of thread lists and transcripts this browser keeps"
             onClick={() => {
-              for (const k of Object.keys(localStorage)) if (k.startsWith("cloud-ts.t.") || k === "cloud-ts.lists") localStorage.removeItem(k);
+              forgetSavedThreads(localStorage, sessionStorage);
               location.reload();
             }}
           >
@@ -98,6 +91,7 @@ function Profile({ me }: { me: accounts.Me | undefined }) {
               onClick={async () => {
                 await accounts.logout();
                 setToken(null);
+                forgetSavedThreads(localStorage, sessionStorage);
                 location.assign("/app/sign-in");
               }}
             >
@@ -119,6 +113,7 @@ function TeamTab({ me }: { me: accounts.Me | undefined }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<accounts.Role>("member");
   const [name, setName] = useState<string | null>(null);
+  const [newTeam, setNewTeam] = useState("");
   const admin = me?.team?.role === "admin";
   if (!me) return <div className="skeleton" />;
   if (!teamId) {
@@ -129,8 +124,45 @@ function TeamTab({ me }: { me: accounts.Me | undefined }) {
     );
   }
   const refresh = () => invalidate(`team.${teamId}`);
+  // Another team is another set of threads, machines and knowledge: reload into it.
+  const enter = async (id: string) => {
+    if (await act.run(() => accounts.switchTeam(id))) {
+      forgetSavedThreads(localStorage, sessionStorage);
+      location.assign("/app/settings/team");
+    }
+  };
   return (
     <>
+      <Section title="Your teams" description="Each team has its own threads, machines, knowledge and members.">
+        <div className="table">
+          {(me.teams ?? []).map((t) => (
+            <div key={t.id} className="table-row static">
+              <span className="grow ellipsis">{t.name}</span>
+              <span className="tag">{t.role}</span>
+              {t.id === teamId ? (
+                <span className="muted small">current</span>
+              ) : (
+                <button type="button" className="btn sm" disabled={act.pending} onClick={() => void enter(t.id)}>
+                  Switch
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+        <form
+          className="toolbar"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const r = await act.run(() => accounts.createTeam(newTeam.trim()));
+            if (r) await enter(r.team.id);
+          }}
+        >
+          <input className="input grow" required placeholder="New team name" value={newTeam} onChange={(e) => setNewTeam(e.target.value)} aria-label="New team name" />
+          <button type="submit" className="btn" disabled={act.pending || !newTeam.trim()}>
+            Create team
+          </button>
+        </form>
+      </Section>
       {me?.team && (
         <Section title="Team name">
           <form
@@ -274,7 +306,10 @@ function Tokens() {
                       className="btn sm ghost"
                       disabled={act.pending}
                       onClick={async () => {
-                        if (window.confirm(`Revoke the token "${t.name}"? Anything using it stops working.`) && (await act.run(() => accounts.revokeToken(t.id)))) invalidate("tokens");
+                        if (window.confirm(`Revoke the token "${t.name}"? Anything using it stops working.`) && (await act.run(() => accounts.revokeToken(t.id)))) {
+                          if (secret?.startsWith(t.hint.replace(/…$/, ""))) setSecret(null); // the shown secret was this token's
+                          invalidate("tokens");
+                        }
                       }}
                     >
                       Revoke
@@ -314,34 +349,61 @@ function DefaultsTab() {
   const [d, setD] = useState<Defaults>(loadDefaults);
   useEffect(() => saveDefaults(d), [d]);
   const set = <K extends keyof Defaults>(k: K, v: Defaults[K]) => setD((prev) => ({ ...prev, [k]: v }));
+  // The same lists the new-thread page offers: what machines report, the built-in ones until then.
+  const reported = useResource("harnesses:", () => harnesses.list(), 30_000);
+  const envs = useResource("environments", environments.list, 30_000);
+  const chosen = reported.data?.harnesses.find((h) => h.id === d.agent);
+  const options = chosen?.options;
+  const agents = useMemo(() => harnessChoices(reported.data?.harnesses, d.agent), [reported.data, d.agent]);
+  const models = useMemo(() => modelChoices(d.agent, options), [d.agent, options]);
+  const efforts = useMemo(() => effortChoices(options), [options]);
+  const modes = useMemo(() => modeChoices(options), [options]);
+  const keep = <T extends { value: string; label: string }>(list: T[], v: string): T[] => (list.some((c) => c.value === v) ? list : [...list, { value: v, label: v } as T]);
+
+  // Start the chosen harness once when no machine has reported its lists yet.
+  const needsProbe = !!chosen?.available && !chosen.options && !chosen.error;
+  useEffect(() => {
+    if (!needsProbe) return;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    void harnesses.probe(d.agent).then((r) => {
+      if (r.ok) for (const ms of [400, 1200, 3000, 7000]) timers.push(setTimeout(() => invalidate("harnesses:"), ms));
+    });
+    return () => timers.forEach(clearTimeout);
+  }, [needsProbe, d.agent]);
+
   return (
     <Section title="New thread defaults" description="What the new-thread page starts with. Saved in this browser.">
       <div className="form">
-        <Field label="Agent">
-          <select className="input" value={d.agent} onChange={(e) => setD({ ...d, agent: e.target.value as AgentKind, model: "" })}>
-            {HARNESSES.map((h) => (
+        <Field label="Agent" hint={chosen && !chosen.available ? "No machine has this agent installed right now." : undefined}>
+          <select className="input" value={d.agent} onChange={(e) => setD({ ...d, agent: e.target.value as AgentKind, model: "", effort: "", mode: "default" })}>
+            {agents.map((h) => (
               <option key={h.value} value={h.value}>
                 {h.label}
               </option>
             ))}
           </select>
         </Field>
-        <Field label="Model" hint="Leave empty for the agent's own default.">
-          <input className="input" list="default-models" value={d.model} placeholder="Default" onChange={(e) => set("model", e.target.value.trim())} />
-          <datalist id="default-models">{modelsOf(d.agent).filter((m) => m.value).map((m) => <option key={m.value} value={m.value} />)}</datalist>
+        <Field label="Model" hint={options ? undefined : "The agent's own list appears once a machine has started it. Any model id can be typed in on the new-thread page."}>
+          <select className="input" value={d.model} onChange={(e) => set("model", e.target.value)}>
+            {keep(models, d.model).map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </select>
         </Field>
         <Field label="Effort">
           <select className="input" value={d.effort} onChange={(e) => set("effort", e.target.value as Effort | "")}>
-            {EFFORTS.map((x) => (
+            {keep(efforts, d.effort).map((x) => (
               <option key={x.value} value={x.value}>
                 {x.label}
               </option>
             ))}
           </select>
         </Field>
-        <Field label="Mode" hint={MODES.find((m) => m.value === d.mode)?.hint}>
+        <Field label="Mode" hint={modes.find((m) => m.value === d.mode)?.hint}>
           <select className="input" value={d.mode} onChange={(e) => set("mode", e.target.value as PermissionMode)}>
-            {MODES.map((x) => (
+            {keep(modes, d.mode).map((x) => (
               <option key={x.value} value={x.value}>
                 {x.label}
               </option>
@@ -357,6 +419,18 @@ function DefaultsTab() {
             ))}
           </select>
         </Field>
+        {!!envs.data?.environments.length && (
+          <Field label="Environment">
+            <select className="input" value={d.environmentId} onChange={(e) => set("environmentId", e.target.value)}>
+              <option value="">None</option>
+              {envs.data.environments.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         <div>
           <button type="button" className="btn ghost" onClick={() => setD(FACTORY_DEFAULTS)}>
             Reset to the original defaults

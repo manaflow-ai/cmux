@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import * as accounts from "../api/accounts.ts";
 import { setToken, useResource } from "../api/http.ts";
 import { ErrorNote, useAction } from "../ui.tsx";
@@ -12,10 +12,17 @@ export default function SignInPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [tok, setTok] = useState("");
+  const [name, setName] = useState("");
+  const [creating, setCreating] = useState(false);
   const byPassword = !!config.data?.password;
 
-  async function enter(how: typeof accounts.login) {
-    if (!(await act.run(() => how({ email: email.trim(), password })))) return;
+  useEffect(() => {
+    document.title = "Sign in · cmux cloud";
+  }, []);
+
+  async function enter(how: typeof accounts.login | typeof accounts.signup) {
+    const body = how === accounts.signup && name.trim() ? { email: email.trim(), password, name: name.trim() } : { email: email.trim(), password };
+    if (!(await act.run(() => how(body)))) return;
     // The answer set the session cookie. A saved token would be sent first and win over it.
     setToken(null);
     location.assign("/");
@@ -31,17 +38,18 @@ export default function SignInPage() {
               className="form"
               onSubmit={(e) => {
                 e.preventDefault();
-                void enter(accounts.login);
+                void enter(creating ? accounts.signup : accounts.login);
               }}
             >
+              {creating && <input className="input" autoComplete="name" autoFocus placeholder="Your name (optional)" value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" />}
               <input className="input" type="email" autoComplete="username" autoFocus required placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Email" />
-              <input className="input" type="password" autoComplete="current-password" required placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} aria-label="Password" />
+              <input className="input" type="password" autoComplete={creating ? "new-password" : "current-password"} required minLength={creating ? 8 : undefined} placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} aria-label="Password" />
               <button type="submit" className="btn primary block" disabled={act.pending || !email.trim() || !password}>
-                Sign in
+                {creating ? "Create account" : "Sign in"}
               </button>
               {config.data?.signup && (
-                <button type="button" className="btn block" disabled={act.pending || !email.trim() || !password} onClick={() => void enter(accounts.signup)}>
-                  Create account
+                <button type="button" className="btn ghost block" onClick={() => (setCreating(!creating), act.clear())}>
+                  {creating ? "I have an account" : "Create an account"}
                 </button>
               )}
             </form>
