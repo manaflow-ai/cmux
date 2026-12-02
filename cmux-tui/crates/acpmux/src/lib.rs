@@ -104,6 +104,7 @@ mod codex_cloud_auth;
 pub mod codex_cmux_entry;
 pub mod codex_dedupe;
 pub mod codex_desktop;
+mod codex_device_sign_in;
 pub mod codex_repo_gate;
 mod codex_signed_out;
 pub mod complete;
@@ -361,6 +362,7 @@ pub mod placement;
 pub mod care_machine;
 pub mod cell_report;
 pub(crate) mod host_drain;
+pub(crate) mod host_drain_hold;
 pub mod plan_build_records;
 #[cfg(not(unix))]
 mod platform;
