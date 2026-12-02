@@ -12,13 +12,11 @@ enum AgentPaneOfferOpen {
     @MainActor static func open(_ session: String, sender: Bool = false, in model: AgentPaneModel) {
         guard let chat = model.sessionId, model.newTab == nil, let header = model.header,
               allows(session, sender: sender, chat: chat, header: header, in: model) else { return }
-        // An engine chat (its own header or transcript, or another thread of this computer's engine): the
-        // thread opens in a split on the chat's right, as a link to it does; its own chat too, a second view.
-        if model.host is EngineHost {
-            if session == chat || !header.showSession(session) { _ = header.openRight(session) }
-            return
-        }
-        if !header.showSession(session) { header.openSide(chat, session) }
+        // As the old chat page's Open on Right (869251bd21e2 `respond`): a tab beside the chat that shows it is
+        // focused, else it opens where RightColumnPlacement says (AgentSidePanes: a split right of the chat when
+        // both halves stay wide enough, else a split below or a tab in the right column, else a tab in the
+        // chat's pane). An engine chat's own thread (its header or transcript) is never "beside" itself.
+        if session == chat || !header.showSession(session) { header.openSide(chat, session) }
     }
 
     /// Go to Chat: switches to the tab that shows `session` in whatever workspace or window

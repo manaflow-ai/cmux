@@ -106,6 +106,7 @@ import type { DesktopPreviewOverlay } from "../previewStateStore";
 import type { RightPanelSurface } from "../rightPanelStore";
 import {
   NO_PROVIDER_MODEL_SELECTION,
+  resolveReadyNewThreadProviderEntry,
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
 } from "../providerInstances";
@@ -524,7 +525,15 @@ export function resolveComposerProviderSelection(input: {
       (!lockedContinuationGroupKey || entry.continuationGroupKey === lockedContinuationGroupKey) &&
       (!requiresExactInstance || entry.instanceId === input.lockedInstanceId),
   );
+  // A chat that has not started (a new chat, a draft) takes the first ready candidate, else the
+  // first ready provider (resolveReadyNewThreadProviderEntry): never one the engine refuses or that
+  // is not installed while another is ready. A started chat keeps its provider.
+  const readyForNewThread =
+    input.lockedProvider === null
+      ? resolveReadyNewThreadProviderEntry(compatibleEntries, input.candidateInstanceIds)
+      : undefined;
   const selectedProviderEntry =
+    readyForNewThread ??
     input.candidateInstanceIds
       .map((candidate) =>
         compatibleEntries.find(
