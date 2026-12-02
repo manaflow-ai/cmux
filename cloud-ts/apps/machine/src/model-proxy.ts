@@ -19,11 +19,19 @@ const FAMILIES: Family[] = [
   { prefix: "/openai", base: "OPENAI_BASE_URL", token: "OPENAI_API_KEY" },
 ];
 const DROP_REQUEST = new Set(["authorization", "x-api-key", "host", "connection", "content-length", "accept-encoding", "transfer-encoding"]);
+/** How long after a wake requests avoid kept connections: longer than any pool keeps an idle one. */
+const WAKE_FRESH_MS = 5 * 60_000;
 const DROP_RESPONSE = new Set(["content-encoding", "content-length", "transfer-encoding", "connection"]);
 
 export type ModelProxy = {
   /** Takes a route value (base URL or token) out of the env path. False when `key` is not one of the route's. */
   take(key: string, value: string): boolean;
+  /**
+   * The machine just woke from a pause. Connections the relay kept open to the route died with
+   * the pause, and a request written to one waits for a timeout (seen: a first reply 60 s late
+   * after a resume). So for a while after a wake every request opens its own connection.
+   */
+  woke(): void;
   stop(): void;
 };
 
@@ -44,6 +52,7 @@ export const modelProxy = () => active;
 function start(env: Record<string, string | undefined>): ModelProxy {
   const route = new Map<RouteKey, string>();
   const warmed = new Set<string>();
+  let freshUntil = 0;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: Number(env.CLOUD_TS_MODEL_PROXY_PORT ?? 0),
@@ -65,7 +74,14 @@ function start(env: Record<string, string | undefined>): ModelProxy {
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
       let up: Response;
       try {
-        up = await fetch(base + url.pathname.slice(f.prefix.length) + url.search, { method: req.method, headers, body, signal: req.signal, redirect: "manual" });
+        up = await fetch(base + url.pathname.slice(f.prefix.length) + url.search, {
+          method: req.method,
+          headers,
+          body,
+          signal: req.signal,
+          redirect: "manual",
+          ...(Date.now() < freshUntil ? { keepalive: false } : {}),
+        });
       } catch {
         return Response.json({ type: "error", error: { type: "api_error", message: "This machine could not reach its model route." } }, { status: 502 });
       }
@@ -94,6 +110,10 @@ function start(env: Record<string, string | undefined>): ModelProxy {
         }
       }
       return true;
+    },
+    woke() {
+      freshUntil = Date.now() + WAKE_FRESH_MS;
+      warmed.clear();
     },
     stop: () => void server.stop(true),
   };

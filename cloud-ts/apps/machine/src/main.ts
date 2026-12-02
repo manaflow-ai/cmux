@@ -270,6 +270,8 @@ function bind(next: Identity) {
   dbg("boot file");
   const key = stable(next);
   if (key === boundRaw) {
+    // The host rewrites the file after a resume too short for the clock check to see.
+    if (parked) modelProxy?.woke();
     if (parked || (!ws && !connecting)) dial();
     return;
   }
@@ -494,6 +496,7 @@ if (bootFile) {
     () => (parked ? 400 : 5000),
     (gap) => {
       dbg(`resume gap ${Math.round(gap)} ms`);
+      modelProxy?.woke();
       if (id) dial(soon(id));
     },
   );
