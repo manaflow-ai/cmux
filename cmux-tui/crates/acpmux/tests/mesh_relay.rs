@@ -231,6 +231,7 @@ impl MeshHub for FakeHub {
             Ok(HeartbeatReply {
                 daemon_id: "inst_b".into(),
                 ttl_seconds: self.ttl_seconds.unwrap_or(90),
+                ..Default::default()
             })
         })
     }
