@@ -55,9 +55,6 @@ import { paneContext } from "../paneContext";
 import { followHarnessChanges, type HarnessCatalogSource, type useHarnessCatalog } from "../catalog";
 import { reloadModelCatalog } from "../modelCatalogHost";
 import { type HarnessSwitch, lastOfferedModel, type SwitchPort, type SwitchView } from "../harnessSwitch";
-import { cloudLastPick } from "../cloudLastPick";
-import { lastPick } from "../lastPick";
-import { newChatModeFor } from "../newChatMode";
 import type { NewChatPrewarm } from "../newChatPrewarm";
 import type { CloudTypingPrewarm } from "../cloudTypingPrewarm";
 import { harnessProfiles } from "../harnessProfiles";
@@ -2314,34 +2311,10 @@ export function paneSnapshotEffect({
                     ),
                   )
                 : {};
-            // Remembered effort, Fast and mode from the selected chat carry into the new start
-            // without overriding anything explicitly picked on this page (`defaultMode`/`defaultOptions`).
-            const origin = snapshotRef.current?.origin;
-            const onOwnerCloud = origin === "remote" && snapshotRef.current?.ownerCloud === true;
-            const onLocal = origin !== "remote" && origin !== "peer";
-            const remembered = onOwnerCloud ? cloudLastPick() : onLocal ? lastPick(folder) : undefined;
-            const matchedRemembered = remembered?.harness === String(harness) ? remembered : undefined;
-            const rememberedFast =
-              matchedRemembered && "fast" in matchedRemembered && typeof matchedRemembered.fast === "string"
-                ? matchedRemembered.fast
-                : undefined;
-            const defaultOptions: Record<string, string> = {
-              ...(matchedRemembered?.effort && matchedRemembered.effort !== start?.effort
-                ? { [HELD_EFFORT_ID]: matchedRemembered.effort }
-                : {}),
-              ...(rememberedFast ? { [HELD_FAST_ID]: rememberedFast } : {}),
-            };
-            const defaultMode = onOwnerCloud
-              ? newChatModeFor("cloud", String(harness))
-              : onLocal
-                ? newChatModeFor("local", String(harness))
-                : undefined;
             return harnessSwitch.switchTo(String(harness), chosen, {
               deferred: deferred === true,
               ...(picked ? { model: picked } : {}),
               ...(Object.keys(held).length > 0 ? { options: held } : {}),
-              ...(defaultMode ? { defaultMode } : {}),
-              ...(Object.keys(defaultOptions).length > 0 ? { defaultOptions } : {}),
             });
           }
           harnessSwitch.cancel();
