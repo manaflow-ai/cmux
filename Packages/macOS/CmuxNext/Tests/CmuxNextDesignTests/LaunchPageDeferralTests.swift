@@ -12,10 +12,11 @@ import Testing
         let frame = gate(), pages = LaunchPageDeferral()
         var shown: [String] = [], marks: [String] = []
         pages.bind(frame) { marks.append($0) }
-        #expect(pages.defers("p1/chat") {
+        let chatDeferred = pages.defers("p1/chat") {
             #expect(marks.last == "launch.deferred_pages_resume")
             shown.append("chat")
-        })
+        }
+        #expect(chatDeferred)
         #expect(pages.defers("p2/browser") { shown.append("browser") })
         #expect(pages.defers("p1/chat") { shown.append("chat again") }, "a second ask still waits, and shows once")
         #expect(shown.isEmpty)
