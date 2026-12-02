@@ -20,6 +20,8 @@
 
 namespace cmux_shim {
 
+struct ForkExternalCaptureHandler;
+
 // Fork C API resolved with dlsym (include/cef_cmux.h in the artifact).
 struct ForkApi {
   int version = 0;
@@ -138,6 +140,21 @@ struct ForkApi {
   void* (*browser_set_in_tree_hosting)(int, void*) = nullptr;
   void* (*browser_in_tree_content_view)(int) = nullptr;
   int (*browser_in_tree_widget_drawing)(int) = nullptr;
+  // API 42 (external capture; used only at version >= 42, shim_capture.mm Supported): page capture
+  // fed by the Screen Sharing helper.
+  void (*set_external_capture_handler)(const ForkExternalCaptureHandler*, void*) = nullptr;
+  int (*browser_set_display_capture_source)(int, int, const char*, const char*) = nullptr;
+  int (*external_capture_frame)(uint64_t, void*, double, double, double, double, double, int64_t) = nullptr;
+  void (*external_capture_error)(uint64_t, const char*) = nullptr;
+  void (*browser_stop_capture)(int, int) = nullptr;
+};
+
+// cef_cmux.h's cmux_external_capture_handler_t: the fork calls start on a Chromium device thread for
+// the device it made for a registered capture source (kind 1 a display, 2 a window), and stop when
+// the device stops.
+struct ForkExternalCaptureHandler {
+  void (*start)(void* ctx, uint64_t device, const char* grant, int kind, int width, int height, double frame_rate);
+  void (*stop)(void* ctx, uint64_t device);
 };
 
 struct Host {
@@ -350,6 +367,22 @@ void ForgetPermissionPrompts();
 int AddAuthPrompt(CefRefPtr<CefAuthCallback> callback);
 int ContinueAuthPrompt(int token, const char* user, const char* password);
 void ForgetAuthPrompts();
+
+// A waiting getDisplayMedia() (PERMISSION_PROMPT with kPermissionDisplayCapture), UI thread:
+// Peek reads its browser and requesting origin; Continue grants it the desktop kinds in `grant`
+// that it asked for. Both return false when the token is not waiting.
+bool PeekDisplayCapture(int token, int* browser_id, std::string* origin);
+bool ContinueDisplayCapture(int token, uint32_t grant);
+// The page behind browser_id's waiting getDisplayMedia() requests went away (a new document in its main frame, a
+// renderer crash, the tab's close): each is cancelled and the host told (PERMISSION_DISMISSED), so a question held
+// on the helper's grant leaves the bar. UI thread.
+void DropDisplayCaptures(int browser_id);
+
+// Page capture in the Screen Sharing helper (shim_capture.mm): the fork's handler, installed before
+// CefInitialize when the fork has the API; ForgetCaptures, before CefShutdown, ends the worker and
+// turns the handler and every later fork call of the shim's into a no-op.
+void InstallExternalCapture();
+void ForgetCaptures();
 
 // Before CefShutdown: page requests waiting for their frame's URL (DeferredPageResource) stop
 // polling and are judged at once.

@@ -29,17 +29,27 @@ struct NewTabSparePressureTests {
         return tree
     }
 
-    /// The pages the pool made, oldest first, and every level the events handed their subscribers.
+    /// The pages the pool made, oldest first, and every level the events handed a subscriber (each change once).
     @MainActor final class Record {
         var made: [AgentPaneView] = []
         var levels: [MemoryPressureLevel] = []
     }
 
-    /// A pool of a window's own on `source`, whose launch spare is parked. The body gets the pool, a Cmd-T (the pool's
-    /// spare for the window's pane, or nil: the open makes its page cold) and the record. `busyLaunch`: the main thread
-    /// is busy from the moment the pool armed its launch warm until that warm's deadline fired, as on a loaded Mac, and
-    /// the quiet-input wait is long enough that a warm armed before the body starts fires inside it.
-    private static func withParkedSpare(busyLaunch: Bool = false, _ body: (NewTabSparePool, ManualMemoryPressureSource, () -> AgentPaneView?, Record) async throws -> Void) async throws {
+    /// A pool of a window's own on `events` (fed by `source`), whose launch spare is parked. `cmdT` is the pool's spare
+    /// for the window's pane, or nil: the open makes its page cold.
+    struct Rig {
+        let pool: NewTabSparePool
+        let source: ManualMemoryPressureSource
+        let events: MemoryPressureEvents
+        let window: NSWindow
+        let cmdT: () -> AgentPaneView?
+        let record: Record
+    }
+
+    /// Runs `body` on a ``Rig`` whose launch spare is parked, at a normal level. `busyLaunch`: the main thread is busy
+    /// from the moment the pool armed its launch warm until that warm's deadline fired, as on a loaded Mac, and the
+    /// quiet-input wait is long enough that a warm armed before the body starts fires inside it.
+    static func withParkedSpare(busyLaunch: Bool = false, _ body: (Rig) async throws -> Void) async throws {
         _ = NSApplication.shared
         // A page source with no bundle (the Debug dev server origin) and no acpmux: the pool makes pages.
         let services = AppServices(environment: AppEnvironment.current([:]), agentPaneEnvironment: [
@@ -98,7 +108,7 @@ struct NewTabSparePressureTests {
         if busyLaunch { try Self.holdMainUntilTheWarmFired(after: fired) }
         try await PasswordManagerRouteTests.until({ pool.spare != nil }, within: .seconds(10), report: { "fixture: no launch spare (\(record.made.count) made)" })
         let cmdT = { pool.take(for: window, size: NewTabSparePool.newTabContentSize(in: pane))?.view }
-        try await body(pool, source, cmdT, record)
+        try await body(Rig(pool: pool, source: source, events: events, window: window, cmdT: cmdT, record: record))
     }
 
     /// The kernel signals `level`, then goes back to normal with no event to the app. The next Cmd-T finds no spare (it
@@ -106,7 +116,8 @@ struct NewTabSparePressureTests {
     /// adopts that spare.
     @Test(arguments: [MemoryPressureLevel.warning, .critical])
     func aSpareComesBackWhenTheKernelNeverSignalsNormal(level: MemoryPressureLevel) async throws {
-        try await Self.withParkedSpare { pool, source, cmdT, record in
+        try await Self.withParkedSpare { rig in
+            let (pool, source, cmdT, record) = (rig.pool, rig.source, rig.cmdT, rig.record)
             source.level = level
             source.send(level)
             try #require(pool.spares.isEmpty && pool.pressured, "fixture: memory pressure (\(level)) did not drop the spare")
@@ -127,33 +138,35 @@ struct NewTabSparePressureTests {
         }
     }
 
-    /// While the level stays at `level`, each Cmd-T finds no spare and makes the pool read the level once more, and
-    /// nothing warms after that read: past several quiet-input windows and a second Cmd-T, no spare was made and the
-    /// pool still holds the pressure. Only a normal reading brings the spare back, here the kernel's normal event (the
-    /// other route, a read that finds normal, is ``aSpareComesBackWhenTheKernelNeverSignalsNormal(level:)``).
+    /// While the level stays at `level`, each Cmd-T finds no spare and its warm reads the level once more (one `sysctl`
+    /// at the source), and that reading hands no subscriber anything (the level did not change): no drop, no report, and
+    /// nothing warms. Past several quiet-input windows and a second Cmd-T, no spare was made and the pool still holds the
+    /// pressure. Only a normal reading brings the spare back, here the kernel's normal event (the other route, a read
+    /// that finds normal, is ``aSpareComesBackWhenTheKernelNeverSignalsNormal(level:)``).
     @Test(arguments: [MemoryPressureLevel.warning, .critical])
     func noSpareIsMadeWhileThePressureLasts(level: MemoryPressureLevel) async throws {
-        try await Self.withParkedSpare { pool, source, cmdT, record in
+        try await Self.withParkedSpare { rig in
+            let (pool, source, cmdT, record) = (rig.pool, rig.source, rig.cmdT, rig.record)
             source.level = level
             source.send(level)
             try #require(pool.spares.isEmpty && pool.pressured, "fixture: memory pressure (\(level)) did not drop the spare")
-            let made = record.made.count, delivered = record.levels.count
+            let made = record.made.count, delivered = record.levels.count, reads = source.reads
             let quiet = pool.idleInput * 3 + .milliseconds(100) // three quiet-input windows: a warm the pool armed would run in the first
 
             for press in 1...2 {
                 let cold = cmdT()
                 #expect(cold == nil, "Cmd-T \(press) under memory pressure (\(level)) found a spare")
-                await Self.until { record.levels.count >= delivered + press }
-                let reread = Array(record.levels.dropFirst(delivered))
-                #expect(reread == Array(repeating: level, count: press), "Cmd-T \(press) did not make the pool read the level once: \(record.levels)")
+                await Self.until { source.reads >= reads + press }
+                #expect(source.reads == reads + press, "Cmd-T \(press) did not make the pool read the level once (\(source.reads - reads) reads)")
                 // A condition that must stay false: the wait runs its whole bound.
-                await Self.until({ record.made.count > made || pool.spare != nil }, within: quiet)
+                await Self.until({ record.made.count > made || pool.spare != nil || record.levels.count > delivered }, within: quiet)
                 #expect(record.made.count == made && pool.spares.isEmpty && pool.pressured, """
                     after Cmd-T \(press) a spare was made, or the pool let go of the pressure, while the level was still \
                     \(level) (\(record.made.count - made) made, memory_pressure \(pool.pressured))
                     """)
+                #expect(record.levels.count == delivered, "a reading that repeated \(level) was handed out again: \(record.levels)")
             }
-            #expect(record.levels.count == delivered + 2, "the pool read the level with no Cmd-T asking for a page: \(record.levels)")
+            #expect(source.reads == reads + 2, "the pool read the level with no Cmd-T asking for a page (\(source.reads - reads) reads)")
 
             source.level = .normal
             source.send(.normal)
@@ -167,20 +180,21 @@ struct NewTabSparePressureTests {
     /// thread behind WebKit's answer, which arms the warm again. One warm runs, the latest arm's; nothing is left armed
     /// once the spare is parked, so after the kernel's `level` event the pool reads the level only when a Cmd-T asks,
     /// once. Before, both warms ran: the launch one made the spare and the answer's read the level after the event
-    /// with no Cmd-T asking (this suite's first run, ultra2, 2026-12-02: four reads where three were asked for).
+    /// with no Cmd-T asking (this suite's first run, ultra2, 2026-12-02: four levels handed out where three were asked for).
     @Test(arguments: [MemoryPressureLevel.warning, .critical])
     func aWarmArmedBeforeThePressureReadsNothingAfterIt(level: MemoryPressureLevel) async throws {
-        try await Self.withParkedSpare(busyLaunch: true) { pool, source, cmdT, record in
+        try await Self.withParkedSpare(busyLaunch: true) { rig in
+            let (pool, source, cmdT) = (rig.pool, rig.source, rig.cmdT)
             source.level = level
             source.send(level)
             try #require(pool.spares.isEmpty && pool.pressured, "fixture: memory pressure (\(level)) did not drop the spare")
-            let delivered = record.levels.count
+            let reads = source.reads
             // A condition that must stay false: the wait runs its whole bound, past the warm the launch armed.
-            await Self.until({ record.levels.count > delivered }, within: pool.idleInput * 3 + .milliseconds(100))
-            #expect(record.levels.count == delivered, "a warm armed before the \(level) event read the level after it, with no Cmd-T asking: \(record.levels)")
+            await Self.until({ source.reads > reads }, within: pool.idleInput * 3 + .milliseconds(100))
+            #expect(source.reads == reads, "a warm armed before the \(level) event read the level after it, with no Cmd-T asking (\(source.reads - reads) reads)")
             #expect(cmdT() == nil, "the Cmd-T under memory pressure (\(level)) found a spare")
-            await Self.until { record.levels.count > delivered }
-            #expect(Array(record.levels.dropFirst(delivered)) == [level], "the Cmd-T did not make the pool read the level once: \(record.levels)")
+            await Self.until { source.reads > reads }
+            #expect(source.reads == reads + 1, "the Cmd-T did not make the pool read the level once (\(source.reads - reads) reads)")
         }
     }
 
@@ -201,7 +215,7 @@ struct NewTabSparePressureTests {
     }
 
     /// Waits for a state the pool's own timers reach: a poll bounded by a deadline, never a fixed sleep.
-    private static func until(_ reached: () -> Bool, within limit: Duration = .seconds(10)) async {
+    static func until(_ reached: () -> Bool, within limit: Duration = .seconds(10)) async {
         let deadline = ContinuousClock.now.advanced(by: limit)
         while !reached(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
     }
