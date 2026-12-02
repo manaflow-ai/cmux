@@ -53,6 +53,12 @@ def _fmt(value: float | None, digits: int = 2) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
+def _trail(hud: dict, key: str) -> str:
+    """The list's own account of the worst shift (the controller's probe detail), when the lab kept one."""
+    detail = hud.get(key)
+    return f" [{detail}]" if isinstance(detail, str) and detail else ""
+
+
 def judge(cases: dict[str, dict], expected: list[str]) -> tuple[list[str], list[str], list[str]]:
     """(failures, warnings, table rows) for the records in `cases`."""
     failures: list[str] = []
@@ -76,10 +82,10 @@ def judge(cases: dict[str, dict], expected: list[str]) -> tuple[list[str], list[
         else:
             if shift > SHIFT_BAR_PT:
                 failures.append(f"{name}: a row being read moved {_fmt(shift)} pt in a frame the scroll does not explain "
-                                f"({_fmt(frames, 0)} frames)")
+                                f"({_fmt(frames, 0)} frames){_trail(hud, 'worstShift')}")
                 verdict.append("SHIFT")
             if landing > SHIFT_BAR_PT:
-                failures.append(f"{name}: a landing page moved the reader {_fmt(landing)} pt")
+                failures.append(f"{name}: a landing page moved the reader {_fmt(landing)} pt{_trail(hud, 'worstLanding')}")
                 verdict.append("LANDING SHIFT")
         if samples is not None and samples <= MIN_SAMPLES:
             failures.append(f"{name}: the frame-shift measure sampled only {samples:.0f} layout passes")
