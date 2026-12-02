@@ -25,6 +25,8 @@ final class OmniboxSuggestionPanel {
     /// so a later layout can tell whether the card must move (`follow`).
     private var placedAnchor: NSRect?
     private var placedUpward = false
+    /// The card top's reach it was placed with (`OmnibarStyle.cardTopOutset`): the bar's tab strip can come or go in place.
+    private var placedReach: CGFloat = 0
 
     var isVisible: Bool { overlay.map { !$0.isDismissed } ?? false }
 
@@ -96,6 +98,7 @@ final class OmniboxSuggestionPanel {
         // panel draws that ring too, around a cut-out where the bar paints the same fill (Lucas 2026-11-14: "we need
         // the search to touch the tab"). Drawn in the bar's own toolbar, the strip above covered it.
         let topReach = OmnibarStyle.cardTopOutset(bar: anchor)
+        placedReach = topReach
         let ring = !upward && (topReach > 0 || outset > 0)
         let ringHeight = ring ? anchorRect.height + topReach : 0
         content.setFrameSize(NSSize(width: cardWidth, height: cardHeight + ringHeight))
@@ -144,9 +147,10 @@ final class OmniboxSuggestionPanel {
 
     /// Moves and resizes the open card when `anchor` moved since it was
     /// placed (a window resize, or a toolbar render that lands after the
-    /// rows). The row views stay, so a hovered row keeps its tracking.
+    /// rows), or its reach to the tabs changed. The row views stay, so a hovered row keeps its tracking.
     func follow(at anchor: NSView, upward: Bool = false, pane: NSView, in window: NSWindow) {
-        guard isVisible, let placedAnchor, anchor.convert(anchor.bounds, to: nil) != placedAnchor || upward != placedUpward else { return }
+        guard isVisible, let placedAnchor, anchor.convert(anchor.bounds, to: nil) != placedAnchor || upward != placedUpward
+                || OmnibarStyle.cardTopOutset(bar: anchor) != placedReach else { return }
         place(at: anchor, upward: upward, pane: pane, in: window)
     }
 

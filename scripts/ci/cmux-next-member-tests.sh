@@ -12,6 +12,7 @@
 #
 # Fails when a test fails, when nothing compiles, and when the filter runs no test (as the gate does). A recognized
 # Cargo fetch failure is retried twice, as in the gate.
+# bash32-parse: skip (the step table's linux job runs it; declare -A)
 set -euo pipefail
 member="${1:?usage: $0 MEMBER_DIR [TEST FILTER]}"
 only_test="${2:-}"

@@ -1,5 +1,5 @@
 import CmuxNextCloud
-import CmuxNextCloudUI
+@testable import CmuxNextCloudUI
 import Foundation
 import Testing
 
@@ -16,6 +16,30 @@ import Testing
         // start is refused as invalid; this passes once the pin moves.
         await withKnownIssue("the pinned FFI release has no cloud_machine_route yet", isIntermittent: true) {
             try await Self.machine(printing: "").prepare {}
+        }
+    }
+
+    /// 2026-11-29 06:33Z and 07:04Z: a Claude chat with no connection on a machine with no model-route report started
+    /// "on its own software" and died on "Not logged in · Please run /login". It now ends with the route-unavailable
+    /// refusal unless the machine's own Claude sign-in works now; any other agent, or a chat with its connection, starts.
+    @MainActor @Test func aClaudeChatOnAMachineWithNoReportNeedsAWorkingSignIn() async {
+        #expect(CloudMachineRoute.refusesUnreported(.unsupported, family: "claude", carriesConnection: false))
+        #expect(!CloudMachineRoute.refusesUnreported(.unsupported, family: "claude", carriesConnection: true))
+        #expect(!CloudMachineRoute.refusesUnreported(.unsupported, family: "codex", carriesConnection: false))
+        #expect(!CloudMachineRoute.refusesUnreported(.unsupported, family: nil, carriesConnection: false))
+        for verdict in [CloudMachineRoute.Verdict.ready, .notEdge, .holdsCredential, .invalid, .noDaemon] {
+            #expect(!CloudMachineRoute.refusesUnreported(verdict, family: "claude", carriesConnection: false))
+        }
+        let failure = CloudMachineRoute.routeUnavailable(machine: "vm_1")
+        #expect(failure.message == CloudStartSessionStrings.routeUnavailable("vm_1", id: "vm_1", agent: "claude", agentName: "Claude", router: false))
+        #expect(failure.retry == .move(machineID: "vm_1"))
+        // Through `prepare`, once the pinned FFI judges a report (the machine prints none: unsupported).
+        await withKnownIssue("the pinned FFI release has no cloud_machine_route yet", isIntermittent: true) {
+            await #expect(throws: CloudMoveFailure.self) {
+                try await CloudMachineRouteTests.machine(printing: "").prepare(family: "claude") {}
+            }
+            try await CloudMachineRouteTests.machine(printing: "").prepare(family: "claude", ownSignIn: { true }) {}
+            try await CloudMachineRouteTests.machine(printing: "").prepare(carriesConnection: true, family: "claude") {}
         }
     }
 
@@ -358,5 +382,30 @@ import Testing
     private actor UpdateCount {
         var count = 0
         func add() { count += 1 }
+    }
+
+    private actor RecordedCommands {
+        var list: [String] = []
+        func record(_ command: String) { list.append(command) }
+    }
+
+    @Test func warmHomePassesClaudeAuthFlagWithOldVMFallback() async {
+        let recorded = RecordedCommands()
+        let route = CloudMachineRoute(exec: { command, _ in
+            await recorded.record(command)
+            return CloudExecResult(exitCode: 0, stdout: #"{"accepted":true,"state":"ready"}"#, stderr: "")
+        })
+        #expect(await route.warmHome(claudeAuth: .team))
+        #expect(await route.warmHome(claudeAuth: .own))
+        #expect(await route.warmHome(claudeAuth: nil))
+        let commands = await recorded.list
+        #expect(commands.count == 3)
+        #expect(commands[0].contains("warm-home --wait") && commands[0].contains("--claude-team-route 2>/dev/null; rc=$?; [ \"$rc\" = 2 ] &&"))
+        #expect(commands[1].contains("warm-home --wait") && commands[1].contains("--claude-machine-login 2>/dev/null; rc=$?; [ \"$rc\" = 2 ] &&"))
+        #expect(!commands[2].contains("--claude-team-route") && !commands[2].contains("--claude-machine-login"))
+        // Setup text mentioning the flag before the warm invocation must not suppress appending the flag.
+        let withSetup = "\"$@\" sh -c 'echo --claude-team-route' 2>/dev/null; \"$@\" \"$c\" acp --json warm-home --wait 2>/dev/null; true"
+        let applied = CloudMachineRoute.applyingClaudeAuth(withSetup, claudeAuth: .team)
+        #expect(applied.contains("warm-home --wait --claude-team-route 2>/dev/null; rc=$?; [ \"$rc\" = 2 ] &&"))
     }
 }
