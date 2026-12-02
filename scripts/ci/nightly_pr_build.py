@@ -53,7 +53,7 @@ HELPERS = (
         "name": "cmux-rd (Screen Sharing helper)",
         "script": "scripts/cmux-next/build-screen-sharing-helper.sh",
         "dir": "cmux-tui/crates/cmux-rd-host",
-        "args": ["--no-default-features", "--features", "link computer-use", "--bin", "cmux-rd"],
+        "args": ["--no-default-features", "--features", "link computer-use browser-capture", "--bin", "cmux-rd"],
         "profile": {"CARGO_PROFILE_RELEASE_LTO": "fat", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
                     "CARGO_PROFILE_RELEASE_DEBUG": "0"},
     },
