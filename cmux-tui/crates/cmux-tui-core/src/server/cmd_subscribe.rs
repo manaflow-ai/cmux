@@ -15,6 +15,7 @@ use crate::Mux;
 use crate::MuxEvent;
 use crate::SurfaceId;
 use crate::panic_free::JsonFields;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::stream_interrupt::StreamInterrupt;
 use serde_json::Value;
 use serde_json::json;

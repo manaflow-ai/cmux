@@ -61,6 +61,7 @@ pub mod presence;
 pub mod push_keys;
 pub mod relay_feed;
 pub mod relay_publish;
+pub mod request_bytes;
 pub mod seal;
 pub mod sealed_notify;
 pub mod services;
@@ -74,5 +75,6 @@ pub mod try_pr;
 pub mod viewport_link;
 pub mod viewport_sync;
 
+mod daemon_trace;
 mod side_completion;
 mod workspace_cache;
