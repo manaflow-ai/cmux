@@ -417,12 +417,18 @@ import UIKit
             }
             // A handed cell that takes a web view while its row is off screen, even one it gives back before the end
             // (to the idle pool, where a row coming on screen takes it), started a WebContent process or took one a
-            // row on screen needed. Checked each frame of the list's next passes, and once more at the end.
+            // row on screen needed. Checked each frame of the list's next passes, and once more at the end. A handed
+            // cell the table reuses for a row on screen may take one there: its count moves on with it.
             var offScreenAttached = Set<ObjectIdentifier>()
             func checkHanded() {
                 let onScreen = Set(Self.onScreenCells(rig.table).map(ObjectIdentifier.init))
-                for entry in handed where !onScreen.contains(ObjectIdentifier(entry.cell)) && entry.host.attachCount != entry.attaches {
-                    offScreenAttached.insert(ObjectIdentifier(entry.cell))
+                for index in handed.indices {
+                    let entry = handed[index]
+                    if onScreen.contains(ObjectIdentifier(entry.cell)) {
+                        handed[index].attaches = entry.host.attachCount
+                    } else if entry.host.attachCount != entry.attaches {
+                        offScreenAttached.insert(ObjectIdentifier(entry.cell))
+                    }
                 }
             }
             // The list's next passes (layout, the settle task) have run: anything that would attach late has.
