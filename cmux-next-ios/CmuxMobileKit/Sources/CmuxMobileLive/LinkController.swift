@@ -346,13 +346,6 @@ public final class LinkController {
                         events.dialFailed(error, transport: transport)
                         self?.onSignal?(.dialFailed(reason: Self.reason(error)))
                     }
-                    if Self.sessionRevoked(error, afterRefresh: forceRefresh) {
-                        // A fresh token was refused too: the account's session is
-                        // gone, and no redial can fix that (matrix cell
-                        // pairing_revoked_token).
-                        self?.send(.signedOut(generation: generation))
-                        return
-                    }
                     if Self.authRefused(error) { self?.refreshTokenNextDial = true }
                     if let block = Self.networkBlock(error) {
                         self?.send(.networkBlocked(generation: generation, block))
@@ -524,13 +517,6 @@ public final class LinkController {
                 }
             }
         }
-    }
-
-    /// Whether `error` says the account's session was revoked: the cmux
-    /// service answered 401 to a token minted fresh for this dial (an expired
-    /// token is refused once, then refreshed; only a refused refresh is final).
-    nonisolated static func sessionRevoked(_ error: any Error, afterRefresh: Bool) -> Bool {
-        afterRefresh && authRefused(error)
     }
 
     /// Whether the cmux service refused the access token (a 401): minting it

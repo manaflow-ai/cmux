@@ -268,17 +268,15 @@ import Testing
         guard case .connecting = other.phase else { Issue.record("a stale revoke ended a live dial"); return }
     }
 
-    @Test func onlyARefusedFreshTokenIsARevokedSession() {
+    /// A refused token (minting it, or the dial's signaling upgrade) makes the
+    /// next dial mint a fresh one; the link keeps redialing either way.
+    @Test func aRefusedTokenIsRefreshedForTheNextDial() {
         let refused = LiveAPI.Failure(status: 401, code: "unauthorized", message: "refresh token revoked")
-        #expect(LinkController.sessionRevoked(refused, afterRefresh: true))
-        // The first 401 may be an expired token: it refreshes and redials.
-        #expect(!LinkController.sessionRevoked(refused, afterRefresh: false))
-        #expect(!LinkController.sessionRevoked(LiveAPI.Failure(status: 503, code: "x", message: ""), afterRefresh: true))
-        #expect(!LinkController.sessionRevoked(LinkError(code: "timeout", message: ""), afterRefresh: true))
+        #expect(LinkController.authRefused(refused))
+        #expect(!LinkController.authRefused(LiveAPI.Failure(status: 503, code: "x", message: "")))
+        #expect(!LinkController.authRefused(LinkError(code: "timeout", message: "")))
         // The dial's own refusal: the Rust link's signaling upgrade got a 401.
         let upgrade = LinkError(code: LinkError.unauthorized, message: "signaling connect failed: 401 Unauthorized")
-        #expect(LinkController.sessionRevoked(upgrade, afterRefresh: true))
-        #expect(!LinkController.sessionRevoked(upgrade, afterRefresh: false))
         #expect(LinkController.authRefused(upgrade))
         #expect(!LinkController.authRefused(LinkError(code: "signaling", message: "HTTP error: 502 Bad Gateway")))
     }
