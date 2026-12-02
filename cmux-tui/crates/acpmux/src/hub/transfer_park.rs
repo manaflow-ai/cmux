@@ -224,7 +224,7 @@ fn circuit_listing(
 }
 
 /// `listed {transferId, listed, listedMs}` on the source, over the circuit move `moved_id` was
-/// answered on: the target's heartbeat listed the chat. Kept for [`listed_over_circuit`], so
+/// answered on: the outcome of waiting on the target's heartbeat. Kept for [`listed_over_circuit`], so
 /// the source's `listed` ask needs no hub trip.
 pub fn note_listed(from: &str, moved_id: Option<&str>, params: &Value) -> Result<Value, RpcError> {
     let transfer_id = params.get("transferId").and_then(Value::as_str).unwrap_or("");
