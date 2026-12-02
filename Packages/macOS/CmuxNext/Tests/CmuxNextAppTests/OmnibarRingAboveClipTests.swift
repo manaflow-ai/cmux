@@ -6,14 +6,12 @@ import CmuxNextDesignTokens
 import CmuxNextTestSupport
 import Testing
 
-/// Lucas 2026-11-15: the omnibar's editing ring draws outside the bar, whole, while the bar sits one tab gap under the
-/// tabs (the gap from the tab to the bar is the gap above the tab). The pane's content area clips at the toolbar's
-/// top edge, so the ring lives in the pane's own layer above that clip: a real pane (a container, its clipping
-/// content area, the browser chrome in it) is laid out, the bar starts editing, and the ring must be in the pane's
-/// layer, one ring width outside the bar on every side, with the bar flush at the toolbar's top.
+/// Lucas 2026-12-01: the omnibar's editing ring draws inset inside the bar's own bounds, whole,
+/// while the bar sits one tab gap under the tabs, so it never clips at the content area's edge or
+/// bleeds toward the tabs and matches the New Tab omnibar.
 @MainActor @Suite(.serialized, .closesItsWindows) struct OmnibarRingAboveClipTests {
     @Test(arguments: [DensityPreset.compact, .cozy, .comfortable, .spacious])
-    func theRingIsWholeAboveTheContentClip(preset: DensityPreset) throws {
+    func theRingIsInsetInsideTheBar(preset: DensityPreset) throws {
         let design = DesignSettings.shared
         let saved = design.densityTokens
         defer { design.densityTokens = saved }
@@ -46,18 +44,16 @@ import Testing
         bar.pill.layoutSubtreeIfNeeded()
 
         let width = Metrics.lineWidth(OmnibarStyle.ringWidth)
-        // The ring stays on the bar after a vertical resize, which runs no layout of the bar's own (no window observer).
+        // The inset ring lives in the pill's own layer at its exact bounds across vertical resizes.
         for height in [size.height, size.height + 160] {
             window.setContentSize(NSSize(width: size.width, height: height))
             root.layoutSubtreeIfNeeded()
             let ring = bar.pill.debugRing
-            #expect(ring.host === pane.layer, "\(preset): the ring is in \(String(describing: ring.host)), not the pane's layer")
-            // The ring's layer frame is in the pane's (flipped) points: its layer shares its coordinates.
-            let barInPane = pane.convert(bar.bounds, from: bar)
-            let expected = barInPane.insetBy(dx: -width, dy: -width)
+            #expect(ring.host === bar.pill.layer, "\(preset): the ring is in \(String(describing: ring.host)), not the pill's layer")
+            let expected = bar.pill.bounds
             #expect(abs(ring.frame.minX - expected.minX) <= 0.01 && abs(ring.frame.maxX - expected.maxX) <= 0.01
                     && abs(ring.frame.minY - expected.minY) <= 0.01 && abs(ring.frame.maxY - expected.maxY) <= 0.01,
-                    "\(preset) at \(height): the ring is \(ring.frame), the bar \(barInPane)")
+                    "\(preset) at \(height): the ring is \(ring.frame), the bar \(expected)")
         }
         let barInWindow = bar.convert(bar.bounds, to: nil)
         // The bar starts at the toolbar's top edge: the tab gap above it is the strip's, as above the tabs.

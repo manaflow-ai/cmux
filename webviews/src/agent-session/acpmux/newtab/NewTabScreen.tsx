@@ -183,6 +183,8 @@ import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { KeyHint } from "../../../ui/KeyHint";
 import type { EvacuateState } from "../place/placeModel";
 import type { ComputerUsePlace } from "../computerUse/computerUseState";
+import { useTabRow } from "../header/tabRow";
+import { NewTabOmnibar } from "./NewTabOmnibar";
 
 /// A prompt stays in the page (the tab becomes the chat).
 /// Browser picks navigate the page's own tab by default; `beside` opens a new tab where links go
@@ -453,6 +455,7 @@ const NO_PROJECTS: Project[] = [];
 /// and open-tab rows show only when relevant (cx-e2aa); recent chats are cards. Keys typed anywhere go to the field.
 export function NewTabScreen(props: Props) {
   const nt = useNt();
+  const tabRowHeight = useTabRow().height;
   // Shown or opened content appears at once; exits keep their fades (noEntryMotion.ts).
   useNoEntryMotion();
   const { snapshot, omnibar = EMPTY_OMNIBAR, location, lastAgent, home, now, inputToken } = props;
@@ -3335,7 +3338,16 @@ export function NewTabScreen(props: Props) {
         }
       }
     >
-      <OnNewTab.Provider value={true}>{page}</OnNewTab.Provider>
+      <OnNewTab.Provider value={true}>
+        <div
+          className="nt-omnibar-shell"
+          data-under-tabs={tabRowHeight > 0 ? "true" : undefined}
+          style={tabRowHeight > 0 ? ({ "--nt-omni-tab-row-h": `${tabRowHeight}px` } as React.CSSProperties) : undefined}
+        >
+          <NewTabOmnibar omnibar={omnibar} onOpen={props.onOpen} onSearch={props.onSearch} onJump={props.onJump} />
+          {page}
+        </div>
+      </OnNewTab.Provider>
     </SignInContext.Provider>
   );
 }
