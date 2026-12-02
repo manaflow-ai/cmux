@@ -152,7 +152,7 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `graceful-swap` | web bundle swap | open pages | no |
 | `idle` | app idle | default session | no |
 | `idle-compare` | app idle | default session | no |
-| `ios-pagedlist` | iOS lists (the shared PagedList) | 24 scroll cases under a flood, edits and inserts; 100,000 rows in a 300-row window | yes (`cmux-next-ios-pagedlist-stress.yml` when the list changes: fails only when the row being read moves over 0.5 pt or a case measures nothing) |
+| `ios-pagedlist` | iOS lists (the shared PagedList) | 24 scroll cases under a flood, edits and inserts; 100,000 rows in a 300-row window | no (after merge: `cmux-next-ios-pagedlist-stress.yml` on a feat-cmux-next push that changes the list, or a dispatch; it fails only when the row being read moves over 0.5 pt or a case measures nothing; pull requests skip it since #72470) |
 | `launch` | launch | default session | no |
 | `launch-background` | launch | default session | no |
 | `launch-bare` | launch | empty | no |
@@ -231,7 +231,7 @@ whether it fails on a number.
 | `CmuxDialogLatencyBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextDesignTests/CmuxDialogLatencyBench.swift` | `CMUX_DIALOG_BENCH` | no |
 | `ConfigFileParseCacheTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests/ConfigFileParseCacheTests.swift` | none | yes |
 | `ExtensionsMenuPerformanceTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/ExtensionsMenuPerformanceTests.swift` | a display | yes: open and hover within a frame, calibrated to the host (`FrameBudgetCalibration`) |
-| `FeedApplyCostTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/FeedApplyCostTests.swift` | `CMUX_FEED_APPLY_COST` | yes: 1, 20 or 200 Feed rows arriving above the reader lay out only the rows that arrived (FEED-15, #70023) |
+| `FeedApplyCostTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/FeedApplyCostTests.swift` | `CMUX_FEED_APPLY_COST` | yes: 1, 20 or 200 Feed rows arriving above a reader 150 rows down lay out at most the arrivals plus the visible-rows budget (80), never the rows above (FEED-15, #70023) |
 | `FolderNameIndexSpeedTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextFilesTests/FolderNameIndexSpeedTests.swift` | none | yes |
 | `HomeBackgroundLoadPerfTests` | `Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeBackgroundLoadPerfTests.swift` | none | yes: frame under background load p95 < 4 ms, live-line store pass p95 < 2 ms |
 | `HomeChiefNamePassCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextHomeEngineTests/HomeChiefNamePassCostTests.swift` | none | yes: an unchanged Home pass names its Chiefs with 0 bridge calls, and 1,000 rows cost at most 4x 50 (#62105) |
@@ -250,7 +250,7 @@ whether it fails on a number.
 | `LineTransportReaderBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/LineTransportReaderBench.swift` | `CMUX_LINE_TRANSPORT_BENCH` | no (prints the daemon line readers' CPU per line and request p50/p95 at 150 connections under a replayed daemon stream, #70355) |
 | `LinkSmoothnessBenchTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LinkSmoothnessBenchTests.swift` | none | yes |
 | `MachineWorkspaceResourceLookupBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MachineWorkspaceResourceLookupBenchTests.swift` | none | a lookup at 11,000 workspaces at most 4x one at 110 (#61663) |
-| `MacScreenHomeConstraintPassTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MacScreenHomeConstraintPassTests.swift` | none | yes: the Screen Sharing home's display-cycle constraint pass under 250 ms after a resize or rebuild and under 5 ms when quiet, at 50-400 device rows (hq#40963, #69176) |
+| `MacScreenHomeConstraintPassTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MacScreenHomeConstraintPassTests.swift` | none | yes: the Screen Sharing home's display-cycle constraint pass averages under 250 ms over 5 resizes and 5 rebuilds and under 5 ms over 50 quiet passes, at 50-400 device rows (hq#40963, #69176) |
 | `MacScreenHomeManyHostsPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MacScreenHomeManyHostsPerfTests.swift` | none | none (prints build, presence and permission storm ms at 150 hosts, #67572) |
 | `MainTaskRecordBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/MainTaskRecordBench.swift` | `CMUX_MAIN_TASK_RECORD_BENCH` | no |
 | `MobileBenchFlowsUITests` | `cmux-next-ios/UITests/MobileBenchFlowsUITests.swift` | `mobile-flows` harness | no |
@@ -322,7 +322,7 @@ A row whose path cell reads "pending <branch>" is a suite on an open branch: the
 | `cmux-tui/crates/cmux-api-compat/benches/rex_parity.rs` | no |
 | `cmux-tui/crates/cmux-api-compat/benches/version_pin.rs` | no |
 | `cmux-tui/crates/cmux-launch-record/benches/read.rs` | no |
-| `cmux-tui/crates/cmux-palette-ranker/benches/rank.rs` | no (by hand: the command palette's rank and highlight of 2,000 commands per keystroke, median of 400, #69886) |
+| `cmux-tui/crates/cmux-palette-ranker/benches/rank.rs` | no (by hand: the command palette's rank and highlight of 2,000 commands for 4 queries a sample, median of 400, #69886) |
 
 ## Web benches
 
