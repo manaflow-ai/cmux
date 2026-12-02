@@ -40,6 +40,10 @@ fn script(chief: fn(usize, &str) -> Option<&'static str>) -> Script {
                 json!({"dir": "mux", "kind": "turn_end", "msg": {}}),
             ]
         };
+        // A second run of the subagent (a Chief tell sends it back to work).
+        if text.contains("REPORT-AGAIN") && !text.contains("<open-items>") {
+            return say("Landed the follow-up on feat-cmux-next.");
+        }
         // The subagent's own prompt (a Chief turn names the task too, in `<open-items>`).
         if text.contains("REPORT-TASK") && !text.contains("<open-items>") {
             return say("Landed the sidebar fix on feat-cmux-next.");
@@ -639,6 +643,83 @@ fn a_result_the_chief_already_told_is_not_host_posted_again() {
     h.brain.fire_outcome_checks_at(u64::MAX / 2);
     h.settle_posts();
     assert!(host_posts(&h).is_empty(), "told once: {:?}", host_posts(&h));
+}
+
+/// The texts the owner took and shows (a refused op is not among them).
+fn shown_texts(h: &Harness) -> Vec<String> {
+    h.owner
+        .lock()
+        .unwrap()
+        .messages
+        .iter()
+        .filter_map(|m| match m.parts.first() {
+            Some(cmux_conversation::Part::Text { text, .. }) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Lawrence, 2026-12-01: "earlier message not posted (idempotency_conflict):
+/// this message's key was already used for other text" (15 times in
+/// host.log, last a1379 at 16:11). The host keyed an outcome post by the
+/// subagent alone (`host-outcome:a1379`), so the next report of the same
+/// subagent reused the key with other text and the owner refused it. Each
+/// report gets its own key: the second outcome shows.
+#[test]
+fn a_second_report_of_the_same_subagent_is_host_posted_too() {
+    let mut h = Harness::new(script(|_, _| None));
+    h.owner.lock().unwrap().ledger = Some(std::collections::BTreeMap::new());
+    let spawner = report_and_settle(&mut h);
+    h.brain.fire_outcome_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    assert!(
+        shown_texts(&h)
+            .iter()
+            .any(|t| t.contains("Landed the sidebar fix")),
+        "the first outcome shows: {:?}",
+        shown_texts(&h)
+    );
+
+    let worker = std::thread::spawn(move || spawner.tell("a1", "REPORT-AGAIN land the follow-up"));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut idle_sent = false;
+    while h
+        .log()
+        .iter()
+        .filter(|(_, t)| t.starts_with("[a1] "))
+        .count()
+        < 2
+    {
+        assert!(Instant::now() < deadline, "no second report: {:?}", h.log());
+        if let Ok(input) = h.rx.recv_timeout(Duration::from_millis(20)) {
+            h.brain.step(input);
+            continue;
+        }
+        if !idle_sent
+            && worker.is_finished()
+            && let Some(session) = sub_session(&h)
+        {
+            idle_sent = true;
+            h.brain
+                .step(Input::from(AgentEvent::SessionChanged(idle(&session))));
+        }
+    }
+    h.settle_posts();
+    assert_eq!(h.brain.untold_outcomes(), vec!["a1".to_owned()]);
+    h.brain.fire_outcome_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    let shown = shown_texts(&h);
+    assert!(
+        shown.iter().any(|t| t.contains("Landed the follow-up")),
+        "the second outcome shows, not refused as a reused key: {shown:?}"
+    );
+    assert!(
+        !h.log()
+            .iter()
+            .any(|(_, t)| t.contains("idempotency_conflict")),
+        "no refusal: {:?}",
+        h.log()
+    );
 }
 
 /// A judgment report (an open question) is never host-posted: the Chief's

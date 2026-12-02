@@ -331,11 +331,11 @@ impl Brain {
     /// A host-authored post was refused. Keep the report and wake the Chief
     /// so it can decide how to recover, rather than silently dropping it.
     pub(super) fn host_post_refused(&mut self, key: &str) -> bool {
-        // One id, or several a digest post told (`post_due_outcomes`).
+        // One report, or several a digest post told (`post_due_outcomes`).
         let Some(named) = key.strip_prefix(HOST_OUTCOME_KEY) else {
             return false;
         };
-        let named: Vec<&str> = named.split(',').collect();
+        let named: Vec<&str> = named.split(',').map(report_id).collect();
         // Under the loop guard a retry turn could post nothing: the outcome
         // waits for the person's next message (budget_hold.rs).
         let held = self.state.budget_hold;
@@ -390,6 +390,7 @@ impl Brain {
         let mut lines = Vec::new();
         let mut blocks = Vec::new();
         let mut posted = Vec::new();
+        let mut reports = Vec::new();
         let mut settled = Vec::new();
         for id in ids {
             if self
@@ -417,6 +418,7 @@ impl Brain {
                 blocks.push(block);
             }
             posted.push(id.clone());
+            reports.push(report_key(id, sub.reported_ms));
         }
         if !settled.is_empty() {
             self.state.untold.retain(|u| !settled.contains(&u.id));
@@ -429,7 +431,7 @@ impl Brain {
         if posted.is_empty() {
             return false;
         }
-        let key = format!("{HOST_OUTCOME_KEY}{}", posted.join(","));
+        let key = format!("{HOST_OUTCOME_KEY}{}", reports.join(","));
         let mut text = lines.join("\n");
         for block in blocks {
             text.push('\n');
@@ -439,6 +441,22 @@ impl Brain {
         let text = self.link_subagents(&text);
         self.host_post(key, text, &posted)
     }
+}
+
+/// One report's part of a host outcome key: the subagent and when that
+/// report came. The owner refuses a key reused with other text
+/// (`idempotency_conflict`), so a key named by the subagent alone
+/// (`host-outcome:a1379`, e770043b4ced) dropped every later report of the
+/// same subagent; the report time keeps each report's key its own, and the
+/// same report's key the same, so a restart never posts it twice.
+fn report_key(id: &str, reported_ms: u64) -> String {
+    format!("{id}@{reported_ms}")
+}
+
+/// The subagent of a report key part (`a12@1796…`, or a bare `a12` of an
+/// older host).
+fn report_id(part: &str) -> &str {
+    part.split_once('@').map_or(part, |(id, _)| id)
 }
 
 /// The most a host-posted outcome line says of the report.
@@ -566,6 +584,14 @@ mod tests {
         let long = outcome_line("a1", "t", &"word ".repeat(200), "");
         assert!(long.chars().count() < 300 && long.ends_with('…'), "{long}");
         assert_eq!(long.lines().count(), 1);
+    }
+
+    #[test]
+    fn each_report_has_its_own_key_part() {
+        assert_ne!(report_key("a1379", 1), report_key("a1379", 2));
+        assert_eq!(report_key("a1379", 7), report_key("a1379", 7));
+        assert_eq!(report_id(&report_key("a1379", 7)), "a1379");
+        assert_eq!(report_id("a1379"), "a1379", "an older host's key");
     }
 
     #[test]
