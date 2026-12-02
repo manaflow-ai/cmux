@@ -498,17 +498,22 @@ granted() { grep -q '"accessibility":true' <<<"$1" && grep -q '"screen_recording
 # unattended_capture.py's rule; CMUX_CAPTURE_ATTENDED=1 says a person watches) only reads: on 2026-12-01..02 its
 # --request left "CmuxScreenEvalLauncher would like to control this Mac" (on a Mac where seed-grants=1 could not
 # write the grant, so every later run asked again) and "... would like to record this computer's screen" on screens
-# nobody answers, where they stayed for days.
+# nobody answers, where they stayed for days. Only the gate's own "a person watches" answer (exit 3) asks: a gate that
+# cannot be read (no file, an import error, no python3) reads without asking.
 launcher_grants_mode() {
-  if python3 -I -c 'import importlib.util, sys
+  local said=0
+  python3 -I -c 'import importlib.util, sys
 spec = importlib.util.spec_from_file_location("unattended_capture", sys.argv[1])
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
-sys.exit(0 if gate.unattended() else 1)' "$root/scripts/measure/unattended_capture.py"; then
-    echo --status
-  else
+sys.exit(0 if gate.unattended() else 3)' "$root/scripts/measure/unattended_capture.py" 2>/dev/null || said=$?
+  if [[ "$said" == 3 ]]; then
     echo --request
+    return
   fi
+  [[ "$said" == 0 ]] ||
+    echo "screen-stream-eval: unattended_capture.py did not say whether a person watches (exit $said); reading the launcher's grants without asking" >&2
+  echo --status
 }
 # follow_log LOG DONE: print LOG from its start as it grows, and end at its end once the file DONE exists, so the
 # caller waits for the follower itself to have printed every last line.

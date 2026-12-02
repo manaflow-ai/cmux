@@ -2093,6 +2093,16 @@ class ScreenshotTest(unittest.TestCase):
             plistlib.dump({"forceBypassScreenCaptureAlert": True}, handle)
         self.assertEqual(self.shoot({"GITHUB_ACTIONS": "true"}), str(self.dir / "fresh-home.png"))
 
+    def test_the_default_refusal_reads_this_process_env(self):
+        if self.gate.alert_bypassed():
+            self.skipTest("this Mac's MDM bypasses the screen-capture alert, so no run is refused here")
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            os.environ.pop("CMUX_CAPTURE_ATTENDED", None)
+            self.assertIn("unattended", smoke.screenshot_refusal() or "")
+        attended = {name: "" for name in ("GITHUB_ACTIONS", "CI", "CMUX_CI_JOB_ID")}
+        with mock.patch.dict(os.environ, attended):
+            self.assertIsNone(smoke.screenshot_refusal())
+
     def test_the_real_gate_is_found_and_a_missing_one_refuses(self):
         self.assertTrue(smoke.UNATTENDED_CAPTURE.is_file(), smoke.UNATTENDED_CAPTURE)
         why = smoke.screenshot_refusal(self.dir / "absent.py")

@@ -22,6 +22,11 @@ got=$(mode)
 [[ "$got" == --request ]] || { echo "FAIL: a run a person watches asks with $got, not --request"; fail=1; }
 got=$(mode GITHUB_ACTIONS=true CMUX_CAPTURE_ATTENDED=1)
 [[ "$got" == --request ]] || { echo "FAIL: CMUX_CAPTURE_ATTENDED=1 asks with $got, not --request"; fail=1; }
+# A gate that cannot be read never asks: only its own "a person watches" answer does.
+for env in "" CI=1; do
+  got=$(env -i PATH="$PATH" $env bash -c "root=/nonexistent; $fn"$'\n'"launcher_grants_mode" 2>/dev/null)
+  [[ "$got" == --status ]] || { echo "FAIL: with no readable gate (${env:-no CI env}) it asks with $got, not --status"; fail=1; }
+done
 
 # The launcher is opened with that mode, and --request appears nowhere else in the harness.
 grep -q -- '--args "\$launcher_mode"' "$harness" ||
