@@ -154,6 +154,14 @@ public struct MacHomeList: Equatable, Sendable {
 
     public var isEmpty: Bool { pinned.isEmpty && rows.isEmpty }
 
+    /// Pins past the first `cap` list as rows, first among them: the pinned grid holds at most `cap`
+    /// tiles (Home's MEM-CAP), and the rest page with the rows.
+    public mutating func overflowPins(beyond cap: Int) {
+        guard pinned.count > cap else { return }
+        rows = Array(pinned[cap...]) + rows
+        pinned = Array(pinned.prefix(cap))
+    }
+
     /// Puts `all[i]` in place for each of `indices`, in a list built from `all` with no
     /// search or Unread filter (the pins first, as the owner orders them). False when a row
     /// is not where it would go (it changed pin, or the list is filtered): then build it again.
