@@ -33,7 +33,7 @@ use crate::pacing::{DropCounters, Pacer, Priority};
 use crate::probing;
 use crate::stream::WgStream;
 use crate::tcp_stack::{Accepted, TcpStack};
-use crate::timers::{QuietKeepalive, TimerSchedule};
+use crate::timers::TimerSchedule;
 use crate::ultra::{UltraCounters, UltraMode, UltraStats, UltraUnderlay};
 use crate::ultra_auto::{self, AutoUltra, UltraChoice};
 use crate::ultra_hello::{self, Negotiation};
@@ -394,8 +394,6 @@ struct Driver {
     commands: mpsc::Receiver<Command>,
     wake: Arc<Notify>,
     schedule: TimerSchedule,
-    /// The persistent keepalive, sent only after a quiet interval.
-    quiet_keepalive: Option<QuietKeepalive>,
     /// Overlay addresses for path probes, and when the underlay next wants
     /// a probe sent or judged.
     probe_route: Option<(IpAddr, IpAddr)>,
@@ -490,19 +488,12 @@ impl Driver {
             private,
             public,
             config.preshared_key.as_deref().copied(),
-            // The driver sends the persistent keepalive itself, only after
-            // an interval in which nothing else left (`QuietKeepalive`):
-            // boringtun's fires every interval even on a busy tunnel.
-            None,
+            config.persistent_keepalive,
             0,
             None,
         );
 
         let keepalive = config.persistent_keepalive.is_some_and(|seconds| seconds > 0);
-        let quiet_keepalive =
-            config.persistent_keepalive.filter(|seconds| *seconds > 0).map(|seconds| {
-                QuietKeepalive::new(Duration::from_secs(seconds.into()), Instant::now())
-            });
         let schedule = TimerSchedule::new(Instant::now(), keepalive);
         let probe_route = probing::probe_route(&config);
         let stack = TcpStack::new(&config.addresses, config.mtu, Arc::clone(&wake), false)?;
@@ -515,7 +506,6 @@ impl Driver {
             commands,
             wake,
             schedule,
-            quiet_keepalive,
             probe_route,
             probe_deadline: None,
             pacer: Pacer::default(),

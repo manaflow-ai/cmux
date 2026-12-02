@@ -3102,27 +3102,6 @@ impl<'a> Socket<'a> {
                         return None;
                     }
 
-                    // cmux patch: a keep-alive probe (one octet, or none, just
-                    // below the window) proves the remote is alive as well as
-                    // the ACK it elicits proves us alive to it. Count it for
-                    // the timeout. The passive side (it listened) also pushes
-                    // its own probe a quarter interval past the remote's
-                    // next one: on an idle connection only the active side
-                    // then probes, half the datagrams, and its probes keep
-                    // our timeout as our own did. One side only: probes
-                    // that cross would defer both alike, and both would
-                    // still fire together.
-                    if repr.control == TcpControl::None
-                        && repr.payload.len() <= 1
-                        && segment_start + 1 == window_start
-                    {
-                        self.remote_last_ts = Some(cx.now());
-                        if self.listen_endpoint.port != 0 {
-                            let defer = self.keep_alive.map(|interval| interval + interval / 4);
-                            self.timer.rewind_keep_alive(cx.now(), defer);
-                        }
-                    }
-
                     // If we're in the TIME-WAIT state, restart the TIME-WAIT timeout, since
                     // the remote end may not have realized we've closed the connection.
                     if self.state == State::TimeWait {
@@ -3560,17 +3539,9 @@ impl<'a> Socket<'a> {
                     self.arm_retransmit_timer(cx.now());
                 }
             }
-            Timer::Idle { keep_alive_at } => {
+            Timer::Idle { .. } => {
                 // any packet on idle refresh the keepalive timer.
-                // cmux patch: but never earlier than a probe the remote's
-                // keep-alive deferred (above): the ACK to a probe of ours
-                // that crossed it would undo the deferral.
-                let fresh = self.keep_alive.map(|interval| cx.now() + interval);
-                let at = match (keep_alive_at, fresh) {
-                    (Some(deferred), Some(fresh)) => Some(deferred.max(fresh)),
-                    (_, fresh) => fresh,
-                };
-                self.timer = Timer::Idle { keep_alive_at: at };
+                self.timer.set_for_idle(cx.now(), self.keep_alive);
             }
             _ => {}
         }
@@ -11010,138 +10981,6 @@ mod test {
                 ack_number: Some(REMOTE_SEQ + 1),
                 ..RECV_TEMPL
             })
-        );
-    }
-
-    // cmux patch: the remote's keep-alive counts for the timeout and defers
-    // our own probe past its next one.
-    #[test]
-    fn test_remote_keep_alive_defers_ours_and_counts_as_heard() {
-        let mut s = socket_established();
-        // The passive side: it listened.
-        s.listen_endpoint = LISTEN_END;
-        s.set_keep_alive(Some(Duration::from_millis(100)));
-        s.set_timeout(Some(Duration::from_millis(400)));
-        recv!(s, time 0, Ok(TcpRepr {
-            seq_number: LOCAL_SEQ,
-            ack_number: Some(REMOTE_SEQ + 1),
-            payload:    &[0],
-            ..RECV_TEMPL
-        }));
-        send!(s, time 50, TcpRepr {
-            seq_number: REMOTE_SEQ + 1,
-            ack_number: Some(LOCAL_SEQ + 1),
-            ..SEND_TEMPL
-        });
-        assert_eq!(
-            s.socket.poll_at(&mut s.cx),
-            PollAt::Time(Instant::from_millis(150))
-        );
-        // The remote probes first: it gets its ACK, and ours waits 125 ms.
-        send!(
-            s,
-            time 140,
-            TcpRepr {
-                seq_number: REMOTE_SEQ,
-                ack_number: Some(LOCAL_SEQ + 1),
-                payload: &b"\x00"[..],
-                ..SEND_TEMPL
-            },
-            Some(TcpRepr {
-                seq_number: LOCAL_SEQ + 1,
-                ack_number: Some(REMOTE_SEQ + 1),
-                ..RECV_TEMPL
-            })
-        );
-        assert_eq!(
-            s.socket.poll_at(&mut s.cx),
-            PollAt::Time(Instant::from_millis(265))
-        );
-        recv_nothing!(s, time 260);
-        assert_eq!(s.remote_last_ts, Some(Instant::from_millis(140)));
-        // Silent past it: our probe goes out as before.
-        recv!(s, time 265, Ok(TcpRepr {
-            seq_number: LOCAL_SEQ,
-            ack_number: Some(REMOTE_SEQ + 1),
-            payload:    &[0],
-            ..RECV_TEMPL
-        }));
-    }
-
-    // cmux patch: probes that crossed. The ACK to ours, arriving after the
-    // remote's probe deferred our next one, does not pull it back.
-    #[test]
-    fn test_remote_keep_alive_deferral_survives_a_crossing_ack() {
-        let mut s = socket_established();
-        s.listen_endpoint = LISTEN_END;
-        s.set_keep_alive(Some(Duration::from_millis(100)));
-        recv!(s, time 0, Ok(TcpRepr {
-            seq_number: LOCAL_SEQ,
-            ack_number: Some(REMOTE_SEQ + 1),
-            payload:    &[0],
-            ..RECV_TEMPL
-        }));
-        send!(
-            s,
-            time 5,
-            TcpRepr {
-                seq_number: REMOTE_SEQ,
-                ack_number: Some(LOCAL_SEQ + 1),
-                payload: &b"\x00"[..],
-                ..SEND_TEMPL
-            },
-            Some(TcpRepr {
-                seq_number: LOCAL_SEQ + 1,
-                ack_number: Some(REMOTE_SEQ + 1),
-                ..RECV_TEMPL
-            })
-        );
-        assert_eq!(
-            s.socket.poll_at(&mut s.cx),
-            PollAt::Time(Instant::from_millis(130))
-        );
-        send!(s, time 10, TcpRepr {
-            seq_number: REMOTE_SEQ + 1,
-            ack_number: Some(LOCAL_SEQ + 1),
-            ..SEND_TEMPL
-        });
-        assert_eq!(
-            s.socket.poll_at(&mut s.cx),
-            PollAt::Time(Instant::from_millis(130))
-        );
-    }
-
-    // cmux patch: the active side counts the remote's keep-alive but keeps
-    // its own beat, so probes that cross do not defer both sides alike.
-    #[test]
-    fn test_remote_keep_alive_leaves_the_active_sides_beat() {
-        let mut s = socket_established();
-        s.set_keep_alive(Some(Duration::from_millis(100)));
-        recv!(s, time 0, Ok(TcpRepr {
-            seq_number: LOCAL_SEQ,
-            ack_number: Some(REMOTE_SEQ + 1),
-            payload:    &[0],
-            ..RECV_TEMPL
-        }));
-        send!(
-            s,
-            time 60,
-            TcpRepr {
-                seq_number: REMOTE_SEQ,
-                ack_number: Some(LOCAL_SEQ + 1),
-                payload: &b"\x00"[..],
-                ..SEND_TEMPL
-            },
-            Some(TcpRepr {
-                seq_number: LOCAL_SEQ + 1,
-                ack_number: Some(REMOTE_SEQ + 1),
-                ..RECV_TEMPL
-            })
-        );
-        assert_eq!(s.remote_last_ts, Some(Instant::from_millis(60)));
-        assert_eq!(
-            s.socket.poll_at(&mut s.cx),
-            PollAt::Time(Instant::from_millis(100))
         );
     }
 
