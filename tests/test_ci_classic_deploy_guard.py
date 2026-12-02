@@ -429,6 +429,11 @@ class LiveProductionBaselineTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn(f"head_sha={A}", " ".join(url for _m, url in api.calls))
 
+    def test_a_live_commit_with_no_guard_run_listed_yet_is_not_a_baseline(self) -> None:
+        api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [A, B])
+        api.routes[r"actions/workflows/classic-deploy-guard\.yml/runs\?head_sha="] = {"workflow_runs": []}
+        self.assertEqual(self.run_live(api)[0], 1)
+
     def test_the_docs_seed_check_waits_out_a_rate_limit(self) -> None:
         # Review of #72548: only the best-effort live read gives up at once; the docs seed check waits like the rest.
         waited: list[str] = []
