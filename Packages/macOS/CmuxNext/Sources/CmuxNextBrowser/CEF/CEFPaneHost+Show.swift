@@ -10,17 +10,29 @@ extension CEFPaneHost {
     /// the window's first tab), so one activation, and one echo of it, reaches Chromium.
     func showBrowser(of tab: CEFTab, activate: Bool = true) {
         guard let browser = tab.browserID else { return }
-        if activate {
-            lastActivated = browser
-            tabSwitchMark("activate")
-            _ = runtime.shim?.tabActivate(browser)
-            tabSwitchMark("activated")
+        // In tree, the activation and the fork calls of the show move the page's views (``activateInChromium(_:)``).
+        CEFInTreeHosting.withoutImplicitActions(if: hostView.inTree.isInTree) {
+            if activate {
+                lastActivated = browser
+                tabSwitchMark("activate")
+                activateInChromium(browser)
+                tabSwitchMark("activated")
+            }
+            hostView.layerHosting.pageShown(browser: browser)
+            hostView.inTree.pageShown(browser: browser)
         }
-        hostView.layerHosting.pageShown(browser: browser)
-        hostView.inTree.pageShown(browser: browser)
         hostView.postGeometryChange()
         // A window-wide side panel stays open across tabs: no event.
         tab.sidePanel.scheduleRefresh()
+    }
+
+    /// Makes `browser` Chromium's active tab of this host's window (`tab_activate`). In tree, Chromium's activation runs
+    /// the fork's adoption inside it (`-inTreeAdopt` moves the incoming page's views into this host): Core Animation's
+    /// implicit actions are off for it, as for every fork call that moves the page; one ran at every tab show and faded
+    /// the page in (``CEFInTreePageView/quietActionKeys``). Every activation of this host's tabs goes through here. A page
+    /// window (in tree off) is not in this view's layers: the call runs as before.
+    func activateInChromium(_ browser: Int32) {
+        CEFInTreeHosting.withoutImplicitActions(if: hostView.inTree.isInTree) { _ = runtime.shim?.tabActivate(browser) }
     }
 
     /// `tab` shows in this turn with its input window out of the window: that window comes in after this turn's frame
