@@ -1192,9 +1192,14 @@ class DivergedPromotionTests(unittest.TestCase):
         self.assertTrue(go, reason)
         self.assertIn("nothing is building nightly-next", reason)
 
-    def test_a_promotion_that_can_only_be_refused_holds_nothing_while_it_runs(self):
-        go, reason = self.tick(self.diverged, 10, "in_progress", None)
-        self.assertTrue(go, reason)
+    def test_a_diverged_promotion_still_counts_while_it_runs_or_when_it_moved_nightly_next(self):
+        # decideNewest can promote a request it evicted instead of the titled commit: until the run says it was
+        # refused, it is a start.
+        for status, conclusion in (("in_progress", None), ("completed", "success")):
+            with self.subTest(status=status, conclusion=conclusion):
+                go, reason = self.tick(self.diverged, 30, status, conclusion)
+                self.assertFalse(go, reason)
+                self.assertRegex(reason, r"a build started [0-9]+ s ago")
 
     def test_a_promotion_that_fast_forwards_still_counts_as_a_start(self):
         go, reason = self.tick(self.ahead, 30, "completed", "success")

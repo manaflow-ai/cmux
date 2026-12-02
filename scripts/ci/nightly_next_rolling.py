@@ -70,11 +70,13 @@ picks don't see the same free Mac. A cap of 1 restores the one-slot admission ru
 notarization serializes execution only when both jobs use the legacy shared group. The holder test reads jobs by
 name (nightly-next-one), so it covers both the legacy and per-host groups.
 
-A promotion of a commit that diverges from nightly-next's head (neither contains the other, read in the tick's
-checkout: git_diverged) is no start, running or finished: main's promote job refuses it ("is not an ancestor of ...
-(compare status diverged); nothing promoted") and starts no build. On 2026-12-02 the tick requested 5a182f9b and
-30f11258, commits on a line that does not hold nightly-next; each refusal read as "a build started 30 s ago" and held
-the next tick too (14:24-14:58Z). The promote job's own tick gap still spaces two moves of nightly-next.
+A refused promotion of a commit that diverges from nightly-next's head (finished without success, and neither
+commit contains the other in the tick's checkout: git_diverged) is no start: main's promote job refused it ("is not
+an ancestor of ... (compare status diverged); nothing promoted") and started no build. On 2026-12-02 the tick
+requested 5a182f9b and 30f11258, commits on a line that does not hold nightly-next; each refusal read as "a build
+started 30 s ago" and held the next tick too (14:24-14:58Z). One still running counts: decideNewest can promote a
+request it evicted instead (promote-nightly-next.mjs), and so can one that finished green. The promote job's own
+tick gap (tickGapWait) still spaces two moves of nightly-next.
 
 A dispatch for one commit (a person, or the feed watch's starvation guard) never
 reaches this rule: the tick runs it only when its `sha` input is empty.
@@ -274,9 +276,12 @@ def youngest_start(now: dt.datetime, starts: list[dict], promotions: list[dict],
 
 
 def refused_as_diverged(run: dict, head: str, diverged) -> bool:
-    """Whether a promotion run asks for a commit that diverges from nightly-next's head, which main's promote job
-    refuses: it starts no build, running or finished. Any doubt (no commit in its title, an unread ancestry) is
-    False, so the promotion counts as a start, as before."""
+    """Whether a promotion run finished without success and asked for a commit that diverges from nightly-next's
+    head: main's promote job refused it and it started no build. Running, or green (decideNewest may have promoted
+    a request it evicted), it is a start. Any doubt (no commit in its title, an unread ancestry) is False, so the
+    promotion counts as a start, as before."""
+    if run.get("status") != "completed" or run.get("conclusion") == "success":
+        return False
     match = PROMOTION_SHA.match(str(run.get("display_title") or "").strip())
     if not match:
         return False
@@ -354,7 +359,8 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
     oldest feat-cmux-next commit after head and when it landed, None when nothing waits, or
     UNKNOWN (oldest_after); starts: recent nightly.yml push runs on nightly-next (any commit);
     diverged(head, sha): True when sha and head diverge for sure (main passes git_diverged). A promotion of
-    such a commit is refused by main's promote job and is no start (module docstring).
+    such a commit that finished without success was refused by main's promote job and is no start (module
+    docstring).
 
     No new build starts while a nightly-next push run builds (they share one concurrency group,
     so it could only get the run waiting there cancelled); the next start is the newest

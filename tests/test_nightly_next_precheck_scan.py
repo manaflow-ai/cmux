@@ -291,6 +291,7 @@ sha="$2"
 echo "$sha" >> "$ASKED"
 case "$(cat "$BEHAVIOR/$sha" 2>/dev/null)" in
   request) echo "requested nightly-next promotion of ${sha:0:12}" ;;
+  unchanged) echo "not requesting ${sha:0:12}: nothing that reaches the app changed since the published nightly-next, so its app is already on nightly-next" ;;
   *) echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet" ;;
 esac
 """
@@ -430,6 +431,55 @@ class TreeScanTests(ScanCase):
                 self.tree_commit(f"tip-{version}")
                 Trees.published = {self.key(old, version)}
                 self.assertEqual(self.scan()[old][0], "ask")
+
+    def walk_file(self, *shas: str) -> str:
+        """The tick's walk (--shas-file): the commits that fast-forward from nightly-next, newest first."""
+        path = self.tmp / "walk.txt"
+        path.write_text("".join(f"{sha}\n" for sha in shas))
+        return str(path)
+
+    def merge_side(self) -> str:
+        """Merge branch `side` into main as the second parent (main's tree kept, as no conflict matters here)."""
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-s", "ours", "-m", "Merge origin/feat-cmux-next into feat-cmux-next", "side")
+        return self.git("rev-parse", "HEAD")
+
+    def test_a_merged_line_commit_without_a_marker_is_passed_over_and_a_marked_one_asked(self) -> None:
+        # The run a commit's script starts marks the tip's first parents; a merged line's commit is marked only by
+        # its own push's run, so one without a marker can only be refused.
+        base = self.tree_commit("base")
+        self.git("checkout", "-q", "-b", "side", base)
+        unmarked = self.tree_commit("side-unmarked")
+        marked = self.tree_commit("side-marked")
+        Trees.marked.add(marked)
+        Trees.published = {self.key(unmarked)}
+        self.git("checkout", "-q", "main")
+        first_parent = self.tree_commit("first-parent")
+        merge = self.merge_side()
+        tip = self.tree_commit("tip")
+        plan = self.scan("--shas-file", self.walk_file(tip, merge, marked, unmarked, first_parent))
+        self.assertEqual(set(plan), {tip, merge, marked, unmarked, first_parent})
+        self.assertEqual(plan[unmarked][0], "skip", plan[unmarked])
+        self.assertIn("on a merged line", plan[unmarked][1])
+        self.assertEqual(plan[marked][0], "ask", plan[marked])
+        self.assertEqual(plan[tip][0], "ask", plan[tip])
+
+    def test_the_marking_window_counts_first_parents_not_places_in_the_walk(self) -> None:
+        # 45 commits of a merged line sit between the tip and a first-parent commit 4 first parents down: the run
+        # its script starts still marks it, so its published tree asks.
+        old = self.tree_commit("old")
+        Trees.published = {self.key(old)}
+        self.git("checkout", "-q", "-b", "side", old)
+        self.bury(45)
+        side = self.git("rev-list", "--first-parent", f"{old}..side").split()
+        self.git("checkout", "-q", "main")
+        above = [self.tree_commit(f"above{n}") for n in range(2)]
+        merge = self.merge_side()
+        tip = self.tree_commit("tip")
+        walk = [tip, merge, *side, *reversed(above), old]
+        self.assertGreater(walk.index(old), MARK_WINDOW)
+        plan = self.scan("--shas-file", self.walk_file(*walk))
+        self.assertEqual(plan[old][0], "ask", plan[old])
 
     def test_a_published_tree_deeper_than_the_marking_window_is_passed_over(self) -> None:
         old = self.tree_commit("old")
@@ -834,8 +884,8 @@ class TickWalkFastForwardTests(unittest.TestCase):
         asked = self.names(self.asked.read_text().split())
         self.assertEqual(asked[0], "T", "the tip's request is the one that starts its tree build (backfill)")
         self.assertEqual(sorted(asked), sorted(["T", "M", "O1", "O0"]))
-        self.assertIn(f"No commit that fast-forwards from nightly-next ({self.c['N'][:12]}) has a published "
-                      "cmux-tui tree yet", result.stdout)
+        self.assertIn(f"No commit that fast-forwards from nightly-next ({self.c['N'][:12]}) has a published, "
+                      "marked cmux-tui tree yet", result.stdout)
 
     def test_a_tip_whose_parents_both_hold_nightly_next_waits_for_its_tree_never_a_diverged_commit(self) -> None:
         # 15:41-15:58Z: the tip 2a3d60a7 = merge(28bc64b3, 5ec3000b), both parents above nightly-next 5085b3e0, its
@@ -855,8 +905,22 @@ class TickWalkFastForwardTests(unittest.TestCase):
         asked = self.names(self.asked.read_text().split())
         self.assertEqual(asked[0], "T2", "the tip's request starts its tree build (backfill)")
         self.assertEqual(sorted(asked), sorted(["T2", "T", "O2", "M", "O1", "O0"]))
-        self.assertIn(f"No commit that fast-forwards from nightly-next ({self.c['N'][:12]}) has a published "
-                      "cmux-tui tree yet", result.stdout)
+        self.assertIn(f"No commit that fast-forwards from nightly-next ({self.c['N'][:12]}) has a published, "
+                      "marked cmux-tui tree yet", result.stdout)
+
+    def test_an_app_already_published_ends_only_its_own_ancestors_not_another_line(self) -> None:
+        # The walk is in date order across lines: O2 (origin's line) comes before T (the local line), and its app
+        # being the published one says nothing about T's. Only O2's ancestors (O1, O0) are passed over.
+        self.git("checkout", "-q", "feat-cmux-next")
+        o2 = self.c["O2"] = self.commit("O2", 75)
+        self.git("checkout", "-q", "side")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge origin/feat-cmux-next into feat-cmux-next", o2, when=80)
+        self.c["T2"] = self.git("rev-parse", "HEAD")
+        (self.behavior / o2).write_text("unchanged")
+        result = self.run_step(published=("T",))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.names(self.asked.read_text().split()), ["T2", "O2", "T"])
+        self.assertIn(f"requested nightly-next promotion of {self.c['T'][:12]}", result.stdout)
 
     def test_a_merged_line_commit_is_asked_even_when_a_first_parent_commit_asked_its_tree(self) -> None:
         # One tree key for every commit. The tip's request covers the first-parent commits with that tree (its

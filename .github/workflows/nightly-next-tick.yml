@@ -456,8 +456,8 @@ jobs:
             git rev-list --date-order --ancestry-path "$promoted..HEAD" > "$walk.all"
             behind="$(wc -l < "$walk.all" | tr -d ' ')"
             if (( behind == 0 )); then
-              if git merge-base --is-ancestor "$promoted" HEAD; then
-                echo "nightly-next (${promoted:0:12}) already has the tip $(git rev-parse --short=12 HEAD); nothing to request"
+              if git merge-base --is-ancestor HEAD "$promoted"; then
+                echo "nightly-next (${promoted:0:12}) already contains $(git rev-parse --short=12 HEAD); nothing to request"
               else
                 echo "::warning title=nightly-next tick::nightly-next (${promoted:0:12}) is not in the history of $(git rev-parse --short=12 HEAD), so no commit there fast-forwards from it and main's promote job would refuse each one; nothing is requested"
               fi
@@ -516,13 +516,20 @@ jobs:
           fi
           mv "$plan.tmp" "$plan"
           echo "precheck scan: $(grep -c ' ask ' "$plan" || true) to ask, $(grep -c ' skip ' "$plan" || true) passed over, in $((SECONDS - scan_started))s"
-          asked_keys=" "
+          asked_keys=" " covered="" walk_cut=""
           walk_started=$SECONDS
           for sha in $(<"$walk"); do
+            # A commit whose app the feed already has ("already on nightly-next", below) covers its ancestors,
+            # and only those: the walk is in date order across lines (6.), so a later commit on another line
+            # may still carry a newer app.
+            for c in $covered; do
+              ! git merge-base --is-ancestor "$sha" "$c" || continue 2
+            done
             # The first commit is always read: SECONDS counts whole seconds, so a walk that began at x.99 s
             # read a 1 s budget as spent before its first commit, and the walk asked nothing.
             if [[ -n "${walk_began:-}" ]] && (( SECONDS - walk_started >= ${TICK_WALK_BUDGET_SECONDS:-900} )); then
               echo "::notice title=nightly-next tick::walk budget of ${TICK_WALK_BUDGET_SECONDS:-900}s spent before ${sha:0:12}; the next tick walks again"
+              walk_cut=1
               break
             fi
             walk_began=1
@@ -565,7 +572,10 @@ jobs:
             # it; pass over commits with no published or daemon-tested tree.
             ! grep -q '^requested nightly-next promotion' <<<"$out" || exit 0
             grep -E '^not promoting' <<<"$out" >> "$refusals" || true
-            ! grep -q 'already on nightly-next' <<<"$out" || break
+            if grep -q 'already on nightly-next' <<<"$out"; then
+              [[ -n "$promoted" ]] || break
+              covered+=" $sha"
+            fi
           done
           # Nothing requested. nightly-next-feed-watch.yml quotes this
           # annotation (title "nightly-next tick") when the feed falls behind,
@@ -573,11 +583,12 @@ jobs:
           if [[ -s "$refusals" ]]; then
             tally="$(sed -E 's/^not promoting( [0-9a-f]{12})?: //; s/[0-9a-f]{12,40}/<sha>/g' "$refusals" | sort | uniq -c | sort -rn | awk 'NR <= 3' \
               | awk '{n=$1; $1=""; printf "%s%dx%s", (NR>1 ? "; " : ""), n, $0}')"
-            # Every refusal a missing tree: said plainly. The tip, the walk's first commit, is the one
-            # whose request starts a tree build (its "backfill:" line above says whether it did).
+            # Every commit refused for its tree or its marker, the whole walk read: said plainly. The tip, the
+            # walk's first commit, is the one whose request starts a tree build (its "backfill:" line above says
+            # whether it did).
             plain=""
-            if [[ -n "$promoted" ]] && ! grep -qvE 'published cmux-tui tree|tree-commit marker' "$refusals"; then
-              plain=". No commit that fast-forwards from nightly-next (${promoted:0:12}) has a published cmux-tui tree yet; the tip's request starts its tree build (its backfill line above)"
+            if [[ -n "$promoted" && -z "$walk_cut" ]] && ! grep -qvE 'published cmux-tui tree|tree-commit marker' "$refusals"; then
+              plain=". No commit that fast-forwards from nightly-next (${promoted:0:12}) has a published, marked cmux-tui tree yet; the tip's request starts its tree build (its backfill line above)"
             fi
             echo "::warning title=nightly-next tick::no newer feat-cmux-next commit is promotable ($(wc -l < "$refusals" | tr -d ' ') refused): $tally$plain"
           fi
