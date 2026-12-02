@@ -181,10 +181,11 @@ mach_port_t CheckIn(std::string* name, natural_t limit, std::string* error) {
 }
 
 // Ends a receiver thread with a message from this process (the only sender it takes besides the
-// worker). The queue gets room first, so the blocking send never waits behind the worker's messages.
+// worker). The queue gets room first, so the blocking send never waits behind the worker's messages:
+// the largest limit, above every port's own (the frame port's 1, the audio port's 20), never below it.
 void StopReceiver(mach_port_t port, std::thread* thread) {
   if (!thread->joinable()) return;
-  mach_port_limits_t room = {MACH_PORT_QLIMIT_DEFAULT};
+  mach_port_limits_t room = {MACH_PORT_QLIMIT_MAX};
   mach_port_set_attributes(mach_task_self(), port, MACH_PORT_LIMITS_INFO, reinterpret_cast<mach_port_info_t>(&room),
                            MACH_PORT_LIMITS_INFO_COUNT);
   HelloMessage quit = {};
