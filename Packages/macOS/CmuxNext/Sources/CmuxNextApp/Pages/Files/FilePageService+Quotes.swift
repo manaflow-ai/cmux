@@ -7,6 +7,10 @@ import CmuxNextSettings
 /// (viewer-comments-DESIGN.md): the page reports the selection and its source lines
 /// (`cmux.<page>.selection`), and the quote goes to its chat through ``ChatQuoteDelivery``.
 extension FilePageService {
+    /// The catalog rows the selection menu adds after Quote in Chat. Send to Chief is gone
+    /// (Lawrence, 2026-12-01: "get rid of 'send to chief'"); Send To… reaches Chief.
+    static let selectionSendActions: [ActionID] = ["home.sendSelectionTo"]
+
     /// The selection menu of tab `key`'s page; `then` adds the page's own rows after it (the table rows).
     func installSelectionMenu(on page: PageWebView, key: String, then: (@MainActor (NSMenu) -> Void)? = nil) {
         var rows: [ViewerSelectionMenu.Row] = [
@@ -17,9 +21,9 @@ extension FilePageService {
                 if let page { self?.quoteSelection(of: key, page: page, askComment: false) }
             },
         ]
-        // Send to Chief and Send To… (the terminal's and pages' rows): they run on the selected text.
+        // Send To… (the terminal's and pages' row; it reaches Chief too): it runs on the selected text.
         let registry = services.registry
-        for id in ["home.sendSelectionToChief", "home.sendSelectionTo"] as [ActionID] {
+        for id in Self.selectionSendActions {
             guard let title = registry.title(for: id) else { continue }
             rows.append(.init(title: title) { [weak page] in
                 // task-owner: one selection read per menu choice; ends with the page's answer
