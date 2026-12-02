@@ -292,9 +292,12 @@ final class GlobalSearchPanelCaptureManager {
             return
         }
 
+        let title = context.panelTitle
+        let location = context.location
         let prepared = await Task.detached(priority: .utility) {
             let text = GlobalSearchTerminalText.strippedVT(capturedVT)
-            return (text: text, fingerprint: GlobalSearchTerminalText.fingerprint(text))
+            let fingerprint = GlobalSearchTerminalText.fingerprint(text, title: title, location: location)
+            return (text: text, fingerprint: fingerprint)
         }.value
         guard isCurrentTerminalRefresh(panelID, generation: generation) else { return }
         guard terminalCaptureFingerprints[panelID] != prepared.fingerprint else { return }

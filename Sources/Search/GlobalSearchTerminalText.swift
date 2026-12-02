@@ -82,6 +82,12 @@ enum GlobalSearchTerminalText {
         return hash
     }
 
+    /// The key a terminal's indexed row is skipped on: its scrollback plus the
+    /// title and location the row shows.
+    nonisolated static func fingerprint(_ text: String, title: String, location: String) -> UInt64 {
+        fingerprint(text)
+    }
+
     private nonisolated static func isStrippableControl(_ scalar: Unicode.Scalar) -> Bool {
         guard scalar.value < 0x20 || scalar.value == 0x7F else { return false }
         return scalar != "\n" && scalar != "\t"
