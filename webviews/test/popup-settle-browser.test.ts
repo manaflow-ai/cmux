@@ -171,7 +171,6 @@ await requireBrowserLane("popup-settle-browser.test.ts", async () => {
       ["customize-menu", '.ui-popup[role="menu"]'],
       ["pull-request-status", ".acpmux-pr-status"],
       ["pull-request-merge", ".acpmux-pr-status"],
-      ["worktree-apply", ".acpmux-worktree-status"],
     ].map(([variant, popup]) => ({ entry: "agent-pane.header-tools", variant: variant!, popup: popup! })),
     // No popup: an inline picker whose list loads in place; its box is held to the same rule.
     ...["pending", "refreshing"].map((variant) => ({

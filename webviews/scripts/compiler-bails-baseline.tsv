@@ -77,7 +77,6 @@ src/agent-session/acpmux/header/headerOverflow.ts	1
 src/agent-session/acpmux/header/pullRequestOps.ts	1
 src/agent-session/acpmux/header/tabRow.ts	1
 src/agent-session/acpmux/header/useNativeRowTools.ts	1
-src/agent-session/acpmux/header/worktreeOps.ts	1
 src/agent-session/acpmux/HomeInbox.tsx	1
 src/agent-session/acpmux/InspectorTiming.tsx	1
 src/agent-session/acpmux/ledger/LedgerScreen.tsx	1
