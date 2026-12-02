@@ -1,6 +1,6 @@
 // l10n-allow-file: regression fixture text, not shipped UI.
 // cmux#48605: a chat still reading its rows showed an empty pane with no sign it was loading.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, jest, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
@@ -49,6 +49,7 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
+const { PANE_MARK_DELAY_MS } = await import("../src/agent-session/acpmux/paneLoadingTiming");
 
 afterAll(async () => {
   setPaneLanguage("en");
@@ -120,25 +121,42 @@ test("switching to a chat whose rows come in within the pane's beat never draws 
           mounts += 1;
   });
   watch.observe(document.getElementById("root")!, { childList: true, subtree: true });
-  for (const chat of ["a", "b", "c"]) {
-    await act(async () => root.render(transcript([], true, chat)));
-    expect(marks()).toEqual(["Loading chat…"]);
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
-    await act(async () => root.render(transcript([reply], false, chat)));
+  // The pane's beat is the behavior under test: fake timers move the clock, so a loaded runner
+  // that wakes late can neither fail this nor hide a spinner drawn early.
+  jest.useFakeTimers();
+  try {
+    for (const chat of ["a", "b", "c"]) {
+      await act(async () => root.render(transcript([], true, chat)));
+      expect(marks()).toEqual(["Loading chat…"]);
+      await act(async () => void jest.advanceTimersByTime(120));
+      await act(async () => root.render(transcript([reply], false, chat)));
+    }
+    await act(async () => void jest.advanceTimersByTime(PANE_MARK_DELAY_MS + 100));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    watch.disconnect();
+    expect(mounts).toBe(0);
+    await act(async () => root.unmount());
+  } finally {
+    jest.useRealTimers();
   }
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 700)));
-  watch.disconnect();
-  expect(mounts).toBe(0);
-  await act(async () => root.unmount());
 });
 
 test("a chat still loading past the pane's beat shows its spinner", async () => {
   const root = createRoot(document.getElementById("root")!);
-  await act(async () => root.render(transcript([], true, "slow")));
-  expect(spinnersDrawn()).toBe(0);
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 700)));
-  expect(spinnersDrawn()).toBe(1);
-  await act(async () => root.render(transcript([reply], false, "slow")));
-  expect(spinnersDrawn()).toBe(0);
-  await act(async () => root.unmount());
+  jest.useFakeTimers();
+  try {
+    await act(async () => root.render(transcript([], true, "slow")));
+    expect(spinnersDrawn()).toBe(0);
+    await act(async () => void jest.advanceTimersByTime(PANE_MARK_DELAY_MS - 1));
+    expect(spinnersDrawn()).toBe(0);
+    await act(async () => void jest.advanceTimersByTime(1));
+    expect(spinnersDrawn()).toBe(1);
+    await act(async () => root.render(transcript([reply], false, "slow")));
+    expect(spinnersDrawn()).toBe(0);
+    await act(async () => root.unmount());
+  } finally {
+    jest.useRealTimers();
+  }
 });
