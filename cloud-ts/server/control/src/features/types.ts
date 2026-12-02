@@ -60,5 +60,7 @@ export interface Feature {
   onThreadEvent?(thread: ThreadInfo, e: StoredEvent, ctx: FeatureCtx): void;
   onMachineExt?(machineId: string, msg: Ext, ctx: FeatureCtx): void;
   onClientExt?(client: LiveClient, msg: Ext, ctx: FeatureCtx): void;
+  /** A live client socket closed. */
+  onClientClose?(client: LiveClient, ctx: FeatureCtx): void;
   shutdown?(): void;
 }

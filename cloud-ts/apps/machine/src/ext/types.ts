@@ -1,5 +1,5 @@
 import type { Ext, FromMachine } from "@cloud-ts/protocol";
-import type { AgentSession } from "../agents/types.ts";
+import type { AgentSession, McpServerEntry, StartOpts } from "../agents/types.ts";
 
 /** What a machine extension can use. */
 export type MachineApi = {
@@ -10,6 +10,8 @@ export type MachineApi = {
   /** Answer an Ext request (`id` set) with `${type}.result`; pass `{ error }` to fail it. */
   reply(req: Ext, body: unknown): void;
   sessions: ReadonlyMap<string, AgentSession>;
+  /** Stop a session's harness and forget it (e.g. after its chat moved off this machine). */
+  endSession(sessionId: string): void;
 };
 
 /**
@@ -20,5 +22,9 @@ export interface MachineExt {
   readonly ns: string;
   init?(api: MachineApi): void | Promise<void>;
   handle(msg: Ext, api: MachineApi): void | Promise<void>;
+  /** Runs before a session.start reaches its harness; the returned fields override the start. */
+  beforeSessionStart?(opts: StartOpts, api: MachineApi): Partial<StartOpts> | void | Promise<Partial<StartOpts> | void>;
+  /** MCP servers to configure every ACP session with; `cwd` is the session's folder. */
+  mcpServers?(cwd: string, api: MachineApi): McpServerEntry[];
   shutdown?(): void;
 }

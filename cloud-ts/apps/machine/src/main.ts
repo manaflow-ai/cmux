@@ -9,7 +9,7 @@ import type { AgentKind, FromMachine, ToMachine } from "@cloud-ts/protocol";
 import { PROTOCOL_VERSION, parse } from "@cloud-ts/protocol";
 import { AcpHost } from "./agents/acp.ts";
 import { EchoHost } from "./agents/echo.ts";
-import type { AgentHost, AgentSession } from "./agents/types.ts";
+import type { AgentHost, AgentSession, StartOpts } from "./agents/types.ts";
 import { MACHINE_EXTS } from "./ext/index.ts";
 import type { MachineApi } from "./ext/types.ts";
 
@@ -34,9 +34,12 @@ const warmTargets = new Map<AgentKind, number>(
 
 const hosts: Record<AgentKind, AgentHost> = {
   echo: new EchoHost(chatsDir),
-  claude: new AcpHost("claude", chatsDir),
-  codex: new AcpHost("codex", chatsDir),
+  claude: new AcpHost("claude", chatsDir, process.env, extMcpServers),
+  codex: new AcpHost("codex", chatsDir, process.env, extMcpServers),
 };
+function extMcpServers(cwd: string) {
+  return MACHINE_EXTS.flatMap((e) => e.mcpServers?.(cwd, api) ?? []);
+}
 for (const k of ["claude", "codex"] as const) (hosts[k] as AcpHost).onWarmChange = () => send({ op: "warm", warm: warmCounts() });
 for (const [k, n] of warmTargets) hosts[k].fill(n);
 
@@ -64,6 +67,10 @@ const api: MachineApi = {
   send,
   reply: (req, body) => send({ op: "ext", ns: req.ns, type: `${req.type}.result`, id: req.id, body }),
   sessions,
+  endSession: (sessionId) => {
+    sessions.get(sessionId)?.close();
+    sessions.delete(sessionId);
+  },
 };
 const exts = new Map(MACHINE_EXTS.map((e) => [e.ns, e]));
 for (const e of MACHINE_EXTS) void e.init?.(api);
@@ -104,8 +111,11 @@ async function handle(m: ToMachine) {
     case "session.start": {
       const t = performance.now();
       try {
+        let opts: StartOpts = { sessionId: m.sessionId, model: m.model, effort: m.effort, mode: m.mode, cwd: m.cwd, env: m.env };
+        for (const e of MACHINE_EXTS) opts = { ...opts, ...((await e.beforeSessionStart?.(opts, api)) ?? {}) };
+        sessions.get(m.sessionId)?.close(); // a restart of the same session replaces its harness
         const { session, warmHit } = await hosts[m.agent].start(
-          { sessionId: m.sessionId, model: m.model, effort: m.effort, mode: m.mode, cwd: m.cwd, env: m.env },
+          opts,
           (ev) => send({ op: "session.event", sessionId: m.sessionId, ev }),
         );
         sessions.set(m.sessionId, session);
