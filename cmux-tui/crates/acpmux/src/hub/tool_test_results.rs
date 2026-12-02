@@ -541,7 +541,7 @@ impl Tally {
             match &c[2] {
                 "passed" => self.passed += 1,
                 "skipped" => self.skipped += 1,
-                _ => self.failed_test(&c[1].to_owned()),
+                _ => self.failed_test(&c[1]),
             }
             return;
         }
