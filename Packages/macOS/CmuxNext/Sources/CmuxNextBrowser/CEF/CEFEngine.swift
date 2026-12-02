@@ -214,14 +214,21 @@ public final class CEFEngine: BrowserEngine {
     /// each once, to see which step holds `cef.initialize_start` back; and the first window's steps (see below).
     ///
     /// - Parameter now: Seconds since the process started, on the caller's clock.
+    /// - Parameter page: The internal page whose browser is ready, when called from the page host.
     /// - Returns: Each mark's name and its offset from now.
-    public func launchMarks(now: Double) -> [(name: String, offset: Double)] {
+    public func launchMarks(now: Double, page: (id: String, relay: CEFAgentRelay)? = nil) -> [(name: String, offset: Double)] {
         let uptime = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9
         let steps: Set = ["start_called", "map_waited_first_frame", "map_done", "keychain_done", "launch_prep_read", "first_frame_waited"]
         let marks = CEFStartSteps.shared.marks
         let points = marks.filter { $0.milliseconds == 0 && steps.contains($0.name) }
         let at: (CEFStartMark) -> Double = { Double($0.startUptimeNanos) / 1e9 - uptime }
         var out = startReport.launchMarks(now: now) + points.map { ("cef.step." + $0.name, at($0)) }
+        if let page {
+            let adoption = page.relay.pageSpareAdoptedUptimeNanos
+            let origin = adoption == nil ? "created" : "adopted"
+            let offset = adoption.map { Double($0) / 1e9 - uptime } ?? 0
+            out.append(("chromium_page.browser_origin.\(origin).\(page.id)", offset))
+        }
         // The first page's window build (make_tab, create_window, the pump runs until OnAfterCreated,
         // first_window), each step's start and `_end`: what of chromium_page.make_start to
         // browser_created is Chromium's window and what waits on the pump (restart-to-chat).

@@ -54,6 +54,7 @@ extension CEFSparePageSuites {
             #expect(SpareSpy.createWindowCalls == 1, "the first page builds its own window")
             try Self.windowArrives(runtime, first, browser: 100, window: 50)
             #expect(firstTab.browserID == 100)
+            #expect(firstTab.agentRelay.pageSpareAdoptedUptimeNanos == nil)
             #expect(needed.value >= 1, "the first page's window asks for the pages' spare")
 
             var openCreates: [Int] = []
@@ -75,6 +76,7 @@ extension CEFSparePageSuites {
                 #expect(pages.host == nil, "which is no spare any more")
                 #expect(SpareSpy.added.isEmpty, "no tab_add: no new browser on the open")
                 #expect(tab.browserID == placeholder, "the page takes the placeholder's browser")
+                #expect(tab.agentRelay.pageSpareAdoptedUptimeNanos != nil)
                 #expect(runtime.tabsByBrowser[placeholder] === tab)
                 #expect(host.placeholder == nil && !host.adoptablePlaceholder)
                 let thaw = SpareSpy.log.firstIndex(of: "thaw \(placeholder) devtools")

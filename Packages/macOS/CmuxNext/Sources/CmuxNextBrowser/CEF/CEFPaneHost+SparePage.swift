@@ -54,6 +54,7 @@ extension CEFPaneHost {
         hostView.inTree.movingPage { _ = shim.tabActivate(browser) }
         lastActivated = browser
         runtime.register(tab, browser: browser)
+        tab.agentRelay.pageSpareAdoptedUptimeNanos = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         // No browser left, so this only leaves the host (`CEFTab.close`).
         blank.close()
         // Frozen through DevTools as soon as it existed (`CEFTab.freezeNeverShownPage`). The address loads only

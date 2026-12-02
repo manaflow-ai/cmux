@@ -350,6 +350,20 @@ class KeptMarksTests(unittest.TestCase):
         for name, value in late.items():
             self.assertEqual(value, kept[name])
 
+    def test_chromium_page_browser_origins_survive_a_full_line(self):
+        marks = {f"cef.step.s{i:03d}": float(i) for i in range(tti.KEPT_MARKS_MAX + 30)}
+        origins = {
+            "chromium_page.browser_origin.adopted.cmux.agent": 1300.0,
+            "chromium_page.browser_origin.created.cmux.home": 900.0,
+        }
+        marks.update(origins)
+        marks["first_page.navigation_start"] = 1400.0
+        kept = tti.kept_marks(marks)
+        self.assertEqual(tti.KEPT_MARKS_MAX, len(kept))
+        self.assertEqual(1400.0, kept["first_page.navigation_start"])
+        for name, value in origins.items():
+            self.assertEqual(value, kept[name])
+
     def test_load_reads_a_number_or_nothing(self):
         value = tti.load_1m()
         self.assertTrue(value is None or value >= 0)

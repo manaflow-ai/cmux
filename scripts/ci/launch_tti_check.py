@@ -206,6 +206,7 @@ FIRST_KEY_PREFIX = "terminal.first_key."
 KEPT_MARK_PREFIXES = ("cef.", "chromium_page.", "first_page.", "agent_pane.", "home.", "reveal.", "after_open.",
                       "daemon.", FIRST_KEY_PREFIX, "main.", "dfl.", "window.", "services.", "launch.", "app.",
                       "frame.", "launch_shell.", "layout_cache.", "cloud_env.")
+CHROMIUM_PAGE_ORIGIN_PREFIX = "chromium_page.browser_origin."
 KEPT_MARKS_MAX = 200  # a round's line stays small; the stage marks and KEPT_MARKS always fit first
 
 
@@ -221,12 +222,12 @@ def _readable(fds, timeout=None):
 
 
 def kept_marks(marks: dict) -> dict:
-    """The marks a round's line carries: KEPT_MARKS and every stage mark, then each mark under KEPT_MARK_PREFIXES in
-    launch order, at most KEPT_MARKS_MAX in all."""
+    """Keep named and stage marks first, then Chromium page origins, then other prefixed marks in launch order."""
     named = set(KEPT_MARKS) | set(launch_stages.MARKS)
     out = {k: marks[k] for k in marks if k in named}
     rest = sorted((k for k in marks if k not in named and k.startswith(KEPT_MARK_PREFIXES)),
-                  key=lambda k: (_num(marks[k]) is None, _num(marks[k]) or 0.0, k))
+                  key=lambda k: (not k.startswith(CHROMIUM_PAGE_ORIGIN_PREFIX), _num(marks[k]) is None,
+                                 _num(marks[k]) or 0.0, k))
     for k in rest[:max(0, KEPT_MARKS_MAX - len(out))]:
         out[k] = marks[k]
     return out
