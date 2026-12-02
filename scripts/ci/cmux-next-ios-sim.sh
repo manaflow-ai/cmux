@@ -1711,9 +1711,11 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # Guard: tests/test_ios_sim_kit_build_test_split.py.
   # A stale precompiled module in the kept dd-test is cleared and the build runs ONE more time, as dd and dd-ui are
   # built again: the FFI header this step rebuilt changed under dd-test's modules ("CmuxMobileLinkFFIFFI.h has been
-  # modified since the module file ... (size changed from expected 307661 to 307670)", steps 5c6e1116 and 7e3195c5
-  # on aws-m4pro-7, 2026-11-30) and the suite died at compile time with no test run. Any other failure is the
-  # verdict. xcodebuild refuses a result bundle path that exists. Guard: tests/test_ios_sim_warm_dd.py.
+  # modified since the module file ... (size changed from expected 307661 to 307670)", step 7e3195c5 on aws-m4pro-7
+  # slot-3; 306641 to 307670 in step 5c6e1116 on cmux29 slot-1; 2026-11-30) and the suite died at compile time with
+  # no test run. No test runs inside this loop (test-without-building runs after it), so a stale-module line in its
+  # log is the build's own. A clear the helper refuses leaves no clean retry, and the second build is the last,
+  # whatever it says. Any other failure is the verdict. Tested by tests/test_ios_sim_warm_dd.py (ci-guards.yml).
   kit_xcb=(-scheme CmuxMobileKit-Package -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO
     -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"})
   kit_build_t0=$SECONDS
@@ -1724,10 +1726,24 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
     if [[ $test_status -eq 0 || $kit_try -eq 2 ]] || ! "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/test.log"; then
       break
     fi
+    if ! bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-test"; then
+      note "- stale precompiled modules in $dd_root/dd-test: the clear was refused; no clean retry"
+      break
+    fi
     note "- stale precompiled modules in $dd_root/dd-test: cleared, built again"
-    bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-test"
   done
   compile_close
+  # A last build still stopped by stale modules (stale again after the clear, or the clear refused) has no verdict:
+  # any error in it may be the stale state's. In step 5c6e1116 the stale header also failed the FFI bindings that
+  # import it ("CmuxMobileLinkFFI.swift:29738:9: error: cannot find 'uniffi_..._checksum_func_harness_tuck' in
+  # scope"), and the same step's dd built once cleared. So no test ran, and a run on a cleared dd-test gives the
+  # verdict. The note quotes the line the helper matched and goes to the step log, where the controller's
+  # stale_modules signature (hq build-fleet/cmd/controller/fleet_alerts.go) reads it: the step is a host fault, not a
+  # red test result that stops the ref's other simulator steps. The tail printed below may not carry the line: in
+  # step 7e3195c5 it sat about 100 lines above the log's end.
+  if [[ $test_status -ne 0 ]] && kit_stale_line="$("$root/scripts/cmux-next/stale-pcm-retry-needed.sh" --print "$work/test.log")"; then
+    note "- kit tests did not run (stale precompiled modules in $dd_root/dd-test): $kit_stale_line"
+  fi
   kit_build_s=$((SECONDS - kit_build_t0))
   kit_test_s=0
   if [[ $test_status -eq 0 ]]; then
