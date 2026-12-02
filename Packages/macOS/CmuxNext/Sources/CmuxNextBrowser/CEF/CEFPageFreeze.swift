@@ -11,7 +11,7 @@ enum CEFPageFreeze: Equatable {
 
     static func freeze(_ browser: Int32, runtime: CEFRuntime) -> CEFPageFreeze {
         if runtime.forkFeatures.rendererPaths, let setFrozen = runtime.shim?.tabSetFrozen, setFrozen(browser, 1) == 1 { return .renderer }
-        runtime.postDevTools(browser, method: "Page.setWebLifecycleState", params: ["state": "frozen"])
+        runtime.postDevToolsFreeze(browser)
         return .devTools
     }
 
@@ -36,8 +36,18 @@ struct CEFThawVisibilityReads: Equatable {
 }
 
 extension CEFRuntime {
+    /// Freezes `browser` through DevTools `Page.setWebLifecycleState` in its DevTools call order, counted in
+    /// ``devToolsFreezes``: a thaw sent before it reads no visibility once answered.
+    ///
+    /// - Returns: As ``postDevTools(_:method:params:)``: false when Chromium refused it now (the page is gone).
+    @discardableResult
+    func postDevToolsFreeze(_ browser: Int32) -> Bool {
+        devToolsFreezes[browser, default: 0] += 1
+        return postDevTools(browser, method: "Page.setWebLifecycleState", params: ["state": "frozen"])
+    }
+
     /// Thaws `browser`, a page frozen through DevTools `Page.setWebLifecycleState`, in its DevTools call order, and
-    /// gives it its visibility back once Chromium answered.
+    /// gives it its visibility back once Chromium answered (after `answered` ran).
     ///
     /// Chromium's DevTools freeze hides the page first (`WebContents::WasHidden`, then `SetPageFrozen(true)`;
     /// content/browser/devtools/protocol/page_handler.cc), and its thaw only unfreezes it (`SetPageFrozen(false)`).
@@ -45,47 +55,62 @@ extension CEFRuntime {
     /// window's occlusion changes. A page shown with no such change (the cmux pages' spare placeholder: it is already
     /// its window's active tab, and its window was never shown) stayed hidden after its thaw:
     /// `document.visibilityState` "hidden", no animation frames, a blank page area until a tab switch, an app hide or
-    /// a resize. So once the thaw is answered (the freeze before it has run too: one call order), the page view reads
-    /// its visibility as Chromium reads it at those moments (`cmux_shim_tab_update_visibility`): a shown page is
-    /// visible again, and a page that is really hidden (a background tab, out of its window; a hidden pane, its view
-    /// hidden) stays hidden. A page whose page window was never shown has no hidden view (the fork hides a widget only
-    /// once it was visible), so it reads visible again, as it was before its freeze (a media command's wake, a push to
-    /// a hidden chat, a made-ahead page that took the placeholder in a hidden host); the hidden-page planners freeze
-    /// it again. A thaw that ended because the browser closed or quit began reads nothing.
+    /// a resize. So once the thaw is answered (the freeze before it has run too: one call order), the page's own view
+    /// reads its visibility as Chromium reads it at those moments (``readPageVisibility(_:freezesAtThaw:)``): a shown
+    /// page is visible again, and a hidden pane's page stays hidden (its view is hidden). Only a page its page window
+    /// shows reads: the shim reaches no other page's view out of tree, and a background tab needs no read, since its
+    /// activation moves its view into the window and Chromium reads it then. A page whose page window was never shown
+    /// has no hidden view (the fork hides a widget only once it was visible), so it reads visible again, as it was
+    /// before its freeze: the same as a page made ahead that built its own window, never shown. A thaw that ended
+    /// because the browser closed or quit began reads nothing, and neither does one a freeze followed.
     ///
-    /// - Returns: A wait that ends once the page read its visibility (or the browser was gone): true when Chromium
-    ///   answered the thaw with success; false when it answered with an error, gave no answer in time, or the
-    ///   browser closed.
+    /// - Parameter answered: Runs once the thaw ended, before the visibility read: true when Chromium answered it with
+    ///   success; false when it answered with an error, gave no answer in time, or the browser closed. What must wait
+    ///   for the thaw (an adopted page's first load, CMUX-1004) runs here, so the read never delays it.
+    /// - Returns: False when Chromium refused the thaw in the caller's turn (the page is gone); true when it went, or
+    ///   waits its turn in the page's DevTools call order.
     @discardableResult
-    func thawDevToolsFreeze(_ browser: Int32) -> @MainActor @Sendable () async -> Bool {
-        let thaw = startDevTools(browser, method: "Page.setWebLifecycleState", params: ["state": "active"]) { true }
+    func thawDevToolsFreeze(_ browser: Int32, answered: (@MainActor @Sendable (Bool) -> Void)? = nil) -> Bool {
+        let freezes = devToolsFreezes[browser, default: 0]
+        var went = true
+        let thaw = startDevTools(browser, method: "Page.setWebLifecycleState", params: ["state": "active"],
+                                 sentNow: { went = $0 }) { true }
         // task-owner: one page's thaw; ends with Chromium's answer, the browser's close or the DevTools timeout, then
-        // one visibility read.
+        // the caller's step and at most one visibility read.
         // main-hop-allow: it waits on Chromium's DevTools answer, not a frame; then one shim call.
-        let done = Task { @MainActor [weak self] () -> Bool in
-            let answered: Bool
+        Task { @MainActor [weak self] in
             do {
                 _ = try await thaw()
-                answered = true
+                answered?(true)
             } catch BrowserTabError.closed {
-                return false
+                answered?(false)
+                return
             } catch {
                 // Chromium answered with an error, or gave no answer within the DevTools timeout, which starts only
                 // once the thaw was sent. Its browser process runs `Page.setWebLifecycleState` inside the shim's send
                 // (`PageHandler`), so a thaw that was sent has run by now: the page still reads its visibility, which
                 // changes nothing for a page the error left as it was.
-                answered = false
+                answered?(false)
             }
-            self?.readPageVisibility(browser)
-            return answered
+            self?.readPageVisibility(browser, freezesAtThaw: freezes)
         }
-        return { await done.value }
+        return went
     }
 
-    /// `browser`'s page views read their visibility again (`cmux_shim_tab_update_visibility`), counted in
-    /// ``thawVisibilityReads``. Nothing with a shim built before the call.
-    func readPageVisibility(_ browser: Int32) {
-        guard let read = shim?.tabUpdateVisibility else { return }
+    /// `browser`'s page view reads its visibility again (`cmux_shim_tab_update_visibility`), counted in
+    /// ``thawVisibilityReads``, only when that view is this page's own and no freeze went since the thaw:
+    /// - the page is its host's active Chromium tab, or its host's page in tree. Out of tree the shim reaches the page
+    ///   view its page window shows, the active tab's: for a background tab that is another page, frozen perhaps, and
+    ///   a read in a never-shown window would show and unfreeze it (`SetFrameTreeVisibility`) while the hidden-page
+    ///   planners count it frozen;
+    /// - ``devToolsFreezes`` is still `freezesAtThaw`: a freeze sent after the thaw hid the page again, and the read
+    ///   would show it.
+    /// Nothing with a shim built before the call.
+    func readPageVisibility(_ browser: Int32, freezesAtThaw: Int) {
+        guard devToolsFreezes[browser, default: 0] == freezesAtThaw, let tab = tabsByBrowser[browser],
+              tab.browserID == browser, !tab.awaitsWindowMove,
+              tab.host.lastActivated == browser || tab.host.hostView.inTree.isInTree && tab.host.hostView.inTree.browser == browser,
+              let read = shim?.tabUpdateVisibility else { return }
         let views = read(browser)
         guard views >= 0 else { return }
         thawVisibilityReads.reads += 1

@@ -17,14 +17,13 @@ extension CEFTab: BrowserFreezing {
             return runtime.devToolsOrder.post(browserID) { setFrozen(browserID, frozen ? 1 : 0) == 1 }
         }
         guard frozen else {
-            // The DevTools freeze also hid the page to Chromium (`WasHidden`): the thaw has it read its visibility
-            // again once answered (`CEFRuntime.thawDevToolsFreeze`), so a hidden page stays hidden and a shown one
-            // shows; one whose page window was never shown reads visible, as before its freeze.
-            runtime.thawDevToolsFreeze(browserID)
-            return true
+            // The DevTools freeze also hid the page to Chromium (`WasHidden`): once the thaw is answered, a page its
+            // page window shows reads its visibility again (`CEFRuntime.thawDevToolsFreeze`), so it shows; a
+            // background tab reads when its activation moves it into the window.
+            return runtime.thawDevToolsFreeze(browserID)
         }
         // No one waits for the reply (the runtime drops a reply without a waiter).
-        return runtime.postDevTools(browserID, method: "Page.setWebLifecycleState", params: ["state": "frozen"])
+        return runtime.postDevToolsFreeze(browserID)
     }
 
     /// An enabled extension of the tab's profile can script its web page (Bitwarden's passkey scripts:
@@ -42,6 +41,6 @@ extension CEFTab: BrowserFreezing {
     /// gives it its visibility back (`CEFRuntime.thawDevToolsFreeze`); otherwise a take closes it on the next
     /// turn (`CEFPaneHost.closeSparePlaceholder`).
     func freezeNeverShownPage(_ browser: Int32) {
-        runtime.postDevTools(browser, method: "Page.setWebLifecycleState", params: ["state": "frozen"])
+        runtime.postDevToolsFreeze(browser)
     }
 }

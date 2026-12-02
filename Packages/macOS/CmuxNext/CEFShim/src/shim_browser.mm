@@ -101,9 +101,8 @@ int cmux_shim_tab_update_visibility(int browser_id) {
     }
   }
   // Out of tree the shim cannot reach this browser's own page view: the page window (a Chrome-style browser's handle
-  // is a view of its Views window) holds only its active tab's page view, so that one reads. It is this browser's
-  // when the browser is its window's active tab (a page that took the placeholder); for a background tab it is
-  // another tab's, which reads its own state again and changes nothing.
+  // is a view of its Views window) holds only its active tab's page view, so that one reads. The caller asks only for
+  // its window's active tab (CEFRuntime.readPageVisibility): for a background tab it would be another tab's view.
   id handle = (__bridge id)browser->GetHost()->GetWindowHandle();
   if (![handle isKindOfClass:[NSView class]]) return 0;
   NSView* root = ((NSView*)handle).window.contentView ?: (NSView*)handle;

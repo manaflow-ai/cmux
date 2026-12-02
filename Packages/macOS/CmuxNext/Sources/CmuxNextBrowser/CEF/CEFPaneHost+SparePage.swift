@@ -57,23 +57,17 @@ extension CEFPaneHost {
         runtime.pageSpareWindow?.placeholdersAdopted += 1
         // No browser left, so this only leaves the host (`CEFTab.close`).
         blank.close()
+        // A load the user or an agent started meanwhile (`CEFTab.load`) is the page's own: the address never replaces it.
+        let navigation = tab.navigation
+        let budget = adoptedCommitBudget
         // Frozen through DevTools as soon as it existed (`CEFTab.freezeNeverShownPage`). The address loads only
         // after Chromium answered the thaw: a load sent beside it ran in the still-frozen page and the New Tab
         // page stayed blank on the second Command-T (CMUX-1004). One DevTools round trip, still no `tab_add`.
         // The freeze also hid the page to Chromium, and the activation above changes nothing for the window's
-        // active tab, so the thaw's answer has the page read its visibility again before the load: a page shown
+        // active tab, so after the load the page reads its visibility again (`thawDevToolsFreeze`): a page shown
         // in child-window mode drew nothing (`document.visibilityState` "hidden", no animation frames) until a tab
         // switch, an app hide or a resize (Debug Settings, 2026-12-02).
-        let thaw = runtime.thawDevToolsFreeze(browser)
-        // A load the user or an agent started meanwhile (`CEFTab.load`) is the page's own: the address never replaces it.
-        let navigation = tab.navigation
-        let budget = adoptedCommitBudget
-        // task-owner: the page's own open; ends with the thaw's answer (or its DevTools timeout), its load and one
-        // bounded commit check.
-        // main-hop-allow: it waits on Chromium's DevTools answer, not a frame; then one shim load, and at most one
-        // thaw and load more after `adoptedCommitBudget` (CMUX-1004)
-        Task { @MainActor [weak self, weak tab] in
-            _ = await thaw()
+        runtime.thawDevToolsFreeze(browser) { [weak self, weak tab] _ in
             // Still this tab's live browser: a thaw that failed because the browser closed meanwhile loads nothing.
             guard let self, let tab, self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed,
                   !url.isEmpty, tab.navigation == navigation else { return }

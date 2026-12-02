@@ -152,14 +152,17 @@ final class CEFRuntime {
     let devToolsCalls = CEFReplyWaiters<CEFDevToolsKey, String>()
     /// Each browser's DevTools calls and freezes, in the order they were made (``CEFDevToolsCallOrder``).
     let devToolsOrder = CEFDevToolsCallOrder()
-    /// The visibility reads after DevTools thaws (``thawDevToolsFreeze(_:)``, `debug.cef` `thaw_visibility`).
+    /// The visibility reads after DevTools thaws (``thawDevToolsFreeze(_:answered:)``, `debug.cef` `thaw_visibility`).
     var thawVisibilityReads = CEFThawVisibilityReads()
+    /// DevTools freezes sent to each browser (``postDevToolsFreeze(_:)``): a thaw reads its page's visibility only when
+    /// no freeze went after it. Dropped when the browser closes.
+    var devToolsFreezes: [Int32: Int] = [:]
     /// Results Chromium sends while `shim.devToolsCall` is still running: a
     /// method the browser process answers synchronously (for example
     /// `Emulation.setEmitTouchEventsForMouse` or `setGeolocationOverride`)
     /// replies before its caller can wait. Non-nil only during that call.
     var synchronousDevToolsResults: [CEFDevToolsKey: Result<String, any Error>]?
-    /// Calls ``startDevTools(_:method:params:timeout:while:)`` sent whose caller does not wait yet (a page picture
+    /// Calls ``startDevTools(_:method:params:timeout:sentNow:while:)`` sent whose caller does not wait yet (a page picture
     /// asked for in one turn and awaited in a later one), with the answer when it came first. Dropped when the
     /// browser closes or quit begins (the caller then gets `closed`).
     var unawaitedDevTools: [CEFDevToolsKey: Result<String, any Error>?] = [:]
