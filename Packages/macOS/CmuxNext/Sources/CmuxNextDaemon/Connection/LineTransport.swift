@@ -324,16 +324,20 @@ final class LineTransport: Sendable {
         slot.resolve(.failure(DaemonError.timedOut("\(cmd) (no progress for \(timeout))")))
     }
 
-    /// Sends one command without waiting. The response is consumed and
-    /// dropped; `onError` sees an `ok:false` answer. Writes reach the socket
-    /// in call order.
+    /// Sends one command without waiting; the reply is discarded (`onError` sees `ok:false`).
     func sendNoReply(cmd: String, onError: (@Sendable (DaemonError) -> Void)? = nil, _ body: (UInt64) throws -> Data) throws {
         if case .failure(let error) = submit(.discard(cmd: cmd, onError: onError), body) { throw error }
     }
 
-    /// Writes one line that has no `id` and gets no reply (`loopback-data`
-    /// and the other stream lines of `loopback-forward-v1`). Ordered with
-    /// every other write. False once the socket failed or closed.
+    /// Sends one command without registering a waiter (e.g. `no_reply: true` input where `cmux-remote` suppresses the ack).
+    func sendOneWay(_ body: (UInt64) throws -> Data) throws {
+        if case .failure(let error) = submit(nil, body) { throw error }
+    }
+
+    /// Pending waiter count (tests).
+    var pendingWaiterCount: Int { state.withLock { $0.pending.count } }
+
+    /// Writes one id-less line (`loopback-forward-v1`) ordered with every other write.
     func sendLine(_ payload: Data) -> Bool {
         socket.withLock { socket in
             guard socket.fd >= 0, state.withLock({ $0.closed == nil }) else { return false }
@@ -343,12 +347,9 @@ final class LineTransport: Sendable {
         }
     }
 
-    /// Allocates the id, registers the waiter, and writes, all under the
-    /// socket lock so `state.order` equals wire order. On failure before
-    /// registration the waiter is resumed here; after it, `failAll` owns it.
-    /// Returns the request id once the waiter is registered.
+    /// Allocates the id, registers `waiter` (when non-nil), and writes under the socket lock.
     @discardableResult
-    func submit(_ waiter: Waiter, _ body: (UInt64) throws -> Data) -> Result<UInt64, any Error> {
+    func submit(_ waiter: Waiter?, _ body: (UInt64) throws -> Data) -> Result<UInt64, any Error> {
         var writeFailure: String?
         var submittedID: UInt64 = 0
         let early: (any Error)? = socket.withLock { socket -> (any Error)? in
@@ -363,10 +364,12 @@ final class LineTransport: Sendable {
             }
             let payload: Data
             do { payload = try body(id) } catch { return error }
-            state.withLock { state in
-                state.pending.updateValue(waiter, forKey: id)
-                state.order.append(id)
-                state.eventCountAtSend[id] = state.eventCount
+            if let waiter {
+                state.withLock { state in
+                    state.pending.updateValue(waiter, forKey: id)
+                    state.order.append(id)
+                    state.eventCountAtSend[id] = state.eventCount
+                }
             }
             submittedID = id
             var line = payload
@@ -374,21 +377,16 @@ final class LineTransport: Sendable {
             if socket.fd < 0 {
                 writeFailure = "socket closed"
             } else if let failure = writer.write(line) {
-                // A refused connection is closed right after its one line: a write can fail
-                // (broken pipe) before the reader routes that line. Keep it a busy refusal.
                 let refused = state.withLock { $0.sawBusyRefusal } || Self.hasPendingBusyRefusal(fd: socket.fd)
                 writeFailure = refused ? Self.busyRefusal : failure.description
             }
             return nil
         }
         if let early {
-            if case .reply(_, let slot) = waiter { slot.resolve(.failure(early)) }
+            if case .reply(_, let slot)? = waiter { slot.resolve(.failure(early)) }
             return .failure(early)
         }
         if let writeFailure {
-            // The socket shuts down too, so the reader reads EOF, the connection ends and its owner reconnects. Failing
-            // only the pending requests left the reader in `read` on an open socket: no `onClose`, a dead transport kept
-            // as ready, and a live peer the heartbeat never closes (follow-up of #28654).
             end(.lost(writeFailure))
             return .failure(DaemonError.connectionClosed(reason: writeFailure))
         }
