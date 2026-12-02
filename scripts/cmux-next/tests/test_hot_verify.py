@@ -1449,7 +1449,7 @@ class ZigProvisionTest(unittest.TestCase):
 
 class RecycledCheckoutTest(unittest.TestCase):
     """rules_root and web_checkout move an existing worktree to the new commit instead of writing a new tree: fseventsd
-    counts every file a fresh checkout writes (cosmic-gray, 2026-12-01)."""
+    counts every file a fresh checkout writes (2026-12-01)."""
 
     def make_repo(self, root: Path) -> tuple[Path, list[str]]:
         repo = root / "repo"
