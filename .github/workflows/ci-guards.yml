@@ -2126,6 +2126,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_staging_journey_builds_bounded.py
 
+      - name: Validate registered ci stable next ui journey viewers
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_stable_next_ui_journey_viewers.py
+
       - name: Validate registered ci tui clippy seed marker rerun
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tui_clippy_seed_marker_rerun.py
