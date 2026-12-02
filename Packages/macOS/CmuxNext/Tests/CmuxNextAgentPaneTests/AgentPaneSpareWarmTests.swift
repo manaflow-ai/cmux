@@ -25,6 +25,12 @@ struct AgentPaneSpareWarmTests {
         #expect(runs.names == ["second"], "a fire an arm replaced still ran: \(runs.names)")
     }
 
+    @Test func readingIsSetOnlyWhileTheWarmReads() {
+        let warm = AgentPaneSpareWarm()
+        let during = warm.reading { warm.isReading }
+        #expect(during && !warm.isReading, "isReading was \(during) during the read and \(warm.isReading) after it")
+    }
+
     /// Blocks the main thread until the warm's deadline fired and was claimed, so its warm waits for the main actor.
     private static func holdMainUntilClaimed(_ warm: AgentPaneSpareWarm) throws {
         let limit = ContinuousClock.now + .seconds(5)

@@ -68,6 +68,7 @@ struct NewTabSparePressureTests {
         let source = ManualMemoryPressureSource()
         source.level = .normal
         let events = MemoryPressureEvents(source: source)
+        events.refresh() // the level the app starts under, as its composition root reads it (AppServices+AfterFirstFrame)
         let pool = NewTabSparePool(services: services, memoryPressure: events)
         let record = Record()
         let observation = events.observe { record.levels.append($0) }
@@ -177,9 +178,9 @@ struct NewTabSparePressureTests {
     }
 
     /// A main thread busy at launch (a loaded Mac): the launch warm's deadline fires, and its warm waits for the main
-    /// thread behind WebKit's answer, which arms the warm again. One warm runs, the latest arm's; nothing is left armed
-    /// once the spare is parked, so after the kernel's `level` event the pool reads the level only when a Cmd-T asks,
-    /// once. Before, both warms ran: the launch one made the spare and the answer's read the level after the event
+    /// thread behind WebKit's answer, which arms the warm again. One warm runs, the latest arm's, and nothing is left
+    /// armed once the spare is parked, so after the kernel's `level` event the pool reads the level only when a Cmd-T
+    /// asks, once. Before, both warms ran: the launch one made the spare and the answer's read the level after the event
     /// with no Cmd-T asking (this suite's first run, ultra2, 2026-12-02: four levels handed out where three were asked for).
     @Test(arguments: [MemoryPressureLevel.warning, .critical])
     func aWarmArmedBeforeThePressureReadsNothingAfterIt(level: MemoryPressureLevel) async throws {
@@ -195,6 +196,35 @@ struct NewTabSparePressureTests {
             #expect(cmdT() == nil, "the Cmd-T under memory pressure (\(level)) found a spare")
             await Self.until { source.reads > reads }
             #expect(source.reads == reads + 1, "the Cmd-T did not make the pool read the level once (\(source.reads - reads) reads)")
+        }
+    }
+
+    /// The kernel signals `level`, then goes back to normal with no event; a Cmd-T's warm reads normal and the spare
+    /// comes back (``aSpareComesBackWhenTheKernelNeverSignalsNormal(level:)``). That reading hands the pool normal in the
+    /// middle of its own warm, which goes on to make the spare: the normal arms no warm more, so nothing is left armed,
+    /// and when the kernel signals `level` again the pool reads the level only when a Cmd-T asks. Before, the normal
+    /// armed one more warm, which fired after the second event and read the level with no Cmd-T asking.
+    @Test(arguments: [MemoryPressureLevel.warning, .critical])
+    func aSpareThatCameBackLeavesNoWarmArmed(level: MemoryPressureLevel) async throws {
+        try await Self.withParkedSpare { rig in
+            let (pool, source, cmdT, record) = (rig.pool, rig.source, rig.cmdT, rig.record)
+            source.level = level
+            source.send(level)
+            try #require(pool.spares.isEmpty && pool.pressured, "fixture: memory pressure (\(level)) did not drop the spare")
+            source.level = .normal // and no event
+            pool.idleInput = .milliseconds(300) // an arm left by the warm fires well after the event below
+            let made = record.made.count
+            #expect(cmdT() == nil, "the first Cmd-T after the drop found a spare")
+            await Self.until { record.made.count > made && pool.spare != nil }
+            try #require(pool.spare != nil && !pool.pressured, "fixture: no spare came back after the read found normal")
+
+            source.level = level
+            source.send(level)
+            try #require(pool.spares.isEmpty && pool.pressured, "fixture: the second \(level) event did not drop the spare")
+            let reads = source.reads
+            // A condition that must stay false: the wait runs its whole bound, past a warm the read armed.
+            await Self.until({ source.reads > reads }, within: pool.idleInput * 3 + .milliseconds(100))
+            #expect(source.reads == reads, "a warm armed before the second \(level) event read the level after it, with no Cmd-T asking (\(source.reads - reads) reads)")
         }
     }
 

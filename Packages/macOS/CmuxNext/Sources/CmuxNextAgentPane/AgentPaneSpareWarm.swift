@@ -17,14 +17,23 @@ import CmuxNextWakeups
 /// ```
 @MainActor
 public final class AgentPaneSpareWarm {
-    private let timer: DemandTimer
+    private let timer = DemandTimer(owner: "NewTabSparePool.warm")
     private var monitor: Any?
     /// The latest arm: a fire of an earlier one does nothing.
     private var generation = 0
 
-    /// `owner`: the wakeup ledger's name for the deadline's fires.
-    public init(owner: String = "NewTabSparePool.warm") {
-        timer = DemandTimer(owner: owner)
+    public init() {}
+
+    /// Whether the warm reads the memory pressure level now (``reading(_:)``): a normal it reads arms no warm more, since
+    /// that warm goes on to make the spare itself. Since #72994 a reading hands normal to every subscriber, the pool's
+    /// own included, whose arm was left once the warm filled the slot and read the level after the next pressure event.
+    public private(set) var isReading = false
+
+    /// Runs `read`, the warm's memory pressure question, with ``isReading`` set.
+    public func reading<Answer>(_ read: () -> Answer) -> Answer {
+        isReading = true
+        defer { isReading = false }
+        return read()
     }
 
     /// A deadline is set and its fire is not claimed yet (tests hold the main actor until the claim).
