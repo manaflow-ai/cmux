@@ -1819,7 +1819,12 @@ impl Spawner {
             .map_err(|_| "the Chief host is stopping".to_owned())?
             .ok_or_else(|| format!("no subagent {id} with a session"))?;
         // Made on another daemon of this Chief home: read there.
-        let events = match daemon.filter(|d| Some(d) != self.agents.daemon().as_ref()) {
+        let here = self.agents.daemon();
+        let elsewhere = |d: &String| {
+            here.as_ref()
+                .is_some_and(|h| *h != *d && *h != crate::acpmux::same_daemon_key(d))
+        };
+        let events = match daemon.filter(elsewhere) {
             Some(daemon) => self.agents.events_on(&daemon, &session, 0)?,
             None => self.agents.events(&session, 0)?,
         };

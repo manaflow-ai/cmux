@@ -86,12 +86,17 @@ pub(super) fn ensure(home: &ChiefHome) -> Result<PathBuf, String> {
         start_app_acpmux(home);
     }
     let pid = spawn_brain(&brain, home, &socket, &user).map_err(|e| e.to_string())?;
-    if let Some(app) = &home.app_acpmux {
+    match &home.app_acpmux {
         // The app's Home keeps a brain marked as on its acpmux, and restarts
         // any other (ChiefAppAcpmuxMove.plan).
-        let mark = acpmux_mark_text(pid, app);
-        if let Err(error) = std::fs::write(home.acpmux_mark(), mark) {
-            eprintln!("cmux: {}: {error}", home.acpmux_mark().display());
+        Some(app) => {
+            if let Err(error) = std::fs::write(home.acpmux_mark(), acpmux_mark_text(pid, app)) {
+                eprintln!("cmux: {}: {error}", home.acpmux_mark().display());
+            }
+        }
+        // On the home's own daemon: an earlier mark would name another brain.
+        None => {
+            let _ = std::fs::remove_file(home.acpmux_mark());
         }
     }
     eprintln!(
@@ -218,22 +223,7 @@ fn spawn_brain(brain: &Path, home: &ChiefHome, socket: &Path, user: &str) -> std
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
         .unwrap_or_default();
-    let mut path_dirs: Vec<PathBuf> = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(Path::to_path_buf))
-        .into_iter()
-        .collect();
-    path_dirs
-        .extend(["bin", ".local/bin", ".bun/bin", ".cargo/bin"].iter().map(|d| user_home.join(d)));
-    path_dirs.extend(
-        ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-            .map(PathBuf::from),
-    );
-    // The caller's PATH after the bundled and usual tool directories.
-    if let Some(path) = std::env::var_os("PATH") {
-        path_dirs.extend(std::env::split_paths(&path));
-    }
-    let search_path = std::env::join_paths(path_dirs).map_err(std::io::Error::other)?;
+    let search_path = brain_search_path(&user_home, true)?;
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
     let mut command = Command::new(brain);
@@ -288,6 +278,27 @@ fn spawn_brain(brain: &Path, home: &ChiefHome, socket: &Path, user: &str) -> std
     Ok(pid)
 }
 
+/// The brain's `PATH`: this `cmux`'s folder, the person's tool folders, the
+/// system's, then (`with_caller`) the caller's `PATH`.
+fn brain_search_path(user_home: &Path, with_caller: bool) -> std::io::Result<std::ffi::OsString> {
+    let mut path_dirs: Vec<PathBuf> = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+        .into_iter()
+        .collect();
+    path_dirs
+        .extend(["bin", ".local/bin", ".bun/bin", ".cargo/bin"].iter().map(|d| user_home.join(d)));
+    path_dirs.extend(
+        ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+            .map(PathBuf::from),
+    );
+    // The caller's PATH after the bundled and usual tool directories.
+    if let Some(path) = std::env::var_os("PATH").filter(|_| with_caller) {
+        path_dirs.extend(std::env::split_paths(&path));
+    }
+    std::env::join_paths(path_dirs).map_err(std::io::Error::other)
+}
+
 /// The brain's acpmux variables (None: removed), as the app's Home gives
 /// them (cmux-home-rules `chief_brain::host::environment`): on the app's
 /// acpmux the brain is supervised, waiting for that daemon and never starting
@@ -319,21 +330,34 @@ fn start_app_acpmux(home: &ChiefHome) {
     };
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
-    let status = cmux_process::Command::new(&acpmux)
+    let user_home = cmux_tui_core::chief_brains::account_home()
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        .unwrap_or_default();
+    let _ = std::fs::create_dir_all(home.acpmux_home());
+    let mut command = cmux_process::Command::new(&acpmux);
+    command.env_clear();
+    // The person's identity and locale only, with the brain's PATH: no
+    // terminal's venv, `CMUX_*` or secrets reach the machine's daemon.
+    for key in ["USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    if let Ok(path) = brain_search_path(&user_home, false) {
+        command.env("PATH", path);
+    }
+    let status = command
         .args(["daemon", "start"])
+        .current_dir(home.acpmux_home())
+        .env("HOME", &user_home)
         .env("ACPMUX_HOME", home.acpmux_home())
         .env("ACPMUX_SOCKET", home.acpmux_socket(uid))
         // The built-in Chief presets' home, as the app starts it (#22900).
         .env("ACPMUX_CHIEF_MUX_HOME", &home.root)
-        // An agent shell's own session: never the daemon's.
-        .env_remove("ACPMUX_SESSION_ID")
-        .env_remove("ACPMUX_SESSION_NAME")
-        .env_remove("ACPMUX_SESSION_TOKEN")
-        .env_remove("ACPMUX_SESSION_TOKEN_SOCKET")
-        .env_remove("ACPMUX_SESSION_TMPDIR")
-        .env_remove("ACPMUX_HOST_NONCE")
         .stdin(cmux_process::Stdio::null())
         .stdout(cmux_process::Stdio::null())
+        .stderr(cmux_process::Stdio::null())
         .status();
     match status {
         Ok(status) if status.success() => {}

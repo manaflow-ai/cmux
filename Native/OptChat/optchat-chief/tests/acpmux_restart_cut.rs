@@ -26,10 +26,12 @@ fn serve(listener: UnixListener) {
                     let req: Value = serde_json::from_str(&line).unwrap();
                     let id = req["id"].clone();
                     let answer = match req["method"].as_str().unwrap_or_default() {
-                        "session/prompt" if req["params"]["prompt"][0]["text"] == "refuse" => json!({
-                            "jsonrpc": "2.0", "id": id,
-                            "error": {"code": -32000, "message": "the harness refused the prompt"},
-                        }),
+                        "session/prompt" if req["params"]["prompt"][0]["text"] == "refuse" => {
+                            json!({
+                                "jsonrpc": "2.0", "id": id,
+                                "error": {"code": -32000, "message": "the harness refused the prompt"},
+                            })
+                        }
                         "session/prompt" => json!({
                             "jsonrpc": "2.0", "id": id,
                             "error": {
@@ -42,7 +44,9 @@ fn serve(listener: UnixListener) {
                                 },
                             },
                         }),
-                        "_acpmux/sessions" => json!({"jsonrpc": "2.0", "id": id, "result": {"sessions": []}}),
+                        "_acpmux/sessions" => {
+                            json!({"jsonrpc": "2.0", "id": id, "result": {"sessions": []}})
+                        }
                         _ => json!({"jsonrpc": "2.0", "id": id, "result": {}}),
                     };
                     if id.is_null() {
@@ -78,12 +82,18 @@ fn linked() -> (tempfile::TempDir, Arc<Acpmux>) {
 fn end_of(acpmux: &Acpmux, text: &str) -> TurnSignal {
     let (tx, rx) = channel();
     acpmux
-        .start_prompt("s-1", vec![json!({"type": "text", "text": text})], "p-1", tx)
+        .start_prompt(
+            "s-1",
+            vec![json!({"type": "text", "text": text})],
+            "p-1",
+            tx,
+        )
         .unwrap();
     loop {
-        match rx.recv_timeout(common::WAIT).unwrap() {
-            end @ (TurnSignal::Done(_) | TurnSignal::Lost) => return end,
-            _ => {}
+        if let end @ (TurnSignal::Done(_) | TurnSignal::Lost) =
+            rx.recv_timeout(common::WAIT).unwrap()
+        {
+            return end;
         }
     }
 }

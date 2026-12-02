@@ -377,17 +377,21 @@ fn cmux_chief_starts_nightlys_brain_on_the_apps_acpmux() {
         brain_acpmux_env(home, 501).into_iter().collect()
     };
     let nightly = BuildIdentity::new(Some("com.cmuxterm.app.nightly"), None);
-    let named = |key: &str| {
-        (key == "CMUX_CHIEF_HOME").then(|| "/Users/a/.cmux/chief/default".to_owned())
-    };
+    let named =
+        |key: &str| (key == "CMUX_CHIEF_HOME").then(|| "/Users/a/.cmux/chief/default".to_owned());
+    let work =
+        |key: &str| (key == "CMUX_CHIEF_HOME").then(|| "/Users/a/.cmux/chief/work".to_owned());
     let homes = [
         ChiefHome::resolve_for(None, |_| None, user, cwd, Some(&nightly)),
         ChiefHome::resolve_for(None, |_| None, user, cwd, None),
         // A Chief's own turn names the home (CMUX_CHIEF_HOME).
         ChiefHome::resolve_for(None, named, user, cwd, Some(&nightly)),
+        // ...another account's home, named with no CMUX_NEXT_CHIEF_ACCOUNT.
+        ChiefHome::resolve_for(None, work, user, cwd, Some(&nightly)),
     ];
-    for (build, home) in [0, 1, 2].into_iter().zip(homes) {
-        assert_eq!(home.root, PathBuf::from("/Users/a/.cmux/chief/default"));
+    for (build, home) in [0, 1, 2, 3].into_iter().zip(homes) {
+        let account = if build == 3 { "work" } else { "default" };
+        assert_eq!(home.root, PathBuf::from("/Users/a/.cmux/chief").join(account));
         let env = env_of(&home);
         assert_eq!(env["ACPMUX_HOME"].as_deref(), Some("/Users/a/.acpmux"), "{build:?}");
         assert_eq!(env["ACPMUX_SOCKET"].as_deref(), Some("/Users/a/.acpmux/acpmux.sock"));
@@ -418,7 +422,11 @@ fn the_acpmux_socket_follows_acpmux_length_rule() {
     use super::home::ChiefHome;
     let short = ChiefHome { root: "/h/c".into(), isolated: true, app_acpmux: None };
     assert_eq!(short.acpmux_socket(501), std::path::PathBuf::from("/h/c/acpmux/acpmux.sock"));
-    let long = ChiefHome { root: format!("/{}", "x".repeat(100)).into(), isolated: true, app_acpmux: None };
+    let long = ChiefHome {
+        root: format!("/{}", "x".repeat(100)).into(),
+        isolated: true,
+        app_acpmux: None,
+    };
     let socket = long.acpmux_socket(501).to_string_lossy().into_owned();
     assert!(socket.starts_with("/tmp/acpmux-501/") && socket.ends_with(".sock"), "{socket}");
 }

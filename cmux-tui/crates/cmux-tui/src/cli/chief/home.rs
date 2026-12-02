@@ -121,11 +121,19 @@ impl ChiefHome {
         // split one Chief over two daemons, and each host called the other
         // daemon's live subagents gone (2026-12-01).
         let chief_base = user_home.join(".cmux/chief");
-        let shared = standardized(&chief_base.join(&account));
+        // NIGHTLY's account homes are `~/.cmux/chief/<account>`; every other
+        // build's home there is named by its bundle id or build key, which
+        // has dots, and `isolated/` holds test homes.
+        let nightly_account = |root: &Path| {
+            root.parent() == Some(chief_base.as_path())
+                && root
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n != "isolated" && !n.contains('.'))
+        };
         let app_acpmux_of = |root: &Path| {
-            (!own_acpmux && root == shared).then(|| {
-                BuildIdentity::new(Some(NIGHTLY_BUNDLE_ID), None).acpmux_home(user_home)
-            })
+            (!own_acpmux && nightly_account(root))
+                .then(|| BuildIdentity::new(Some(NIGHTLY_BUNDLE_ID), None).acpmux_home(user_home))
         };
         if let Some(path) = given {
             let absolute = if path.is_absolute() { path } else { cwd.join(path) };
@@ -156,14 +164,12 @@ impl ChiefHome {
             .and_then(|_| value("CMUX_NEXT_CHIEF_BUILD_ID"))
             .map(|id| BuildIdentity::new(Some(&id), None));
         let build = named.as_ref().or(app);
-        let name = match build
-            .filter(|b| b.bundle_id().is_some_and(has_own_home))
-            .and_then(folder_name)
-        {
-            None => account,
-            Some(id) if account == "default" => id,
-            Some(id) => format!("{id}.{account}"),
-        };
+        let name =
+            match build.filter(|b| b.bundle_id().is_some_and(has_own_home)).and_then(folder_name) {
+                None => account,
+                Some(id) if account == "default" => id,
+                Some(id) => format!("{id}.{account}"),
+            };
         let root = standardized(&base.join(name));
         let app_acpmux = app_acpmux_of(&root);
         Self { root, isolated: false, app_acpmux }

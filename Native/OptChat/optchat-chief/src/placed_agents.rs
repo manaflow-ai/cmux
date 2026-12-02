@@ -216,8 +216,8 @@ impl AgentPort for PlacedPort {
     fn daemon(&self) -> Option<String> {
         self.home.daemon()
     }
-    fn daemon_answers(&self, daemon: &str) -> bool {
-        self.home.daemon_answers(daemon)
+    fn session_on(&self, daemon: &str, id: &str) -> Result<Option<SessionSummary>, String> {
+        self.home.session_on(daemon, id)
     }
     fn events_on(
         &self,
