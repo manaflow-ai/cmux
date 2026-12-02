@@ -2,9 +2,11 @@
 # phone-visible acpmux schemas on the landing tree with the lightweight API crate.
 [step.phone-acpmux-snapshot]
 job = "linux"
+tier = "push"
 land_gate = true
 timeout = 600
 title = "The phone acpmux snapshot matches the protocol IR"
+about = "cmux-mobile-api's phone-visible acpmux schemas match the committed protocol IR"
 needs = ["rust"]
 inputs = [
   "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
