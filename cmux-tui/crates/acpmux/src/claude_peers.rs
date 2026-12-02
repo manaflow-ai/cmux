@@ -218,7 +218,6 @@ pub fn from_address(sender: &str) -> String {
 /// `CLAUDE_CODE_MESSAGING_TOKEN`, good only while the process `pid` that exported it runs with the
 /// inbox at `socket`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(test, derive(Default))]
 pub struct ChildToken {
     pub pid: u32,
     pub socket: PathBuf,

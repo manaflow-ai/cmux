@@ -67,11 +67,13 @@ async fn a_registered_chat_whose_inbox_socket_is_gone_fails_and_marks_unreachabl
     crate::hub::register::mark_registered_for_test(&session.id);
 
     let acpmux_home = crate::config::home();
-    let mut kept = crate::claude_peers::ChildToken::default();
-    kept.pid = pid;
-    kept.socket = sock.clone();
-    kept.token = "test-child-token".into();
-    kept.started = started;
+    let kept: crate::claude_peers::ChildToken = serde_json::from_value(json!({
+        "pid": pid,
+        "socket": sock,
+        "token": "test-child-token",
+        "started": started,
+    }))
+    .unwrap();
     crate::claude_peers::save_token(&acpmux_home, &session.id, &kept).unwrap();
     struct CleanToken(PathBuf, String);
     impl Drop for CleanToken {
