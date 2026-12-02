@@ -8,8 +8,8 @@ import CmuxNextDesign
 /// - the displayed panes' views post no frame notices (``FrameNoticeHold``): a tick's commit skips AppKit's titlebar
 ///   drag-shape walk, and the Chromium fork's page tracker runs once a page, not once more for each of its ancestors;
 ///   each moved view posts once at the end;
-/// - a Chromium page joins the window's resize fence (`CEFHostView.paneResizeGestureDidChange`): the render server shows
-///   each tick with the page's frame at its new size and the main thread waits for nothing;
+/// - a Chromium page trails its pane and nothing waits for it (`CEFHostView.paneResizeGestureDidChange`): it joins the
+///   window's resize fence only when `CMUX_CEF_RESIZE_FENCE=1` turns the fence on, as a measured arm;
 /// - a terminal asks the grid its new size fits and sends it at most once a refresh (`TerminalHostView+PaneMotion`), the
 ///   newest at the end.
 ///

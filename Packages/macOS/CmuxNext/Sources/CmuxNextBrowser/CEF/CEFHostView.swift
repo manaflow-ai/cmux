@@ -445,7 +445,7 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     /// on: the page keeps the size it had when the slide began and lays out once at the landing
     /// (``holdPageForContentAreaMotion()``, ``paneMotionDidSettle()``). True from the slide's first layout to its landing.
     var pageSlideHold = false
-    /// The size the page took ahead of its pane's next layout commit, on an engine with no resize fence
+    /// The size the page took ahead of its pane's next layout commit, with the resize fence off
     /// (`CEFTabContentView+PaneCommit`); nil otherwise. The page holds it (``heldPageSize``) until this view takes a
     /// new size (the commit showed), the change goes, or its wait lets it go.
     var commitAheadSize: CGSize?
@@ -631,9 +631,9 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     /// the page's own background beside it. It lays out once when the drag lands. Only a plain page
     /// holds: a docked DevTools, a side panel or a device fit lay out as before.
     ///
-    /// With `dragResize` at `resizeSync` or `motion.frameOwner.pages` on (S5, fork API 27) the page lays out live instead,
-    /// and each page window over the pane (the page's, a docked DevTools') holds every app frame of the drag and its
-    /// landing for its frame at the new size, up to a bounded deadline (`CEFLayerHosting.paneResizeDrag`).
+    /// With `dragResize` at `resizeSync` or `motion.frameOwner.pages` on (S5, fork API 27) the page lays out live
+    /// and trails its pane: a page window over the pane (the page's, a docked DevTools') waits for its frame at the new
+    /// size only when `CMUX_CEF_DRAG_RESIZE_SYNC_MS` gives it a deadline (`CEFLayerHosting.paneResizeDrag`).
     func paneResizeGestureDidChange(active: Bool) {
         guard active else {
             endPageSync(.drag)
