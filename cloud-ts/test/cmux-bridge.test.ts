@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
-import { promptText, repoOf } from "../apps/cmux-bridge/src/bridge.ts";
+import { gitRepoOf, promptText, repoOf, splitModel } from "../apps/cmux-bridge/src/bridge.ts";
 import { start } from "../server/control/src/main.ts";
 
 // The cmux bridge as cmux runs it: a harness process speaking ACP on stdio, here against a real
@@ -166,9 +166,11 @@ test("the chat's picks ride in the thread's start: agent, model, effort, mode, s
     configOptions: { id: string; currentValue: string }[];
   }>("session/new", { cwd: "github:acme/paint@main", mcpServers: [] });
   expect(made.models.availableModels.map((m) => m.modelId)).toEqual(["model-a", "model-b"]);
-  expect(made.configOptions.map((o) => o.id)).toEqual(["effort", "cloud_agent", "cloud_machine_size"]);
+  expect(made.configOptions.map((o) => o.id)).toEqual(["effort", "cloud_machine_size"]);
   const sessionId = made.sessionId;
-  await b.peer.request("session/set_model", { sessionId, modelId: "model-b" });
+  // A model id may name the agent too: the last pick before the first prompt is what runs.
+  await b.peer.request("session/set_model", { sessionId, modelId: "claude/default" });
+  await b.peer.request("session/set_model", { sessionId, modelId: "echo/model-b" });
   await b.peer.request("session/set_mode", { sessionId, modeId: "plan" });
   await b.peer.request("session/set_config_option", { sessionId, configId: "effort", value: "high" });
   await b.peer.request("session/set_config_option", { sessionId, configId: "cloud_machine_size", value: "md" });
@@ -180,6 +182,7 @@ test("the chat's picks ride in the thread's start: agent, model, effort, mode, s
   const after = await b.peer.request<{ configOptions: { id: string }[] }>("session/set_mode", { sessionId, modeId: "default" });
   expect(after.configOptions.map((o) => o.id)).toEqual(["effort"]);
   await expect(b.peer.request("session/set_config_option", { sessionId, configId: "cloud_machine_size", value: "lg" })).rejects.toThrow(/fixed/);
+  await expect(b.peer.request("session/set_model", { sessionId, modelId: "codex/other" })).rejects.toThrow(/start a new chat for codex/);
   b.stop();
 }, 30_000);
 
@@ -241,4 +244,31 @@ test("prompt blocks become one text; a github: folder names the repository to cl
   expect(repoOf("github:acme/paint")).toEqual({ owner: "acme", name: "paint" });
   expect(repoOf("github:acme/paint@feat/x")).toEqual({ owner: "acme", name: "paint", ref: "feat/x" });
   expect(repoOf("/Users/me/src/paint")).toBeUndefined();
+  expect(splitModel("claude/sonnet")).toEqual(["claude", "sonnet"]);
+  expect(splitModel("codex/default")).toEqual(["codex", undefined]);
+  expect(splitModel("zai/glm")).toEqual([undefined, "zai/glm"]);
+  expect(splitModel("sonnet")).toEqual([undefined, "sonnet"]);
+});
+
+test("a chat started in a checkout names its GitHub repository and pushed branch for the machine to clone", async () => {
+  const repo = `${dir}/checkout`;
+  mkdirSync(repo, { recursive: true });
+  const run = (...args: string[]) => Bun.spawnSync(["git", "-C", repo, ...args], { stdout: "ignore", stderr: "ignore" });
+  run("init", "-q");
+  expect(gitRepoOf(repo)).toBeUndefined();
+  run("remote", "add", "origin", "git@github.com:acme/paint.git");
+  expect(gitRepoOf(repo)).toEqual({ owner: "acme", name: "paint" });
+  run("remote", "set-url", "origin", "https://github.com/acme/paint");
+  expect(gitRepoOf(repo)).toEqual({ owner: "acme", name: "paint" });
+  expect(gitRepoOf(`${dir}/not-there`)).toBeUndefined();
+
+  const b = bridge();
+  await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+  const { sessionId } = await b.peer.request<{ sessionId: string }>("session/new", { cwd: repo, mcpServers: [] });
+  const r = await prompt(b, sessionId, "Reply with exactly: ok");
+  const t = app.control.getThread((r._meta["cmux.cloud"] as { threadId: string }).threadId)!;
+  expect(t.repo).toEqual({ owner: "acme", name: "paint" });
+  // The folder is this computer's: the machine is never told to work in it.
+  expect(t.cwd).toBeNull();
+  b.stop();
 });

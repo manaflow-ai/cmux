@@ -64,7 +64,7 @@ const AGENTS: AgentKind[] = ["claude", "codex", "echo"];
 const STOPS = new Set(["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"]);
 
 /** Config option ids the bridge offers beside ACP's own mode and model. */
-export const OPTION = { agent: "cloud_agent", size: "cloud_machine_size", effort: "effort" } as const;
+export const OPTION = { size: "cloud_machine_size", effort: "effort" } as const;
 
 type Turn = {
   resolve: (r: Json) => void;
@@ -177,17 +177,16 @@ export class Bridge {
   }
 
   private async newSession(p: Json) {
-    const meta = startMeta(p._meta);
     const cwd = typeof p.cwd === "string" ? p.cwd : undefined;
     const id = `cv2_${crypto.randomUUID().replaceAll("-", "")}`;
     const rec: SessionRecord = {
-      agent: meta.agent ?? this.o.agent,
-      model: meta.model,
-      effort: meta.effort,
-      mode: meta.mode ?? "default",
-      size: meta.size ?? this.o.size,
+      agent: this.o.agent,
+      mode: "default",
+      size: this.o.size,
       cwd,
-      repo: meta.repo ?? repoOf(cwd),
+      // The chat's folder on this computer names what the machine clones: the folder itself is
+      // not copied (docs/composer-integration.md, "needs from v2").
+      repo: repoOf(cwd) ?? gitRepoOf(cwd),
       createdAt: Date.now(),
     };
     this.store.put(id, rec);
@@ -207,11 +206,20 @@ export class Bridge {
     const opts = await this.cloudOptions();
     const agent = opts?.agents?.find((a) => a.id === s.agent);
     type Model = NonNullable<NonNullable<CloudOptions["agents"]>[number]["models"]>[number];
-    const models: Model[] = agent?.models ?? (this.o.models ?? []).map((id) => ({ id, name: id }));
-    const modes = agent?.modes?.map((m) => ({ id: m.id, name: m.name ?? m.id })) ?? MODES;
-    const model = s.model ?? agent?.defaultModel ?? models[0]?.id;
-    const efforts = models.find((m) => m.id === model)?.efforts ?? EFFORTS;
+    // One picker lists every agent's models, each id `<agent>/<model>`: picking a model picks
+    // the agent the machine runs. Once the thread exists only its own agent's models stay.
     const started = Boolean(s.threadId);
+    const listed = (opts?.agents ?? []).filter((a) => !started || a.id === s.agent);
+    const models: Model[] = listed.length
+      ? listed.flatMap((a) => (a.models ?? []).map((m) => ({ ...m, id: `${a.id}/${m.id}`, name: m.name ?? m.id })))
+      : (this.o.models ?? []).map((id) => ({ id, name: id }));
+    const modes = agent?.modes?.map((m) => ({ id: m.id, name: m.name ?? m.id })) ?? MODES;
+    const picked = s.model ?? agent?.defaultModel;
+    const model =
+      picked === undefined
+        ? models[0]?.id
+        : (models.find((m) => m.id === `${s.agent}/${picked}` || m.id === picked)?.id ?? `${s.agent}/${picked}`);
+    const efforts = models.find((m) => m.id === model)?.efforts ?? EFFORTS;
     const select = (id: string, name: string, category: string, value: string, values: { value: string; name: string }[]) => ({
       id,
       name,
@@ -233,17 +241,10 @@ export class Bridge {
           s.effort ?? "medium",
           efforts.map((e) => ({ value: e, name: e })),
         ),
-        // Which agent and how big a machine are picks of the start: fixed once the thread exists.
+        // How big a machine is a pick of the start: fixed once the thread exists.
         ...(started
           ? []
           : [
-              select(
-                OPTION.agent,
-                "Cloud agent",
-                "cloud",
-                s.agent,
-                (opts?.agents?.map((a) => a.id) ?? AGENTS).map((a) => ({ value: a, name: a })),
-              ),
               select(
                 OPTION.size,
                 "Machine size",
@@ -267,21 +268,29 @@ export class Bridge {
     };
   }
 
-  private async setOption(p: Json, key: "mode" | "model" | "effort" | "agent" | "size", value: string) {
+  private async setOption(p: Json, key: "mode" | "model" | "effort" | "size", value: string) {
     const s = this.session(p);
     if (!value) throw new RpcError(-32602, `no ${key} given`);
-    if ((key === "agent" || key === "size") && s.threadId) throw new RpcError(-32602, `the chat's ${key} is fixed once it has started`);
+    if (key === "size" && s.threadId) throw new RpcError(-32602, "the chat's machine size is fixed once it has started");
+    let sent = value;
     if (key === "mode") s.mode = value as PermissionMode;
-    else if (key === "model") s.model = value;
-    else if (key === "effort") s.effort = value as Effort;
-    else if (key === "agent") s.agent = value as AgentKind;
+    else if (key === "model") {
+      // `<agent>/<model>` picks the agent too; `<agent>/default` is the agent's own default model.
+      const [agent, model] = splitModel(value);
+      if (agent && agent !== s.agent) {
+        if (s.threadId) throw new RpcError(-32602, `this chat runs ${s.agent}; start a new chat for ${agent}`);
+        s.agent = agent;
+      }
+      s.model = model;
+      sent = model ?? "";
+    } else if (key === "effort") s.effort = value as Effort;
     else s.size = value as MachineSize;
     this.persist(s);
-    if (s.threadId && (key === "mode" || key === "model" || key === "effort")) {
+    if (s.threadId && sent && key !== "size") {
       // A running thread's pick changes on the machine ("needs from v2"); until the route
-      // exists the pick is kept here and the answer says it did not reach the machine.
+      // exists the pick is kept here and the log says it did not reach the machine.
       try {
-        await this.client.call("POST", `/v1/threads/${s.threadId}/options`, { [key]: value });
+        await this.client.call("POST", `/v1/threads/${s.threadId}/options`, { [key]: sent });
       } catch (e) {
         if (!(e instanceof CloudError) || e.status !== 404) throw new RpcError(-32603, (e as Error).message);
         this.log(`thread options route missing: ${key} kept locally`);
@@ -294,7 +303,6 @@ export class Bridge {
     const id = String(p.configId ?? p.optionId ?? "");
     const value = String(p.value ?? "");
     if (id === OPTION.effort) return this.setOption(p, "effort", value);
-    if (id === OPTION.agent) return this.setOption(p, "agent", value);
     if (id === OPTION.size) return this.setOption(p, "size", value);
     if (id === "mode") return this.setOption(p, "mode", value);
     if (id === "model") return this.setOption(p, "model", value);
@@ -318,14 +326,13 @@ export class Bridge {
     const turn = s.turn!;
     try {
       if (!s.threadId) {
-        const meta = startMeta(p._meta);
         const req: CreateThreadRequest = {
           prompt: text,
-          agent: meta.agent ?? s.agent,
-          model: meta.model ?? s.model,
-          effort: meta.effort ?? s.effort,
-          mode: meta.mode ?? s.mode,
-          size: meta.size ?? s.size,
+          agent: s.agent,
+          model: s.model,
+          effort: s.effort,
+          mode: s.mode,
+          size: s.size,
           ...(s.repo ? { repo: s.repo } : {}),
         };
         const thread = await this.client.createThread(req);
@@ -524,26 +531,38 @@ export class Bridge {
 
 // ---------- helpers ----------
 
-/** Picks a caller may send with `session/new` or the first prompt under `_meta["cmux.cloud"]`. */
-function startMeta(meta: unknown): { agent?: AgentKind; model?: string; effort?: Effort; mode?: PermissionMode; size?: MachineSize; repo?: RepoRef } {
-  const m = (meta as Json | undefined)?.["cmux.cloud"] as Json | undefined;
-  if (!m || typeof m !== "object") return {};
-  const str = (k: string) => (typeof m[k] === "string" && m[k] ? (m[k] as string) : undefined);
-  const repo = m.repo as RepoRef | undefined;
-  return {
-    agent: str("agent") as AgentKind | undefined,
-    model: str("model"),
-    effort: str("effort") as Effort | undefined,
-    mode: str("mode") as PermissionMode | undefined,
-    size: str("size") as MachineSize | undefined,
-    repo: repo && typeof repo.owner === "string" && typeof repo.name === "string" ? repo : undefined,
-  };
+/** `<agent>/<model>` as its agent and model; a bare id is a model of the chat's agent. */
+export function splitModel(id: string): [AgentKind | undefined, string | undefined] {
+  const slash = id.indexOf("/");
+  const head = slash < 0 ? "" : id.slice(0, slash);
+  if (!(AGENTS as string[]).includes(head)) return [undefined, id];
+  const model = id.slice(slash + 1);
+  return [head as AgentKind, model && model !== "default" ? model : undefined];
 }
 
 /** cmux names a GitHub repository to clone as the folder `github:owner/name[@ref]`. */
 export function repoOf(cwd: string | undefined): RepoRef | undefined {
   const m = /^github:([\w.-]+)\/([\w.-]+?)(?:@(.+))?$/.exec(cwd ?? "");
   return m ? { owner: m[1]!, name: m[2]!, ...(m[3] ? { ref: m[3] } : {}) } : undefined;
+}
+
+/** The GitHub repository a folder on this computer is a checkout of, at its pushed branch. */
+export function gitRepoOf(cwd: string | undefined): RepoRef | undefined {
+  if (!cwd?.startsWith("/")) return undefined;
+  const git = (...args: string[]) => {
+    try {
+      const r = Bun.spawnSync(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "ignore" });
+      return r.exitCode === 0 ? r.stdout.toString().trim() : "";
+    } catch {
+      return "";
+    }
+  };
+  const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(git("config", "--get", "remote.origin.url"));
+  if (!m) return undefined;
+  // Only a branch the remote has can be cloned there.
+  const upstream = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}");
+  const ref = upstream.startsWith("origin/") ? upstream.slice("origin/".length) : undefined;
+  return { owner: m[1]!, name: m[2]!, ...(ref ? { ref } : {}) };
 }
 
 /** A prompt's content blocks as the one text the thread takes. */

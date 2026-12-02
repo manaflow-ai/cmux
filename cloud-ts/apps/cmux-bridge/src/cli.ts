@@ -119,9 +119,12 @@ async function term(f: Record<string, string | true>) {
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
   process.stdout.on("resize", () => live.send({ op: "term.resize", termId, ...size() }));
   process.stdin.on("data", (d: Buffer) => live.send({ op: "term.input", termId, data: d.toString("base64") }));
+  // Piped input ended: the shell may still be printing, so its own exit ends this, within a bound.
   process.stdin.on("end", () => {
-    live.send({ op: "term.close", termId });
-    done(0);
+    setTimeout(() => {
+      live.send({ op: "term.close", termId });
+      done(0);
+    }, 5000);
   });
 }
 
