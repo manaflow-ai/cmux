@@ -153,9 +153,8 @@ pub fn fallback_op(op: &str, code: &str, message: &str) -> Option<&'static str> 
     // which the Cloud app server passes on as `cmux.cloud.invalid_args`: production answered every start this way on
     // 2026-12-01 22:47Z (build b1a0cc25), and none of the texts above matched, so no start fell back.
     let unknown_op = message
-        .find("unknown op cloud.machine.place")
-        .map(|at| &message[at + "unknown op cloud.machine.place".len()..])
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', ')', ',', ';', '.']));
+        .split_once("unknown op cloud.machine.place")
+        .is_some_and(|(_, rest)| rest.is_empty() || rest.starts_with([' ', ')', ',', ';', '.']));
     (unknown_code || unknown_text || unknown_op).then_some(CREATE_OP)
 }
 
