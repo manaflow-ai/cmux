@@ -7,10 +7,12 @@
 job = "linux"
 timeout = 300
 title = "AppKit subclasses carry no unimplemented-initializer traps"
-about = "check-appkit-init-traps.py: no Swift AppKit subclass (NSTextView, NSView, NSCell, NSViewController, NSWindowController) calls a forwarding convenience super.init from a designated init without overriding the superclass's designated initializer (SIGTRAP in _swift_stdlib_reportUnimplementedInitializer, cmux#71504/#72356)"
+about = "check-appkit-init-traps.py: no Swift AppKit subclass (NSTextView, NSView, NSCell, NSViewController, NSWindowController) calls a forwarding convenience super.init from a designated init without overriding the superclass's designated initializer, and no NSMenuItem/NSMenu/NSToolbarItem/NSShadow/NSBezierPath subclass declares its own designated init without overriding the one AppKit's copy reaches (SIGTRAP in _swift_stdlib_reportUnimplementedInitializer, cmux#71504/#72356/#72444)"
 land_gate = true
 inputs = [
   "Packages/macOS/**/*.swift",
+  "Packages/Shared/**/*.swift",
+  "Packages/iOS/**/*.swift",
   "scripts/cmux-next/check-appkit-init-traps.py",
   "scripts/cmux-next/tests/test_check_appkit_init_traps.py",
 ]

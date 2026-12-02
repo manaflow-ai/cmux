@@ -67,7 +67,6 @@ extension InputVerificationService {
                                                                         restoredTo: giveBack.restoredTo))
         })
         keyboardGuard = guardian
-        host.stopped = { [weak guardian] in guardian?.isEnabled == false }
         if relaunchOnly {
             logger.notice("update relaunch: staying behind \(relaunch?.frontmostBundleID ?? "the frontmost app", privacy: .public)")
             guardian.onUserChose = { [weak self] in self?.endRelaunchBehind("user activated") }
