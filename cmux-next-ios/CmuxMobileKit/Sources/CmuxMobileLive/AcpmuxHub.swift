@@ -43,10 +43,13 @@ enum ChatPromptClock {
 @MainActor
 @Observable
 public final class AcpmuxHub {
-    /// Every chat the watch reported, newest page first (`AcpmuxHub+SessionPages.swift`): ready
-    /// with the first page, the rest read after it.
+    /// The chats the watch reported, newest page first (`AcpmuxHub+SessionPages.swift`): ready
+    /// with the first page, the rest read after it. At most ``AcpmuxSessionCap/limit`` of them
+    /// (`AcpmuxHub+SessionCap.swift`): open, pinned and waiting chats, then the newest.
     public internal(set) var sessions: [String: AcpmuxSession] = [:] {
         didSet {
+            // Rows let go for the cap are no change of any chat (``capSessions()``).
+            guard !evicting else { return }
             listRevision &+= 1
             sessionChanges.note(listRevision, noting)
             noting = nil
@@ -143,9 +146,29 @@ public final class AcpmuxHub {
     /// acpmux dropped notices since this connection's watch began (`_acpmux/lagged` with
     /// `dropped`): a chat's notice may be lost, so the rest's end lets no chat go on its account.
     @ObservationIgnored var droppedSinceWatch = false
-    /// Every chat of the Mac is in `sessions` (the whole list was read on this connection). A
-    /// chat not in `sessions` before then may be one of the older ones still being read.
+    /// Every chat of the Mac is in `sessions` (the whole list was read on this connection, and
+    /// none let go for the cap since). A chat not in `sessions` otherwise may be one of the older
+    /// ones still being read, or one the cap let go (``isMissing(_:)`` says it is gone).
     public internal(set) var listWhole = false
+    /// Every row in `sessions` is current to `listCursor`: listed, read by id or told on this
+    /// connection, or followed since. A follow from the cursor keeps them current, whether the
+    /// hub holds every chat (`listWhole`) or a capped set (``AcpmuxSessionCap``).
+    @ObservationIgnored var listCurrent = false
+    /// The list's later pages are being read on this connection (``readRest(after:on:firstPage:timeout:)``):
+    /// pinned chats wait for its end, which reads the ones it did not list.
+    @ObservationIgnored var readingRest = false
+    /// The write of `sessions` under way only lets rows go for the cap (``capSessions()``).
+    @ObservationIgnored var evicting = false
+    /// Rows let go for the cap since launch (tests, telemetry).
+    @ObservationIgnored var evictedCount = 0
+    /// When a notice last told the hub of each held chat: the cap keeps what it heard of last.
+    @ObservationIgnored var heard: [String: Date] = [:]
+    /// The ids screens pin (``pin(_:for:)``).
+    @ObservationIgnored var pins = AcpmuxSessionPins()
+    /// Pinned ids the Mac has no chat for (``isMissing(_:)``); observed: a screen says so.
+    var missingIDs: Set<String> = []
+    /// Pinned ids being read by id (``isResolving(_:)``); observed: a screen waits on them.
+    var resolvingIDs: Set<String> = []
     /// The list position the hub's rows are current to, across its connections
     /// (`AcpmuxHub+ListFollow.swift`): a reconnect with the whole list held reads only the rows
     /// changed since it.
@@ -233,6 +256,10 @@ public final class AcpmuxHub {
         /// The sessions a follow from the list cursor changed (a reconnect, a refresh, a watch that
         /// dropped notices); every other session stands.
         case sessionsChanged(AcpmuxFollowed)
+        /// Sessions read by id because a screen pinned them (``AcpmuxHub/pin(_:for:)``): their rows
+        /// as the Mac has them now. Not news about them (the Feed adds no card); every other
+        /// session stands.
+        case sessionsRead([AcpmuxSession])
     }
 
     private struct WeakSource { weak var source: AcpmuxSessionSource? }
@@ -269,12 +296,16 @@ public final class AcpmuxHub {
         restOfList = nil
         offScreenCatchUp?.cancel()
         offScreenCatchUp = nil
-        // The whole list held at a cursor: the next watch follows from it.
-        let following = listWhole ? listCursor.position : nil
+        // The rows held current at a cursor (the whole list, or a capped set): the next watch
+        // follows from it.
+        let following = listCurrent ? listCursor.position : nil
+        let wasWhole = listWhole
         toldSinceWatch = []
         purgedSinceWatch = []
         droppedSinceWatch = false
         listWhole = false
+        listCurrent = false
+        readingRest = false
         deltas = AcpmuxDeltas()
         if let old = connection { Task { await old.close() } }
         connection = nil
@@ -345,7 +376,7 @@ public final class AcpmuxHub {
             let page = try await Self.reply(connection, pageID, "_acpmux/watch", timeout: requestTimeout)
             if let follow = AcpmuxListFollow(page) {
                 guard !(await connection.isClosed), self.connection === connection else { return }
-                try await followed(follow, on: connection, requestTimeout: requestTimeout)
+                try await followed(follow, on: connection, requestTimeout: requestTimeout, wasWhole: wasWhole)
                 return
             }
             let first = (rows: try AcpmuxConnection.pageRows(page), cursor: try AcpmuxConnection.nextCursor(page))
@@ -370,9 +401,14 @@ public final class AcpmuxHub {
                 onWatchEvent?(.sessionsLoaded(Array(next.values)))
             }
             if let cursor = first.cursor {
+                readingRest = true
                 restOfList = Task { [weak self] in
                     await self?.readRest(after: cursor, on: connection, firstPage: firstIDs, timeout: requestTimeout)
                 }
+            } else {
+                // The whole list: a pinned chat it does not hold is missing.
+                listCurrent = true
+                resolvePins()
             }
             // With a cursor, only the page's chats: older rows kept from the last connection carry
             // a stale `lastSeq`; the rest seeds the others once read.
@@ -472,10 +508,13 @@ public final class AcpmuxHub {
         }
     }
 
-    /// The watch followed the cursor (``bind(_:requestTimeout:until:)``): the hub held the whole list
-    /// at it, so it lays the changed rows over it and is ready, whole, with no page read. Asks are
-    /// seeded only in the chats that changed: the others' are known already (seeded or notified).
-    private func followed(_ follow: AcpmuxListFollow, on connection: AcpmuxConnection, requestTimeout: Duration) async throws {
+    /// The watch followed the cursor (``bind(_:requestTimeout:until:)``): the hub held its rows
+    /// current at it (the whole list, or a capped set), so it lays the changed rows over them and
+    /// is ready with no page read; whole again only if it was whole and the cap let none go. Asks
+    /// are seeded only in the chats that changed: the others' are known already (seeded or notified).
+    private func followed(_ follow: AcpmuxListFollow, on connection: AcpmuxConnection, requestTimeout: Duration,
+                          wasWhole: Bool) async throws {
+        let evictedBefore = evictedCount
         var changed = AcpmuxFollowed()
         lay(follow, into: &changed)
         var more = follow.more
@@ -488,8 +527,10 @@ public final class AcpmuxHub {
             lay(next, into: &changed)
             more = next.more
         }
-        // Cut short, the list is not known whole: the next connection reads it from its first page.
-        listWhole = !more
+        // Cut short, the rows are not known current: the next connection reads the list from its
+        // first page.
+        listCurrent = !more
+        listWhole = !more && wasWhole && evictedCount == evictedBefore
         isReady = true
         lastError = nil
         let waiters = readyWaiters
@@ -504,6 +545,7 @@ public final class AcpmuxHub {
         ], detail: capabilities.sorted().joined(separator: ","))
         linkUpOnScreenFirst(connection)
         onWatchEvent?(.sessionsChanged(changed))
+        resolvePins()
         await seedPending(connection, requestTimeout: requestTimeout, among: Set(changed.changed.keys))
         try Task.checkCancellation()
     }
@@ -866,8 +908,13 @@ public final class AcpmuxHub {
         guard listCursor.admits(session.id, listSeq: AcpmuxListCursor.seq(params["listSeq"])) else { return }
         let kind = params["recordKind"]?.stringValue ?? params["kind"]?.stringValue ?? ""
         let changed = kind == "purged" || sessions[session.id] != session
+        let added = sessions[session.id] == nil
         setSession(session.id, session)
         toldSinceWatch.insert(session.id)
+        heard[session.id] = Date()
+        missingIDs.remove(session.id)
+        // A chat the hub did not hold (new, or one the cap let go): the oldest go past the cap.
+        if added { capSessions() }
         let seq = Int(params["seq"]?.numberValue ?? 0)
         if changed {
             // A title generated after the chat opened names it in the open chat too.
@@ -880,7 +927,9 @@ public final class AcpmuxHub {
         if params["kind"]?.stringValue == "permission_resolved" { onWatchEvent?(.permissionResolved(sessionID: session.id)) }
         if params["kind"]?.stringValue == "purged" {
             setSession(session.id, nil)
+            heard[session.id] = nil
             purgedSinceWatch.insert(session.id)
+            if pins.ids.contains(session.id) { missingIDs.insert(session.id) }
         }
     }
 

@@ -127,19 +127,25 @@ extension AcpmuxHub {
     }
 
     /// Lays a follow over `sessions` and moves the cursor: each row it holds replaces the one
-    /// held, each row that went leaves, every other row stands. Adds what it changed to `into`.
+    /// held (a chat the cap let go comes back, as news), each row that went leaves, every other
+    /// row stands; then the rows past the cap go. Adds what it changed to `into`.
     func lay(_ follow: AcpmuxListFollow, into followed: inout AcpmuxFollowed) {
+        let now = Date()
         for session in follow.rows where !purgedSinceWatch.contains(session.id) {
             setSession(session.id, session)
+            heard[session.id] = now
+            missingIDs.remove(session.id)
             followed.changed[session.id] = session
             followed.gone.remove(session.id)
         }
         for row in follow.gone where sessions[row.id]?.peer == row.peer {
             setSession(row.id, nil)
+            heard[row.id] = nil
             followed.changed[row.id] = nil
             followed.gone.insert(row.id)
         }
         listCursor.followed(seq: follow.listSeq, epoch: follow.listEpoch)
+        capSessions()
     }
 
     /// ``followList(on:timeout:)`` on the current connection; nil while none is ready.
@@ -149,12 +155,12 @@ extension AcpmuxHub {
     }
 
     /// Reads the rows changed since the cursor on `connection`, following while acpmux says
-    /// `more`, and lays them over `sessions`. Nil when the hub cannot follow (no cursor, the list
-    /// not whole, an acpmux without the capability), acpmux answered `reset`, or it still had more
-    /// after ``followTries`` replies: the caller reads the list as before. Throws what the request
-    /// throws.
+    /// `more`, and lays them over `sessions`. Nil when the hub cannot follow (no cursor, its rows
+    /// not current to it, an acpmux without the capability), acpmux answered `reset`, or it still
+    /// had more after ``followTries`` replies: the caller reads the list as before. Throws what the
+    /// request throws.
     func followList(on connection: AcpmuxConnection, timeout: Duration) async throws -> AcpmuxFollowed? {
-        guard listWhole, capabilities.contains(AcpmuxListCursor.capability) else { return nil }
+        guard listCurrent, capabilities.contains(AcpmuxListCursor.capability) else { return nil }
         var followed = AcpmuxFollowed()
         for _ in 0..<Self.followTries {
             guard let cursor = listCursor.position else { return nil }

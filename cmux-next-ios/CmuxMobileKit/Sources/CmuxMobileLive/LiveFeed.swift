@@ -115,6 +115,10 @@ public final class LiveFeed: FeedActions {
             let changed = Array(followed.changed.values)
             resolveAnswered(among: changed)
             hydrate(changed)
+        case .sessionsRead(let read):
+            // Read by id for a screen (MEM-CAP pins): not news, so no card; an ask answered
+            // elsewhere still resolves.
+            resolveAnswered(among: read)
         }
     }
 
@@ -200,21 +204,35 @@ public final class LiveFeed: FeedActions {
     /// Pull to refresh: asks the Mac for the chats changed since the hub's list cursor
     /// (``AcpmuxHub/followList(timeout:)``), adds their finished turns the Feed missed, resolves
     /// asks the Mac no longer has, and reads the changed waiting chats' open asks. Its cost is the
-    /// changes: it used to read the whole list again (30-38 MB from a Mac with 10,000 chats). A Mac
-    /// whose acpmux cannot follow, or a hub that does not hold the whole list yet, is read whole
-    /// as before.
+    /// changes: it used to read the whole list again (30-38 MB from a Mac with 10,000 chats).
+    ///
+    /// The hub holds a capped set of chats (MEM-CAP, ``AcpmuxSessionCap``), so the waiting chats
+    /// are the Mac's pending set (``AcpmuxHub/pendingChats(timeout:)``) where it serves one, not a
+    /// scan of the rows held. A Mac whose list the hub cannot follow is read to its newest rows
+    /// plus that pending set; one that serves no pending set is read whole as before.
     public func refresh() async throws {
         await terminal?.refresh()
         guard let hub else { throw AcpmuxConnection.RPCError(code: 0, message: "Not connected to your Mac", reason: nil) }
         let sessions: [AcpmuxSession]
-        let byID: [String: AcpmuxSession]
+        var byID: [String: AcpmuxSession]
         if let followed = try await hub.followList(timeout: .seconds(20)) {
             // The changed chats, and any waiting chat whose ask this Feed does not hold (a card
-            // answered from a notification, or an ask missed): a scan on the phone, no list read.
-            sessions = Array(followed.changed.values) + hub.sessions.values.filter {
+            // answered from a notification, or an ask missed): the pending set, no list read.
+            let waiting = try await hub.pendingChats(timeout: .seconds(20))
+            byID = hub.sessions
+            for session in waiting ?? [] { byID[session.id] = session }
+            sessions = Array(followed.changed.values) + (waiting ?? Array(hub.sessions.values)).filter {
                 $0.pendingPermissions > 0 && openAsks[$0.id] == nil && followed.changed[$0.id] == nil
             }
-            byID = hub.sessions
+            if let waiting {
+                // The pending set is whole: a chat outside it waits on no ask, held or not.
+                let open = Set(waiting.map(\.id))
+                for id in openAsks.keys where !open.contains(id) { byID[id]?.pendingPermissions = 0 }
+            }
+        } else if let waiting = try await hub.pendingChats(timeout: .seconds(20)) {
+            let newest = try await hub.newestChats(timeout: .seconds(20))
+            byID = Dictionary((newest + waiting).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            sessions = Array(byID.values)
         } else {
             sessions = try await hub.wholeList("_acpmux/watch", ["enabled": .bool(true)], timeout: .seconds(20)).compactMap(AcpmuxSession.init)
             byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
