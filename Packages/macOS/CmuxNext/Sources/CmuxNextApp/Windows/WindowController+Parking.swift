@@ -54,7 +54,7 @@ extension WindowController {
               warmSteps: { view, limit in // the panes in its viewport first; each step makes one shown tab's content
                   let visible = view.layoutModel.visiblePanes.compactMap { view.panes[$0] }
                   return (visible.isEmpty ? Array(view.panes.values) : visible).sorted { $0.paneKey < $1.paneKey }.prefix(limit).compactMap { pane in
-                      pane.stripModel.selectedID.map { id in { [weak pane] in pane?.warmAhead(id.rawValue) } }
+                      pane.stripModel.selectedID.map { id -> @MainActor () -> Void in { [weak pane] in _ = pane?.warmAhead(id.rawValue) } }
                   }
               },
               attachWorkspace: { [weak self] id, limit in self.flatMap { window in window.services.machines.workspace(id: id).map { window.attachAhead(window.shownTabsIfSelected(id), of: $0.0.screens.flatMap(\.panes), on: $0.1, limit: limit) } } ?? [] },

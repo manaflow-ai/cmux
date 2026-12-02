@@ -101,7 +101,8 @@ package nonisolated struct WorkspacePrewarmLedger: Sendable {
 
     /// The ids whose grace ended at `now`, taken out, and when the next grace ends (nil: none left).
     package mutating func expire(at now: ContinuousClock.Instant, grace: Duration) -> (gone: [String], next: ContinuousClock.Instant?) {
-        let gone = remove { id in entries.first { $0.id == id }.map { now - $0.at >= grace } ?? false }
+        let gone = entries.filter { now - $0.at >= grace }.map(\.id)
+        entries.removeAll { now - $0.at >= grace }
         return (gone, entries.map { $0.at + grace }.min())
     }
 }

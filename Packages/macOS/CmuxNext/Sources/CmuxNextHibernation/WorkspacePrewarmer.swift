@@ -1,4 +1,4 @@
-import CmuxNextCompat
+package import CmuxNextCompat
 package import CmuxNextWakeups
 
 /// Warms what a window is likely to show next, so its show draws real content in its first frame
@@ -65,6 +65,8 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     private let graceTimer: DemandTimer
     private var rowGate: HoverWakeGate?
     private var screenGate: HoverWakeGate?
+    /// Set by ``dropAll()`` (the window closed, memory pressure): a mount step queued before it builds nothing.
+    private var generation: UInt64 = 0
     /// Intents by cause (row, screen, strip), for diagnostics and tests.
     package private(set) var counts: [String: Int] = [:]
     /// Tests and the bench: the budget when set, else the live one (``Hooks/budget``).
@@ -131,7 +133,7 @@ package final class WorkspacePrewarmer<View: AnyObject> {
         guard id != hooks.shown(), budget != .none else { return }
         counts[cause, default: 0] += 1
         if let view = views[id] {
-            _ = mounted.add(id, at: .now, capacity: budget.mounts) // its grace starts over
+            for gone in mounted.add(id, at: .now, capacity: budget.mounts) { drop(gone) } // its grace starts over; a smaller budget lets others go
             armGrace()
             warm(view, budget: budget)
         } else if let view = hooks.parked(id) {
@@ -164,8 +166,9 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     /// Builds workspace `id`'s view in one idle frame step, then warms its shown tabs one step each. Each step checks
     /// again that it is still wanted (the budget, the shown and parked workspaces may have changed meanwhile).
     private func mount(_ id: String) {
+        let queued = generation
         enqueue { [weak self] in
-            guard let self else { return }
+            guard let self, generation == queued else { return }
             let budget = self.budget
             guard budget.mounts > 0, id != hooks.shown(), hooks.parked(id) == nil, views[id] == nil, let view = hooks.build(id) else { return }
             views[id] = view
@@ -176,9 +179,10 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     }
 
     private func warm(_ view: View, budget: WorkspacePrewarmBudget) {
+        let queued = generation
         for step in hooks.warmSteps(view, budget.contents) {
             enqueue { [weak self, weak view] in
-                guard let self, let view, hooks.isWaiting(view) else { return } // shown meanwhile: its own show makes it
+                guard let self, generation == queued, let view, hooks.isWaiting(view) else { return } // shown meanwhile: its own show makes it
                 step()
             }
         }
@@ -217,6 +221,7 @@ package final class WorkspacePrewarmer<View: AnyObject> {
 
     /// Lets everything go (the window closes, memory pressure) and forgets any pending rest.
     package func dropAll() {
+        generation &+= 1
         rowGate?.cancel()
         screenGate?.cancel()
         for id in Array(views.keys) { drop(id) }
