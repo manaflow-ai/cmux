@@ -65,6 +65,10 @@ struct OnboardingPlansPage: View {
             }
         }
         .background(theme.colors.bg.color.ignoresSafeArea())
+        // Plans that didn't load load again on their own (AutoRetry, jittered backoff while the
+        // page shows), with no Try again button. On the page, which stays while an attempt runs,
+        // not on the failure row, which leaves during each attempt and would retry at once.
+        .autoRetry(autoRetry, failing: plansFailed) { await billing.refresh() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Not now") { leave() }
@@ -109,6 +113,12 @@ struct OnboardingPlansPage: View {
     }
 
     // MARK: Plans
+
+    /// The account loaded but its plans didn't (the failure row shows).
+    private var plansFailed: Bool {
+        guard case .loaded = billing.account else { return false }
+        return tiers.isEmpty && billing.offersFailure != nil
+    }
 
     @ViewBuilder private var plans: some View {
         switch billing.account {
@@ -191,8 +201,6 @@ struct OnboardingPlansPage: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
-        // Retried on its own (AutoRetry, jittered backoff while shown): no Try again button.
-        .autoRetry(autoRetry, failing: true) { await billing.refresh() }
         .accessibilityIdentifier("setup.plans.failed")
     }
 
