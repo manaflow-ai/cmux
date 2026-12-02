@@ -842,7 +842,8 @@ pub async fn timed_allocation(
     let started = tokio::time::Instant::now();
     let carrier = tokio::time::timeout(CONNECT_WAIT + STREAM_WAIT, TurnCarrier::allocate_on(server, options))
         .await
-        .map_err(|_| "TURN allocation timed out".to_owned())??;
+        .map_err(|_| "TURN allocation timed out".to_owned())?
+        .map_err(|error| error.to_string())?;
     let elapsed = started.elapsed();
     let relayed = carrier.relayed;
     drop(carrier);
