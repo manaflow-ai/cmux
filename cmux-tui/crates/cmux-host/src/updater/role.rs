@@ -839,7 +839,7 @@ fn adopt_before_bind(paths: &Paths) -> Option<Duration> {
         }
         First::OnImage(why) => Outcome::Failed(why),
     };
-    save_outcome(paths, &outcome, "before the first bind: ");
+    save_outcome(paths, &outcome, "before the first bind: ", None);
     Some(next_look(&outcome, jitter_draw()))
 }
 
@@ -935,18 +935,24 @@ pub fn check(paths: &Paths, honor: Honor) -> (Outcome, Option<HoldKind>) {
     };
     let stops = Stops::new(&looks, honor, clocks().0);
     let mut skipped = None;
+    let mut offered_commit = None;
     let outcome = check_step(paths, looks.watch, looks.handled, &clocks, || {
-        check_inner(paths, &stops, honor, &mut skipped)
+        check_inner(paths, &stops, honor, &mut skipped, &mut offered_commit)
     });
     if let Some(kind) = skipped {
         log(&format!("went past a {} hold (--skip-resume-hold): {}", kind.name(), outcome.line()));
     }
-    save_outcome(paths, &outcome, "");
+    save_outcome(paths, &outcome, "", offered_commit.as_deref());
     (outcome, skipped)
 }
 
 /// Outcome for `update status` and Cloud (`look.rs`); `prefix`: the step.
-pub(super) fn save_outcome(paths: &Paths, outcome: &Outcome, prefix: &str) {
+pub(super) fn save_outcome(
+    paths: &Paths,
+    outcome: &Outcome,
+    prefix: &str,
+    offered_commit: Option<&str>,
+) {
     let mut state = load_state(paths);
     let line = format!("{prefix}{}", outcome.line());
     if state.last.as_deref() != Some(line.as_str()) {
@@ -954,8 +960,12 @@ pub(super) fn save_outcome(paths: &Paths, outcome: &Outcome, prefix: &str) {
     }
     state.last = Some(line);
     state.last_at = now();
-    state.look =
-        Some(super::look::Look::next(state.look.take(), super::look::seen_of(outcome), wall_ms()));
+    state.look = Some(super::look::Look::next(
+        state.look.take(),
+        super::look::seen_of(outcome),
+        wall_ms(),
+        offered_commit,
+    ));
     let _ = save_state(paths, &state);
 }
 
@@ -981,6 +991,7 @@ fn check_inner(
     stops: &Stops<'_, '_>,
     honor: Honor,
     skipped: &mut Option<HoldKind>,
+    offered_commit: &mut Option<String>,
 ) -> Outcome {
     if let Some(why) = off_reason(paths) {
         return Outcome::Off(why);
@@ -1001,9 +1012,13 @@ fn check_inner(
         Ok(Decision::Current) => return Outcome::Current(payload.commit),
         Ok(Decision::Older) => return Outcome::Older,
         Ok(Decision::RolledBack) => return Outcome::RolledBackBefore,
-        Ok(Decision::Staged(why)) => return Outcome::Staged(why),
+        Ok(Decision::Staged(why)) => {
+            *offered_commit = Some(payload.commit);
+            return Outcome::Staged(why);
+        }
         Err(e) => return Outcome::Failed(e),
     };
+    *offered_commit = Some(plan.commit.clone());
     match busy_sessions(paths) {
         Ok(busy) if busy.is_empty() => {}
         Ok(busy) => return Outcome::Busy(busy),

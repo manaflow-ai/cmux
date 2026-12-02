@@ -3,32 +3,33 @@ use serde_json::json;
 
 const T: u64 = 1_794_600_000_000;
 const A: &str = "0123456789abcdef0123456789abcdef01234567";
+const B: &str = "abcdef0123456789abcdef0123456789abcdef01";
 
 // The lead (2026-11-13): "machine id and updater outcome (seen, held with
 // reason, busy with reason, swapped) in sawBuild, so the slow mode gets
 // read instead of inferred."
 #[test]
 fn a_run_keeps_when_it_saw_the_build_and_its_last_wait_past_the_swap() {
-    let l = Look::next(None, Seen::Current, T);
+    let l = Look::next(None, Seen::Current, T, None);
     assert_eq!(l.to_json(), json!({"outcome": "current", "at": T}));
-    let l = Look::next(Some(l), Seen::Busy("turn".into()), T + 15_000);
-    let l = Look::next(Some(l), Seen::Failed("download"), T + 30_000);
-    let l = Look::next(Some(l), Seen::Held("connect-hold".into()), T + 45_000);
+    let l = Look::next(Some(l), Seen::Busy("turn".into()), T + 15_000, Some(A));
+    let l = Look::next(Some(l), Seen::Failed("download"), T + 30_000, None);
+    let l = Look::next(Some(l), Seen::Held("connect-hold".into()), T + 45_000, Some(A));
     assert_eq!(
         l.to_json(),
         json!({"outcome": "held", "reason": "connect-hold", "at": T + 45_000,
-               "seen_at": T + 15_000, "waited": "held:connect-hold"})
+               "offered_commit": A, "seen_at": T + 15_000, "waited": "held:connect-hold"})
     );
-    let l = Look::next(Some(l), Seen::Swapped(A.into()), T + 60_000);
-    let l = Look::next(Some(l), Seen::Current, T + 90_000);
+    let l = Look::next(Some(l), Seen::Swapped(A.into()), T + 60_000, None);
+    let l = Look::next(Some(l), Seen::Current, T + 90_000, None);
     assert_eq!(
         l.to_json(),
-        json!({"outcome": "current", "at": T + 90_000, "seen_at": T + 15_000,
+        json!({"outcome": "current", "at": T + 90_000, "offered_commit": A, "seen_at": T + 15_000,
                "waited": "held:connect-hold",
                "swapped": {"commit": "0123456789ab", "at": T + 60_000}})
     );
     // The next build's run starts anew: its own seen_at, no wait yet.
-    let l = Look::next(Some(l), Seen::Swapped("ba9876543210ff".into()), T + 120_000);
+    let l = Look::next(Some(l), Seen::Swapped("ba9876543210ff".into()), T + 120_000, None);
     assert_eq!(l.seen_at, Some(T + 120_000));
     assert_eq!(l.waited, None);
     assert_eq!(
@@ -55,13 +56,40 @@ fn a_busy_check_reports_what_held_it_never_the_session_names() {
         s(&["no acpmux daemon answered, its unit is Some(\"activating\")"]),
         Seen::Busy("unread".into())
     );
-    let l = Look::next(None, s(&["alice's secret chat"]), T);
+    let l = Look::next(None, s(&["alice's secret chat"]), T, Some(A));
     assert!(!l.to_json().to_string().contains("alice"));
 }
 
 #[test]
+fn a_new_rollout_offer_starts_its_own_wait() {
+    let first = Look::next(None, Seen::Held("connect-hold".into()), T, Some(A));
+    let second = Look::next(Some(first.clone()), Seen::Held("rollout".into()), T + 10_000, Some(B));
+    let swapped = Look::with_pending(Some(second), B, T + 20_000);
+    assert_eq!(swapped.offered_commit.as_deref(), Some(B));
+    assert_eq!(swapped.seen_at, Some(T + 10_000));
+    assert_eq!(swapped.waited.as_deref(), Some("held:rollout"));
+
+    let swapped = Look::with_pending(Some(first), B, T + 20_000);
+    assert_eq!(swapped.offered_commit.as_deref(), Some(B));
+    assert_eq!(swapped.seen_at, Some(T + 20_000));
+    assert_eq!(swapped.waited, None);
+}
+
+#[test]
+fn a_pending_swap_does_not_attribute_a_legacy_wait_to_its_build() {
+    let legacy = serde_json::from_value(json!({
+        "outcome": "held", "reason": "rollout", "at": T, "seen_at": T, "waited": "held:rollout"
+    }))
+    .unwrap();
+    let swapped = Look::with_pending(Some(legacy), B, T + 20_000);
+    assert_eq!(swapped.offered_commit.as_deref(), Some(B));
+    assert_eq!(swapped.seen_at, Some(T + 20_000));
+    assert_eq!(swapped.waited, None);
+}
+
+#[test]
 fn a_pending_update_names_the_swap_its_check_did_not_save() {
-    let busy = Look::next(None, Seen::Busy("turn".into()), T);
+    let busy = Look::next(None, Seen::Busy("turn".into()), T, Some(A));
     let l = Look::with_pending(Some(busy), A, T + 20_000);
     assert_eq!(l.outcome, "swapped");
     assert_eq!(l.seen_at, Some(T));
@@ -71,7 +99,7 @@ fn a_pending_update_names_the_swap_its_check_did_not_save() {
         Some(Swap { commit: "0123456789ab".into(), at: T + 20_000, turns_lost: None })
     );
     // A look that saved the swap is kept as it is.
-    let later = Look::next(Some(l), Seen::Failed("download"), T + 40_000);
+    let later = Look::next(Some(l), Seen::Failed("download"), T + 40_000, None);
     assert_eq!(Look::with_pending(Some(later.clone()), A, T + 20_000), later);
     // A machine whose updater never checked before the flip.
     assert_eq!(Look::with_pending(None, A, T).seen_at, Some(T));
@@ -83,14 +111,14 @@ fn report_reads_the_state_and_the_pending_file() {
     let paths = Paths::new(dir.path());
     assert_eq!(report(&paths), None);
     let state = super::super::State {
-        look: Some(Look::next(None, Seen::Busy("turn".into()), T)),
+        look: Some(Look::next(None, Seen::Busy("turn".into()), T, Some(A))),
         ..Default::default()
     };
     super::super::save_state(&paths, &state).unwrap();
     assert_eq!(
         report(&paths),
         Some(
-            json!({"outcome": "busy", "reason": "turn", "at": T, "seen_at": T, "waited": "busy:turn"})
+            json!({"outcome": "busy", "reason": "turn", "at": T, "offered_commit": A, "seen_at": T, "waited": "busy:turn"})
         )
     );
     let pending = super::super::Pending {
@@ -120,7 +148,7 @@ fn report_reads_the_state_and_the_pending_file() {
 #[test]
 fn a_flip_reports_whether_its_build_stayed_and_later_checks_keep_it() {
     // The flip's check did not live to save its swap: settling fills it in.
-    let busy = Look::next(None, Seen::Busy("turn".into()), T);
+    let busy = Look::next(None, Seen::Busy("turn".into()), T, Some(A));
     let up = Look::settle(Some(busy), A, T + 5_000, Settle::Updated, T + 60_000);
     assert_eq!(
         up.swapped,
@@ -131,7 +159,7 @@ fn a_flip_reports_whether_its_build_stayed_and_later_checks_keep_it() {
         json!({"commit": &A[..12], "outcome": "updated", "at": T + 60_000})
     );
     // Every later check keeps it until the next flip settles.
-    let later = Look::next(Some(up.clone()), Seen::Current, T + 120_000);
+    let later = Look::next(Some(up.clone()), Seen::Current, T + 120_000, None);
     assert_eq!(later.outcome, "current");
     assert_eq!(later.settled, up.settled);
     // A rollback names the build that never proved itself.
@@ -139,7 +167,7 @@ fn a_flip_reports_whether_its_build_stayed_and_later_checks_keep_it() {
     assert_eq!(back.swapped, up.swapped, "the swap is not counted twice");
     assert_eq!(back.to_json()["settled"]["outcome"], "rolled_back");
     // No flip ended yet: no block, so an older census never reads one.
-    assert!(Look::next(None, Seen::Current, T).to_json().get("settled").is_none());
+    assert!(Look::next(None, Seen::Current, T, None).to_json().get("settled").is_none());
 }
 
 #[test]
@@ -163,13 +191,14 @@ fn the_swap_carries_turns_lost_once_counted_and_only_for_its_own_build() {
     let counted = up.clone().with_turns_lost(A, Some(0));
     assert_eq!(counted.to_json()["swapped"]["turns_lost"], 0);
     // Later checks keep it with the swap.
-    let later = Look::next(Some(counted.clone()), Seen::Current, T + 90_000);
+    let later = Look::next(Some(counted.clone()), Seen::Current, T + 90_000, None);
     assert_eq!(later.swapped, counted.swapped);
     // Another build's count does not land on this swap.
     let other = up.clone().with_turns_lost("ffffffffffffffff", Some(3));
     assert_eq!(other.swapped, up.swapped);
     // The next flip starts uncounted.
-    let next = Look::next(Some(counted), Seen::Swapped("fedcba9876543210".into()), T + 99_000);
+    let next =
+        Look::next(Some(counted), Seen::Swapped("fedcba9876543210".into()), T + 99_000, None);
     assert_eq!(next.swapped.unwrap().turns_lost, None);
 }
 
@@ -181,6 +210,7 @@ fn a_failed_check_names_its_step_and_no_text() {
         None,
         Seen::Failed(failed_step("the restart gate: connect hold, 299 s left")),
         T,
+        None,
     );
     assert_eq!(l.to_json(), json!({"outcome": "failed", "reason": "restart-gate", "at": T}));
     let cases = [
@@ -207,6 +237,6 @@ fn a_failed_check_names_its_step_and_no_text() {
         assert!(step.len() <= 40 && step.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
     }
     // A later check that does not fail drops the step.
-    let l = Look::next(Some(l), Seen::Current, T + 1);
+    let l = Look::next(Some(l), Seen::Current, T + 1, None);
     assert_eq!(l.reason, None);
 }
