@@ -537,6 +537,16 @@
   );
   object-fit: contain;
 }
+/* An image in the text whose picture is still on its way (attachmentIntake.tsx `data-glyph`): its
+   glyph in the box the picture lands in, a square until its shape is known. */
+.acpmux-md-inline-chip[data-chip="strip"] .acpmux-attachment-image[data-glyph] {
+  max-width: var(--acpmux-inline-image-width);
+  height: min(
+    var(--acpmux-inline-image-height),
+    calc(var(--acpmux-inline-image-width) / var(--acpmux-thumb-ratio, 1))
+  );
+  aspect-ratio: var(--acpmux-thumb-ratio, 1);
+}
 /* A loading image in the text whose header gave its shape: the box its picture lands in. */
 .acpmux-md .acpmux-md-inline-chip[data-state="loading"][data-sized] {
   max-width: var(--acpmux-inline-image-width);
