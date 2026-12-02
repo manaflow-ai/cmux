@@ -84,9 +84,8 @@
   // Renders and returns the laid-out height synchronously. With a token, posts `painted` once the frame
   // that draws it has gone by (two animation frames), so the host swaps its fallback out with no blank frame.
   var renders = 0;
-  window.cmuxMobileRender = function (markdown, compact, selectable, token) {
+  window.cmuxMobileRender = function (markdown, compact, token) {
     document.body.className = compact ? 'compact' : '';
-    document.body.classList.toggle('selectable', !!selectable);
     content.innerHTML = markdown ? marked.parse(markdown) : '';
     renderedToken = token === undefined ? 0 : token;
     var render = ++renders;

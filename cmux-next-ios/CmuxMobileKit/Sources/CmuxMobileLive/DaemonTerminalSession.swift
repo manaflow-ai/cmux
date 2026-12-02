@@ -74,6 +74,10 @@ public final class DaemonTerminalSession: TerminalSession {
     private var reportedRows: Int?
     /// The Mac's grid changed since the screen was last told (``TerminalSessionEvent/hostGrid(columns:rows:)``).
     private var hostGridChanged = false
+    /// An attach succeeded and its reset is not shown yet: it goes to the
+    /// screen with the replay's grid (`showAttachReset`), so the screen feeds
+    /// it for the Mac's rows, not the grid it had before the attach.
+    private var attachResetPending = false
     /// The Mac terminal's columns the screen was shown (`vt-state`,
     /// `resized`); nil before the first grid reaches the screen. The screen
     /// renders this grid when it is not the phone's.
@@ -787,7 +791,8 @@ public final class DaemonTerminalSession: TerminalSession {
     /// A reply the terminal wrote by itself (a cursor or device report, a
     /// focus or mouse report): sent only while attached. Held through an
     /// outage it would be stale, and its drop is no key the person typed, so
-    /// it is never queued for a reattach and never refused (Leo, 2026-11-12:
+    /// it is never queued for a reattach, never refused and never makes the
+    /// "Keys typed while your Mac was unreachable" notice (Leo, 2026-11-12:
     /// "thjs chatters too often with connectivity").
     public func sendReply(_ bytes: Data) {
         guard !bytes.isEmpty, attached, !refusingInput else { return }
@@ -960,6 +965,7 @@ public final class DaemonTerminalSession: TerminalSession {
         reclaimDeadline?.cancel()
         reclaimDeadline = nil
         reclaimHold = TerminalReclaimHold()
+        attachResetPending = false
         stopLeaseRefresh()
         // The Mac drops this attach (a tab cooled out of the warm set, or
         // gone). The size is released first and answered, so the Mac never
@@ -1835,7 +1841,15 @@ public final class DaemonTerminalSession: TerminalSession {
                 log.notice("surface \(self.surface, privacy: .public): mirror reset cause=\(self.everAttached ? "reattach" : "attach", privacy: .public) size=\(self.attachedWithSize.map { "\($0.columns)x\($0.rows)" } ?? "-", privacy: .public)")
                 hybridResume = nil
                 reclaimHold.restart(alternate: isAlternateScreen)
-                show(.output(TerminalReclaimHold.reset))
+                // The reset goes to the screen after the replay's grid, not
+                // here: the screen turns it into the line feeds that put the
+                // Mac's first row under its taller mirror's (TerminalRowShift),
+                // for the grid it knows when it feeds it. Shown before a
+                // `vt-state` at another device's grid, it was fed for the
+                // phone's own rows whenever the screen fed it at once, and the
+                // replay sat that many rows (40 - 32) above the cursor the
+                // replay then put back (the pixel matrix's PTY stills).
+                attachResetPending = true
                 // The reply often lands before its own `vt-state` (that line is
                 // decoded off the main actor): until the replay is applied, the
                 // rows the Mac left out are the last attach's. A resumed stream
@@ -2032,6 +2046,14 @@ public final class DaemonTerminalSession: TerminalSession {
 
     private func apply(_ event: DaemonTerminalInbound) {
         switch event {
+        case .output, .alternateScreen, .resetMirror, .detached:
+            // An attach's first event for the screen: its reset goes first.
+            showAttachReset()
+        case .stamped, .columns, .rows, .historyRowsOmitted, .historyRowsSkipped, .hybridFrame, .streamPosition,
+             .replayBytes, .hybridFallback, .sameGridResize, .sizeState, .openLink:
+            break
+        }
+        switch event {
         case .output(let data):
             keyEchoed()
             show(.output(data))
@@ -2050,6 +2072,8 @@ public final class DaemonTerminalSession: TerminalSession {
                 hostGridChanged = false
                 show(.hostGrid(columns: columns, rows: rows))
             }
+            // The attach's reset, now that the screen has the replay's grid.
+            showAttachReset()
             // The Mac answered a size other than the one asked for (another
             // view of this terminal, the Mac's own window, sets the grid): the
             // request was overruled. A reattach then keeps the Mac's size
@@ -2114,11 +2138,6 @@ public final class DaemonTerminalSession: TerminalSession {
         case .sizeState(let state, let participant):
             sizing.apply(state, selfParticipant: participant)
             noteHostGridOwner()
-        case .openLink(let url, let terminal):
-            // The daemon sends it only on a channel attached to the terminal the program runs
-            // in; never held behind the reclaim hold, which is about the grid. The URL is never logged.
-            log.notice("surface \(self.surface, privacy: .public): a program in terminal \(terminal ?? "-", privacy: .public) opened a link: it opens on this phone")
-            handler?(.openLink(url))
         }
     }
 
@@ -2133,7 +2152,7 @@ public final class DaemonTerminalSession: TerminalSession {
     /// notice and quiet line), never the transport's error text.
     nonisolated static func unreachableMessage(_ mac: String?) -> String {
         let name = mac.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac"
-        return "Can't reach this terminal on \(name). It reconnects on its own."
+        return "Can't reach this terminal on \(name). Retry, or type to try again."
     }
 
     /// Writes a line into the terminal itself: only for facts about the
@@ -2142,8 +2161,17 @@ public final class DaemonTerminalSession: TerminalSession {
     /// `.connection` events (a quiet line by the composer).
     /// It goes after whatever the reclaim hold has, in stream order.
     private func emitText(_ text: String) {
+        showAttachReset()
         releaseReclaimHold()
         handler?(.output(Data(text.utf8)))
+    }
+
+    /// Shows the reset of an attach that succeeded (``attachResetPending``):
+    /// after the replay's grid, before its first byte or screen switch.
+    private func showAttachReset() {
+        guard attachResetPending else { return }
+        attachResetPending = false
+        show(.output(TerminalReclaimHold.reset))
     }
 
     /// An event for the screen, through the reclaim hold: hidden, the Mac's
@@ -2406,11 +2434,6 @@ public final class DaemonTerminalSession: TerminalSession {
         Task { [weak self] in
             guard let lane = try? await openInput() else { return }
             await lane.start()
-            // The Mac's splice marks every `set-client-info` with this phone's device id and
-            // `remote`: the daemon then knows the keys on this lane are this phone's, so a link a
-            // program opens right after them comes to this phone (`phone-open-link`). Until it
-            // answers, keys keep going on the attach channel.
-            _ = try? await lane.request("set-client-info", params: [:], deadline: .seconds(5))
             guard let self, self.client === main, self.attached, self.inputClient == nil else {
                 await lane.close()
                 return
@@ -3033,10 +3056,7 @@ public final class DaemonTerminalSession: TerminalSession {
     static let minResumeBytes = 64 << 10
     /// What the attach channel lists in `set-client-info`.
     static let clientCapabilities = [shortSizeLeaseCapability, sizeLeaseCapability, sharedSizingCapability, hostGridViewCapability, replayHistoryWindowCapability,
-                                     terminalResumeCapability, terminalResumeBoundedCapability, phoneOpenLinkCapability]
-    /// `phone-open-link-v1`: this phone opens a link a program in the terminal asks a browser for
-    /// while the phone drives it (the daemon's `phone-open-link` event, `offer-link-to-phone`).
-    static let phoneOpenLinkCapability = "phone-open-link-v1"
+                                     terminalResumeCapability, terminalResumeBoundedCapability]
 
     /// The Mac's daemon sends an agent CLI's terminal (Claude Code, Codex, opencode) as the
     /// cells that changed instead of its PTY bytes (`agent-cli-frame` events).
