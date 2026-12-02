@@ -6,7 +6,6 @@
 //! client sees the same order.
 
 use super::super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 /// The three requests that take `place`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

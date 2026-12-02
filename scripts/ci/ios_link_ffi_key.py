@@ -41,13 +41,8 @@ FIXED = (
 BUILT_TABLES = ("dependencies", "build-dependencies")
 
 
-# The repository git reads; None is the current directory. ios_internal_builder.py sets it for its --repo.
-REPO: str | None = None
-
-
 def git(ref: str, *args: str) -> str:
-    where = ["-C", REPO] if REPO else []
-    return subprocess.run(["git", *where, *args], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
 
 
 def object_id(ref: str, path: str) -> str:
@@ -119,35 +114,6 @@ def closure(ref: str) -> tuple[list[str], list[str]]:
     return sorted(packages), sorted(roots)
 
 
-def identified_inputs(ref: str) -> list[tuple[str, str]]:
-    """(path, git object id) of every input the library build reads at REF: the package directories, the workspace
-    roots' files, then FIXED. ios_internal_builder.py reads the paths to tell whether the app's Rust changed."""
-    packages, files = input_paths(ref)
-    inputs = [(directory, object_id(ref, directory)) for directory in packages]
-    for path in files:
-        try:
-            inputs.append((path, object_id(ref, path)))
-        except subprocess.CalledProcessError:
-            if path in FIXED:
-                raise
-            # no lock or config in this workspace: nothing to read
-    return inputs
-
-
-def input_paths(ref: str) -> tuple[list[str], list[str]]:
-    """(the package directories the library build compiles, the files it reads besides them) at REF. The files
-    include a workspace's lock and config whether or not they exist."""
-    packages, roots = closure(ref)
-    building = workspace_root(ref, FFI)
-    files = []
-    for root in roots:
-        # Cargo reads only the building workspace's lock and config; another root lends its manifest's inherited
-        # fields and [workspace.dependencies] alone.
-        names = ("Cargo.toml", "Cargo.lock", ".cargo/config.toml") if root == building else ("Cargo.toml",)
-        files += [posixpath.join(root, name) for name in names]
-    return packages, [*files, *FIXED]
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--ref", default="HEAD")
@@ -155,7 +121,19 @@ def main() -> int:
     args = parser.parse_args()
     if tomllib is None:
         raise SystemExit("ios_link_ffi_key: needs Python 3.11+ (tomllib)")
-    inputs = identified_inputs(args.ref)
+    packages, roots = closure(args.ref)
+    inputs = [(directory, object_id(args.ref, directory)) for directory in packages]
+    building = workspace_root(args.ref, FFI)
+    for root in roots:
+        # Cargo reads only the building workspace's lock and config; another root lends its manifest's inherited
+        # fields and [workspace.dependencies] alone.
+        for name in ("Cargo.toml", "Cargo.lock", ".cargo/config.toml") if root == building else ("Cargo.toml",):
+            path = posixpath.join(root, name)
+            try:
+                inputs.append((path, object_id(args.ref, path)))
+            except subprocess.CalledProcessError:
+                pass  # no lock or config in this workspace: nothing to read
+    inputs += [(path, object_id(args.ref, path)) for path in FIXED]
     digest = hashlib.sha256("".join(f"{path} {oid}\n" for path, oid in inputs).encode()).hexdigest()[:32]
     if args.list:
         for path, oid in inputs:

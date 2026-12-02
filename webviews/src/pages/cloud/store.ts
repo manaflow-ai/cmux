@@ -107,8 +107,6 @@ export interface RetentionEdit {
   saving: boolean;
   /** Team numbers are a team admin's (`auth.forbidden`). */
   forbidden?: boolean;
-  /** A spend limit above $0 requires cmux NEXT Max (`cloud.spend_limit.plan_required`). */
-  planRequired?: boolean;
   error?: string;
 }
 
@@ -845,14 +843,7 @@ export class CloudStore {
         return this.markUnavailable(SPEND_LIMIT_SET);
       }
       this.set({
-        spendLimit: {
-          saving: false,
-          ...(refusal === "forbidden"
-            ? { forbidden: true }
-            : refusal === "plan_required"
-              ? { planRequired: true }
-              : { error: message(error) }),
-        },
+        spendLimit: { saving: false, ...(refusal === "forbidden" ? { forbidden: true } : { error: message(error) }) },
       });
     }
   }

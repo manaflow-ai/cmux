@@ -75,24 +75,13 @@
 (deny user-preference-write)
 ;; Mach services are an allowlist. In particular, no securityd, Keychain,
 ;; launchd, pasteboard, disk-image or LaunchServices endpoint can be looked
-;; up by Claude or anything it starts. These four services carry no user
+;; up by Claude or anything it starts. These two services carry no user
 ;; credential: command-line runtimes use preferences for read-only defaults
 ;; and unified logging for diagnostics. Preference writes stay denied above.
-;; notifyd (com.apple.system.notification_center) and logd (com.apple.logd)
-;; are looked up by libsystem itself before main: gmtime's time-zone watch
-;; (notify_register_tz) and os_log's firehose buffer. On macOS 27.2 a denied
-;; lookup of either never answers, so Claude Code 2.1.333 slept forever before
-;; its first line and every remote chain on cmux34 failed its 60 s start
-;; bound (2026-12-01; sample: gmt_init -> notify_register_check ->
-;; bootstrap_look_up3 -> mach_msg2_trap). Neither service hands out a
-;; credential or runs code for the caller: notifyd posts and reads named
-;; notifications, logd takes log writes.
 (deny mach-lookup)
 (allow mach-lookup
   (global-name "com.apple.cfprefsd.agent")
-  (global-name "com.apple.system.logger")
-  (global-name "com.apple.system.notification_center")
-  (global-name "com.apple.logd"))
+  (global-name "com.apple.system.logger"))
 
 ;; Secrets a remote chain never reads.
 (deny file-read*

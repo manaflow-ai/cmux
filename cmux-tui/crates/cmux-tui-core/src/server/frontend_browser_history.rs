@@ -7,8 +7,6 @@ use super::conversation_tabs_wire::ConversationTabSplitParams;
 use super::*;
 use crate::Actor;
 use crate::mux::tab_strip::tab_place::{CreateRequest, TabPlaceRequest};
-#[cfg(test)]
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 /// Opaque per-tab session history (back/forward entries, scroll) for
 /// frontend-rendered browsers: `set-frontend-browser-history` and

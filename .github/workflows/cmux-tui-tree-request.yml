@@ -155,21 +155,6 @@ jobs:
       # Every workflow shares the installation's hourly API limit. A request that meets it waits for the reset and
       # tries again rather than failing: run 46170141626 (2026-11-28 17:24Z), dispatched to publish the tree the NEXT
       # nightly's signing step needs, got HTTP 403 on its first runs listing (core 0 left) and requested nothing.
-      # CI_POOL_FIRST: the calls go out on a CI pool App first (quota-goblin-N, each its own installation hour), then
-      # github.token, and gh_budget_wait.sh moves a rate-limited call to the next pool at once. On github.token alone a
-      # request that met the spent hour slept on its runner until the reset: 23 of 86 requests in the 24 h to
-      # 2026-11-30 22:30Z held a cmux-gcp-nightly-x64 runner 617 min doing nothing, then all re-ran their artifacts runs
-      # in one burst at :56 (runs 46493779628, 46494824640 at 19:56Z). No pool, a refused mint: github.token, as before.
-      - name: Mint the CI pool's tokens
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
-          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
-          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-          CI_POOL_PERMISSIONS: '{"actions":"write","contents":"read"}'
-        run: python3 scripts/ci/ci_pool_tokens.py
-
       - name: Wait out the API limit on every gh call
         run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 70
 
@@ -180,8 +165,7 @@ jobs:
           GH_BUDGET_WAIT_MAX_SECONDS: 3600
           COMMIT: ${{ inputs.commit }}
           TIP: ${{ github.sha }}
-          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
-          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           SERVER_URL: ${{ github.server_url }}
         run: |

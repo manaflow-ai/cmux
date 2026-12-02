@@ -37,45 +37,6 @@ export function cloudPickerState(served: CloudServed | undefined, harness: strin
   return ready === undefined ? undefined : ready ? "ready" : "disconnected";
 }
 
-/// The families whose Cloud start the host answers with Set up Cloud (`cloud_setup_required`, CloudSetup.setupFamilies).
-const SETUP_FAMILIES: ReadonlySet<string> = new Set(["claude", "codex", "antigravity", "gemini", "grok"]);
-
-/// Why a Cloud start on `start`'s agent cannot run now, from the same readiness the picker draws (`cloudPickerState`):
-/// the Set up Cloud card's need when its family has no connection serving Cloud, else undefined (ready, pending, or
-/// not read). One check for the picker and the send (cmux#69377): a send the picker shows as not set up never waits on
-/// the host's planner to say so. A resend after set up (`signedIn`) always goes, so the host decides it.
-export function cloudStartNotReady(
-  served: CloudServed | undefined,
-  start: { harness?: unknown; model?: unknown; machine?: unknown; signedIn?: unknown },
-): { family: string; model?: string; machine?: string } | undefined {
-  if (!served || start.signedIn === true) return undefined;
-  // No harness: the host starts Claude Code (CloudSetup.family(of: nil)).
-  const harness = typeof start.harness === "string" && start.harness ? start.harness : "claude";
-  if (cloudPickerState(served, harness) !== "disconnected") return undefined;
-  const family = cloudPickerFamily(served, harness);
-  if (!family || !SETUP_FAMILIES.has(family)) return undefined;
-  const model = typeof start.model === "string" && start.model ? start.model : undefined;
-  const machine = typeof start.machine === "string" && start.machine ? start.machine : undefined;
-  return { family, ...(model ? { model } : {}), ...(machine ? { machine } : {}) };
-}
-
-/// The pane's Cloud start call with the readiness gate in front (`cloudStartNotReady`): a start whose agent is not set up
-/// for Cloud is refused here at once with the host's own `cloud_setup_required` answer, so the chat shows Set up Cloud
-/// in the same frame instead of after the host's machine and gateway reads. `onRefused` rereads readiness, so a
-/// connection added meanwhile is seen by the next send.
-export function readyGatedCloudCall(
-  call: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
-  readServed: () => CloudServed | undefined,
-  onRefused: () => void = () => undefined,
-): (method: string, params?: Record<string, unknown>) => Promise<unknown> {
-  return (method, params = {}) => {
-    const need = method === "cloud.startChat" ? cloudStartNotReady(readServed(), params) : undefined;
-    if (!need) return call(method, params);
-    onRefused();
-    return Promise.reject({ code: "cloud_setup_required", message: "cloud_setup_required", details: need });
-  };
-}
-
 /// The picker's note for a locked Cloud family, drawn beside its Connect action (ModelPicker `signInActionFor`). The
 /// labels live here, not in a module map, so the connection check follows them one hop to that drawing.
 export function cloudPickerReason(served: CloudServed | undefined, harness: string) {

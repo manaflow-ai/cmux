@@ -393,14 +393,9 @@ jobs:
             echo "::warning::no simulator from the matrix cells step; the tick cells read not run"
             exit 0
           fi
-          # The same derived data as the cells step (it read $RUNNER_TEMP/dd-ios-sim, not the slot, and so rebuilt on
-          # a slotted runner): its products are reused with test-without-building, only the tests run (ask-8897af0345).
-          derived="${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP/dd-ios-sim}"
-          action=test
-          if compgen -G "$derived/Build/Products/*.xctestrun" >/dev/null; then action=test-without-building; fi
-          echo "tick cells: xcodebuild $action"
-          xcodebuild "$action" -scheme CmuxMobileKit-Package -destination "id=$UDID,arch=arm64" \
-            -enableCodeCoverage NO -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO \
+          # The same derived data: the build above is reused, only the tests run.
+          xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$UDID,arch=arm64" \
+            -enableCodeCoverage NO -derivedDataPath "$RUNNER_TEMP/dd-ios-sim" CODE_SIGNING_ALLOWED=NO \
             -only-testing:CmuxMobileLiveTests/TickHarnessCellsTests \
             2>&1 | tee "$RUNNER_TEMP/matrix/tick.log" || true
 

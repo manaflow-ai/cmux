@@ -466,8 +466,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         applyWebAuthnRefusal()
         historyActorMarked = false
         applyHistoryActor()
-        // Apply background color & see-through flag before any navigation starts.
-        applyPageBackground()
+        // An address committed during creation replaces the page creation was started with (and an
+        // agent tab's deferred load of that page): it is the tab's one navigation.
         let committed = loadSinceCreation
         loadSinceCreation = nil
         if committed != nil { (loadAfterAttach, pendingRestore) = (nil, nil) }
@@ -476,6 +476,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
             runtime.shim?.loadURL(browser, url.absoluteString)
         }
         if let committed { runtime.shim?.loadURL(browser, committed.absoluteString) }
+        applyPageBackground()
         // A page following the app needs the theme's appearance before it
         // paints: Chromium's own window never inherits the view's. This
         // browser has heard nothing yet, whatever an earlier one was told.
@@ -696,13 +697,6 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
             pendingURL = url
             loadAwaitsBrowser = true
             machine.apply(.addressPending(url))
-            // If this tab is already the pane's visible tab and not waiting on deferred creation (e.g. an
-            // earlier creation failed or was skipped), create its browser now so Reload or typing a URL
-            // recovers instead of leaving the tab permanently unloaded.
-            if host.visibleTab === self, !awaitsWindowMove, !host.deferredCreations.contains(where: { $0.tab === self }),
-               host.ensureCreated(self) {
-                host.showBrowser(of: self, activate: false)
-            }
             return
         }
         loadAwaitsBrowser = false

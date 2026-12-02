@@ -1,11 +1,30 @@
 import Foundation
 
-/// `conversation-runs`: the request is generated from the schema; its reply stays here.
-extension ConversationRunsRequest {
+/// The owner's persisted run summaries, newest first or selected by reply keys.
+public struct ConversationRunsRequest: DaemonRequest {
     public struct Response: Decodable, Sendable {
         public var runs: [ConversationRunSummary]
         public var hasMore: Bool?
         private enum CodingKeys: String, CodingKey { case runs, hasMore = "has_more" }
+    }
+    public static let command = "conversation-runs"
+    public static let requiredCapability: String? = DaemonCapability.conversationRuns.rawValue
+    public var conversation: String
+    public var turns: [String]?
+    public var answers: [String]?
+    public var beforeStartedAt: UInt64?
+    public var limit = 200
+
+    private enum CodingKeys: String, CodingKey {
+        case conversation, turns, answers, limit
+        case beforeStartedAt = "before_started_at"
+    }
+
+    public init(conversation: String, turns: [String]? = nil, answers: [String]? = nil, beforeStartedAt: UInt64? = nil) {
+        self.conversation = conversation
+        self.turns = turns
+        self.answers = answers
+        self.beforeStartedAt = beforeStartedAt
     }
 }
 

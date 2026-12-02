@@ -179,10 +179,8 @@ struct MenuBarMenuSpecTests {
                                          .init(id: "s2", agent: "Codex"),
                                      ]),
                                      unread: .init(Array(chats.prefix(2))), running: .init(chats))
-        // The pinned app FFI may predate the Active section (its header and New Agent Chat after
-        // the list, cmux-action-catalog `chat_rows`): both read the same until the re-pin.
-        let items = MenuBarMenuSpec().items(for: state, isBound: Self.everything).filter { $0 != .action("palette.newAgentChat", title: nil, symbol: "square.and.pencil") }
-        let ids = Self.ids(items).map { $0 == "header:Active" ? "header:Running" : $0 }
+        let items = MenuBarMenuSpec().items(for: state, isBound: Self.everything)
+        let ids = Self.ids(items)
         #expect(Array(ids.prefix(16)) == [
             "computerUse:Calculator", "-",
             "header:Unread", "chat:c1", "chat:c2", "-",

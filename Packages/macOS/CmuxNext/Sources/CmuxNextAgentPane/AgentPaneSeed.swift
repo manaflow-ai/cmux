@@ -34,9 +34,6 @@ public nonisolated struct AgentPaneSeed: Sendable, Equatable {
     public var mode: String?
     /// The effort a new chat starts on with ``model`` (a Cloud start's picker); nil keeps the default.
     public var effort: String?
-    /// The hosted MCP servers a new Cloud chat gets (the composer's Cloud options): nil every one, empty none. Only the
-    /// caller's own Cloud VM applies it (`agent-session-start` `hosted_mcp_servers`).
-    public var hostedMcpServers: [String]?
     /// The requested destination for a new chat. The native handler consumes this before the
     /// page opens; retaining it in the seed keeps a destination-bearing seed from being treated
     /// as a folder-only New Tab replacement.
@@ -136,9 +133,6 @@ public final class AgentPaneSeedSource {
     /// Runs once, when ``take()`` hands the page the seed's draft (not when the source is made: a host
     /// that fails before its handshake never takes it).
     public var onDraftTaken: (() -> Void)?
-    /// What the chat's first prompt waits for (a Cloud home chat's GitHub login, ``CloudStartChat``): the page's handshake hands
-    /// it to its transport (``AgentPaneTransport/firstPromptHold``), so the chat opens and paints at once and only its first turn waits.
-    public var firstPromptHold: (@MainActor @Sendable () async -> Void)?
 
     /// The draft a hand-off gives later (``handingOffDraft(_:now:queued:)``): ``take()`` waits for it.
     private var lateDraft: AgentPaneLateDraft?
@@ -182,7 +176,7 @@ public final class AgentPaneSeedSource {
         guard let value else { return true }
         return value.draft == nil && value.prompt == nil && (value.promptAttachments?.isEmpty ?? true)
             && value.adopt == nil && value.surface == nil
-            && value.harness == nil && value.model == nil && value.mode == nil && value.effort == nil && value.hostedMcpServers == nil && value.host == nil && value.folderNeeded == nil && value.pastChat == nil && !value.showsHarnesses
+            && value.harness == nil && value.model == nil && value.mode == nil && value.effort == nil && value.host == nil && value.folderNeeded == nil && value.pastChat == nil && !value.showsHarnesses
             && !value.picksCloud && value.cloudStartHandoff == nil
     }
 

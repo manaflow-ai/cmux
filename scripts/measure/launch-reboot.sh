@@ -40,7 +40,6 @@
 # LB-FAIL REASON (exit 3; 2 for a bad argument). The copy, probe and home live in LB_ROOT (default
 # /Users/Shared/cmux-launch-reboot), so the after step finds what the before step left: each cmux-ci step has a HOME
 # of its own (work/steps/ID/home), and a root under it was gone for every after step.
-# A sudo refusal names the step user and the rules `sudo -n -l` lists (LB-SUDO rows), so the sudoers fix is plain.
 set -uo pipefail
 
 LB_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -94,11 +93,7 @@ fail() { echo "LB-FAIL reboot=${REBOOT:-?} $1"; exit 3; }
 
 before() {
   echo "LB host chip=\"$(sysctl -n machdep.cpu.brand_string)\" macOS $(sw_vers -productVersion) session $(launchctl managername) root=$ROOT"
-  if ! sudo -n -l /sbin/shutdown -r now >/dev/null 2>&1; then
-    echo "LB-SUDO user=$(id -un) uid=$(id -u) rules:"
-    sudo -n -l 2>&1 | sed 's/^/LB-SUDO   /'
-    fail "no passwordless sudo for /sbin/shutdown -r now"
-  fi
+  sudo -n -l /sbin/shutdown -r now >/dev/null 2>&1 || fail "no passwordless sudo for /sbin/shutdown -r now"
   { mkdir -p "$ROOT/copy" "$ROOT/home" && chmod 0777 "$ROOT" "$ROOT/home"; } || fail "cannot make $ROOT"
   xcrun swiftc -O -o "$PROBE" scripts/measure/launch-premain.swift >"$ROOT/swiftc.log" 2>&1 \
     || { cat "$ROOT/swiftc.log"; fail "probe build failed"; }

@@ -1,6 +1,6 @@
 // The machine row's place choices (SessionInfoCloud.tsx `MachinePlace` draws them; the native
 // Session Info builds its menu from the same keys).
-import type { HybridBlocked, HybridPin } from "./hybridModel";
+import type { HybridPin } from "./hybridModel";
 
 /// How the machine row offers its place (SessionInfoCloud.gallery.tsx compares them). `menu` (shipped):
 /// the row's end word is the choice and opens a menu with a hint under each; `segmented`: Local,
@@ -25,29 +25,4 @@ const MACHINE_PLACE_ORDER: readonly HybridPin[] = ["local", "auto", "cloud"];
 /// The offered choices in the row's order (Local, AutoCloud, Cloud), whatever order the app sent.
 export function machinePlaceModes(modes: readonly HybridPin[]): HybridPin[] {
   return MACHINE_PLACE_ORDER.filter((mode) => modes.includes(mode));
-}
-
-/// The choices a blocked control still offers: only Local, which can always bring a chat home.
-export function machinePlaceOpen(mode: HybridPin, blocked: HybridBlocked | undefined): boolean {
-  return !blocked || mode === "local";
-}
-
-/// The one line under the machine row while Cloud and AutoCloud are closed: what they need, and its way in.
-const GATE_KEYS = { "signed-out": "hybrid.gate.signed-out", "no-plan": "hybrid.gate.no-plan" } as const;
-const GATE_ACTION_KEYS = {
-  "signed-out": "hybrid.blocked.signed-out",
-  "no-plan": "cloudStart.plans.subscribe",
-} as const;
-
-export function machinePlaceGate(
-  blocked: HybridBlocked | undefined,
-):
-  | {
-      note: (typeof GATE_KEYS)[keyof typeof GATE_KEYS];
-      action: (typeof GATE_ACTION_KEYS)[keyof typeof GATE_ACTION_KEYS];
-      why: "signed-out" | "no-plan";
-    }
-  | undefined {
-  if (blocked?.why !== "signed-out" && blocked?.why !== "no-plan") return undefined;
-  return { note: GATE_KEYS[blocked.why], action: GATE_ACTION_KEYS[blocked.why], why: blocked.why };
 }

@@ -61,60 +61,6 @@ async fn a_bound_claude_token_is_accepted_and_its_withdrawal_supersedes_the_hint
     }
 }
 
-/// A sign-in failure on a harness evicts its pooled entries and advances only that harness's
-/// invalidation epoch, leaving unrelated harnesses' pooled entries and debounced prewarms alone,
-/// and stopping an in-flight prewarm that passed debounce before the eviction.
-#[tokio::test]
-async fn pool_evict_harness_drops_only_that_harness_and_blocks_in_flight_starts() {
-    let root = tempfile::tempdir().unwrap();
-    let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
-    let mut cfg = crate::config::Config::default();
-    cfg.pool.debounce_ms = 5_000;
-    let hub = Hub::new(cfg, Box::new(store));
-    hub.enable_agent_hosts();
-
-    let claude_key = PoolKey { harness: "claude".into(), ..super::key_tests::key("a") };
-    let codex_key = PoolKey { harness: "codex".into(), ..super::key_tests::key("b") };
-    {
-        let mut pool = lock(&hub.pool.pool);
-        assert!(pool.want(Role::Hinted, claude_key.clone(), Duration::ZERO).start.is_some());
-        assert!(pool.want(Role::Hinted, codex_key.clone(), Duration::ZERO).start.is_some());
-    }
-    let hint_before = hub.pool.hint_gen.load(Ordering::SeqCst);
-    let claude_epoch_before = hub.pool_harness_gen("claude");
-    let codex_epoch_before = hub.pool_harness_gen("codex");
-
-    hub.pool_evict_harness("claude");
-
-    assert_eq!(
-        hub.pool.hint_gen.load(Ordering::SeqCst),
-        hint_before,
-        "evicting one harness must not cancel other harnesses' debounced hints"
-    );
-    assert_eq!(hub.pool_harness_gen("claude"), claude_epoch_before + 1);
-    assert_eq!(hub.pool_harness_gen("codex"), codex_epoch_before);
-
-    let remaining: Vec<String> =
-        lock(&hub.pool.pool).view().into_iter().map(|v| v.key.harness).collect();
-    assert_eq!(remaining, vec!["codex".to_owned()]);
-
-    // A prewarm task that finished `pool_spec_in` before the eviction must not re-insert into
-    // the pool when it reaches `pool_want_checked` with its stale epoch.
-    let stale_spec = PoolSpec {
-        key: claude_key,
-        spawn: HarnessProfile::default(),
-        draft: SessionMeta::default(),
-        answer: crate::agent_tools::CodexAnswer::default(),
-    };
-    assert!(
-        !hub.pool_want_checked(Role::Hinted, stale_spec, Some(claude_epoch_before)).await,
-        "stale prewarm must be dropped instead of re-warming an evicted harness"
-    );
-    let after: Vec<String> =
-        lock(&hub.pool.pool).view().into_iter().map(|v| v.key.harness).collect();
-    assert_eq!(after, vec!["codex".to_owned()]);
-}
-
 /// An immediate prewarm (`immediate: true`, sent by `agent-session-prewarm` for a committed Cloud
 /// start) skips `pool.debounce_ms` so the following `agent-session-start` sees the warming entry
 /// instead of missing the pool.
