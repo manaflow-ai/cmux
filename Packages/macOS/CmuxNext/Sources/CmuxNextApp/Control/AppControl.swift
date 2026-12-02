@@ -36,7 +36,7 @@ final class AppControl {
     private lazy var perfProbes = PerfProbes(
         watchdog: watchdog,
         frames: PerfProbes.foundation { [probe = DebugFrameProbe()] in probe.handle(action: $0["action"] as? String, raw: $0["raw"] as? Bool == true) },
-        layoutCounters: { DebugLayoutCounters.handle($0) },
+        layoutCounters: { DebugLayoutCounters.handle($0).addingCounters(DaemonReaderStats.snapshot()) },
         tabSwitch: { DebugTabSwitch.timer.handle($0, key: "switches") },
         workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") },
         inputLatency: PerfProbes.foundation { [probe = PerfInputLatencyProbe()] in probe.handle($0) }, driveScroll: PerfProbes.foundation { [driver = PerfScrollDriver()] in driver.handle($0) },
@@ -163,7 +163,7 @@ final class AppControl {
         #if DEBUG || CMUX_BENCH_HOOKS
         // The newest action runs and the over-budget counters (zero-latency.md, the budget contract).
         service.router.register([budget.method(registry: registry)])
-        service.router.register(DebugHibernationControl.methods(services) + [services.computerUsePreviews.floatingPreviewDebugMethod(menu: services.menuBarExtra)])  // + the CU floating preview for ui-proof looks
+        service.router.register(DebugHibernationControl.methods(services) + [.debugPerf { [weak services] in services?.cache.cef.trackerStats.reportFields ?? [:] }, services.computerUsePreviews.floatingPreviewDebugMethod(menu: services.menuBarExtra)])  // + debug.perf, and the CU floating preview for ui-proof looks
         service.router.register([services.chiefPetMini.debugMethod(), services.personInput.actAsMe.debugMethod()])  // debug.chief_pet, debug.act_as_me: captures
         service.router.register(DebugWindowsControl.methods(services) + [services.daemon.debugControlMethod { [weak services] in services?.windows.controllers.map { (id: $0.state.id, shows: $0.recoveryShows) } ?? [] }, services.daemon.debugRequestLatencyMethod()] + services.daemon.creationHold.methods + services.daemon.closeReadHold.methods)
         terminalDisplayProbe.terminals = { [weak services] in services?.cache.terminals.map { ($0.key, $0.value.session) } ?? [] }

@@ -530,6 +530,34 @@ fn a_drag_never_crosses_the_pin_tier() {
     let row = &table["itm_home"];
     assert!(!row.before && !row.after, "an unpinned drop beside Home: {row:?}");
 
+    // Pinned and Top never trade a workspace by a drag: a pinned workspace stays out of Top (beside Home)...
+    let table = accept::drag_begin(&top_doc, &top_rows, &[ws(A, "a1")]);
+    let row = &table["itm_home"];
+    assert!(
+        !row.before && !row.after,
+        "a pinned workspace dropped beside Home left Pinned: {row:?}"
+    );
+    assert_eq!(row.refusal.as_deref(), Some("pinned"));
+    assert!(table[&ws(A, "a3")].before, "it still reorders among the pinned");
+    // ...and a workspace in Top (Add to Top) stays out of Pinned.
+    let top_ws_doc = {
+        let mut items: Vec<Item> = top_doc.items_unordered().cloned().collect();
+        let a2 = items.iter_mut().find(|item| item.id == ws(A, "a2")).expect("a2 is placed");
+        a2.section = "sec_top".into();
+        Doc::from_parts(1, top_doc.sections().to_vec(), items)
+    };
+    let top_ws_rows =
+        view(&top_ws_doc, &ViewRequest { live: rows_live(), ..ViewRequest::default() });
+    let table = accept::drag_begin(&top_ws_doc, &top_ws_rows, &[ws(A, "a2")]);
+    for pinned in [ws(A, "a1"), ws(A, "a3")] {
+        let row = &table[&pinned];
+        assert!(
+            !row.before && !row.after,
+            "a Top workspace dropped beside {pinned} got pinned: {row:?}"
+        );
+    }
+    assert!(table["itm_home"].after, "a Top workspace still reorders in Top");
+
     // A live workspace the document does not place yet (its key matches no item and maybe no row): never pinned.
     let table = accept::drag_begin(&doc, &rows, &["itm_w_unplaced_ws".to_string()]);
     let row = &table[&ws(A, "a1")];
