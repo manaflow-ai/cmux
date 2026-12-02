@@ -37,7 +37,7 @@ struct NewTabSparePressureTests {
 
     /// A pool of a window's own on `source`, whose launch spare is parked. The body gets the pool, a Cmd-T (the pool's
     /// spare for the window's pane, or nil: the open makes its page cold) and the record.
-    private static func withParkedSpare(_ body: (NewTabSparePool, ManualMemoryPressureSource, () -> AgentPaneView?, Record) async throws -> Void) async throws {
+    private static func withParkedSpare(stall: Bool = false, _ body: (NewTabSparePool, ManualMemoryPressureSource, () -> AgentPaneView?, Record) async throws -> Void) async throws {
         _ = NSApplication.shared
         // A page source with no bundle (the Debug dev server origin) and no acpmux: the pool makes pages.
         let services = AppServices(environment: AppEnvironment.current([:]), agentPaneEnvironment: [
@@ -91,6 +91,7 @@ struct NewTabSparePressureTests {
         pool.idleInput = .milliseconds(100)
         pool.prewarm()
         pool.retarget(window)
+        if stall { spareDbg(pool, "TEST main stall start"); Thread.sleep(forTimeInterval: 0.35); spareDbg(pool, "TEST main stall end") } // a busy main thread at launch: the probe's answer and the launch warm's fire both wait for it
         try await PasswordManagerRouteTests.until({ pool.spare != nil }, within: .seconds(10), report: { "fixture: no launch spare (\(record.made.count) made)" })
         spareDbg(pool, "TEST fixture done: spare parked")
         let cmdT = { spareDbg(pool, "TEST cmdT"); return pool.take(for: window, size: NewTabSparePool.newTabContentSize(in: pane))?.view }
@@ -158,6 +159,24 @@ struct NewTabSparePressureTests {
             await Self.until { pool.spare != nil }
             #expect(pool.spare != nil && !pool.pressured, "no spare after the kernel's normal event")
             #expect(cmdT() === record.made.last, "the Cmd-T after the normal event did not adopt the new spare")
+        }
+    }
+
+    /// DEBUG: the same with the main thread busy for 350 ms right after the launch warm was armed.
+    @Test(arguments: [MemoryPressureLevel.warning, .critical], 0..<5)
+    func busyLaunchThenPressure(level: MemoryPressureLevel, rep: Int) async throws {
+        try await Self.withParkedSpare(stall: true) { pool, source, cmdT, record in
+            spareDbg(pool, "TEST case busy level=\(level) rep=\(rep)")
+            defer { spareDbg(pool, "TEST end busy level=\(level) rep=\(rep) levels=\(record.levels)") }
+            source.level = level
+            source.send(level)
+            try #require(pool.spares.isEmpty && pool.pressured, "fixture: memory pressure (\(level)) did not drop the spare")
+            let delivered = record.levels.count
+            await Self.until({ record.levels.count > delivered }, within: .milliseconds(500))
+            #expect(record.levels.count == delivered, "BUSY: the pool read the level with no Cmd-T asking: \(record.levels)")
+            #expect(cmdT() == nil)
+            await Self.until({ record.levels.count > delivered }, within: .milliseconds(500))
+            #expect(record.levels.count == delivered + 1, "BUSY: Cmd-T read count: \(record.levels)")
         }
     }
 
