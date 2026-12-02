@@ -243,11 +243,9 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             ]
             if let width, width > 0 { begin["width"] = width }
             if let height, height > 0 { begin["height"] = height }
-            ConversationUploadProgress.send(0)
             let started = try await call("conversation-attachment-upload", begin)
             if let upload = started["upload"] as? String {
                 var offset = 0
-                let total = Double(max(1, data.count))
                 let chunks = (data.count + Self.chunkBytes - 1) / Self.chunkBytes
                 repeat {
                     try Task.checkCancellation()
@@ -262,11 +260,9 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
                         ])
                     }
                     offset += piece.count
-                    ConversationUploadProgress.send(Double(offset) / total)
                 } while offset < data.count
                 _ = try await call("conversation-attachment-upload", ["op": "commit", "upload": upload])
             }
-            ConversationUploadProgress.send(1)
             attachmentBytes[hash] = data
             var part: [String: Any] = [
                 "type": "attachment", "hash": hash, "name": name, "mime_type": mimeType, "byte_count": data.count,

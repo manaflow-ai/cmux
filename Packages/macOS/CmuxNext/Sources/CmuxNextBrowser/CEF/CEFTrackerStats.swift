@@ -76,13 +76,13 @@ public nonisolated struct CEFTrackerStats: Equatable, Sendable {
         resizeFenceReplySeconds += max(0, seconds)
         if seconds > Self.lateFenceReplySeconds { resizeFenceRepliesLate += 1 }
     }
-    /// Pane commits a page drew ahead for with no fence (``CEFCommitPageWait``), by how each wait ended: the page
-    /// answered that it laid out at the new size, the wait reached its bound first, or the page hid or left.
+    /// Pane commits a page drew ahead for with no fence (``CEFCommitPageWait``; no commit waits for it), by how its
+    /// layout went: it answered that it laid out at the new size, it had not by the bound, or it hid or left.
     public var commitWaitsAnswered = 0
     public var commitWaitsAtBound = 0
     public var commitWaitsLeft = 0
-    /// Page answers of those waits (``CEFCommitLayoutWait/laidOut``) that came after the wait reported at its bound,
-    /// evaluations that failed, and the seconds from each wait's start to the answer that ended it, summed.
+    /// Page answers of those (``CEFCommitLayoutWait/laidOut``) that came after the bound, evaluations that failed, and
+    /// the seconds from each page's resize to its answer, summed.
     public var commitAnswersLate = 0
     public var commitAnswersFailed = 0
     public var commitAnswerSeconds = 0.0
