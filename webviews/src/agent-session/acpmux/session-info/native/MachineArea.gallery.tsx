@@ -61,7 +61,7 @@ function rowsFor(state: State): NativeInfoRow[] {
         summary: facts.cloud
           ? { sessionId: "s", hostKind: "cloud", host: "swift-otter", cwd: "/root/atlas" }
           : { sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" },
-        machineName: "cosmic-gray",
+        machineName: "Studio Mac",
         cloud: {
           view: {
             lit: false,
