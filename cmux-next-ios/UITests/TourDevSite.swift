@@ -37,7 +37,9 @@ final class TourDevSite: Sendable {
             listener.stateUpdateHandler = { state in
                 switch state {
                 case .ready: if once.take() { continuation.resume(returning: nil) }
-                case .failed(let error): if once.take() { continuation.resume(returning: error) }
+                // Waiting: the listener can't bind and would wait for a network change; a loopback
+                // listener never gets one, so it fails the test with the reason instead of hanging.
+                case .failed(let error), .waiting(let error): if once.take() { continuation.resume(returning: error) }
                 case .cancelled: if once.take() { continuation.resume(returning: .posix(.ECANCELED)) }
                 default: break
                 }

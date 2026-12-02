@@ -109,7 +109,9 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
     /// of the agent page in dark named the agent page over the terminal screenshot.
     @MainActor
     func testFlowIntroOpensAtTheNamedPage() {
-        defer { XCUIDevice.shared.appearance = .light }
+        // Leave the simulator's look as it was: the flow tests after this one label shots by it.
+        let before = XCUIDevice.shared.appearance
+        defer { XCUIDevice.shared.appearance = before }
         // In the capture harness's order: each page in light, then in dark.
         for page in ["agent", "chief", "browser"] {
             for look in Look.allCases {
