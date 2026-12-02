@@ -1,0 +1,30 @@
+{
+  "about": "The machine chip's state and dot, one table for every client. Rust (machine_chip_tests.rs) and the Mac webview (machineChipModel.test.ts, read by the composer chip and Session Info's machine row) both run it, so they cannot drift. Leo, 2026-12-01: \"does this session info have updated chip or does this need more prs\". No dot at rest (dot none); every busy state one steady yellow dot (busy); a stopped machine says Asleep.",
+  "cases": [
+    { "facts": {}, "state": "ready", "dot": "none" },
+    { "facts": { "stage": "ready" }, "state": "ready", "dot": "none" },
+    { "facts": { "phase": "preparing" }, "state": "settingUp", "dot": "busy" },
+    { "facts": { "move": "settingUp" }, "state": "settingUp", "dot": "busy" },
+    { "facts": { "move": "copying" }, "state": "copying", "dot": "busy" },
+    { "facts": { "phase": "moving" }, "state": "copying", "dot": "busy" },
+    { "facts": { "move": "switching" }, "state": "switching", "dot": "busy" },
+    { "facts": { "move": "capturing" }, "state": "capturing", "dot": "busy" },
+    { "facts": { "phase": "moving", "movingToMac": true }, "state": "capturing", "dot": "busy" },
+    { "facts": { "move": "restoring" }, "state": "restoring", "dot": "busy" },
+    { "facts": { "stage": "booting" }, "state": "waking", "dot": "busy" },
+    { "facts": { "stage": "resuming" }, "state": "waking", "dot": "busy" },
+    { "facts": { "stage": "requesting" }, "state": "waking", "dot": "busy" },
+    { "facts": { "phase": "reconnecting" }, "state": "reconnecting", "dot": "busy" },
+    { "facts": { "phase": "reconnecting", "stage": "paused" }, "state": "reconnecting", "dot": "busy" },
+    { "facts": { "stage": "paused" }, "state": "asleep", "dot": "idle" },
+    { "facts": { "stage": "pausing" }, "state": "asleep", "dot": "idle" },
+    { "facts": { "phase": "sleeping" }, "state": "asleep", "dot": "idle" },
+    { "facts": { "phase": "paused_spend_cap" }, "state": "asleep", "dot": "idle" },
+    { "facts": { "stage": "deleting" }, "state": "leaving", "dot": "idle" },
+    { "facts": { "move": "failed" }, "state": "failed", "dot": "error" },
+    { "facts": { "phase": "move_failed" }, "state": "failed", "dot": "error" },
+    { "facts": { "move": "partial" }, "state": "partial", "dot": "error" },
+    { "facts": { "stage": "failed" }, "state": "machineFailed", "dot": "error" },
+    { "facts": { "move": "copying", "phase": "reconnecting", "stage": "paused" }, "state": "copying", "dot": "busy" }
+  ]
+}

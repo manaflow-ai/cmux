@@ -77,6 +77,10 @@ struct SessionInfoLine: Equatable {
     var reorderable = false
     var hover: AgentPaneSessionInfoModel.Hover?
     var marks: [AgentPaneSessionInfoModel.Tone]?
+    /// The machine chip's steady status dot (busy, idle, error), drawn where marks draw.
+    var dot: AgentPaneSessionInfoModel.Dot?
+    /// Sent to the page as the row's menu opens.
+    var menuOpen: String?
     var indent = 0
     var action: String?
     var help: String?
@@ -140,7 +144,7 @@ extension AgentPaneSessionInfoModel {
                     titleInk: row.tone == .failed ? .danger : .primary, detail: row.detail, subtitle: row.subtitle, progress: row.progress,
                     trailing: row.trailing, trailingTone: row.tone, meter: row.meter, segments: row.segments, buttons: row.buttons ?? [],
                     menu: row.menu ?? [], menuLabel: row.menuLabel, reorderLabel: section.reorderLabel, toggle: row.toggle, reorderable: section.bare == true && index == 0 && section.reorderable == true,
-                    hover: row.hover, marks: row.marks,
+                    hover: row.hover, marks: row.marks, dot: row.dot, menuOpen: row.menuOpen,
                     indent: min(3, max(0, Int((row.indent ?? 0).rounded()))), action: row.action, help: row.help)))
             }
             if let more = section.more {
@@ -831,7 +835,11 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
         }
         if let values = line.segments, !values.isEmpty { segmentedMeter = SessionInfoSegmentsView(values: values, colors: colors) }
         else if let value = line.meter { meter = SessionInfoMeterView(value: value, colors: colors) }
-        if let marks = line.marks, !marks.isEmpty { marksView = SessionInfoMarksView(tones: marks, colors: colors) }
+        if let dot = line.dot {
+            marksView = SessionInfoMarksView(dot: dot, colors: colors)
+        } else if let marks = line.marks, !marks.isEmpty {
+            marksView = SessionInfoMarksView(tones: marks, colors: colors)
+        }
         if let toggle = line.toggle {
             let control = NSSwitch()
             // The row's size, as the web panel's 36x20 switch: never the regular switch, which
@@ -1258,6 +1266,8 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
 
     private func showMenu() {
         guard !line.menu.isEmpty else { return }
+        // The page reads the row's status again (the machine row: its record, Asleep or Waking) as the menu opens.
+        if let menuOpen = line.menuOpen { ink.act(menuOpen, ink.rect(self)) }
         let menu = NSMenu()
         menu.autoenablesItems = false
         for item in line.menu {
@@ -1429,11 +1439,22 @@ final class SessionInfoButtonView: NSView {
 
 final class SessionInfoMarksView: NSView {
     private let tones: [AgentPaneSessionInfoModel.Tone]
+    private let dot: AgentPaneSessionInfoModel.Dot?
     private let colors: AgentPaneSessionInfoColors
-    var count: Int { tones.count }
+    var count: Int { dot == nil ? tones.count : 1 }
 
     init(tones: [AgentPaneSessionInfoModel.Tone], colors: AgentPaneSessionInfoColors) {
         self.tones = tones
+        self.dot = nil
+        self.colors = colors
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+
+    /// The machine chip's status dot: one 6 pt circle, steady (no animation is ever added), the chip's tints.
+    init(dot: AgentPaneSessionInfoModel.Dot, colors: AgentPaneSessionInfoColors) {
+        self.tones = []
+        self.dot = dot
         self.colors = colors
         super.init(frame: .zero)
         wantsLayer = true
@@ -1443,6 +1464,15 @@ final class SessionInfoMarksView: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func draw(_ dirtyRect: NSRect) {
+        if let dot {
+            switch dot {
+            case .busy: colors.attention.setFill()
+            case .idle: colors.tertiary.setFill()
+            case .error: colors.danger.setFill()
+            }
+            NSBezierPath(ovalIn: CGRect(x: 1, y: 0, width: 6, height: 6)).fill()
+            return
+        }
         for (index, tone) in tones.enumerated() {
             let rect = CGRect(x: CGFloat(index) * 8 + 1, y: 1, width: 4, height: 4)
             let path = NSBezierPath(ovalIn: rect)

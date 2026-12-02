@@ -7,7 +7,7 @@ use cmux_cloud_start_core::machine_chip::{MachineChipFacts, machine_chip_dot, ma
 
 /// The chip's state key (`ready`, `asleep`, `waking`, `machineFailed`, `leaving`, `reconnecting`,
 /// `settingUp`, `copying`, `switching`, `capturing`, `restoring`, `partial`, `failed`) and its dot
-/// (`live`, `busy`, `idle`, `error`).
+/// (`none` at rest, `busy`, `idle`, `error`).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MachineChip {
     pub state: String,
@@ -48,7 +48,7 @@ mod tests {
         assert_eq!(chip(Some("booting"), None), ("waking".into(), "busy".into()));
         assert_eq!(chip(Some("failed"), None), ("machineFailed".into(), "error".into()));
         assert_eq!(chip(Some("deleting"), None), ("leaving".into(), "idle".into()));
-        assert_eq!(chip(Some("ready"), None), ("ready".into(), "live".into()));
+        assert_eq!(chip(Some("ready"), None), ("ready".into(), "none".into()));
         assert_eq!(chip(Some("ready"), Some("reconnecting")), ("reconnecting".into(), "busy".into()));
     }
 }
