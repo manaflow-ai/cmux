@@ -413,6 +413,18 @@ class LiveProductionBaselineTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn(f"compare/{A}...{B}?per_page=100", " ".join(url for _m, url in api.calls))
 
+    def test_a_dirty_cli_deploy_naming_git_commit_sha_is_not_a_baseline(self) -> None:
+        live = production(A)
+        live["meta"] = {"gitCommitSha": A, "gitDirty": "1"}
+        api = live_api(live, {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [A, B])
+        self.assertEqual(self.run_live(api)[0], 1)
+
+    def test_a_malformed_github_commit_sha_falls_through_to_git_commit_sha(self) -> None:
+        live = production(A)
+        live["meta"] = {"githubCommitSha": A[:8], "gitCommitSha": A}
+        api = live_api(live, {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [B])
+        self.assertEqual(self.run_live(api)[0], 0)
+
     def test_a_refused_commit_that_went_live_before_its_cancel_passes_the_next_push(self) -> None:
         # A is a non-teammate PR without the label (refused); its deploy reached READY before the cancel.
         api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [B])
@@ -585,6 +597,14 @@ class CancelTests(unittest.TestCase):
         self.assertEqual(len(patched), 1)
         self.assertIn("/v12/deployments/dpl_1/cancel", patched[0])
         self.assertIn("Cancelled", lines[0])
+
+    def test_a_cli_deployment_of_the_refused_commit_is_cancelled(self) -> None:
+        # A `vercel deploy --prod` names its commit only as meta.gitCommitSha.
+        cli = self.dep("BUILDING")
+        cli["meta"] = {"gitCommitSha": SHA}
+        code, lines, api = self.run_cancel([[cli]])
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(len([url for method, url in api.calls if method == "PATCH"]), 1)
 
     def test_a_live_deployment_is_an_error(self) -> None:
         code, lines, api = self.run_cancel([[self.dep("READY")]])
