@@ -89,9 +89,6 @@ pub enum SignalPayload {
         /// path label `turn-tls`); absent from older phones.
         #[serde(rename = "relayedTls", default, skip_serializing_if = "Vec::is_empty")]
         relayed_tls: Vec<String>,
-        /// The hop/1 allocation among `relayed`. Older peers send plain WireGuard to its port.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        hop: Option<String>,
         /// The WireGuard protocol version ([`WG_VERSION`]); absent (0) from
         /// older peers, which still send relay frames and their marker.
         #[serde(default, skip_serializing_if = "is_zero")]
@@ -150,9 +147,6 @@ pub enum SignalPayload {
         relayed: Vec<String>,
         #[serde(rename = "relayedTls", default, skip_serializing_if = "Vec::is_empty")]
         relayed_tls: Vec<String>,
-        /// The hop/1 allocation among `relayed`. Older peers send plain WireGuard to its port.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        hop: Option<String>,
         /// Which of `endpoints` are public addresses the sender's router
         /// mapped for it (PCP, NAT-PMP or UPnP-IGD; PROTOCOL.md "Mapped
         /// endpoints"); absent from older peers, which offer none, and older
@@ -271,7 +265,7 @@ pub enum SignalMessage {
     Presence {
         mac: MacPresence,
     },
-    Signal(Box<SignalEnvelope>),
+    Signal(SignalEnvelope),
     /// Backend → Mac: sealed replies held for it (API 0.13.0).
     Mailbox {
         items: Vec<MailboxItem>,
@@ -425,11 +419,6 @@ pub(crate) fn next_keepalive(now: tokio::time::Instant) -> tokio::time::Instant 
 
 struct Shared {
     device_id: String,
-    // Use the currently attached signaling identity for a new relay ticket
-    // after a PoP explicitly refuses the one a sleeping phone had.
-    ice_base: String,
-    token: String,
-    build_space: Option<crate::build_space::BuildSpace>,
     /// Counts inbound frames (any kind); `probe` waits for it to move.
     inbound: tokio::sync::watch::Sender<u64>,
     opened: std::time::Instant,
@@ -585,13 +574,6 @@ async fn open_socket(
 }
 
 impl SignalingClient {
-    pub(crate) async fn fresh_ice(&self) -> Result<crate::api::IceConfig, crate::api::ApiError> {
-        crate::api::ApiClient::new(&self.shared.ice_base, &self.shared.token)
-            .with_build_space(self.shared.build_space.clone())
-            .ice()
-            .await
-    }
-
     /// Connect with `Authorization: Bearer <token>` and no build space.
     pub async fn connect(
         base_url: &str,
@@ -627,14 +609,13 @@ impl SignalingClient {
     ) -> Result<Self, SignalingError> {
         crate::install_crypto_provider();
         let url = signal_url(base_url, team_id, device_id)?;
-        Self::open(url, base_url, token, device_id, build_space, egress).await
+        Self::open(url, token, device_id, build_space, egress).await
     }
 
     /// Open the socket at `url` (a [`signal_url`], maybe with more query),
     /// leaving this device as `egress` says.
     async fn open(
         url: String,
-        base_url: &str,
         token: &str,
         device_id: &str,
         build_space: Option<&crate::build_space::BuildSpace>,
@@ -678,11 +659,6 @@ impl SignalingClient {
         let (mailbox_tx, mailbox_rx) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
             device_id: device_id.to_owned(),
-            ice_base: base_url
-                .strip_prefix("ws")
-                .map_or_else(|| base_url.to_owned(), |suffix| format!("http{suffix}")),
-            token: token.to_owned(),
-            build_space: build_space.cloned(),
             inbound: tokio::sync::watch::channel(0).0,
             opened: std::time::Instant::now(),
             last_inbound: Mutex::new((std::time::Instant::now(), std::time::SystemTime::now())),
@@ -806,7 +782,7 @@ impl SignalingClient {
         );
         // A hub on this network: never through a proxy (its address is local).
         let local = crate::egress::Egress { proxy: crate::egress::ProxyConfig::Direct, ..Default::default() };
-        let client = Self::open(url, base_url, token, device_id, None, &local).await?;
+        let client = Self::open(url, token, device_id, None, &local).await?;
         client.shared.local.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(client)
     }
@@ -930,14 +906,14 @@ impl SignalingClient {
         session_id: &str,
         payload: SignalPayload,
     ) -> Result<(), SignalingError> {
-        let message = SignalMessage::Signal(Box::new(SignalEnvelope {
+        let message = SignalMessage::Signal(SignalEnvelope {
             to: to.to_owned(),
             from: self.shared.device_id.clone(),
             session_id: session_id.to_owned(),
             payload,
             from_user_id: None,
             relay_ticket: None,
-        }));
+        });
         let text = serde_json::to_string(&message).expect("signal serializes");
         self.shared.out.push_signal(Signal::Text(text))
     }
@@ -1069,7 +1045,6 @@ impl Shared {
             }
             SignalMessage::MailboxAck { .. } => {}
             SignalMessage::Signal(envelope) => {
-                let envelope = *envelope;
                 let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(tx) = sessions.get(&envelope.session_id) {
                     if tx.send(SessionEvent::Signal(envelope.clone())).is_err() {
@@ -1251,9 +1226,6 @@ mod tests {
         let rx = events.subscribe();
         let shared = super::Shared {
             device_id: "d".into(),
-            ice_base: String::new(),
-            token: String::new(),
-            build_space: None,
             local: std::sync::atomic::AtomicBool::new(false),
             hub_version: std::sync::atomic::AtomicU32::new(0),
             inbound: tokio::sync::watch::channel(0).0,
@@ -1384,7 +1356,6 @@ mod tests {
             version: 0,
             relay: Some(RELAY_NOW.into()),
             ticket_early,
-            hop: None,
         };
         let quiet = serde_json::to_value(init(false)).unwrap();
         assert!(quiet.get("ticketEarly").is_none(), "{quiet}");
@@ -1399,7 +1370,7 @@ mod tests {
 
     #[test]
     fn wire_shapes_match_the_contract() {
-        let offer = SignalMessage::Signal(Box::new(SignalEnvelope {
+        let offer = SignalMessage::Signal(SignalEnvelope {
             to: "mac".into(),
             from: "phone".into(),
             session_id: "s".into(),
@@ -1410,7 +1381,7 @@ mod tests {
             },
             from_user_id: None,
             relay_ticket: None,
-        }));
+        });
         let json: serde_json::Value = serde_json::to_value(&offer).unwrap();
         assert_eq!(
             json,
@@ -1446,7 +1417,6 @@ mod tests {
             relayed_tls: Vec::new(),
             mapped: vec!["203.0.113.7:4000".into()],
             mapped_by: Some("upnp".into()),
-            hop: None,
         };
         let value = serde_json::to_value(&new).unwrap();
         assert_eq!(value["mapped"], serde_json::json!(["203.0.113.7:4000"]));
