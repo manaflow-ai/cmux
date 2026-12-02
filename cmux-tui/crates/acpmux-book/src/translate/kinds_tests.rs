@@ -157,6 +157,8 @@ fn each_result_field_goes_into_the_turn_end_notice() {
             ),
             ("checkpoint", r#"{"from":"c1","to":"c2","reason":"too large"}"#),
             ("retry", "2"),
+            // The prompt that opened this turn is acpmux's own second attempt, and it failed.
+            ("failedAgain", "true"),
         ])
     );
     assert!(!state.in_turn());
