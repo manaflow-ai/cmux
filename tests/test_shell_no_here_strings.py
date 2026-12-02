@@ -14,6 +14,12 @@ any depth (command and process substitutions, and the text an eval, a trap or a 
 looks like one (a merge marker `<<<<<<<` in a string, a `# <<< block` marker in quotes, a comment) is not. A file the
 parser cannot read is checked by text, comments dropped. A here-document's body is text, not shell, here: a script a
 test writes out with a here-document is read only if it is a shell file of its own.
+
+Two differences the rewrite brings, for whoever writes the next one. The printf runs in a subshell: under `set -u` an
+unset variable there fails that subshell only, and the command reads an empty line (`! grep -q x < <(printf '%s\n'
+"$typo")` passes), where `<<<"$typo"` stopped the script; use `${x-}` or test the variable first. And a process
+substitution in the main shell is a background job of its own: in bash 5.1 and later it sets `$!` and ends a `wait -n`,
+so none goes between `cmd &` and the `$!` or `wait -n` that is meant for cmd.
 """
 from __future__ import annotations
 
@@ -115,6 +121,18 @@ class NoHereStrings(unittest.TestCase):
             with self.subTest(bash=sh):
                 r = subprocess.run([sh, "-c", probe], capture_output=True, text=True, timeout=60)
                 self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+
+    def test_plistbuddy_reads_a_file_not_a_pipe(self) -> None:
+        # PlistBuddy reads /dev/stdin with one read: from a pipe it gets the first 64 KB and stops ("Encountered
+        # unexpected EOF"). A here-string was a temporary file for a large plist, so `/dev/stdin <<<"$x"` worked at
+        # any size; `/dev/stdin < <(printf ...)` is a pipe. Pass PlistBuddy a file.
+        found = []
+        for path in shell_files():
+            lines = path.read_text(errors="replace").splitlines()
+            # The command may continue from the line before (`PlistBuddy -c ... \` then `/dev/stdin ...`).
+            found += [f"{path.relative_to(ROOT)}:{n}" for n, ln in enumerate(lines, 1)
+                      if "/dev/stdin" in ln and "PlistBuddy" in (lines[n - 2] if n > 1 else "") + ln]
+        self.assertEqual(found, [], "PlistBuddy reads /dev/stdin; give it a file:\n" + "\n".join(found))
 
     def test_no_here_strings_in_scripts(self) -> None:
         found = [f"{p.relative_to(ROOT)}: {h}" for p in shell_files() for h in hits(p.read_text(errors="replace"))]
