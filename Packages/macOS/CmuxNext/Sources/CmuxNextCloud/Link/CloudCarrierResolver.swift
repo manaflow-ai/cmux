@@ -113,6 +113,10 @@ public actor CloudCarrierServe {
     /// the refusal the session's own connect reads stays.
     public func socketPath(keepingRefusal: Bool = false) async throws -> String {
         guard !stopped, !connector.isAccountFenced else { throw Self.closed }
+        if connector.isMachineFenced {
+            if let supervisor { machineEnded(supervisor) }
+            else { connector = connector.refreshed() }
+        }
         lastWaiter &+= 1
         let waiter = lastWaiter
         return try await withCheckedThrowingContinuation { continuation in
@@ -137,7 +141,7 @@ public actor CloudCarrierServe {
     /// holds no connection for it, or `limit` passed first (the dial then goes on in the serve, and a session that
     /// connects meanwhile joins it).
     public func dialAhead(limit: Duration, keep: Duration) async -> Bool {
-        guard !stopped, !connector.isAccountFenced, let supervisor else { return false }
+        guard !stopped, !connector.isFenced, let supervisor else { return false }
         lastWaiter &+= 1
         let dial = lastWaiter
         let (answers, sink) = AsyncStream.makeStream(of: Bool.self, bufferingPolicy: .bufferingNewest(1))
@@ -214,10 +218,17 @@ public actor CloudCarrierServe {
                 process.writeInput(line: #"{"account_ended":true}"#)
                 process.closeInput()
                 // task-owner: one hop that tells the serve its account ended
-                Task { await self?.stop() }
+                Task { await self?.accountEnded() }
             }, machineStop: { [weak self, process] in
                 await self?.machineEnded(process)
             })
+            // A fence can move while the process starts. The rejected hold already closed its input.
+            if held == nil {
+                supervisor = nil
+                if connector.isMachineFenced { connector = connector.refreshed() }
+                finish(.failure(Self.closed))
+                return nil
+            }
         }
         // task-owner: ends with the supervisor's stderr and its exit
         Task { [weak self, lines = process.stderrLines] in
@@ -226,6 +237,10 @@ public actor CloudCarrierServe {
             await self?.exited(process, status: status)
         }
         return process
+    }
+
+    private func accountEnded() {
+        if connector.isAccountFenced { stop() }
     }
 
     /// Ends a machine's old supervisor without making this serve terminal. The stream registry waits for this

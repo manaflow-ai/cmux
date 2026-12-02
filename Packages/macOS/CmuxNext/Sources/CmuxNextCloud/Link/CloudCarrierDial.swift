@@ -153,7 +153,6 @@ public struct CloudCarrierDial: Equatable, Sendable {
 
         /// Rebinds this machine's serve to the current machine generation after a daemon restart.
         func refreshed() -> Self {
-            let generation = streams?.generation ?? self.generation
             let machineGeneration = streams?.generation(for: dial.machine) ?? self.machineGeneration
             return Self(cli: cli, dial: dial, streams: streams, hub: hub,
                         environment: environmentFactory(generation, machineGeneration), generation: generation,
