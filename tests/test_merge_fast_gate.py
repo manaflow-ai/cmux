@@ -171,10 +171,6 @@ class FastGate(unittest.TestCase):
         self.assertIn(lint, seen)
         self.assertEqual(reds, [])
 
-    def test_a_red_risk_evidence_refuses(self):
-        with self.assertRaisesRegex(gate.Refused, "risk evidence.*never waived"):
-            run(Reader(GREEN + [check("risk evidence", conclusion="FAILURE")]))
-
     def test_a_rerun_replaces_the_earlier_verdict(self):
         rollup = GREEN + [check("cmux-next fast tier", conclusion="FAILURE"), check("cmux-next fast tier")]
         rollup.pop(1)
@@ -242,18 +238,14 @@ class FastGate(unittest.TestCase):
         with self.assertRaisesRegex(gate.Refused, "react-apps-check"):
             run(Reader([check("web", "IN_PROGRESS", "")], files=("webviews/src/a.ts",)), timeout=60, covered=False)
 
-    def test_risk_evidence_is_waited_for_and_a_red_one_refuses(self):
-        """Like the full gate (#21692): risk evidence reads only the description, so it is
-        never base-red and never waived here; the risk:waived label is its waiver."""
-        with self.assertRaisesRegex(gate.Refused, "still waiting on risk evidence"):
-            run(Reader(GREEN + [check("risk evidence", "IN_PROGRESS", "")]), timeout=60)
-        for conclusion in ("FAILURE", "CANCELLED"):
-            with self.subTest(conclusion=conclusion):
-                with self.assertRaisesRegex(gate.Refused, "risk evidence"):
-                    run(Reader(GREEN + [check("risk evidence", conclusion=conclusion)]))
-        _, seen, reds = run(Reader(GREEN + [check("risk evidence")]))
-        self.assertIn("risk evidence", seen)
-        self.assertEqual(reds, [])
+    def test_risk_evidence_never_blocks(self):
+        """Risk evidence is deleted (Leo 2026-11-30: "dont block on these, ever"). A head
+        that still reports one, pending, red or cancelled, merges as if it were absent."""
+        for status, conclusion in (("IN_PROGRESS", ""), ("COMPLETED", "FAILURE"), ("COMPLETED", "CANCELLED")):
+            with self.subTest(status=status, conclusion=conclusion):
+                _, seen, reds = run(Reader(GREEN + [check("risk evidence", status, conclusion)]), timeout=60)
+                self.assertNotIn("risk evidence", seen)
+                self.assertEqual(reds, [])
 
     def test_a_retargeted_base_refuses_mid_wait(self):
         """gh pr merge --match-head-commit pins the head, not the base: a PR moved from

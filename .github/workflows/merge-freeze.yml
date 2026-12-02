@@ -32,18 +32,17 @@ jobs:
   check:
     # A draft cannot merge; it is checked when marked ready (ready_for_review
     # above). Mergers read the freezes again at merge time either way.
-    # Only freeze-ok changes the verdict, so any other label event (risk:* set by risk tier, area:*,
+    # Only freeze-ok changes the verdict, so any other label event (risk:*, area:*,
     # fix-cause:*) starts no job: it takes another name and its own concurrency group, so it neither
     # reads as a passed "merge freeze" (#38003) nor cancels the real run
     # (tests/test_ci_fix_cause_labels_start_no_jobs.py).
-    # Into feat-cmux-next the check runs inside risk tier's `risk evidence` job, which already starts a
-    # runner for every head, and posts a `merge freeze / merge freeze` status (risk-tier.yml): this job
-    # then skips as `merge freeze (in risk evidence)`. vars.MERGE_FREEZE_OWN_RUNNER=1 runs it here again.
+    # Into feat-cmux-next too this job is the check: risk evidence, which used to post it for that
+    # branch, is deleted (Leo 2026-11-30 on risk evidence: "dont block on these, ever").
     # Agent gate: a person's pull request skips it (Leo 2026-11-29: "for everybody else, just keep shit normal"); feat-cmux-next scripts/ci/pr_author.py has the same test.
-    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (github.event_name == 'pull_request_target' && !github.event.pull_request.draft && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok') && !(github.event.pull_request.base.ref == 'feat-cmux-next' && vars.MERGE_FREEZE_OWN_RUNNER != '1')) }}
-    name: ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok' && 'merge freeze label (ignored)' || (github.event.pull_request.base.ref == 'feat-cmux-next' && vars.MERGE_FREEZE_OWN_RUNNER != '1') && 'merge freeze (in risk evidence)' || 'merge freeze' }}
+    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (github.event_name == 'pull_request_target' && !github.event.pull_request.draft && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok')) }}
+    name: ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok' && 'merge freeze label (ignored)' || 'merge freeze' }}
     concurrency:
-      group: merge-freeze-${{ github.event.pull_request.number }}${{ ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok' || (github.event.pull_request.base.ref == 'feat-cmux-next' && vars.MERGE_FREEZE_OWN_RUNNER != '1')) && format('-ignored-{0}', github.run_id) || '' }}
+      group: merge-freeze-${{ github.event.pull_request.number }}${{ ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok') && format('-ignored-{0}', github.run_id) || '' }}
       cancel-in-progress: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: pull_request_target with a read token
     timeout-minutes: 20

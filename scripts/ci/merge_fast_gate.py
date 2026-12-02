@@ -13,10 +13,9 @@ the base sheriff revert or fix forward. A check that already finished red in a
 gating family (web, app size, crash) or in a full-gate lane (ci-status, the
 Release compile, the swift test) still blocks unless the base has it; one still
 running does not. A fast lane that was cancelled, timed out or never started has
-no verdict to waive and refuses. God-file, l10n and concurrency lint and risk
-evidence are waited for, as in the full gate: a red risk evidence refuses, and a
-red lint check is printed as a red that the base comparison or a human --override
-can excuse.
+no verdict to waive and refuses. God-file, l10n and concurrency lint are waited
+for, as in the full gate: a red lint check is printed as a red that the base
+comparison or a human --override can excuse.
 gh-merge-green --full keeps the old wait for every check.
 
 The gate keys on check names, so with the workflow files of the exact head it
@@ -66,10 +65,9 @@ LINT = re.compile(r"god[ -]?files?|l10n|locali[sz]ation|concurrency", re.I)
 LINT_JOB = "a god-file, l10n or concurrency lint job"
 # Always waited for, as in the full gate (#21692). A red lint check goes to
 # gh-merge-green like other reds: the base comparison excuses it when the base prints
-# every finding too (#22128), or a human waives it with --override. Risk evidence reads
-# only the description, so a red one refuses and the risk:waived label is its waiver
-# (docs/ci/risk-tiers.md).
-WAITED_FOR = re.compile(LINT.pattern + r"|^risk evidence$", re.I)
+# every finding too (#22128), or a human waives it with --override. Risk evidence is
+# deleted (Leo 2026-11-30: "dont block on these, ever"), so nothing here reads it.
+WAITED_FOR = LINT
 PASSING = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 # Like the full gate's cancelled cmux-next run: nothing ran, so --override has nothing to waive.
 NO_VERDICT = {"CANCELLED", "TIMED_OUT", "STARTUP_FAILURE", "STALE"}
@@ -240,12 +238,9 @@ def evaluate(checks: dict[str, tuple[str, str]], files: list[str], touches_next:
             seen.append(name)
             if status != "COMPLETED":
                 waiting.append(name)
-            elif conclusion not in PASSING and conclusion != "FAILURE" and LINT.search(name):
+            elif conclusion not in PASSING and conclusion != "FAILURE":
                 raise Refused(f"'{name}' is {conclusion.lower()} on the exact head: no verdict to compare "
                               "with the base or waive with --override; rerun it")
-            elif conclusion not in PASSING and not LINT.search(name):
-                raise Refused(f"'{name}' is {conclusion.lower()} on the exact head; risk evidence is "
-                              "never waived or base-excused")
             elif conclusion not in PASSING:
                 reds.append(name)
             continue
