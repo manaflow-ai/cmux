@@ -35,10 +35,10 @@ struct ComposerMachineChip: View {
                     chipLabel(state: state, name: name, stateWord: nil, truncateName: false)
                 }
                 chipLabel(state: state, name: name, stateWord: nil, truncateName: true)
-                    .frame(minWidth: 72)
+                    .frame(minWidth: 52)
                 compactChipLabel(state: state)
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 4)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(.rect)
         }
@@ -64,7 +64,7 @@ struct ComposerMachineChip: View {
         stateWord: String?,
         truncateName: Bool
     ) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3) {
             leadMark(state: state)
             Group {
                 if truncateName {

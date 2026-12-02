@@ -881,7 +881,7 @@ public final class AcpmuxHub {
                 var params: [String: any Sendable] = ["limit": 100]
                 if let cursor { params["cursor"] = cursor }
                 let page = try await account.read("cloud.machine.list", params: params)
-                let batch = try AccountCloud.listItems("machines", in: page).compactMap(CloudMachine.parse)
+                let batch = CloudMachine.list(page)
                 collected += batch.map { $0.agentCloudMachineInfo() }
                 cursor = ((try? JSONSerialization.jsonObject(with: page)) as? [String: Any])?["next_cursor"] as? String
             } while cursor != nil

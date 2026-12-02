@@ -139,6 +139,19 @@ final class ComposerMachineChipUITests: XCTestCase {
         let collapsed = app.buttons["agentChat.composer.collapsed"].firstMatch
         XCTAssertTrue(collapsed.waitForExistence(timeout: 30), "Composer bar did not appear\n\(app.debugDescription)")
         collapsed.tap()
+
+        // Keep the composer expanded (non-whitespace draft keeps collapsedTarget false) while
+        // lowering the software keyboard so short simulator heights never occlude the bottom chip.
+        let field = app.textViews["chat.composer.field"].firstMatch
+        if field.waitForExistence(timeout: 5) {
+            field.typeText("check")
+            if app.keyboards.firstMatch.exists {
+                // Tap empty left-margin transcript space to lower keyboard without hitting any link or card.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.51)).tap()
+                _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
+            }
+        }
+
         let chip = app.buttons["agentChat.composer.machine"].firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 15), "Composer machine chip did not appear\n\(app.debugDescription)")
         return chip
