@@ -1,4 +1,4 @@
-// Settings > Accounts: cmux Account, unified GitHub card (App + CLI), Teams, Team agent keys, and Slack.
+// Settings > Accounts: cmux Account, unified GitHub card (App + CLI), Teams, and Team agent keys.
 // AI model providers (ChatGPT/Codex, Claude, Anthropic, Other providers, Local Models) are
 // intentionally excluded from Accounts so this page stays focused on personal & workspace accounts.
 import { memo, useCallback, useEffect, useId } from "react";
@@ -9,7 +9,6 @@ import { Select } from "../editors/Select";
 import type { AccountsButton, AccountsCmux, AccountsTeams } from "../ops";
 import { TeamsGroup } from "./AccountsTeams";
 import { GitHubAccountsCard } from "./GitHubAccountsCard";
-import { SlackAccountsCard } from "./SlackAccountsCard";
 import { TeamAgentKeysCard } from "./TeamAgentKeysCard";
 import { useSettingsSignIn } from "./useSettingsSignIn";
 
@@ -85,7 +84,6 @@ function AccountsBody() {
         </div>
       </section>
       <GitHubAccountsCard signIn={signIn} />
-      <SlackAccountsCard />
       {accounts.teams && <ActiveTeam teams={accounts.teams} />}
       {accounts.teamList && <TeamsGroup list={accounts.teamList} />}
       <TeamAgentKeysCard />
@@ -138,7 +136,7 @@ function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
   const store = useStore();
   const showStatus = cmux.busy;
   const subtitle =
-    cmux.detail ?? (cmux.statusKind !== "success" ? "Sign in to sync GitHub, Slack, teams, and Cloud machines" : null);
+    cmux.detail ?? (cmux.statusKind !== "success" ? "Sign in to sync GitHub, teams, and Cloud machines" : null);
   return (
     <div className="row accounts-row" data-account="cmux">
       <div className="row-main">

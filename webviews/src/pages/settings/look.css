@@ -817,10 +817,7 @@
 }
 
 :root[data-settings-look="refined"] .settings .section-link {
-  min-height: var(--look-px-30);
-  border-radius: var(--look-control-radius);
   color: var(--polish-muted);
-  font-size: var(--text-body);
   font-weight: 400;
   transition: color var(--cmux-motion-micro) var(--look-ease);
 }
@@ -907,14 +904,15 @@
 
 /* Tactile dropdown buttons, theme/accent pickers, and row action buttons matching the Lab 1:1:
    30px height, 7px radius, 1px subtle border, inset 1px top highlight + contact shadow, crisp 12px chevron. */
-:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button {
+:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button,
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button {
   width: auto;
   min-width: 0;
   height: var(--look-px-30);
   min-height: var(--look-px-30);
   padding: 0 var(--look-px-28) 0 var(--look-px-11);
   border: 1px solid var(--look-control-line);
-  border-radius: var(--look-control-radius); /* radius-allow: refined settings control corner */
+  border-radius: var(--cmux-button-radius, var(--look-control-radius)); /* radius-allow: refined settings control corner */ /* concentric-allow: button radius matches host control corner */
   background: var(--look-control-fill);
   color: var(--polish-ink);
   font-size: var(--text-body);
@@ -927,17 +925,20 @@
     box-shadow var(--cmux-motion-micro) var(--look-ease);
 }
 
-:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button {
+:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button,
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button {
   box-shadow: var(--look-control-shadow);
 }
 
-:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]) {
+:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]) {
   background: var(--look-control-fill-hover);
   border-color: var(--look-control-line-hover);
   box-shadow: var(--look-control-shadow-hover);
 }
 
-:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button:focus-visible {
+:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button:focus-visible,
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button:focus-visible {
   outline: none;
   border-color: var(--polish-focus);
   box-shadow: var(--look-control-shadow);
@@ -957,30 +958,54 @@
   color: var(--polish-ink);
 }
 
-:root[data-settings-look="refined"] .settings .row-control :is(.button, .theme-button):not(.ui-btn, .danger, .agent-tools-copied),
-:root[data-settings-look="refined"] .settings .row-control .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, .agent-tools-copied) {
+/* Unified geometry and typography for all standard Settings action buttons (subtle, solid, danger,
+   and ghost in button groups) so sibling buttons like Switch Account… and Sign Out match exactly. */
+:root[data-settings-look="refined"] .settings :is(.button, .theme-button):not(.ui-btn, .link-button, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add),
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn:not([data-icon], .ui-select-button, .ui-dialog-button, .link-button, .customize-progress__next, .customize-progress__more, .customize-progress__open, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .models-dialog-close) {
   height: var(--look-px-30);
   min-height: var(--look-px-30);
   padding: 0 12px;
-  border: 1px solid var(--look-control-line);
-  border-radius: var(--look-control-radius); /* radius-allow: refined settings control corner */
-  background: var(--look-control-fill);
-  color: var(--polish-ink);
+  border-radius: var(--cmux-button-radius, var(--look-control-radius)); /* radius-allow: refined settings control corner */ /* concentric-allow: button radius matches host control corner */
   font-size: var(--look-text-12-5);
   font-weight: var(--look-weight-medium);
+  line-height: 1;
   letter-spacing: -0.005em;
+}
+
+:root[data-settings-look="refined"] .settings :is(.button, .theme-button):not(.ui-btn, .danger, .link-button, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add),
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, [data-icon], .ui-select-button, .ui-dialog-button, .link-button, .customize-progress__next, .customize-progress__more, .customize-progress__open, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .models-dialog-close) {
+  border: 1px solid var(--look-control-line);
+  background: var(--look-control-fill);
+  color: var(--polish-ink);
   transition:
     background-color var(--cmux-motion-micro) var(--look-ease),
     border-color var(--cmux-motion-micro) var(--look-ease),
     box-shadow var(--cmux-motion-micro) var(--look-ease);
 }
 
-:root[data-settings-look="refined"] .settings .row-control :is(.button, .theme-button):not(.ui-btn, .danger, .agent-tools-copied),
-:root[data-settings-look="refined"] .settings .row-control .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, .agent-tools-copied) {
+:root[data-settings-look="refined"] .settings :is(.button, .theme-button):not(.ui-btn, .danger, .link-button, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add),
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, [data-icon], .ui-select-button, .ui-dialog-button, .link-button, .customize-progress__next, .customize-progress__more, .customize-progress__open, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .models-dialog-close) {
   box-shadow: var(--look-control-shadow);
 }
 
-:root[data-settings-look="refined"] .settings .row-control .theme-button {
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"][data-danger]:not([data-icon], .ui-dialog-button),
+:root[data-settings-look="refined"] .settings .button.danger:not(.ui-btn) {
+  border: 1px solid var(--look-border-52);
+  background: var(--look-bg-53);
+  color: var(--look-ink-51);
+  transition:
+    background-color var(--cmux-motion-micro) var(--look-ease),
+    border-color var(--cmux-motion-micro) var(--look-ease),
+    color var(--cmux-motion-micro) var(--look-ease),
+    box-shadow var(--cmux-motion-micro) var(--look-ease);
+}
+
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"][data-danger]:not([data-icon], .ui-dialog-button),
+:root[data-settings-look="refined"] .settings .button.danger:not(.ui-btn) {
+  box-shadow: var(--look-control-shadow);
+}
+
+:root[data-settings-look="refined"] .settings .row-control :is(.ui-button.ui-btn, .button).theme-button {
   width: auto;
   max-width: 260px;
   padding: 0 var(--look-px-9) 0 var(--look-px-11);
@@ -989,14 +1014,32 @@
   font-weight: 400;
 }
 
-:root[data-settings-look="refined"] .settings .row-control :is(.button, .theme-button):not(.ui-btn, .danger, .agent-tools-copied):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
-:root[data-settings-look="refined"] .settings .row-control .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, .agent-tools-copied):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]) {
+:root[data-settings-look="refined"] .settings :is(.button, .theme-button):not(.ui-btn, .danger, .link-button, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .agent-tools-copied):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, [data-icon], .ui-select-button, .ui-dialog-button, .link-button, .customize-progress__next, .customize-progress__more, .customize-progress__open, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .models-dialog-close, .agent-tools-copied):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]) {
   background: var(--look-control-fill-hover);
   border-color: var(--look-control-line-hover);
+}
+
+:root[data-settings-look="refined"] .settings :is(.button, .theme-button):not(.ui-btn, .danger, .link-button, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .agent-tools-copied):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, [data-icon], .ui-select-button, .ui-dialog-button, .link-button, .customize-progress__next, .customize-progress__more, .customize-progress__open, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .models-dialog-close, .agent-tools-copied):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]) {
   box-shadow: var(--look-control-shadow-hover);
 }
 
-:root[data-settings-look="refined"] .settings .row-control .ui-button.ui-btn[data-variant="subtle"]:focus-visible {
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"][data-danger]:not([data-icon], .ui-dialog-button):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .button.danger:not(.ui-btn):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--look-ink-51) 14%, transparent);
+  border-color: color-mix(in srgb, var(--look-ink-51) 34%, transparent);
+  color: color-mix(in srgb, var(--look-ink-51) 75%, var(--polish-ink));
+}
+
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"][data-danger]:not([data-icon], .ui-dialog-button):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .button.danger:not(.ui-btn):hover:not(:disabled) {
+  box-shadow: var(--look-control-shadow-hover);
+}
+
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:not([data-icon], .ui-dialog-button):focus-visible,
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"][data-danger]:not([data-icon], .ui-dialog-button):focus-visible,
+:root[data-settings-look="refined"] .settings .button.danger:not(.ui-btn):focus-visible {
   outline: none;
   border-color: var(--polish-focus);
   box-shadow: var(--look-control-shadow);
@@ -1420,7 +1463,7 @@
   min-height: var(--look-px-30);
   padding: 0 12px;
   border: 1px solid transparent;
-  border-radius: var(--look-control-radius); /* radius-allow: refined settings control corner */
+  border-radius: var(--cmux-button-radius, var(--look-control-radius)); /* radius-allow: refined settings control corner */ /* concentric-allow: button radius matches host control corner */
   background: var(--accent);
   color: var(--on-accent);
   font-size: var(--look-text-12-5);
@@ -2295,7 +2338,7 @@
 :root[data-settings-look="refined"] .bg-popover .art-browser-search .button {
   height: var(--look-px-30);
   min-height: var(--look-px-30);
-  border-radius: var(--look-control-radius); /* radius-allow: refined settings control corner */
+  border-radius: var(--cmux-button-radius, var(--look-control-radius)); /* radius-allow: refined settings control corner */ /* concentric-allow: button radius matches host control corner */
   background: var(--look-control-fill);
   border: 1px solid var(--look-control-line);
   color: var(--polish-ink);
@@ -2821,6 +2864,12 @@
   border-color: var(--look-border-46);
 }
 
+:root[data-settings-look="refined"] .settings .accounts-status[data-status="danger"] {
+  color: var(--look-ink-51);
+  background: var(--look-bg-53);
+  border-color: var(--look-border-52);
+}
+
 :root[data-settings-look="refined"] .settings .accounts-dot {
   width: 5px;
   height: var(--look-px-5);
@@ -2859,15 +2908,18 @@
 :root[data-settings-look="refined"] .settings .accounts-buttons {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   flex-wrap: nowrap;
 }
 
 :root[data-settings-look="refined"] .settings .accounts-buttons .accounts-primary-btn {
   background: var(--look-bg-47);
   color: var(--look-ink-48);
-  border-color: var(--look-border-49);
+  border: 1px solid var(--look-border-49);
   font-weight: var(--look-weight-medium);
+}
+
+:root[data-settings-look="refined"] .settings .accounts-buttons .accounts-primary-btn {
   box-shadow: var(--look-shadow-50);
 }
 
@@ -2875,11 +2927,6 @@
   display: inline-flex;
   align-items: center;
   gap: var(--look-px-5);
-  height: 28px;
-  min-height: 28px;
-  padding: 0 var(--look-px-10);
-  font-size: var(--look-text-12-5);
-  font-weight: var(--look-weight-480);
   color: var(--polish-ink);
   background: transparent;
   border-color: transparent;
@@ -2890,23 +2937,12 @@
   opacity: 0.55;
 }
 
-:root[data-settings-look="refined"] .settings .accounts-buttons .accounts-ghost-btn,
-:root[data-settings-look="refined"] .settings .accounts-buttons .accounts-ghost-danger {
-  height: 28px;
-  min-height: 28px;
-  padding: 0 var(--look-px-9);
-  font-size: var(--text-detail);
-  font-weight: var(--look-weight-book);
+:root[data-settings-look="refined"] .settings .accounts-ghost-btn,
+:root[data-settings-look="refined"] .settings .accounts-ghost-danger {
   color: var(--polish-muted);
   background: transparent;
   border-color: transparent;
   box-shadow: none;
-}
-
-:root[data-settings-look="refined"] .settings .accounts-buttons .button.danger {
-  color: var(--look-ink-51);
-  border-color: var(--look-border-52);
-  background: var(--look-bg-53);
 }
 
 :root[data-settings-look="refined"] .settings .accounts-sub-action {
@@ -2939,6 +2975,22 @@
   margin: 0;
 }
 
+/* ── Refined Devices Tab ─────────────────────────────────────────────────── */
+:root[data-settings-look="refined"] .settings .devices-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 var(--grid-half-step) var(--ds-space-3);
+}
+
+:root[data-settings-look="refined"] .settings .devices-status-pill {
+  height: auto;
+  min-height: var(--look-px-19);
+  padding: var(--grid-half-step) var(--look-px-7);
+  line-height: 1.25;
+}
+
 :root[data-settings-look="refined"] .settings .devices-status {
   display: inline-flex;
   align-items: center;
@@ -2963,6 +3015,216 @@
 
 :root[data-settings-look="refined"] .settings .devices-status[data-tone="danger"] .accounts-dot {
   color: var(--look-ink-51);
+}
+
+:root[data-settings-look="refined"] .settings .devices-device > .row-main {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+:root[data-settings-look="refined"] .settings .devices-service-icon {
+  margin-top: var(--grid-half-step);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .devices-service-icon[data-offline] {
+  color: var(--polish-muted);
+  opacity: 0.68;
+}
+
+:root[data-settings-look="refined"] .settings .devices-badge {
+  border-color: var(--look-line);
+  border-radius: var(--ds-radius-full, 999px);
+}
+
+:root[data-settings-look="refined"] .settings .devices-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--look-px-5);
+}
+
+:root[data-settings-look="refined"] .settings .devices-meta-sep {
+  opacity: 0.5;
+}
+
+:root[data-settings-look="refined"] .settings .devices-fingerprint-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--look-px-6);
+  margin-top: var(--ds-space-2);
+  padding: var(--grid-half-step) var(--look-px-6) var(--grid-half-step) var(--ds-space-2);
+  border-radius: 6px;
+  border: 1px solid var(--look-line);
+  background: color-mix(in srgb, var(--polish-ink) 3.5%, transparent);
+  max-width: 100%;
+}
+
+:root[data-settings-look="refined"] .settings .devices-fingerprint-label {
+  font-size: var(--text-caption);
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .devices-fingerprint-code {
+  font-size: var(--page-text-size-11-5);
+  color: var(--polish-ink);
+  letter-spacing: 0.01em;
+}
+
+:root[data-settings-look="refined"] .settings .devices-copy {
+  height: var(--look-px-20);
+  min-height: var(--look-px-20);
+  padding: 0 var(--look-px-6);
+  border-radius: 4px; /* radius-allow: nested inline copy button inside 6px chip */
+  font-size: var(--text-caption);
+  font-weight: var(--look-weight-medium);
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .devices-controls {
+  align-self: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+:root[data-settings-look="refined"] .settings .devices-screen-action {
+  gap: var(--look-px-6);
+}
+
+:root[data-settings-look="refined"] .settings .devices-screen-action svg {
+  width: 14px;
+  height: 14px;
+}
+
+:root[data-settings-look="refined"] .settings .devices-access {
+  gap: var(--look-px-6);
+}
+
+:root[data-settings-look="refined"] .settings .devices-access-label {
+  font-size: var(--text-detail);
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .devices-inline-panel {
+  margin-top: 0;
+  padding: var(--ds-space-3);
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--look-line);
+  background: color-mix(in srgb, var(--polish-ink) 3.5%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+:root[data-settings-look="refined"] .settings .devices-rename-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+:root[data-settings-look="refined"] .settings .devices-rename-row > .field {
+  flex: 1 1 220px;
+  max-width: 320px;
+}
+
+:root[data-settings-look="refined"] .settings .devices-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  max-width: 440px;
+}
+
+:root[data-settings-look="refined"] .settings .devices-field {
+  gap: var(--look-px-5);
+}
+
+:root[data-settings-look="refined"] .settings .devices-field-label {
+  font-size: var(--text-detail);
+  font-weight: var(--look-weight-medium);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .devices-urls {
+  width: 100%;
+  padding: var(--ds-space-2) var(--look-px-10);
+  border: 1px solid var(--look-control-line);
+  border-radius: var(--look-control-radius);
+  background: var(--look-control-fill);
+  color: var(--polish-ink);
+  font-size: var(--text-detail);
+  line-height: 1.45;
+}
+
+:root[data-settings-look="refined"] .settings .devices-urls:focus-visible {
+  outline: none;
+  border-color: var(--polish-focus);
+}
+
+:root[data-settings-look="refined"] .settings .devices-relay-urls {
+  font-family: var(--font-mono);
+  font-size: var(--page-text-size-11-5);
+}
+
+:root[data-settings-look="refined"] .settings .devices-history th {
+  padding: var(--look-px-9) var(--ds-space-3);
+  font-size: var(--text-caption);
+  font-weight: var(--look-weight-medium);
+  color: var(--polish-muted);
+  background: color-mix(in srgb, var(--polish-ink) 3%, transparent);
+  box-shadow: inset 0 -1px 0 var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .devices-history td {
+  padding: var(--look-px-10) var(--ds-space-3);
+  font-size: var(--text-detail);
+  vertical-align: middle;
+  box-shadow: inset 0 -1px 0 var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .devices-history tbody tr:last-child td {
+  box-shadow: none;
+}
+
+:root[data-settings-look="refined"] .settings .devices-time,
+:root[data-settings-look="refined"] .settings .devices-nowrap {
+  font-variant-numeric: tabular-nums;
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .devices-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--look-px-19);
+  padding: var(--grid-half-step) var(--look-px-7);
+  border: 1px solid var(--look-line);
+  border-radius: var(--ds-radius-full, 999px);
+  background: color-mix(in srgb, var(--polish-ink) 5%, transparent);
+  color: var(--polish-muted);
+  font-size: var(--text-caption);
+  font-weight: var(--look-weight-medium);
+  line-height: 1.15;
+}
+
+:root[data-settings-look="refined"] .settings .devices-pill[data-tone="success"] {
+  color: var(--look-ink-41);
+  background: var(--look-bg-42);
+  border-color: var(--look-border-43);
+}
+
+:root[data-settings-look="refined"] .settings .devices-pill[data-tone="attention"] {
+  color: var(--look-ink-44);
+  background: var(--look-bg-45);
+  border-color: var(--look-border-46);
+}
+
+:root[data-settings-look="refined"] .settings .devices-pill[data-tone="danger"] {
+  color: var(--look-ink-51);
+  background: var(--look-bg-53);
+  border-color: var(--look-border-52);
 }
 
 :root[data-settings-look="refined"] .settings .devices-advanced-bar {
@@ -2998,6 +3260,15 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .devices-copy:hover:not(:disabled) {
+    color: var(--polish-ink);
+    background: color-mix(in srgb, var(--polish-ink) 8%, transparent);
+  }
+
+  :root[data-settings-look="refined"] .settings .devices-history tbody tr:hover td {
+    background: color-mix(in srgb, var(--polish-ink) 2.5%, transparent);
+  }
+
   :root[data-settings-look="refined"] .settings .devices-advanced-toggle:hover {
     color: var(--polish-ink);
     background: color-mix(in srgb, var(--polish-ink) 6%, transparent);
@@ -3062,7 +3333,7 @@
   gap: var(--look-px-10);
 }
 
-:root[data-settings-look="refined"] .settings .agent-tools-copied {
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn.agent-tools-copied {
   color: var(--look-ink-41);
   border-color: var(--look-border-55);
 }
@@ -3381,19 +3652,14 @@
     background: color-mix(in srgb, var(--polish-ink) 7%, transparent);
   }
 
-  :root[data-settings-look="refined"] .settings .accounts-buttons .accounts-ghost-btn:hover:not(:disabled) {
+  :root[data-settings-look="refined"] .settings .accounts-ghost-btn:hover:not(:disabled) {
     color: var(--polish-ink);
     background: color-mix(in srgb, var(--polish-ink) 6%, transparent);
   }
 
-  :root[data-settings-look="refined"] .settings .accounts-buttons .accounts-ghost-danger:hover:not(:disabled) {
+  :root[data-settings-look="refined"] .settings .accounts-ghost-danger:hover:not(:disabled) {
     color: var(--look-ink-51);
     background: var(--look-bg-68);
-  }
-
-  :root[data-settings-look="refined"] .settings .accounts-buttons .button.danger:hover:not(:disabled) {
-    background: var(--look-bg-69);
-    border-color: var(--look-border-70);
   }
 
   :root[data-settings-look="refined"] .settings .accounts-inline-link:hover:not(:disabled) {
@@ -3855,7 +4121,7 @@
   height: var(--look-px-34);
   min-height: var(--look-px-34);
   padding: 0 12px;
-  border-radius: var(--look-control-radius); /* radius-allow: refined settings control corner */
+  border-radius: var(--cmux-button-radius, var(--look-control-radius)); /* radius-allow: refined settings control corner */ /* concentric-allow: button radius matches host control corner */
   background: var(--look-control-fill);
   border: 1px solid var(--look-control-line);
   color: var(--polish-ink);
@@ -3909,7 +4175,7 @@
   height: 32px;
   min-height: 32px;
   padding: 0 12px;
-  border-radius: var(--look-control-radius); /* radius-allow: refined settings control corner */
+  border-radius: var(--cmux-button-radius, var(--look-control-radius)); /* radius-allow: refined settings control corner */ /* concentric-allow: button radius matches host control corner */
   font-size: var(--text-body);
   font-weight: var(--look-weight-medium);
   gap: var(--look-px-7);
