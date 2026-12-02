@@ -86,6 +86,9 @@ import Testing
         // rows past it, and the chunk still comes back full.
         #expect(plan.oldestChunkMayHaveMissedRows(returnedRows: plan.chunks[0].rowCount))
         #expect(!plan.oldestChunkMayHaveMissedRows(returnedRows: plan.chunks[0].rowCount - 1))
+        // A history size read after the oldest chunk tells exactly.
+        #expect(!plan.oldestChunkMayHaveMissedRows(historySize: 53_248))
+        #expect(plan.oldestChunkMayHaveMissedRows(historySize: 53_249))
     }
 
     @Test func aWidePaneGetsShorterChunks() {

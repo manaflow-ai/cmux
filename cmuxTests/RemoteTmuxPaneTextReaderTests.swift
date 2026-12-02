@@ -194,6 +194,27 @@ import Testing
         #expect(text.isTruncated == truncated)
     }
 
+    @Test func historyThatGrewPastAPlanWithNoGrowthRoomMarksTheTextTruncated() async throws {
+        // At 12,000 columns a plain-text chunk holds 43 rows, so 88,064 rows fill all 2,048
+        // chunks and the oldest one has no room for rows that scroll in late.
+        var shapes = ["88064 12000 0", "88065 12000 0"]
+        let script = ScriptedTmux(replies: [
+            "capture-pane -p -J -t": .lines(["$ prompt"]),
+            "capture-pane -p -J -S": .lines(["history"]),
+        ])
+        let reader = RemoteTmuxPaneTextReader(query: { command in
+            if command.hasPrefix("display-message") {
+                return .lines([shapes.count > 1 ? shapes.removeFirst() : shapes[0]])
+            }
+            return await script.query(command)
+        })
+
+        let text = try #require(await reader.read(paneId: 7, budget: Self.unbounded))
+
+        #expect(script.commands.contains("capture-pane -p -J -S -88064 -E -88022 -t %7"))
+        #expect(text.isTruncated)
+    }
+
     @Test(arguments: ["unanswered", "error", "empty", "malformed"])
     func historyWhoseSizeCannotBeReadAgainMarksTheTextTruncated(reply: String) async throws {
         // Without the history size after the oldest chunk, nothing says older rows were read.
