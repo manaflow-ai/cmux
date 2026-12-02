@@ -102,6 +102,10 @@ public actor HostPressureMonitor {
     }
 
     public var isRunning: Bool { running }
+    /// Whether a repeating timer reads the host (tests).
+    var hasRepeatingTimer: Bool { timer != nil }
+    /// Returns once a read in flight has applied (tests).
+    func settled() async { _ = await reading?.value }
     public var level: HostPressureLevel { tracker.level }
     /// The newest verdict (the popover's numbers).
     public var verdict: HostBudgetVerdict? { tracker.verdict }
