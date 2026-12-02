@@ -27,6 +27,8 @@
 //! (include/cmux_daemon_launch.h).
 //! `update_prewarm` is the staged-update pre-warm record: the marker line and
 //! what a build's first launch reads from it (include/cmux_update_prewarm.h).
+//! `launch_times` is the launch-times record: each launch's row of
+//! launch-times.jsonl and the startup stages (include/cmux_launch_times.h).
 //! `health` is the app health model: which part is stuck, its repairs and the
 //! status indicator's snapshot (cmux-health-core, include/cmux_health.h).
 //! `launch_image` is each window's last committed frame for the launch's first
@@ -114,6 +116,7 @@ pub use cmux_keymap::ffi as keymap;
 pub use cmux_launch_image::ffi as launch_image;
 pub use cmux_launch_record;
 pub use cmux_launch_shell::ffi as launch_shell;
+pub use cmux_launch_times_core::ffi as launch_times;
 pub use cmux_layout_cache::ffi as layout_cache;
 pub use cmux_layout_reducer_ffi as layout_reducer;
 pub use cmux_palette_ranker::ffi as palette_ranker;

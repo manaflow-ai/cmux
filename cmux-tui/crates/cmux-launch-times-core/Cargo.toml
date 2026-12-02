@@ -1,0 +1,18 @@
+[package]
+name = "cmux-launch-times-core"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The macOS app's launch-times record (the macOS app asks over the app FFI): each launch's row of launch-times.jsonl built from its launch marks, the startup stages, and the file's append rules"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

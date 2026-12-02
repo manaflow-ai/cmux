@@ -16,10 +16,10 @@ use serde_json::{Value, json};
 use super::{AppCommand, GlobalArgs, Options, OutputMode, UsageError};
 use crate::app_identity::AppIdentity;
 
-/// The file's name in the app's folder of Application Support (`LaunchTimesFile.fileName`).
-pub(super) const FILE_NAME: &str = "launch-times.jsonl";
-/// More than the app's 50 records can be: a read never takes more (`LaunchTimesFile.maximumBytes`).
-pub(super) const MAX_BYTES: u64 = 256 * 1024;
+/// The file's name in the app's folder of Application Support: the app writes it with the same crate.
+pub(super) const FILE_NAME: &str = cmux_launch_times_core::FILE_NAME;
+/// More than the app's 50 records can be: a read never takes more (the app's bound too).
+pub(super) const MAX_BYTES: u64 = cmux_launch_times_core::MAX_BYTES;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::cli) struct Command {
