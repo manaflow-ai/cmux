@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextControl
@@ -34,6 +35,14 @@ enum DebugBrowserExternal {
                 guard let services else { return .value(.null) }
                 return .value(prompts(call.params, services: services))
             },
+            // `{tab?, click?: back|forward|reload, button?, modifiers?}`: Back, Forward and Reload of the tab on screen
+            // (`BrowserNavigationButtons.debugReport`) and `tabs`, the daemon's tab count. `click` clicks that button
+            // through `debug.mouse` (`button`, `modifiers` as there); its events run after this answer, so a later call reads
+            // the result (Chrome's toolbar rules: captures of lane A of the Chrome parity program).
+            .mainActor("debug.browser.toolbar") { [weak services] call in
+                guard let services else { return .value(.null) }
+                return .value(toolbar(call.params, services: services))
+            },
             .mainActor("debug.browser.page_status") { [weak services] call in
                 guard let services else { return .value(.null) }
                 guard let chrome = entry(call.params, services: services)?.chrome else {  // the tab on screen
@@ -54,6 +63,28 @@ enum DebugBrowserExternal {
 
 #if DEBUG
 extension DebugBrowserExternal {
+    static func toolbar(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
+        guard let chrome = entry(params, services: services)?.chrome else { return .object(["error": .string("no browser tab")]) }
+        var fields = chrome.navigationButtons.debugReport.mapValues(JSONValue.string)
+        let store = services.daemon.store
+        let tabs = store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
+        fields["tabs"] = .number(Double(tabs.count))
+        // Every tab's address, so a check sees a page a click opened in a new tab.
+        fields["tab_urls"] = .string(tabs.compactMap(\.url).joined(separator: " "))
+        if let name = params["click"]?.stringValue {
+            guard let center = chrome.navigationButtons.debugCenter(name),
+                  let controller = services.windows.controllers.first(where: { $0.window === chrome.window }) else {
+                return .object(["error": .string("no \(name) button in a window")])
+            }
+            var mouse = params.filter { ["button", "modifiers"].contains($0.key) }
+            mouse["x"] = .number(center.x)
+            mouse["y"] = .number(center.y)
+            mouse["window"] = .string(controller.state.id)
+            fields["click"] = DebugMouse.send(mouse, services: services)
+        }
+        return .object(fields)
+    }
+
     /// `{clear?}`: the URLs opened in other apps since the last clear (recording builds,
     /// `CMUX_NEXT_TEST_RECORD_EXTERNAL_OPENS=1`).
     static func opens(_ params: [String: JSONValue]) -> JSONValue {
