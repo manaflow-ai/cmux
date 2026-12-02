@@ -7,8 +7,8 @@ import CoreGraphics
 /// Hover-card thumbnails: a live snapshot while the tab has a surface, else
 /// the last preview kept in the 32 MB LRU. The New Tab and blank pages
 /// picture nothing (a flat page in the theme background), and neither does a
-/// flat capture (a page that had not painted, a terminal with only its prompt):
-/// the card shows no thumbnail. A page tab's (Markdown, a diff, Settings) comes from ``PageTabPictures``; a chat's from ``AgentPanePictures``.
+/// flat capture (a page that had not painted, a cleared terminal):
+/// the card shows no thumbnail; a shell at its prompt is pictured. A page tab's (Markdown, a diff, Settings) comes from ``PageTabPictures``; a chat's from ``AgentPanePictures``.
 final class TabPreviewSource: TabPreviewProvider {
     private unowned let cache: TabContentCache
     private let pages: InternalPageTabStore  // AppServices owns both; the store holds nothing of this
@@ -20,8 +20,8 @@ final class TabPreviewSource: TabPreviewProvider {
         self.chats = AgentPanePictures(view: chats, images: images, keep: { [previews = cache.previews] in previews.insert($1, for: $0) }, persist: { [weak cache] in cache?.keepCardPicture($1, for: $0) })
     }
 
-    func previewImage(for tab: TabID, maxPixelSize: CGSize) async -> CGImage? { await previewImage(for: tab, maxPixelSize: maxPixelSize, prompts: false) }
-    /// `prompts`: a shell showing only its prompt is pictured too (the sidebar workspace card's tiles, #56159).
+    func previewImage(for tab: TabID, maxPixelSize: CGSize) async -> CGImage? { await previewImage(for: tab, maxPixelSize: maxPixelSize, prompts: true) }
+    /// `prompts`: a shell showing only its prompt is pictured too (tab cards: an empty well read as a failed load, 2026-12-01; the sidebar tiles, #56159).
     func previewImage(for tab: TabID, maxPixelSize: CGSize, prompts: Bool) async -> CGImage? {
         if let page = pages.existingView(tab.rawValue) { return await pages.pictures.picture(of: page, maxPixelSize: maxPixelSize) }
         let image = await chats.picture(tab.rawValue, fit: maxPixelSize) { [key = tab.rawValue] in
