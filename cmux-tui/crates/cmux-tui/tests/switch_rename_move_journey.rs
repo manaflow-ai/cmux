@@ -158,6 +158,13 @@ fn workspaces_and_tabs_switch_rename_and_move_and_keep_it_across_a_relaunch() {
     assert_eq!(tabs(&s, &alpha).1.as_deref(), Some(a1.as_str()), "the clicked tab is focused");
     step(&s, "tab.focus", json!({"tab": a3}), "srm-tab-focus-a3");
     assert_eq!(tabs(&s, &alpha).1.as_deref(), Some(a3.as_str()));
+    // `tab.focus` moves keyboard focus to the tab's pane, so its workspace is focused too
+    // (`tab.select` is the one that leaves focus where it is).
+    assert_eq!(
+        workspaces(&s).1.as_deref(),
+        Some(alpha.as_str()),
+        "focusing a tab focuses its workspace"
+    );
 
     // Rename a workspace; a retried rename replays; an empty name is refused.
     let renamed = step(
@@ -212,7 +219,7 @@ fn workspaces_and_tabs_switch_rename_and_move_and_keep_it_across_a_relaunch() {
     );
     assert_eq!(
         workspaces(&s).1.as_deref(),
-        Some(gamma.as_str()),
+        Some(alpha.as_str()),
         "a move keeps focus where it was"
     );
     let past =

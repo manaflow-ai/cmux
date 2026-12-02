@@ -51,4 +51,5 @@ For each cell of the path table, record a screenshot, and note anything slow, wr
 
 - Closing a workspace's last tab removes the workspace (`create_close_journey` logs it).
 - A move keeps focus where it was; a refused focus, rename or move changes nothing.
+- Focusing a tab (`tab.focus`) focuses its workspace too; `tab.select` picks the tab and leaves focus where it is.
 - A moved tab keeps its name and its terminal.
