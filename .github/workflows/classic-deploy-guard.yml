@@ -12,11 +12,12 @@ name: classic deploy guard
 #
 # Each run judges every commit since the last green push run of this workflow (the last deploy it passed; before
 # the first one, deploy_guard.seed_baseline), so a refused commit stays refused on later pushes until its pull
-# request is approved; a push that rewrote history past that baseline is refused. The push run starts later
-# when cmux.com already serves a newer main commit before the push: commits production serves have shipped and
-# are not judged again, so a refused commit that went live before its cancel passes the next push unless
-# production is rolled back first. The docs caller judges from its own last green docs-channels run instead. workflow_dispatch judges one
-# commit and never cancels anything (a dry run).
+# request is approved; a push that rewrote history past that baseline is refused. The push run starts its range
+# at the commit cmux.com serves instead when that commit is newer than the green baseline and older than the
+# push, and its own guard run has finished: commits production serves have shipped and are not judged again, so
+# a refused commit that went live before its cancel passes the next push unless production is rolled back
+# first. The docs caller judges from its own last green docs-channels run. workflow_dispatch judges one commit
+# and never cancels anything (a dry run).
 on:
   push:
     branches: [main]
