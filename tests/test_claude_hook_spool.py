@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -26,9 +27,20 @@ SURFACE = '22222222-2222-2222-2222-222222222222'
 
 
 class ClaudeHookSpoolTests(unittest.TestCase):
+    def remove_temp(self):
+        # A detached spool-forwarder may still be writing while the test ends;
+        # retry instead of failing with ENOTEMPTY (CI / macos CLI product tests).
+        for _ in range(50):
+            try:
+                self.temp.cleanup()
+                return
+            except OSError:
+                time.sleep(0.1)
+        shutil.rmtree(self.temp.name, ignore_errors=True)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='cl spool-', dir='/tmp')
-        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(self.remove_temp)
         self.root = Path(self.temp.name)
         self.cli = str(resolve_cmux_cli())
         self.socket_path = self.root / 's'
