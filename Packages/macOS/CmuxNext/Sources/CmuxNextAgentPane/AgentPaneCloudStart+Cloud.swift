@@ -139,7 +139,7 @@ extension AgentPaneCloudStart {
     }
 
     /// Whether a start the route check ended because its agent reaches no model on its machine (`refusal`:
-    /// `CloudMachineRoute.NeedsConnection` or `NeedsClaudeLogin`) runs once more, as Retry would: it carried no
+    /// `CloudMachineRoute.NeedsConnection` or `NeedsMachineLogin`) runs once more, as Retry would: it carried no
     /// connection while one of this Mac's serves its agent now (``servedNow(setup:)``), and it is not that rerun
     /// already (`rerun`). The reason is logged either way: the card's "aren't routed through the Cloud service" was
     /// the start's only trace (cmux#66059).
