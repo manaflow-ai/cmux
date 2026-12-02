@@ -73,7 +73,7 @@ import UIKit
 
     final class Engine: PagedListRowEngine {
         let column = ColumnLayout()
-        var layout: UICollectionViewLayout { column }
+        var pagedLayout: UICollectionViewLayout { column }
         private let registration = UICollectionView.CellRegistration<UICollectionViewCell, Int> { cell, _, id in
             cell.contentView.backgroundColor = id.isMultiple(of: 2) ? .systemGray5 : .systemGray6
         }
@@ -104,6 +104,7 @@ import UIKit
         let list: PagedListEngineList<Row>
         var rows: [Row]
         var loads = 0
+        var following = true
         var collectionView: PagedListCollectionView { list.collectionView }
 
         init(count: Int = 60, edge: PagedListEdge = .end) {
@@ -117,6 +118,7 @@ import UIKit
             root.view.addSubview(collectionView)
             window.makeKeyAndVisible()
             list.loadMore = { [unowned self] in self.loads += 1 }
+            list.follows = { [unowned self] in self.following }
             show(edge: edge)
             // The host opens on the newest row and follows it.
             collectionView.contentOffset.y = max(0, collectionView.contentSize.height - collectionView.bounds.height)
@@ -139,7 +141,7 @@ import UIKit
 
         /// The host's reader scrolls up to row `index`'s top and leaves the newest end.
         func read(_ index: Int) {
-            list.followsNewest = false
+            following = false
             collectionView.contentOffset.y = CGFloat(index) * 60
             list.readerMoved()
             settle()
@@ -199,7 +201,8 @@ import UIKit
         host.settle()
         #expect(host.list.newest.unseen == 3)
         #expect(host.list.newest.isAway)
-        host.list.followsNewest = true
+        host.following = true
+        host.settle()
         #expect(host.list.newest.unseen == 0)
     }
 
@@ -235,7 +238,7 @@ import UIKit
         let host = Host(count: 60, edge: .more)
         defer { host.close() }
         #expect(host.loads == 0, "the reader opens 6 screens below the oldest row")
-        host.list.followsNewest = false
+        host.following = false
         host.collectionView.contentOffset.y = 600
         host.list.readerMoved()
         host.settle()
@@ -256,6 +259,22 @@ import UIKit
         host.settle()
         let after = try #require(host.top(of: 1022))
         #expect(abs(after - held) <= 0.5, "after the hold the place is kept where the host left it (moved \(after - held) pt)")
+    }
+
+    @Test func aHostThatMovesTheRowsIsNotUndoneByTheNextPass() throws {
+        let host = Host()
+        defer { host.close() }
+        host.read(20)
+        // A jump the host makes (no readerMoved): the next layout pass keeps the new place.
+        host.collectionView.contentOffset.y = 30 * 60
+        host.collectionView.setNeedsLayout()
+        host.settle()
+        #expect(abs(host.collectionView.contentOffset.y - 30 * 60) <= 0.5, "the pass put the reader back to \(host.collectionView.contentOffset.y)")
+        let before = try #require(host.top(of: 1032))
+        host.engine.column.resize(1010, to: 200)
+        host.settle()
+        let after = try #require(host.top(of: 1032))
+        #expect(abs(after - before) <= 0.5, "the row read after the jump moved \(after - before) pt")
     }
 }
 #endif

@@ -17,7 +17,7 @@ public protocol PagedListRowEngine: AnyObject {
     /// bottom). A layout that moves the offset for a row above the reader that changed height reports
     /// it (``PagedListEngineLink/corrected(_:_:)``), and so does every size a cell gave it
     /// (``PagedListEngineLink/sized(_:_:)``): the shift measure tells both from a scroll.
-    var layout: UICollectionViewLayout { get }
+    var pagedLayout: UICollectionViewLayout { get }
 
     /// The list is ready: `link` is how the layout talks back to it.
     func attach(_ link: PagedListEngineLink)
@@ -113,12 +113,15 @@ public final class PagedListEngineList<Item: Identifiable & Equatable> where Ite
         set { controller.readAheadScreens = newValue }
     }
 
-    /// The host follows the newest row (it keeps it on the bottom edge): the list keeps no reader's
-    /// place and counts no arrivals then. The host sets it from the reader's scroll, its jumps and
-    /// its holds; set to true, the arrivals counted so far are cleared.
-    public var followsNewest: Bool {
-        get { controller.followsNewest }
-        set { controller.setHostFollows(newValue) }
+    /// Whether the host follows the newest row (it keeps it on the bottom edge itself): the list keeps
+    /// no reader's place and counts no arrivals then. Read on each update, layout pass and scroll
+    /// step; when it turns true the arrivals counted so far are cleared.
+    public var follows: (@MainActor () -> Bool)? {
+        get { controller.hostFollowing }
+        set {
+            controller.hostFollowing = newValue
+            controller.syncHostFollows()
+        }
     }
 
     /// While set the list keeps no reader's place (the host moves the rows on purpose: a disclosure

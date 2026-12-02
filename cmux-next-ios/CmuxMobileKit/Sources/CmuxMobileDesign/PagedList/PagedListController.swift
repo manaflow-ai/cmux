@@ -431,7 +431,7 @@ extension PagedListController where Row == EmptyView {
                            willApply: { [weak engine] in engine?.willApply() },
                            redraw: { [weak engine] ids in engine?.redraw(ids) ?? .inPlace })
         self.init(direction: direction, appearance: .plain, row: { _ in EmptyView() }, edgeView: { _, _ in AnyView(EmptyView()) },
-                  engine: hooks, engineLayout: engine.layout, link: link)
+                  engine: hooks, engineLayout: engine.pagedLayout, link: link)
         engine.attach(link)
     }
 }
@@ -555,7 +555,15 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
     /// The reader is at the newest end: the top of a `.down` list, the bottom of an `.up` one.
     /// An `.up` list that follows stays at the bottom through every layout pass.
-    private(set) var followsNewest = true
+    var followsNewest: Bool {
+        get { hostFollowing?() ?? ownFollows }
+        set { ownFollows = newValue }
+    }
+    private var ownFollows = true
+    /// A host's own answer (``PagedListEngineList/follows``): it follows the newest row.
+    var hostFollowing: (() -> Bool)?
+    /// The host's answer as the list last saw it (a change is handled once, ``syncHostFollows()``).
+    private var sawHostFollow = true
     private var loaded = false
     private var lastBoundsWidth: CGFloat = 0
     /// The viewport's bottom edge in window coordinates after the last layout pass.
@@ -925,6 +933,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// text or info changed is drawn again in place, and sections, headers and rows that come or go
     /// above the reader leave what they read where it was.
     func update(sections given: [PagedListSection<Item>], edge newEdge: PagedListEdge, newerEdge newNewerEdge: PagedListEdge = .end) {
+        syncHostFollows()
         // The diffable data source raises on a repeated id (a row or a section): a source that sends
         // one twice shows it once (the first).
         var seen = Set<Item.ID>()
@@ -1232,7 +1241,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     private func windowY(_ attributes: UICollectionViewLayoutAttributes, bottom: Bool = false) -> CGFloat {
-        collectionView.convert(CGPoint(x: 0, y: bottom ? attributes.frame.maxY : attributes.frame.minY), to: nil).y
+        let y = bottom ? attributes.frame.maxY : attributes.frame.minY
+        // A host's list is measured in its own visible bounds: a page the host's ancestors move or
+        // scale whole (a push, a tab grid's zoom into a card) moves nothing the reader reads in it.
+        if hostFollows { return y - collectionView.contentOffset.y }
+        return collectionView.convert(CGPoint(x: 0, y: y), to: nil).y
     }
 
     private func windowY(of id: CellID, bottom: Bool = false) -> CGFloat? {
@@ -1466,6 +1479,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// row stays on it (keyboard, rotation, a row that grew); otherwise the bottom edge's move is
     /// answered as `pinning` says, and the reader is kept.
     private func didLayout() {
+        syncHostFollows()
         guard !keeping, !laying else {
             passHold = nil
             return
@@ -1808,6 +1822,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         pullToRefresh?.scrolled()
         // Only the person's moves decide whether the list follows its newest row: the list's own
         // slide or a correction under a resting finger is not them leaving it.
+        if hostFollows, !userMove, corrections == 0, ownMoves == 0, !updating, !keeping,
+           collectionView.laying == 0, collectionView.layingLayer == 0, querying == 0 {
+            // The host moved the rows on purpose (a jump, Find, the keyboard, its insets): the
+            // reader's place is kept from here, never put back where it was.
+            takePlace()
+        }
         if personMoves, hostFollows {
             if onReading != nil, let id = readingRowID() { report(id) }
         } else if personMoves {
@@ -1822,6 +1842,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         updateAway()
         readAheadIfNear()
         forward?.scrollViewDidScroll?(scrollView)
+        // The host decides in its own scroll handling whether the reader left the newest row.
+        syncHostFollows()
     }
 
     /// The row being read, by a hit test at the reader's top edge (cheap enough for every scroll step):
@@ -1935,14 +1957,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     // MARK: A host's newest end (PagedListEngineList)
 
-    /// The host follows the newest row (true) or the reader left it (false).
-    func setHostFollows(_ follows: Bool) {
-        guard followsNewest != follows else { return }
-        followsNewest = follows
+    /// The host's following changed since the list last looked: back on the newest row the arrivals
+    /// are seen and no place is kept; away from it, the place is taken where the reader is.
+    func syncHostFollows() {
+        guard let hostFollowing else { return }
+        let follows = hostFollowing()
+        guard follows != sawHostFollow else { return }
+        sawHostFollow = follows
         if follows {
             newest.arrived = 0
             kept = nil
-        } else {
+        } else if !collectionView.isTracking, !collectionView.isDecelerating {
             takePlace()
         }
     }
