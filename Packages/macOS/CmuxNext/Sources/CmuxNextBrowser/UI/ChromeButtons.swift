@@ -170,36 +170,75 @@ final class ChromeIconButton: ClickableButton {
     }
     private var ringTrack: CAShapeLayer?
     private var ringArc: CAShapeLayer?
+    /// Chrome's active indicator under the Downloads icon (a 14 x 2 line) while a download runs.
+    private var ringUnderline: CALayer?
+    /// The glyph took Chrome's active colour from the ring: a hidden ring gives it back (``updateFill``).
+    private var ringTintsGlyph = false
 
+    /// With Chrome's materials (the standard look) the ring is Chrome 156's (download_toolbar_ui_controller.cc:87-89,
+    /// :227-233, :666-705; measured on lane R's D-inprogress-button-6s, 2x): radius 9 around the button's centre,
+    /// stroke 2, the track kColorDownloadToolbarButtonRingBackground, the arc and the in-progress glyph Chrome's
+    /// active Google blue (#185ABC light, #AECBFA dark, measured), and a 14 x 2 underline 11 below the centre.
+    /// Other looks keep the theme's ring 2.5 in from the button's edge.
     private func updateProgressRing() {
         guard let layer, let progress else {
             ringTrack?.isHidden = true
             ringArc?.isHidden = true
+            ringUnderline?.isHidden = true
+            if ringTintsGlyph {
+                ringTintsGlyph = false
+                updateFill()
+            }
             return
         }
         let track = ringTrack ?? makeRingLayer(in: layer)
         let arc = ringArc ?? makeRingLayer(in: layer)
         ringTrack = track
         ringArc = arc
+        let chrome = performWithTheme { OmnibarStyle.drawsChromeMaterial }
         // No implicit animation: the ring follows the bytes in steps (motion: allow, it never animates).
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let inset: CGFloat = 2.5
-        let rect = bounds.insetBy(dx: inset, dy: inset)
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let radius: CGFloat = chrome ? 9 : (min(bounds.width, bounds.height) - 5) / 2
         let path = CGMutablePath()
         // From 12 o'clock, clockwise on screen: in a flipped view y grows down,
         // so the top is -90° and a growing angle turns clockwise.
         let top: CGFloat = isFlipped ? -.pi / 2 : .pi / 2
-        path.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: min(rect.width, rect.height) / 2,
+        path.addArc(center: center, radius: radius,
                     startAngle: top, endAngle: isFlipped ? top + 2 * .pi : top - 2 * .pi, clockwise: !isFlipped)
         for ring in [track, arc] {
             ring.frame = layer.bounds
             ring.path = path
             ring.isHidden = false
+            ring.lineCap = chrome ? .butt : .round
         }
+        let underline = ringUnderline ?? {
+            let line = CALayer()
+            line.cornerRadius = 1 // radius-allow: Chrome's active indicator has round ends
+            line.actions = ["hidden": NSNull(), "frame": NSNull(), "backgroundColor": NSNull()]
+            layer.addSublayer(line)
+            ringUnderline = line
+            return line
+        }()
+        underline.isHidden = !chrome
+        underline.frame = CGRect(x: center.x - 7, y: isFlipped ? center.y + 11 : center.y - 13, width: 14, height: 2)
         performWithTheme {
-            track.strokeColor = Palette.textPrimary.withAlphaComponent(0.18).cgColor
-            arc.strokeColor = Palette.textPrimary.cgColor
+            if chrome {
+                let material = BrowserMaterial.current
+                // Chrome's PickGoogleColor result for the active download (measured; the token is SysPrimary).
+                let active = NSColor(srgbRed: material.dark ? 0xAE / 255 : 0x18 / 255, green: material.dark ? 0xCB / 255 : 0x5A / 255, blue: material.dark ? 0xFA / 255 : 0xBC / 255, alpha: 1) // colour-allow: Chrome's measured active download blue
+                track.strokeColor = material.downloadRingBackground.cgColor
+                arc.strokeColor = active.cgColor
+                underline.backgroundColor = active.cgColor
+                contentTintColor = active
+                if isToolbar { glyphView.contentTintColor = active }
+                ringTintsGlyph = true
+            } else {
+                track.strokeColor = Palette.textPrimary.withAlphaComponent(0.18).cgColor
+                arc.strokeColor = Palette.textPrimary.cgColor
+                ringTintsGlyph = false
+            }
         }
         arc.strokeStart = 0
         arc.strokeEnd = progress < 0 ? 0.2 : CGFloat(max(0.02, min(1, progress)))
