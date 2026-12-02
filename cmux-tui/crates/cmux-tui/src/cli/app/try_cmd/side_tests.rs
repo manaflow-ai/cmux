@@ -222,4 +222,11 @@ fn ls_and_end_reap_expired_side_tries_and_their_helper_processes_without_touchin
     assert!(!procs.is_alive(2001));
     assert!(!procs.is_alive(2002));
     assert!(!procs.is_alive(2003));
+
+    // Ending with `keep: true` stops processes and removes `pid` while keeping the folder on disk.
+    let stopped_active = end_entry(active, true, &procs).unwrap();
+    assert_eq!(stopped_active, 1);
+    assert!(!procs.is_alive(1001));
+    assert!(active.dir.exists());
+    assert!(!active.dir.join("pid").exists());
 }
