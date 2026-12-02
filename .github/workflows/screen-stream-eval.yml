@@ -163,11 +163,16 @@ jobs:
           # offline or lacks the eval grants holds the step in the queue until QUEUE_TIMEOUT: runs
           # 46137161090 and 46137162688 (2026-11-28) sat 8 h pinned to cmux-austin-mini-0 (offline), and
           # iphone-sim runs pinned to cmux18 (no simulator label, no Xcode.app) failed their build. Keep the
-          # named worker only while it is online and carries the labels this run needs; else resolve
+          # named worker only while it is online, not paused and carries the labels this run needs; else resolve
           # one below, as an empty worker does. A worker in an owner pool (fleet.json owner_only_hosts:
           # cmux11 is the Slack bot's own Mac, pool slack-bot) carries the grant labels too, but the
           # controller refuses any other owner's step there (HTTP 409, run 46196062879), so neither
-          # path takes a worker that names a pool.
+          # path takes a worker that names a pool. A named worker whose claims stay paused is dropped too, and
+          # the resolver ranks unpaused, then least-loaded (load1 per core) workers first: the default pin,
+          # cmux-austin-mini-0, sat paused on its own steps at load 26 on 10 cores (2026-12-01), so iphone-sim
+          # run 46402737591 waited out QUEUE_TIMEOUT, and the runs it did measure read encode p50 8.11 ms over the
+          # 8 ms budget (46369404573; cmuxs-Mac-mini 8.13 to 8.26 ms in 46319256889) where the unloaded cmux14
+          # and cmux17 read 6.7 to 7.3 ms (46351114530, 46402733816).
           if [ -n "$WORKER" ]; then
             named="$WORKER"
             WORKER=$("$client" workers --online --label gui-session-v1 2>/dev/null | python3 -I -c '
@@ -178,13 +183,14 @@ jobs:
               sys.exit(0)
           iphone = ",iphone-sim," in "," + sys.argv[2] + ","
           w = rows.get(sys.argv[1])
-          if w and w.get("state", "online") == "online" and not w.get("pool"):
+          if (w and w.get("state", "online") == "online" and not w.get("pool")
+                  and not w.get("claim_paused")):
               labels = w.get("labels", [])
               if ("measure" in labels and "screen-eval-granted" in labels
                       and (not iphone or "simulator" in labels)):
                   print(sys.argv[1])
           ' "$named" "$TARGETS" || true)
-            [ -n "$WORKER" ] || echo "::warning title=screen stream eval::named worker $named is offline or lacks the labels for targets $TARGETS; resolving a granted worker instead"
+            [ -n "$WORKER" ] || echo "::warning title=screen stream eval::named worker $named is offline, paused or lacks the labels for targets $TARGETS; resolving a granted worker instead"
           fi
           if [ -z "$WORKER" ]; then
             WORKER=$("$client" workers --online --label gui-session-v1 2>/dev/null | python3 -I -c '
@@ -199,8 +205,14 @@ jobs:
               return (w.get("state", "online") == "online" and not w.get("pool")
                       and "measure" in labels and "screen-eval-granted" in labels
                       and (not iphone or "simulator" in labels))
+          def load(w):
+              t = w.get("telemetry") or {}
+              try:
+                  return float(t.get("load1") or 0) / max(1, int(t.get("cpu_cores") or 1))
+              except (TypeError, ValueError):
+                  return 0.0
           names = sorted((n for n, w in rows.items() if ok(w)),
-                         key=lambda n: (n != "cmux20-bench", bool(rows[n].get("claim_paused")), n))
+                         key=lambda n: (n != "cmux20-bench", bool(rows[n].get("claim_paused")), load(rows[n]), n))
           print(names[0] if names else "")
           ' "$TARGETS" || true)
             [ -n "$WORKER" ] || WORKER=cmux20-bench

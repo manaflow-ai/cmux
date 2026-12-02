@@ -164,7 +164,12 @@ public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
         case ("session/set_config_option", .string(let config)?, _, _): return method + "#" + config
         case ("session/prompt", _, .string(let promptId)?, _): return method + "#" + promptId
         case ("_acpmux/permission_respond", _, _, .string(let permissionId)?),
-             ("_acpmux/plan/build", _, _, .string(let permissionId)?): return method + "#" + permissionId
+             ("_acpmux/plan/build", _, _, .string(let permissionId)?):
+            // A pane connection can show multiple sessions. A repeated permission id in another
+            // session must not revoke this ask's still-in-flight answer ticket.
+            guard case .string(let sessionId)? = params["sessionId"] else { return method }
+            // Length-prefix the session to avoid collisions when ids contain delimiters.
+            return method + "#\(sessionId.utf8.count):" + sessionId + permissionId
         default: return method
         }
     }
@@ -231,52 +236,19 @@ public nonisolated struct AgentPaneGesturePick: Equatable, Sendable {
     public var method: String?
     public var params: [String: AgentPaneJSONScalar]?
 
+    /// The pick of a method and its params, from cmux-agent-pane-policy's `GesturePick` (the `pick`
+    /// op, `check.rs`): Swift holds no copy of which params a method picks. Params that are not JSON,
+    /// or a call that fails, pick nothing.
     public init(method: String?, params: [String: Any]) {
         self.method = method
-        if method == "session/prompt" {
-            let acpmux = (params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
-            self.params = (acpmux?["promptId"] as? String).map {
-                ["promptId": .string(AgentPaneHandoffPrompt(id: $0).ownID)]
-            }
-            return
-        }
-        // A Cloud hand-off carries attachments and other non-gesture fields. Bind its ticket to
-        // the send UUID only; the native start validates the complete request separately.
-        if method == "cloud.startChat" {
-            guard let key = params["key"] as? String else {
-                self.params = nil
-                return
-            }
-            self.params = ["key": .string(key)]
-            return
-        }
-        // A permission answer's pick names its session too (the ticket binds the prompt), and a
-        // question's answers and annotations by their canonical digest (the ticket binds them too).
-        if method == "_acpmux/permission_respond" {
-            guard let session = params["sessionId"] as? String, let permission = params["permissionId"] as? String,
-                  let option = params["optionId"] as? String else {
-                self.params = nil
-                return
-            }
-            var pick: [String: AgentPaneJSONScalar] = ["sessionId": .string(session), "permissionId": .string(permission),
-                                                       "optionId": .string(option)]
-            for key in AgentPaneGestureIntent.objectKeys["_acpmux/permission_respond"] ?? [] {
-                guard let value = params[key], !(value is NSNull) else { continue }
-                guard value is [String: Any], let digest = AcpmuxSecretKey.canonicalDigest(value) else {
-                    self.params = nil
-                    return
-                }
-                pick[key] = .string(digest)
-            }
-            self.params = pick
-            return
-        }
+        self.params = nil
+        var request: [String: Any] = ["params": params]
+        if let method { request["method"] = method }
+        guard let pick = AcpmuxPermissionPrompt.call("pick", request)?["pick"] as? [String: Any],
+              let picked = pick["params"] as? [String: Any] else { return }
         var scalars: [String: AgentPaneJSONScalar] = [:]
-        for (key, value) in params where key != "sessionId" && key != "_meta" {
-            guard let scalar = AgentPaneJSONScalar(value) else {
-                self.params = nil
-                return
-            }
+        for (key, value) in picked {
+            guard let scalar = AgentPaneJSONScalar(value) else { return }
             scalars[key] = scalar
         }
         self.params = scalars

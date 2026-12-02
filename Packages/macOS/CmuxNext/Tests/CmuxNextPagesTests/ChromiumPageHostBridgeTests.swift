@@ -1,6 +1,7 @@
 import JavaScriptCore
 @testable import CmuxNextPages
 import CmuxNextPagesTestSupport
+import CmuxNextWakeups
 import Foundation
 import Testing
 
@@ -193,7 +194,7 @@ struct ChromiumPageHostBridgeTests {
     @Test func aSenderThatNeverAnswersIsDroppedNotTakenForASubframe() async {
         let page = FakeChromiumPage()
         let bridge = ChromiumPageHostBridge(page: page, fireAndForget: [PageInputReadiness.handlerName])
-        bridge.fireAndForgetPauses = []
+        bridge.fireAndForgetRounds = 0
         page.answer = { method, params in
             method == "Runtime.evaluate" && params["expression"] as? String == "[location.href, window === window.top]"
                 ? #"{"exceptionDetails":{"text":"context gone"}}"# : nil
@@ -229,7 +230,8 @@ struct ChromiumPageHostBridgeTests {
     @Test func aFireAndForgetMessageWhoseSenderChecksAllFailIsAskedAgainLater() async {
         let page = FakeChromiumPage()
         let bridge = ChromiumPageHostBridge(page: page, fireAndForget: ["cmuxPagePainted"])
-        bridge.fireAndForgetPauses = [.milliseconds(10), .milliseconds(10)]
+        bridge.fireAndForgetRounds = 2
+        bridge.fireAndForgetBackoff = Backoff(initial: .milliseconds(10), maximum: .milliseconds(10))
         let tries = ChromiumPageHostBridge.senderTries
         var checks = 0
         page.answer = { method, params in

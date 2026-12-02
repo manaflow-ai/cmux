@@ -233,10 +233,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/ChiefMove/ChiefMoveHandlers.swift": {
   "synchronous file write or file-system change": 2
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudFrontedChats.swift": {
-  "JSON / property-list encode": 1,
-  "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudMoveAsks.swift": {
   "JSON / property-list encode": 1,
   "JSON encode with sorted keys": 1
@@ -398,9 +394,6 @@
   "JSON / property-list decode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/SSHService+PersonKey.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/SessionTransfer/SessionTransferService+Chats.swift": {
   "JSON / property-list decode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Settings/MuseumArtSession.swift": {

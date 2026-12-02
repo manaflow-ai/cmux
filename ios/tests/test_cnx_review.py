@@ -2334,8 +2334,13 @@ try_script_mode() {{ echo try; }}; try_get_app || echo "fail=$TRY_FAIL"''', {'CM
         fleet = flow[:flow.index('  verdict:')]
         self.assertEqual(fleet.count('outcome=built'), 1)
         self.assertIn('if [[ "$state" == done ]]; then echo "outcome=built"', fleet)
-        # Only events that bring a new head: a second run at one head cancelled the first one's step (a0a4b2d1).
-        self.assertIn('types: [opened, synchronize]\n', flow)
+
+    def test_a_pull_request_does_not_ask_the_fleet_for_the_dev_app(self):
+        flow = (ROOT / '.github/workflows/cmux-next-ios-try-ahead.yml').read_text()
+        head = flow.split('\njobs:', 1)[0]
+        self.assertNotIn('\n  pull_request:', head)
+        self.assertIn('\n  workflow_dispatch:', head)
+        self.assertIn("github.event_name == 'pull_request' &&", flow)
 
     def test_the_fleet_job_reads_its_verdict_from_the_steps_own_state(self):
         # 2026-11-26, a0a4b2d1: the controller refused the submit (HTTP 409, client exit 1, no step) and the job

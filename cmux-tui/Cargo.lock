@@ -66,7 +66,6 @@ dependencies = [
  "cmux-netwatch",
  "cmux-palette-ranker",
  "cmux-panic-log",
- "cmux-place-cost",
  "cmux-pool-pod",
  "cmux-presence",
  "cmux-process",
@@ -95,6 +94,7 @@ dependencies = [
  "cmux-tailnet-local",
  "cmux-tcp-listeners",
  "cmux-team-messaging",
+ "cmux-tier-caps",
  "cmux-transport",
  "cmux-transport-rewrite",
  "cmux-tui-hooks",
@@ -2489,6 +2489,7 @@ dependencies = [
 name = "cmux-hub-host"
 version = "0.1.0"
 dependencies = [
+ "cmux-build-space",
  "cmux-device-kind",
  "cmux-file-lock",
  "cmux-process",
@@ -2862,13 +2863,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-place-cost"
-version = "0.1.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
 name = "cmux-pool-pod"
 version = "0.1.0"
 dependencies = [
@@ -3061,10 +3055,13 @@ dependencies = [
  "axum",
  "base64",
  "bytes",
+ "cmux-egress",
  "cmux-remote-protocol",
+ "cmux-scope",
  "futures-util",
  "getrandom 0.3.4",
  "hmac",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3144,6 +3141,7 @@ dependencies = [
  "tokio-tungstenite",
  "tower",
  "tower-http",
+ "tracing",
  "url",
  "uuid",
  "x25519-dalek",
@@ -3768,7 +3766,6 @@ dependencies = [
  "cmux-vault-e2e",
  "cmux-view-rows",
  "cmux-vm",
- "cmux-vm-pool",
  "cmux-vnc",
  "cmux-web-pieces",
  "cmux-wg",
@@ -4110,7 +4107,6 @@ dependencies = [
  "cmux-vault-e2e",
  "cmux-view-rows",
  "cmux-vm",
- "cmux-vm-pool",
  "cmux-vnc",
  "cmux-web-pieces",
  "cmux-wg",
@@ -4368,19 +4364,6 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "cmux-vm-pool"
-version = "0.1.0"
-dependencies = [
- "cmux-egress",
- "futures-util",
- "reqwest",
- "rustls",
- "serde_json",
- "tokio",
- "url",
 ]
 
 [[package]]

@@ -2,7 +2,8 @@ import { DurableObject } from "cloudflare:workers"
 import { primaryProject, type Caller } from "./auth.ts"
 import type { CachedIce } from "./ice.ts"
 import type { Env } from "./env.ts"
-import { MAILBOX_PENDING_LIMIT, MAILBOX_TTL_MS, MAILBOX_HOLD_BYTES, MAILBOX_HOLD_LIMIT, MAILBOX_PAGE } from "./push.ts";
+import { MAILBOX_PENDING_LIMIT, MAILBOX_TTL_MS, MAILBOX_PAGE } from "./push.ts"
+import { FREE_MAILBOX_LIMITS, type MailboxLimits } from "./mailbox-limits.ts";
 import { userTeams } from "./stack.ts"
 import { locationHintOf, relayPlacement, relayRoomName } from "./placement.ts"
 import { RegionLearner } from "./region-pick.ts"
@@ -225,13 +226,16 @@ export interface MailboxItem {
 }
 
 /** `seq` and `expiresAt` (ms) since API 0.18.0 ("Store and forward"): a phone that gets no `seq` talks to an older hub. */
-export type MailboxPost = { queued: true; delivered: boolean; seq: number; expiresAt: number } | { error: "conflict" | "full" }
+export type MailboxPost = { queued: true; delivered: boolean; seq: number; expiresAt: number } | { error: "conflict" | "full" | "daily" }
 type MailboxWhen = { seq?: number; expiresAt?: number }
 /** `sig`: the Mac's identity signature over the outcome (PROTOCOL.md), which the phone checks; absent from an older Mac. */
 export type MailboxState =
-  | ({ state: "queued" | "expired" } & MailboxWhen)
+  | ({ state: "queued" | "expired" | "withdrawn" } & MailboxWhen)
   | ({ state: "applied"; sig?: string } & MailboxWhen)
   | ({ state: "rejected"; reason: string; sig?: string } & MailboxWhen)
+
+/** `withdrawn`: taken back before the Mac had it; `delivered`: the Mac has it or may have it (already sent). */
+export type MailboxWithdraw = "withdrawn" | "delivered" | "not_found" | "not_sender"
 
 const MAX_ACK_RESULTS = 64
 const ACK_REASON = /^[a-z_]{1,32}$/
@@ -455,6 +459,8 @@ export class TeamHub extends DurableObject<Env> {
     addColumn("mailbox", "seq", "INTEGER")
     addColumn("mailbox", "sent_conn", "INTEGER")
     this.sql.exec(`CREATE TABLE IF NOT EXISTS mailbox_seq (mac TEXT NOT NULL, from_device TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (mac, from_device))`)
+    // Held posts per UTC day (`MailboxLimits.perDay`); only today's row is kept.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS mailbox_day (day TEXT PRIMARY KEY, n INTEGER NOT NULL)`)
     // Each party's relay ticket (PROTOCOL.md "WebSocket relay"), made when the session opens.
     addColumn("sessions", "initiator_ticket")
     addColumn("sessions", "responder_ticket")
@@ -698,7 +704,7 @@ export class TeamHub extends DurableObject<Env> {
     // Before `meta` (the owner key names the relay objects) goes.
     for (const r of this.sql.exec<{ session_id: string }>(`SELECT session_id FROM relay_sessions`).toArray())
       this.closeRelay(r.session_id, RELAY_CLOSE.removed, "removed")
-    for (const t of ["macs", "devices", "sessions", "meta", "forgotten", "turn_pushes", "mailbox", "mailbox_seq", "relay_sessions"]) this.sql.exec(`DELETE FROM ${t}`)
+    for (const t of ["macs", "devices", "sessions", "meta", "forgotten", "turn_pushes", "mailbox", "mailbox_seq", "mailbox_day", "relay_sessions"]) this.sql.exec(`DELETE FROM ${t}`)
     this.ownerKey = null
   }
 
@@ -903,10 +909,11 @@ export class TeamHub extends DurableObject<Env> {
    * once when the Mac's socket is open, else right after its next `hello`. The same id with the same blob is
    * the same item (a retried request, answered its first `seq`); with another blob it is a conflict. An item held
    * at most MAILBOX_TTL_MS counts against MAILBOX_PENDING_LIMIT per Mac; a longer hold ("Store and forward") counts
-   * per (Mac, phone) against MAILBOX_HOLD_LIMIT items and MAILBOX_HOLD_BYTES sealed characters. `ttlMs` is the
-   * phone's `hold` (MAILBOX_TTL_MS when it sent none).
+   * per (Mac, phone) against `limits.holdItems` items and `limits.holdBytes` sealed characters, and per account
+   * against `limits.perDay` posts a UTC day (`daily`). `ttlMs` is the phone's `hold` (MAILBOX_TTL_MS when it sent
+   * none), already capped at `limits.holdMaxMs` by the Worker.
    */
-  async mailboxPost(owner: HubOwner, item: MailboxItem, ttlMs: number = MAILBOX_TTL_MS): Promise<MailboxPost> {
+  async mailboxPost(owner: HubOwner, item: MailboxItem, ttlMs: number = MAILBOX_TTL_MS, limits: MailboxLimits = FREE_MAILBOX_LIMITS): Promise<MailboxPost> {
     this.bind(owner)
     const now = Date.now()
     this.mailboxSweep(now)
@@ -935,7 +942,12 @@ export class TeamHub extends DurableObject<Env> {
           MAILBOX_TTL_MS
         )
         .toArray()[0]
-      if ((held?.n ?? 0) >= MAILBOX_HOLD_LIMIT || (held?.bytes ?? 0) + item.sealed.length > MAILBOX_HOLD_BYTES) return { error: "full" }
+      if ((held?.n ?? 0) >= limits.holdItems || (held?.bytes ?? 0) + item.sealed.length > limits.holdBytes) return { error: "full" }
+      const day = new Date(now).toISOString().slice(0, 10)
+      this.sql.exec(`DELETE FROM mailbox_day WHERE day != ?`, day)
+      const today = this.sql.exec<{ n: number }>(`SELECT n FROM mailbox_day WHERE day = ?`, day).toArray()[0]?.n ?? 0
+      if (today >= limits.perDay) return { error: "daily" }
+      this.sql.exec(`INSERT INTO mailbox_day (day, n) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET n = n + 1`, day)
     }
     const last = this.sql.exec<{ seq: number }>(`SELECT seq FROM mailbox_seq WHERE mac = ? AND from_device = ?`, item.mac, item.from).toArray()[0]?.seq ?? 0
     const seq = last + 1
@@ -978,7 +990,27 @@ export class TeamHub extends DurableObject<Env> {
     const when = row.seq ? { seq: row.seq, expiresAt: row.expires_at } : {}
     if (row.state === "applied") return { state: "applied", ...sig, ...when }
     if (row.state === "rejected") return { state: "rejected", reason: row.reason ?? "refused", ...sig, ...when }
+    if (row.state === "withdrawn") return { state: "withdrawn", ...when }
     return row.expires_at <= now ? { state: "expired", ...when } : { state: "queued", ...when }
+  }
+
+  /**
+   * Takes back one held item its phone `from` sent (Stop on the phone), so the Mac never gets it: only while no
+   * Mac socket was sent it. Idempotent: a repeat answers `withdrawn` again. An item already sent to the Mac, or
+   * settled by it, is `delivered` (the Mac has it or may have it); its outcome comes from `mailboxState`.
+   */
+  async mailboxWithdraw(owner: HubOwner, mac: string, id: string, from: string): Promise<MailboxWithdraw> {
+    this.bind(owner)
+    this.mailboxSweep(Date.now())
+    const row = this.sql
+      .exec<{ from_device: string; state: string; sent_conn: number | null }>(`SELECT from_device, state, sent_conn FROM mailbox WHERE id = ? AND mac = ?`, id, mac)
+      .toArray()[0]
+    if (!row) return "not_found"
+    if (row.from_device !== from) return "not_sender"
+    if (row.state === "withdrawn") return "withdrawn"
+    if (row.state !== "queued" || row.sent_conn !== null) return "delivered"
+    this.sql.exec(`UPDATE mailbox SET state = 'withdrawn', sealed = '' WHERE id = ? AND state = 'queued' AND sent_conn IS NULL`, id)
+    return "withdrawn"
   }
 
   /**

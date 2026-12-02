@@ -221,6 +221,9 @@ impl FrameLink for GroupLink {
     fn terminal_control_drain_active(&self) -> bool {
         self.inner.terminal_control_drain_active()
     }
+    fn frame_version(&self) -> u8 {
+        self.inner.frame_version()
+    }
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
         tokio::select! {
             biased;

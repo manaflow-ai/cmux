@@ -77,7 +77,8 @@ async fn saved_auto_chats_do_no_local_work_until_the_store_confirms() {
     // is per handle (and its clones), so it is set on the one the loop calls through.
     let owner = cloud.as_owner();
     owner.set_offline(true);
-    let options = HolderOptions { clock: clock.clone(), network: None, new_chats: None };
+    let options =
+        HolderOptions { clock: clock.clone(), network: None, new_chats: None, live: None };
     spawn_holder_with(
         hub.clone(),
         Arc::new(owner.clone()),

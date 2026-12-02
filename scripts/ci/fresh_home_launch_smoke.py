@@ -94,6 +94,9 @@ PASS, FAIL, USAGE, CANNOT_RUN = 0, 1, 2, 3
 AFTER_RENDER = None
 # A caller's preparation of the fresh home before the app starts: prepare(env) (None for the nightly smoke).
 PREPARE_HOME = None
+# A caller's extra launch arguments for the first arm's app (scripts/ci/stable_next_ui_journey.py passes
+# -CMUXPageProfiler YES: a launch argument reaches UserDefaults' argument domain, so nothing is written).
+LAUNCH_ARGS: list = []
 # A caller whose ready state is not Home (scripts/cmux-next/idle_cpu.py: any visible window) sets this to
 # ready(snapshot) -> bool; it replaces only the Home-tab check, never the first_window_frame_committed mark.
 # None (the nightly smoke): home_rendered, Home's tab selected or covered by the first-run page.
@@ -391,6 +394,23 @@ UPDATER_OFF_VARIABLE = "CMUX_DISABLE_AUTO_UPDATE"
 LAUNCH_SHELL_VARIABLE = "CMUX_NEXT_LAUNCH_SHELL"
 
 
+# A bench arm's own app variables (scripts/measure/beachball-long-chat.sh arm-env=): CMUX_FRESH_HOME_ARM_ENV="K=V+K=V"
+# names them, and only the names here may reach the app; every other runner variable stays out, as below.
+ARM_ENV_VARIABLE = "CMUX_FRESH_HOME_ARM_ENV"
+ARM_ENV_ALLOWED = frozenset({"CMUX_NEXT_LARGE_CHAT_RENDERERS"})
+
+
+def arm_env(text: str | None) -> dict[str, str]:
+    """TEXT's K=V+K=V pairs; ValueError for a name outside ARM_ENV_ALLOWED or an item with no '='."""
+    pairs: dict[str, str] = {}
+    for item in filter(None, (text or "").split("+")):
+        name, sep, value = item.partition("=")
+        if not sep or name not in ARM_ENV_ALLOWED:
+            raise ValueError(f"arm env {item!r}: only {sorted(ARM_ENV_ALLOWED)} may reach the app, as NAME=VALUE")
+        pairs[name] = value
+    return pairs
+
+
 def fresh_env(root: Path, socket_path: Path, marks_fd: int, updater: bool = False,
               launch_shell: bool = False) -> dict[str, str]:
     """No runner variable reaches the app (no token, no key, no CMUX_* routing): only these. The app's updater is
@@ -419,6 +439,7 @@ def fresh_env(root: Path, socket_path: Path, marks_fd: int, updater: bool = Fals
         env[UPDATER_OFF_VARIABLE] = "1"
     if launch_shell:
         env[LAUNCH_SHELL_VARIABLE] = "1"
+    env.update(arm_env(os.environ.get(ARM_ENV_VARIABLE)))
     return env
 
 
@@ -1614,7 +1635,8 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
         report["live_copies"] = live_copies(bundle_id)
         launched_wall = time.time() - 1
         with open(root / "app.log", "wb") as app_log:
-            process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES"],
+            process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES",
+                                        *LAUNCH_ARGS],
                                        env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL, stdout=app_log,
                                        stderr=subprocess.STDOUT, pass_fds=(marks_write,), start_new_session=True)
         report["pid"] = process.pid
