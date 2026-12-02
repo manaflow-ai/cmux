@@ -359,7 +359,8 @@ jobs:
     if: >-
       ${{ !cancelled() && !failure() && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) && needs.action-areas.result == 'success' && ((needs.action-areas.outputs.actions == 'true' || needs.action-areas.outputs.settings == 'true') && needs.action-areas.outputs.mac_busy != 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 65
+    # Above the sum of its step bounds (#69728's pool and mint steps added a minute each).
+    timeout-minutes: 66
     permissions:
       contents: read
     # Every step is continue-on-error and the lookup's own limit is under the job's, so this job
@@ -411,6 +412,9 @@ jobs:
       - name: Routing read token (read-token)
         id: read-token
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/feat-cmux-next'
+        # pushed-exports must never fail (action-exports needs it with no status function).
+        continue-on-error: true
+        timeout-minutes: 1
         env:
           POOL: ${{ steps.read-token-pool.outputs.token }}
           MINT: ${{ steps.read-token-mint.outputs.token }}

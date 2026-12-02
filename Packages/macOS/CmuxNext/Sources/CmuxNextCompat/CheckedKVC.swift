@@ -12,6 +12,8 @@ public import Foundation
 /// exactly the selectors of KVC's own accessor search (NSKeyValueCoding.h, "Accessor Search Patterns"),
 /// and skip the call when none exists. `scripts/cmux-next/check-crash-safety.sh` fails on raw KVC in
 /// CmuxNext's sources outside this file.
+// lint:allow namespace-type: the one KVC entry point check-crash-safety.sh names; an NSObject extension would
+// put get/set on every object's completion list.
 public enum CheckedKVC {
     /// The value of `key`, or nil when `object` has no getter KVC would find for it.
     public static func get(_ key: String, of object: NSObject) -> Any? {

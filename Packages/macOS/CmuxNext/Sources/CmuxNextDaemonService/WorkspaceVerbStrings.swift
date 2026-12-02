@@ -1,6 +1,7 @@
 public import Foundation
 
 /// Refusals and menu titles of the workspace verbs (Resources/WorkspaceVerbs.xcstrings).
+// lint:allow namespace-type: a string table (one localized lookup per key), like L10n; no receiver owns it.
 public nonisolated enum WorkspaceVerbStrings {
     /// The local machine in a machine list.
     public static var thisMac: String { text("workspaceVerbs.thisMac", "This Mac") }
