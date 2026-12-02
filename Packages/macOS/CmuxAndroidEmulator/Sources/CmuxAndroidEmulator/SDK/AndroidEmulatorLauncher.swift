@@ -149,6 +149,11 @@ public struct AndroidEmulatorLauncher: Sendable {
             // Cancelled, timed out or failed: never leave an unowned VM behind.
             log.fileHandleForReading.readabilityHandler = nil
             if process.isRunning { process.terminate() }
+            // The launcher spawns the VM as a separate process. If it already registered on
+            // the ports reserved for this launch, it is ours and nothing else owns it.
+            if let orphan = RunningEmulator.discover().first(where: { $0.grpcPort == grpc && $0.consolePort == console }) {
+                kill(orphan.pid, SIGTERM)
+            }
             throw error
         }
     }
