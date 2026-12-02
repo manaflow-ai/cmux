@@ -503,10 +503,12 @@ export class Control {
     m.lastActiveAt = Date.now();
     let cwd = req.cwd;
     let env: Record<string, string> | undefined;
+    const context: string[] = [];
     for (const f of this.features) {
       const r = await f.beforeSessionStart?.({ thread: t, machine: this.machineInfo(m), req }, this.ctx);
       if (r?.cwd) cwd = r.cwd;
       if (r?.env) env = { ...env, ...r.env };
+      if (r?.context) context.push(r.context);
     }
     if (cwd && cwd !== t.cwd) this.setThread(t, { cwd });
     link.send({
@@ -518,7 +520,7 @@ export class Control {
       mode: t.mode ?? undefined,
       cwd,
       env,
-      prompt: req.prompt,
+      prompt: req.prompt && context.length ? `${context.join("\n\n")}\n\n${req.prompt}` : req.prompt,
     });
     this.mark(t.id, "session_sent");
     if (req.prompt) this.mark(t.id, "prompt_sent");

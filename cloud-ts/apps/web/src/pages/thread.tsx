@@ -1,0 +1,416 @@
+import { memo, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ThreadInfo } from "@cloud-ts/protocol";
+import { projects } from "../api/features.ts";
+import { invalidate, useResource } from "../api/http.ts";
+import { EFFORTS, HARNESSES, labelOf, MODES } from "../catalog.ts";
+import { Composer } from "../composer.tsx";
+import { diffStat, type FileDiff, rowsOf } from "../diff.ts";
+import { Markdown } from "../markdown.tsx";
+import { Link, navigate } from "../router.tsx";
+import { store, useLists, useThreadView } from "../store.ts";
+import { type Attachment, isStarting, type Item, startSteps } from "../transcript.ts";
+import { Dot, Empty, useSlots } from "../ui.tsx";
+
+// The chat view. It paints whatever this browser already has for the thread, subscribes with
+// `since`, and then only the last block re-renders as tokens arrive.
+
+export default function ThreadPage({ params }: { params: Record<string, string> }) {
+  const lists = useLists();
+  const s = store();
+  const id = s.resolve(params.id!);
+  const thread = lists.threads[id];
+  const view = useThreadView(id);
+  const slots = useSlots();
+  const [panel, setPanel] = useState<"terminal" | "files" | null>(null);
+  const [termId] = useState(() => `t${Date.now().toString(36)}`);
+
+  // A thread made in this session gets its server id a moment later; the address follows.
+  useEffect(() => {
+    if (id !== params.id) navigate(`/t/${id}`, { replace: true });
+  }, [id, params.id]);
+
+  useEffect(() => {
+    s.open(id);
+    return () => s.close(id);
+  }, [id, s]);
+
+  useEffect(() => {
+    document.title = `${thread?.title ?? "Thread"} · cmux cloud`;
+  }, [thread?.title]);
+
+  useEffect(() => setPanel(null), [id]);
+
+  const machine = thread?.machineId ? lists.machines[thread.machineId] : undefined;
+  const busy = view.busy;
+  const missing = !thread && lists.loaded && view.loaded === false && !view.items.length;
+
+  if (missing) {
+    return (
+      <div className="page">
+        <div className="page-inner">
+          <Empty title="This thread is not here">
+            It may have been deleted, or it belongs to another team. <Link to="/app/threads">All threads</Link>
+          </Empty>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="chat">
+      <header className="chat-head">
+        <div className="chat-title">
+          {thread && <Dot status={thread.status} />}
+          <h1 title={thread?.title}>{thread?.title ?? "Thread"}</h1>
+        </div>
+        <div className="chat-meta">
+          {thread && (
+            <>
+              <span className="tag">{labelOf(HARNESSES, thread.agent)}</span>
+              {thread.model && <span className="tag">{thread.model}</span>}
+              {thread.effort && <span className="tag">{labelOf(EFFORTS, thread.effort)} effort</span>}
+              {thread.mode && thread.mode !== "default" && <span className="tag">{labelOf(MODES, thread.mode)}</span>}
+              {thread.repo && (
+                <span className="tag">
+                  {thread.repo.owner}/{thread.repo.name}
+                  {thread.repo.ref ? `#${thread.repo.ref}` : ""}
+                </span>
+              )}
+              <ProjectPicker thread={thread} />
+              {machine && (
+                <Link className="tag link" to={`/app/machines/${machine.id}`}>
+                  {machine.name} · {machine.state}
+                </Link>
+              )}
+            </>
+          )}
+          {machine && (
+            <>
+              <button type="button" className={`btn sm${panel === "terminal" ? " on" : ""}`} onClick={() => setPanel(panel === "terminal" ? null : "terminal")}>
+                Terminal
+              </button>
+              {slots.Files && (
+                <button type="button" className={`btn sm${panel === "files" ? " on" : ""}`} onClick={() => setPanel(panel === "files" ? null : "files")}>
+                  Files
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </header>
+
+      <Timeline
+        key={id}
+        items={view.items}
+        working={view.working}
+        thread={thread}
+        loading={!view.loaded && !view.items.length && !id.startsWith("local_")}
+        onAnswer={(rid, oid) => s.answer(id, rid, oid)}
+        footer={
+          thread && (
+            <div className="chat-foot muted small">
+              {thread.marks.path && <span>start: {thread.marks.path}</span>}
+              {thread.marks.first_text !== undefined && <span>first answer {Math.round(thread.marks.first_text)} ms</span>}
+              {view.loadMs !== undefined && (
+                <span>
+                  loaded in {view.loadMs} ms{view.fromCache ? " (shown from this browser first)" : ""}
+                </span>
+              )}
+            </div>
+          )
+        }
+      />
+
+      {/* Terminal and files mount here; the components come from the slots set in app.tsx. */}
+      {panel === "terminal" && machine && (
+        <div className="chat-panel">
+          <slots.Terminal machineId={machine.id} termId={termId} send={(m) => s.send(m)} sinks={s.termSinks} onClose={() => setPanel(null)} />
+        </div>
+      )}
+      {panel === "files" && machine && slots.Files && (
+        <div className="chat-panel">
+          <slots.Files machineId={machine.id} cwd={thread?.cwd} />
+        </div>
+      )}
+
+      <div className="chat-dock">
+        {view.queue.length > 0 && (
+          <div className="queue" aria-label="Queued messages">
+            {view.queue.map((text, i) => (
+              <div key={`${i}:${text}`} className="queued">
+                <span className="muted small">{i === 0 ? "Next" : "Queued"}</span>
+                <span className="queued-text">{text.replace(/<attachment[\s\S]*?<\/attachment>\s*/g, "[file] ")}</span>
+                <button type="button" className="btn ghost sm" onClick={() => s.steer(id, s.unqueue(id, i) ?? "")} title="Stop the current turn and send this now">
+                  Send now
+                </button>
+                <button type="button" className="btn ghost sm" onClick={() => s.unqueue(id, i)} aria-label="Remove queued message">
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <Composer
+          placeholder={busy ? "Queue a follow-up, or steer with Cmd/Ctrl+Enter" : "Reply"}
+          busy={busy}
+          autoFocus
+          draftKey={id.startsWith("local_") ? undefined : id}
+          onSend={(text, how) => (how === "steer" ? s.steer(id, text) : s.prompt(id, text))}
+          onStop={view.working ? () => s.cancel(id) : undefined}
+        />
+      </div>
+    </div>
+  );
+}
+
+function ProjectPicker({ thread }: { thread: ThreadInfo }) {
+  const list = useResource("projects", projects.list);
+  if (!list.data?.projects.length || thread.id.startsWith("local_")) return null;
+  return (
+    <select
+      className="tag select"
+      value={thread.projectId ?? ""}
+      aria-label="Project"
+      onChange={async (e) => {
+        await projects.moveThread(thread.id, e.target.value || null);
+        invalidate("projects");
+      }}
+    >
+      <option value="">No project</option>
+      {list.data.projects.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+// ---------- the transcript ----------
+
+function Timeline(p: {
+  items: Item[];
+  working: boolean;
+  thread: ThreadInfo | undefined;
+  loading: boolean;
+  onAnswer: (requestId: string, optionId: string) => void;
+  footer: ReactNode;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const onAnswer = useRef(p.onAnswer);
+  onAnswer.current = p.onAnswer;
+  const answer = useMemo(() => (rid: string, oid: string) => onAnswer.current(rid, oid), []);
+
+  // Follow the stream while the reader is at the bottom; leave them alone once they scroll up.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  });
+
+  const last = p.items[p.items.length - 1];
+  const starting = p.thread ? isStarting(p.thread) && p.items.some((i) => i.k === "user") : false;
+  return (
+    <div
+      className="chat-scroll"
+      ref={scroller}
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      }}
+    >
+      <div className="chat-col">
+        {p.loading && <div className="skeleton" aria-busy="true" />}
+        {p.items.map((it, i) => (
+          <ItemView key={it.key} item={it} live={p.working && i === p.items.length - 1} onAnswer={answer} />
+        ))}
+        {p.thread && starting && <StartProgress thread={p.thread} />}
+        {p.working && !starting && last?.k !== "text" && last?.k !== "thinking" && last?.k !== "permission" && (
+          <div className="working muted small" aria-live="polite">
+            <i className="pulse" /> Working
+          </div>
+        )}
+        {p.footer}
+      </div>
+    </div>
+  );
+}
+
+function StartProgress({ thread }: { thread: ThreadInfo }) {
+  const steps = startSteps(thread, !thread.id.startsWith("local_"));
+  return (
+    <ol className="start" aria-label="Starting">
+      {steps.map((s) => (
+        <li key={s.id} className={s.state}>
+          <i className={s.state === "active" ? "pulse" : "dot"} />
+          <span>{s.label}</span>
+          {s.ms !== undefined && s.ms > 0 && <span className="muted small">{s.ms < 10 ? s.ms.toFixed(1) : Math.round(s.ms)} ms</span>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const TOOL_MARK: Record<string, string> = { pending: "○", running: "◐", done: "✓", failed: "✕" };
+
+const ItemView = memo(function ItemView({ item, live, onAnswer }: { item: Item; live: boolean; onAnswer: (rid: string, oid: string) => void }) {
+  switch (item.k) {
+    case "user":
+      return (
+        <div className={`msg user${item.pending ? " pending" : ""}`}>
+          {item.attachments.length > 0 && <Attachments files={item.attachments} />}
+          {item.text && <div className="user-text">{item.text}</div>}
+        </div>
+      );
+    case "text":
+      return (
+        <div className="msg assistant">
+          <Markdown text={item.text} />
+        </div>
+      );
+    case "thinking":
+      return (
+        <details className="thinking" open={live || undefined}>
+          <summary>{live ? "Thinking…" : "Thought"}</summary>
+          <div className="thinking-body">{item.text}</div>
+        </details>
+      );
+    case "tool": {
+      const stats = item.diffs.map((d) => diffStat(rowsOf(d)));
+      const add = stats.reduce((n, s) => n + s.add, 0);
+      const del = stats.reduce((n, s) => n + s.del, 0);
+      const has = !!item.input || !!item.output || item.diffs.length > 0;
+      return (
+        <details className={`tool ${item.status}`} open={item.diffs.length > 0 && item.diffs.length <= 2 ? true : undefined}>
+          <summary className={has ? "" : "flat"}>
+            <span className={`tool-mark ${item.status}`} title={item.status}>
+              {TOOL_MARK[item.status]}
+            </span>
+            {item.kind && <span className="tool-kind">{item.kind}</span>}
+            <span className="tool-title">{item.title}</span>
+            {(add > 0 || del > 0) && (
+              <span className="small">
+                <span className="add-text">+{add}</span> <span className="del-text">−{del}</span>
+              </span>
+            )}
+          </summary>
+          {has && (
+            <div className="tool-body">
+              {item.input && <pre className="tool-input">{item.input}</pre>}
+              {item.diffs.map((d, i) => (
+                <DiffView key={i} diff={d} />
+              ))}
+              {item.output && <pre className="tool-output">{item.output}</pre>}
+            </div>
+          )}
+        </details>
+      );
+    }
+    case "plan":
+      return (
+        <div className="plan">
+          <div className="card-label">Plan</div>
+          <ul>
+            {item.entries.map((e, i) => (
+              <li key={i} className={e.status}>
+                <span className="plan-mark">{e.status === "completed" ? "✓" : e.status === "in_progress" ? "◐" : "○"}</span>
+                <span>{e.content}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
+    case "permission": {
+      const chosen = item.options.find((o) => o.id === item.answered);
+      const closed = item.answered !== undefined || item.stale;
+      return (
+        <div className={`ask${closed ? " closed" : ""}`} role={closed ? undefined : "group"} aria-label={item.question ? "Question" : "Permission"}>
+          <div className="card-label">{item.question ? "Question" : "Needs your approval"}</div>
+          <div className="ask-title">{item.title}</div>
+          {closed ? (
+            <div className="muted small">{chosen ? `Answered: ${chosen.label}` : item.answered !== undefined ? "Answered" : "No longer waiting"}</div>
+          ) : (
+            <div className="ask-options">
+              {item.options.map((o, i) => (
+                <button key={o.id} type="button" className={`btn sm${i === 0 ? " primary" : ""}`} title={o.description} onClick={() => onAnswer(item.id, o.id)}>
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+    case "attachment":
+      return item.file.url && item.file.mime?.startsWith("image/") ? <img className="attached-image" src={item.file.url} alt={item.file.name} /> : <Attachments files={[item.file]} />;
+    case "error":
+      return (
+        <div className="note error" role="alert">
+          {item.message}
+        </div>
+      );
+    case "stop":
+      return <div className="stop muted small">{item.stop === "cancelled" ? "Stopped" : `Turn ended: ${item.stop.replace(/_/g, " ")}`}</div>;
+  }
+});
+
+function Attachments({ files }: { files: Attachment[] }) {
+  return (
+    <div className="chips">
+      {files.map((f, i) =>
+        f.text ? (
+          <details key={i} className="chip file">
+            <summary>{f.name}</summary>
+            <pre>{f.text}</pre>
+          </details>
+        ) : f.url ? (
+          <a key={i} className="chip" href={f.url} target="_blank" rel="noreferrer noopener">
+            {f.name}
+          </a>
+        ) : (
+          <span key={i} className="chip">
+            {f.name}
+          </span>
+        ),
+      )}
+    </div>
+  );
+}
+
+const MAX_DIFF_ROWS = 400;
+
+export function DiffView({ diff }: { diff: FileDiff }) {
+  const rows = useMemo(() => rowsOf(diff), [diff]);
+  const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.slice(0, MAX_DIFF_ROWS);
+  return (
+    <div className="diff">
+      {diff.path && <div className="diff-path">{diff.path}</div>}
+      <div className="diff-rows">
+        {shown.map((r, i) =>
+          r.t === "hunk" ? (
+            <div key={i} className="diff-row hunk">
+              <span className="ln" />
+              <span className="ln" />
+              <code>{r.text || "⋯"}</code>
+            </div>
+          ) : (
+            <div key={i} className={`diff-row ${r.t}`}>
+              <span className="ln">{r.a ?? ""}</span>
+              <span className="ln">{r.b ?? ""}</span>
+              <code>
+                {r.t === "add" ? "+" : r.t === "del" ? "−" : " "}
+                {r.text}
+              </code>
+            </div>
+          ),
+        )}
+      </div>
+      {rows.length > shown.length && (
+        <button type="button" className="btn ghost sm" onClick={() => setAll(true)}>
+          Show {rows.length - shown.length} more lines
+        </button>
+      )}
+    </div>
+  );
+}
