@@ -28,9 +28,6 @@ EXEMPTIONS: dict[str, str] = {
     "name the cloud-VM API files inside it",
     "cmux-next-hot-verify.yml": "push names only its own file, to register the workflow for dispatch; pull "
     "requests name the paths a no-build look can apply (web and Rust layers)",
-    # #63833: same shape as cmux-next-hot-verify.yml; the pull request run only dispatches the verify run.
-    "cmux-next-ios-verify-auto.yml": "push names only its own file, to register the workflow for dispatch "
-    "(tests/test_ci_workflows_registered.py); pull requests name the iOS flows' compile and flow paths",
     # #55915 dropped this as stale, but the pull request trigger still has no paths (it never had any).
     "cmux-tui-spec.yml": "pull requests start every run and the `changes` job decides from the diff "
     "(cmux-tui-spec-changed.py); the push list is the same decision made by GitHub. The pull request trigger lists "
@@ -47,10 +44,6 @@ EXEMPTIONS: dict[str, str] = {
     # request must start it (no paths); its `changes` job skips every job off the push list, the only list.
     "cmux-tui-spec.yml": "pull requests take no paths so the required clippy check always reports; the changes "
     "job applies the push list",
-    # Like cmux-next-hot-verify.yml: the push only registers the workflow for dispatch (#64660 runs it on
-    # pull requests and on dispatch for a ready-to-land head).
-    "cmux-next-ios-verify-auto.yml": "push names only its own file, to register the workflow for dispatch; pull "
-    "requests name the iOS compile and flow paths",
 }
 
 # name -> (filter, push-only patterns, why). A narrower exemption: only these

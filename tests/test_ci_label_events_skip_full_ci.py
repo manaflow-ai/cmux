@@ -64,9 +64,6 @@ GUARDED: dict[str, tuple[str, ...]] = {
         "signing-keychain-macos.yml", "terminal-hang-diagnostics.yml", "test-ios.yml",
         "rust-workspaces.yml", "cmux-tui-spec.yml", "session-move-tests.yml", "migrate-journey-pr.yml",
         "cmux-next-ios-gestures.yml", "ios-sim-screenshot-loop.yml")},
-    # Heavy-at-land: its request job runs only on the labeled event that adds ready-to-land or full-ci
-    # (tests/test_ci_ios_verify_auto_at_land.py).
-    "cmux-next-ios-verify-auto.yml": ("full-ci", "ready-to-land"),
     # Compiles a pull request's test targets on the land tier only: adding ready-to-land runs it; another label's
     # event took the pull request's group and cancelled the compile in flight.
     "fleet-test-compile.yml": ("ready-to-land",),
