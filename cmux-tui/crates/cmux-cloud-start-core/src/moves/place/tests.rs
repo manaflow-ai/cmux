@@ -109,6 +109,47 @@ fn failure_after_commit_is_at_the_new_place() {
 }
 
 #[test]
+fn chip_state_follows_steps_and_outcome() {
+    let flow = begin(Cargo::default());
+    assert_eq!(view(&flow, 1_100).chip_state, Some(ChipState::SettingUp));
+    let (flow, _) = step(flow, Step::Machine, 1_200);
+    assert_eq!(view(&flow, 1_300).chip_state, Some(ChipState::SettingUp));
+    let (flow, _) = step(flow, Step::Sync, 1_400);
+    assert_eq!(view(&flow, 1_500).chip_state, Some(ChipState::Copying));
+    let (flow, _) = step(flow, Step::Freeze, 1_600);
+    assert_eq!(view(&flow, 1_700).chip_state, Some(ChipState::Switching));
+    let (failed_after_sync, _) =
+        reduce(Some(flow.clone()), Event::Failed { reason: "drop".into(), at_ms: 1_800 });
+    assert_eq!(view(&failed_after_sync.unwrap(), 1_900).chip_state, Some(ChipState::Partial));
+    let (live, _) = reduce(Some(flow), Event::Live { at_ms: 1_900 });
+    assert_eq!(view(&live.unwrap(), 2_000).chip_state, None);
+
+    // Failure before Sync is plain Failed, not Partial.
+    let (early_fail, _) =
+        reduce(Some(begin(Cargo::default())), Event::Failed { reason: "vm".into(), at_ms: 1_100 });
+    assert_eq!(view(&early_fail.unwrap(), 1_200).chip_state, Some(ChipState::Failed));
+
+    // Moving back to this Mac: Capturing until Commit, then Restoring.
+    let (back, _) = reduce(
+        None,
+        Event::Begin {
+            session: "s2".into(),
+            direction: Direction::ToLocal,
+            trigger: Trigger::Person,
+            from: "atlas".into(),
+            to: "Studio".into(),
+            cargo: Cargo::default(),
+            at_ms: 1_000,
+        },
+    );
+    let back = back.unwrap();
+    let (back, _) = step(back, Step::Carry, 1_200);
+    assert_eq!(view(&back, 1_300).chip_state, Some(ChipState::Capturing));
+    let (back, _) = step(back, Step::Commit, 1_400);
+    assert_eq!(view(&back, 1_500).chip_state, Some(ChipState::Restoring));
+}
+
+#[test]
 fn over_budget_is_flagged_while_moving() {
     let flow = begin(Cargo::default());
     assert!(!view(&flow, 1_000 + BUDGET_MS).over_budget);
