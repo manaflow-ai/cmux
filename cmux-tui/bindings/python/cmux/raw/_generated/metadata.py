@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = 'b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a'
+IR_SHA256 = 'b5ed1112ed01687543472b0325487cddb5e02420b1779a5ff69ddc2c5436bd28'
 
 
 @dataclass(frozen=True)
@@ -1141,6 +1141,22 @@ COMMANDS = {
             'idempotency_key': CommandFieldMetadata(None, None),
             'op': CommandFieldMetadata(None, None),
             'transaction': CommandFieldMetadata(None, None),
+        },
+    ),
+    'conversation-question-decision': CommandMetadata(
+        'conversation-question-decision',
+        'control',
+        12,
+        'conversation-question-decision-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'answer': CommandFieldMetadata(None, None),
+            'conversation': CommandFieldMetadata(None, None),
+            'message_id': CommandFieldMetadata(None, None),
+            'native_record': CommandFieldMetadata(None, None),
+            'part_index': CommandFieldMetadata(None, None),
+            'question': CommandFieldMetadata(None, None),
         },
     ),
     'conversation-run': CommandMetadata(

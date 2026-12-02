@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a"
+	SDKIRSHA256        = "b5ed1112ed01687543472b0325487cddb5e02420b1779a5ff69ddc2c5436bd28"
 )
 
 type Authority string
@@ -146,6 +146,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"conversation-live":                  {Name: "conversation-live", GoMethod: "ConversationLive", Authority: AuthorityLocalAdmin, Since: 12, Capability: "chief-live-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"conversation-live-publish":          {Name: "conversation-live-publish", GoMethod: "ConversationLivePublish", Authority: AuthorityLocalAdmin, Since: 12, Capability: "chief-live-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"conversation-op":                    {Name: "conversation-op", GoMethod: "ConversationOp", Authority: AuthorityLocalAdmin, Since: 12, Capability: "local-conversations-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"conversation-question-decision":     {Name: "conversation-question-decision", GoMethod: "ConversationQuestionDecision", Authority: AuthorityControl, Since: 12, Capability: "conversation-question-decision-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"conversation-run":                   {Name: "conversation-run", GoMethod: "ConversationRun", Authority: AuthorityLocalAdmin, Since: 12, Capability: "conversation-runs-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"conversation-run-append":            {Name: "conversation-run-append", GoMethod: "ConversationRunAppend", Authority: AuthorityLocalAdmin, Since: 12, Capability: "conversation-runs-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"conversation-runs":                  {Name: "conversation-runs", GoMethod: "ConversationRuns", Authority: AuthorityLocalAdmin, Since: 12, Capability: "conversation-runs-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"answers": "conversation-run-answers-v1"}},
@@ -530,7 +531,7 @@ func ProfileInfo(name Profile) (ProfileMetadata, bool) {
 }
 
 func AllCommandMetadata() []CommandMetadata {
-	result := make([]CommandMetadata, 0, 318)
+	result := make([]CommandMetadata, 0, 319)
 	result = append(result, cloneCommandMetadata(commandMetadata["ack-tab-notifications"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-screens-to-screen-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-tabs-to-tab-group"]))
@@ -615,6 +616,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["conversation-live"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["conversation-live-publish"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["conversation-op"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["conversation-question-decision"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["conversation-run"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["conversation-run-append"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["conversation-runs"]))

@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a";
+inline constexpr std::string_view kProtocolIrSha256 = "b5ed1112ed01687543472b0325487cddb5e02420b1779a5ff69ddc2c5436bd28";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -64,6 +64,9 @@ struct ConversationMessage;
 struct ConversationPart;
 struct ConversationPartRef;
 struct ConversationParticipant;
+struct ConversationQuestionAnswer;
+struct ConversationQuestionRespondent;
+struct ConversationQuestionSelection;
 struct ConversationReaction;
 struct ConversationReactionKind;
 struct ConversationSearchHit;
@@ -395,6 +398,7 @@ struct ConversationLiveResult;
 struct ConversationLivePublishRequest;
 struct ConversationOpRequest;
 struct ConversationOpResult;
+struct ConversationQuestionDecisionRequest;
 struct ConversationRunRequest;
 struct ConversationRunResult;
 struct ConversationRunAppendRequest;
@@ -2649,6 +2653,37 @@ struct ConversationOpResult {
     std::optional<std::uint64_t> seq{};
     std::optional<std::string> transaction{};
     friend bool operator==(const ConversationOpResult&, const ConversationOpResult&) = default;
+};
+
+struct ConversationQuestionRespondent {
+    Field<std::string> device{};
+    std::string display_name{};
+    std::string participant{};
+    std::optional<bool> remote{};
+    friend bool operator==(const ConversationQuestionRespondent&, const ConversationQuestionRespondent&) = default;
+};
+
+struct ConversationQuestionSelection {
+    std::optional<std::vector<std::string>> option_ids{};
+    Field<std::string> other{};
+    friend bool operator==(const ConversationQuestionSelection&, const ConversationQuestionSelection&) = default;
+};
+
+struct ConversationQuestionAnswer {
+    Field<std::string> answered_at{};
+    Field<ConversationQuestionRespondent> respondent{};
+    std::map<std::string, ConversationQuestionSelection, std::less<>> selections{};
+    friend bool operator==(const ConversationQuestionAnswer&, const ConversationQuestionAnswer&) = default;
+};
+
+struct ConversationQuestionDecisionRequest {
+    ConversationQuestionAnswer answer{};
+    std::string conversation{};
+    std::string message_id{};
+    std::optional<bool> native_record{};
+    std::uint64_t part_index{};
+    Field<JsonValue> question{};
+    friend bool operator==(const ConversationQuestionDecisionRequest&, const ConversationQuestionDecisionRequest&) = default;
 };
 
 struct ConversationRunAppendRequest {
@@ -7392,6 +7427,24 @@ struct Codec<ConversationParticipant> {
 };
 
 template <>
+struct Codec<ConversationQuestionAnswer> {
+    static Result<Json> encode(const ConversationQuestionAnswer& value);
+    static Result<ConversationQuestionAnswer> decode(const Json& value);
+};
+
+template <>
+struct Codec<ConversationQuestionRespondent> {
+    static Result<Json> encode(const ConversationQuestionRespondent& value);
+    static Result<ConversationQuestionRespondent> decode(const Json& value);
+};
+
+template <>
+struct Codec<ConversationQuestionSelection> {
+    static Result<Json> encode(const ConversationQuestionSelection& value);
+    static Result<ConversationQuestionSelection> decode(const Json& value);
+};
+
+template <>
 struct Codec<ConversationReaction> {
     static Result<Json> encode(const ConversationReaction& value);
     static Result<ConversationReaction> decode(const Json& value);
@@ -9375,6 +9428,12 @@ template <>
 struct Codec<ConversationOpResult> {
     static Result<Json> encode(const ConversationOpResult& value);
     static Result<ConversationOpResult> decode(const Json& value);
+};
+
+template <>
+struct Codec<ConversationQuestionDecisionRequest> {
+    static Result<Json> encode(const ConversationQuestionDecisionRequest& value);
+    static Result<ConversationQuestionDecisionRequest> decode(const Json& value);
 };
 
 template <>

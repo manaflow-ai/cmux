@@ -822,8 +822,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "bdf68bbcfc21f8a6d8500708cf72336b761fd4e50884c7e8bb93cb411a43b10a",
-      "size": 88605
+      "sha256": "47861476e23807382a3c2dacb670d3c9125dbdcc70c65f6b54a73ae3b2387ac9",
+      "size": 88916
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1054,6 +1054,26 @@
       "path": "ConversationParticipant.java",
       "sha256": "f41c7d49fd51b9f3695c5758394c0180837675b2c075a822cf4dcd09355e0192",
       "size": 4824
+    },
+    {
+      "path": "ConversationQuestionAnswer.java",
+      "sha256": "f5350b7f1fa2a8bbf30ad3b93ba9ba12ed7ed008f8f715e4582af37412f4e6e5",
+      "size": 3872
+    },
+    {
+      "path": "ConversationQuestionDecisionRequest.java",
+      "sha256": "b23422041d42be492b363fbc7ab8e1f6b6230c7935c45be375d6324c11c737bc",
+      "size": 6428
+    },
+    {
+      "path": "ConversationQuestionRespondent.java",
+      "sha256": "0fa653f527ee9e316e4c5847838c82077c051c11960fb46a7ece0f663bd228b0",
+      "size": 4221
+    },
+    {
+      "path": "ConversationQuestionSelection.java",
+      "sha256": "b8ec70598edd05d5198d84f214dd7948293c4040db024e06861b599e3acd7b2f",
+      "size": 2774
     },
     {
       "path": "ConversationReaction.java",
@@ -1552,8 +1572,8 @@
     },
     {
       "path": "GeneratedCmuxClient.java",
-      "sha256": "f64a96f3fed11c4f8bb80812338aa20e8599b33b250691d5eec863d408132432",
-      "size": 75664
+      "sha256": "7a39d7219311b713f0c460b6b61becbb3834b9bf171286a1b737ad0d63d82316",
+      "size": 75927
     },
     {
       "path": "GetBlobRequest.java",
@@ -2372,7 +2392,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "46bd561bc3efbff6599936218f7b88b79bb12ece9bad0c489b6a4d1d319ca6c8",
+      "sha256": "eb10394e662c65a9674ae983f80ed7b2c77a4446d215beb55df16399b8c6ca97",
       "size": 8753
     },
     {
@@ -3977,7 +3997,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a",
+  "ir_sha256": "b5ed1112ed01687543472b0325487cddb5e02420b1779a5ff69ddc2c5436bd28",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

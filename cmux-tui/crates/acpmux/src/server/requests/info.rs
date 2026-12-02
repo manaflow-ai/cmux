@@ -12,6 +12,35 @@ pub(crate) const MAX_KEYS: usize = 100;
 /// The most row bytes one reply of [`rows`] holds; it holds one row however large.
 pub(crate) const ROWS_REPLY_BYTES: usize = 256 * 1024;
 
+/// A local caller's `deliveryAttempt` on a permission answer (`hub/permissions/receipt.rs`);
+/// a paired device's is refused.
+pub(super) fn delivery_attempt<T: serde::de::DeserializeOwned>(
+    conn: &Conn,
+    params: &Value,
+) -> Result<Option<T>, RpcError> {
+    let Some(value) = params.get("deliveryAttempt") else { return Ok(None) };
+    if !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
+        return Err(RpcError::invalid_params("deliveryAttempt is local only"));
+    }
+    serde_json::from_value(value.clone())
+        .map(Some)
+        .map_err(|_| RpcError::invalid_params("invalid deliveryAttempt"))
+}
+
+/// A permission answer's one-tap `choiceId` (`hub/ask_choices.rs`), which goes alone: one that
+/// is not a string, or that has an option, answers or annotations (`extra`) beside it, is refused.
+pub(super) fn lone_choice(params: &Value, extra: bool) -> Result<Option<&str>, RpcError> {
+    let Some(choice) = params.get("choiceId").filter(|v| !v.is_null()) else { return Ok(None) };
+    let choice =
+        choice.as_str().ok_or_else(|| RpcError::invalid_params("choiceId must be a string"))?;
+    if extra {
+        return Err(RpcError::invalid_params(
+            "choiceId goes alone: no optionId, answers or annotations beside it",
+        ));
+    }
+    Ok(Some(choice))
+}
+
 /// `transferBlocked` is the cached durable transfer decision (`hub/transfer_authority.rs`):
 /// true while a move away is begun or committed, null until a restored log is read.
 pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
@@ -19,6 +48,14 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
         return rows(hub, conn, params).await;
     }
     let s = hub.resolve_told(session_key(params)?, conn.origin == Origin::Local)?;
+    if let Some(attempt) = params.get("deliveryAttempt") {
+        if !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
+            return Err(RpcError::invalid_params("deliveryAttempt is local only"));
+        }
+        let id =
+            attempt.as_str().ok_or_else(|| RpcError::invalid_params("invalid deliveryAttempt"))?;
+        return Ok(json!({"deliveryAttempt": hub.permission_delivery_status(&s, id)?}));
+    }
     // A caller that reads only what the session list's row holds asks with `row: true`
     // (`ROW_WILL_DO`): `acpmux last`, `send` and every other command that resolves a name to its
     // id. It gets this chat's row as `_acpmux/sessions` lists it, with no log wait and no detail
