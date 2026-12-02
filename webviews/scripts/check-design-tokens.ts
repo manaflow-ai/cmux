@@ -285,8 +285,6 @@ function key(finding: Omit<Finding, "line">): string {
 
 /** Token-only sheets and components (see header), paths under src/. */
 export const TOKEN_ONLY_FILES: readonly string[] = [
-  "chat/transcript/StartRecovery.tsx",
-  "chat/transcript/startRecovery.css",
   "chat/transcript/conversation/unread.css",
   "chat/transcript/conversation/SinceDivider.tsx",
   "chat/transcript/jumpPair.css",

@@ -35,61 +35,19 @@ const MODEL = join(SRC, "chat/transcript/composerStatusModel.ts");
 
 /** The dot's own files: the only places a `status.<StatusKind>.*` key is named. */
 export const DOT_FILES: ReadonlySet<string> = new Set([
-  "chat/transcript/ComposerStatusDot.tsx",
   "chat/transcript/composerStatusModel.ts",
-  "chat/transcript/composerStatusCard.tsx",
 ]);
 
 /** file -> catalog key -> why these words there are not a second status row. */
 export const ALLOWED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  "chat/transcript/ComposerQueue.tsx": {
-    "composer.queuePaused": "the queue's note for an acpmux that sends no queuePaused item (cmux#57554)",
-    "composer.queuePausedWhy": "the queue's note for an acpmux that sends no queuePaused item (cmux#57554)",
-  },
-  "chat/transcript/Composer.tsx": {
-    "composer.sendingWhenReady": "drawn only while the dot is not mounted (`statusDotMounts`)",
-  },
-  "chat/transcript/newtab/NewTabScreen.tsx": {
-    "composer.sendingWhenReady": "the new-tab screen has no chat yet, so no dot; its held send says so here",
-  },
-  "chat/transcript/HostError.tsx": {
-    "host.restoringSessions": "yields to the dot once mounted (`useDotSaysRecovery`); the host line before it",
-  },
-  "chat/transcript/linkWords.ts": {
-    "machineLink.reconnecting": "the link words the dot's own card and the sidebar machine header draw",
-  },
-  "chat/transcript/environmentPickerModel.ts": {
-    "header.reconnecting": "an environment row's state in the picker, not this chat's",
-  },
   "chat/transcript/conversation/promptDeliveryModel.ts": {
     "prompt.delivery.whenReady": "one sent prompt's delivery mark in the transcript, not the session's status",
-  },
-  "chat/transcript/session-info/ConnectorsSection.tsx": {
-    "sessionInfo.connectors.reconnecting": "one MCP connector's Reconnect button while it runs",
-  },
-  "chat/transcript/session-info/native/connectors.ts": {
-    "sessionInfo.connectors.reconnecting": "one MCP connector's Reconnect button while it runs",
-  },
-  "chat/guest/GuestPage.tsx": {
-    "guest.live.reconnecting": "the guest share page, which has no composer",
   },
   "chief-web/ChiefWeb.tsx": {
     "guest.live.reconnecting": "the chief web page, which has no composer",
   },
-  "chat/transcript/HarnessHealthNotice.tsx": {
-    "auth.fix.signInTo": "a sign-in button's label, an action, not a status",
-  },
   "chat/transcript/sessionAuth.ts": {
     "auth.fix.signInTo": "a sign-in button's label, an action, not a status",
-  },
-  "chat/transcript/ComposerPickers.tsx": {
-    "picker.setup.signInChip": "a picker row's sign-in chip, an action, not a status",
-  },
-  "chat/transcript/QuickModelColumns.tsx": {
-    "picker.signInTo": "a model column's sign-in button, an action, not a status",
-  },
-  "chat/transcript/SwitchNotice.tsx": {
-    "switch.action.signInTo": "the switch notice's sign-in button, an action, not a status",
   },
 };
 
