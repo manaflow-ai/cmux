@@ -9,16 +9,14 @@ import Darwin
 import Foundation
 import Testing
 
-/// A Cloud chat's seed belongs to its starting harness. A different harness chosen before
-/// the first Send must not receive that seed's model when the person keeps its default.
+/// The refusal table of a chat start on another machine: which refusals update the machine, the
+/// folder list, and the teammate refusal.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
 struct AgentTabRemoteStartTests {
 
-    enum ClaudeStart: CaseIterable, Sendable { case appAutomatic, appExplicit, cliTargeted, cliTargetless }
-
     /// A Codex credential refused for an older machine's acpmux (cmux#45774) is answered by updating the machine.
     @Test func aCodexCredentialOnAnOlderCloudDaemonIsAnOlderDaemonRefusal() {
-        #expect(AgentRemoteStartRefusal.olderDaemonCodes.contains(AgentSessionAttachClient.codexCredentialsUnsupported))
+        #expect(AgentRemoteStartRefusal.olderDaemonCodes.contains(AgentSessionAttachError.codexCredentialsUnsupported))
     }
 
     @Test func theFolderListIsTheWorkspacesThenTheMachinesEachOnce() {
@@ -34,125 +32,5 @@ struct AgentTabRemoteStartTests {
         #expect(AgentSessionAttachError.classified("agent_session.host_unverified", teammate: false) == "agent_session.host_unverified")
         #expect(AgentSessionAttachError.classified("agent_session.timeout", teammate: true) == "agent_session.timeout")
         #expect(AgentRemoteStartRefusal.teamMachine(machine: "vm").userMessage.contains("teammate"))
-    }
-
-    private func makeTabs(seedCwd: String?) throws -> (AgentTabStore, String) {
-        let store = DaemonStore()
-        var tab = TabSnapshot(surface: 7, kind: .conversation, title: "New chat")
-        tab.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: "registry:cloud-fixture", harness: "claude"))
-        let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [tab])])
-        store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "Project", screens: [screen])]))
-        let key = try #require(store.tab(surface: 7)?.id)
-        let tabs = AgentTabStore(build: nil, registry: ActionRegistry(), environment: [
-            "CMUX_NEXT_AGENT_PANE_DEV_URL": "http://127.0.0.1:9",
-            "CMUX_NEXT_AGENT_PANE_MOCK": "1",
-        ], showcase: true)
-        tabs.lookupScoped = { scoped in store.tab(id: scoped.key)?.agentSession.map { ($0, store) } }
-        tabs.remoteSeeds[AgentTabKey(machine: "Cloud fixture", key: key)] = AgentPaneSeedSource(AgentPaneSeed(cwd: seedCwd, harness: "claude", model: "claude-seed-model"))
-        return (tabs, key)
-    }
-
-}
-
-/// Bounded socket connections (a folder lookup's, then the start's), answering the handshake, the
-/// machine's folders and a successful remote start.
-/// Blocking socket reads run on a dedicated thread; only received bytes cross back to the test.
-private nonisolated final class RemoteStartDaemon: Sendable {
-    let path: String
-    let supportsNoCwd: Bool
-    private let descriptor: Int32
-
-    init(supportsNoCwd: Bool = false) throws {
-        self.supportsNoCwd = supportsNoCwd
-        path = NSTemporaryDirectory() + "remote-start-\(UUID().uuidString.prefix(8)).sock"
-        descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard descriptor >= 0 else { throw POSIXError(.EMFILE) }
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &address.sun_path) { buffer in
-            buffer.copyBytes(from: path.utf8.prefix(buffer.count - 1))
-        }
-        let bound = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard bound == 0, listen(descriptor, 1) == 0 else {
-            Darwin.close(descriptor)
-            unlink(path)
-            throw POSIXError(.EADDRNOTAVAIL)
-        }
-    }
-
-    func firstStart() async throws -> Data {
-        let descriptor = descriptor
-        let path = path
-        let noCwdCapability = self.supportsNoCwd
-        let line: Data? = await withCheckedContinuation { continuation in
-            Thread.detachNewThread {
-                let line = Self.serve(descriptor, until: Date().addingTimeInterval(20), supportsNoCwd: noCwdCapability)
-                // The serving thread alone owns closure. It has already closed its accepted
-                // socket before these bytes return; no cleanup retains an fd that can be reused.
-                Darwin.close(descriptor)
-                unlink(path)
-                continuation.resume(returning: line)
-            }
-        }
-        return try #require(line, "agent-session-start never reached the remote daemon")
-    }
-
-    private static func readable(_ descriptor: Int32, until deadline: Date) -> Bool {
-        let remaining = deadline.timeIntervalSinceNow
-        guard remaining > 0 else { return false }
-        var entry = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
-        return poll(&entry, 1, Int32(remaining * 1000)) > 0
-    }
-
-    private static func serve(_ listener: Int32, until deadline: Date, supportsNoCwd: Bool) -> Data? {
-        while readable(listener, until: deadline) {
-            let client = accept(listener, nil, nil)
-            guard client >= 0 else { return nil }
-            if let line = serveClient(client, until: deadline, supportsNoCwd: supportsNoCwd) { return line }
-        }
-        return nil
-    }
-
-    /// One connection until it closes (nil) or sends its start (that line).
-    private static func serveClient(_ client: Int32, until deadline: Date, supportsNoCwd: Bool) -> Data? {
-        defer { Darwin.close(client) }
-        var noSignal: Int32 = 1
-        _ = setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
-        var buffer = Data()
-        var chunk = [UInt8](repeating: 0, count: 4096)
-        while readable(client, until: deadline) {
-            let count = recv(client, &chunk, chunk.count, 0)
-            guard count > 0 else { return nil }
-            buffer.append(contentsOf: chunk[0..<count])
-            while let newline = buffer.firstIndex(of: 0x0A) {
-                let line = Data(buffer[buffer.startIndex..<newline])
-                buffer.removeSubrange(buffer.startIndex...newline)
-                guard let frame = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                      let id = frame["id"], let command = frame["cmd"] as? String else { return nil }
-                let data: [String: Any]
-                switch command {
-                case "identify":
-                    var capabilities = [
-                        "agent-session-attach-v1", "agent-session-start-v1",
-                        "agent-session-start-model-v1", "agent-session-start-vm-kind-v1", "agent-session-folders-v1",
-                        AgentSessionAttachClient.startClaudeMachineLoginCapability, AgentSessionAttachClient.startClaudeTeamRouteCapability,
-                    ]
-                    if supportsNoCwd { capabilities.append("agent-session-start-no-cwd-v1") }
-                    data = ["app": "cmux-tui", "protocol": 12, "generation": "remote-start-fixture", "capabilities": capabilities]
-                case "agent-session-folders": data = ["default": "/home/cmux/work", "folders": ["/home/cmux/work"]]
-                case "agent-session-start": data = ["session": "remote-session"]
-                default: data = [:]
-                }
-                guard var reply = try? JSONSerialization.data(withJSONObject: ["id": id, "ok": true, "data": data]) else { return nil }
-                reply.append(0x0A)
-                guard reply.withUnsafeBytes({ send(client, $0.baseAddress, reply.count, 0) }) == reply.count else { return nil }
-                if command == "agent-session-start" { return line }
-            }
-        }
-        return nil
     }
 }

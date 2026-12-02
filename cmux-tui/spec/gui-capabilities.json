@@ -428,122 +428,8 @@
     {"case": "closedConversationTabs", "wire": "closed-conversation-tabs-v1", "tier": "optional", "doc": [
       "Canonical conversation kinds in closed history; live support alone is insufficient."
     ]},
-    {"case": "agentSessionAttach", "wire": "agent-session-attach-v1", "tier": "optional", "doc": [
-      "Agent chat tabs of another machine's store: attach, replay, prompt and answer",
-      "permissions through that machine's session daemon (cmux-tui/spec/commands.md",
-      "\"Agent session attach\")."
-    ]},
-    {"case": "agentSessionContent", "wire": "agent-session-content-v1", "tier": "optional", "doc": [
-      "Ordered ACP prompt blocks, including image and file content, on an owning connection."
-    ]},
     {"case": "cloudChatRelay", "wire": "cloud_chat_relay.v1", "tier": "optional", "doc": [
       "The `mobile-chat-*` relay the Mac's mobile host offers a phone (cmux-tui mobile_chat.rs)."
-    ]},
-    {"case": "agentSessionFork", "wire": "agent-session-fork-v1", "tier": "optional", "doc": [
-      "`agent-session-fork`: fork an attached chat through its latest completed turn."
-    ]},
-    {"case": "agentSessionForkLive", "wire": "agent-session-fork-live-v1", "tier": "optional", "doc": [
-      "`agent-session-fork` takes `live`: fork an attached chat as it is now, its running turn going on."
-    ]},
-    {"case": "agentSessionSide", "wire": "agent-session-side-v1", "tier": "optional", "doc": [
-      "`agent-session-side`: New side chat and `/side [prompt]` of an attached chat, run on that",
-      "machine in the chat's folder (cmux-tui agent_session_side.rs)."
-    ]},
-    {"case": "agentSessionObserve", "wire": "agent-session-observe-v1", "tier": "optional", "doc": [
-      "Read-only observation of a remote agent session. An observer never falls back to the",
-      "writable attach capability (`cmux-tui/spec/commands.md`, `agent-session-observe`)."
-    ]},
-    {"case": "agentSessionStart", "wire": "agent-session-start-v1", "tier": "optional", "doc": [
-      "`agent-session-start`: the session daemon starts a new chat for one of its agent tabs in",
-      "its own machine's acpmux (policy `ask`) and binds it (cmux-tui/spec/commands.md",
-      "\"agent-session-start\"). A chat in a remote workspace starts only through it; without it",
-      "the app asks to update that machine's cmux-tui, never starts on this Mac."
-    ]},
-    {"case": "agentSessionStartNoCwd", "wire": "agent-session-start-no-cwd-v1", "tier": "optional", "doc": [
-      "`agent-session-start` accepts an omitted cwd and creates a Cloud chat folder."
-    ]},
-    {"case": "agentSessionTrust", "wire": "agent-session-trust-v1", "tier": "optional", "doc": [
-      "The folder trust of a chat of that machine (`agent-session-trust`, cx-1bhjj): the person's",
-      "Trust answer for a folder there, recorded in that machine's acpmux."
-    ]},
-    {"case": "agentSessionStartKeyedReason", "wire": "agent-session-start-keyed-reason-v1", "tier": "optional", "doc": [
-      "`agent-session-start` takes `require_person_key` and answers the typed",
-      "`agent_session.needs_keyed_start` (cx-0w0jj): that machine's daemon says whether a keyed",
-      "restart of its acpmux can lose nothing, so the app no longer reads the acpmux status."
-    ]},
-    {"case": "agentSessionStartVMKind", "wire": "agent-session-start-vm-kind-v1", "tier": "optional"},
-    {"case": "agentSessionStartModel", "wire": "agent-session-start-model-v1", "tier": "optional"},
-    {"case": "agentSessionStartClaudeTeamRoute", "wire": "agent-session-start-claude-team-route-v1", "tier": "optional", "doc": [
-      "An owner Cloud start can explicitly select the team route for Claude."
-    ]},
-    {"case": "agentSessionStartPermissionMode", "wire": "agent-session-start-permission-mode-v1", "tier": "optional"},
-    {"case": "agentSessionStartMode", "wire": "agent-session-start-mode-v1", "tier": "optional", "doc": [
-      "`mode` on `agent-session-start`: the person's mode pick, applied on their own Cloud VM only."
-    ]},
-    {"case": "agentSessionTrustVMKind", "wire": "agent-session-trust-vm-kind-v1", "tier": "optional"},
-    {"case": "agentSessionFolders", "wire": "agent-session-folders-v1", "tier": "optional", "doc": [
-      "`agent-session-folders`: that machine's work folder (`$HOME/work`) and its folders, so a",
-      "chat there with no folder starts in the work folder and Choose folder lists that machine's."
-    ]},
-    {"case": "agentSessionChildren", "wire": "agent-session-children-v1", "tier": "optional", "doc": [
-      "`agent-session-children`: an attached chat's daemon lists the chats its session started on",
-      "that machine and streams their changes, and a listed child opens in a tab of that machine",
-      "(a Cloud VM chat's sub-sessions on the Mac). Without it the chat shows no children."
-    ]},
-    {"case": "agentSessionPresence", "wire": "agent-session-presence-v1", "tier": "optional"},
-    {"case": "agentSessionAttention", "wire": "agent-session-attention-v1", "tier": "optional", "doc": [
-      "`attending` and `seen_seq` on `agent-session-view`, so a chat shown while the person is",
-      "away keeps its unread cutover on the owning daemon."
-    ]},
-    {"case": "agentSessionSettings", "wire": "agent-session-settings-v1", "tier": "optional", "doc": [
-      "`agent-session-set-model`, `-set-mode` and `-set-config`: the person's model, mode and",
-      "option picks in a chat on that machine. Without it those picks say to update its cmux-tui."
-    ]},
-    {"case": "agentSessionLogin", "wire": "agent-session-login-v1", "tier": "optional", "doc": [
-      "`agent-session-login`: a Cloud chat's own sign-in on that machine (the failed turn's",
-      "sign-in card), as acpmux's `_acpmux/agent_login/*` on the tab's own session."
-    ]},
-    {"case": "agentSessionShareEvents", "wire": "agent-session-share-events-v1", "tier": "optional", "doc": [
-      "`agent-session-share-changed` on subscribe: a chat's link shares or invites changed, so an",
-      "open Invite People sheet reads its rows again (a later join, a departure, an expiry). A daemon",
-      "without it leaves the sheet as it was read."
-    ]},
-    {"case": "agentSessionLoginMachine", "wire": "agent-session-login-machine-v1", "tier": "optional", "doc": [
-      "`agent-session-login` for a new chat with no session yet (an unbound tab of that machine's",
-      "store): its agent's sign-in runs on that machine itself, gated there as a start is",
-      "(`vm_kind: \"owner\"` on a Cloud VM). Without it a new chat's failed start says to sign in there."
-    ]},
-    {"case": "agentSessionLoginSettings", "wire": "agent-session-login-settings-v1", "tier": "optional", "doc": [
-      "`agent-session-login-settings`: Settings starts Claude Code's own sign-in on the owner's Cloud",
-      "machine with no chat. Without it Cloud models says to sign in from the first Cloud chat."
-    ]},
-    {"case": "agentSessionContext", "wire": "agent-session-context-v1", "tier": "optional", "doc": [
-      "Owner-only context inventory and cmux-added overrides for an attached session."
-    ]},
-    {"case": "agentSessionSteer", "wire": "agent-session-steer-v1", "tier": "optional", "doc": [
-      "`agent-session-prompt` takes `steer`: the owner's and a Cloud team member's prompt steers",
-      "into the running turn (a link guest's is still held for the owner)."
-    ]},
-    {"case": "agentSessionQueueDecision", "wire": "agent-session-queue-decision-v1", "tier": "optional", "doc": [
-      "`agent-session-queue-approve` / `-queue-decline`: the owner runs or drops a prompt held for",
-      "them (a link guest's) on a chat on that machine."
-    ]},
-    {"case": "agentSessionMember", "wire": "agent-session-member-v1", "tier": "optional", "doc": [
-      "A Cloud team member's chat verbs on a teammate's team machine (`agent-session-team-list`",
-      "and the attach verbs, stamped with the member the link token names)."
-    ]},
-    {"case": "agentSessionBtw", "wire": "agent-session-btw-v1", "tier": "optional", "doc": [
-      "`agent-session-btw`: the composer's `/btw` on a Cloud chat, as acpmux's inline",
-      "`_acpmux/btw` on the tab's own session (owner only)."
-    ]},
-    {"case": "agentSessionHostCall", "wire": "agent-session-host-call-v1", "tier": "optional", "doc": [
-      "`agent-session-host-call`: an agent in a chat on that machine asks this app for one operation on",
-      "the chat's own place here (`agent-session-host-call` event, `agent-session-host-reply`); the app's",
-      "CloudCallerPolicy decides (cmux#66086)."
-    ]},
-    {"case": "agentSessionPageBytes", "wire": "agent-session-page-bytes-v1", "tier": "optional", "doc": [
-      "`max_bytes` on `agent-session-attach` and `-events`: a chat page's byte budget, passed to",
-      "that machine's acpmux. Without it a page gets acpmux's 1 MiB default (hq#14027)."
     ]},
     {"case": "pageTabs", "wire": "page-tabs-v1", "tier": "optional", "doc": [
       "Page tabs on the store: the `page` source of a conversation tab (App Store, Settings,",
@@ -760,9 +646,6 @@
     ]},
     {"case": "appProviderChanged", "wire": "app-provider-changed-v1", "tier": "optional", "doc": [
       "A provider tells readable app subscribers its family changed (`AppProviderSession.changed(family:)`)."
-    ]},
-    {"case": "agentInventoryWatchAdmission", "wire": "agent-inventory-watch-admission-v1", "tier": "optional", "doc": [
-      "Admission receipts on the agent inventory watch (`DaemonReadyConnection`)."
     ]},
     {"case": "stash", "wire": "stash-v1", "tier": "optional", "doc": [
       "Stash, a native OneTab (`stash.*`; `StateResourceClient+Stash.swift`)."

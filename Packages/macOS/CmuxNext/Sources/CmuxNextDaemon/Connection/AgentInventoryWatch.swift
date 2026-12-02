@@ -10,16 +10,14 @@ import Foundation
 public actor AgentInventoryWatch {
     private let transport: LineTransport
     private let machine: ResourceID
-    private let supportsReceipts: Bool
     private var generation: UInt64 = 0
     private var pending: Task<AgentInventoryWatchAdmission, any Error>?
     private var active: AgentInventoryWatchReceipt?
     private var retirement: Task<Void, any Error>?
 
-    init(transport: LineTransport, machine: ResourceID, supportsReceipts: Bool) {
+    init(transport: LineTransport, machine: ResourceID) {
         self.transport = transport
         self.machine = machine
-        self.supportsReceipts = supportsReceipts
     }
 
     /// Enables this transport's watch, sharing an existing admission or live receipt.
@@ -36,10 +34,10 @@ public actor AgentInventoryWatch {
         if let active { return active }
         if pending == nil {
             generation += 1
-            let transport = transport, machine = machine, supportsReceipts = supportsReceipts
+            let transport = transport, machine = machine
             // task-owner: retained until receipt/retirement, bounded by the owner-read deadline
             pending = Task {
-                try await AgentInventoryWatchAdmission.perform(transport: transport, machine: machine, supportsReceipts: supportsReceipts)
+                try await AgentInventoryWatchAdmission.perform(transport: transport, machine: machine)
             }
         }
         guard let admission = pending else { throw DaemonError.notConnected }
@@ -49,10 +47,6 @@ public actor AgentInventoryWatch {
             let receipt: AgentInventoryWatchReceipt
             switch result {
             case .accepted(let value): receipt = value
-            case .refused(let error):
-                if generation == admittedGeneration { pending = nil }
-                try Task.checkCancellation()
-                throw error
             }
             if Task.isCancelled {
                 try? await retire(expectedGeneration: admittedGeneration)

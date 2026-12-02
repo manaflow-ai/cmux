@@ -143,7 +143,6 @@ Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/WebKitTitleCoalescingTests.sw
 Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/ControlSocketPathWatchIdleTests.swift	sleep-then-assert	feat-cmux-next debt while the gate was red (added in f15c0923db5f); determinize, then remove
 Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/DebugKeySequenceTests.swift	assert-on-duration	feat-cmux-next debt while the gate was red (added in f0fb9ae45415); determinize, then remove
 Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/HangEpisodeTests.swift	sleep-then-assert	feat-cmux-next debt while the gate was red (added in 3c366fd5eef3); determinize, then remove
-Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/AgentSessionStartOwnerLinkTests.swift	sleep-then-assert	feat-cmux-next debt while the gate was red (added in a6c49dbd3587); determinize, then remove
 Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/UnresponsiveOwnerWatchTests.swift	sleep-then-assert	feat-cmux-next debt while the gate was red (added in a4b5a4ebaf46); determinize, then remove
 Packages/macOS/CmuxNext/Tests/CmuxNextPaletteTests/PaletteQueryResultsTests.swift	yield-count-poll	feat-cmux-next debt while the gate was red (added in db65118cede8); determinize, then remove
 Packages/macOS/CmuxNext/Tests/CmuxNextSignpostsTests/ScrollFrameSignpostTests.swift	assert-on-duration	feat-cmux-next debt while the gate was red (added in 4cad6c27fb92); determinize, then remove
@@ -195,8 +194,6 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/StandInReadRefusalTests.swift	sle
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/UpdateClickInstallsNewestTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in PR unknown
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/WorkspaceCloseSlowDaemonTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in #30915
 Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserExitRecoveryTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in PR unknown
-Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/AgentSessionAttachClientConcurrencyTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in #29295
-Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/AgentSessionAttachClientPresenceTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in #25375
 tests/tool-evals/run.mjs	live-network-host	opt-in manual eval harness calling OpenRouter, not a unit test; added in #28085
 webviews/test/bare-pr-refs.test.tsx	sleep-then-assert	fixed sleep before assert; needs a webview-suite run to determinize safely (follow-up); test added in #22893
 webviews/test/cloud-chat-resume.test.tsx	sleep-then-assert	fixed sleep before assert; needs a webview-suite run to determinize safely (follow-up); test added in #27031
@@ -237,7 +234,6 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AcpmuxLaunchReadyWaitTests.
 Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AcpmuxMailboxReaderTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AcpmuxPeerUpdateTargetTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AcpmuxSlowDaemonTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
-Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneMachineLinkTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneMenuReportWaitTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneVideoTranscriptTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/NativeNewTabModelTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
