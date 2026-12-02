@@ -104,7 +104,7 @@ rm -rf "$repo/ws/target"
 # record keeps this job's tree. (restore_pool prints the miss; the pool runner never takes the
 # sticky-disk branch that once printed "R2 cargo build restores instead".)
 rm -rf "$TMP/home/.cache"; : > "$TMP/out"; : > "$TMP/env"; TARGET=""
-CMUX_POOL_WARM_TARGET_MISS_R2=1 pool restore > "$TMP/restore.log"
+pool restore > "$TMP/restore.log"
 grep -q "nothing kept for this VM yet); R2 restore" "$TMP/restore.log" || fail "an empty pool tree defers to R2"
 ! grep -q 'linked=true' "$TMP/out" && [[ ! -s "$TMP/env" ]] || fail "a deferred miss links nothing"
 
