@@ -91,7 +91,7 @@ struct NewTabSparePressureTests {
         pool.idleInput = .milliseconds(100)
         pool.prewarm()
         pool.retarget(window)
-        if stall { spareDbg(pool, "TEST main stall start"); Thread.sleep(forTimeInterval: 0.35); spareDbg(pool, "TEST main stall end") } // a busy main thread at launch: the probe's answer and the launch warm's fire both wait for it
+        if stall { spareDbg(pool, "TEST main stall start"); Self.busyMain(0.5); spareDbg(pool, "TEST main stall end") } // a busy main thread at launch: the probe's answer and the launch warm's fire both wait for it
         try await PasswordManagerRouteTests.until({ pool.spare != nil }, within: .seconds(10), report: { "fixture: no launch spare (\(record.made.count) made)" })
         spareDbg(pool, "TEST fixture done: spare parked")
         let cmdT = { spareDbg(pool, "TEST cmdT"); return pool.take(for: window, size: NewTabSparePool.newTabContentSize(in: pane))?.view }
@@ -179,6 +179,9 @@ struct NewTabSparePressureTests {
             #expect(record.levels.count == delivered + 1, "BUSY: Cmd-T read count: \(record.levels)")
         }
     }
+
+    /// Holds the main thread (a synchronous function: `Thread.sleep` is unavailable in an async one).
+    private static func busyMain(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
 
     /// Waits for a state the pool's own timers reach: a poll bounded by a deadline, never a fixed sleep.
     private static func until(_ reached: () -> Bool, within limit: Duration = .seconds(10)) async {
