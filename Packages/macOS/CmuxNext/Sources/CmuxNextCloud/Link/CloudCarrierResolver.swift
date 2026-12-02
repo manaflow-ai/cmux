@@ -209,7 +209,8 @@ public actor CloudCarrierServe {
         // Its children carry this account's token: an account end (``CloudCarrierStreams/endAll()``) stops it at
         // once; one that came first already did.
         if let streams = connector.streams {
-            held = streams.hold(generation: connector.generation) { [weak self] in
+            held = streams.hold(generation: connector.generation, machine: connector.dial.machine,
+                                machineGeneration: connector.machineGeneration) { [weak self] in
                 process.writeInput(line: #"{"account_ended":true}"#)
                 process.closeInput()
                 // task-owner: one hop that tells the serve its account ended
