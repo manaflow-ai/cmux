@@ -183,9 +183,17 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_gateway_jobs_on_linux.py
 
+      - name: Validate artifact compile and Linux retry wiring
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cmux_tui_linux_retry_plan.py
+
       - name: Validate scripts keep full clones full
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_shallow_dev_fetch.py
+
+      - name: A local clone of the step checkout keeps its promisor, and a full checkout passes through
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 scripts/cmux-next/tests/test_clone_keeps_promisor.py
 
       - name: Validate that every git fetch skips submodule pins
         if: ${{ !cancelled() && matrix.group == 'ci' }}

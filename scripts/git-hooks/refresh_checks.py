@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Refresh the clone's installed cmux-next checks from the fetched feat-cmux-next before a push to it.
+"""Refresh the clone's installed cmux-next checks from the fetched feat-cmux-next before a push to manaflow-ai/cmux.
 
 The pre-push gate runs the copy of scripts/cmux-next that install-git-hooks.sh put in the clone's hook folder
 (cmux-next-checks, a link to a versioned copy). post-merge reinstalls it only in a checkout fast-forwarded to
 exactly feat-cmux-next, and agents fetch and rebase in worktrees, so their copy stayed at the last pull: the
 per-symbol compile trailer rule (2026-10-28) landed and no agent's push ran it. So pre-push runs this first.
 
-On a push to feat-cmux-next of the canonical manaflow-ai/cmux remote, when what the copy is made from (every path
+It refreshes on a push of any branch, not only of feat-cmux-next: agents push feature branches and almost never
+feat-cmux-next, so a refresh tied to that branch never reached their pushes. On 2026-12-02 the gate fix #72925
+(SwiftLint run with Xcode's DEVELOPER_DIR when xcode-select names the Command Line Tools) landed, and feature-branch
+pushes from a clone whose copy predated it went on passing with SwiftLint crashed and unjudged.
+
+On a push of any ref to the canonical manaflow-ai/cmux remote, when what the copy is made from (every path
 scripts/git-hooks/checks-copy-inputs lists, read at the fetched refs/remotes/<remote>/feat-cmux-next of a remote
 with the canonical URL) differs from what the installed copy was made from (its .source stamp), and the stamp's
 commit does not already contain that commit, this writes a new copy from that commit's blobs, never from the
@@ -432,7 +437,9 @@ def main() -> int:
     try:
         if args.remote_url not in CANONICAL:
             return 0
-        if not any(len(row.split()) == 4 and row.split()[2] == f"refs/heads/{BRANCH}" for row in lines):
+        # Any pushed ref, not only feat-cmux-next: agents push feature branches (docstring), and the copy is always
+        # the fetched feat-cmux-next's, whichever branch the push sends.
+        if not any(len(row.split()) == 4 for row in lines):
             return 0
         commit = trusted_commit(args.repo)
         if commit is None:

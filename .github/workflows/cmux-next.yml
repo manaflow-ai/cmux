@@ -817,6 +817,10 @@ on:
         required: false
         default: false
         type: boolean
+      tip_priority_suites:
+        description: "With tip_swift_suite: suites to run first, comma-separated (test files changed since the last tip verdict)"
+        required: false
+        default: ""
       # Why: note-419
       tip_daemon_suite:
         description: "Run only the live-daemon suites (daemon-test) on the feat-cmux-next tip"
@@ -1120,6 +1124,7 @@ jobs:
           DEV_DAILY: ${{ inputs.dev_daily || false }}
           DEV_DAILY_SHA: ${{ inputs.dev_daily_sha }}
           TIP_SWIFT_SUITE: ${{ inputs.tip_swift_suite || false }}
+          TIP_PRIORITY_SUITES: ${{ inputs.tip_priority_suites }}
           TIP_DAEMON_SUITE: ${{ inputs.tip_daemon_suite || false }}
           BASE_TIER: ${{ inputs.base_tier || false }}
           # Why: note-95

@@ -5,7 +5,7 @@ import CmuxNextControl
 /// `debug.hibernation.pressure` (DEBUG builds): feeds a memory pressure level to browser tab
 /// hibernation as the dispatch source would, so the fleet bench
 /// (scripts/measure/tab-hibernation.sh) measures pressure without `sudo memory_pressure`.
-/// The next real pressure event replaces it.
+/// It stays until the app's real level changes (only changes are handed out) or a call sends `normal`; spares ask the real level.
 @MainActor
 enum DebugHibernationControl {
     static func methods(_ services: AppServices) -> [ControlMethod] {
