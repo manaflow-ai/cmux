@@ -1,3 +1,5 @@
+// LiveCoordinator and MacSession build for iOS only, and the macOS `swift test` lane builds this target too.
+#if os(iOS)
 import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
@@ -377,3 +379,4 @@ private final class HeldCloseChannel: LinkChannel, @unchecked Sendable {
         await inner.close(code: code, reason: reason)
     }
 }
+#endif

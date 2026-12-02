@@ -1,3 +1,5 @@
+// LiveCoordinator and MacSession build for iOS only, and the macOS `swift test` lane builds this target too.
+#if os(iOS)
 import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
@@ -1036,3 +1038,4 @@ private final class UnwritableDaemonChannel: LinkChannel, @unchecked Sendable {
         }
     }
 }
+#endif
