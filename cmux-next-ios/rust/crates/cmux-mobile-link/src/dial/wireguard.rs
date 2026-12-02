@@ -2876,17 +2876,18 @@ mod tests {
         const { assert!(3 >= WG_REACH_VERSION) };
     }
 
-    /// Ultra Mode is Auto by default, metered by the cellular flag.
+    /// Ultra Mode is Off by default; Auto is metered by the cellular flag.
     #[test]
-    fn ultra_is_auto_by_default_and_metered_on_cellular() {
-        assert_eq!(DialOptions::default().ultra, UltraSetting::Auto);
+    fn ultra_is_off_by_default_and_auto_is_metered_on_cellular() {
+        assert_eq!(DialOptions::default().ultra, UltraSetting::Off);
         let auto = UltraChoice::Auto { metered: Some(&CELLULAR_PATH) };
         assert_eq!(ultra_for_dial(UltraSetting::Auto), auto);
         assert_eq!(ultra_for_dial(UltraSetting::Off), UltraChoice::Off);
         assert_eq!(ultra_for_dial(UltraSetting::Always), UltraChoice::ALWAYS);
         assert_eq!(UltraSetting::parse("always"), UltraSetting::Always);
         assert_eq!(UltraSetting::parse("off"), UltraSetting::Off);
-        assert_eq!(UltraSetting::parse(""), UltraSetting::Auto, "unset is Auto");
+        assert_eq!(UltraSetting::parse("auto"), UltraSetting::Auto);
+        assert_eq!(UltraSetting::parse(""), UltraSetting::Off, "unset is Off");
     }
 
     /// The app's last path report is what the next dial reads.

@@ -835,11 +835,11 @@ pub struct ConnectOptions {
     #[uniffi(default = false)]
     pub no_webrtc_media: bool,
     /// WireGuard: the person's Settings > Transport > Ultra Mode, as the app
-    /// stores it: `"off"`, `"auto"` (the default: no extra data on a clean
+    /// stores it: `"off"` (the default), `"auto"` (no extra data on a clean
     /// link, repair data once packets are lost, capped while
     /// `set_cellular_path` says cellular) or `"always"` (repair data on
     /// every datagram, about 2-3x the bytes).
-    #[uniffi(default = "auto")]
+    #[uniffi(default = "off")]
     pub ultra: String,
 }
 

@@ -21,9 +21,9 @@ public struct FFIMacLinkDialer: MacLinkDialer {
 
     /// Settings → Transport → Ultra mode (`CmuxMobilePreferences.Key.ultra`, the same
     /// `UserDefaults` key; this module does not link CmuxMobileDesign): "off", "auto" or
-    /// "always". Rust reads anything else as Auto, and caps Auto on cellular (`set_cellular_path`).
+    /// "always". Rust reads anything else as Off, and caps Auto on cellular (`set_cellular_path`).
     static func ultra(_ defaults: UserDefaults = .standard) -> String {
-        defaults.string(forKey: "cmuxMobile.settings.ultra") ?? "auto"
+        defaults.string(forKey: "cmuxMobile.settings.ultra") ?? "off"
     }
 
     public func dial(_ endpoint: LinkEndpoint, transport: TransportKind, accessToken: String) async throws -> any MacLink {

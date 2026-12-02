@@ -252,7 +252,7 @@ pub struct DialOptions {
     #[doc(hidden)]
     pub stock_ice_waits: bool,
     /// WireGuard: the person's Settings > Transport > Ultra Mode (Off, Auto
-    /// or Always; Auto by default, the Mac's side of the link too). Auto
+    /// or Always; Off by default, the Mac's side of the link too). Auto
     /// sends no extra data on a clean link and Reed-Solomon repair data from
     /// the first loss, capped while the phone's network is cellular
     /// ([`wireguard::set_cellular_path`], [`wireguard::ultra_for_dial`]);
@@ -278,11 +278,11 @@ pub struct DialOptions {
 /// Settings > Transport > Ultra Mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UltraSetting {
-    /// No repair data.
+    /// No repair data (the default).
+    #[default]
     Off,
     /// No extra data on a clean link; repair data within about one round
     /// trip of a loss, capped on cellular.
-    #[default]
     Auto,
     /// Repair data on every datagram, cellular too.
     Always,
@@ -290,12 +290,12 @@ pub enum UltraSetting {
 
 impl UltraSetting {
     /// `"off"`, `"auto"` or `"always"` (what the app stores); anything else
-    /// is the default, Auto.
+    /// is the default, Off.
     pub fn parse(text: &str) -> Self {
         match text.trim() {
-            "off" => Self::Off,
+            "auto" => Self::Auto,
             "always" => Self::Always,
-            _ => Self::Auto,
+            _ => Self::Off,
         }
     }
 }
@@ -330,7 +330,7 @@ impl Default for DialOptions {
             video_cap_bps: 0,
             video_blackout: None,
             stock_ice_waits: false,
-            ultra: UltraSetting::Auto,
+            ultra: UltraSetting::Off,
             aligned_keepalives: false,
             timeout: Duration::from_secs(25),
             answer_timeout: Duration::from_secs(8),

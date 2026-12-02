@@ -99,12 +99,15 @@ import Testing
         settings.terminalFontSize = 99
         #expect(CmuxMobilePreferences.terminalFontSize(defaults) == CmuxMobilePreferences.terminalFontSizes.upperBound)
 
-        // Ultra mode: Auto by default, stored under the key the WireGuard dial reads.
-        #expect(settings.ultra == .auto)
+        // Ultra mode: Off by default, stored under the key the WireGuard dial reads.
+        #expect(settings.ultra == .off)
         #expect(CmuxMobilePreferences.Key.ultra == "cmuxMobile.settings.ultra")
-        #expect(defaults.string(forKey: CmuxMobilePreferences.Key.ultra) == "auto")
+        #expect(defaults.string(forKey: CmuxMobilePreferences.Key.ultra) == "off")
         settings.ultra = .always
         #expect(defaults.string(forKey: CmuxMobilePreferences.Key.ultra) == "always")
+        // A pick made from now on is kept, Auto too.
+        settings.ultra = .auto
+        #expect(SettingsStore(defaults: defaults).ultra == .auto)
 
         // Tailnet: off by default, stored as the strings the Rust core reads (`off`, `direct-only`, `on`).
         #expect(settings.tailnetCarrier == .off)
@@ -114,6 +117,21 @@ import Testing
         #expect(SettingsStore(defaults: defaults).tailnetCarrier == .directOnly)
         settings.tailnetCarrier = .on
         #expect(defaults.string(forKey: CmuxMobilePreferences.Key.tailnetCarrier) == "on")
+    }
+
+    /// Auto was the default, saved at every launch: a saved Auto reads as Off once, Always stays.
+    @Test func anAutoSavedWhileItWasTheDefaultReadsAsOffOnce() throws {
+        let suite = "cmuxMobile.prefs.test.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("auto", forKey: CmuxMobilePreferences.Key.ultra)
+        #expect(SettingsStore(defaults: defaults).ultra == .off)
+        #expect(defaults.string(forKey: CmuxMobilePreferences.Key.ultra) == "off")
+
+        let kept = try #require(UserDefaults(suiteName: suite + ".always"))
+        defer { kept.removePersistentDomain(forName: suite + ".always") }
+        kept.set("always", forKey: CmuxMobilePreferences.Key.ultra)
+        #expect(SettingsStore(defaults: kept).ultra == .always)
     }
 
     @Test func theEarlierUltraOnCellularSwitchReadsAsAlways() throws {

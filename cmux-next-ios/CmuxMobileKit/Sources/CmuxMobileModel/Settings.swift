@@ -366,9 +366,15 @@ public final class SettingsStore {
         terminalFitToPhone = bool("terminalFitToPhone", TerminalFitDefault.fitToPhone)
         browserOpenDefault = string("browserOpenDefault").flatMap(BrowserOpenDefault.init(rawValue:)) ?? BrowserOpenDefault.fallback
         cloudAutoMode = bool("cloudAutoMode", false)
-        // The earlier "Ultra mode on cellular" switch: on reads as Always.
-        let ultra = string("ultra").flatMap(UltraConnection.init(rawValue:))
-            ?? (bool("ultraOnCellular", false) ? .always : .auto)
+        // Ultra mode is Off by default again (cmux#39317 undone). While Auto was the default, every
+        // launch saved it, so a saved Auto reads as Off once; Always, only ever a person's own pick,
+        // stays. The earlier "Ultra mode on cellular" switch: on reads as Always.
+        var saved = string("ultra").flatMap(UltraConnection.init(rawValue:))
+        if !bool("ultraOffByDefault", false) {
+            if saved == .auto { saved = .off }
+            defaults.set(true, forKey: "cmuxMobile.settings.ultraOffByDefault")
+        }
+        let ultra = saved ?? (bool("ultraOnCellular", false) ? .always : .off)
         self.ultra = ultra
         // Saved now: the dial reads this key, and the earlier switch is retired below.
         defaults.set(ultra.rawValue, forKey: "cmuxMobile.settings.ultra")
