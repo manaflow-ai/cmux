@@ -271,6 +271,58 @@ import Testing
         #expect(connection.connectionState == .reconnecting)
     }
 
+    /// An answered query takes its timeout with it. With no other query waiting the timer is
+    /// cancelled, so an idle connection does not wake at the answered query's deadline.
+    @Test func anAnsweredQueryLeavesNoTimerSet() async {
+        let clock = ManualTimeoutClock()
+        let (connection, _) = attachedConnection(clock: clock)
+        let query = Task { @MainActor in
+            await connection.queryOutcomeWithTimeout("list-sessions", timeout: 10, reconnectOnTimeout: true)
+        }
+        #expect(await eventually { clock.waitingDeadlines == [.seconds(10)] })
+
+        clock.advance(to: .seconds(2))
+        reply(connection, lines: ["work"])
+        #expect((await query.value).lines == ["work"])
+        #expect(clock.waitingDeadlines.isEmpty, "the answered query left its timer set")
+        #expect(clock.cancelledTimers == 1)
+
+        clock.advance(to: .seconds(30))
+        #expect(clock.firedTimers == 0, "the timer woke for a query that was already answered")
+        #expect(connection.connectionState == .connected)
+    }
+
+    /// When the query with the earliest deadline is answered while another still waits, the timer
+    /// moves to the remaining query's deadline instead of waking at the answered one's.
+    @Test func answeringTheEarliestQueryMovesTheTimerToTheNextDeadline() async {
+        let clock = ManualTimeoutClock()
+        let (connection, _) = attachedConnection(clock: clock)
+        let first = Task { @MainActor in
+            await connection.queryOutcomeWithTimeout("list-sessions", timeout: 10, reconnectOnTimeout: false)
+        }
+        #expect(await eventually { clock.waitingDeadlines == [.seconds(10)] })
+        let second = Task { @MainActor in
+            await connection.queryOutcomeWithTimeout("list-windows", timeout: 30, reconnectOnTimeout: true)
+        }
+        #expect(await eventually { connection.rawQueryCompletions.count == 2 })
+        #expect(clock.waitingDeadlines == [.seconds(10)])
+
+        clock.advance(to: .seconds(4))
+        reply(connection, lines: ["work"])
+        #expect((await first.value).lines == ["work"])
+        #expect(clock.waitingDeadlines == [.seconds(34)],
+                "the timer did not move to thirty seconds after the answer")
+
+        clock.advance(to: .seconds(10))
+        #expect(clock.firedTimers == 0, "the timer woke at the answered query's deadline")
+        #expect(connection.rawQueryCompletions.count == 1)
+
+        clock.advance(to: .seconds(34))
+        #expect(isUnanswered(await second.value))
+        #expect(clock.firedTimers == 1)
+        #expect(connection.connectionState == .reconnecting)
+    }
+
     @Test func everyAnswerFromTmuxIsRecordedAsProgressIncludingTheAttachs() {
         let clock = ManualTimeoutClock()
         let connection = RemoteTmuxControlConnection(
