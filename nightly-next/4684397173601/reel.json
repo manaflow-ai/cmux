@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "build": "4684397173601",
+  "notes": "notes/4684397173601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 72660,
+      "title": "cmux NEXT: CmuxNextAgentPaneTests compiles again (two test-only base reds)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72683,
+      "title": "DesignCore.Cache: key a Hashable request by itself, so a hit never encodes it",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72675,
+      "title": "Pane chrome: keep tokens.chrome_pane's reply per request, so a resize step asks the core once",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72648,
+      "title": "ui-preview worker: build with --disable-index-store so clang stops crashing into TMPDIR",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 61279,
+      "title": "Home first open: snapshot.get and actions wait out Home's first dock move (unknown pane)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/61279/hv-d6b433c68ea3-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 72010,
+      "title": "cmux-vm: regenerate clients after #71859, and its slow-lane test waits past the 235 s lease",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
