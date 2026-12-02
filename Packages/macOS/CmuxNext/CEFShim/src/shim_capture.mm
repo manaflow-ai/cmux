@@ -255,6 +255,22 @@ void HandleLine(uint64_t generation, std::string line) {
   for (const std::string& device_off : off) sink.on_line(sink.context, device_off.c_str());
 }
 
+// The audio thread: the fork refused a quantum of microphone `device` (audio in another format than the stream's,
+// or a device it already ended). The fork answers a page's getUserMedia() only at its first taken quantum, so a
+// device still streaming from the worker ends now: the page gets NotReadableError instead of waiting for audio that
+// never lands. A device Chromium already stopped is not ours any more and is left alone, so this runs once a device.
+void RefuseAudio(uint64_t device) {
+  if (ShuttingDown()) return;
+  {
+    std::lock_guard<std::mutex> hold(lock());
+    ExternalCapture& s = state();
+    if (!s.devices.erase(device)) return;
+    s.media.erase(device);
+    if (s.client) s.client->Stop(device);
+  }
+  FailDevice(device, "the helper's audio is not in the format the page asked for");
+}
+
 // UI thread: the worker of `generation` closed its channel (it exited or refused this process).
 void WorkerGone(uint64_t generation) {
   std::set<uint64_t> devices;
@@ -397,8 +413,12 @@ int cmux_shim_capture_prepare(cmux_shim_capture_line_fn on_line, void* context) 
   if (DevicesInHelper()) {
     delegate.audio = [](const float* samples, const cmux_capture::AudioInfo& info) {
       if (ShuttingDown() || !fork_api().external_audio_data) return;
-      fork_api().external_audio_data(info.stream, samples, static_cast<int>(info.frames), static_cast<int>(info.channels),
-                                     static_cast<int>(info.rate), info.timestamp_us);
+      if (fork_api().external_audio_data(info.stream, samples, static_cast<int>(info.frames),
+                                         static_cast<int>(info.channels), static_cast<int>(info.rate),
+                                         info.timestamp_us)) {
+        return;
+      }
+      RefuseAudio(info.stream);
     };
   }
   delegate.line = [generation](const std::string& line) {

@@ -32,7 +32,7 @@ constexpr uint32_t kFrameVersion = 1;
 constexpr mach_msg_id_t kAudioId = 0x63617564;
 // 200 ms of 10 ms quanta: the worker drops a quantum rather than wait on a full queue.
 constexpr natural_t kAudioQueueLimit = 20;
-// The most a message may carry: 100 ms of stereo at 48 kHz (a quantum is 10 ms).
+// The most frames a message may carry: room for a 10 ms quantum at any rate a start takes (1920 frames at 192 kHz).
 constexpr uint32_t kMaxAudioFrames = 4800;
 constexpr uint32_t kMaxAudioChannels = 2;
 // A gap longer than this (1 s of 10 ms quanta) is not filled: the worker stalled or the stream

@@ -104,8 +104,9 @@ bool DeviceIdIsTaken(const std::string& id) {
 // A Chromium device thread: a camera or microphone a page opened.
 void StartDevice(void*, uint64_t device, int browser_id, int kind, const char* device_id, int width, int height,
                  double frame_rate, int sample_rate, int channels) {
-  // Shutdown began: the device is never fed, and Chromium stops it with the rest.
-  if (!Live()) return;
+  // Shutdown began: the device fails while the fork still takes calls (a microphone's getUserMedia() waits for an
+  // answer), and is never fed.
+  if (!Live()) return FailCaptureDevice(device, "cmux is quitting");
   const char* name = kind == kCameraKind ? "camera" : kind == kMicrophoneKind ? "microphone" : nullptr;
   if (!name) return FailCaptureDevice(device, "the helper opens only cameras and microphones");
   const uint32_t bit = kind == kCameraKind ? kAllowCamera : kAllowMicrophone;
