@@ -252,6 +252,7 @@ mod model_lists;
 mod model_options;
 mod model_probe;
 mod models_view;
+mod turn_terminal;
 use message_key::message_key;
 pub(crate) mod move_authority;
 mod moved_forward;
@@ -2748,6 +2749,7 @@ impl Hub {
             prompts: StdMutex::new(std::collections::VecDeque::new()),
             kept_messages: StdMutex::new(std::collections::VecDeque::new()),
             accepted_prompts: StdMutex::new(std::collections::VecDeque::new()),
+            open_turns: StdMutex::new(Default::default()),
             pending_acceptances: StdMutex::new(std::collections::HashMap::new()),
             accepted_seq: tokio::sync::watch::channel(0).0,
             append_errors: AtomicU64::new(0),
