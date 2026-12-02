@@ -10006,6 +10006,168 @@ public func FfiConverterTypeBrowserStats_lower(_ value: BrowserStats) -> RustBuf
 
 
 /**
+ * What the meter counted since launch or the last reset.
+ */
+public struct ByteMeterSnapshot: Equatable, Hashable {
+    public var streams: [ByteMeterStream]
+    /**
+     * Bytes reliable links replayed after reconnects (also in `streams`).
+     */
+    public var replayOut: UInt64
+    public var expensiveNow: Bool
+    /**
+     * One line for Copy Logs.
+     */
+    public var summary: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(streams: [ByteMeterStream], 
+        /**
+         * Bytes reliable links replayed after reconnects (also in `streams`).
+         */replayOut: UInt64, expensiveNow: Bool, 
+        /**
+         * One line for Copy Logs.
+         */summary: String) {
+        self.streams = streams
+        self.replayOut = replayOut
+        self.expensiveNow = expensiveNow
+        self.summary = summary
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ByteMeterSnapshot: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeByteMeterSnapshot: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ByteMeterSnapshot {
+        return
+            try ByteMeterSnapshot(
+                streams: FfiConverterSequenceTypeByteMeterStream.read(from: &buf), 
+                replayOut: FfiConverterUInt64.read(from: &buf), 
+                expensiveNow: FfiConverterBool.read(from: &buf), 
+                summary: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ByteMeterSnapshot, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeByteMeterStream.write(value.streams, into: &buf)
+        FfiConverterUInt64.write(value.replayOut, into: &buf)
+        FfiConverterBool.write(value.expensiveNow, into: &buf)
+        FfiConverterString.write(value.summary, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeByteMeterSnapshot_lift(_ buf: RustBuffer) throws -> ByteMeterSnapshot {
+    return try FfiConverterTypeByteMeterSnapshot.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeByteMeterSnapshot_lower(_ value: ByteMeterSnapshot) -> RustBuffer {
+    return FfiConverterTypeByteMeterSnapshot.lower(value)
+}
+
+
+/**
+ * One stream's bytes.
+ */
+public struct ByteMeterStream: Equatable, Hashable {
+    /**
+     * `terminal`, `chat`, `screen`, `browser`, `files`, `keepalive`, `control`, `other`.
+     */
+    public var name: String
+    public var cellIn: UInt64
+    public var cellOut: UInt64
+    public var otherIn: UInt64
+    public var otherOut: UInt64
+    /**
+     * Both directions and paths in the last full minute.
+     */
+    public var lastMinute: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * `terminal`, `chat`, `screen`, `browser`, `files`, `keepalive`, `control`, `other`.
+         */name: String, cellIn: UInt64, cellOut: UInt64, otherIn: UInt64, otherOut: UInt64, 
+        /**
+         * Both directions and paths in the last full minute.
+         */lastMinute: UInt64) {
+        self.name = name
+        self.cellIn = cellIn
+        self.cellOut = cellOut
+        self.otherIn = otherIn
+        self.otherOut = otherOut
+        self.lastMinute = lastMinute
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ByteMeterStream: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeByteMeterStream: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ByteMeterStream {
+        return
+            try ByteMeterStream(
+                name: FfiConverterString.read(from: &buf), 
+                cellIn: FfiConverterUInt64.read(from: &buf), 
+                cellOut: FfiConverterUInt64.read(from: &buf), 
+                otherIn: FfiConverterUInt64.read(from: &buf), 
+                otherOut: FfiConverterUInt64.read(from: &buf), 
+                lastMinute: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ByteMeterStream, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterUInt64.write(value.cellIn, into: &buf)
+        FfiConverterUInt64.write(value.cellOut, into: &buf)
+        FfiConverterUInt64.write(value.otherIn, into: &buf)
+        FfiConverterUInt64.write(value.otherOut, into: &buf)
+        FfiConverterUInt64.write(value.lastMinute, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeByteMeterStream_lift(_ buf: RustBuffer) throws -> ByteMeterStream {
+    return try FfiConverterTypeByteMeterStream.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeByteMeterStream_lower(_ value: ByteMeterStream) -> RustBuffer {
+    return FfiConverterTypeByteMeterStream.lower(value)
+}
+
+
+/**
  * The reply, after the kept cursors moved past what it answered.
  */
 public struct CatchUpAnswer: Equatable, Hashable {
@@ -23465,6 +23627,31 @@ fileprivate struct FfiConverterSequenceTypeArrangementWorkspace: FfiConverterRus
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeByteMeterStream: FfiConverterRustBuffer {
+    typealias SwiftType = [ByteMeterStream]
+
+    public static func write(_ value: [ByteMeterStream], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeByteMeterStream.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ByteMeterStream] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ByteMeterStream]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeByteMeterStream.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeCatchUpAnswer: FfiConverterRustBuffer {
     typealias SwiftType = [CatchUpAnswer]
 
@@ -25053,6 +25240,35 @@ public func videoPlan(width: UInt32, height: UInt32, durationMs: UInt64, bytes: 
     )
 })
 }
+public func byteMeterReset()  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_byte_meter_reset($0
+    )
+}
+}
+/**
+ * The app's `NWPathMonitor` saw the path's cost change (`isExpensive`).
+ */
+public func byteMeterSetExpensive(expensive: Bool)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_byte_meter_set_expensive(
+        FfiConverterBool.lower(expensive),$0
+    )
+}
+}
+public func byteMeterSnapshot() -> ByteMeterSnapshot  {
+    return try!  FfiConverterTypeByteMeterSnapshot_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_byte_meter_snapshot($0
+    )
+})
+}
+/**
+ * One log line: totals, cellular, last minute, replay, per stream.
+ */
+public func byteMeterSummary() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_byte_meter_summary($0
+    )
+})
+}
 /**
  * Whether a refused `catch-up` open (its close code) means the Mac has no such service, so
  * the app asks by today's separate calls.
@@ -26507,6 +26723,18 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_video_plan() != 62824) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_byte_meter_reset() != 51148) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_byte_meter_set_expensive() != 23699) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_byte_meter_snapshot() != 5021) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_byte_meter_summary() != 16276) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_catch_up_falls_back() != 45409) {

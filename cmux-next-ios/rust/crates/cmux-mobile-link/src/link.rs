@@ -328,6 +328,17 @@ pub(crate) fn is_liveness_answer(datagram: &[u8]) -> bool {
     datagram.first() == Some(&DATAGRAM_PONG)
 }
 
+/// The channel a class, screen or screen-ack datagram is for (`None`: liveness), for the byte meter.
+fn datagram_channel(datagram: &[u8]) -> Option<u32> {
+    if let Some((channel, _)) = crate::classes::parse_screen_ack(datagram) {
+        return Some(channel);
+    }
+    if matches!(datagram.first(), Some(&crate::classes::DATAGRAM_CLASS | &crate::classes::DATAGRAM_SCREEN)) {
+        return datagram.get(1..5).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes);
+    }
+    None
+}
+
 fn parse_liveness_datagram(datagram: &[u8]) -> Option<(u8, u64, u8)> {
     if datagram.len() != DATAGRAM_LEN || !matches!(datagram[0], DATAGRAM_PING | DATAGRAM_PONG) {
         return None;
@@ -1000,6 +1011,9 @@ pub(crate) struct Inner {
     /// Mirrors `suspect` for the reader's hot path.
     suspect_flag: AtomicBool,
     channels: Mutex<HashMap<u32, Route>>,
+    /// The stream each channel carries, for the byte meter
+    /// ([`crate::byte_meter`]); set when the channel opens.
+    meter_streams: Mutex<HashMap<u32, crate::byte_meter::Stream>>,
     next_channel: AtomicU32,
     next_nonce: AtomicU64,
     /// Waiters by nonce: each gets when the pong arrived and which attempt
@@ -1060,6 +1074,43 @@ pub(crate) struct Inner {
 }
 
 impl Inner {
+    /// Counts `frame` on the process's byte meter ([`crate::byte_meter`]).
+    fn meter(&self, frame: &Frame, direction: crate::byte_meter::Direction) {
+        let channel_stream = if frame.channel == 0 {
+            None
+        } else {
+            self.meter_streams.lock().unwrap_or_else(PoisonError::into_inner).get(&frame.channel).copied()
+        };
+        let stream = crate::byte_meter::stream_of(frame, channel_stream);
+        crate::byte_meter::global().record(stream, direction, crate::byte_meter::frame_bytes(frame));
+    }
+
+    /// Counts one datagram on the byte meter: a class, screen or screen-ack datagram as its
+    /// channel's stream, a liveness ping or pong as keepalive.
+    fn meter_datagram(&self, datagram: &[u8], direction: crate::byte_meter::Direction) {
+        let stream = match datagram_channel(datagram) {
+            Some(channel) => self
+                .meter_streams
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&channel)
+                .copied()
+                .unwrap_or(crate::byte_meter::Stream::Other),
+            None => crate::byte_meter::Stream::Keepalive,
+        };
+        crate::byte_meter::global().record(stream, direction, datagram.len() as u64);
+    }
+
+    /// Remembers which stream channel `id` carries (opened to `service`).
+    fn meter_open(&self, id: u32, service: &str) {
+        let mut streams = self.meter_streams.lock().unwrap_or_else(PoisonError::into_inner);
+        // Channel ids only grow; a link that opened thousands drops the oldest names.
+        if streams.len() >= 4096 {
+            streams.clear();
+        }
+        streams.insert(id, crate::byte_meter::Stream::of_service(service));
+    }
+
     fn lock_channels(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Route>> {
         self.channels.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -1304,7 +1355,9 @@ impl Inner {
                 entry.replayed_frames += 1;
             }
         }
+        crate::byte_meter::global().record_replay(bytes);
         for frame in frames {
+            self.meter(&frame, crate::byte_meter::Direction::Out);
             sink.feed(frame).await.map_err(|error| LinkError::Closed(format!("replay failed: {error}")))?;
         }
         sink.flush().await.map_err(|error| LinkError::Closed(format!("replay failed: {error}")))?;
@@ -1390,7 +1443,17 @@ impl Inner {
 
     fn enqueue_datagram(&self, kind: u8, nonce: u64, attempt: u8) -> bool {
         let sender = self.datagrams.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        sender.is_some_and(|sender| sender.try_send(liveness_datagram(kind, nonce, attempt)).is_ok())
+        let datagram = liveness_datagram(kind, nonce, attempt);
+        let len = datagram.len() as u64;
+        let sent = sender.is_some_and(|sender| sender.try_send(datagram).is_ok());
+        if sent {
+            crate::byte_meter::global().record(
+                crate::byte_meter::Stream::Keepalive,
+                crate::byte_meter::Direction::Out,
+                len,
+            );
+        }
+        sent
     }
 
     fn datagram_pings(&self) -> bool {
@@ -1417,7 +1480,9 @@ impl Inner {
         };
         for _ in 0..copies {
             for datagram in &datagrams {
-                let _ = sender.try_send(datagram.clone());
+                if sender.try_send(datagram.clone()).is_ok() {
+                    self.meter_datagram(datagram, crate::byte_meter::Direction::Out);
+                }
             }
         }
     }
@@ -1717,6 +1782,7 @@ impl Link {
             suspect: watch::channel(false).0,
             suspect_flag: AtomicBool::new(false),
             channels: Mutex::new(HashMap::new()),
+            meter_streams: Mutex::new(HashMap::new()),
             next_channel: AtomicU32::new(role.first_channel()),
             next_nonce: AtomicU64::new(1),
             pings: Mutex::new(HashMap::new()),
@@ -2362,6 +2428,7 @@ impl Link {
         let route = Route::new(inbox, &closed, delivery);
         let screen = route.screen.clone();
         self.inner.lock_channels().insert(id, route);
+        self.inner.meter_open(id, service);
         let payload = serde_json::to_vec(&OpenRequest {
             service: service.to_owned(),
             args,
@@ -2789,6 +2856,7 @@ async fn write_loop<W>(
         let carrier = tag.as_ref().map(|(_, generation)| *generation);
         let mut take = |frame: Frame| match inner.seal(frame, carrier) {
             Sealed::Send(mut frame) => {
+                inner.meter(&frame, crate::byte_meter::Direction::Out);
                 marks.extend(frame.flushed.take());
                 queued.extend(frame.queued_at.take());
                 traffic |= expects_answer(frame.kind);
@@ -3273,6 +3341,7 @@ async fn aligned_keepalive(link: Link, interval: Duration, timeout: Duration) {
 /// first one says the peer listens, so this side's pings switch over.
 async fn read_datagrams(inner: Arc<Inner>, mut incoming: mpsc::Receiver<Vec<u8>>) {
     while let Some(datagram) = incoming.recv().await {
+        inner.meter_datagram(&datagram, crate::byte_meter::Direction::In);
         if let Some((channel, seq)) = crate::classes::parse_screen_ack(&datagram) {
             if inner.closed_reason().is_some() {
                 return;
@@ -3349,6 +3418,7 @@ async fn read_loop<R>(
             None => break "peer closed the link".to_owned(),
         };
         inner.received();
+        inner.meter(&frame, crate::byte_meter::Direction::In);
         if !matches!(frame.kind, FrameType::Ping | FrameType::Pong) {
             inner.received_traffic();
         }
@@ -3512,6 +3582,7 @@ async fn handle_frame(
                 refuse(inner, stream, frame.channel, "bad_request", "open payload is not JSON");
                 return Ok(());
             };
+            inner.meter_open(frame.channel, &request.service);
             // The peer is about to be suspended: hold the link for it.
             // The answer is a control frame, so it goes out while parked.
             if request.service == PARK_SERVICE {
@@ -4011,6 +4082,19 @@ impl Channel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn datagrams_meter_as_their_channel_or_keepalive() {
+        let mut class = vec![crate::classes::DATAGRAM_CLASS];
+        class.extend_from_slice(&7u32.to_be_bytes());
+        class.extend_from_slice(&[0; 12]);
+        assert_eq!(datagram_channel(&class), Some(7));
+        let mut screen = vec![crate::classes::DATAGRAM_SCREEN];
+        screen.extend_from_slice(&9u32.to_be_bytes());
+        assert_eq!(datagram_channel(&screen), Some(9));
+        assert_eq!(datagram_channel(&crate::classes::screen_ack(11, 3)), Some(11));
+        assert_eq!(datagram_channel(&liveness_datagram(DATAGRAM_PING, 1, 0)), None);
+    }
 
     #[test]
     fn probe_timeout_scales_with_the_round_trip() {
