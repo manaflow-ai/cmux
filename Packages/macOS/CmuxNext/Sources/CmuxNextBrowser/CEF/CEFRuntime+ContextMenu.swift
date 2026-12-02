@@ -7,7 +7,8 @@ extension CEFRuntime {
     /// action that runs for them (``BrowserContextMenuItem/withHitActions(_:for:)``;
     /// the host shows Chrome's row and runs that action, the same in both
     /// engines) and with the link's text, which Chromium does not report.
-    /// A tab without a host shows Chromium's own model.
+    /// A tab without a host shows Chromium's own model, without the rows that
+    /// would open a Chromium window.
     func showContextMenu(browser: Int32, token: Int32, x: Int, y: Int, itemsJSON: String, paramsJSON: String) {
         guard let tab = tabsByBrowser[browser] else {
             shim?.contextMenuDone(token, -1, 0)
@@ -18,7 +19,8 @@ extension CEFRuntime {
         let location = CGPoint(x: x, y: y)
         let done: (Int?) -> Void = { [weak self] id in self?.shim?.contextMenuDone(token, Int32(id ?? -1), 0) }
         guard tab.delegate != nil else {
-            let request = BrowserContextMenuRequest(items: all, target: target, location: location, completion: done)
+            let request = BrowserContextMenuRequest(items: BrowserContextMenuItem.withoutChromiumWindowRows(all), target: target,
+                                                    location: location, completion: done)
             return tab.host.contextMenus.present(request, in: tab.contentView)
         }
         let emit: (BrowserContextMenuTarget) -> Void = { [weak tab] target in

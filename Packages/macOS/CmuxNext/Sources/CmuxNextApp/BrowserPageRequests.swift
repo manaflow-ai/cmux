@@ -202,10 +202,9 @@ final class BrowserPageRequests: BrowserTabDelegate {
             // WebKit shows its own menu: the rows go into it.
             if let insert = request.insertLeading { return insert(leading) }
             let target = ActionTargetRef(kind: .tab, id: key)
-            // Chrome's rows come first, as Chrome shows them; a cmux row that repeats one of them (Print…) is left out.
-            let repeated = Set(BrowserContextMenuItem.cmuxActionsChromeShows(in: request.items).map(ActionID.init(rawValue:)))
+            // Chrome's rows come first, as Chrome shows them; a page row Chrome also has (Print…) runs behind Chrome's.
             let host = services.registry.makeContextMenu(for: .browserPage, target: target,
-                                                         entries: ContextMenuCatalog.removing(repeated, from: services.registry.browserPageAfterEngineMenu),
+                                                         entries: services.registry.browserPageAfterEngineMenu,
                                                          implied: .browserFocused)
             let extra = BrowserProfileLinkMenu.items(for: request.target.linkURL, target: ActionTargetRef(kind: .pane, id: pane.id), machineID: services.daemon(for: pane).machineID,
                                                      services: services) + host.items + PageShareMenu.items(for: page.state.url)

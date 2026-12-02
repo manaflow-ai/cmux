@@ -15,6 +15,7 @@ extension BrowserContextMenuItem {
             50102: "browser.link.openInIncognitoWindow", // IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD
             50103: "browser.link.saveAs", // IDC_CONTENT_CONTEXT_SAVELINKAS
             50104: "browser.link.copy", // IDC_CONTENT_CONTEXT_COPYLINKLOCATION
+            50105: "browser.link.copy", // IDC_CONTENT_CONTEXT_COPYEMAILADDRESS (a mailto: link)
             50111: "browser.link.openInSplit", // IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW, Open Link in Split View
         ]
         /// Only when cmux read the link's text: otherwise Chromium's row
@@ -41,6 +42,16 @@ extension BrowserContextMenuItem {
             50192: "browser.selection.search", // IDC_CONTENT_CONTEXT_SEARCHWEBFORNEWTAB
         ]
 
+        /// Page rows a cmux page-menu row runs, on every right-click: Print is cmux's print (the palette's and the CLI's).
+        static let page: [Int: String] = [
+            35003: "browserPrint", // IDC_PRINT, Print…
+        ]
+        /// Rows that open a Chromium window: the host runs its action behind them or drops them, never Chromium.
+        static let chromiumWindow: Set<Int> = [
+            50101, // IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW
+            50111, // IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW
+        ]
+
         /// The Chromium rows a cmux row replaces for `target`, by id, with
         /// the replacing action.
         static func replaced(for target: BrowserContextMenuTarget) -> [Int: String] {
@@ -63,10 +74,12 @@ extension BrowserContextMenuItem {
     }
 
     /// Pure: Chromium's top-level `items` as Chrome shows them, each row a
-    /// cmux row replaces for `target` marked with that row's action
-    /// (``replacement``). No row moves, goes or changes its title.
+    /// cmux row replaces for `target` (and Print, ``ChromiumCommand/page``)
+    /// marked with that row's action (``replacement``). No row moves, goes
+    /// or changes its title here; the builder drops a marked row the host has
+    /// no row for.
     public static func withHitActions(_ items: [BrowserContextMenuItem], for target: BrowserContextMenuTarget) -> [BrowserContextMenuItem] {
-        let replaced = ChromiumCommand.replaced(for: target)
+        let replaced = ChromiumCommand.replaced(for: target).merging(ChromiumCommand.page) { hit, _ in hit }
         return items.map { item in
             var item = item
             if item.kind != .separator { item.replacement = replaced[item.id] }
@@ -78,16 +91,13 @@ extension BrowserContextMenuItem {
     /// one that runs it (Chromium's names Chromium's default engine).
     static let keepsCmuxTitle: Set<String> = ["browser.selection.search"]
 
-    /// Chromium command ids of rows Chrome shows that a cmux page-menu row
-    /// repeats, with that row's action: the cmux row does not show when
-    /// Chromium's does.
-    static let chromeRowsOfCmuxActions: [Int: String] = [
-        35003: "browserPrint", // IDC_PRINT, Print…
-    ]
+    /// Replacing actions whose Chrome row Chromium still runs when the host has no row for it: the page rows.
+    static let runsInChromiumWithoutHostRow = Set(ChromiumCommand.page.values)
 
-    /// Pure: the cmux page-menu actions whose row Chrome's own `items` already show.
-    public static func cmuxActionsChromeShows(in items: [BrowserContextMenuItem]) -> Set<String> {
-        Set(items.compactMap { chromeRowsOfCmuxActions[$0.id] })
+    /// Pure: `items` (Chromium's model for a page with no host rows) without the rows that would open a
+    /// Chromium window (``ChromiumCommand/chromiumWindow``), with no stray separators.
+    public static func withoutChromiumWindowRows(_ items: [BrowserContextMenuItem]) -> [BrowserContextMenuItem] {
+        visibleItems(items.filter { !ChromiumCommand.chromiumWindow.contains($0.id) })
     }
 }
 

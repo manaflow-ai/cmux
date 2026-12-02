@@ -25,26 +25,32 @@ public final class BrowserContextMenuBuilder {
     /// Menu items for `request.items`; choosing one completes the request
     /// with its id.
     public func items(for request: BrowserContextMenuRequest) -> [NSMenuItem] {
-        var hits: [NSMenuItem] = []
-        return items(for: request, hits: &hits)
+        var host = HostRows(leading: nil)
+        return items(for: request, host: &host)
     }
 
     /// Menu items for `request.items`. A row with a ``BrowserContextMenuItem/replacement``
-    /// takes the host's row for that action out of `hits` (its catalog action runs) and shows
+    /// takes the host's row for that action out of `host` (its catalog action runs) and shows
     /// it as Chrome's row: Chrome's title (``BrowserContextMenuItem/keepsCmuxTitle`` aside),
-    /// enabled state and no icon. Without that host row, Chromium's command runs.
-    private func items(for request: BrowserContextMenuRequest, hits: inout [NSMenuItem]) -> [NSMenuItem] {
-        request.items.map { model in
-            guard let action = model.replacement,
-                  let index = hits.firstIndex(where: { $0.identifier?.rawValue == Self.actionIdentifier(action) }) else {
-                return item(for: model, request: request)
+    /// enabled state, no icon and no key equivalent (Chrome's page menu shows none). A host
+    /// that gave rows but none for that action (the person hid it, an administrator turned it
+    /// off) loses Chrome's link, image or selection row too, as before; with no host rows at
+    /// all, Chromium runs it.
+    private func items(for request: BrowserContextMenuRequest, host: inout HostRows) -> [NSMenuItem] {
+        let rows = request.items.compactMap { model -> NSMenuItem? in
+            guard let action = model.replacement, host.given else { return item(for: model, request: request) }
+            guard let row = host.take(Self.actionIdentifier(action)) else {
+                // A page row (Print…) stays Chromium's where the host has no page rows (a popup, a sign-in window).
+                return BrowserContextMenuItem.runsInChromiumWithoutHostRow.contains(action) ? item(for: model, request: request) : nil
             }
-            let row = hits.remove(at: index)
             if !BrowserContextMenuItem.keepsCmuxTitle.contains(action) { row.title = model.title }
             row.image = nil
+            row.keyEquivalent = ""
+            row.keyEquivalentModifierMask = []
             row.isEnabled = row.isEnabled && model.isEnabled
             return row
         }
+        return Self.withoutStraySeparators(rows)
     }
 
     /// The identifier the action registry gives the menu row of a catalog action.
@@ -52,15 +58,16 @@ public final class BrowserContextMenuBuilder {
 
     /// Shows the engine's items, then `leading` (the host's link, image and selection rows that
     /// no Chrome row stands for: a row whose action a Chrome row runs shows in that Chrome row's
-    /// place) and `extra`, at the request's location in
-    /// `view` (the tab's content view) on the next run-loop turn, and
+    /// place) and `extra` (the host's page rows; Print… runs behind Chrome's), at the request's
+    /// location in `view` (the tab's content view) on the next run-loop turn, and
     /// returns at once: the engine asks from inside its own work (a CEF
     /// pump pass), and a menu's tracking loop there would stop all of
     /// Chromium while the menu is open. The request completes when the menu
-    /// closes (nil when nothing was chosen).
-    public func present(_ request: BrowserContextMenuRequest, in view: NSView, leading: [NSMenuItem] = [], extra: [NSMenuItem] = []) {
+    /// closes (nil when nothing was chosen). `leading` nil: the host has no rows of its own,
+    /// and Chromium runs every row.
+    public func present(_ request: BrowserContextMenuRequest, in view: NSView, leading: [NSMenuItem]? = nil, extra: [NSMenuItem] = []) {
         // The engine shows its own menu (WebKit): the rows go into it.
-        if let insert = request.insertLeading { return insert(leading) }
+        if let insert = request.insertLeading { return insert(leading ?? []) }
         // A background tab's view is in no window; AppKit cannot anchor a
         // menu there (it raises). Dismiss the request instead.
         guard view.window != nil else { return request.complete(nil) }
@@ -70,16 +77,15 @@ public final class BrowserContextMenuBuilder {
         }
     }
 
-    private func show(_ request: BrowserContextMenuRequest, in view: NSView, leading: [NSMenuItem], extra: [NSMenuItem]) {
+    private func show(_ request: BrowserContextMenuRequest, in view: NSView, leading: [NSMenuItem]?, extra: [NSMenuItem]) {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        var hits = leading
-        for item in items(for: request, hits: &hits) { menu.addItem(item) }
+        var host = HostRows(leading: leading, extra: extra)
+        for item in items(for: request, host: &host) { menu.addItem(item) }
         // The host's rows no Chrome row stands for go after Chrome's rows, never between them.
-        for group in [Self.withoutStraySeparators(hits), extra] where group.contains(where: { !$0.isSeparatorItem }) {
-            if menu.numberOfItems > 0, menu.items.last?.isSeparatorItem == false, group.first?.isSeparatorItem == false {
-                menu.addItem(.separator())
-            }
+        for group in [Self.withoutStraySeparators(host.leading), Self.withoutStraySeparators(host.extra)]
+            where group.contains(where: { !$0.isSeparatorItem }) {
+            if menu.numberOfItems > 0 { menu.addItem(.separator()) }
             for item in group { menu.addItem(item) }
         }
         let point = view.isFlipped ? request.location : CGPoint(x: request.location.x, y: view.bounds.height - request.location.y)
@@ -119,6 +125,55 @@ public final class BrowserContextMenuBuilder {
 }
 
 extension BrowserContextMenuBuilder {
+    /// The host's rows while Chrome's rows take theirs: its leading (link, image, selection) rows and its extra
+    /// (page) rows. A row taken for a Chrome row leaves them (from a submenu the person put it in, too); a submenu
+    /// it leaves empty goes.
+    struct HostRows {
+        private(set) var leading: [NSMenuItem]
+        private(set) var extra: [NSMenuItem]
+        /// False: the host has no rows of its own (Chromium runs every row).
+        let given: Bool
+
+        init(leading: [NSMenuItem]?, extra: [NSMenuItem] = []) {
+            self.leading = leading ?? []
+            self.extra = extra
+            given = leading != nil
+        }
+
+        /// Takes the row with `identifier`: the leading rows first, then the extra rows, submenus included.
+        mutating func take(_ identifier: String) -> NSMenuItem? {
+            Self.take(identifier, from: &leading) ?? Self.take(identifier, from: &extra)
+        }
+
+        private static func take(_ identifier: String, from rows: inout [NSMenuItem]) -> NSMenuItem? {
+            for (index, row) in rows.enumerated() {
+                if row.identifier?.rawValue == identifier {
+                    rows.remove(at: index)
+                    return row
+                }
+                if let submenu = row.submenu, let found = take(identifier, from: submenu) {
+                    if !submenu.items.contains(where: { !$0.isSeparatorItem }) { rows.remove(at: index) }
+                    return found
+                }
+            }
+            return nil
+        }
+
+        private static func take(_ identifier: String, from menu: NSMenu) -> NSMenuItem? {
+            for (index, row) in menu.items.enumerated() {
+                if row.identifier?.rawValue == identifier {
+                    menu.removeItem(at: index)
+                    return row
+                }
+                if let submenu = row.submenu, let found = take(identifier, from: submenu) {
+                    if !submenu.items.contains(where: { !$0.isSeparatorItem }) { menu.removeItem(at: index) }
+                    return found
+                }
+            }
+            return nil
+        }
+    }
+
     /// Pure: `items` with no leading, trailing or doubled separator.
     static func withoutStraySeparators(_ items: [NSMenuItem]) -> [NSMenuItem] {
         var result: [NSMenuItem] = []
