@@ -41,6 +41,9 @@ nonisolated enum AcpmuxPersonKey {
     private struct Store {
         var entries: [String: Entry] = [:]
         var watchers: [UUID: (socketPath: String, notify: @Sendable (String) -> Void)] = [:]
+        /// When this launch last handed off a daemon for another key, by socket path
+        /// (``handsOffAnotherKey(passesKeyAtSpawn:socketPath:now:)``).
+        var anotherKeyHandOffs: [String: ContinuousClock.Instant] = [:]
 
         subscript(socketPath: String) -> Entry? {
             get { entries[socketPath] }
@@ -240,6 +243,11 @@ nonisolated enum AcpmuxPersonKey {
                 // wakeup-allow: a bounded enroll retry (three waits at most, only after a refusal)
                 try? await Task.sleep(for: delay)
             } catch let error as AcpmuxRPCError where error.name == enrollUnavailable {
+                guard handsOffAnotherKey(passesKeyAtSpawn: environment.passesPersonKeyAtSpawn,
+                                         socketPath: environment.socketPath) else {
+                    logger.error("acpmux \(status.pid ?? -1) has another launch's person key; a daemon this app starts would refuse it the same way, so it keeps running and allows stay refused")
+                    return .refused
+                }
                 return await handOff(status, environment: environment, mayHandOff: mayHandOff,
                                      why: "has another launch's person key") ? .handedOff : .refused
             } catch {
@@ -249,6 +257,31 @@ nonisolated enum AcpmuxPersonKey {
             }
         }
         return .unsent
+    }
+
+    /// How long after one handoff for another key a second one on the same socket waits.
+    static let anotherKeyHandOffSpacing: Duration = .seconds(600)
+
+    /// Whether a daemon that answered `person.enroll_unavailable` (it holds another key and cannot
+    /// check this app) is handed off. Only when the daemon this app starts in its place can take
+    /// this launch's key, which is only the spawn key (`--person-key-fd`) of an unsigned app.
+    /// A Team-signed app starts its daemon with no spawn key, so the new daemon of the same
+    /// executable refuses the same way and was stopped in turn, about every 20 s, each stop cutting
+    /// live turns (2026-12-01). An unsigned app hands off once per socket per ``anotherKeyHandOffSpacing``, so
+    /// two DEV launches on one home never stop each other's daemon in a loop.
+    static func handsOffAnotherKey(passesKeyAtSpawn: Bool, socketPath: String,
+                                   now: ContinuousClock.Instant = .now) -> Bool {
+        guard passesKeyAtSpawn else { return false }
+        return keys.withLock { store in
+            if let previous = store.anotherKeyHandOffs[socketPath], now - previous < anotherKeyHandOffSpacing { return false }
+            store.anotherKeyHandOffs[socketPath] = now
+            return true
+        }
+    }
+
+    /// Tests: forget every handoff ``handsOffAnotherKey(passesKeyAtSpawn:socketPath:now:)`` took.
+    static func resetAnotherKeyHandOffs() {
+        keys.withLock { $0.anotherKeyHandOffs = [:] }
     }
 
     /// Whether a peer refusal may pass on a later try: the daemon did not answer, closed, was
