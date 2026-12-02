@@ -49,6 +49,7 @@ import WebKit
 /// omitted toggles it and returns `inspector_open`). Every action first stops WebKit from
 /// pausing the page while another window covers it, so a tagged build can
 /// be measured behind the user's windows.
+/// `engine_chat`: the pane's chat as the agent engine lists it (`title`, `pinned`, `muted`, `status`).
 /// `query` (`selector`): the pane's elements as `debug.page` reads them (PageDebugQuery), acting on nothing; `resize_probe` (AgentPaneView+ResizeProbe).
 /// `session_info_action` (`id`) sends a page-owned native Session Info action through the same
 /// bridge as a native row click (DEBUG capture tours only).
@@ -127,6 +128,16 @@ enum DebugAgentPane {
                 fields["seed_replay_allowed"] = replay.map { .bool($0) } ?? .null
             }
             return .object(fields)
+        }
+        if action == "engine_chat" {
+            // The pane's chat as the agent engine lists it (title, pin, mute, status), so a capture can
+            // read back Pin Chat and Mute Chat Notifications: the page hides its own thread list in a pane.
+            guard let thread = view.model.sessionId else { return .object(["pane": .string(pane), "chat": .null]) }
+            guard let row = EngineChats.shared?.row(thread) else {
+                return .object(["pane": .string(pane), "chat": .string(thread), "listed": .bool(false)])
+            }
+            return .object(["pane": .string(pane), "chat": .string(thread), "listed": .bool(true), "title": .string(row.title),
+                            "pinned": .bool(row.isPinned), "muted": .bool(row.isMuted), "status": .string(row.status)])
         }
         if action == "engine_location" {
             // The engine page's real location against what the pane meant it to show (the link's target).
