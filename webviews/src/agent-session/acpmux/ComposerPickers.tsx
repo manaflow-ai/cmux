@@ -548,9 +548,9 @@ export function ComposerPickers({
   // A pick in a chat on another machine names that machine's models: this one's new chats keep theirs. A Cloud machine's pick is the machine's (cloudAgentPick.ts), never this Mac's remembered pick.
   // Only a New Tab's pick is New Tab's (lastPick.ts): a started chat's pick is that chat's, which acpmux saves as the next chat's start (Leo 2026-11-27: "it should purely just be new tab"). A New Tab's chips and its pre-start chat name no session (newTabStart).
   const remembers = !summary?.host && summary?.hostKind !== "cloud" && !onCloud && (onNewTab || !summary?.sessionId);
-  // The chat the person is on is what Cmd+N, Cmd+D and Cmd+Shift+D start as (selectedChatPick.ts): a
-  // started chat notes its agent, model, level, Fast, permission mode and place while it has the
-  // keyboard. A harness still switching reports nothing it runs yet.
+  // The chat the person last sent in is what Cmd+N, Cmd+D and Cmd+Shift+D start as (selectedChatPick.ts):
+  // a started chat notes its agent, model, level, Fast, permission mode, place and folder when the
+  // composer sends in it. A harness still switching reports nothing it runs yet.
   const selectedPlace = sessionId && !onNewTab && !startsChat ? selectedChatPlace(snapshot) : undefined;
   const selectedUltracode = ultracode !== undefined && ultracode.current === ultracode.on;
   const selectedEffort = selectedUltracode ? "ultracode" : currentEffort;
