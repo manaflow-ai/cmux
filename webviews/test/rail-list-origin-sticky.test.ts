@@ -33,16 +33,29 @@ function page() {
     return { top, left: 0, right: 10, bottom: top + 100, width: 10, height: 100, x: 0, y: top, toJSON: () => ({}) };
   };
   const frames: FrameRequestCallback[] = [];
+  const posted: Array<() => void> = [];
+  class QueuedMessageChannel {
+    port1 = {
+      onmessage: null as ((event: MessageEvent) => void) | null,
+      close: () => {},
+    };
+    port2 = {
+      postMessage: () => {
+        posted.push(() => this.port1.onmessage?.({} as MessageEvent));
+      },
+      close: () => {},
+    };
+  }
   (window as unknown as { requestAnimationFrame: (run: FrameRequestCallback) => number }).requestAnimationFrame = (
     run,
   ) => frames.push(run);
-  (window as unknown as { MessageChannel: typeof MessageChannel }).MessageChannel = MessageChannel;
+  (window as unknown as { MessageChannel: typeof MessageChannel }).MessageChannel =
+    QueuedMessageChannel as unknown as typeof MessageChannel;
   const scroll = (id: string) =>
     document.getElementById(id)!.dispatchEvent(new window.Event("scroll", { bubbles: false }));
-  const frame = async () => {
+  const frame = () => {
     for (const run of frames.splice(0)) run(0);
-    // The measure posted for after the frame.
-    await new Promise((done) => setTimeout(done, 5));
+    for (const run of posted.splice(0)) run();
   };
   return {
     list,
