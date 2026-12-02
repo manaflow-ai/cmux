@@ -131,8 +131,10 @@
   max-height: var(--cu-max-h);
   filter: var(--cu-preview-shadow);
 }
+/* Done dims the window by darkening it, never by fading it: a faded frame let the chat show through
+   the card, worst when enlarged. Its own rounded corners stay clear. */
 .acpmux-cu-preview[data-done] .acpmux-cu-preview__frame > img {
-  opacity: 0.4;
+  filter: brightness(0.45) saturate(0.7) var(--cu-preview-shadow);
 }
 /* Enlarged (the expand button, or a click when controls are off): a larger floating card (up to 60%
    of the pane), tightly hugging the window, still draggable and resizable — never taking over the
