@@ -38,8 +38,8 @@
 # syspolicyd, XprotectService, amfid and trustd spent across it. Before it, each binary's resident fraction
 # (t=prelaunch). Rows: LB-LOGIN, LB-COPY, LB-READ, LB-RESIDENT, LB-LAUNCH, LB-LATE (a wait whose time had passed),
 # LB-FAIL REASON (exit 3; 2 for a bad argument). The copy, probe and home live in LB_ROOT (default
-# /Users/Shared/cmux-launch-reboot), so the after step finds what the before step left: each cmux-ci step has a HOME
-# of its own (work/steps/ID/home), and a root under it was gone for every after step.
+# /Users/Shared/cmux-launch-reboot-<uid>), so the after step finds what the before step left. Not under $HOME: a fleet
+# step's HOME is its own steps/<id>/home, removed when the step ends, so the after step found no copy and no probe.
 # A sudo refusal names the step user and the rules `sudo -n -l` lists (LB-SUDO rows), so the sudoers fix is plain.
 set -uo pipefail
 
@@ -48,7 +48,7 @@ LB_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/launch-premain.sh
 source "$LB_DIR/launch-premain.sh"
 
-ROOT="${LB_ROOT:-/Users/Shared/cmux-launch-reboot}"
+ROOT="${LB_ROOT:-/Users/Shared/cmux-launch-reboot-$(id -u)}"
 CONSOLE="${LB_CONSOLE:-scripts/ci/frame-pacing/console-session.sh}"
 TIME_BIN="${LB_TIME:-/usr/bin/time}"
 PLISTBUDDY="${LB_PLISTBUDDY:-/usr/libexec/PlistBuddy}"
