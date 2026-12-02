@@ -12,9 +12,11 @@ nonisolated private let logger = Logger(subsystem: "com.cmuxterm.app.next", cate
 /// `window.__cmuxEngineBridge.receive(message)`:
 ///
 /// - page to host: `{type:"open", id, path}`, `{type:"send", id, data}`,
-///   `{type:"close", id, code?, reason?}`, `{type:"http", id, method, path, headers, body?, bodyEncoding?}`
+///   `{type:"close", id, code?, reason?}`, `{type:"http", id, method, path, headers, body?, bodyEncoding?}`,
+///   `{type:"workspace", id}` (the folder a new chat in this pane opens in, ``workspaceFolder``)
 /// - host to page: `{type:"open", id}`, `{type:"message", id, data}`, `{type:"close", id, code, reason}`,
-///   `{type:"error", id, message?}`, `{type:"http", id, status, headers, body?, bodyEncoding?}`
+///   `{type:"error", id, message?}`, `{type:"http", id, status, headers, body?, bodyEncoding?}`,
+///   `{type:"workspace", id?, folder, fromWorkspace, pending}` (the answer; without an id, a change the host pushes)
 ///
 /// Only the main frame of the engine page (``pageScheme``://``pageHost``) is served. Paths are
 /// relative to the engine (`/ws?...`, `/api/...`); bodies, sockets and frames have caps. The
@@ -71,6 +73,15 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
             self.retried = retried
         }
     }
+
+    /// The pane's workspace folder: where a new chat in this pane opens (the folder a terminal in the
+    /// workspace uses), nil when the pane has none. The page gets the home folder then
+    /// (``currentWorkspaceFolder()``), never a project picker.
+    public var workspaceFolder: (@MainActor () -> String?)?
+    /// True while the page must not open a new chat on its own: the pane has no workspace yet (a
+    /// prewarmed pane: the page waits for ``workspaceFolderChanged()``), or the pane already holds a
+    /// chat or page that the host opens.
+    public var workspacePending: (@MainActor () -> Bool)?
 
     public init(source: any EngineConnectionSource, limits: Limits = Limits()) {
         self.source = source
@@ -131,6 +142,8 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
         case "send": send(id: id, data: body["data"] as? String)
         case "close": close(id: id, code: (body["code"] as? NSNumber)?.intValue, reason: body["reason"] as? String)
         case "http": http(id: id, body: body)
+        case "workspace": deliver(workspaceMessage(id: id))
+        case "location": onLocation?(EnginePageLocation(body))
         default: otherMessage(type: type, id: id, body: body)
         }
     }
@@ -140,6 +153,32 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
         let origin = frame.securityOrigin
         return frame.isMainFrame && origin.protocol.lowercased() == pageScheme && origin.host.lowercased() == pageHost
             && origin.port == 0
+    }
+
+    /// The folder a new chat opens in: ``workspaceFolder`` when it names an existing folder on this
+    /// Mac, else the home folder. `fromWorkspace` says which.
+    public func currentWorkspaceFolder() -> (folder: String, fromWorkspace: Bool) {
+        if let folder = workspaceFolder?(), folder.hasPrefix("/") {
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue {
+                return (folder, true)
+            }
+        }
+        return (FileManager.default.homeDirectoryForCurrentUser.path, false)
+    }
+
+    /// Tells the page the pane's folder may have changed (a prewarmed pane adopted by a workspace).
+    /// The page moves an untouched new chat it opened to the new folder.
+    public func workspaceFolderChanged() {
+        deliver(workspaceMessage(id: nil))
+    }
+
+    private func workspaceMessage(id: String?) -> [String: Any] {
+        let (folder, fromWorkspace) = currentWorkspaceFolder()
+        var message: [String: Any] = ["type": "workspace", "folder": folder, "fromWorkspace": fromWorkspace,
+                                      "pending": workspacePending?() == true]
+        if let id { message["id"] = id }
+        return message
     }
 
     /// Ids the page makes: letters, digits, `-` and `_`, 1 to 64 of them.
@@ -411,6 +450,32 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
 
     /// Hands `message` to the page. Calls go out in order on the main actor, so the page gets each
     /// socket's messages in the order they came.
+    // MARK: - The pane's own link (cmux/hostLink.ts)
+
+    /// The page showed a route (`location`, after each one): the pane records the chat it shows.
+    public var onLocation: ((EnginePageLocation) -> Void)?
+
+    /// Shows thread `id` of this computer's engine in the page (`__cmuxEngineHost.openThread`).
+    public func openThread(_ id: String) {
+        callHost("openThread", id)
+    }
+
+    /// Shows one of the engine client's own pages in the page (`__cmuxEngineHost.navigate`), a
+    /// path on its origin such as `/usage` or `/settings/providers`.
+    public func navigate(_ path: String) {
+        callHost("navigate", path)
+    }
+
+    private func callHost(_ method: String, _ argument: String) {
+        guard let webView else { return }
+        webView.callAsyncJavaScript("window.__cmuxEngineHost?.[f](a)", arguments: ["f": method, "a": argument],
+                                    in: nil, in: .page) { result in
+            if case .failure(let error) = result {
+                logger.debug("engine page call \(method, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
     func deliver(_ message: [String: Any]) {
         guard let webView else { return }
         webView.callAsyncJavaScript("window.__cmuxEngineBridge?.receive(m)", arguments: ["m": message],
@@ -476,5 +541,28 @@ nonisolated final class EngineSocketEvents: NSObject, URLSessionWebSocketDelegat
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+}
+
+/// Where the engine page is (its `location` message): its path, and the thread it shows when that
+/// is a thread of this computer's engine.
+public nonisolated struct EnginePageLocation: Sendable, Equatable {
+    public var path: String
+    /// A thread of this computer's engine; nil for a draft, a page, or another machine's thread.
+    public var threadId: String?
+    /// The first location of a page load: the page just booted (on its index unless told otherwise).
+    public var boot: Bool
+
+    public init(path: String, threadId: String?, boot: Bool = false) {
+        self.path = path
+        self.threadId = threadId
+        self.boot = boot
+    }
+
+    init(_ body: [String: Any]) {
+        path = String((body["path"] as? String ?? "").prefix(2048))
+        let thread = body["threadId"] as? String
+        threadId = thread.flatMap { (1...200).contains($0.utf8.count) ? $0 : nil }
+        boot = body["boot"] as? Bool ?? false
     }
 }

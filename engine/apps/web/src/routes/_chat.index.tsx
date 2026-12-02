@@ -5,6 +5,7 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { CmuxWorkspaceLanding, usesCmuxWorkspaceLanding } from "../cmux/workspaceLanding";
 import { isElectron } from "../env";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
@@ -31,6 +32,8 @@ function ChatIndexRouteView() {
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
+  // In a cmux pane: a new thread in the pane's workspace folder, never the project picker first.
+  if (usesCmuxWorkspaceLanding()) return <CmuxWorkspaceLanding fallback={<IndexDraftLanding />} />;
   return <IndexDraftLanding />;
 }
 

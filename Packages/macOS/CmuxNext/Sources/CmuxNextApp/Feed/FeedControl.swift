@@ -18,8 +18,8 @@ import CmuxNextFeedClient
 ///   the visible items whose title contains it.
 /// - `feed.list {pending_only?}`, `feed.permission.reply {request_id, mode}`,
 ///   `feed.question.reply {request_id, selections}`: the agent dialogs for
-///   `cmux agents dialog list|answer`. No agent daemon serves them now: the
-///   list is empty and a reply is refused.
+///   `cmux agents dialog list|answer`, served by the engine's chats (``EngineDialogs``):
+///   a permission is only denied from here; a question reply is refused (answer it in the chat).
 enum FeedControl {
     static let maxWait = 120
 
@@ -35,11 +35,11 @@ enum FeedControl {
                 guard let feed else { throw ControlError(code: "unavailable", message: "feed is not available") }
                 return try await cancel(feed, call.params)
             }.withDeadline(.fixed(.seconds(20))),
-            .async("feed.list") { _ in
-                .object(["items": .array([])])
+            .async("feed.list") { [weak services] _ in
+                await EngineDialogs.list(services: services)
             }.withDeadline(.fixed(.seconds(20))),
-            .async("feed.permission.reply") { _ in
-                throw ControlError(code: "unavailable", message: noAgentDaemon)
+            .async("feed.permission.reply") { [weak services] call in
+                try await EngineDialogs.replyPermission(services: services, call.params)
             }.withDeadline(.fixed(.seconds(20))),
             .async("feed.question.reply") { _ in
                 throw ControlError(code: "unavailable", message: noAgentDaemon)

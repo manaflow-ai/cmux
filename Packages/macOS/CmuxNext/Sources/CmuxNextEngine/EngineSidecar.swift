@@ -65,7 +65,9 @@ public actor EngineSidecar {
 
     public nonisolated let location: EngineLocation
     public nonisolated let stateDirectory: URL
-    /// `<state>/logs/engine-sidecar.log`: the engine's stdout and stderr.
+    /// `<state>/logs/engine-sidecar.log`: the engine's stdout and stderr, and this host's `[cmux …]`
+    /// lines for each launch, ready, failure and exit (``note(_:)``). It is in the tag's own state
+    /// folder, so it stays after the app quits or crashes.
     public nonisolated let logPath: URL
 
     private let limits: Limits
@@ -247,6 +249,7 @@ public actor EngineSidecar {
             }
             failures += 1
             logger.error("engine start failed (\(self.failures, privacy: .public) in a row): \(failure.description, privacy: .public)")
+            note("engine start failed (\(failures) in a row): \(failure.description)")
             guard failures < limits.maxFailures else {
                 publish(.failed(failure.description))
                 throw EngineLaunchFailure.gaveUp(logPath: logPath.path)
@@ -273,7 +276,9 @@ public actor EngineSidecar {
             throw .spawn("bootstrap encoding: \(error.localizedDescription)")
         }
         let environment = EngineEnvironment.child(base: baseEnvironment, home: stateDirectory, telemetry: telemetry())
+        note("engine launch: \(location.serverEntry.path) port=\(port)")
         let process = try EngineSpawn.spawn(location: location, bootstrapLine: line, environment: environment, logPath: logPath)
+        note("engine spawned pid=\(process.pid)")
 
         generation += 1
         let runGeneration = generation, pid = process.pid, log = logPath.path
@@ -352,6 +357,7 @@ public actor EngineSidecar {
         }
         run?.readyAt = .now
         logger.info("engine ready pid=\(pid, privacy: .public) port=\(port, privacy: .public)")
+        note("engine ready pid=\(pid) port=\(port)")
         publish(.ready(endpoint))
         return endpoint
     }
@@ -362,6 +368,7 @@ public actor EngineSidecar {
         run = nil
         for task in ended.tasks { task.cancel() }
         logger.info("engine pid=\(ended.pid, privacy: .public) ended: \(status?.description ?? "unknown", privacy: .public)")
+        note("engine pid=\(ended.pid) ended: \(status?.description ?? "unknown")\(wanted ? "" : " (stopped by the app)")")
         guard wanted else {
             publish(.stopped)
             return
@@ -414,6 +421,16 @@ public actor EngineSidecar {
 
     private func unwatch(_ id: UUID) {
         watchers[id] = nil
+    }
+
+    /// Appends one `[cmux <time>] text` line to the engine log: the host's side of a run (launch,
+    /// ready, failure, exit), so the log alone tells what happened after the app is gone. Best effort.
+    private func note(_ text: String) {
+        let line = "[cmux \(Date().ISO8601Format())] \(text)\n"
+        let fd = Darwin.open(logPath.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return }
+        defer { Darwin.close(fd) }
+        _ = line.utf8CString.withUnsafeBufferPointer { Darwin.write(fd, $0.baseAddress, $0.count - 1) }
     }
 
     /// Moves a large log to `<log>.1` (one old log kept) so the log never grows without bound.

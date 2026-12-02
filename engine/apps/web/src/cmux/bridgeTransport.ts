@@ -13,6 +13,7 @@
  *     { type: "close", id, code?, reason? }
  *     { type: "http",  id, method, path, headers, body?, bodyEncoding? }
  *     { type: "host",  id, method, params? }            a call the host answers itself (networkAccessBridge.ts)
+ *     { type: "workspace", id }                         the folder a new chat in this pane opens in
  *   host -> page  window.__cmuxEngineBridge.receive(message)
  *     { type: "open",    id }
  *     { type: "message", id, data }
@@ -20,6 +21,8 @@
  *     { type: "error",   id, message? }
  *     { type: "http",    id, status, headers, body?, bodyEncoding? }
  *     { type: "host",    id, ok, value?, message? }
+ *     { type: "workspace", id?, folder, fromWorkspace, pending }  the answer; without an id, a change
+ *                                       the host pushes (a prewarmed pane joined a workspace)
  *
  * `bodyEncoding: "base64"` marks a binary body (uploads, downloads); without it the body is text.
  *
@@ -56,12 +59,18 @@ type BridgeOutgoing =
       readonly id: string;
       readonly method: string;
       readonly params?: unknown;
-    };
+    }
+  | { readonly type: "workspace"; readonly id: string };
 
 export type BridgeIncoming =
   | { readonly type: "open"; readonly id: string }
   | { readonly type: "message"; readonly id: string; readonly data: string }
-  | { readonly type: "close"; readonly id: string; readonly code?: number; readonly reason?: string }
+  | {
+      readonly type: "close";
+      readonly id: string;
+      readonly code?: number;
+      readonly reason?: string;
+    }
   | { readonly type: "error"; readonly id: string; readonly message?: string }
   | {
       readonly type: "http";
@@ -77,6 +86,13 @@ export type BridgeIncoming =
       readonly ok: boolean;
       readonly value?: unknown;
       readonly message?: string;
+    }
+  | {
+      readonly type: "workspace";
+      readonly id?: string;
+      readonly folder: string;
+      readonly fromWorkspace: boolean;
+      readonly pending?: boolean;
     };
 
 interface MessageHandler {
@@ -137,6 +153,51 @@ export function callCmuxHost(method: string, params?: unknown): Promise<unknown>
   });
 }
 
+/** The folder a new chat in this pane opens in: the cmux workspace's folder, else the home folder. */
+export interface CmuxWorkspaceFolder {
+  readonly folder: string;
+  /** False when the pane has no workspace folder and `folder` is the home folder. */
+  readonly fromWorkspace: boolean;
+  /**
+   * True when the page must not open a new chat on its own: the pane has no workspace yet
+   * (prewarmed: its folder comes as a push later), or it holds a chat or page the host opens.
+   */
+  readonly pending: boolean;
+}
+
+const pendingWorkspace = new Map<string, (folder: CmuxWorkspaceFolder | null) => void>();
+const workspaceListeners = new Set<(folder: CmuxWorkspaceFolder) => void>();
+
+/** Asks the host for the pane's folder. Null outside cmux or when the host does not answer in 5 s. */
+export function requestCmuxWorkspaceFolder(): Promise<CmuxWorkspaceFolder | null> {
+  if (!isCmuxEngineBridgeAvailable()) return Promise.resolve(null);
+  const id = newId("workspace");
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (pendingWorkspace.delete(id)) resolve(null);
+    }, 5000);
+    pendingWorkspace.set(id, (folder) => {
+      clearTimeout(timer);
+      resolve(folder);
+    });
+    try {
+      post({ type: "workspace", id });
+    } catch {
+      pendingWorkspace.delete(id);
+      clearTimeout(timer);
+      resolve(null);
+    }
+  });
+}
+
+/** Calls `listener` when the host says the pane's folder changed. Returns the unsubscribe. */
+export function onCmuxWorkspaceFolderChange(
+  listener: (folder: CmuxWorkspaceFolder) => void,
+): () => void {
+  workspaceListeners.add(listener);
+  return () => workspaceListeners.delete(listener);
+}
+
 function receive(message: BridgeIncoming): void {
   if (message.type === "host") {
     const pending = pendingHost.get(message.id);
@@ -144,6 +205,29 @@ function receive(message: BridgeIncoming): void {
     pendingHost.delete(message.id);
     if (message.ok) pending.resolve(message.value);
     else pending.reject(new Error(message.message ?? "The cmux app refused the request."));
+    return;
+  }
+  if (message.type === "workspace") {
+    if (typeof message.folder !== "string" || message.folder.length === 0) return;
+    const folder = {
+      folder: message.folder,
+      fromWorkspace: message.fromWorkspace === true,
+      pending: message.pending === true,
+    };
+    if (message.id === undefined) {
+      for (const listener of workspaceListeners) listener(folder);
+      return;
+    }
+    const pending = pendingWorkspace.get(message.id);
+    pendingWorkspace.delete(message.id);
+    pending?.(folder);
+    return;
+  }
+  // A host without the workspace message answers an error: the page goes on without a folder.
+  if (message.type === "error" && pendingWorkspace.has(message.id)) {
+    const pending = pendingWorkspace.get(message.id);
+    pendingWorkspace.delete(message.id);
+    pending?.(null);
     return;
   }
   if (message.type === "http") {
@@ -255,7 +339,7 @@ export class CmuxBridgeWebSocket extends EventTarget {
   }
 
   /** Called by `window.__cmuxEngineBridge.receive` for this socket's id. */
-  receiveFromHost(message: Exclude<BridgeIncoming, { type: "http" } | { type: "host" }>): void {
+  receiveFromHost(message: Exclude<BridgeIncoming, { type: "http" | "workspace" | "host" }>): void {
     switch (message.type) {
       case "open": {
         if (this.readyState !== 0) return;
@@ -376,7 +460,9 @@ export function installCmuxEngineBridge(): boolean {
   const nativeFetch = globalThis.fetch.bind(globalThis);
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
-    return url !== null && isBridgeUrl(url) ? cmuxBridgeFetch(input, init) : nativeFetch(input, init);
+    return url !== null && isBridgeUrl(url)
+      ? cmuxBridgeFetch(input, init)
+      : nativeFetch(input, init);
   }) as typeof fetch;
 
   const NativeWebSocket = globalThis.WebSocket;

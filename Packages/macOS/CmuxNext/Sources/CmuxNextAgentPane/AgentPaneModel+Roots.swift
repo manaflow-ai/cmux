@@ -24,6 +24,23 @@ extension AgentPaneModel {
         return folders
     }
 
+    /// The folder the engine page opens a new chat in (``EngineBridge/workspaceFolder``): the person's
+    /// Choose Folder… pick, else the workspace's agent folder and its terminals' folders, else the
+    /// folder the tab was opened with. Never an agent-home folder, the home folder or above it (`/`
+    /// would make the whole disk a project), and never for another machine's chat (its folders are
+    /// that machine's paths, even where the same path exists here). Nil when there is none: the
+    /// bridge then answers the home folder.
+    var engineFolder: String? {
+        guard !remoteChat else { return nil }
+        let candidates = [chosenFolder].compactMap { $0 } + (workspaceRoots?() ?? []) + [seed?.knownCwd, tabsNewTabFolder].compactMap { $0 }
+        return candidates.first { !isAgentHome($0) && !isHomeOrAbove($0) }
+    }
+
+    /// True when the engine page must not open a new chat on its own: the pane belongs to no tab
+    /// yet (a prewarmed spare: its folder comes with the workspace that adopts it, as a push), or it
+    /// already holds a chat or a page (``AgentPaneEngineLink`` opens that one when the page boots).
+    var engineFolderPending: Bool { workspaceRoots == nil || sessionId != nil || seed?.engineRoute != nil }
+
     /// The new tab page's project scan and open folders: roots only when the user picks one.
     func gestureRoots() -> [String] {
         guard let newTab else { return [] }
