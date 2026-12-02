@@ -548,11 +548,13 @@ async fn a_new_socket_carries_every_live_link() {
         channel.send(b"both".to_vec()).await.unwrap();
         assert_eq!(channel.recv().await, ChannelMessage::Data { bytes: b"both".to_vec() });
     }
-    // A network change opens another socket and both live links move onto it
-    // (`open` rehomes every live session); both still carry traffic after.
+    // A network change probes the socket first; it answers, so it stays, and
+    // nothing is left on the dead one: no session to move. Both links still
+    // carry traffic after.
     let marks =
         pool.network_changed(server.base_url.clone(), "user:alice".into(), "team".into(), device).await;
-    assert!(names(&marks).contains(&"signaling:rehomed"), "{marks:?}");
+    assert!(names(&marks).contains(&"signaling:alive"), "{marks:?}");
+    assert!(!names(&marks).contains(&"signaling:rehomed"), "{marks:?}");
     for handle in [&first, &second] {
         let channel = handle.open_channel("echo".into(), String::new()).await.unwrap();
         channel.send(b"moved".to_vec()).await.unwrap();
