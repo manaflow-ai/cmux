@@ -145,15 +145,15 @@ export class AcpmuxSocket implements LocalChats {
 
   async stop(sessionId: string, o: { interrupt?: boolean } = {}) {
     let last: Error | undefined;
-    // The daemon pauses only an idle chat: a turn cancelled here needs a moment to end.
-    for (let i = 0; i < (o.interrupt ? 40 : 1); i++) {
+    // The daemon pauses only an idle chat: a turn that just ended, or one cancelled here, needs a moment.
+    for (let i = 0; i < 40; i++) {
       try {
         await this.request("_acpmux/pause", { sessionId });
         return;
       } catch (e) {
         last = e as Error;
-        if (!o.interrupt) break;
-        if (i === 0) {
+
+        if (i === 0 && o.interrupt) {
           await this.dial();
           this.sock!.write(`${JSON.stringify({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } })}\n`);
         }
