@@ -284,6 +284,6 @@ pub(crate) fn append_log(file: &Path, line: &Value) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "gh_read_tests.rs"]
 mod tests;

@@ -319,6 +319,7 @@ dependencies = [
  "cmux-wallpaper",
  "libc",
  "plist",
+ "quick-xml",
  "serde",
  "serde_json",
  "sha2",

@@ -84,6 +84,9 @@ guard_ms=5
 tool_calls=5
 bench=harness
 crate=cmux-history
+# daemon_env=NAME=VALUE (repeatable): an env var for the acpmux daemon under test, e.g.
+# daemon_env=ACPMUX_SPARE_HARNESS=0 to split the spare's share of a cold-start gap from the rest.
+daemon_env=()
 for arg in "$@"; do
   case "$arg" in
     bench=*) bench="${arg#bench=}" ;;
@@ -98,6 +101,7 @@ for arg in "$@"; do
     guard_ms=*) guard_ms="${arg#guard_ms=}" ;;
     tool_calls=*) tool_calls="${arg#tool_calls=}" ;;
     crate=*) crate="${arg#crate=}" ;;
+    daemon_env=*) daemon_env+=("--daemon-env" "${arg#daemon_env=}") ;;
     *) echo "acpmux-overhead.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
@@ -303,7 +307,7 @@ fi
 run() {
   local label="$1" bin="$2"
   python3 -I scripts/cmux-next/acpmux-overhead-bench.py --acpmux "$bin" --harness "$harness" -n "$n" --mode "$mode" --tool-calls "$tool_calls" \
-    --label "$label" --json "$work/$label.json" --md "$work/table.md" 2> "$work/$label.log" | sed "s/^/ACPMUX-OVERHEAD /"
+    ${daemon_env[@]+"${daemon_env[@]}"} --label "$label" --json "$work/$label.json" --md "$work/table.md" 2> "$work/$label.log" | sed "s/^/ACPMUX-OVERHEAD /"
 }
 if [[ "$bench" == hibernate ]]; then
   [[ -n "$before" ]] && run before "$work/before/acpmux"
@@ -367,9 +371,11 @@ for h, s in d.items():
         iqr = raw[(3 * len(raw)) // 4] - raw[len(raw) // 4] if len(raw) >= 4 else 0.0
         allowance = float((budgets.get(h) or {}).get(m, {}).get("ms", 0))
         limit = guard + 2 * 1.25 * iqr / max(1, len(raw)) ** 0.5 + allowance
-        print(f"ACPMUX-OVERHEAD-DELTA {h} {m} {delta} ms (limit {limit:.1f} ms)")
+        # Each metric in its own unit: a request count or KB read as ms misleads whoever fixes it.
+        unit = {"requests": "requests", "request_kb_each": "KB a request"}.get(m, "ms")
+        print(f"ACPMUX-OVERHEAD-DELTA {h} {m} {delta} {unit} (limit {limit:.1f} {unit})")
         if guard and (delta is None or delta > limit):
-            bad.append(f"{h} {m}: acpmux adds {delta} ms at p50 (limit {limit:.1f} ms)")
+            bad.append(f"{h} {m}: acpmux adds {delta} {unit} at p50 (limit {limit:.1f} {unit})")
     # Priority (cmux#55856, Lawrence 2026-11-26: "remember the nice issue or process priority in
     # acpmux? how to make sure it never happens again?"): every tool call an agent makes through
     # acpmux runs at the priority it gets run directly, at any guard. The highest nice and the

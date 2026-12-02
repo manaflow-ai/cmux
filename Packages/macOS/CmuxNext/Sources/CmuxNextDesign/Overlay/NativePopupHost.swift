@@ -35,6 +35,9 @@ public final class NativePopupHost {
     public private(set) var anchor: CGRect = .zero
     /// Fading out after a hide: gone for the owner and for tests.
     public private(set) var isClosing = false
+    /// A one-shot popup (``GlassMenu``: made for one opening) closes its panel for good when it
+    /// hides: ``hide()`` only orders a panel out, and it would stay in the app's window list.
+    public var closesPanelWhenHidden = false
     /// Bumped by every show and hide: a close whose fade ends after a new show keeps the panel.
     private var generation = 0
     private var observers: [NSObjectProtocol] = []
@@ -243,7 +246,10 @@ public final class NativePopupHost {
     /// Closes the popup (fading toward its anchor) without calling ``onDismiss``.
     public func hide() {
         unwatch()
-        guard panel.isVisible, !isClosing else { return }
+        guard panel.isVisible, !isClosing else {
+            if closesPanelWhenHidden, !isClosing { closePanelNow() }
+            return
+        }
         generation += 1
         isClosing = true
         let closing = generation
@@ -261,6 +267,7 @@ public final class NativePopupHost {
             panel.orderOut(nil)
             panel.resetPopupScale()
             self?.isClosing = false
+            if self?.closesPanelWhenHidden == true { self?.closePanelNow() }
         }
     }
 
@@ -268,6 +275,10 @@ public final class NativePopupHost {
     /// the panel out, so it would stay in the app's window list. A later ``show`` opens it again.
     public func closePanel() {
         hide()
+        closePanelNow()
+    }
+
+    private func closePanelNow() {
         panel.parent?.removeChildWindow(panel)
         panel.close()
     }
@@ -335,7 +346,7 @@ public final class NativePopupHost {
 /// A popup panel that takes the keyboard (a text field, a picker): a ``NativePopupHost`` closes it
 /// when it loses the keys, or, shown without them (the app was not active), when another window
 /// of the app takes them (``ActiveAppKeyPanel``).
-open class NativePopupPanel: ActiveAppKeyPanel {
+open class NativePopupPanel: ActiveAppKeyPanel, FullScreenFollowingChild {
     /// Set by the host: the panel lost the keys (false), or, shown without them, another window of
     /// the app took them (true).
     var onLostKeys: ((_ elsewhere: Bool) -> Void)?

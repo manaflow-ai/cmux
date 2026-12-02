@@ -48,6 +48,46 @@ pub fn redact(text: &str) -> String {
     cmux_mcp_connect::redact::redact(text)
 }
 
+/// The last few lines a local server wrote to stderr after byte `from` of its log (at most
+/// 400 characters, secrets redacted): the reason it gave for not starting.
+fn stderr_since(log: &Path, from: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut text = String::new();
+    if let Ok(mut f) = std::fs::File::open(log) {
+        let _ = f.seek(SeekFrom::Start(from));
+        let _ = f.take(64 * 1024).read_to_string(&mut text);
+    }
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let tail = lines[lines.len().saturating_sub(3)..].join(" / ");
+    let tail = redact(&tail);
+    match tail.char_indices().nth(400) {
+        Some((cut, _)) => format!("{}...", &tail[..cut]),
+        None => tail,
+    }
+}
+
+/// Why a local server did not start, in words: the wire's reason (with the bound it waited),
+/// then what the server itself said.
+fn start_failure(why: &str, said: &str) -> String {
+    let why = if why == WireError::Timeout.to_string() {
+        format!(
+            "the server did not answer within {} s",
+            client::DEFAULT_TIMEOUT.as_secs()
+        )
+    } else {
+        why.to_owned()
+    };
+    if said.is_empty() {
+        why
+    } else {
+        format!("{why}; it said: {said}")
+    }
+}
+
 /// Who makes a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caller {
@@ -1007,6 +1047,10 @@ impl McpHub {
             .clone()
             .ok_or_else(|| ConnectError::Other("no transport".into()))?;
         let secrets = self.inner.dir.secrets(name);
+        // A local server's stderr goes to its log; what it writes while starting is the
+        // plain reason a start fails ("API key is not set"), so it goes into the error.
+        let log = self.inner.dir.log_path(name);
+        let log_from = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
         let wire: Arc<dyn Wire> = match &transport {
             Transport::Http { url } => {
                 let target = cmux_mcp_connect::target::check_url(url)
@@ -1040,14 +1084,20 @@ impl McpHub {
                         args,
                         &env,
                         cwd.as_deref(),
-                        &self.inner.dir.log_path(name),
+                        &log,
                         self.on_message_for(name),
                     )
                     .map_err(|e| ConnectError::Other(e.to_string()))?,
                 )
             }
         };
-        let client = Client::connect(wire)?;
+        let stdio = matches!(transport, Transport::Stdio { .. });
+        let client = Client::connect(wire).map_err(|e| match ConnectError::from(e) {
+            ConnectError::Other(why) if stdio => {
+                ConnectError::Other(start_failure(&why, &stderr_since(&log, log_from)))
+            }
+            other => other,
+        })?;
         let tools = client.list_all("tools/list", "tools").unwrap_or_default();
         let prompts = if client.has(&["prompts"]) {
             client
@@ -1207,7 +1257,10 @@ impl McpHub {
         match self.connect(&name) {
             Ok(_) => Ok(format!("outcome: done. {}", self.summary(&name, true))),
             Err(ConnectError::Auth(h)) => self.sign_in(&name, &h),
-            Err(ConnectError::Other(why)) => Err(format!("mcp signin: {name}: {why}")),
+            Err(ConnectError::Other(why)) => {
+                self.set_state(&name, &format!("failed: {why}"));
+                Err(format!("mcp signin: {name}: {why}"))
+            }
         }
     }
 
@@ -1356,7 +1409,11 @@ impl McpHub {
                     "{name} needs the person to sign in{again}: use mcp action signin, server {name}"
                 )
             }
-            ConnectError::Other(why) => format!("{name} did not connect: {why}"),
+            ConnectError::Other(why) => {
+                // Settings shows the failure, not the last state it saw ("connected").
+                self.set_state(name, &format!("failed: {why}"));
+                format!("{name} did not connect: {why}")
+            }
         }
     }
 

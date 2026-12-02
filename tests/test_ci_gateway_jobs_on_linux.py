@@ -70,6 +70,8 @@ GATEWAY_MAC = frozenset({
     # Actions artifact; cmux-linux has no route (test_no_fleet_client_job_names_only_the_pool), as walk-fleet above.
     "first-run-decisions-check.yml#app-fleet",
     "nightly-pr-build.yml#swift-fleet",
+    # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
+    "cmux-next.yml#release-compile-fleet",
 })
 
 MOVED = {
@@ -259,8 +261,8 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertNotIn("exit 0", run)
         # No controller, the fetch script missing from a sparse checkout (#67068), no route to it (every connect
         # failed: tests/test_fleet_client_no_route.py), fetch failed, and (#60339) the installed client is not
-        # executable or fails --help.
-        self.assertEqual(run.count("exit 1"), 6)
+        # executable or fails --help; and the longer fetch that rides out a down controller (probe exit 8).
+        self.assertEqual(run.count("exit 1"), 7)
         self.assertNotIn("::warning", run)
         self.assertIn('"CMUX_CI_"CONTROLLER "$CONTROLLER" >> "$GITHUB_ENV"', run)
 

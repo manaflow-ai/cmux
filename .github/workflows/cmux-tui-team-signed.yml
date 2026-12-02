@@ -271,7 +271,7 @@ jobs:
     # GitHub-hosted macos-26, not cmux-mac (#68244 moved it there when it retired the Blacksmith labels): glaeda gives
     # only its SIGNING_JOBS the exclusive claim, which this job is not in, so signing-runner-claim.sh failed every run
     # on an owned mini (run 46407024805). An ephemeral runner needs no claim.
-    runs-on: macos-26
+    runs-on: macos-26 # ephemeral-required: a sign job outside SIGNING_JOBS fails signing-runner-claim.sh on an owned mini
     timeout-minutes: 30
     permissions:
       contents: read
@@ -431,7 +431,7 @@ jobs:
     # GitHub-hosted macos-26, not cmux-mac (#68244 moved it there when it retired the Blacksmith labels): glaeda gives
     # only its SIGNING_JOBS the exclusive claim, which this job is not in, so signing-runner-claim.sh failed every run
     # on an owned mini (run 46407024805). An ephemeral runner needs no claim.
-    runs-on: macos-26
+    runs-on: macos-26 # ephemeral-required: a sign job outside SIGNING_JOBS fails signing-runner-claim.sh on an owned mini
     timeout-minutes: 30
     permissions:
       contents: read

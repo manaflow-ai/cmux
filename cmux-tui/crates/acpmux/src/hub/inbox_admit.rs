@@ -199,7 +199,7 @@ impl Hub {
             // Read under the inbox's lock: `kill` marks the chat closed before `inbox_closed`
             // takes it, so a message either sees the close or is answered by it.
             if session.read_meta(|m| m.status) == SessionStatus::Closed {
-                return Err(super::super::queue::closing_error());
+                return Err(super::super::queue::closed_error(session));
             }
             // A chat being moved to another daemon (`transfer_out.rs`) takes no message: its
             // record would be written after the bundle's log was read and stay behind on the
@@ -386,7 +386,7 @@ impl Hub {
                     Ok(answer) => {
                         answer.clone().unwrap_or_else(|| Err(RpcError::internal("no answer")))
                     }
-                    Err(_) => Err(super::super::queue::closing_error()),
+                    Err(_) => Err(super::super::queue::closed_error(session)),
                 },
                 // Its connection ended or it cancelled (`server/prompt_cancel.rs`): nobody reads
                 // the answer, and the notice's reply goes where an unread one goes.

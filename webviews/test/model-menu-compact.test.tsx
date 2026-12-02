@@ -1135,3 +1135,21 @@ test("a search that names a level checks and lights that level in the Effort col
   expect(checked?.hasAttribute("data-named")).toBe(true);
   expect(levels().filter((level) => level.hasAttribute("data-named"))).toHaveLength(1);
 });
+
+// Regression (2026-12-01): a chat running a newer Claude release with [1m] that the catalog does not
+// list drew "Fable 5.2 · 1M context" on the closed chip, then switched to the raw id
+// "claude-fable-5-2[1m]" once the menu opened. Both the chip and the open menu name it readably.
+test("an uncatalogued running Claude model is named readably in the open menu, never as its raw id", async () => {
+  await mount({ routes: [] }, { model: "claude-fable-5-9[1m]" });
+  expect(chipButton().textContent ?? "").toContain("Fable 5.9 · 1M context");
+  await open();
+  const names = modelNames(cols()!);
+  expect(
+    names.some((name) => name.includes("Fable 5.9 · 1M context")),
+    names.join(" | "),
+  ).toBe(true);
+  expect(
+    names.some((name) => name.includes("claude-fable-5-9")),
+    names.join(" | "),
+  ).toBe(false);
+});
