@@ -7,10 +7,6 @@
       "hangReportRows",
       null
     ],
-    "performanceDetail": [
-      "performanceDetailRows",
-      null
-    ],
     "usagePatterns": [
       "usagePatternRows",
       "HangReportsSettingsSchema"

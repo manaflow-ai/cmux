@@ -469,7 +469,6 @@ developerTools.appPages
 developerTools.overloadNotice
 deviceHub.url
 diagnostics.hangReports
-diagnostics.performanceDetail
 diagnostics.shareInstallCounts
 diagnostics.usagePatterns
 diff.colors
