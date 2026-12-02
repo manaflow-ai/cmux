@@ -208,7 +208,7 @@ struct PageFactory {
         models.cloudRunnerConnectWait = CloudStartSession.connectWait
         models.cloudUnlinkedMachines = { [weak services] in
             guard let services else { return [] }
-            return Set(services.cloud.listedMachineIDs.filter { services.machines.session($0)?.daemon.isLive != true })
+            return Set(services.cloud.listedMachineIDs.filter { services.machines.session($0)?.daemon.liveIdentity == nil })
         }
         models.cloudHarnesses = { [weak services] subscription, offline in
             guard let services else { return ([], false) }

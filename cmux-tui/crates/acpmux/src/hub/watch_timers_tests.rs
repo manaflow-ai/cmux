@@ -200,21 +200,3 @@ async fn a_fired_time_watch_waits_for_no_cold_batch() {
     KNOBS_FOR_TEST.with(|k| k.set(None));
     assert!(waits >= MIN_WINDOW_MS, "another agent's message joins the batch: {waits}");
 }
-
-/// A watch a chat set on itself sends its wake with no provenance: the request handler makes
-/// the note-to-itself one (`server/requests.rs`), and the due stamp goes on that, after it. The
-/// stamp makes none of its own, so stamping first left every self-set watch's wake unstamped
-/// (lane VM, 2026-11-29: 15:00Z, 17:08Z, 21:08Z, 23:08Z wakes each opened a cold batch).
-#[test]
-fn a_self_set_watchs_wake_carries_its_due_time_on_the_note_to_itself() {
-    use crate::hub::cold_wake::{due_wake, stamp_due};
-    use crate::prompt_provenance::{observed, session_message};
-    let w = Watch { caller: Some("sink".into()), ..timer("self", 1_000, None, None) };
-    let watches = Watches::default();
-    watches.add(w).unwrap();
-    let (fired, _) = watches.fire_timers(2_000).unwrap();
-    let wake = watches.inner.lock().unwrap().saved.pending[&fired[0]].request.clone();
-    assert_eq!(stamp_due(None, &wake), None, "the stamp makes no provenance of its own");
-    let note = observed(session_message("sink", "sink", "sink"), "unix");
-    assert!(due_wake(stamp_due(Some(note), &wake).as_ref()), "the note to itself is stamped");
-}

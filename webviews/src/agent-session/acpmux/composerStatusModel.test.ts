@@ -5,7 +5,6 @@ import { describe, expect, test } from "bun:test";
 import {
   dedupe,
   hostRecoveryItem,
-  lightsDot,
   nextWake,
   readComposerStatus,
   readStatusItem,
@@ -201,14 +200,4 @@ describe("withPauseReason", () => {
     expect(withPauseReason([paused], undefined)).toEqual([paused]);
     expect(withPauseReason([paused], "")).toEqual([paused]);
   });
-});
-
-test("a provider's rate limit or capacity does not light the dot; every other item does", () => {
-  expect(lightsDot({ kind: "rateLimited", words: "status.rateLimited.until" })).toBe(false);
-  expect(lightsDot({ kind: "rateLimited", words: "status.rateLimited.parked" })).toBe(false);
-  expect(lightsDot({ kind: "stuck", words: "status.stuck.capacity" })).toBe(false);
-  expect(lightsDot({ kind: "stuck", words: "status.stuck.auth" })).toBe(true);
-  expect(lightsDot({ kind: "stuck", words: "status.stuck.spawnFailed" })).toBe(true);
-  expect(lightsDot({ kind: "queuePaused", words: "status.queuePaused.paused" })).toBe(true);
-  expect(lightsDot({ kind: "machineLink", words: "status.machineLink.offline" })).toBe(true);
 });

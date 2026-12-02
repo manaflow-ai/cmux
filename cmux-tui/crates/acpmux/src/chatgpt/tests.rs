@@ -331,7 +331,7 @@ async fn chatgpt_device_waits_backs_off_and_uses_the_browser_store() {
         device_approved(),
         device_approved(),
     ]);
-    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.expect("begin");
+    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.ok().expect("begin");
     assert!(begun.user_code == "MOCK-1234");
     assert_eq!(begun.verification_url, format!("{}/codex/device", s.fake.base));
     assert_eq!(begun.interval, 1);
@@ -368,7 +368,7 @@ async fn chatgpt_device_waits_backs_off_and_uses_the_browser_store() {
         routes::find(s.places.routes.as_deref(), &id).unwrap().file.kind,
         RouteKind::ChatgptPlan
     );
-    let repeat = s.service.begin_device(s.places.clone(), None, |_| {}).await.expect("begin");
+    let repeat = s.service.begin_device(s.places.clone(), None, |_| {}).await.ok().expect("begin");
     assert_eq!(
         s.service.wait_device(&repeat.attempt, Duration::from_secs(5)).await.unwrap(),
         Status::Failed("already_signed_in".into())
@@ -398,7 +398,8 @@ async fn chatgpt_device_denied_and_expired_replies_are_sanitized() {
             StatusCode::UNAUTHORIZED,
             json!({"error": response, "error_description": "mock-authorization"}),
         ));
-        let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.expect("begin");
+        let begun =
+            s.service.begin_device(s.places.clone(), None, |_| {}).await.ok().expect("begin");
         assert_eq!(
             s.service.wait_device(&begun.attempt, Duration::from_secs(5)).await.unwrap(),
             Status::Failed(expected.into())
@@ -410,13 +411,13 @@ async fn chatgpt_device_denied_and_expired_replies_are_sanitized() {
 #[tokio::test]
 async fn chatgpt_device_cancel_and_deadline_stop_polling() {
     let s = setup().await;
-    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.expect("begin");
+    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.ok().expect("begin");
     assert_eq!(s.service.cancel_device(&begun.attempt).await.unwrap(), Status::Cancelled);
     assert_eq!(
         s.service.wait_device(&begun.attempt, Duration::ZERO).await.unwrap(),
         Status::Cancelled
     );
-    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.expect("begin");
+    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.ok().expect("begin");
     tokio::time::pause();
     tokio::time::advance(super::ATTEMPT_TTL).await;
     assert_eq!(
@@ -436,7 +437,7 @@ async fn chatgpt_device_cancel_discards_an_in_flight_approval() {
         fake.device_poll_gate = Some(gate.clone());
         fake.device_replies.push_back(device_approved());
     }
-    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.expect("begin");
+    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.ok().expect("begin");
     tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
         .await
         .expect("poll entered");
@@ -466,8 +467,12 @@ async fn chatgpt_device_reauth_wins_over_a_stale_refresh_failure() {
     tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
         .await
         .expect("refresh entered");
-    let begun =
-        s.service.begin_device(s.places.clone(), Some(id.clone()), |_| {}).await.expect("begin");
+    let begun = s
+        .service
+        .begin_device(s.places.clone(), Some(id.clone()), |_| {})
+        .await
+        .ok()
+        .expect("begin");
     assert_eq!(
         s.service.wait_device(&begun.attempt, Duration::from_secs(5)).await.unwrap(),
         Status::Done(id.clone())

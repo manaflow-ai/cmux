@@ -448,7 +448,7 @@ public final class StatusIndicatorLayer {
         let animation: CAAnimation? = switch wanted {
         case .spin: Motion.indicators.spinAnimation()
         case .step: Motion.indicators.stepAnimation(steps: config.nativeSteps)
-        case .pulse: pulseAnimation()
+        case .pulse: Motion.indicators.pulseAnimation(low: Float(config.pulseLow))
         case .frames: Motion.indicators.framesAnimation(brailleFrames)
         case .wave: waveAnimation()
         case .breathe: Motion.indicators.breathAnimation(low: Float(config.breathLow))

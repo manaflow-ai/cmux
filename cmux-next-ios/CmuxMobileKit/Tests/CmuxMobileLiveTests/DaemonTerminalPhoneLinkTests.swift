@@ -13,7 +13,7 @@ import Testing
 
     @Test func aPushedLinkReachesTheScreen() throws {
         let page = try #require(URL(string: "https://github.com/login/device"))
-        let session = DaemonTerminalSession.patient(surface: 7) { throw LinkError(code: "unused", message: "") }
+        let session = DaemonTerminalSession(surface: 7) { throw LinkError(code: "unused", message: "") }
         let box = Box()
         session.start { box.events.append($0) }
         session.handle(FakeTerminalDaemon.line([

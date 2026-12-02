@@ -6,7 +6,6 @@ fn resolve(inputs: &super::Inputs) -> super::AgentTools {
 
 /// A `cmux` without `mcp serve` (the static `cmux 0.1.0` lane VMs had) is no `cmux` server, so
 /// the other servers stay listed on their own instead of folding behind one that exits at once.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_cmux_without_mcp_serve_is_no_server_and_folds_nothing() {
     let root = std::env::temp_dir().join(format!("acpmux-cmux-no-mcp-{}", uuid::Uuid::now_v7()));
@@ -31,7 +30,6 @@ fn a_cmux_without_mcp_serve_is_no_server_and_folds_nothing() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn chief_turn_tools_contain_no_mac_app_actions() {
     let tools: Vec<_> = super::CHIEF_TURN_TOOLS.split(',').map(str::trim).collect();
@@ -57,7 +55,6 @@ fn memory_inputs(bin: &std::path::Path, cmux_json: Option<&str>) -> super::Input
     }
 }
 
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn agent_memory_is_off_until_the_setting_turns_it_on() {
     let root = std::env::temp_dir().join(format!("acpmux-agent-memory-{}", uuid::Uuid::now_v7()));
@@ -99,7 +96,6 @@ fn agent_memory_is_off_until_the_setting_turns_it_on() {
 /// nothing on disk decides it, not even `computerUse.mode: "off"` (a chat
 /// keeps its tools when the person turns Computer Use on later), only no
 /// acpmux binary to run it, in a test without one.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn every_session_gets_computer_use_even_when_the_mode_is_off() {
     let root = std::env::temp_dir().join(format!("acpmux-cu-server-{}", uuid::Uuid::now_v7()));
@@ -146,7 +142,6 @@ fn every_session_gets_computer_use_even_when_the_mode_is_off() {
 /// `acp`. cmux-tui starts acpmux only under `acp` (or as argv0 `acpmux`), so
 /// this daemon's own MCP servers must be `cmux-tui acp <word>` too, or the
 /// sub-session tools never start on a cloud VM.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn own_servers_run_under_the_daemon_prefix() {
     let root = std::env::temp_dir().join(format!("acpmux-own-servers-{}", uuid::Uuid::now_v7()));
@@ -205,7 +200,6 @@ fn own_servers_run_under_the_daemon_prefix() {
 /// A launch without servers removes the last launch's MCP config, so the background-shell hook
 /// (`bg_hook.rs`) never points the agent at a `bg_start` it no longer has, and every launch drops
 /// the calls the hook turned away under the last one.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_launch_without_servers_removes_the_last_mcp_config() {
     let root = std::env::temp_dir().join(format!("acpmux-stale-mcp-{}", uuid::Uuid::now_v7()));
@@ -230,7 +224,6 @@ fn a_launch_without_servers_removes_the_last_mcp_config() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn cloud_repo_tools_receive_complete_protected_caller_identity() {
     let tools = super::AgentTools {
@@ -260,7 +253,6 @@ fn cloud_repo_tools_receive_complete_protected_caller_identity() {
 /// The session's tool allowlist reaches the `acpmux` server as well as `cmux`, so with
 /// no `cmux` to fold into (cmux.json turns MCP off) the standalone server still filters
 /// its own tools, after `for_session` too (#30082 review).
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_tool_allowlist_reaches_a_standalone_acpmux_server() {
     let server = |name: &str| super::McpServer {
@@ -296,7 +288,6 @@ fn a_tool_allowlist_reaches_a_standalone_acpmux_server() {
 /// passes a stdio server only an allowlisted env (Codex) left out the agent's gh sign-in. The
 /// server now gets the agent's own `GH_TOKEN`, `GITHUB_TOKEN` and `GH_CONFIG_DIR` after
 /// `for_session` resets its env, folded behind `cmux` too; no other server gets them.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_acpmux_server_gets_the_agents_gh_sign_in() {
     let server = |name: &str| super::McpServer {
@@ -332,7 +323,6 @@ fn the_acpmux_server_gets_the_agents_gh_sign_in() {
 
 /// Which gh values the agent has: a literal profile value first, else what every local child
 /// gets; a profile reference is left out (only the launch resolves it), and nothing else comes in.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn gh_env_is_what_the_agent_starts_with() {
     let child = || {
@@ -360,7 +350,6 @@ fn gh_env_is_what_the_agent_starts_with() {
 /// `github_status` lives in the `acpmux` server, which every harness gets the same way: Claude
 /// Code in its `--mcp-config`, every ACP harness (Codex, OpenCode, Gemini, pi) in `mcpServers`,
 /// and, folded behind `cmux`, in its upstreams.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_github_status_server_reaches_every_harness_kind() {
     let root = std::env::temp_dir().join(format!("acpmux-gh-status-{}", uuid::Uuid::now_v7()));
@@ -392,7 +381,6 @@ fn the_github_status_server_reaches_every_harness_kind() {
 
 /// The Chief's engine file reaches only the `cmux` server (its `cloud_computer` default machine),
 /// and a daemon's own value never does.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_chief_engine_file_reaches_only_the_cmux_server() {
     let server = |name: &str, env: Vec<(String, String)>| super::McpServer {
@@ -425,7 +413,6 @@ fn the_chief_engine_file_reaches_only_the_cmux_server() {
     assert!(unset.servers.iter().all(|s| engine(s).is_empty()));
 }
 
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_claude_guidance_switch_also_leaves_the_chat_skill_out_of_the_plugin() {
     let state = tempfile::tempdir().unwrap();
@@ -440,7 +427,6 @@ fn the_claude_guidance_switch_also_leaves_the_chat_skill_out_of_the_plugin() {
 /// A chat without computer use or the secrets server is not told about their skills: the
 /// fitted plugin leaves out `cmux-computer-use` and `cmux-sudo`, keeps the rest (the chat skill
 /// as the full plugin had it), and the tool rows and context sources say the same.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
     let state = tempfile::tempdir().unwrap();
@@ -468,7 +454,7 @@ fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
     for gone in ["cmux-computer-use", "cmux-sudo"] {
         assert!(!fit.join("skills").join(gone).exists(), "{gone} is listed");
     }
-    for kept in ["cmux-browser", "cmux-chat", "agents", "cmux-live"] {
+    for kept in ["cmux-browser", "cmux-chat", "acpmux", "cmux-live"] {
         assert!(fit.join("skills").join(kept).join("SKILL.md").is_file(), "{kept} is gone");
     }
     assert!(!fit.join("hooks/hooks.json").exists());
@@ -492,7 +478,6 @@ fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
 /// cmux's hosted MCP server (`hosted_mcp.rs`) reaches a session only while it is on (the
 /// default), as an acpmux subcommand whose env holds the `cmux` CLI's path and nothing that signs in;
 /// folded behind `cmux`, its upstream spec carries the same.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_hosted_mcp_server_follows_its_switch_and_its_config_holds_no_token() {
     let root = std::env::temp_dir().join(format!("acpmux-hosted-mcp-{}", uuid::Uuid::now_v7()));
@@ -543,7 +528,6 @@ fn the_hosted_mcp_server_follows_its_switch_and_its_config_holds_no_token() {
 /// live chats (Leo's Mac, 2026-11-11). Every one of acpmux's own servers in a chat's list now
 /// names one process to run in, `acpmux tools-mcp`, with each server's own env in its env; each
 /// keeps its name and own command, so the tool names the agent sees stay as they were.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_chat_runs_acpmux_s_own_tool_servers_in_one_process() {
     let root = std::env::temp_dir().join(format!("acpmux-one-helper-{}", uuid::Uuid::now_v7()));
@@ -613,7 +597,6 @@ fn a_chat_runs_acpmux_s_own_tool_servers_in_one_process() {
 
 /// Leo, 2026-11-10: a session on a Cloud machine gets GitHub's MCP server through the team's
 /// GitHub connection, with no setup there; its config holds no token.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_cloud_machine_session_gets_the_github_mcp_server_with_no_token_in_its_config() {
     let root = std::env::temp_dir().join(format!("acpmux-github-mcp-{}", uuid::Uuid::now_v7()));
@@ -644,7 +627,6 @@ fn a_cloud_machine_session_gets_the_github_mcp_server_with_no_token_in_its_confi
     let _ = std::fs::remove_dir_all(&root);
 }
 
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn leased_desktops_are_off_until_the_env_names_a_binary_and_owned_by_the_session() {
     let root = std::env::temp_dir().join(format!("acpmux-desktop-lease-{}", uuid::Uuid::now_v7()));
@@ -666,7 +648,6 @@ fn leased_desktops_are_off_until_the_env_names_a_binary_and_owned_by_the_session
 /// 2026-11-17). With the daemon's gateway, each of acpmux's own upstream specs names the
 /// gateway's tool endpoint for the chat (`http`) beside its launch, and the `cmux` server the
 /// gateway keeps is the one with them.
-#[cfg(acpmux_tests_rest)]
 #[tokio::test]
 async fn with_a_gateway_acpmux_s_own_upstreams_name_its_tool_endpoint() {
     let root = std::env::temp_dir().join(format!("acpmux-gw-tools-{}", uuid::Uuid::now_v7()));
@@ -761,7 +742,6 @@ fn acpmux_processes(config: &serde_json::Value, exe: &std::path::Path) -> Vec<St
 /// server (folded) and without it (the person turned cmux's tools off: each of acpmux's
 /// servers its own entry), and the entries keep their names, so the tool names
 /// (`mcp__cmux-forum__...`) and every allowlist naming them stay.
-#[cfg(acpmux_tests_rest)]
 #[tokio::test]
 async fn a_chat_starts_at_most_its_budget_of_acpmux_processes() {
     let root = std::env::temp_dir().join(format!("acpmux-proc-budget-{}", uuid::Uuid::now_v7()));
@@ -857,7 +837,6 @@ const STDIO_ONLY: [&str; 1] = [crate::github_mcp::SERVER_NAME];
 /// [`crate::tools_mcp::SERVERS`], so any other server acpmux starts as itself stays a stdio
 /// process under every harness (Computer Use and the hosted server were, 2026-11-25). Every one
 /// acpmux can add, with each input on, is one of its own, or named in [`STDIO_ONLY`] with why.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn every_server_acpmux_starts_as_itself_is_one_the_gateway_serves() {
     let root = tempfile::tempdir().unwrap();
@@ -894,7 +873,6 @@ fn every_server_acpmux_starts_as_itself_is_one_the_gateway_serves() {
 /// serve` with the app's settings file, unless the person turned it off (`agents.cmuxMcp` `off`):
 /// then the session's other servers, standalone. No file, no key, `ask`, another value or a file
 /// that does not parse: on. A Chief turn (a preset naming its cmux tools) keeps it either way.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_cmux_server_goes_unless_the_person_turned_it_off() {
     let root = tempfile::tempdir().unwrap();
@@ -953,7 +931,6 @@ fn the_cmux_server_goes_unless_the_person_turned_it_off() {
     }
 }
 
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_cmux_server_definition_names_the_settings_file() {
     let settings = std::path::Path::new("/h/cmux-next-x.json");
@@ -981,7 +958,6 @@ fn the_cmux_server_definition_names_the_settings_file() {
 /// A Codex chat whose person's own server named `cmux` is HTTP, as Codex itself answers for the
 /// launch, gets no `cmux` server (Codex would refuse the merged entry), the rule the `codex`
 /// terminal shim follows; its other servers stay. A stdio entry, none, or no answer keeps it.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_codex_chat_beside_an_http_cmux_entry_gets_no_cmux_server() {
     let root = tempfile::tempdir().unwrap();
@@ -1072,7 +1048,6 @@ fn a_codex_chat_beside_an_http_cmux_entry_gets_no_cmux_server() {
 /// `hub/spawn.rs` `acp_params` and `hub/fork.rs` use): no `cmux` beside the person's own HTTP
 /// `cmux` entry (as Codex answers), the others standalone; another harness, or no such entry,
 /// keeps `cmux` with the others folded behind it.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_codex_session_start_or_fork_beside_an_http_cmux_entry_sends_no_cmux() {
     let root = tempfile::tempdir().unwrap();
@@ -1109,7 +1084,6 @@ fn a_codex_session_start_or_fork_beside_an_http_cmux_entry_sends_no_cmux() {
 
 /// A chat started from another Mac follows that Mac's answer (`hub/cmux_tools_answer.rs`), as
 /// its session env carries it, over this machine's settings file either way.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_chat_started_from_another_mac_gets_cmux_by_that_macs_answer() {
     let root = tempfile::tempdir().unwrap();
@@ -1139,7 +1113,6 @@ fn a_chat_started_from_another_mac_gets_cmux_by_that_macs_answer() {
 /// entry back whole, exactly as Codex itself answers it, with the chat's session and answer
 /// (`person_entry_env`): never for an HTTP entry, none or no answer, and not when cmux gives its
 /// own `cmux`.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_persons_own_stdio_cmux_entry_learns_which_chat_starts_it() {
     let root = tempfile::tempdir().unwrap();
@@ -1194,7 +1167,6 @@ fn a_persons_own_stdio_cmux_entry_learns_which_chat_starts_it() {
 
 /// A remote-origin chat with no answer of its own (a phone or Web client started it) gets `off`;
 /// one another Mac's daemon started keeps that Mac's answer; a local chat is untouched.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_remote_origin_chat_without_its_own_answer_gets_off() {
     let mut phone = std::collections::BTreeMap::new();
@@ -1248,7 +1220,6 @@ pub(crate) fn codex_answers(dir: &std::path::Path, answer: Option<&str>) {
 
 /// Codex is asked once per launch that keeps its answer (one chat start, fork, pool spec), and
 /// asked again by the next launch, so a config the person changes between two chat starts counts.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn codex_is_asked_once_per_launch_and_again_by_the_next() {
     let root = tempfile::tempdir().unwrap();
@@ -1278,7 +1249,6 @@ fn codex_is_asked_once_per_launch_and_again_by_the_next() {
 
 /// One start asks Codex once, off the runtime (`warm_codex_answer`), and everything the start
 /// reads shares that answer: its tool rows, its `mcpServers`, the person's entry env keys.
-#[cfg(acpmux_tests_rest)]
 #[tokio::test(flavor = "multi_thread")]
 async fn one_start_asks_codex_once_off_the_runtime_for_everything_it_reads() {
     let root = tempfile::tempdir().unwrap();
@@ -1306,7 +1276,6 @@ async fn one_start_asks_codex_once_off_the_runtime_for_everything_it_reads() {
 
 /// A start's answer is reused only for the launch it was asked for: another folder, argv or env
 /// (a pool spec for another shape) asks again. Nothing is cached across starts.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn an_asked_answer_is_reused_only_for_its_own_launch() {
     let env: std::collections::BTreeMap<String, String> = [("A".to_owned(), "1".to_owned())].into();
@@ -1329,7 +1298,6 @@ fn an_asked_answer_is_reused_only_for_its_own_launch() {
 /// server shows only the servers the person's scope gives it; cmux.json turns it off.
 /// Settings > MCP Servers' switch (schemas/settings/source/mcp-servers.json) is the key the
 /// daemon reads, on unless the person turns it off.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_saved_servers_switch_is_the_settings_row() {
     const SOURCE: &str = include_str!("../../../../schemas/settings/source/mcp-servers.json");
@@ -1340,7 +1308,6 @@ fn the_saved_servers_switch_is_the_settings_row() {
     assert_eq!(row["default"], serde_json::json!(true));
 }
 
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_chat_gets_the_saved_mcp_servers_with_its_session() {
     let root = std::env::temp_dir().join(format!("acpmux-saved-mcp-{}", uuid::Uuid::now_v7()));
@@ -1362,7 +1329,6 @@ fn a_chat_gets_the_saved_mcp_servers_with_its_session() {
 /// The per-agent switch (cmux#49395): a Claude Code or Codex chat the person switched off gets the
 /// answer `off` (so `scoped` leaves `cmux` out under a yes); the other agent, another harness and
 /// an answer the chat already carries (another Mac's) are left alone.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn an_agent_switched_off_gets_the_answer_off() {
     use std::collections::BTreeMap;
@@ -1401,7 +1367,6 @@ fn an_agent_switched_off_gets_the_answer_off() {
 /// every chat shares in the prompt cache, and the servers leave them out of `initialize`, so a
 /// chat reads them once. The text never names the session: two chats in two folders get the same
 /// bytes, or the shared system prompt cache would break for every new chat.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn own_server_instructions_move_to_a_system_prompt_every_chat_shares() {
     let root = std::env::temp_dir().join(format!("acpmux-mcp-prompt-{}", uuid::Uuid::now_v7()));
@@ -1448,7 +1413,6 @@ fn own_server_instructions_move_to_a_system_prompt_every_chat_shares() {
 
 /// Behind the `cmux` server (code mode) acpmux's servers are its upstreams, whose instructions
 /// it relays itself: none move, and nothing is told to leave them out.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn folded_servers_keep_their_instructions() {
     let server = |name: &str, word: &str| super::McpServer {
@@ -1470,7 +1434,6 @@ fn folded_servers_keep_their_instructions() {
 
 /// The moved text joins the one appended system prompt Claude Code reads (it takes only the
 /// last `--append-system-prompt`), after what is there; a file or `=` form is left alone.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_moved_instructions_join_the_last_appended_prompt() {
     let words = |w: &[&str]| w.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
@@ -1485,7 +1448,6 @@ fn the_moved_instructions_join_the_last_appended_prompt() {
     assert!(!super::takes_appended_prompt(&words(&["--append-system-prompt=x"])));
 }
 
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_chat_whose_memory_followed_it_keeps_memory_and_reaches_its_owner() {
     use crate::memory_follow::{FOLLOWS_ENV, OWNER_ENV};
@@ -1529,7 +1491,6 @@ fn a_chat_whose_memory_followed_it_keeps_memory_and_reaches_its_owner() {
 
 /// Leo, 2026-11-26: "identify all the weird opinoinated fleet things we shipped into the app and
 /// remove them". The forum tools go to chats on a machine in a team or forum, not every chat.
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn forum_tools_come_only_in_a_team_or_forum() {
     let root = std::env::temp_dir().join(format!("acpmux-forum-gate-{}", uuid::Uuid::now_v7()));

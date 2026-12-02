@@ -308,24 +308,18 @@ impl LinkGroup for SshLinkGroup {
         // second authentication). Otherwise forwarding stays as configured
         // unless `extra_args` pin `ControlMaster=no`: this run can become the
         // shared master that interactive sessions reuse.
-        // A redial's short ConnectTimeout goes to the shared master too when
-        // this open has to start one: that master is the run that dials.
-        let connect_timeout = self.connect_timeout_args(request.generation).await;
         let mut extra_args = self
             .config
             .connection_share
-            .client_arguments_opening_with(
-                &SshTarget {
-                    ssh_binary: self.config.ssh_binary.clone(),
-                    destination: self.destination.clone(),
-                    port: self.port,
-                    extra_args: self.config.extra_args.clone(),
-                },
-                &connect_timeout,
-            )
+            .client_arguments(&SshTarget {
+                ssh_binary: self.config.ssh_binary.clone(),
+                destination: self.destination.clone(),
+                port: self.port,
+                extra_args: self.config.extra_args.clone(),
+            })
             .await
             .map_err(|error| ProviderError::Transport(error.to_string()))?;
-        extra_args.extend(connect_timeout);
+        extra_args.extend(self.connect_timeout_args(request.generation).await);
         extra_args.extend(self.config.extra_args.iter().cloned());
         let mut command = Command::new(&self.config.ssh_binary);
         command

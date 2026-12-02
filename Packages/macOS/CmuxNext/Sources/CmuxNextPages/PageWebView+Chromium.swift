@@ -154,7 +154,8 @@ extension PageWebView {
 
     /// Starts a navigation of the Chromium page (`navigate` loads or reloads it) through the bridge,
     /// which turns the Runtime domain on first (``ChromiumPageHostBridge/navigate(_:)``):
-    /// the new document gets the page host binding when it is made. A session that ended meanwhile does not navigate.
+    /// the new document gets the page host binding when it is made. A session that ended meanwhile
+    /// does not navigate.
     func navigateChromium(_ session: PageChromiumSession, _ navigate: @escaping (any PageChromiumPage) -> Void) {
         session.bridge.navigate { [weak self, weak session] in
             guard let self, let session, self.chromiumSession === session else { return }
@@ -229,29 +230,36 @@ extension PageWebView {
         }
         page.resources = { [weak self] url, range in await self?.chromiumResource(url, range: range) ?? .notFound }
         page.readyResources = { [weak self] url in self?.readyChromiumResource(url) }
-        // Every setup call goes out now, in order, in this turn, and the first document's load right
-        // after them: the page runs DevTools calls in the order sent, so the load does not wait the
-        // answers' round trip through the main thread (a warm chat open waited 279 ms there, between
-        // `browserCreated` and `navigationStart`, launch-tti job 141274368830). A failed call still
-        // fails the setup: the session ends and the page reopens in WebKit.
-        let awaitSetUp: @MainActor () async throws -> Void
-        var questionKeys: ChromiumQuestionKeyChannel?
-        var documentGuard: (@MainActor () async throws -> Void)?
         do {
-            awaitSetUp = try bridge.startSetUp(documentScripts: scripts.sources)
+            // Every setup call goes out now, in order, in this turn; their answers come in about one
+            // round trip, and the first failed one fails the setup.
+            let setUp = try bridge.startSetUp(documentScripts: scripts.sources)
+            var questionKeys: ChromiumQuestionKeyChannel?
+            var documentGuard: (@MainActor () async throws -> Void)?
+            if descriptor.isAgentPage {
+                let descriptor = descriptor
+                let channel = ChromiumQuestionKeyChannel(page: page, owns: descriptor.owns)
+                channel.onInvalidated = { [weak self] in self?.onQuestionKeyChannelInvalidated?() }
+                documentGuard = channel.startDocumentGuard()
+                questionKeys = channel
+            }
+            try await setUp()
+            try await documentGuard?()
+            if let questionKeys { session.questionKeys = questionKeys }
         } catch {
             session.end()
+            // A start cancelled meanwhile (the page fell back or closed) has nothing left to fall back from.
             guard chromiumStart?.isCancelled == false else { return }
             fallBackToWebKit(.chromiumFailed, detail: "setup: \(error)")
             return
         }
-        if descriptor.isAgentPage {
-            let descriptor = descriptor
-            let channel = ChromiumQuestionKeyChannel(page: page, owns: descriptor.owns)
-            channel.onInvalidated = { [weak self] in self?.onQuestionKeyChannelInvalidated?() }
-            documentGuard = channel.startDocumentGuard()
-            questionKeys = channel
+        guard chromiumStart?.isCancelled == false else {
+            session.end()
+            return
         }
+        #if DEBUG || CMUX_BENCH_HOOKS
+        traceMark(.setupDone)
+        #endif
         bridge.install { [weak self] message in await self?.receive(message) }
         bridge.onMessage = { [weak self] name, body in self?.chromiumMessage(name, body: body) }
         bridge.onFirstMessage = { [weak session] in session?.deadline.cancel() }
@@ -290,21 +298,6 @@ extension PageWebView {
         // record of the focused page and the window's first responder follow (a grant here alone left
         // the hidden WebKit view first responder and the model's page unrecorded: W1, W4).
         if chromiumFocusHost?.focusViewChanged(self) != true, shouldFocusOnAttach == false, window?.firstResponder === webView { focusPage() }
-        do {
-            try await awaitSetUp()
-            try await documentGuard?()
-        } catch {
-            // A start cancelled or a session replaced meanwhile has nothing left to fall back from.
-            guard chromiumStart?.isCancelled == false, chromiumSession === session else { return }
-            fallBackToWebKit(.chromiumFailed, detail: "setup: \(error)")
-            return
-        }
-        guard chromiumStart?.isCancelled == false, chromiumSession === session else { return }
-        if let questionKeys { session.questionKeys = questionKeys }
-        chatLaunchMark("setup_done")
-        #if DEBUG || CMUX_BENCH_HOOKS
-        traceMark(.setupDone)
-        #endif
     }
 
     /// Chromium failed for this page: it reopens in WebKit, at the route it showed. A host that
@@ -405,8 +398,8 @@ extension PageWebView {
             filesDragged(urls)
         case .dragEnded(let dropped):
             chromiumDragEnded(dropped: dropped)
-        case .userInput(let uptime, let press):
-            chromiumUserInput(at: uptime, press: press)
+        case .userInput(let uptime):
+            chromiumUserInput(at: uptime)
         case .contextMenu(let request):
             showChromiumMenu(request)
         case .pasted:

@@ -47,7 +47,6 @@ pub(crate) const FEATURES: &[Feature] = &[
 /// One step a settled turn's `turn_result` goes through before it is written: a feature's
 /// counters or verdict onto it. `name` only tells rows apart (the uniqueness test).
 pub(in crate::hub) struct TurnEnd {
-    #[cfg_attr(not(test), allow(dead_code))]
     pub name: &'static str,
     pub run: fn(&Hub, &Session, &mut Value),
 }
@@ -77,6 +76,24 @@ fn map(msg: &mut Value, f: impl FnOnce(&mut serde_json::Map<String, Value>)) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "harness_magic_registry_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn each_feature_row_is_unique() {
+        let mut seen = HashSet::new();
+        let doubled: Vec<&str> =
+            FEATURES.iter().map(|f| f.name).filter(|n| !seen.insert(*n)).collect();
+        assert!(doubled.is_empty(), "FEATURES rows kept twice (merged in twice?): {doubled:?}");
+    }
+
+    #[test]
+    fn each_turn_end_row_is_unique() {
+        let mut seen = HashSet::new();
+        let doubled: Vec<&str> =
+            TURN_END.iter().map(|t| t.name).filter(|n| !seen.insert(*n)).collect();
+        assert!(doubled.is_empty(), "TURN_END rows kept twice (merged in twice?): {doubled:?}");
+    }
+}

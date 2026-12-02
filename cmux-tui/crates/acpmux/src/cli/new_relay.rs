@@ -238,6 +238,6 @@ pub(crate) async fn start(
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "new_relay_tests.rs"]
 mod tests;

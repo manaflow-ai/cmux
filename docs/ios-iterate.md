@@ -41,10 +41,6 @@ now runs on an ios-live slot of its own first (`--via auto`, the default; `CMUX_
 to the fleet simulator queue only when no slot is free or the slot gave no result. `--via fleet` is the old route;
 `--workers`/`--pin-strict` and `pair-e2e` always use the fleet. The proof record says which route each run took.
 
-A step at a SHA outside `cmux ios verify` (a script, a workflow, a bisect probe): `scripts/ci/ios-sim-run --ref SHA
---arg test --arg ui=... --artifact out.zip` takes `cmux-ci run`'s flags, runs `test`/`shots`/`build` on a slot, and
-falls back to the fleet with the same flags when no slot is free.
-
 Still look at the screenshots yourself: open `artifacts/ios-live-test/ID/evidence.zip` (or the proof comment) and put
 the before and after frames in the PR body ([cmux-next-ios/CLAUDE.md](../cmux-next-ios/CLAUDE.md#prove-an-ios-fix-flowsuite-and-cmux-ios-verify)).
 

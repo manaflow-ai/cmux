@@ -209,35 +209,26 @@ public enum ChiefControlError: Error, Sendable, Equatable {
     case refused(reason: String, message: String)
     case other(String)
 
-    /// Rust's `chief_brain.control_error` names the case.
     public init(_ error: any Error) {
-        let wire: ChiefControlRules.ErrorWire = ChiefControlRules.call(
-            "control_error", ChiefControlRules.DaemonErrorWire(error),
-            fallback: .init(kind: "other", message: String(describing: error)))
-        self.init(kind: wire.kind, reason: wire.reason, message: wire.message)
-    }
-
-    /// The case a rules error wire (`{kind, reason?, message?}`) names; an unknown kind is `other`.
-    public init(kind: String, reason: String?, message: String?) {
-        switch kind {
-        case "unreachable": self = .unreachable
-        case "forbidden": self = .forbidden
-        case "notConfigured": self = .notConfigured
-        case "unsupported": self = .unsupported
-        case "refused": self = .refused(reason: reason ?? "", message: message ?? "")
-        default: self = .other(message ?? "")
-        }
-    }
-
-    /// The error as the rules name it: `kind`, and `reason` / `message` where the case has them.
-    public var wire: (kind: String, reason: String?, message: String?) {
-        switch self {
-        case .unreachable: ("unreachable", nil, nil)
-        case .forbidden: ("forbidden", nil, nil)
-        case .notConfigured: ("notConfigured", nil, nil)
-        case .unsupported: ("unsupported", nil, nil)
-        case .refused(let reason, let message): ("refused", reason, message)
-        case .other(let message): ("other", nil, message)
+        switch error as? DaemonError {
+        case .notConnected?, .connectionClosed?, .daemonShutdown?, .connectFailed?, .timedOut?, .endpointBlocked?:
+            self = .unreachable
+        case .command(_, let message, let code, let details, _)?:
+            switch code {
+            case "origin.forbidden": self = .forbidden
+            case "validation.invalid": self = .unsupported
+            case "operation.failed":
+                let reason = details?["reason"]?.stringValue ?? ""
+                let text = details?["extra"]?["message"]?.stringValue ?? message
+                switch reason {
+                case "not_configured": self = .notConfigured
+                case "unavailable": self = .unreachable
+                default: self = .refused(reason: reason, message: text)
+                }
+            default: self = .other(message)
+            }
+        default:
+            self = .other(String(describing: error))
         }
     }
 }
@@ -274,20 +265,12 @@ public struct ChiefControlClient: Sendable {
 
     /// The fields `chief.engine.set` takes: the turns' engine, and the reaction classifier (a416).
     /// `computer` is the Cloud machine the Chief does computer use on (`machine:<id>`, cmux issue 36047).
-    /// Rust's `chief_brain.engine_set_keys`.
-    public static let engineSetKeys: Set<String> = {
-        struct Reply: Decodable { var keys: [String] }
-        let empty: [String: String] = [:]
-        return Set(ChiefControlRules.call("engine_set_keys", empty, fallback: Reply(keys: [])).keys)
-    }()
+    public static let engineSetKeys: Set<String> = ["harness", "model", "effort", "speed", "classifier_harness",
+                                                    "classifier_model", "classifier_prompt", "reactions_can_wake", "computer"]
 
-    /// `params` of a `chief.engine.set` of `fields` (only ``engineSetKeys``; "default" clears one):
-    /// Rust's `chief_brain.engine_set_params`.
+    /// `params` of a `chief.engine.set` of `fields` (only ``engineSetKeys``; "default" clears one).
     static func engineSetParams(_ fields: [String: String], chief: String?) -> [String: JSONValue] {
-        struct Request: Encodable { var fields: [String: String]; var chief: String? }
-        struct Reply: Decodable { var params: [String: JSONValue] }
-        return ChiefControlRules.call("engine_set_params", Request(fields: fields, chief: chief),
-                                      fallback: Reply(params: naming(chief, [:]))).params
+        naming(chief, fields.filter { engineSetKeys.contains($0.key) }.mapValues(JSONValue.string))
     }
 
     /// `chief.engine.set` of any ``engineSetKeys`` fields: absent ones stay, "default" clears one.

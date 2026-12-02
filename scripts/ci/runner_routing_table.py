@@ -142,9 +142,8 @@ POOL_FLEET_MEMBERS = ("cmux-fleet-linux-x64",)
 
 # Nightlies never run on Blacksmith (user, 2026-10-30): a nightly route's overflow is our own
 # nightly-only pool, the nightly build slot, or an ephemeral hosted Ubuntu runner.
-# 'mac-nightly' is RFD 0185's version-free name for the nightly slot (cmux#61222 renamed it in nightly.yml); the
-# old Xcode-versioned slot label is gone with the 26.6 pin (Xcode 27.2 fleet-wide, 2026-11-29).
-NIGHTLY_OVERFLOW = ("'glaeda-nightly-only-m4pro'", "'mac-nightly'", "'ubuntu-24.04'")
+# 'mac-nightly' is RFD 0185's name for 'glaeda-nightly-std-xcode-26.6' (cmux#61222 renamed it in nightly.yml).
+NIGHTLY_OVERFLOW = ("'glaeda-nightly-only-m4pro'", "'glaeda-nightly-std-xcode-26.6'", "'mac-nightly'", "'ubuntu-24.04'")
 
 
 def nightly_overflow_term(term: str) -> bool:

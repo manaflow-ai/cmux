@@ -191,11 +191,6 @@ export function TrustAsk({
         </>
       ) : ask.state === "remote" ? (
         <span className="acpmux-trust-ask-text">{t("trust.remote")}</span>
-      ) : ask.state === "failed" && ask.gone && failedReason ? (
-        // A folder that does not exist can never be trusted: say that, and offer nothing to press.
-        <span className="acpmux-trust-ask-text" role="alert">
-          {failedReason}
-        </span>
       ) : owned ? (
         <>
           <span className="acpmux-trust-ask-text">

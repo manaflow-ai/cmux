@@ -84,13 +84,8 @@ LOST_RUNNER = re.compile(r"lost communication|runner .*(?:shut ?down|was deprovi
                          r"operation was canceled", re.I)
 # The tested jobs of each tier, by job id, and the check names GitHub lists them under.
 TESTED = {"daemon": ("daemon-test",), "scheme": ("cmux-scheme-compile", "crash-ends-app")}
-# A job that stands in for a tested one: when it gave a verdict (outputs.verdict pass or fail), the tested job
-# skips and the stand-in's result decides (#67655: the fleet step runs the daemon tests, the Mac job is the
-# fallback). Every reporter `needs:` the stand-in too.
-STAND_IN = {"daemon-test": "daemon-test-fleet"}
 DISPLAY = {
     "daemon-test": "cmux-next daemon tests",
-    "daemon-test-fleet": "cmux-next daemon tests (build fleet)",
     "cmux-scheme-compile": "cmux app scheme compile (Debug)",
     "crash-ends-app": "cmux-next crash ends the app",
 }
@@ -166,13 +161,7 @@ def verdict(args: argparse.Namespace, needs: dict, jobs: Jobs | None,
             log("same-tree-cmux-tui passed: the tree was published or taken over since, and it said so; nothing to post")
             return None
         return "failure", short(f"same-tree cmux-tui unavailable: {args.reason or 'no reason given'}")
-    def decider(job: str) -> str:
-        """JOB, or its stand-in when the stand-in gave a verdict."""
-        stand_in = STAND_IN.get(job)
-        gave = stand_in and str(((needs.get(stand_in) or {}).get("outputs") or {}).get("verdict") or "")
-        return stand_in if gave in ("pass", "fail") else job
-
-    names = tuple(decider(job) for job in tested_jobs(args.tier, args.dev_daily))
+    names = tested_jobs(args.tier, args.dev_daily)
     state, reds, unjudged = nv.judge({job: result(job) for job in names})
     if state == nv.PASS:
         return "success", "same-tree cmux-tui run: success"

@@ -65,9 +65,7 @@ pub(super) fn load(dir: &Path, key: &str) -> Option<Vec<Value>> {
     }
     let value: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
     let tools = value.get("tools")?.as_array()?.clone();
-    if tools.is_empty()
-        || tools.iter().any(|tool| tool.get("name").and_then(Value::as_str).is_none())
-    {
+    if tools.is_empty() || tools.iter().any(|tool| tool.get("name").and_then(Value::as_str).is_none()) {
         return None;
     }
     Some(tools)

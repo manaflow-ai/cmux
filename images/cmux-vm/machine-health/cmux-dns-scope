@@ -94,22 +94,14 @@ Domains=~.
 "
 
 if [ "$(cat "$ours" 2>/dev/null)" != "$(printf '%s' "$want")" ]; then
-  # A reload, not a restart: resolved re-reads its drop-ins on a reload while its stub listener
-  # stays up and keeps its link settings, so names resolve throughout. A restart closed the stub
-  # for the moment resolved took to come back, while the provider's agent, acpmux and the first
-  # programs of a just-started machine were already asking for names: the Cloud path probe's
-  # first row on an edge-rule clone saw systemd-resolved seconds old, one name fail and one connect
-  # wait 5 s (run 46272701994, 2026-11-29). try-reload-or-restart restarts only a resolved that
-  # cannot reload.
-  if mkdir -p "$run_dir" && printf '%s' "$want" > "$ours.tmp" && mv -f "$ours.tmp" "$ours" && systemctl try-reload-or-restart systemd-resolved.service; then
+  if mkdir -p "$run_dir" && printf '%s' "$want" > "$ours.tmp" && mv -f "$ours.tmp" "$ours" && systemctl restart systemd-resolved.service; then
     echo "wrote $ours: DNS=$edge$fallback"
   else
-    echo "could not write $ours or reload systemd-resolved" >&2; failed=1
+    echo "could not write $ours or restart systemd-resolved" >&2; failed=1
   fi
 fi
 
-# Runtime link settings: a reload keeps them; resolved forgets them when it restarts (cmux-dns-check
-# --restart, machine-health's heal, the provider's agent), and the path unit runs this again.
+# Runtime link settings: resolved forgets them when it restarts, and the path unit runs this again.
 link="$(default_link)"
 if [ -n "$link" ]; then
   have_dns="$(resolvectl dns "$link" 2>/dev/null | sed 's/^[^:]*:[[:space:]]*//')"
@@ -126,8 +118,8 @@ fi
 
 # The provider's plain resolv.conf names only the edge resolver and bypasses resolved; the stub
 # goes back only when resolved has a nameserver in it, so the machine is never left without one.
-# resolved rewrites the stub after a restart (the provider's own on resume, or the fallback above
-# on a resolved that cannot reload), so it can be missing or empty for a moment. Its change event lands while this oneshot
+# resolved rewrites the stub after the restart above (and after the provider's own restart on
+# resume), so it can be missing or empty for a moment. Its change event lands while this oneshot
 # still runs and does not start it again, so a pass that read it then left the plain file for good:
 # image roll 45939027983 (2026-11-27), every name failed with the edge resolver silent. Wait for
 # it, bounded (CMUX_DNS_STUB_WAIT_S, default 10 s).

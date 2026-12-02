@@ -267,10 +267,10 @@ mod tests {
             }
         }
         let before = content.age(now, &Aging { max_cold: 0, ..Aging::default() }, &HashSet::new());
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         let first = content.age(now, &Aging::default(), &pinned);
         let first_ms = started.elapsed().as_millis();
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         let second = content.age(now, &Aging::default(), &pinned);
         let second_ms = started.elapsed().as_millis();
         println!(
@@ -307,7 +307,7 @@ mod tests {
             content.put(key.clone(), &bytes).unwrap();
             content.set_read_at(&key, now - 20 * DAY);
         }
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         let report = content.age(now, &Aging::default(), &HashSet::new());
         println!(
             "hold_duress blobs=100000 pass_ms={} went_cold={} deferred={}",

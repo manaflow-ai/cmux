@@ -119,7 +119,7 @@ pub(super) struct LinkParams {
 /// WebSocket connection (never a relayed remote device).
 fn require_owner_client(mux: &Mux, client: u64) -> anyhow::Result<()> {
     anyhow::ensure!(
-        mux.control_clients().is_owner_client(client),
+        mux.control_clients.is_owner_client(client),
         "local attachments require a trusted local or authenticated WebSocket connection"
     );
     Ok(())

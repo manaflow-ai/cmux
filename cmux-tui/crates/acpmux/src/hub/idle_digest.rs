@@ -293,7 +293,7 @@ pub(crate) fn write_blocking(
             }
         }
     };
-    crate::home_fs::create_dirs(path.parent()?).ok()?;
+    std::fs::create_dir_all(path.parent()?).ok()?;
     crate::home_fs::write(&path, text.as_bytes()).ok()?;
     Some(text.len())
 }
@@ -322,6 +322,6 @@ impl super::Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "idle_digest_tests.rs"]
 mod tests;

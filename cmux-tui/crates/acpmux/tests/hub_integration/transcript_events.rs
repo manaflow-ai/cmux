@@ -96,9 +96,6 @@ async fn events_and_attach_page_backwards_through_transcript_records() {
 async fn a_page_says_it_holds_to_the_log_end_only_when_it_reads_there() {
     let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
     let id = new_session(&mut c, "through").await;
-    // Shown while its turns end, so no read record lands after `last` when a later attach shows it
-    // (a prompt alone holds it hidden, cmux#66105).
-    c.request("_acpmux/view", json!({"sessionId": id, "visible": true})).await.unwrap();
     for text in ["one", "two", "three"] {
         c.request(method::SESSION_PROMPT, prompt(&id, text, None)).await.unwrap();
     }

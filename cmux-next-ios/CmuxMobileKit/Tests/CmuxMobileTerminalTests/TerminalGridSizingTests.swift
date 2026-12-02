@@ -109,31 +109,6 @@ import Testing
         #expect(sizing.keyboardPlacement(gridRows: 37, visibleHeight: 6 * 16, cursorRow: 36) == Placement(lift: 0, headerRows: 2))
     }
 
-    /// Leo, 2026-11-29: "the thing clashes": a body row half cut under the
-    /// pinned header. The area is 20.5 rows tall, so 16.5 of 37 rows are clipped.
-    @Test func theBodyMeetsTheHeaderOnARowEdge() {
-        typealias Placement = TerminalGridSizing.KeyboardPlacement
-        let sizing = TerminalGridSizing(cellHeight: 16)
-        func place(_ cursor: Int?) -> Placement { sizing.keyboardPlacement(gridRows: 37, visibleHeight: 20.5 * 16, cursorRow: cursor) }
-        // Claude Code's input on the last row, the grid already at the stack:
-        // the body cannot move, so the header covers the cut row's half.
-        #expect(place(36) == Placement(lift: 0, headerRows: 3, headerCover: 8))
-        #expect(place(nil) == Placement(lift: 0, headerRows: 3, headerCover: 8))
-        // Room under the cursor: the body moves down half a row.
-        #expect(place(20) == Placement(lift: 8, headerRows: 3))
-        // The cursor a row below the header: the body moves up half a row instead.
-        #expect(place(10) == Placement(lift: 152, headerRows: 3))
-        // The cursor near the top: the grid's own top, already on a row edge.
-        #expect(place(0) == Placement(lift: 16.5 * 16, headerRows: 0))
-        // Every placement with a header leaves no part row between it and the body.
-        for cursor in [nil, 36, 30, 20, 15, 10, 6] as [Int?] {
-            let placement = place(cursor)
-            guard placement.headerRows > 0 else { continue }
-            let into = (16.5 * 16 - placement.lift).truncatingRemainder(dividingBy: 16)
-            #expect(into < 0.01 || abs(16 - into - placement.headerCover) < 0.01)
-        }
-    }
-
     @Test func aShorterHostGridKeepsItsPlaceWhenTheKeyboardClipsTheArea() {
         let sizing = TerminalGridSizing(cellHeight: 16)
         // A 12-row Mac grid at the top of a 45-row area, the keyboard leaving 25 rows:

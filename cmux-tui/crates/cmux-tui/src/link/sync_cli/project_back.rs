@@ -978,7 +978,7 @@ fn apply(
     })();
     if let Err(error) = outcome {
         if let Err(left) = transaction.roll_back() {
-            let _ = staging.keep();
+            staging.keep();
             bail!(
                 "{error:#}; these could not be put back and are in {}: {}",
                 staging.0.display(),

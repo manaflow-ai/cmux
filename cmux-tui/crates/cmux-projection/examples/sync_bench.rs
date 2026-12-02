@@ -11,11 +11,9 @@
 //!   working  mount (connect, manifest, decode, open) + `warm` of the hot set the Mac picks
 //!            (instruction files, READMEs, package manifests, git-changed, newest; 64 files / 8 MiB as
 //!            `project_hot.rs`, the machine caps 256 / 32 MiB as `projection.warm`).
-//!   full     mount + `bulk_copy` as shipped: into the content store, up to the disk's free room less
-//!            the floor and reserve; stopped at --max-secs (then `complete:false` and `projected_s`
-//!            extrapolates from the bytes moved).
-//!   fullcap  mount + `bulk_copy` without the disk (`to_disk: false`) on the default cache cap
-//!            (512 MiB, 75% fill): the old stop.
+//!   full     mount + `bulk_copy` with the cache cap raised so it can complete; stopped at --max-secs
+//!            (then `complete:false` and `projected_s` extrapolates from the bytes moved).
+//!   fullcap  mount + `bulk_copy` on the default cache cap (512 MiB, 75% fill): where "full" stops.
 
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -459,8 +457,10 @@ fn main() -> anyhow::Result<()> {
             let serving = link.clone();
             let reader = stream.try_clone()?;
             std::thread::spawn(move || serving.serve(reader, stream));
-            let overlay = Overlay::open(m, &state, link, (0, 0))?;
-            let options = BulkOptions { to_disk: arm != "fullcap", ..BulkOptions::default() };
+            let mut overlay = Overlay::open(m, &state, link, (0, 0))?.with_content_floor(u64::MAX);
+            if arm == "full" {
+                overlay = overlay.with_cache_max(u64::MAX / 2);
+            }
             let mount_s = started.elapsed().as_secs_f64();
             let fields;
             let moved_files;
@@ -481,7 +481,7 @@ fn main() -> anyhow::Result<()> {
                         std::thread::sleep(Duration::from_secs_f64(max));
                         flag.store(true, Ordering::Relaxed);
                     });
-                    let r = overlay.bulk_copy(&options, &stop);
+                    let r = overlay.bulk_copy(&BulkOptions::default(), &stop);
                     let copy_s = began.elapsed().as_secs_f64();
                     moved_files = r.files;
                     moved_bytes = r.bytes;
@@ -492,13 +492,12 @@ fn main() -> anyhow::Result<()> {
                         mount_s + copy_s
                     };
                     fields = format!(
-                        ",\"complete\":{},\"full\":{},\"away\":{},\"timed_out\":{stopped},\"requests\":{},\"projected_s\":{projected:.1},\"cache_bytes\":{},\"content_bytes\":{},\"copy_s\":{copy_s:.3}",
+                        ",\"complete\":{},\"full\":{},\"away\":{},\"timed_out\":{stopped},\"requests\":{},\"projected_s\":{projected:.1},\"cache_bytes\":{}",
                         r.complete,
                         r.full,
                         r.away,
                         r.requests,
-                        overlay.cache_bytes(),
-                        overlay.content_bytes()
+                        overlay.cache_bytes()
                     );
                 }
                 other => anyhow::bail!("unknown arm {other}"),

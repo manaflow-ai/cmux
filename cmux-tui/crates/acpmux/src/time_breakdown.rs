@@ -701,8 +701,8 @@ fn usage(msg: &Value) -> Option<u64> {
     None
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod memory_tests;

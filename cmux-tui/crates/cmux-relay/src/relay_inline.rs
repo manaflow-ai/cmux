@@ -14,8 +14,9 @@
 
 use std::time::{Duration, Instant, SystemTime};
 
-use super::SocketReader;
+use axum::extract::ws::WebSocket;
 use cmux_remote_protocol::{CircuitId, LaneToken, RelayControl, RelayPermission, RelayRole};
+use futures_util::stream::SplitStream;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -66,7 +67,7 @@ impl Relay {
     /// A daemon's `Standby`: checked as a Register is, then held until a Connect takes it.
     pub(super) async fn hold_standby(
         &self,
-        reader: &mut impl SocketReader,
+        reader: &mut SplitStream<WebSocket>,
         peer: &Peer,
         protocol: u8,
         slot: String,
@@ -145,7 +146,7 @@ impl Relay {
     /// circuit's binary frames.
     async fn run_standby(
         &self,
-        reader: &mut impl SocketReader,
+        reader: &mut SplitStream<WebSocket>,
         peer: &Peer,
         slot: &str,
         mut paired: oneshot::Receiver<CircuitId>,

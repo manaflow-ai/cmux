@@ -11,7 +11,7 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/embed-dups.XXXXXX")"; trap 'git -C "$root"
 # A cmux-ci step tree is shallow and has no `origin`: fetch BASE (a full SHA) by URL.
 fetch_url="$(git -C "$root" remote get-url origin 2>/dev/null || echo https://github.com/manaflow-ai/cmux.git)"
 depth=(); [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
-git -C "$root" cat-file -e "$base^{commit}" 2>/dev/null || git -C "$root" fetch --no-recurse-submodules -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$base"
+git -C "$root" cat-file -e "$base^{commit}" 2>/dev/null || git -C "$root" fetch -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$base"
 git -C "$root" worktree add -q --detach "$scratch/base" "$base"
 # The base worktree gets no submodule checkouts; cmux-tui-core include_str!s ghostty-next files, so
 # point it at HEAD's (this cut does not touch the submodule; set up below if the step tree lacks it).

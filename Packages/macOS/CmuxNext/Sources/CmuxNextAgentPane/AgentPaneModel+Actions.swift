@@ -28,7 +28,7 @@ extension AgentPaneModel {
         "agentPane.openCwdInEditor", "agentPane.openCwdInApp", "agentPane.revealCwdInFinder", "agentPane.openCwdInTerminal",
         "agentPane.copyCwdPath",
     ]
-    /// The folder actions that take an `app`: an editor id of the table (cmux-agent-pane-policy page_request.rs `is_editor_id`).
+    /// The folder actions that take an `app`: an editor id of the table (``AgentPaneRequest/isEditorID(_:)``).
     static let editorActions: Set<String> = ["agentPane.openCwdInEditor", "agentPane.openCwdInApp"]
     /// New Cloud Chat from a started chat's `/side --on cloud` or `/cd --on cloud` (webviews
     /// commandPlace.ts). It opens a tab, so it spends the person's gesture; its `handoff` is the page's

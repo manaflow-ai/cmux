@@ -340,12 +340,6 @@ fn classify_message(e: &anyhow::Error, msg: String) -> AppError {
 
 /// Print and exit. Text mode prints `acpmux: <code>: <message>` and what to do; JSON mode
 /// prints the envelope, both on stderr, nothing on stdout.
-/// Ends a command that already printed its own output with a non-zero `code` (1 to 255): a
-/// wait that timed out, a wrapped `gh` that failed. The one bare exit the CLI's commands share.
-pub fn exit_code(code: i32) -> ! {
-    std::process::exit(code.clamp(1, 255))
-}
-
 pub fn exit_with(e: &anyhow::Error, json_out: bool) -> ! {
     let app = classify(e);
     if json_out {
@@ -369,10 +363,10 @@ pub fn exit_with(e: &anyhow::Error, json_out: bool) -> ! {
     std::process::exit(app.exit_status());
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "errors_typed_kind_tests.rs"]
 mod typed_kind_tests;
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "errors_typed_error_tests.rs"]
 mod typed_error_tests;

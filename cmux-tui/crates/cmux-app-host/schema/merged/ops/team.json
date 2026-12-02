@@ -238,34 +238,6 @@
       "class": "mutation",
       "risk": "mutate-shared",
       "digest": "9b43dc446aa21fa7"
-    },
-    "team.provider_key.remove": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "destructive",
-      "digest": "a694d66e47caa297"
-    },
-    "team.provider_key.set": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "mutate-shared",
-      "digest": "c271c0d43f6eef18"
-    },
-    "team.provider_key.status": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "read",
-      "risk": "read",
-      "digest": "7ff11b0ec5fc6cd8"
-    },
-    "team.provider_key.test": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "send-external",
-      "digest": "13c4f6e2cf1cf20a"
     }
   }
 }

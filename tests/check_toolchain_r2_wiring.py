@@ -20,11 +20,6 @@ pins = (ROOT / "scripts/ci/toolchain-archives.sha256").read_text()
 errors = []
 restored = {}
 RUN = re.compile(r"toolchain-r2\.sh\"? restore (node|bun) (\S+) \|\| true")
-# The ensure script's path may be quoted (cloud-chat-proof.yml, #67574): `bash "$GITHUB_WORKSPACE/.../ensure-setup-node.sh" 24.22.1`.
-ENSURE = re.compile(r"ensure-setup-node\.sh[\"']?\s+[\"']?([^\s\"']+)")
-for text in ('bash "$GITHUB_WORKSPACE/scripts/ci/ensure-setup-node.sh" 24.22.1', "scripts/ci/ensure-setup-node.sh 24.22.1"):
-    if not (m := ENSURE.search(text)) or m.group(1) != "24.22.1":
-        errors.append(f"ENSURE does not read the version from {text!r}")
 for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     for job, body in (data.get("jobs") or {}).items():
@@ -38,9 +33,8 @@ for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
             action = {"node": "actions/setup-node@", "bun": "oven-sh/setup-bun@"}[kind]
             key = {"node": "node-version", "bun": "bun-version"}[kind]
             where = f"{path.name}:{job}:{index}"
-            # scripts/ci/ensure-setup-node.sh VERSION reads the same RUNNER_TOOL_CACHE/node/VERSION/ARCH; its path may be
-            # quoted (`bash "$GITHUB_WORKSPACE/scripts/ci/ensure-setup-node.sh" 24.22.1`, cloud-chat-proof.yml #67574).
-            ensure = ENSURE.search(str(nxt.get("run", ""))) if kind == "node" else None
+            # scripts/ci/ensure-setup-node.sh VERSION reads the same RUNNER_TOOL_CACHE/node/VERSION/ARCH.
+            ensure = re.search(r"ensure-setup-node\.sh\s+(\S+)", str(nxt.get("run", ""))) if kind == "node" else None
             if action not in str(nxt.get("uses", "")) and not ensure:
                 errors.append(f"{where}: the restore step is not followed by {action} or ensure-setup-node.sh")
                 continue

@@ -132,7 +132,7 @@ fn random_styled(term: &mut Terminal, seed: u64, lines: usize) {
                 _ => out.push_str(rng.pick(TEXT)),
             }
         }
-        out.push_str(if rng.next().is_multiple_of(7) { "\r" } else { "\r\n" });
+        out.push_str(if rng.next() % 7 == 0 { "\r" } else { "\r\n" });
     }
     term.vt_write(out.as_bytes());
 }

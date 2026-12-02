@@ -216,6 +216,6 @@ fn pid_runs(_pid: u32) -> bool {
     false
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "ssh_forward_owners_tests.rs"]
 mod tests;

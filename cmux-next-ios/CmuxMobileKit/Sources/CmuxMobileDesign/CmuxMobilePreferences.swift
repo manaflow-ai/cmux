@@ -47,9 +47,6 @@ public enum CmuxMobilePreferences {
         /// Settings → Transport → Direct on Wi-Fi (on by default); read at each dial
         /// (`FFIMacLinkDialer.applyLanDirectToCore`, the same key).
         public static let lanDirect = "cmuxMobile.settings.lanDirect"
-        /// Settings → Transport → Tailscale Carrier (off by default; `off`, `direct-only`, `on`); read at
-        /// each dial (`FFIMacLinkDialer.applyTailnetCarrierToCore`, the same key).
-        public static let tailnetCarrier = "cmuxMobile.settings.tailnetCarrier"
         /// Settings → Transport → Agent CLI Screen Changes (off by default): a Claude Code,
         /// Codex or opencode terminal comes as the cells that changed, not its PTY bytes.
         /// Read at each terminal attach (`DaemonTerminalSession.agentCLIHybridDefaultsKey`).
@@ -91,8 +88,7 @@ public enum CmuxMobilePreferences {
     public static let defaultKeyClicks = false
     public static let defaultPredictiveEcho = true
     public static let defaultPredictiveEchoFullScreen = false
-    /// `TerminalFitDefault` holds the value Settings reads too.
-    public static let defaultTerminalFitToPhone = TerminalFitDefault.fitToPhone
+    public static let defaultTerminalFitToPhone = false
     public static let defaultTerminalJumpToBottom = true
     /// Off: a shell line is not prose. On for talking to an agent CLI in
     /// prose (Leo, 2026-11-24: "an autocorect toggle in the terminal composer").
@@ -102,7 +98,7 @@ public enum CmuxMobilePreferences {
     public static let defaultTerminalPlainScroll = TerminalScrollDefault.plainScroll
     public static let defaultQuietCloudConnect = false
     public static let defaultTerminalZoomFullScreenApps = false
-    public static let defaultTerminalHistoryFind = false
+    public static let defaultTerminalHistoryFind = true
     public static let defaultDismissKeyboardAfterSend = true
     public static let defaultTabCardMonograms = false
     /// Off until Leo picks it up (2026-11-24: "don't unilaterally MERGE ui stuff yet ... having people be able to
@@ -187,9 +183,8 @@ public enum CmuxMobilePreferences {
             ? defaultPredictiveEchoFullScreen : defaults.bool(forKey: Key.predictiveEchoFullScreen)
     }
 
-    /// The Mac's terminal resizes to the phone (on, the default: the original
-    /// phone-claimed grid, Leo 2026-11-29), or keeps its size while
-    /// the phone re-wraps it at its own width (off;
+    /// The Mac's terminal resizes to the phone (on), or keeps its size while
+    /// the phone re-wraps it at its own width (off, the default;
     /// `TerminalProjectingSession`). Read when a terminal page opens.
     public static func terminalFitToPhone(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: Key.terminalFitToPhone) == nil

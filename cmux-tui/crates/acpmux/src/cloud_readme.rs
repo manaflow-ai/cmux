@@ -45,17 +45,6 @@ Agents can call the `machine_request` tool (acpmux MCP) instead. The answer come
 
 Sizes: sm 2/4, md 4/8, lg 8/16, lgx 12/24, xl 16/32, 2xl 32/64 (vCPU / GiB).
 `cmux machine request --help` has the rest.
-
-## Must it stay awake?
-
-An idle machine pauses. When work must keep running past that (a soak, a long download):
-
-```
-cmux machine keep-warm --hours 4 --for \"overnight soak\"
-```
-
-Or the `machine_keep_warm` tool. It stays awake that long (at most 24 h), billed at its size
-while it runs; the answer says the $/h. `--hours 0` ends it. A person's pause still pauses it.
 "
     )
 }
@@ -82,6 +71,6 @@ pub fn ensure(home: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "cloud_readme_tests.rs"]
 mod tests;

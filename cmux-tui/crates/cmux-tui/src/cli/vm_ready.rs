@@ -17,9 +17,6 @@
 //! (delivered and missing names), `elapsed_ms`, and `next`, the commands to start an agent or open a terminal.
 //! [`wait_until_ready`] is the same wait for `cmux vm redo` (vm_redo.rs).
 
-/// The wait for "running" on the machine's pushed state, behind `CMUX_VM_READY_STATE_PUSH=1`.
-#[cfg(unix)]
-pub(super) mod state_push;
 #[cfg(test)]
 pub(super) mod tests;
 
@@ -237,19 +234,7 @@ fn wait_running(
                 json!({"last": last, "next": "cmux vm ls"}),
             ));
         }
-        // A known machine is waited on by its pushed state (the runner's machine-state socket, when it has one),
-        // a poll's length at most: "running" ends the wait at once; anything else, a dropped or a silent socket,
-        // is the next list read, as without it.
-        match last.get_str("machine_id").filter(|id| !id.is_empty()) {
-            Some(row_id) => {
-                let team = last.get_str("team").or_else(|| last.get_str("team_id"));
-                if runner.wait_state(row_id, team, POLL).as_deref() == Some("running") {
-                    let title = last.get_str("title").unwrap_or(name).to_owned();
-                    return Ok((row_id.to_owned(), title));
-                }
-            }
-            None => runner.pause(POLL),
-        }
+        runner.pause(POLL);
     }
 }
 

@@ -138,7 +138,14 @@ public final class HostBrowserSignInFlow {
     @discardableResult
     public func beginSignIn(selectAccount: Bool = false, inDefaultBrowser: Bool = false) -> Task<Bool, Never> {
         log.log("auth.browser.beginSignIn signedIn=\(coordinator.isAuthenticated) signingIn=\(isSigningIn) selectAccount=\(selectAccount) defaultBrowser=\(inDefaultBrowser)")
-        if !selectAccount, let parked = reshowHandedOffAttempt(opener: nil) { return parked }
+        if !selectAccount,
+           let activeAttemptID,
+           handedOffAttemptID == activeAttemptID,
+           let activeAttemptTask {
+            isPresentingSignIn = true
+            signInIsSlow = true
+            return activeAttemptTask
+        }
         return startAttempt(selectAccount: selectAccount, inDefaultBrowser: inDefaultBrowser)
     }
 
@@ -151,26 +158,15 @@ public final class HostBrowserSignInFlow {
     public func beginSignIn(selectAccount: Bool = false, openingWith open: (@MainActor (URL) -> Bool)?) -> Task<Bool, Never> {
         guard let open else { return beginSignIn(selectAccount: selectAccount, inDefaultBrowser: true) }
         log.log("auth.browser.beginSignIn signedIn=\(coordinator.isAuthenticated) signingIn=\(isSigningIn) selectAccount=\(selectAccount) inApp=true")
-        if !selectAccount, let parked = reshowHandedOffAttempt(opener: open) { return parked }
+        if !selectAccount,
+           let activeAttemptID,
+           handedOffAttemptID == activeAttemptID,
+           let activeAttemptTask {
+            isPresentingSignIn = true
+            signInIsSlow = true
+            return activeAttemptTask
+        }
         return startAttempt(selectAccount: selectAccount, inDefaultBrowser: true, opener: open)
-    }
-
-    /// A Sign In while a handed-off attempt waits for its callback: the same attempt, its page shown again.
-    /// Reusing it without showing anything left every later Sign In a no-op once the first page was closed,
-    /// hidden or never seen (onboarding probe `gui.np_sign_in.no_effect`, 2026-11-29: each account-menu Sign In
-    /// closed the menu and nothing appeared for six minutes). `opener` is this click's in-app opener, else the
-    /// default browser shows it. Nil when no handed-off attempt is parked.
-    private func reshowHandedOffAttempt(opener: (@MainActor (URL) -> Bool)?) -> Task<Bool, Never>? {
-        guard let activeAttemptID, handedOffAttemptID == activeAttemptID, let activeAttemptTask,
-              let state = activeCallbackState else { return nil }
-        isPresentingSignIn = true
-        signInIsSlow = true
-        issueCallbackState(state)
-        let url = attemptSignInURL(state)
-        let shown = opener?(url) ?? false
-        let opened = shown || openExternalURL(url)
-        log.log("auth.browser.handoff.reshow attempt=\(activeAttemptID) inApp=\(shown) opened=\(opened)")
-        return activeAttemptTask
     }
 
     /// Ends the sign-in in progress (the person's Cancel). A late callback

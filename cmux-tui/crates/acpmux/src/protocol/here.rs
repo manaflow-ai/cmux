@@ -16,9 +16,7 @@ pub enum HereDeviceKind {
     Vm,
     Phone,
     Web,
-    // Also any kind a newer client sends that this daemon doesn't know. A plain comment, not a
-    // doc one: schemars lists a documented variant apart, which turned the wire enum into a
-    // union (an ABI break by protocol_abi_breaks_have_rules) though no value changed.
+    /// Also any kind a newer client sends that this daemon doesn't know.
     #[serde(other)]
     Other,
 }
@@ -210,6 +208,15 @@ pub struct HereSyncPeer {
     pub unacknowledged_edits: u64,
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "here_tolerant_tests.rs"]
-mod tolerant_tests;
+#[cfg(test)]
+mod tolerant_tests {
+    use super::HereDeviceKind;
+
+    #[test]
+    fn a_newer_clients_device_kind_reads_as_other() {
+        let kind: HereDeviceKind = serde_json::from_str(r#""watch""#).unwrap();
+        assert_eq!(kind, HereDeviceKind::Other);
+        let kind: HereDeviceKind = serde_json::from_str(r#""phone""#).unwrap();
+        assert_eq!(kind, HereDeviceKind::Phone);
+    }
+}

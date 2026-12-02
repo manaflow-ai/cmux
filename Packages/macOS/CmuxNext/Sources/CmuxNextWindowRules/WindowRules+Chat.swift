@@ -110,6 +110,51 @@ extension WindowRules {
         return call("window_chat_column", Request(pane: pane, columns: columns, recent: recent, zoomed: zoomed, moving: moving),
                     as: ChatColumnRead.self)
     }
+
+    public func dockedOpen(_ facts: DockedOpen) -> DockedOpenDecision? {
+        call("window_chat_docked_open", facts, as: DockedOpenDecision.self)
+    }
+
+    /// The split decision of a drop on a pane's edge; nil when the FFI does not answer.
+    public func dropSplit(roomDecided: Bool, intoChatDock: Bool) -> DropSplit? {
+        struct Request: Encodable { var roomDecided: Bool, intoChatDock: Bool }
+        struct Reply: Decodable { var split: DropSplit }
+        return call("window_chat_drop", Request(roomDecided: roomDecided, intoChatDock: intoChatDock), as: Reply.self)?.split
+    }
+
+    /// The index of the pane a drop on a workspace lands in, given which panes are in the chat dock.
+    public func dropPane(chatDocks: [Bool]) -> Int? {
+        struct Request: Encodable { var chatDocks: [Bool] }
+        struct Reply: Decodable { var pane: Int? }
+        return call("window_chat_drop", Request(chatDocks: chatDocks), as: Reply.self)?.pane
+    }
+
+    private struct DestinationReply: Decodable { var destination: ChatDestination? }
+
+    /// A scripted chat's pane by the windows' focus (active window first); nil: none, or no answer.
+    public func chatDestination(windows: [ChatWindow], workspaces: [ChatWorkspace]) -> ChatDestination? {
+        struct Request: Encodable { var windows: [ChatWindow], workspaces: [ChatWorkspace] }
+        return call("window_chat_destination", Request(windows: windows, workspaces: workspaces), as: DestinationReply.self)?.destination
+    }
+
+    /// The pane focused last across `workspaces` with a key.
+    public func latestChatPane(_ workspaces: [ChatWorkspace]) -> ChatDestination? {
+        struct Request: Encodable { var workspaces: [ChatWorkspace] }
+        return call("window_chat_latest", Request(workspaces: workspaces), as: DestinationReply.self)?.destination
+    }
+
+    /// The pane a chat's target names (`kind` `pane` or `workspace`) in `workspaces`, every machine's in order.
+    public func chatTarget(kind: String, id: String, workspaces: [ChatWorkspace]) -> ChatDestination? {
+        struct Request: Encodable { var kind: String, id: String, workspaces: [ChatWorkspace] }
+        return call("window_chat_target", Request(kind: kind, id: id, workspaces: workspaces), as: DestinationReply.self)?.destination
+    }
+
+    /// The folder a new chat starts in: `given`, the agent folder, else the selected tab's or the first tab's.
+    public func chatCwd(given: String?, agentFolder: String?, tabs: [String?], selected: Int) -> String? {
+        struct Request: Encodable { var given: String?, agentFolder: String?, tabs: [String?], selected: Int }
+        struct Reply: Decodable { var cwd: String? }
+        return call("window_chat_cwd", Request(given: given, agentFolder: agentFolder, tabs: tabs, selected: selected), as: Reply.self)?.cwd
+    }
 }
 
 extension WindowRules.DockedOpen {
@@ -123,6 +168,11 @@ extension WindowRules.DockedOpen {
 
 /// Column actions: their plans, availability and docking (cmux-window-rules `chat`).
 extension WindowRules {
+    public func columnActions() -> ColumnActions? {
+        struct Request: Encodable {}
+        return call("window_columns_actions", Request(), as: ColumnActions.self)
+    }
+
     /// Why a column action does nothing.
     public nonisolated enum ColumnRefusal: Equatable, Sendable {
         case alreadyHasWidth
@@ -185,6 +235,24 @@ extension WindowRules {
             enum Key: String, CodingKey { case action }
         }
         return call("window_columns_plan", Request(action: action, facts: facts), as: ColumnPlan.self)
+    }
+
+    /// Why `action` is disabled on `column`; nil: available, no column, or no answer.
+    public func columnAvailability(_ action: String, column: ActionColumn?) -> ColumnUnavailable? {
+        struct Request: Encodable { var action: String, column: ActionColumn? }
+        struct Reply: Decodable { var unavailable: ColumnUnavailable? }
+        return call("window_columns_availability", Request(action: action, column: column), as: Reply.self)?.unavailable
+    }
+
+    /// The daemon capability (its wire name) a dock change lacks; nil: send it (with no answer the daemon checks it).
+    public func dockNeeds(band: Bool, dockColumns: Bool, edgeDocks: Bool) -> String? {
+        struct Request: Encodable { var band: Bool, dockColumns: Bool, edgeDocks: Bool }
+        struct Reply: Decodable { var needs: String? }
+        return call("window_columns_dock", Request(band: band, dockColumns: dockColumns, edgeDocks: edgeDocks), as: Reply.self)?.needs
+    }
+
+    public func dockMove(_ facts: DockMoveFacts) -> DockMove? {
+        call("window_columns_dock_move", facts, as: DockMove.self)
     }
 }
 

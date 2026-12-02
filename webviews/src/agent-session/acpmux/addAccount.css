@@ -15,14 +15,13 @@
 .acpmux-add-account.ui-dialog {
   --ui-dialog-padding: 16px;
 }
-.acpmux-add-account-form,
-.acpmux-add-account-signin {
+.acpmux-add-account form {
   display: grid;
-  gap: var(--ds-space-fixed-3);
+  gap: 12px;
 }
 .acpmux-add-account header {
   display: grid;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
 }
 .acpmux-add-account h2 {
   margin: 0;
@@ -41,7 +40,7 @@
   display: grid;
   gap: 0;
   margin: 0;
-  padding: var(--ds-space-fixed-1);
+  padding: 4px;
   min-width: 0;
   border: 1px solid var(--agent-border);
   border-radius: 8px;
@@ -49,8 +48,8 @@
 .acpmux-add-account-way {
   display: flex;
   align-items: center;
-  gap: var(--ds-space-fixed-2);
-  padding: var(--ds-space-fixed-2) var(--ds-space-fixed-3);
+  gap: 8px;
+  padding: 8px 12px;
   border-radius: 6px;
 }
 .acpmux-add-account-ways .acpmux-add-account-way:hover {
@@ -63,7 +62,7 @@
   opacity: 0.6;
 }
 .acpmux-add-account-way[data-only] {
-  padding: var(--ds-space-fixed-2) var(--ds-space-fixed-3);
+  padding: 8px 12px;
   border: 1px solid var(--agent-border);
   border-radius: 8px;
 }
@@ -85,7 +84,7 @@
 }
 .acpmux-add-account-field {
   display: grid;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
 }
 .acpmux-add-account-field > span {
   color: var(--agent-muted);
@@ -96,7 +95,7 @@
   width: 100%;
   min-width: 0;
   height: 28px;
-  padding: 0 var(--ds-space-fixed-2);
+  padding: 0 8px;
   border: 1px solid var(--agent-border);
   border-radius: 6px;
   background: var(--agent-input-bg);
@@ -113,7 +112,7 @@
 .acpmux-add-account footer {
   display: flex;
   justify-content: flex-end;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
 }
 .acpmux-add-account .ui-dialog-button {
   display: inline-flex;
@@ -156,6 +155,5 @@
   color: var(--agent-text);
 }
 .acpmux-add-account .ui-button.ui-btn.acpmux-connect-claude-copy:hover {
-  /* chat-surface-allow: the agent hover token; the mix is only its fallback where no host sets it */
   background: var(--agent-hover, color-mix(in srgb, currentColor 7%, transparent));
 }

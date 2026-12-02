@@ -98,13 +98,10 @@ function shows(part: Element, forms: Forms): boolean {
   return (part.getAttribute("data-fit-forms") ?? "").split(/\s+/).includes(forms[unit]);
 }
 
-/** Whether `part` takes room in the row now (the CSS lays a part of another form out of it). Layout
- *  alone decides: `position` and `display` never transition, while `visibility` can hold its old value
- *  for a frame (Reduce Motion's 0.01ms clamp, shared/desktop.css), which read a part as out of the row
- *  while it still took its room, so the fit chose a step from a row that was not there and flipped. */
+/** Whether `part` is in the row now (the CSS lays a part of another form out of it). */
 function inRow(part: Element): boolean {
   const style = getComputedStyle(part);
-  return style.position !== "absolute" && style.display !== "none";
+  return style.position !== "absolute" && style.visibility !== "hidden" && style.display !== "none";
 }
 
 /** The flex items of `container`, looking through `display: contents` wrappers. */
@@ -131,14 +128,6 @@ function widthAt(element: HTMLElement, then: Forms): number {
     const parent = part.parentElement;
     const taken = part.getBoundingClientRect().width + (parent ? px(getComputedStyle(parent).columnGap) : 0);
     width += before ? -taken : taken;
-  }
-  // The mode chip hugs its label but the row keeps room for its longest mode (`.acpmux-mode-room`,
-  // AccessMenu), so a mode pick never changes the row's forms (cmux#53226) and no blank gap sits
-  // between the label and its chevron (cmux#68790).
-  for (const room of element.querySelectorAll<HTMLElement>(".acpmux-mode-room")) {
-    const label = room.closest<HTMLElement>("[data-fit-part]");
-    if (!label || !shows(label, then)) continue;
-    width += Math.max(0, room.getBoundingClientRect().width - label.getBoundingClientRect().width);
   }
   return width;
 }

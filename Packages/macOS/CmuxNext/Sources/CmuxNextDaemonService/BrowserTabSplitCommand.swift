@@ -59,16 +59,11 @@ public struct BrowserTabSplitCommand: Sendable {
     /// `handOver` (a stand-in with a page, ``engine``) runs once with the stand-in's tab id and the daemon's surface
     /// once its tab is listed, or nil when the split was refused or closed first: the caller moves the stand-in's page
     /// to the daemon's tab (if no pane asked for it first) or releases it.
-    /// `shownStandIn` runs once with the stand-in's surface as soon as the split shows (in the caller's turn), so the
-    /// caller can focus the new pane then instead of a daemon round trip and a `pane-added` later: the focus (the panes'
-    /// dimming, the omnibar) moving then kept the split changing for about 1 s after its page showed (Leo: "fix new-tab
-    /// animation in split").
     @MainActor
     public func intendNow(on daemon: DaemonService, layout: LayoutModel?, shown: CmuxNextLayout.PaneID,
                           handOver: (@MainActor (_ standIn: String, _ surface: SurfaceID?) -> Void)? = nil,
                           minted: (@MainActor (_ paneID: String) -> Void)? = nil,
-                          settled: (@MainActor (_ paneID: String, _ surface: SurfaceID?) -> Void)? = nil,
-                          shownStandIn: (@MainActor (_ surface: SurfaceID) -> Void)? = nil)
+                          settled: (@MainActor (_ paneID: String, _ surface: SurfaceID?) -> Void)? = nil)
         -> @MainActor (_ create: (ConversationTabSplit) async throws -> SurfaceID) async throws -> SurfaceID? {
         let changes = insertion?.sizing ?? layout?.splitSizingChanges(splitting: shown, axis: direction == .right ? .horizontal : .vertical) ?? []
         let sizing = layout?.showSplitSizing(changes)
@@ -77,7 +72,6 @@ public struct BrowserTabSplitCommand: Sendable {
         minted?(provisional.paneID)
         let transaction = ClientTransactionID.generate(), store = daemon.store
         store.intend(.splitPane(pane: pane, direction: direction, ratio: 0.5, provisional: provisional), transaction: transaction)
-        shownStandIn?(tab.surface)
         let request = ConversationTabSplit(direction: direction, paneID: provisional.paneID,
                                            splitID: daemon.supports(DaemonCapability.splitClientSplitID.rawValue) ? provisional.splitID : nil,
                                            around: insertion?.around)

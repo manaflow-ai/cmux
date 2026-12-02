@@ -225,7 +225,6 @@ struct SubagentTranscriptScreen: View {
     /// DEBUG rig: measures how far from the end a following reader gets (`FollowProbe`).
     let probe: FollowProbe?
     @State private var nested: String?
-    @State private var filePreview: FilePreviewRequest?
 
     init(store: AgentChatStore, surface: AgentChatSurface, subagentID: String, probe: FollowProbe? = nil) {
         self.store = store
@@ -234,16 +233,9 @@ struct SubagentTranscriptScreen: View {
         self.probe = probe
     }
 
-    private var openFile: OpenFileAction {
-        let source = store.source.artifactSource
-        return OpenFileAction { path, line in
-            filePreview = FilePreviewRequest(reference: path, source: source, line: line)
-        }
-    }
-
     var body: some View {
         if let agent = store.subagent(subagentID) {
-            SubagentTranscriptRepresentable(store: store, subagentID: subagentID, probe: probe, openFile: openFile) { nested = $0 }
+            SubagentTranscriptRepresentable(store: store, subagentID: subagentID, probe: probe) { nested = $0 }
                 .ignoresSafeArea(.container, edges: .bottom)
                 .overlay(alignment: .topLeading) {
                     if let probe {
@@ -255,7 +247,6 @@ struct SubagentTranscriptScreen: View {
                 .background { CmuxMobileChatBackdrop() }
                 .cmuxMobileChatLookStyle(CmuxMobileChatLook.current)
                 .chatDemoReceiver(store: store, surface: surface)
-                .filePreview($filePreview)
                 .navigationTitle(agent.name)
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(item: $nested) { id in

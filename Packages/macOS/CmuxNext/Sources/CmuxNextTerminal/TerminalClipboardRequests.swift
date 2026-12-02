@@ -70,19 +70,17 @@ final class TerminalClipboardRequests {
                 Self.complete(surface, text: text, available: listAvailable ? ["text/plain"] : [], state: state, confirmed: false)
                 return GHOSTTY_CLIPBOARD_READ_STARTED
             }
-            guard TerminalPasteboard.hasImageData(contents) else {
+            guard let image = TerminalPasteboard.imageData(from: contents) else {
                 if !listAvailable { return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE }
                 Self.complete(surface, text: nil, available: [], state: state, confirmed: false)
                 return GHOSTTY_CLIPBOARD_READ_STARTED
             }
-            // The image is encoded (a TIFF becomes a PNG; hang-watch 3cbda935f7) and goes to disk off the main
-            // thread (a stalled disk would stall main); the read completes after, as a confirmation dialog's does.
+            // The image goes to disk off the main thread (a stalled disk would stall main); the read
+            // completes after, as a confirmation dialog's does.
             let directory = TerminalPasteboard.imageDirectory
             Task { [weak self] in
                 let file = await Task.detached(priority: .userInitiated) {
-                    TerminalPasteboard.imageData(from: contents).flatMap {
-                        TerminalPastedImageFile.write($0.data, fileExtension: $0.fileExtension, directory: directory)
-                    }
+                    TerminalPastedImageFile.write(image.data, fileExtension: image.fileExtension, directory: directory)
                 }.value
                 let text = file.map { TerminalPasteboard.shellEscaped($0.path) }
                 guard let self, let surface = self.view?.surface else { return }

@@ -1,15 +1,9 @@
 //! Part of `Hub`; see `hub/mod.rs`. A lane on a peer that died tells the session here that
 //! started it, once per death (`lane_death_watch.rs` has the rules and why).
 //!
-//! On unless `ACPMUX_LANE_DEATH_WATCH=0`. A pass runs when the peer rows change (a write to
-//! `remote_sessions` wakes it, with passes at most one [`TICK`] apart), when the first row's grace
-//! ends (`Watch::next_due`: a row reads dead with no change of its own only then), and one
-//! [`TICK`] after a pass that left a notice unsent. With no peers it never wakes: a pass every
-//! [`TICK`] woke the idle daemon (daemon_idle, 2026-11-29). One pass reads this daemon's peer rows
+//! On unless `ACPMUX_LANE_DEATH_WATCH=0`. Every [`TICK`] one pass reads this daemon's peer rows
 //! (`remote_sessions`, kept live by every peer's list stream, and marked `unreachable` when a
-//! peer's link drops) and this daemon's live sessions. A machine whose rows read `unreachable`
-//! is down only when no other route hears it either (`Hub::answers_elsewhere`: the mesh hub's
-//! heartbeat; `Watch::pass`: another row of it that reads alive). A dead row whose starter tag names a
+//! peer's link drops) and this daemon's live sessions. A dead row whose starter tag names a
 //! session here (its id, its name, or `HOST/NAME` with this machine's name) puts one hub-set
 //! prompt in that session's chat, steered into a running turn: `{kind: "lane_death", from,
 //! fromName, to, host, why, since, route}`, with the step the product's recovery decision
@@ -26,7 +20,7 @@ use super::*;
 use crate::lane_death_watch::{GRACE_MS, KIND, MAX_DEATHS, Notice, WINDOW_MS, Watch};
 use std::collections::HashMap;
 
-/// The least time between two passes (a pass reads two in-memory lists), and a retry's wait.
+/// How often the watch looks: a pass reads two in-memory lists.
 pub(crate) const TICK: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Notices one pass sends at most; the rest go next pass.
@@ -66,53 +60,26 @@ impl Hub {
             return;
         }
         let weak = Arc::downgrade(self);
-        let changes = self.remote_sessions.changes();
         self.scope.spawn_until_cancelled("lane-death-watch", async move {
+            let mut every = tokio::time::interval(TICK);
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             // A machine is down for this daemon from its start, not from a cached `lastSeen`.
             let mut watch = Watch::new(if intensity_on() { MAX_DEATHS } else { 0 })
                 .born_at(crate::store::now_ms());
-            let mut due: Option<u64> = None;
-            let mut last: Option<tokio::time::Instant> = None;
             loop {
-                if let Some(last) = last {
-                    let wait = due.map(|at| {
-                        tokio::time::Instant::now()
-                            + std::time::Duration::from_millis(
-                                at.saturating_sub(crate::store::now_ms()),
-                            )
-                    });
-                    match wait {
-                        Some(at) => tokio::select! {
-                            () = changes.notified() => {}
-                            () = tokio::time::sleep_until(at) => {}
-                        },
-                        None => changes.notified().await,
-                    }
-                    // A burst of peer writes is one pass a `TICK`, as the timer's passes were;
-                    // the wait is only after a change, so an idle daemon has no deadline.
-                    if last.elapsed() < TICK {
-                        tokio::time::sleep_until(last + TICK).await;
-                    }
-                }
-                last = Some(tokio::time::Instant::now());
+                every.tick().await;
                 let Some(hub) = weak.upgrade() else { break };
                 if hub.stopping.load(Ordering::SeqCst) {
                     break;
                 }
-                due = hub.lane_death_pass(&mut watch, crate::store::now_ms()).await;
+                hub.lane_death_pass(&mut watch, crate::store::now_ms()).await;
             }
             RUNNING.store(false, Ordering::SeqCst);
         });
     }
 
-    /// One pass: each new death of a lane started here, told to its starter. Answers when the next
-    /// pass is due with no change of the rows (ms since the epoch): the first grace to end, or a
-    /// `TICK` on when a notice is left to send.
-    pub(crate) async fn lane_death_pass(
-        self: &Arc<Self>,
-        watch: &mut Watch,
-        now_ms: u64,
-    ) -> Option<u64> {
+    /// One pass: each new death of a lane started here, told to its starter.
+    pub(crate) async fn lane_death_pass(self: &Arc<Self>, watch: &mut Watch, now_ms: u64) {
         let hosts = {
             let mut h = vec![crate::pairing::machine_name(), crate::pairing::host_label()];
             h.dedup();
@@ -127,7 +94,7 @@ impl Hub {
             now_ms,
             GRACE_MS,
             |p| local.contains_key(p),
-            |host| self.answers_elsewhere(host, now_ms),
+            |host| self.peer_by_name(host).is_some_and(|peer| peer.idle_parked()),
         );
         if let Some((down, held)) = watch.outage_began() {
             tracing::warn!(
@@ -139,15 +106,12 @@ impl Hub {
                  fewer are"
             );
         }
-        let notices = self.without_link_only_deaths(notices).await;
         for n in notices.iter().filter(|n| n.deaths >= MAX_DEATHS) {
             tracing::warn!(lane = %n.key, host = %n.host, parent = %n.parent, deaths = n.deaths,
                 window_min = WINDOW_MS / 60_000, max = MAX_DEATHS, handed_over = intensity_on(),
                 "restart-intensity: a lane died {} times within {} min", n.deaths,
                 WINDOW_MS / 60_000);
         }
-        let due = watch.next_due(values.iter().map(|(_, _, v)| v), now_ms, GRACE_MS);
-        let mut left = notices.len() > MAX_PER_PASS;
         for n in notices.into_iter().take(MAX_PER_PASS) {
             let Some(parent) = local.get(&n.parent).cloned() else { continue };
             match self.lane_death_to_parent(parent, &n, now_ms).await {
@@ -156,70 +120,10 @@ impl Hub {
                         why = n.dead.why, "lane death told to its starter");
                     watch.told(&n);
                 }
-                Err(e) => {
-                    left = true;
-                    tracing::warn!(lane = %n.key, parent = %n.parent,
-                        "lane death notice not sent; next pass tries again: {}", e.message);
-                }
+                Err(e) => tracing::warn!(lane = %n.key, parent = %n.parent,
+                    "lane death notice not sent; next pass tries again: {}", e.message),
             }
         }
-        let retry = left.then(|| now_ms + TICK.as_millis() as u64);
-        due.into_iter().chain(retry).min()
-    }
-
-    /// `notices` without the deaths of lanes whose machine answers a second route.
-    ///
-    /// An `unreachable` row is this daemon's link gone stale. Before its lane is told dead, each
-    /// machine is read over a fresh ssh login (`Peer::second_route_answers`). One that answers is
-    /// up: the verdict is "peer link down, machine up", the peer is asked to reconnect now, and no
-    /// death is told (the next pass reads again, and the row reads alive when the link is back).
-    /// One that does not answer stays as it was: unknown, told with the notice's own hedged line.
-    async fn without_link_only_deaths(self: &Arc<Self>, notices: Vec<Notice>) -> Vec<Notice> {
-        let mut hosts: Vec<String> =
-            notices.iter().filter(|n| n.dead.host_down).map(|n| n.host.clone()).collect();
-        hosts.sort();
-        hosts.dedup();
-        if hosts.is_empty() {
-            return notices;
-        }
-        let mut probes = tokio::task::JoinSet::new();
-        for host in hosts {
-            let Some(peer) = self.peer_by_name(&host) else { continue };
-            probes.spawn(async move {
-                let up = peer.second_route_answers().await == Some(true);
-                if up {
-                    peer.want();
-                }
-                (host, up)
-            });
-        }
-        let mut up = std::collections::HashSet::new();
-        while let Some(Ok((host, true))) = probes.join_next().await {
-            up.insert(host);
-        }
-        notices
-            .into_iter()
-            .filter(|n| {
-                let link_only = n.dead.host_down && up.contains(&n.host);
-                if link_only {
-                    tracing::info!(lane = %n.key, host = %n.host,
-                        "lane-death-false: its machine answers a second route; this daemon's \
-                         link is down, not the machine; reconnecting, no death told");
-                }
-                !link_only
-            })
-            .collect()
-    }
-
-    /// Whether machine `host`, whose rows here read `unreachable`, answers on a route other than
-    /// this daemon's direct link: the link was closed for disuse (`idle_parked`), or the mesh hub
-    /// heard its heartbeat within `peer_link::BEAT_FRESH_MS` (`mesh_book_beat`, ssh peers too).
-    /// The same second signal `peer_link::offline_verdict` asks for before calling a peer offline.
-    fn answers_elsewhere(&self, host: &str, now_ms: u64) -> bool {
-        self.peer_by_name(host).is_some_and(|peer| peer.idle_parked())
-            || self
-                .mesh_book_beat(host)
-                .is_some_and(|at| now_ms.saturating_sub(at) <= crate::peer_link::BEAT_FRESH_MS)
     }
 
     /// Puts notice `n` in its starter `p`'s chat as a hub-set prompt; done once it is accepted.

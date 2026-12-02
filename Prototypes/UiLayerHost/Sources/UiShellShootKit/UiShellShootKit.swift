@@ -176,13 +176,9 @@ public enum UiShellVariants {
         }
         return false
     }
-}
 
-extension UiShellScene {
     /// A scene whose `open` returns what must outlive it for the shot (windows, models a view holds weakly): the
     /// scene keeps them as long as the shooter holds the scene, so a module's scene needs no static of its own.
-    /// (In `UiShellVariants` until 2026-11-29, where `self.init(name:module:)` named no init: the fleet's first
-    /// build of the hosts, ui shells build run 46275212249, failed here.)
     public init(name: String, module: String, keeping open: @escaping @MainActor () -> [AnyObject]) {
         let kept = UiShellKept()
         self.init(name: name, module: module) { kept.objects += open() }

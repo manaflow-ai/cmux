@@ -610,50 +610,6 @@ Mac. Design and history: [docs/cmux-next/phone-link-https-relay.md](../docs/cmux
 | Mutates or destroys objects the session does not own? | No. A join admits only the session's two devices, and a `wg-relay` signal is admitted only within its session. |
 | Reads local state the remote should not see? | No. The Worker sees ciphertext, sizes and the two device ids, as TURN sees ciphertext and addresses. |
 
-## Link transport: Tailscale only (`feat-cnx-ios-tailscale-only`)
-
-Settings → Transport → **Tailscale only** carries the link over the person's own
-tailnet (PROTOCOL.md "Tailscale-only links"): one plain TCP connection from the
-phone's tailnet address to a one-session listener on the Mac's, through the
-Tailscale app's VPN. cmux's own WireGuard, STUN, TURN and ICE never run. Neither
-cmux mode installs a VPN configuration (the built-in WireGuard is userspace); this
-mode only keeps cmux's own tunnel off.
-
-- **Who may connect.** The dial is still admitted by the hub and hostd like any
-  other (`fromUserId` is the Mac's own user, else `bye not_admitted`). The Mac
-  opens the listener only for that admitted session, on its tailnet addresses
-  only (100.64.0.0/10, fd7a:115c:a1e0::/48), with an OS-chosen port, for at most
-  30 s, and closes it once the link and its input lane are taken. A connection
-  must come from a tailnet address and present the session's 32-byte random
-  token (sent phone → Mac through the hub, never shown) within 5 s; a wrong one
-  is closed, and 16 bad ones close the listener. A token is good for one session.
-- **What the link may do is unchanged.** The first channel is still `auth`
-  (pairing, Mac identity pin): a connection that passes the token but is not a
-  paired phone gets `unpaired` on every channel, exactly as on WireGuard.
-- **Confidentiality and integrity come from Tailscale.** The TCP bytes are not
-  encrypted by cmux; Tailscale's WireGuard encrypts them between the two
-  devices' nodes. Anyone the person lets onto their tailnet can reach the
-  listener's port during those 30 s, but not without the token, and not past
-  `auth`. The hub sees the token (as it sees `wg-init` keys today): a hub that
-  also sat on the person's tailnet could connect, and still not pass `auth`.
-- **Fall back to WireGuard** (off by default) dials the built-in transport when
-  Tailscale is off on either side; it is the same WireGuard path as the default,
-  nothing new.
-- **Debug `CMUX_MOBILE_DEV_TAILSCALE=on|off`** only changes what the phone
-  believes about its own Tailscale state (Settings row, dial refusal); it is
-  compiled out of Release.
-
-| Rule 2 question | Answer |
-| --- | --- |
-| Executes commands or opens content on local objects? | No. It changes how the link's bytes travel, not what the link may do; `auth` still gates every channel. |
-| Mutates or destroys objects the session does not own? | No. The listener serves one admitted session and closes. |
-| Reads local state the remote should not see? | No. The hub sees a random token and `ip:port` tailnet addresses, which reveal no more than `wg-init` endpoints do. |
-
-Decision for the person (Leo, `tbd-leo`): whether a link may rely on Tailscale's
-encryption instead of cmux's own. Recommendation: yes, as an opt-in mode the
-person picks, since Tailscale's WireGuard gives the same guarantees between the
-two nodes and pairing still authenticates the phone.
-
 ## Media lane: browser video as RTP (WebRTC track or WireGuard UDP)
 
 The media lane (PROTOCOL.md "Media lane") adds a way for bytes to travel, not
@@ -1010,8 +966,6 @@ mirror test checks the commands, the resource operations and their params):
 | `set-personal-workspace` (command) | `{session_id, workspace_key, index}` only, and hostd forwards it only when the Mac's own `list-workspaces` (read on a separate connection) has that `registry_id` and that workspace `key` | Move Workspace Up / Down on a Mac with personal order (the Mac's `movePersonalWorkspace`). |
 | `notification.clear` (resource op) | `params {machine: current, session: current}`, an idempotency key | Clear All Notifications (the Mac's `clearAllNotifications`). |
 | `sidebar_layout.get` (resource op, read) | `params {machine: current, session: current}` | Which workspaces the person pinned (tiles in the Mac's pinned section). |
-| `sidebar.get` (resource op, read) | `params {machine: current, session: current}` | The sidebar document (`sidebar-doc-v1`): which workspaces the person pinned, on a Mac whose sidebar draws from it (its old `sidebar_layout` is frozen then). |
-| `sidebar.pin` / `sidebar.unpin` (resource ops) | `params.items` = exactly one workspace item id (`itm_w_<session uuid>_ws_<hex>`), an idempotency key, and hostd forwards it only when the Mac's own `list-workspaces` has that session as `registry_id` and lists that workspace | Pin / Unpin Workspace on a Mac with the sidebar document, as the Mac's own sidebar: moves the item between Pinned and its own machine section. |
 | `sidebar_layout.update` (resource op) | `params.op = {"kind":"item.remove","id":"itm_<16 base32>"}`, an idempotency key, and hostd forwards it only when a fresh `sidebar_layout.get` it reads itself has that item in `sec_pinned` with a `workspace` ref | Unpin Workspace: removes the pinned tile, as the Mac's `unpinOp`. |
 
 A `cmux.protocol/2` line was refused outright before (no `cmd`). Now hostd
@@ -1526,10 +1480,7 @@ Mobile removal work as for any paired phone. Recommendation filed on #13742.
 
 Its other half holds in every build and only removes prompts: a request from a dev iPhone app
 (`dev.cmux.mobile.<tag>`) to any Mac but its own tag's dev build (NIGHTLY, release, another tag)
-shows no prompt, banner or Dock bounce, except an app with no build space (cmux Dev
-`dev.cmux.mobile.dev`, Production `.prod`, Demo `.demo`) on a NIGHTLY, RC or release Mac, which is
-that app's own Mac and shows the usual "Allow … to connect?" prompt (2026-11-28: cmux Dev only waited
-quietly on the person's NIGHTLY, so it never connected). A quiet request waits in Settings > Mobile, where the person can still
+shows no prompt, banner or Dock bounce; it waits in Settings > Mobile, where the person can still
 allow it. Quiet requests have their own few places (`MobileHostPairPrompts.quietLimit`, the oldest
 going first) and never take one of the places that cap real prompts, so dev phones can never block
 the next real phone's prompt. A signed-in phone dials the Macs it lists, which can be another build on the same

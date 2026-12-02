@@ -22,7 +22,6 @@ public final class DaemonStore: StateResourceQueries {
     /// only the net change, once (`DaemonStore+OverlayPublication.swift`).
     public internal(set) var workspaces: [WorkspaceModel] {
         get {
-            workspaceListReads &+= 1
             access(keyPath: \.workspaces)
             return workspaceList
         }
@@ -37,7 +36,6 @@ public final class DaemonStore: StateResourceQueries {
         }
     }
     @ObservationIgnored var workspaceList: [WorkspaceModel] = []
-    @ObservationIgnored public internal(set) var workspaceListReads = 0 // tests: one read per daemon a pass (68046daecf)
     /// The list when the overlay lifted (writes held until it is back); nil otherwise.
     @ObservationIgnored var listBeforeLift: [WorkspaceModel]?
     public internal(set) var groups: [WorkspaceGroupModel] = []
@@ -60,7 +58,7 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored var savedOpenGroups: Set<TabGroupID> = []
     /// Sidebar flattening, recomputed only when order, membership, or groups change.
     public internal(set) var sidebarSections: [SidebarSection] = []
-    public internal(set) var connectionState: DaemonConnectionState = .connecting { didSet { dropGrace.note(oldValue, connectionState); noteConnected() } }
+    public internal(set) var connectionState: DaemonConnectionState = .connecting { didSet { dropGrace.note(oldValue, connectionState) } }
     public let dropGrace = DaemonDropGrace()
     /// Counts connection changes (connected, disconnected, shut down), so a
     /// reader can tell facts seen on an earlier connection from this one
@@ -69,10 +67,7 @@ public final class DaemonStore: StateResourceQueries {
     /// The identity of the last daemon that completed a handshake. Kept
     /// through a disconnect; replaced on every (re)connect, whose daemon may
     /// be a different generation or build with different capabilities.
-    public internal(set) var identity: DaemonIdentity? { didSet { sequenceFacts &+= 1 } }
-    /// Whether ``connectionState`` is `.connected`, as one flag: a per-machine liveness read
-    /// (``DaemonService/isLive``) copies no ``DaemonIdentity`` (Settings' runner watch copied one per machine per pass).
-    public private(set) var isConnected = false
+    public internal(set) var identity: DaemonIdentity?
     public internal(set) var generation: DaemonGeneration?
     public internal(set) var registryID: String?
     public internal(set) var workspaceRevision: UInt64 = 0
@@ -99,7 +94,7 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored let notificationTexts = ObservedMap<NotificationID, String>()
     @ObservationIgnored let ledgerNotificationTexts = ObservedMap<SurfaceID, String>()
     /// True once the first snapshot is applied.
-    public internal(set) var isLoaded = false { didSet { sequenceFacts &+= 1 } }
+    public internal(set) var isLoaded = false
     /// True while the tree is the daemon's launch snapshot (drawn before
     /// connecting) and no live snapshot has replaced it yet.
     public internal(set) var isProvisional = false
@@ -108,11 +103,7 @@ public final class DaemonStore: StateResourceQueries {
     /// but cannot acknowledge session events still waiting in the inbox or pump. Readers compare it with
     /// `DaemonConnection.eventSequence()` taken after a write (read-your-writes
     /// without refetching the tree).
-    public internal(set) var appliedSequence: UInt64 = 0 { didSet { sequenceFacts &+= 1 } }
-    /// Counts writes of ``appliedSequence``, ``isLoaded`` and ``identity``: a reader that must hear any of the three
-    /// move on every machine (the control publisher's sequences) observes this one value per store, not three
-    /// (176 machines in Leo's NIGHTLY, 2026-11-29: the re-arm copied every store's identity on the main thread).
-    public private(set) var sequenceFacts: UInt64 = 0
+    public internal(set) var appliedSequence: UInt64 = 0
     /// Client transaction ids the daemon echoed, newest last (bounded).
     public internal(set) var confirmedTransactions: [ClientTransactionID] = []
     /// Called once per echoed transaction id, on the main actor.
@@ -139,8 +130,6 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored public var onWorkspaceListChanged: (() -> Void)?
     /// Runs when the connection drops or the daemon shuts down (before any reconnect).
     @ObservationIgnored public var onDisconnected: (@MainActor () -> Void)?
-    /// Runs after each handshake of a new connection: the first, and every reconnect.
-    @ObservationIgnored public var onConnected: (@MainActor () -> Void)?
     /// Bookmark and conversation events (not in the tree snapshot), on the main actor.
     @ObservationIgnored public let sideEvents = DaemonSideEvents()
     /// The workspace set (`listID`s) last reported to `onWorkspaceListChanged`.
@@ -501,11 +490,6 @@ public final class DaemonStore: StateResourceQueries {
         for tab in tabsBySurface.values { tab.setAgent(self.agents.status(for: tab)) }
     }
 
-    private func noteConnected() {
-        let connected = if case .connected = connectionState { true } else { false }
-        if isConnected != connected { isConnected = connected }
-    }
-
     /// Records a completed handshake before its `.connected` event drains, so capability checks right after connect see this daemon.
     public func noteHandshake(_ identity: DaemonIdentity) {
         if self.identity != identity { self.identity = identity }
@@ -513,7 +497,7 @@ public final class DaemonStore: StateResourceQueries {
 
     /// Marks the connection failed: no retry can fix it, or it outlived the startup deadline (`DaemonStartupState.showsFailure`).
     public func markFailed(_ message: String) {
-        if connectionState != .failed(message) { connectionState = .failed(message) } // a retry's same failure notifies nobody
+        connectionState = .failed(message)
     }
 
     /// A remote machine's reconnect spent its timed retries and waits for an event only

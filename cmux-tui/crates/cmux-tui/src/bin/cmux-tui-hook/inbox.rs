@@ -80,7 +80,7 @@ pub(super) fn print_nothing(delivery: Option<Delivery>) {
 }
 
 fn print_output(value: &Value) {
-    answer_deadline::answer(|| {
+    super::answer_deadline::answer(|| {
         let mut stdout = io::stdout().lock();
         let _ = writeln!(stdout, "{value}");
         let _ = stdout.flush();
@@ -92,7 +92,7 @@ pub(super) fn deliver(delivery: Delivery, socket: &Path, terminal: Option<&str>)
         print_nothing(Some(delivery));
         return;
     };
-    let deadline = answer_deadline::within(DEADLINE);
+    let deadline = super::answer_deadline::within(DEADLINE);
     if delivery == Delivery::ContinueTurn {
         let _ = acknowledge_delivered(socket, terminal, deadline);
     }

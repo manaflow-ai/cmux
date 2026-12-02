@@ -25,6 +25,28 @@ extension WindowRules {
         }
     }
 
+    /// The rows (indices into `items`, newest first) a closed history list keeps: a page once, at its newest close.
+    /// Every row when the FFI does not answer.
+    public func newestOnce(_ items: [ClosedFacts]) -> [Int] {
+        struct Request: Encodable { var items: [ClosedFacts] }
+        struct Reply: Decodable { var keep: [Int] }
+        return call("window_close_history_once", Request(items: items), as: Reply.self)?.keep ?? Array(items.indices)
+    }
+
+    /// Every close (indices) the row of `items[target]` stands for: each close of its page, else itself.
+    public func closes(of target: Int, among items: [ClosedFacts]) -> [Int] {
+        struct Request: Encodable { var items: [ClosedFacts], target: Int }
+        struct Reply: Decodable { var closes: [Int] }
+        return call("window_close_history_closes", Request(items: items, target: target), as: Reply.self)?.closes ?? [target]
+    }
+
+    /// Cmd-Shift-T's entry (index into `entries`, newest first) for `window`: the newest that left it,
+    /// else the newest no live window owns.
+    public func newestClosed(_ entries: [OwnerFacts], window: String?) -> Int? {
+        struct Request: Encodable { var entries: [OwnerFacts], window: String? }
+        return call("window_close_history_newest", Request(entries: entries, window: window), as: Index.self)?.index
+    }
+
     /// A user's close of `tabs` (id, place before the close) from `panes` in one gesture named `token`.
     /// Nil when the FFI does not answer (nothing waits).
     public func expectClose(_ state: UndoState, token: UInt64, tabs: [(id: String, index: Int)], panes: [String],

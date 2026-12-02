@@ -310,7 +310,3 @@ impl Hub {
         }
     }
 }
-
-// A chat closed with its goal running tells its owner once (`chat_died.rs`).
-#[path = "chat_died.rs"]
-mod chat_died;

@@ -22,6 +22,12 @@ extension WindowRules {
         }
     }
 
+    /// Whether closing `tabs` together earns the undo toast; nil when the FFI does not answer.
+    public func closeToast(_ tabs: [ClosingTab]) -> Toast? {
+        struct Request: Encodable { var tabs: [ClosingTab] }
+        return call("window_close_toast", Request(tabs: tabs), as: Toast.self)
+    }
+
     /// What closing `tabs` reads first, or nil when it never asks (no live terminal, both warnings off).
     /// `answered` is false when the FFI does not answer.
     public func closeReads(_ tabs: [ClosingTab], _ warnings: Warnings) -> (reads: Reads?, answered: Bool) {

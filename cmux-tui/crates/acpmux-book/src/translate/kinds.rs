@@ -188,7 +188,6 @@ pub(super) const MUX: &[Kind] = &[
     not("mcp_connect_decision", UNREAD),
     not("mcp_connect_request", UNREAD),
     not("mcp_connect_result", UNREAD),
-    not("mcp_listed", UNREAD),
     card("memory_offer", "memoryOffer", &[("memory_resolved", "offerId")]),
     code("memory_resolved", PATCHES),
     code("message_superseded", "hides the superseded reply (State::supersede)"),

@@ -6,7 +6,7 @@ import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
-import { railFrame as drawRailTicks } from "./support/railFrame";
+import { railFrame, withRail } from "./support/railFrame";
 // These tests drive the compact (Codex) rail; the default arm draws no minimap (layout.experiment.ts).
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 
@@ -106,27 +106,11 @@ dom.window.HTMLElement.prototype.scrollTo = function (this: HTMLElement, options
 } as typeof HTMLElement.prototype.scrollTo;
 
 const { act } = await import("react");
-// The minimap places its band in the frame after a scroll event, and its list in the frame after that,
-// as a browser runs them.
-const framesAfterScroll = async () => {
-  for (let frames = 0; frames < 2; frames++)
-    await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
-};
-/// The rail's ticks drawn (support/railFrame.ts), then the frames in which it places its list at the band.
-const railFrame = async () => {
-  await drawRailTicks();
-  await act(async () => {
-    await framesAfterScroll();
-  });
-};
-const withRail = async (acted: PromiseLike<unknown>) => {
-  await acted;
-  await railFrame();
-};
+// The minimap places its band in the frame after a scroll event, as a browser runs it.
 const scrolledFrame = (target: EventTarget) =>
   act(async () => {
     target.dispatchEvent(new dom.window.Event("scroll"));
-    await framesAfterScroll();
+    await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
   });
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
@@ -356,7 +340,7 @@ test("a clicked tick keeps focus while the chat scrolls it out of the rail's win
       scroller.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -1000, bubbles: true }));
       scroller.scrollTop = 0;
       scroller.dispatchEvent(new dom.window.Event("scroll"));
-      await framesAfterScroll();
+      await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
     });
     expect(scroller.scrollTop).toBe(0);
     expect(document.querySelector(`[data-tick="0"]`)).not.toBeNull();
@@ -565,19 +549,10 @@ test("a scrolled rail hidden for lack of room comes back at its place, its rows 
   /// The pane at `height` px: the transcript measures it as a resize tells it to.
   const resize = async (height: number) => {
     viewport = height;
-    // A laid-out pane: the transcript takes a resize only from a box that has one (VirtualTranscript
-    // `measure`: a hidden view keeps its last size), and jsdom gives no element one.
-    const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
-    scroller.getClientRects = () => {
-      const box = new dom.window.DOMRect(0, 0, 1040, viewport);
-      return Object.assign([box], { item: (at: number) => (at === 0 ? box : null) }) as unknown as DOMRectList;
-    };
     await act(async () => {
       // A copy: a measure that re-renders can add or drop observers while this runs.
       for (const observer of Array.from(resizeObservers)) observer.fire();
     });
-    // The rail places a list it mounts in the frame after (ThreadMinimap.tsx `place`).
-    await railFrame();
   };
   try {
     await act(async () =>

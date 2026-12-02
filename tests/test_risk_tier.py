@@ -971,34 +971,6 @@ class GitEntriesTests(unittest.TestCase):
             self.assertIsNone(risk.git_entries(None, fork, fork))
             self.assertIsNone(risk.git_entries(repo, "main", fork))
 
-    def test_a_modified_rename_in_a_blobless_clone_stays_a_rename(self):
-        # Review F1 on cmux#67674: with the blobs missing, -M could not pair an inexact rename (a delete and an
-        # add), the patch diff after the fetch did, the split did not line up and pr mode read the files API.
-        with tempfile.TemporaryDirectory() as origin, tempfile.TemporaryDirectory() as parent:
-            self.git(origin, "init", "-q")
-            Path(origin, "a.txt").write_text("".join(f"line {n}\n" for n in range(40)))
-            self.git(origin, "add", "-A")
-            self.git(origin, "commit", "-q", "-m", "fork")
-            fork = self.git(origin, "rev-parse", "HEAD")
-            self.git(origin, "mv", "a.txt", "b.txt")
-            Path(origin, "b.txt").write_text("".join(f"line {n}\n" for n in range(40)) + "one more\n")
-            self.git(origin, "add", "-A")
-            self.git(origin, "commit", "-q", "-m", "head")
-            head = self.git(origin, "rev-parse", "HEAD")
-            self.git(origin, "config", "uploadpack.allowFilter", "true")
-            self.git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
-            clone = str(Path(parent, "clone"))
-            self.git(parent, "clone", "-q", "--filter=blob:none", "--no-checkout", f"file://{origin}", clone)
-            blob = self.git(clone, "rev-parse", f"{head}:b.txt")
-            lacks = subprocess.run(["git", "-C", clone, "cat-file", "-e", blob], capture_output=True,
-                                   env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
-            self.assertNotEqual(lacks.returncode, 0)  # the clone starts without the head's blob
-            got = risk.git_entries(clone, fork, head)
-        self.assertIsNotNone(got)
-        self.assertEqual([(e["filename"], e["status"], e.get("previous_filename")) for e in got],
-                         [("b.txt", "renamed", "a.txt")])
-        self.assertIn("+one more", got[0]["patch"])
-
     def test_pr_mode_with_the_clone_makes_no_files_call(self):
         with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as tmp:
             fork, head = self.fixture(repo)

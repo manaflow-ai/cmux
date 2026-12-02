@@ -1,10 +1,12 @@
-// The chat header's top right: quick actions (quickActions.ts decides which show, their order and
-// toggle vs open; default Changes while it applies, then Terminal and Browser, which split the pane in
-// the chat's folder; Browser always opens a blank browser, the local page is Preview's), the summary
-// (Sources) button whose popover also opens the last turn's changes, and the "..." chat menu, which
-// starts with the quick actions not shown as buttons. Before them: the branch's pull request with its
-// checks (cx-tcwj; PullRequestChip.tsx), when found. Every control renders at final size from the
-// first frame; data fills in place.
+// The chat header's top right: the quick actions (quickActions.ts: which show, in which order, and
+// whether each toggles or opens; by default Changes, while it applies, then Terminal and Browser, which
+// split the pane in the chat's folder and toggle, as in T3 Chat and ChatGPT; Browser always opens a
+// blank browser, and the chat's local page is Preview's, a button or a "..." row); the
+// summary (Sources) button, whose popover also opens the last turn's changes; and the "..." chat menu,
+// which starts with the quick actions not shown as buttons ([+] New tab, which reads Hide tabs in place,
+// Files and Split Down; each while it applies). Before them, the chat branch's pull request with its
+// checks (cx-tcwj, Codex desktop's PR chip; PullRequestChip.tsx), when the App found one. Every control
+// renders from the first frame at its final size; data fills in place.
 import { KeyHint } from "../../../ui/KeyHint";
 import {
   memo,
@@ -35,7 +37,7 @@ import { menuLetter, type MenuTyping } from "./menuLetters";
 import { HEADER_ACTIONS } from "./headerActions";
 import { headerQuickTools, type HeaderQuickTool } from "./headerQuickTools";
 import { headerRelevance } from "./headerRelevance";
-import { HEADER_FOLD_PANEL, useHeaderFold } from "./headerOverflow";
+import { useHeaderFold } from "./headerOverflow";
 import { nativeChatMenu, nativeCustomizeMenu } from "./nativeMenuBindings";
 import { HEADER_SYMBOLS } from "./headerSymbols";
 import { useNativeRowTools, type NativeRowToolsHost } from "./useNativeRowTools";
@@ -97,17 +99,20 @@ import {
   type GlassToolbarLook,
 } from "./glassToolbar.experiment";
 
-/// Redraws only when what the pane hands it changes. The pane renders on every snapshot and builds
-/// the callbacks, native row options, Needs you button and menu inline, so the header re-rendered
-/// with nothing changed (bench/delta-renders.bench.ts). Props go through stableProps.ts: callbacks
-/// are stable and call the newest one; equal option objects or elements keep identity. Menu rows and
-/// the summary button are read during render, so they are read here on each pane render.
-/// `chat` names the chat the props are for: on a switch every callback is new, so an open menu runs
-/// the chat it opened for (via guardedChatMenu), never the new one.
+/// The header's tools, drawn again only when what the pane hands them changes. The pane renders on
+/// every snapshot it draws and builds the header's callbacks, its native row's options, the Needs you
+/// button and the menu inline, so the header rendered on each pane render with nothing in it changed
+/// (bench/delta-renders.bench.ts). Its props go through
+/// stableProps.ts: a callback is a stable function that calls the pane's newest one, an option object
+/// or element with the same parts is the one given before. The menu's rows and the summary button are
+/// read while the header renders, so they are read here on each pane render and hand over a change.
+/// `chat` names the chat the props are for: on a switch every callback is new, so a menu kept open
+/// across it runs the chat it opened for (through that chat's guardedChatMenu), never the new one's.
 export function ChatHeaderTools({ chat, ...props }: ChatHeaderToolsProps & { chat?: string }) {
   // A web row whose menu surely has rows reads them only as it opens (ChatMenu's `items`), so the
-  // pane's render builds none: chatMenuItems cost ~6.5 ms per attach render, twice. The native row
-  // publishes its rows, and a maybe-empty menu is drawn disabled, so those read them every render.
+  // pane's render builds none: chatMenuItems was ~6.5 ms of each attach's renders, twice (here and
+  // in the view). The native row publishes its rows, and a menu that may be empty is drawn
+  // disabled, so those still read them on every render.
   const lazyMenu = props.menuHasRows === true && props.nativeRowTools?.enabled !== true;
   const stable = useStableProps(
     props,
@@ -160,26 +165,26 @@ function ChatHeaderToolsView({
   glass,
   onSearch,
 }: {
-  /// Terminal and Browser run their split with the quick action's mode; `toggle` closes the split this
-  /// button opened if still there.
+  /// Terminal and Browser run their split with the quick action's mode: the App opens it, or for
+  /// `toggle` closes the split this button opened when it is still there.
   onTerminal: (mode: QuickActionMode) => void;
-  /// Split Down runs a terminal split under the chat (Quick Chat's panel has none).
+  /// Split Down runs a terminal split under the chat the same way (Quick Chat's panel has none).
   onSplitDown?: (mode: QuickActionMode) => void;
   onBrowser: (mode: QuickActionMode) => void;
   /// Whether the chat edited files: Changes shows then, and while its diff is open.
   hasChanges?: boolean;
-  /// Changes runs the diff viewer with the quick action's mode.
+  /// Changes runs the diff viewer with the quick action's mode, as Terminal and Browser run their split.
   onChanges?: (mode: QuickActionMode) => void;
-  /// Files runs the chat folder's tree with the quick action's mode; absent (remote chat), Files hides.
+  /// Files runs the tree of the chat's folder with the quick action's mode; without it (a remote chat) Files hides.
   onFiles?: (mode: QuickActionMode) => void;
-  /// The local page the last turn started or mentioned: Preview shows then, and while its page is open.
+  /// The local page the chat's last turn started or mentioned: Preview shows then, and while its page is open.
   previewUrl?: string;
-  /// Preview opens `url` beside the chat; a click that closes it may name none.
+  /// Preview opens `url` beside the chat with the quick action's mode; a click that closes it may name none.
   onPreview?: (url: string | undefined, mode: QuickActionMode) => void;
-  /// Whether the side panes show: [+] New tab reads Hide tabs in the same spot.
+  /// Whether the panes beside the chat show: [+] New tab reads Hide tabs, in the same spot.
   sideTabs?: boolean;
   onSideTabs?: () => void;
-  /// Pointer reached the tools: the App rereads the layout so [+] reads right before a click.
+  /// The pointer reached the tools: the App rereads the layout, so [+] reads right before a click.
   onPointerEnter?: () => void;
   /// The right-click menu changed the quick actions: the App saves them to `agent-pane/layout.json`.
   onCustomize?: (list: readonly QuickAction[]) => void;
@@ -188,22 +193,22 @@ function ChatHeaderToolsView({
   summary: ReactNode | ((native: boolean) => ReactNode);
   /// The menu's rows, read when it opens.
   menu: () => ChatMenuItem[];
-  /// The menu has rows whatever the chat's state (chatMenuHasRows): without the native row, the header
-  /// reads them only when the menu opens.
+  /// The menu has rows whatever the chat's state (chatMenuHasRows): a header without the native row
+  /// then reads them only when the menu opens, never while it renders.
   menuHasRows?: boolean;
   /// Runs before the menu opens; the menu shows once it settles.
   onMenuOpen?: () => Promise<unknown>;
-  /// A row whose children show open (the palette's Continue In…); `onExpanded` clears it.
+  /// A row with children to show open (the palette's Continue In…); `onExpanded` clears it.
   expand?: string;
   onExpanded?: () => void;
-  /// The pull request chip (default on); a subagent's pane draws none, the PR being the chat's.
+  /// The pull request chip (default on); a subagent's own pane draws none: the pull request is the chat's.
   pullRequestChip?: boolean;
-  /// Merge on the PR chip (cx-ncc.77.4): merges that PR; rejects with why not.
+  /// Merge on the PR chip (cx-ncc.77.4): merges that pull request; rejects with why not.
   onMergePullRequest?: (pullRequest: { number: number; url: string }) => Promise<MergeResult>;
   onPullRequestAction?: PullRequestAction;
   pullRequestScope?: string;
-  /// The chat's folder on this Mac and its `git.status`: shows a worktree chat's branch (cx-lyqio.3b),
-  /// reread when `statusKey` changes.
+  /// The chat's folder on this Mac and its `git.status`: a worktree chat's branch shows (cx-lyqio.3b),
+  /// read again when `statusKey` changes.
   folder?: string;
   readStatus?: (cwd: string) => Promise<unknown>;
   statusKey?: unknown;
@@ -211,32 +216,33 @@ function ChatHeaderToolsView({
   onApplyWorktree?: (key: string) => Promise<unknown>;
   /// Remove on the worktree pill (cx-lyqio.5): `git.worktree.remove` for the chat's session.
   onRemoveWorktree?: (key: string, discard: boolean) => Promise<unknown>;
-  /// Session Info's toggle (Debug Settings `agent.sessionInfo`, session-info/SessionInfo.tsx): when set,
-  /// the right-side panel toggle replaces the summary, as the first icon.
+  /// Session Info's toggle (Debug Settings `agent.sessionInfo`, session-info/SessionInfo.tsx): with it,
+  /// the right-side panel's toggle in the summary's place, the first of the icons.
   sessionInfo?: ReactNode;
-  /// The Needs you inbox (needsYou/NeedsYou.tsx), right after the panel toggle so that stays first.
+  /// The Needs you inbox (needsYou/NeedsYou.tsx), right after the panel toggle, so the toggle stays
+  /// the first of the top-right icons.
   inbox?: ReactNode;
   /// Whether the inbox has open asks: the three controls draw it only then (headerTrio.ts).
   inboxRelevant?: boolean;
   /// The three controls' New button (headerTrio.ts): which kinds the chat can make now, and making one.
   newButton?: { available: Partial<Record<NewKind, boolean>>; make: (kind: NewKind) => void };
-  /// The layout when the gallery picks one; else the App's (`agentChat.headerControls`).
+  /// The layout, when the gallery picks one; else the App's (`agentChat.headerControls`).
   controls?: HeaderControls;
-  /// Only the migrated icons; the host offers this while its native tab row is visible.
+  /// Only the migrated icons; the host offers this opt-in while its native tab row is visible.
   nativeRowTools?: NativeRowToolsHost;
-  /// Needs You's native menu data; the web inbox stays the source while native tools are off.
+  /// Needs You's native menu data; the web inbox remains the source while native tools are off.
   nativeNeedsYou?: NativeRowNeedsYou;
   /// The chat's turn runs: with a motion style, Changes carries the activity dot (headerMotion.ts).
   working?: boolean;
-  /// The motion style when the gallery picks one; else the App's (`agentChat.headerMotion`).
+  /// The motion style, when the gallery picks one; else the App's (`agentChat.headerMotion`).
   motion?: HeaderMotionStyle;
-  /// The glass toolbar's look when the gallery picks one; else the user's switch
-  /// (`experiments.glassToolbarGroups`, off by default) and its arm.
+  /// The glass toolbar's look, when the gallery picks one; else the person's switch
+  /// (Settings > Advanced > Experiments, `experiments.glassToolbarGroups`, off by default) and its arm.
   glass?: GlassToolbarLook | "off";
   /// The glass toolbar's search chip: the command palette's chats page (`agentPane.searchChats`, ⌘K).
   onSearch?: () => void;
 }) {
-  // Debug measurement (acpmuxPerf): committed header renders (perf.ts `renders`).
+  // Debug measurement (acpmuxPerf): the header's committed renders (perf.ts `renders`).
   useCountedRender("header");
   const t = useT();
   const terminalKey = useShortcut(HEADER_ACTIONS.terminal);
@@ -244,13 +250,15 @@ function ChatHeaderToolsView({
   const browserKey = useShortcut(HEADER_ACTIONS.browser);
   const changesKey = useShortcut(HEADER_ACTIONS.changes);
   const searchKey = useShortcut(SEARCH_CHATS_ACTION);
-  // The glass toolbar (glassToolbar.experiment.ts): only with its switch on or a gallery pick. Keep
-  // publishing the native tools so the experiment never moves controls from Swift into the web page.
+  // The glass toolbar (glassToolbar.experiment.ts): only with its switch on, or a gallery's pick.
+  // Its visual treatment belongs to the host row too; keep publishing the native tools so the
+  // header never moves its controls from Swift into the web page when the experiment is enabled.
   const glassSwitch = useExperimentSwitch(GLASS_TOOLBAR_SWITCH);
   const glassLook = glass ?? (glassSwitch ? experimentArm(glassToolbarLook) : "off");
   const { lit, pullRequest, headerControls, headerMotion, headerIcons: iconsPicked, topRightLayout } = useHeaderState();
   const style = motion ?? headerMotion;
-  // The glass capsule holds every split action (Split Down and New tab too); the saved list is unchanged.
+  // The glass capsule holds every split action (Split Down and New tab too, which the plain row keeps in
+  // "..." by default); the saved list itself is not changed.
   const savedActions = useQuickActions();
   const actions =
     glassLook === "off"
@@ -287,9 +295,10 @@ function ChatHeaderToolsView({
   // The right-clicked button, read as the menu opens.
   const target = useRef<QuickActionId>(undefined);
   const [menuTarget, setMenuTarget] = useState<QuickActionId>();
-  // Quick actions without a button, at the top of "...": each while it would show as a button; Changes
-  // is listed with its button too. Built when "..." reads its rows, after the App's tab refresh
-  // (onMenuOpen): this render's props, and the splits as the App last pushed them.
+  // The quick actions without a button, at the top of "...": each while it would show as a button.
+  // Changes is listed there with its button too.
+  // Built when "..." reads its rows, after the App's tab state refresh (onMenuOpen): the props of this
+  // render, and the lit splits as the App last pushed them.
   const paneView = usePaneView();
   const live = useRef({
     actions,
@@ -303,12 +312,7 @@ function ChatHeaderToolsView({
     onFiles,
     onSplitDown,
     overflow: [] as HeaderQuickTool[],
-    // The folded panel toggle (Session Info or summary), clicked from its "..." row: the hidden button itself.
-    panelFolded: false,
   });
-  // Declared before "..."'s rows, which a published (native) menu builds during render and which read
-  // the folded panel toggle from it.
-  const toolsRef = useRef<HTMLDivElement>(null);
   live.current = {
     actions,
     tabTools,
@@ -321,7 +325,6 @@ function ChatHeaderToolsView({
     onFiles,
     onSplitDown,
     overflow: live.current.overflow,
-    panelFolded: live.current.panelFolded,
   };
   const foldedRows = (): ChatMenuItem[] => {
     const {
@@ -336,38 +339,22 @@ function ChatHeaderToolsView({
       onFiles,
       onSplitDown,
       overflow,
-      panelFolded,
     } = live.current;
     if (!tabTools) return [];
-    // The panel toggle folds last, so its row leads "..." above earlier-folded quick actions.
-    const panel = panelFolded ? toolsRef.current?.querySelector<HTMLElement>(".acpmux-header-panel-toggle") : null;
-    const panelRow: ChatMenuItem[] = panel
-      ? [
-          {
-            key: "quick-panel",
-            label: panel.getAttribute("aria-label") ?? "",
-            icon: "view.list.short",
-            onSelect: () => panel.click(),
-          },
-        ]
-      : [];
     const { lit } = headerState(paneView);
     const shownIds = new Set(actions.map((action) => action.id));
-    // Buttons the pane is too narrow for come first, in order; Changes keeps its own row below.
-    const folded: ChatMenuItem[] = [
-      ...panelRow,
-      ...overflow
-        .filter((tool) => tool.id !== "changes")
-        .map((tool) => ({
-          key: `quick-${tool.id}`,
-          label: tool.label,
-          icon: tool.icon,
-          shortcutAction: (HEADER_ACTIONS as Record<string, string | undefined>)[tool.id],
-          disabled: !tool.run,
-          onSelect: () => tool.run?.(),
-        })),
-    ];
-    // Changes stays in "..." beside its button, as in the Codex and Claude apps (hq#2569 item 4).
+    // The buttons the pane is too narrow for come first, in their order: Changes keeps its own row below.
+    const folded: ChatMenuItem[] = overflow
+      .filter((tool) => tool.id !== "changes")
+      .map((tool) => ({
+        key: `quick-${tool.id}`,
+        label: tool.label,
+        icon: tool.icon,
+        shortcutAction: (HEADER_ACTIONS as Record<string, string | undefined>)[tool.id],
+        disabled: !tool.run,
+        onSelect: () => tool.run?.(),
+      }));
+    // Changes stays in "..." beside its button, as in the Codex and Claude apps' chat menus (hq#2569 item 4).
     if (onChanges && (hasChanges || lit.includes(HEADER_ACTIONS.changes)))
       folded.push({
         key: "quick-changes",
@@ -426,9 +413,9 @@ function ChatHeaderToolsView({
     onSideTabs,
     t,
   });
-  // A consolidated layout from Debug Settings (`agentChat.topRight.consolidate`) beats the contextual
-  // styles, which apply to the plain row; the three controls and glass toolbar draw their own. The native
-  // row never draws one, so it keeps the contextual style.
+  // A consolidated layout picked in Debug Settings (`agentChat.topRight.consolidate`) wins over the
+  // contextual styles, which apply to the plain row; the three controls and the glass toolbar draw their own.
+  // The native row never draws a consolidated layout, so it keeps the contextual style picked.
   const layoutPicked =
     topRightLayout !== "row" &&
     nativeRowTools?.enabled !== true &&
@@ -438,13 +425,13 @@ function ChatHeaderToolsView({
     actions.length > 0;
   const headerIcons =
     glassLook === "off" && (controls ?? headerControls) !== "trio" && !layoutPicked ? iconsPicked : "standard";
-  // Contextual styles draw only icons relevant to the chat now (headerRelevance.ts).
+  // The contextual styles draw only the icons relevant to the chat now (headerRelevance.ts).
   const relevance = headerRelevance({ style: headerIcons, tools, lit, previewUrl });
   const customize = onCustomize
     ? new Map(tools.map(({ id }) => [id, nativeCustomizeMenu(customizeItems(actions, id, onCustomize, t, true))]))
     : undefined;
-  // The native row's "..." is built now, so its dormant icons go in first; the web row resets this
-  // below. `standard` keeps today's order.
+  // The native row's "..." is built now, so its dormant icons go in before it is; the web row resets
+  // this below once it knows what folds. `standard` keeps today's order untouched.
   if (headerIcons !== "standard") live.current.overflow = relevance.dormant;
   const chatRows = menuHasRows && nativeRowTools?.enabled !== true ? undefined : rows();
   const chatMenu = chatRows && nativeChatMenu(chatRows);
@@ -482,7 +469,7 @@ function ChatHeaderToolsView({
                 glass: glassLook !== "off",
               },
               runMenu: chatMenu.invoke,
-              // Reserve the chat menu before the variable check and ask lists spend the budget.
+              // The chat menu is reserved before the variable check and ask lists spend the budget.
               menuPriority: "fixed" as const,
             },
           ]
@@ -501,12 +488,13 @@ function ChatHeaderToolsView({
     browser: browserKey,
     changes: changesKey,
   };
-  // The three controls (headerTrio.ts): "...", panel toggle and New, web row only. Quick actions wait
-  // in "..."; Terminal, Browser and [+] are New's.
+  // The three controls (headerTrio.ts): "...", the panel toggle and New, on the web row only. The quick
+  // actions wait in "..."; Terminal, Browser and [+] are New's.
   const trio =
     glassLook === "off" && (controls ?? headerControls) === "trio" && !native && tabTools && newButton !== undefined;
-  // A consolidated layout draws its own web controls instead of the row's buttons. The native tab row
-  // keeps its tools (nativeRowStaysNative.test.ts); glass toolbar and three controls keep their layout.
+  // A consolidated layout (Debug Settings `agentChat.topRight.consolidate`) draws its own web controls in
+  // place of the web row's buttons. The native tab row keeps its tools (nativeRowStaysNative.test.ts), and
+  // the glass toolbar and the three controls, when picked, keep their own layout.
   const consolidated =
     topRightLayout !== "row" &&
     !native &&
@@ -517,26 +505,17 @@ function ChatHeaderToolsView({
       ? topRightLayout
       : undefined;
   // A pane too narrow for every button folds the trailing ones into "..." instead of cutting them off.
+  const toolsRef = useRef<HTMLDivElement>(null);
   const webButtons = !native && !trio && tabTools && actions.length > 0;
   // The plain row's own buttons: a consolidated layout draws its set instead.
   const rowButtons = webButtons && !consolidated;
   // Peek draws the rest hidden at the row's leading end, shown on hover; the native row has no hover
-  // layer, so they wait in "..." as in `contextual`.
+  // layer of its own, so there they wait in "..." as in `contextual`.
   const peek = headerIcons === "contextualPeek" && !native;
   // Peek's dormant icons take room too: a narrow pane folds them first, then the trailing shown ones.
   const candidates = peek ? [...relevance.shown, ...relevance.dormant] : relevance.shown;
-  // Fold order (Leo, 2026-11-29: "its browser icon then terminal icon should gradually just shrink out of view,
-  // leaving only the session info, then leaving only hte ellipsis"): trailing quick action first (Browser,
-  // then Terminal), then the panel toggle, never "...".
-  const hasPanel = !native && (Boolean(sessionInfo) || Boolean(summary));
-  const foldOrder = rowButtons
-    ? [...candidates.map((tool) => tool.id).reverse(), ...(hasPanel ? [HEADER_FOLD_PANEL] : [])]
-    : [];
-  const fold = useHeaderFold(toolsRef, foldOrder);
-  const quickFold = Math.min(fold, candidates.length);
-  const panelFolded = rowButtons && hasPanel && fold > candidates.length;
-  live.current.panelFolded = panelFolded;
-  const drawn = new Set(rowButtons ? candidates.slice(0, candidates.length - quickFold) : []);
+  const fold = useHeaderFold(toolsRef, rowButtons ? candidates.length : 0);
+  const drawn = new Set(rowButtons ? candidates.slice(0, candidates.length - fold) : []);
   const folded = rowButtons ? candidates.filter((tool) => !drawn.has(tool)) : [];
   // Dormant icons wait at the top of "..." unless Peek draws them.
   live.current.overflow = trio
@@ -546,7 +525,7 @@ function ChatHeaderToolsView({
       : [...relevance.dormant, ...folded];
   const shown = relevance.shown.filter((tool) => drawn.has(tool));
   const shownIds = shown.map((tool) => tool.id);
-  // Motion styles (headerMotion.ts): the default `still` adds nothing.
+  // Motion styles (headerMotion.ts): `still`, the default, adds nothing to the buttons.
   useIconArrivals(toolsRef, style, shownIds);
   const cue = motionCues(style) ? activityCue(shownIds, { working, hasChanges }) : undefined;
   const morphs = motionMorphs(style);
@@ -557,10 +536,10 @@ function ChatHeaderToolsView({
     clearTimeout(intent.current);
     setPreview(undefined);
   };
-  // With every quick action folded the group is not rendered: an empty group still took a row gap.
+  // With every quick action folded the group is not rendered: an empty group still took a gap in the row.
   const renderTool = (tool: HeaderQuickTool) => {
     const shortcut = tool.title ? undefined : shortcuts[tool.id];
-    // Glass capsule buttons may carry their name and keycap (glassToolbar.experiment.ts arms).
+    // The glass capsule's buttons may carry their name and keycap (glassToolbar.experiment.ts arms).
     const inCapsule = glassLook !== "off" && GLASS_CAPSULE_ACTIONS.has(tool.id);
     const keycap = inCapsule && glassLook !== "groups" ? shortcut : undefined;
     return (
@@ -568,12 +547,12 @@ function ChatHeaderToolsView({
         key={tool.id}
         data-quick-action={tool.id}
         type="button"
-        // A single round button and the capsule are `.ui-glass` surfaces drawn by the lens; the capsule's
-        // buttons are glyphs on its glass.
+        // A single round button and the capsule are `.ui-glass` surfaces, so the lens draws them; the
+        // capsule's own buttons are glyphs on its glass.
         className={glassLook !== "off" && !inCapsule ? "acpmux-header-tool ui-glass" : "acpmux-header-tool"}
         aria-label={tool.label}
         aria-pressed={tool.pressed}
-        // The morph's hover preview replaces the tooltip so they never stack.
+        // The morph's hover preview stands in for the tooltip, so the two never stack.
         {...(morphs ? {} : tooltipProps(tool.title ?? tool.label, shortcut))}
         onPointerEnter={
           morphs
@@ -617,12 +596,12 @@ function ChatHeaderToolsView({
   ) : (
     webButtons && shown.length > 0 && shown.map(renderTool)
   );
-  // In contextual styles an inbox with no open asks is dormant too.
+  // The inbox with no open asks is dormant too in the contextual styles.
   const inboxDormant = headerIcons !== "standard" && !inboxRelevant;
   const dormantTools = peek ? relevance.dormant.filter((tool) => drawn.has(tool)).map(renderTool) : [];
   const dormant =
     peek && (dormantTools.length > 0 || (inboxDormant && inbox)) ? (
-      // At the leading end, so resting icons never move when these fade in.
+      // At the leading end, so the icons at rest never move when these fade in.
       <div className="acpmux-header-tool-group acpmux-header-dormant" data-header-dormant="">
         {inboxDormant && inbox}
         {dormantTools}
@@ -648,9 +627,10 @@ function ChatHeaderToolsView({
         triggerClassName={glassLook !== "off" ? "acpmux-header-tool acpmux-header-more ui-glass" : undefined}
       />
     );
-  // The glass toolbar: leading singles (panel toggle, summary, Needs You, Changes, Files, Preview) as
-  // round glass buttons, split actions in one capsule, "..." round, search chip last. The fold above
-  // still applies; header.css drops labels and keycaps first.
+  // The glass toolbar: the leading singles (the panel toggle, the summary, Needs You, Changes, Files,
+  // Preview) as round glass buttons, the split actions in one glass capsule, "..." round, and the
+  // search chip last, as a window toolbar's search sits at its end. The fold above still applies:
+  // a narrow pane folds the trailing buttons into "...", and header.css drops labels and keycaps first.
   if (glassLook !== "off") {
     const singles = shown.filter((tool) => !GLASS_CAPSULE_ACTIONS.has(tool.id));
     const grouped = shown.filter((tool) => GLASS_CAPSULE_ACTIONS.has(tool.id));
@@ -716,7 +696,6 @@ function ChatHeaderToolsView({
       data-motion-mode={style === "still" ? undefined : motionMode()}
       data-activity={cue?.cue}
       data-activity-on={cue?.on}
-      data-header-fold-panel={panelFolded ? "" : undefined}
     >
       {preview && <HeaderToolPreview target={preview} />}
       {dormant}
@@ -733,8 +712,8 @@ function ChatHeaderToolsView({
       {buttons ? (
         <div className="acpmux-header-tool-group acpmux-header-tool-group-actions">
           {onCustomize ? (
-            // Only the buttons: the summary and menu popups are portaled, and right-clicks inside them reach
-            // this host through React.
+            // Only the buttons: the summary's and the menu's popups are portaled, and a right-click
+            // inside them reaches this host through React.
             <ContextMenu
               className="acpmux-header-customize"
               items={customizeItems(actions, menuTarget, onCustomize, t)}
@@ -762,8 +741,8 @@ function ChatHeaderToolsView({
   );
 }
 
-/// Quick actions that show whatever the chat holds (Changes and Preview need edits or a page, Files a
-/// local folder).
+/// The quick actions that show whatever the chat holds (Changes and Preview need edits or a page,
+/// Files a folder on this Mac).
 const ALWAYS_SHOWN: ReadonlySet<QuickActionId> = new Set(["terminal", "splitDown", "browser", "newTab"]);
 
 const QUICK_ACTION_NAMES: Record<QuickActionId, StringKey> = {
@@ -777,8 +756,9 @@ const QUICK_ACTION_NAMES: Record<QuickActionId, StringKey> = {
 };
 
 /// The header's right-click menu (cx-00n1, Claude Code desktop's toolbar customization): for the
-/// clicked button, Move Left/Right and toggle-vs-open ([+] New tab always toggles); then every quick
-/// action, checked while shown; then Reset. The last always-shown button cannot be hidden.
+/// right-clicked button, Move Left/Right and whether a click toggles its panel or opens another
+/// ([+] New tab always toggles); then every quick action, checked while shown; then Reset. The last
+/// button always shown (Terminal, Browser, Split Down, New tab) cannot be hidden: the menu opens on the buttons.
 function customizeItems(
   list: readonly QuickAction[],
   target: QuickActionId | undefined,
@@ -872,12 +852,12 @@ export function ChatMenu({
   nativeOpen?: (row?: string) => Promise<unknown>;
   expand?: string;
   onExpanded?: () => void;
-  /// Optional trigger content for another header control (ThreadTitle); menu behavior stays shared.
+  /// Optional trigger content for another header control (ThreadTitle); the menu behavior stays shared.
   trigger?: ReactNode;
   triggerClassName?: string;
   triggerLabel?: string;
   triggerTitle?: string;
-  /// `null` leaves this menu out of the picker registry (a title menu is not the actions picker).
+  /// `null` leaves this menu out of the picker registry (a title menu is not the header actions picker).
   registerPickerLabel?: string | null;
 }) {
   const t = useT();
@@ -899,8 +879,8 @@ export function ChatMenu({
     const generation = ++opening.current;
     const apply = () => {
       if (generation !== opening.current) return;
-      // `onOpen` may rerender before it settles; read the latest factory after the await so a title menu
-      // never commits the previous chat's targets.
+      // `onOpen` refreshes native state and may rerender before its promise settles. Read the
+      // latest factory after that await so a title menu never commits the previous chat's targets.
       setRows(itemsRef.current());
       setOnly(row);
       setOpen(true);
@@ -913,8 +893,8 @@ export function ChatMenu({
       });
       return;
     }
-    // Open on the press; refresh native availability in place. A delayed response must never postpone
-    // the menu or reopen it after dismissal or unmount.
+    // Open on the press. Refresh native availability in place; a delayed response must never
+    // postpone the menu or reopen it after dismissal or unmount.
     apply();
     void onOpen?.()
       .catch(() => undefined)
@@ -927,7 +907,7 @@ export function ChatMenu({
     showRef.current(expand);
     onExpanded?.();
   }, [expand, onExpanded]);
-  // Automation and captures open it by label, as a click does (pickerOpeners.ts).
+  // Automation and captures open it by its label, as a click does (see pickerOpeners.ts).
   const label = t("chatMenu.open");
   const parked = useContext(ChatViewParked);
   useEffect(() => {
@@ -942,8 +922,8 @@ export function ChatMenu({
   };
   const focused = only ? rows.find((row) => row !== "separator" && row.key === only) : undefined;
   const children = focused && focused !== "separator" ? focused.children : undefined;
-  // A row's `accelerator` letter (never drawn) picks it, like the title menu's R, F, A, D; ignored when
-  // the key is text (menuLetters.ts: field, editor, IME, typeahead).
+  // A row's letter (`accelerator`, never drawn) picks it, as the title menu's R, F, A, D; never a
+  // key that is text (menuLetters.ts: a field, an editor, an IME composition, the typeahead).
   const typing = useRef<MenuTyping>({ last: 0 });
   const shortcutRows = children ?? rows;
   const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -1020,8 +1000,8 @@ function ChatMenuRow({ item }: { item: Exclude<ChatMenuItem, "separator"> }) {
   );
 }
 
-/// A submenu's rows: each run with `checked` is one radio group (Transcript view's Normal, Thinking,
-/// Verbose), others plain, with a line above each `separatorBefore`.
+/// A submenu's rows: each run of rows with `checked` is one radio group (Transcript view's Normal,
+/// Thinking, Verbose), the others plain rows, with a line above each `separatorBefore`.
 function childRows(children: readonly ChatMenuChild[]): ReactNode[] {
   const nodes: ReactNode[] = [];
   for (let index = 0; index < children.length;) {
@@ -1067,7 +1047,7 @@ function ChatMenuChoice({ rows }: { rows: readonly ChatMenuChild[] }) {
   );
 }
 
-/// A row that flips on or off; the menu stays open, so the row keeps its own state.
+/// A row that flips on or off; the menu stays open, so the row keeps its own state after a flip.
 function ChatMenuToggleRow({ child }: { child: ChatMenuChild }) {
   const [on, setOn] = useState(child.on ?? false);
   return (

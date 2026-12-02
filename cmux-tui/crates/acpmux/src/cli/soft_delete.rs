@@ -101,6 +101,6 @@ fn render(v: &Value) -> String {
         .collect()
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "soft_delete_tests.rs"]
 mod tests;

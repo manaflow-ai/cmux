@@ -46,18 +46,10 @@ tui_target="$(cd "$root/cmux-tui" && cargo metadata --locked --no-deps --format-
 sim_target="$(cd "$crate" && cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
 sim="$sim_target/release/coord-sim"
 acpmux_exe="${acpmux_bin:-$tui_target/release/acpmux}"
+keep="${FAST_CHECKS_OUT:+$FAST_CHECKS_OUT/acpmux-slope}"
 work="$(mktemp -d /tmp/acpmux-slope.XXXXXX)"
-trap 'rm -rf "$work"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 chmod 700 "$work"
-out="$work/out"
-# Each run gets its own folder under the kept output: a second run in the same
-# job must not read the last run's daemon.pid and sample a daemon that is gone.
-if [[ -n "${FAST_CHECKS_OUT:-}" ]]; then
-  mkdir -p "$FAST_CHECKS_OUT/acpmux-slope"
-  out="$(mktemp -d "$FAST_CHECKS_OUT/acpmux-slope/run.XXXXXX")"
-fi
+out="${keep:-$work/out}"
 mkdir -p "$out"
 shape="$crate/shapes/leo-peak.json"
 have_perf=0

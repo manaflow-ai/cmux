@@ -17,11 +17,10 @@ python3 -I cmux-next-ios/FlowSuite/select_flows.py --base origin/feat-cmux-next 
 python3 -I cmux-next-ios/FlowSuite/test_select_flows.py      # includes --check
 ```
 
-Each `--sim-args` line is the arguments for one simulator run. `scripts/ci/ios-sim-run` takes `cmux-ci run`'s
-flags, runs the step on a warm ios-live slot (no fleet queue) and falls back to the fleet when no slot is free:
+Each `--sim-args` line is the arguments for one fleet simulator run:
 
 ```bash
-scripts/ci/ios-sim-run --ref SHA --key NAME-SHA \
+cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA --key NAME-SHA \
   --arg test --arg only=A,B --arg ui=C,D --artifact artifacts/ios-sim/evidence.zip
 ```
 
@@ -99,6 +98,3 @@ Full rows (why each was not caught, evidence): [REGRESSIONS-2026-11.md](REGRESSI
 | 15 | App stops compiling: LocalLinkBrowser captured var (PR audit) | cmux#53717 | cmux#55156 | compile-app-and-tests | build-for-testing | yes |
 | 16 | Slow chat history never shows "Loading chat…" (PR audit) | cmux#51591 | cmux#54975 | chat-slow-history-loading | StartingAgentSourceTests | yes |
 | 17 | macOS half of the kit stops compiling and hides test reds (PR audit) | cmux#56000 | cmux#55509, #56732 | kit-macos-swift-test | `swift test` NoRawTimeoutCopyTests, WorkedFoldTests | yes |
-| 21 | Open on iPhone installs sign-in data in the previous web view when crossing ordinary/private pages; an obsolete handoff can reopen a page (caught in integration review before merge) | cmux#62304 integration | cmux#62304 | browser-site-data-destination | SiteDataHandOffTests, NativeBrowserTabTests | yes, destination-store and cancellation assertions |
-| #69446 | Feed math rows spawn a WebContent process per prepared cell: 4,481 processes and 58 GB in one simulator during FeedNewPillTapUITests; queries take 2-13 s | Feed web bodies (prepareForReuse the only return) | cmux#69446 | feed-web-bodies-bounded | FeedWebEngineBoundTests, FeedWebEngineCensusUITests | no: verify runs never counted processes; the census test now does |
-| 24 | Feed "N new" pill stops short of the top over tall rows | 1d014c9a, bd60cf21 | cmux#66553 | feed-new-pill-lands-at-top | FeedJumpLandingTests, FeedReadBackPillTests; FeedNewPillTapUITests joins once cmux#69446 lands (stock simulators only until then) | yes |

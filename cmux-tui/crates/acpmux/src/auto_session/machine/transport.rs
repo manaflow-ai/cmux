@@ -24,7 +24,7 @@ use cmux_auto_session::wire::{
     MachineSetting, MoveRequest, PutRequest, SessionAnswer, SessionList, SessionView,
     SnapshotAnswer, SnapshotPost, SnapshotPosted,
 };
-use cmux_host::cloud::auto_session::{Call, Kind, PAUSING_CODE, SOCKET, pausing_line};
+use cmux_host::cloud::auto_session::{Call, Kind, SOCKET};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -36,9 +36,6 @@ pub const SOCKET_ENV: &str = "ACPMUX_CLOUD_AUTO_SESSION_SOCKET";
 /// How long past the call's own bound the daemon waits for the reply line: the agent may mint a
 /// bearer first.
 const REPLY_MARGIN: Duration = Duration::from_secs(20);
-
-/// How long [`MachineCloud::pausing`] waits for the agent: the pause waits on it.
-pub const PAUSING_BOUND: Duration = Duration::from_secs(1);
 
 /// The agent's Auto mode socket: [`SOCKET_ENV`], else cmux-host's path.
 pub fn socket_path() -> PathBuf {
@@ -79,22 +76,6 @@ impl MachineCloud {
             Some(machine) => Ok(Holder::vm(machine)),
             None => Err(AutoCloudError::decoding("the Cloud agent did not name its machine")),
         }
-    }
-
-    /// Tells the agent the machine is about to pause, so it ends the `assignments` wait it holds
-    /// at the store and sends none until the resume: the store's answer would arrive mid-pause
-    /// and wake the machine (cmux-host `auto_session_server.rs`, "A pause"). The agent's reply,
-    /// or `None` when it has no socket or did not answer within [`PAUSING_BOUND`].
-    pub async fn pausing(&self) -> Option<Value> {
-        let told = async {
-            let mut stream = tokio::net::UnixStream::connect(&self.socket).await.ok()?;
-            stream.write_all(format!("{}\n", pausing_line()).as_bytes()).await.ok()?;
-            let mut reply = Vec::new();
-            let mut reader = tokio::io::BufReader::new(stream.take(64 * 1024));
-            reader.read_until(b'\n', &mut reply).await.ok()?;
-            serde_json::from_slice(&reply).ok()
-        };
-        tokio::time::timeout(PAUSING_BOUND, told).await.ok().flatten()
     }
 
     /// One call. `Ok` is a reply with `ok: true`.
@@ -312,8 +293,7 @@ impl AutoCloud for MachineCloud {
         let reply = self.exchange(&call).await?;
         // The machine resumed while the store held the wait. The agent ended it so the daemon
         // asks again at once: nothing was lost, there is only nothing to report from this one.
-        // The machine is about to pause: the agent sent nothing, and the daemon asks again.
-        if matches!(agent_code(&reply), Some("auto.resumed" | PAUSING_CODE)) {
+        if agent_code(&reply) == Some("auto.resumed") {
             return Ok(Vec::new());
         }
         let answer: Assignments = body_of(&call, read_reply(reply)?)?;

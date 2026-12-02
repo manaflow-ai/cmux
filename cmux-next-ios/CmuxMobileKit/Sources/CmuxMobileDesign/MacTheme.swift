@@ -104,52 +104,25 @@ public struct CmuxMobileMacAppearance: Codable, Equatable, Sendable {
 
     public var chat: Chat?
 
-    /// The part of the Mac's `look` (PROTOCOL.md; hostd `appearance.rs` `sanitize_look` checks each
-    /// field) the phone draws: the font its terminals draw in. Nil from a Mac that sends none.
-    public struct Look: Codable, Equatable, Sendable {
-        public struct TerminalFont: Codable, Equatable, Sendable {
-            /// The family the Mac's terminals draw in.
-            public var family: String?
-            /// Their size in points (4...96).
-            public var size: Double?
-
-            public init(family: String? = nil, size: Double? = nil) {
-                self.family = family
-                self.size = size
-            }
-        }
-
-        public var terminalFont: TerminalFont?
-
-        public init(terminalFont: TerminalFont? = nil) {
-            self.terminalFont = terminalFont
-        }
-    }
-
-    public var look: Look?
-
     private enum CodingKeys: String, CodingKey {
-        case theme, wallpaper, terminal, chat, look
+        case theme, wallpaper, terminal, chat
     }
 
-    /// `chat` and `look` are each read on their own: a malformed one is dropped (the phone's
-    /// default), and the theme, the accent and the terminal theme of the same frame still apply.
+    /// `chat` is read on its own: a malformed one is dropped (the stock chat), and the theme, the
+    /// accent and the terminal theme of the same frame still apply.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         theme = try container.decode(Theme.self, forKey: .theme)
         wallpaper = try container.decodeIfPresent(Wallpaper.self, forKey: .wallpaper)
         terminal = try container.decodeIfPresent([String].self, forKey: .terminal)
         chat = try? container.decodeIfPresent(Chat.self, forKey: .chat)
-        look = try? container.decodeIfPresent(Look.self, forKey: .look)
     }
 
-    public init(theme: Theme, wallpaper: Wallpaper? = nil, terminal: [String]? = nil, chat: Chat? = nil,
-                look: Look? = nil) {
+    public init(theme: Theme, wallpaper: Wallpaper? = nil, terminal: [String]? = nil, chat: Chat? = nil) {
         self.theme = theme
         self.wallpaper = wallpaper
         self.terminal = terminal
         self.chat = chat
-        self.look = look
     }
 
     /// The picture the chat shows: the frame's wallpaper when its `chat` names it.

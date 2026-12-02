@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -18,9 +19,12 @@ WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/cmux-tui-bui
 
 
 def matrix_script() -> str:
-    # plan-build runs scripts/ci/cmux_tui_select_targets.py (it was a heredoc in the workflow).
-    assert "scripts/ci/cmux_tui_select_targets.py" in WORKFLOW.read_text(), "plan-build no longer runs the target script"
-    return (WORKFLOW.parents[2] / "scripts/ci/cmux_tui_select_targets.py").read_text()
+    text = WORKFLOW.read_text()
+    m = re.search(r"python3 <<'PY' >> \"\$GITHUB_OUTPUT\"\n(.*?)\n\s*PY\n", text, re.S)
+    assert m, "matrix heredoc not found"
+    lines = m.group(1).splitlines()
+    indent = min(len(l) - len(l.lstrip()) for l in lines if l.strip())
+    return "\n".join(l[indent:] for l in lines)
 
 
 def run(fat: str, darwin_builder: str = "linux", packages: str = "false") -> list[dict]:
@@ -67,17 +71,6 @@ class DarwinOnLinuxFatRunner(unittest.TestCase):
         self.assertEqual(legs["x86_64-apple-darwin"]["runner"], "cmux-linux")
         self.assertTrue(legs["x86_64-apple-darwin"]["darwin_on_linux"])
         self.assertFalse(legs["x86_64-unknown-linux-musl"]["darwin_on_linux"])
-
-    def test_fat_runner_legs_are_marked_own_vm_and_others_are_not(self) -> None:
-        # own_vm keeps a leg on its build VM on a retry (cmux-tui-build-package.yml runs-on): the retry label
-        # one-shots, where the darwin cross leg built cold for 90-103 min (jobs 141527503601, 141527532506).
-        legs = {t["target"]: t["own_vm"] for t in run("cmux-gcp-build-jit-x64")}
-        self.assertTrue(legs["aarch64-apple-darwin"])
-        self.assertTrue(legs["x86_64-unknown-linux-musl"])
-        self.assertTrue(legs["aarch64-unknown-linux-musl"])
-        self.assertFalse(any(t["own_vm"] for t in run("")))
-        mac = {t["target"]: t["own_vm"] for t in run("cmux-gcp-build-jit-x64", darwin_builder="mac")}
-        self.assertFalse(mac["aarch64-apple-darwin"])
 
     def test_linux_builder_still_refuses_packages(self) -> None:
         with self.assertRaises(subprocess.CalledProcessError):

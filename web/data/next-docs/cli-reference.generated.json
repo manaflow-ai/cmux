@@ -1,8 +1,8 @@
 {
   "version": 1,
   "counts": {
-    "verbs": 920,
-    "mcp": 835
+    "verbs": 919,
+    "mcp": 834
   },
   "nouns": [
     {
@@ -2769,13 +2769,6 @@
           "id": "pane.moveToNewWorkspace",
           "mcp": true,
           "mcpTool": "app_pane_move_to_new_workspace"
-        },
-        {
-          "command": "cmux pane move-to-workspace",
-          "title": "Move Pane to Workspace…",
-          "id": "pane.moveToWorkspace",
-          "mcp": true,
-          "mcpTool": "app_pane_move_to_workspace"
         },
         {
           "command": "cmux pane new-agent-chat-above",

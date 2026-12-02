@@ -396,24 +396,10 @@ pub(super) fn record(
     Ok(Some(seq))
 }
 
-/// How often a push sweeps the blobs ([`sweep_blobs`]): the sweep reads every kept snapshot of
-/// every folder, which a push to a machine waited on each time (a second and more on a Mac with
-/// many). A blob is swept once it is past [`BLOB_GRACE`] anyway, so an hour later costs nothing.
-const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
-
 /// Removes the blobs no kept snapshot of any folder names, once they are
-/// older than [`BLOB_GRACE`]; at most once every [`SWEEP_EVERY`].
+/// older than [`BLOB_GRACE`].
 fn sweep_blobs() {
     let Ok(root) = link_sync_dir() else { return };
-    let stamp = root.join("blobs-swept");
-    let recent = std::fs::metadata(&stamp)
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|at| std::time::SystemTime::now().duration_since(at).ok())
-        .is_some_and(|age| age < SWEEP_EVERY);
-    if recent || std::fs::write(&stamp, b"").is_err() {
-        return;
-    }
     let mut named: BTreeSet<String> = BTreeSet::new();
     let Ok(folders) = std::fs::read_dir(root.join("history")) else { return };
     for folder in folders.filter_map(Result::ok) {
@@ -702,7 +688,7 @@ fn rolled_back(
     error: anyhow::Error,
 ) -> anyhow::Error {
     if let Err(left) = transaction.roll_back() {
-        let _ = staging.keep();
+        staging.keep();
         return error.context(format!(
             "cmux could not put back {}; what it moved aside is in {}",
             left.join(", "),

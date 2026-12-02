@@ -11,16 +11,16 @@ import {
   requiresBrowserMutationProtection,
 } from "../../../../services/vms/routeHelpers";
 import {
-  isModelPoolAuthorizationError,
+  isSubrouterAuthorizationError,
   unauthorized,
-  verifyModelPoolRequest,
-  withModelPoolAuthorizationDeadline,
+  verifySubrouterRequest,
+  withSubrouterAuthorizationDeadline,
   type AuthedUser,
 } from "../../../../services/vms/auth";
 import {
-  authorizedModelPoolTeams,
+  authorizedSubrouterTeams,
   serviceUnavailableResponse,
-} from "../../../../services/modelPool/routeHelpers";
+} from "../../../../services/subrouter/routeHelpers";
 import { captureCoderouterEvent } from "../../../../services/coderouter/analytics";
 import { isCoderouterViewOpenRequest } from "../../../../services/coderouter/viewAnalytics";
 import { reportError } from "../../../../services/observability/report";
@@ -29,9 +29,9 @@ import {
   billingCatalogTeams,
   type TeamCatalogBilling,
 } from "../../../../services/billing/teamCatalog";
-import type { AuthorizedModelPoolTeam } from "../../../../services/modelPool/routeHelpers";
+import type { AuthorizedSubrouterTeam } from "../../../../services/subrouter/routeHelpers";
 
-type CatalogTeam = AuthorizedModelPoolTeam & Partial<TeamCatalogBilling>;
+type CatalogTeam = AuthorizedSubrouterTeam & Partial<TeamCatalogBilling>;
 
 
 export async function GET(request: Request): Promise<Response> {
@@ -45,8 +45,8 @@ export async function POST(request: Request): Promise<Response> {
     !browserMutationOriginAllowed(request)
   ) return jsonResponse({ error: "forbidden" }, 403);
   try {
-    return await withModelPoolAuthorizationDeadline(async (signal) => {
-      const user = await verifyModelPoolRequest(request, signal, {
+    return await withSubrouterAuthorizationDeadline(async (signal) => {
+      const user = await verifySubrouterRequest(request, signal, {
         allowCookie: true,
         listAllTeams: true,
       });
@@ -73,7 +73,7 @@ export async function POST(request: Request): Promise<Response> {
       }, 201);
     });
   } catch (error) {
-    if (isModelPoolAuthorizationError(error)) {
+    if (isSubrouterAuthorizationError(error)) {
       return authorizationUnavailableResponse(error, "create_team");
     }
     throw error;
@@ -87,12 +87,12 @@ export async function PATCH(request: Request): Promise<Response> {
     !browserMutationOriginAllowed(request)
   ) return jsonResponse({ error: "forbidden" }, 403);
   try {
-    return await withModelPoolAuthorizationDeadline(async (signal) => {
+    return await withSubrouterAuthorizationDeadline(async (signal) => {
       const payload = await request.json().catch(() => null) as { teamId?: unknown } | null;
       const teamId = typeof payload?.teamId === "string"
         ? payload.teamId.trim()
         : "";
-      const user = await verifyModelPoolRequest(request, signal, {
+      const user = await verifySubrouterRequest(request, signal, {
         allowCookie: true,
         // Selection only needs to authorize the requested team. Listing the
         // caller's complete membership adds a paginated Stack round trip
@@ -111,7 +111,7 @@ export async function PATCH(request: Request): Promise<Response> {
       return jsonResponse({ selectedTeamId: teamId });
     });
   } catch (error) {
-    if (isModelPoolAuthorizationError(error)) {
+    if (isSubrouterAuthorizationError(error)) {
       return authorizationUnavailableResponse(error, "select_team");
     }
     throw error;
@@ -119,7 +119,7 @@ export async function PATCH(request: Request): Promise<Response> {
 }
 
 export async function organizationsGet(request: Request,
-  listTeams: (user: AuthedUser, signal: AbortSignal) => readonly CatalogTeam[] | Promise<readonly CatalogTeam[]> = authorizedModelPoolTeams,
+  listTeams: (user: AuthedUser, signal: AbortSignal) => readonly CatalogTeam[] | Promise<readonly CatalogTeam[]> = authorizedSubrouterTeams,
   authenticate: typeof authenticateRequestRouteToken = authenticateRequestRouteToken,
 ): Promise<Response> {
   if (
@@ -135,8 +135,8 @@ export async function organizationsGet(request: Request,
         permissions: { use: true, manageAccounts: false } }] });
   }
   try {
-    return await withModelPoolAuthorizationDeadline(async (signal) => {
-      const user = await verifyModelPoolRequest(request, signal, {
+    return await withSubrouterAuthorizationDeadline(async (signal) => {
+      const user = await verifySubrouterRequest(request, signal, {
         allowCookie: true,
         listAllTeams: true,
       });
@@ -177,7 +177,7 @@ export async function organizationsGet(request: Request,
       return jsonResponse({ selectedTeamId, teams });
     });
   } catch (error) {
-    if (isModelPoolAuthorizationError(error)) {
+    if (isSubrouterAuthorizationError(error)) {
       return authorizationUnavailableResponse(error, "list_organizations");
     }
     throw error;
@@ -196,7 +196,7 @@ function authorizationUnavailableResponse(
     operation,
     errorType: error.name,
   }, {
-    fingerprint: ["model-pool-teams-authorization-unavailable", operation, error.name],
+    fingerprint: ["subrouter-teams-authorization-unavailable", operation, error.name],
     tags: { subsystem: "coderouter", operation },
   });
   return serviceUnavailableResponse();

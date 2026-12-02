@@ -442,6 +442,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "lane_report_reads_tests.rs"]
 mod tests;

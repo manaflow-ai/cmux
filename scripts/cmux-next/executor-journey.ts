@@ -45,19 +45,6 @@ const argValue = (flag: string, argv: string[]): string | undefined => {
 const short = (v: unknown) => JSON.stringify(v ?? null).slice(0, 300);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/**
- * Why a machine reached `failed`, in its own words first. The whole record cut at 300 characters ended at
- * `"host":null,"c` and dropped `error`, so the 11-29 14:54Z base run (46275427719) could not say why staging
- * failed the machine. Here `error.code` and `error.message` lead; image, provider and host follow.
- */
-export function machineFailure(m: any): string {
-  const err = m?.error;
-  const why = err ? `${err.code ?? "?"}: ${String(err.message ?? "").slice(0, 400)}` : "no error on the record";
-  const where = [`image ${m?.image?.id ?? "?"}`, `provider ${m?.provider ?? "?"}`, `host ${m?.host ?? "none"}`];
-  if (m?.delete_reason) where.push(`delete_reason ${m.delete_reason}`);
-  return `${why} (${where.join(", ")})`;
-}
-
 /** Machines an earlier executor journey left behind: our exact name shape, tag older than maxAgeMs, idle for an hour. */
 export function staleExecutorMachines(rows: any[], nowMs: number, maxAgeMs = STALE_JOURNEY_MS): { id: string; name: string }[] {
   const out: { id: string; name: string }[] = [];
@@ -248,7 +235,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         last = await api.read("cloud.machine.get", { machine: id }).catch(() => last);
         if (last?.status === "paused" && reuse) await api.op("cloud.machine.start", { machine: id }, `exj-${tag}-wake`);
         if (last?.status === "running" && last?.host) return { value: last, detail: `host ${last.host}` };
-        if (last?.status === "failed") throw new Error(`machine failed: ${machineFailure(last)}`);
+        if (last?.status === "failed") throw new Error(`machine failed: ${short(last)}`);
         await sleep(1000);
       }
       throw new Error(`timed out; last status ${last?.status}`);

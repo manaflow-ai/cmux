@@ -9,11 +9,8 @@ scratch="$(mktemp -d /tmp/member-tests-oom.XXXXXX)"
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/repo/scripts/ci" "$scratch/repo/scripts/cmux-next" "$scratch/repo/cmux-tui" "$scratch/bin"
 cp "$here/scripts/ci/cmux-next-member-tests.sh" "$here/scripts/ci/cargo-mem-jobs.sh" "$scratch/repo/scripts/ci/"
-# A fake cgroup v2 tree: the slot's memory.max is MEM_GIB (cargo-mem-jobs.sh reads it, 16 GiB a job).
+# A fake cgroup v2 tree: the slot's memory.max is MEM_GIB (cargo-mem-jobs.sh reads it, 6 GiB a job).
 mkdir -p "$scratch/cg/slot"; echo "0::/slot" > "$scratch/proc-cgroup"
-# And a host MemTotal past every slot here (256 GiB): the runner's own MemTotal, when smaller than MEM_GIB, would
-# decide the count instead (a fast-checks runner under 32 GiB started at one job: run 46316646076).
-echo "MemTotal: $((256 * 1048576)) kB" > "$scratch/meminfo"
 printf '#!/bin/sh\necho "-p cmux-tui --test it"\n' > "$scratch/repo/scripts/ci/cmux-next-daemon-test-packages.sh"
 printf '#!/bin/sh\nexit 0\n' > "$scratch/repo/scripts/ci/cmux-tui-test-target.sh"
 printf 'import sys\nsys.exit(1)\n' > "$scratch/repo/scripts/cmux-next/cargo-locks.py"
@@ -40,7 +37,7 @@ run() { # NAME KILLS BUMP WANT_EXIT WANT_CALLS [MEM_GIB]
   echo $(( ${6:-64} * 1073741824 )) > "$scratch/cg/slot/memory.max"
   set +e
   PATH="$scratch/bin:$PATH" STUB_DIR="$scratch" KILLS="$2" BUMP="$3" MEMBER_TESTS_VMSTAT="$scratch/vmstat" \
-    CARGO_GROUPS_CGROUP_ROOT="$scratch/cg" CARGO_GROUPS_PROC_CGROUP="$scratch/proc-cgroup" CARGO_GROUPS_MEMINFO="$scratch/meminfo" \
+    CARGO_GROUPS_CGROUP_ROOT="$scratch/cg" CARGO_GROUPS_PROC_CGROUP="$scratch/proc-cgroup" \
     bash "$scratch/repo/scripts/ci/cmux-next-member-tests.sh" crates/cmux-tui > "$scratch/out" 2>&1
   local got=$?
   set -e
@@ -55,5 +52,5 @@ run "an OOM kill reruns once at one job and passes" 1 1 0 "2 1 "
 run "a second OOM kill fails" 2 1 101 "2 1 "
 run "a SIGKILL with no OOM kill is not rerun" 1 0 101 "2 "
 run "a slot whose memory holds one job starts at one job" 0 0 0 "1 " 8
-run "a slot whose memory holds two jobs keeps two" 0 0 0 "2 " 32
+run "a slot whose memory holds two jobs keeps two" 0 0 0 "2 " 16
 exit "$fail"

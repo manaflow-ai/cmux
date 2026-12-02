@@ -664,7 +664,7 @@ impl Engine {
         let delta = Delta::between(saved, &self.state);
         let mut line = serde_json::to_vec(&delta)?;
         line.push(b'\n');
-        let mut log = crate::home_fs::OpenOptions::new()
+        let mut log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(self.state_dir.join("state.log"))?;

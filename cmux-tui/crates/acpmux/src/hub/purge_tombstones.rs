@@ -80,6 +80,6 @@ impl PurgeTombstones {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "purge_tombstones_tests.rs"]
 mod tests;

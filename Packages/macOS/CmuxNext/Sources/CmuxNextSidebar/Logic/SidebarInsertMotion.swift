@@ -43,41 +43,30 @@ public nonisolated enum SidebarInsertMotion: String, Sendable, CaseIterable, Has
     public var token: MotionSpring { self == .spring ? .move : .tabOpen }
 
     /// The farthest an edge of a row travels: nil is its whole distance, 0 is none (the row is at its slot at once).
-    /// Decided by `sidebar_rules` `insert_travel` (cmux-layout-reducer).
     public func travel(nudge: CGFloat) -> CGFloat? {
-        struct Request: Encodable { let rule = "insert_travel"; let motion: String; let nudge: Double }
-        return RustSidebarClient.call("sidebar_rules", Request(motion: rawValue, nudge: nudge), as: Travel.self)?.cgFloat
+        switch self {
+        case .nudge: max(0, nudge)
+        case .snap: 0
+        case .quick, .spring: nil
+        }
     }
 
     /// `travel` (`travel(nudge:)`) no farther than `runHeight`, the height of the shortest run of new rows: a row below
     /// then never starts above the new rows' top, so it never crosses them or the row above them, however far it is
-    /// drawn from its slot (a nudge set past a row's height, or an earlier move still in flight). `travel_within`.
+    /// drawn from its slot (a nudge set past a row's height, or an earlier move still in flight).
     public static func travel(_ travel: CGFloat?, within runHeight: CGFloat) -> CGFloat? {
-        struct Request: Encodable { let rule = "travel_within"; let travel: Double?; let run_height: Double? }
-        // JSON has no infinity: an unbounded run is sent as none.
-        let request = Request(travel: travel.map(Double.init), run_height: runHeight.isFinite ? Double(runHeight) : nil)
-        return RustSidebarClient.call("sidebar_rules", request, as: Travel.self)?.cgFloat ?? travel
+        travel.map { min($0, max(0, runHeight)) }
     }
 
     /// The height of the shortest run of new rows: `runTops` maps each new row to the top of its run
-    /// (`SidebarRowTransition.runTops`), `bottom` gives a row's bottom. Infinite when there is none. `shortest_run`.
+    /// (`SidebarRowTransition.runTops`), `bottom` gives a row's bottom. Infinite when there is none.
     public static func shortestRun<Key: Hashable>(_ runTops: [Key: CGFloat], bottom: (Key) -> CGFloat?) -> CGFloat {
-        let rows = runTops.map { RunRow(top: $0.value, bottom: bottom($0.key).map(Double.init)) }
-        guard !rows.isEmpty,
-              let height = RustSidebarClient.call("sidebar_rules", RunRequest(rows: rows), as: RunReply.self)?.height
-        else { return .infinity }
-        return CGFloat(height)
-    }
-
-    /// `shortest_run`'s wire shapes (a generic function can't nest types).
-    private struct RunRow: Encodable { let top: Double; let bottom: Double? }
-    private struct RunRequest: Encodable { let rule = "shortest_run"; let rows: [RunRow] }
-    private struct RunReply: Decodable { let height: Double? }
-
-    /// One travel reply: nil is the whole distance.
-    private struct Travel: Decodable {
-        let travel: Double?
-        var cgFloat: CGFloat? { travel.map { CGFloat($0) } }
+        var bottoms: [CGFloat: CGFloat] = [:]
+        for (key, top) in runTops {
+            guard let rowBottom = bottom(key) else { continue }
+            bottoms[top] = max(bottoms[top] ?? top, rowBottom)
+        }
+        return bottoms.map { $0.value - $0.key }.min() ?? .infinity
     }
 
     /// `start` with each edge moved to within `travel` points of the same edge of `end`: a row below an insert
@@ -92,22 +81,17 @@ public nonisolated enum SidebarInsertMotion: String, Sendable, CaseIterable, Has
     /// Where a new row starts. `opening` is where it would open from (`SidebarRowTransition.insertFrame`): zero
     /// height at the top of its run of new rows, or whole under a header that unfolds it. Nudge opens the run to
     /// its height less the nudge, so its bottom meets the first row below where that row starts; snap starts at
-    /// the slot. A row under an unfolding header keeps its start. Decided by `sidebar_rules` `open_frame`.
+    /// the slot. A row under an unfolding header keeps its start.
     public func openFrame(_ opening: CGRect, target: CGRect, nudge: CGFloat) -> CGRect {
-        struct Rect: Codable {
-            let x, y, width, height: Double
-            init(_ rect: CGRect) { (x, y, width, height) = (rect.minX, rect.minY, rect.width, rect.height) }
-            var cgRect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+        switch self {
+        case .snap:
+            return target
+        case .nudge where opening.height == 0 && opening.minY <= target.minY:
+            let runTop = opening.minY
+            let top = max(runTop, target.minY - max(0, nudge)), bottom = max(runTop, target.maxY - max(0, nudge))
+            return CGRect(x: target.minX, y: top, width: target.width, height: bottom - top)
+        default:
+            return opening
         }
-        struct Request: Encodable {
-            let rule = "open_frame"
-            let motion: String
-            let opening: Rect
-            let target: Rect
-            let nudge: Double
-        }
-        struct Reply: Decodable { let frame: Rect }
-        let request = Request(motion: rawValue, opening: Rect(opening), target: Rect(target), nudge: nudge)
-        return RustSidebarClient.call("sidebar_rules", request, as: Reply.self)?.frame.cgRect ?? opening
     }
 }

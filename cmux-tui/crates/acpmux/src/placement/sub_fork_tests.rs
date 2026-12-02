@@ -340,12 +340,13 @@ async fn a_cancelled_placement_still_deletes_its_fork() {
 }
 
 #[test]
-fn a_start_stays_on_this_machine_even_with_the_key_on_a_cloud_machine_and_a_working_sub_agent() {
-    // A harness on a fork would hold the person's login on a work VM (work_vm_login.rs).
-    assert_eq!(start_plan(true, true, Some("m")), StartPlan::Today);
+fn a_start_goes_to_a_fork_only_with_the_key_on_a_cloud_machine_and_a_working_sub_agent() {
+    let fork = StartPlan::Fork { machine: "m".into() };
+    assert_eq!(start_plan(true, true, Some("m")), fork);
     assert_eq!(start_plan(false, true, Some("m")), StartPlan::Today, "key off");
     assert_eq!(start_plan(true, false, Some("m")), StartPlan::Today, "read-only sub-agent");
     assert_eq!(start_plan(true, true, None), StartPlan::Today, "not on Cloud");
+    assert_eq!(start_plan(true, true, Some("  ")), StartPlan::Today, "no machine id");
 }
 
 #[tokio::test]

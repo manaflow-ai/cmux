@@ -571,15 +571,6 @@ pub const DESKTOP_LEASE_SERVER: &str = "cmux-desktop";
 const DESKTOP_LEASE_OWNER_ENV: &str = "DESKTOP_LEASE_OWNER";
 const DESKTOP_LEASE_SOCKET_ENV: &str = "DESKTOP_LEASE_SOCKET";
 
-/// The `cmux` CLI next to this executable (the app's bundle), as sessions get it: None when
-/// there is none there.
-pub fn cmux_cli() -> Option<PathBuf> {
-    let dir = std::env::var_os(BIN_DIR_ENV).filter(|v| !v.is_empty()).map(PathBuf::from).or_else(
-        || std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)),
-    )?;
-    Some(dir.join("cmux")).filter(|path| is_executable(path))
-}
-
 impl Inputs {
     pub fn current() -> Self {
         let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
@@ -700,7 +691,7 @@ pub fn settings_turn_off(env: &BTreeMap<String, String>, cwd: &Path) -> bool {
     files.iter().any(|file| {
         let Ok(bytes) = std::fs::read(file) else { return false };
         let Ok(json) = serde_json::from_slice::<Value>(&bytes) else { return false };
-        match json.get("env").and_then(|env| env.get(TOOL_SEARCH_ENV)).unwrap_or(&Value::Null) {
+        match &json["env"][TOOL_SEARCH_ENV] {
             Value::Null => false,
             Value::String(v) => !matches!(v.trim(), "true" | "1"),
             Value::Bool(on) => !on,
@@ -798,9 +789,9 @@ pub fn acp_servers_for(
     #[cfg(unix)]
     let servers = match (codex, servers) {
         (Some(_), Value::Array(mut list)) => {
-            let taken = list.iter().filter_map(|s| s["name"].as_str().map(str::to_owned)).collect();
-            let home = crate::config::home();
-            list.extend(shared_servers::codex(env, cwd, &taken, &home, session_id));
+            let taken: std::collections::BTreeSet<String> =
+                list.iter().filter_map(|s| s["name"].as_str().map(str::to_owned)).collect();
+            list.extend(shared_servers::codex(env, cwd, &taken, &crate::config::home()));
             Value::Array(list)
         }
         (_, servers) => servers,
@@ -1160,7 +1151,7 @@ pub(crate) fn claude_args_and_hooks_for(
         Map::new()
     } else {
         let taken = project_servers.keys().cloned().collect();
-        shared_servers::claude(env, cwd, &taken, &crate::config::home(), session_id)
+        shared_servers::claude(env, cwd, &taken, &crate::config::home())
     };
     #[cfg(not(unix))]
     let shared = Map::new();
@@ -1234,7 +1225,7 @@ fn project_servers_at_head(env: &BTreeMap<String, String>, cwd: &Path) -> Map<St
     if !project_mcp::filling(&cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf())) {
         return Map::new();
     }
-    let Some(cmux) = project_mcp::cmux_program().filter(crate::peer_verbs::serves_mcp_lazy) else {
+    let Some(cmux) = project_mcp::cmux_program() else {
         tracing::warn!("agent tools: no cmux-tui beside acpmux; project MCP servers start at once");
         return Map::new();
     };

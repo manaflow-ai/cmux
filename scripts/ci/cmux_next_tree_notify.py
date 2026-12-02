@@ -206,15 +206,13 @@ class GitHub:
     def get(self, path: str):
         status, payload = self._request("GET", f"{self.api_url}/{path}")
         if status != 200:
-            from github_refusal import refusal  # noqa: PLC0415 - only a refusal needs it
-            raise RuntimeError(f"GET {path}: HTTP {status} ({refusal(payload, self.last[2])})")
+            raise RuntimeError(f"GET {path}: HTTP {status}")
         return json.loads(payload)
 
     def download(self, url: str) -> bytes:
         status, payload = self._request("GET", url)
         if status != 200:
-            from github_refusal import refusal  # noqa: PLC0415 - only a refusal needs it
-            raise RuntimeError(f"download {url}: HTTP {status} ({refusal(payload, self.last[2])})")
+            raise RuntimeError(f"download {url}: HTTP {status}")
         return payload
 
     def post(self, path: str, body: dict) -> int:

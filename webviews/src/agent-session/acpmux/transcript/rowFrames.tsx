@@ -35,7 +35,6 @@ import { rowDomId } from "./rowDomId";
 import { RowFrame, RowContent } from "./RowFrame";
 import { mountsOffscreen, skipsOffscreenRows, entersUnseen } from "../conversation/offscreenRows";
 import { shelvedHeight } from "../conversation/shelvedRows";
-import { rowInsetPxOn } from "./RowInsetPx";
 
 /// A row drawn as tool rows: tool calls and thoughts, a background task's or a subagent's end, a
 /// compaction, a failover, a policy the harness cannot keep, and the one-line
@@ -153,7 +152,6 @@ export function standInElements(
   frameKey: string,
 ): React.ReactElement[] {
   const out: React.ReactElement[] = [];
-  const insetPx = rowInsetPxOn();
   for (const { first, last } of ranges)
     for (let index = first; index < last && index < rows.length; index += 1)
       out.push(
@@ -161,9 +159,8 @@ export function standInElements(
           key={`${frameKey}:${rows[index]!.id}`}
           style={{
             position: "absolute",
-            // The column's insets on the stand-ins' layer once (RowInsetPx.ts, off by default); else on each.
-            left: insetPx ? 0 : "var(--cv-inset)",
-            right: insetPx ? 0 : "var(--cv-inset-end, var(--cv-inset))",
+            left: "var(--cv-inset)",
+            right: "var(--cv-inset-end, var(--cv-inset))",
             top: geometry.topAt(index),
             height: geometry.heightAt(index),
           }}

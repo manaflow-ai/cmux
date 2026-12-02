@@ -92,7 +92,6 @@
         "!/webviews/bench/",
         "Package.swift",
         "/web/data/model-catalog/",
-        "/web/services/upstreamError.ts",
         "/examples/gallery/gallery.json"
       ]
     }

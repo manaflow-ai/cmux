@@ -60,66 +60,6 @@ import Testing
         #expect(byID["a"]?.isPinned == false && byID["c"]?.isPinned == false)
     }
 
-    /// A Mac with the sidebar document: Pinned is the document's section in `order`,
-    /// every workspace item is known by its ref, and other kinds are skipped.
-    @Test func parsesTheSidebarDocument() throws {
-        let reply: [String: Any] = ["ok": true, "result": ["revision": "12", "sections": [], "items": [
-            ["id": "itm_w_reg_ws_b", "section": "sec_pinned", "order": "a",
-             "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_b"]]],
-            ["id": "itm_w_reg_ws_a", "section": "sec_pinned", "order": "W",
-             "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_a"]]],
-            ["id": "itm_w_reg_ws_c", "section": "sec_m_reg", "order": "a",
-             "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_c"]]],
-            ["id": "itm_home", "section": "sec_top", "order": "a", "body": ["type": "app", "ref": ["app": "cmux/home"]]],
-        ]]]
-        let doc = try #require(SidebarArrangement.document(reply))
-        // "W" sorts before "a" (byte order), as the Mac draws them.
-        #expect(doc.pins == [.init(itemID: "itm_w_reg_ws_a", value: "reg:ws_a"), .init(itemID: "itm_w_reg_ws_b", value: "reg:ws_b")])
-        #expect(doc.items == ["reg:ws_a": "itm_w_reg_ws_a", "reg:ws_b": "itm_w_reg_ws_b", "reg:ws_c": "itm_w_reg_ws_c"])
-        // Not a document: an older Mac's refusal or an empty answer.
-        #expect(SidebarArrangement.document(["ok": true, "result": [:]]) == nil)
-    }
-
-    /// The document's machine section is the Workspaces order: top-level rows by `order`, a
-    /// group's members (by their own `order`) at the group's place, `itm_g_` dropped from its id.
-    @Test func ordersWorkspacesByTheDocumentsMachineSection() throws {
-        let item = { (id: String, order: String, ws: String, parent: String?) -> [String: Any] in
-            var row: [String: Any] = ["id": id, "section": "sec_m_reg", "order": order,
-                                      "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": ws]]]
-            if let parent { row["parent"] = parent }
-            return row
-        }
-        let reply: [String: Any] = ["result": ["revision": 3, "items": [
-            item("itm_w_reg_ws_a", "c", "ws_a", nil),
-            item("itm_w_reg_ws_b", "a", "ws_b", nil),
-            ["id": "itm_g_grp_1", "section": "sec_m_reg", "order": "b", "body": ["type": "group", "name": "G"]],
-            item("itm_w_reg_ws_d", "2", "ws_d", "itm_g_grp_1"),
-            item("itm_w_reg_ws_c", "1", "ws_c", "itm_g_grp_1"),
-        ]]]
-        let doc = try #require(SidebarArrangement.document(reply))
-        #expect(doc.rows["reg"] == [.init(value: "reg:ws_b"), .init(value: "reg:ws_c", group: "grp_1"),
-                                    .init(value: "reg:ws_d", group: "grp_1"), .init(value: "reg:ws_a")])
-        // Applied: the document's order, not the stale personal one.
-        var list = workspaces(["a", "b", "c", "d"])
-        let arrangement = SidebarArrangement(
-            rows: [.init(session: "reg", key: "a", index: 0), .init(session: "reg", key: "b", index: 1)],
-            pins: [], documentItems: doc.items, documentRows: doc.rows)
-        arrangement.apply(to: &list, registryID: "reg", legacyPinned: [])
-        let byID = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.sidebarIndex) })
-        #expect(byID["b"] == 0 && byID["c"] == 1 && byID["d"] == 2 && byID["a"] == 3)
-    }
-
-    /// With the document, a stale legacy flag (the Mac's unpin no longer clears it) pins nothing.
-    @Test func theDocumentIgnoresTheLegacyFlag() {
-        var list = workspaces(["a", "b", "c"])
-        let arrangement = SidebarArrangement(
-            pins: [.init(itemID: "itm_w_reg_ws_c", value: "reg:ws_c")],
-            documentItems: ["reg:ws_a": "itm_w_reg_ws_a", "reg:ws_c": "itm_w_reg_ws_c"])
-        arrangement.apply(to: &list, registryID: "reg", legacyPinned: ["a", "b"])
-        #expect(list.map(\.isPinned) == [false, false, true])
-        #expect(list[2].pinIndex == 0 && list[2].pinItemID == "itm_w_reg_ws_c")
-    }
-
     /// An older Mac: the daemon's order and its pin flags.
     @Test func olderMacUsesTheDaemonOrderAndFlags() {
         var list = workspaces(["a", "b", "c"], resource: false)
