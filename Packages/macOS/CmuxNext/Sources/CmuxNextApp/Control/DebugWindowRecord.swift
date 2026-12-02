@@ -15,10 +15,10 @@ import UniformTypeIdentifiers
 /// above it, such as the palette over an inactive app), once per display frame of its screen (a
 /// FrameClient of the window's FrameScheduler, 120 Hz on ProMotion), as JPEG frames
 /// `DIR/frame-NNNNN.jpg` plus `DIR/frames.json` (index, host time in
-/// seconds since the first frame). Returns at once; the recording stops by
-/// itself. For before/after motion proof of the Home tab against
-/// MessagesLab's own recordings (its `--live-send`); no Screen Recording
-/// permission is needed for an app's own window.
+/// seconds since `t0_s`: its first tick on the display link's clock, or the first captured frame of a
+/// recording from the launch, which waits for the window to show; 0 when that one captured no frame). Returns at once; the recording stops by
+/// itself. For before/after motion proof of the Home tab against MessagesLab's own recordings (its
+/// `--live-send`); no Screen Recording permission is needed for an app's own window.
 ///
 /// `frames.json` also carries, per frame, how bright it was: `luminance`, its
 /// mean Rec. 709 luminance (0...1), and `peak`, the brightest of its 64 cells.
@@ -223,7 +223,7 @@ final class DebugWindowRecord {
             finished = true
             closeObserver = nil
             let index = dir.appendingPathComponent("frames.json")
-            let times = self.times
+            let times = self.times, start = start0 ?? 0
             let processMs = self.processMs
             let brightness = brightness
             let launch: [String: any Sendable] = sinceLaunch ? ["window": windowFrames, "moved": moved, "movedViews": movedViews,
@@ -235,7 +235,7 @@ final class DebugWindowRecord {
             let pageAges = pages?.ages ?? [], pagesMissing = pages?.missing ?? []
             encoder.async {
                 let series = brightness.series
-                var frames: [String: Any] = ["times": times, "luminance": series.means, "peak": series.peaks]
+                var frames: [String: Any] = ["times": times, "t0_s": start, "luminance": series.means, "peak": series.peaks]
                 if !processMs.isEmpty { frames["processMs"] = processMs }
                 for (key, value) in RecordedPageLayers.json(ages: pageAges, missing: pagesMissing) { frames[key] = value }
                 if !series.cells.isEmpty { frames["cells"] = series.cells }
