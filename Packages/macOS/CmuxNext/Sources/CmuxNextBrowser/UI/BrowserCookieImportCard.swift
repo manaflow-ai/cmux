@@ -55,17 +55,17 @@ final class BrowserCookieImportCard: NSView {
     ///   - reduceTransparency: Glass or the opaque surface (tests pass their own).
     init(offer: BrowserCookieImportOffer, toastCenter: CmuxToastCenter = .shared, reduceTransparency: ReduceTransparency = .shared) {
         self.offer = offer
-        self.reduceTransparency = reduceTransparency
+        // The text fits the ground it draws on: the toasts' solid hover surface (the default), else their glass.
+        self.reduceTransparency = Glass.toastGround(of: toastCenter, reduceTransparency: reduceTransparency)
         titleLabel = ThemedLabel(wrappingLabelWithString: offer.title)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        // The window toasts' own glass, made where they make theirs: it drew the floating panels' clear
-        // Liquid Glass with no rim, a second glass beside the toasts' veil-tinted one (Leo 2026-11-24: "oh
-        // yeah the import from chrome popup/toast is there too...with yet another kind of \"glass\"").
-        // It floats on the overlay host, a clear window over the page's own window: its Liquid Glass bends
-        // that page, as the dialog card's does (Lawrence 2026-11-09: "i need to be able to see liquid glass
-        // effect"). The blur (macOS 14 and 15) samples the page behind the window; Reduce Transparency
-        // keeps the opaque surface.
+        // The window toasts' own surface, made where they make theirs: the shared hover surface (solid by default),
+        // as the terminal's selection hint draws. It drew clear glass beside that dark hint until 2026-12-02, and
+        // before that the floating panels' Liquid Glass with no rim (Leo 2026-11-24: "oh yeah the import from
+        // chrome popup/toast is there too...with yet another kind of \"glass\""). A toast style or Debug Settings
+        // pick that draws glass reaches the card too; the blur (macOS 14 and 15) samples the page behind the overlay
+        // window, and Reduce Transparency keeps the opaque surface.
         let glass = Glass.makeSurface(toastOf: toastCenter, cornerRadius: Self.cornerRadius, reduceTransparency: reduceTransparency)
         addSubview(glass)
         self.glass = glass
@@ -154,6 +154,8 @@ final class BrowserCookieImportCard: NSView {
         let row = NSStackView(views: answers)
         row.orientation = .horizontal
         row.alignment = .centerY
+        // As wide as its buttons, so the column puts it at the trailing edge.
+        row.setHuggingPriority(.required, for: .horizontal)
         density.update { [weak row] in row?.spacing = Metrics.space4 }
         answerRow = row
 
