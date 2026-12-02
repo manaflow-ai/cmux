@@ -48,21 +48,44 @@ public nonisolated final class LaunchEndpointSlot: Sendable {
     public init() {}
     public var value: DaemonEndpoint? { state.withLock { $0.endpoint } }
 
-    /// An in-flight prestart may finish after shutdown. Its publisher cannot restore a cleared socket.
-    func publisher() -> @Sendable (DaemonEndpoint) -> Void {
-        let generation = state.withLock { $0.generation }
-        return { [self] endpoint in
-            state.withLock {
-                guard $0.generation == generation else { return }
-                $0.endpoint = endpoint
+    func prepareAttachment(from prestart: DaemonPrestart) -> @Sendable () async -> DaemonPrestart.Outcome {
+        let publish = publisher()
+        // task-owner: runTask joins this attempt and cancels it on shutdown. Start it before the main actor
+        // begins synchronous window restore, so restored terminals can attach during layout.
+        let early = Task.detached(priority: .userInitiated) {
+            let outcome = await prestart.outcome()
+            if case .success(let (connection, identity)) = outcome,
+               case .keep = DaemonService.launchVersionCheck(identity: identity, bundled: await prestart.bundledBuild.value),
+               let endpoint = await connection.endpoint, !Task.isCancelled,
+               publish(endpoint) {
+                DaemonService.launchMark("daemon.launch_attachment_endpoint_ready")
+            }
+            return outcome
+        }
+        return { @Sendable in
+            await withTaskCancellationHandler { await early.value } onCancel: {
+                early.cancel()
+                prestart.cancel()
             }
         }
     }
 
-    func clear() {
+    /// An in-flight prestart may finish after shutdown. Its publisher cannot restore a cleared socket.
+    func publisher() -> @Sendable (DaemonEndpoint) -> Bool {
+        let generation = state.withLock { $0.generation }
+        return { [self] endpoint in
+            state.withLock {
+                guard $0.generation == generation else { return false }
+                $0.endpoint = endpoint
+                return true
+            }
+        }
+    }
+
+    public func set(_ endpoint: DaemonEndpoint?) {
         state.withLock {
-            $0.generation &+= 1
-            $0.endpoint = nil
+            if endpoint == nil { $0.generation &+= 1 }
+            $0.endpoint = endpoint
         }
     }
 }

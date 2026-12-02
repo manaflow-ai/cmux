@@ -264,28 +264,7 @@ public final class DaemonService {
         let logger = logger
         // task-owner: one `--version --json` run per start; the handoff check awaits it
         let bundledBuild = prestart?.bundledBuild ?? Task { try? await launcher.bundledBuild() }
-        var first: (@Sendable () async -> DaemonPrestart.Outcome)?
-        if let prestart {
-            let publish = launchEndpoint.publisher()
-            // task-owner: runTask joins this attempt and cancels it on shutdown. Start it now: runTask starts
-            // on the main actor, behind the synchronous window restore that needs this socket.
-            let early = Task.detached(priority: .userInitiated) {
-                let outcome = await prestart.outcome()
-                if case .success(let (connection, identity)) = outcome,
-                   case .keep = DaemonService.launchVersionCheck(identity: identity, bundled: await bundledBuild.value),
-                   let endpoint = await connection.endpoint, !Task.isCancelled {
-                    publish(endpoint)
-                    DaemonService.launchMark("daemon.launch_attachment_endpoint_ready")
-                }
-                return outcome
-            }
-            first = { @Sendable in
-                await withTaskCancellationHandler { await early.value } onCancel: {
-                    early.cancel()
-                    prestart.cancel()
-                }
-            }
-        }
+        let first = prestart.map { launchEndpoint.prepareAttachment(from: $0) }
         weak let weakSelf = self
         let handOff: @Sendable (DaemonConnection, DaemonIdentity) async -> Bool = { connection, identity in
             let bundled = await bundledBuild.value
@@ -563,7 +542,7 @@ public final class DaemonService {
 
     private func didConnect(_ connection: DaemonConnection, identity: DaemonIdentity) {
         Self.launchMark("daemon_connected")
-        launchEndpoint.clear()
+        launchEndpoint.set(nil)
         self.connection = connection; if isLocal { cloudAPILink.set(connection) }
         let recovery = recovery
         connection.observeAnswering { [weak connection] answering in
@@ -803,7 +782,7 @@ public final class DaemonService {
 
     private func detachConnection() -> DaemonConnection? {
         shutdowns += 1
-        launchEndpoint.clear()
+        launchEndpoint.set(nil)
         // Nothing may start an owner again behind the shutdown (the unresponsive owner's restart).
         recovery.detach()
         startupDeadlineTimer?.cancel()

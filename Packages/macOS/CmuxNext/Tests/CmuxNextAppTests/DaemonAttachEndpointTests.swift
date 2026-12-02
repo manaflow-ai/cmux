@@ -14,7 +14,7 @@ struct DaemonAttachEndpointTests {
         let daemon = DaemonService()
         let socket = DaemonEndpoint(socketPath: "/tmp/cmux-attach-endpoint-\(UUID().uuidString).sock")
         let publish = daemon.launchEndpoint.publisher()
-        publish(socket)
+        #expect(publish(socket))
         // Off the main actor, as the attach driver's detached task calls it.
         let read = try await Task.detached { try await daemon.attachEndpoint() }.value
         #expect(read.socketPath == socket.socketPath)
@@ -23,7 +23,7 @@ struct DaemonAttachEndpointTests {
     @Test func aPolicyBlockStillRefusesTheLaunchSocket() async {
         let daemon = DaemonService()
         let publish = daemon.launchEndpoint.publisher()
-        publish(DaemonEndpoint(socketPath: "/tmp/cmux-attach-endpoint-blocked.sock"))
+        #expect(publish(DaemonEndpoint(socketPath: "/tmp/cmux-attach-endpoint-blocked.sock")))
         daemon.policyBlock.set(true)
         await #expect(throws: DaemonError.self) { try await daemon.attachEndpoint() }
     }
@@ -38,15 +38,15 @@ struct DaemonAttachEndpointTests {
         let old = DaemonEndpoint(socketPath: "/tmp/cmux-attach-endpoint-old.sock")
         let current = DaemonEndpoint(socketPath: "/tmp/cmux-attach-endpoint-new.sock")
         let publishOld = daemon.launchEndpoint.publisher()
-        publishOld(old)
+        #expect(publishOld(old))
 
         daemon.shutdownConnection()
-        publishOld(old)
+        #expect(!publishOld(old))
         await #expect(throws: DaemonError.self) { try await daemon.attachEndpoint() }
 
         let publishCurrent = daemon.launchEndpoint.publisher()
-        publishCurrent(current)
-        publishOld(old)
+        #expect(publishCurrent(current))
+        #expect(!publishOld(old))
         let endpoint = try await daemon.attachEndpoint()
         #expect(endpoint.socketPath == current.socketPath)
     }
