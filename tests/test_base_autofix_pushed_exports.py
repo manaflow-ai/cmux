@@ -1021,8 +1021,12 @@ class PrAutofixTakesTheGeneratedFilesPack(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", pack["if"])
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", pack["if"])
         self.assertTrue(pack["continue-on-error"])
-        self.assertIn("git archive HEAD^1 scripts/cmux-next", pack["run"])
-        self.assertIn('"$pack" "$RUNNER_TEMP/pr-exports" --pr', pack["run"])
+        # cmux#67334 moved the block into a step script (cmux-next.yml's size budget); read the script it runs.
+        run = pack["run"]
+        if run.startswith("bash -e scripts/ci/cmux-next-steps/"):
+            run = (ROOT / run.removeprefix("bash -e ").strip()).read_text(encoding="utf-8")
+        self.assertIn("git archive HEAD^1 scripts/cmux-next", run)
+        self.assertIn('"$pack" "$RUNNER_TEMP/pr-exports" --pr', run)
         self.assertLess(names.index("Check the settings exports"), names.index(pack["name"]))
         self.assertLess(names.index(pack["name"]), names.index("Regenerate stale files"))
         upload = steps[names.index(pack["name"]) + 1]
