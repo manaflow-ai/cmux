@@ -183,7 +183,6 @@ extension WindowOverlayHost {
             }
             carrier.autoresizingMask = []
             carrier.frame = root.convert(content.convert(content.bounds, to: nil), from: nil)
-            carrier.glassView.blendingMode = .withinWindow
         } else if isAppHost || isPanelAttached {
             guard let root = panel.contentView else { return }
             let subviews = root.subviews
