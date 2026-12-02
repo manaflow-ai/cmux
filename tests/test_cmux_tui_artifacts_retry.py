@@ -304,6 +304,17 @@ class CompileErrorTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self._main(text), ["https://api.github.com/repos/o/r/actions/runs/7/rerun-failed-jobs"])
 
+    def test_main_reruns_a_runner_fault_after_a_truncated_step_header(self):
+        interrupted_header = (
+            "2026-12-01T17:23:23.2661000Z ##[group]Run cargo build\n"
+            "2026-12-01T17:23:23.2672297Z \x1b[36;1mcargo build\x1b[0m\n"
+        )
+        for prefix in ("", "##[error]"):
+            with self.subTest(prefix=prefix):
+                killed = f"2026-12-01T17:23:23.2679000Z {prefix}The runner was killed\n"
+                self.assertEqual(self._main(COMPILE_LOG + interrupted_header + killed),
+                                 ["https://api.github.com/repos/o/r/actions/runs/7/rerun-failed-jobs"])
+
 
 class RateLimitTests(unittest.TestCase):
     """11-29 run 46307670379: the first GET died on a 403 with 0 of 5000 left and a reset two minutes off."""
