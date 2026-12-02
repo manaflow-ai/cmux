@@ -15,7 +15,7 @@ removed and added again is another, and land re-queues a head. 3 of 3 sampled re
 A base merge (update-branch, the land queue's own) makes a new head SHA. When the base moved nothing the key reads,
 that head's tree key is its earlier head's, yet the SHA lookup missed and both legs built again: the two PR head
 build jobs were 58.8k runner-min in 24 h on 2026-11-26 (aarch64 30.2k, x86_64 28.6k), the fattest job pair in cmux
-CI. The earlier-head read is at most ARTIFACT_READS artifact lists and KEY_READS keys (each a depth-1 fetch).
+CI. The earlier-head read is at most ARTIFACT_READS artifact lists and KEY_READS keys (fetched only on a local miss).
 
 Any miss or error prints nothing and the plan builds as before. Env: GH_TOKEN (the route job's token, actions:
 read), GITHUB_REPOSITORY.
@@ -39,6 +39,7 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_http  # noqa: E402
+from cmux_machine_channel_pr_head import tree_key as read_tree_key  # noqa: E402
 
 TARGETS = ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
 ROUTER = "pr-router.yml"
@@ -78,23 +79,11 @@ def has_both(api: Api, run_id: int, prefix: str) -> bool:
 
 
 def tree_key(rev: str) -> str:
-    """REV's v2 tree key, fetching REV at depth 1 first when the checkout is shallow (the route job's), or ''."""
+    """REV's v2 tree key, or '' when the checkout and its remote cannot supply it."""
     try:
-        shallow = subprocess.run(
-            ["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
-            check=False, capture_output=True, text=True, timeout=30,
-        ).stdout.strip() == "true"
-        subprocess.run(
-            ["git", "-C", str(ROOT), "fetch", "--no-tags", *(["--depth=1"] if shallow else []), "origin", rev],
-            check=False, capture_output=True, timeout=30,
-        )
-        out = subprocess.run(
-            [sys.executable, "-I", str(ROOT / "scripts/ci/cmux_tui_tree_key.py"), "--version", "v2", rev],
-            check=False, capture_output=True, text=True, timeout=30,
-        )
+        key = read_tree_key(rev, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return ""
-    key = out.stdout.strip() if out.returncode == 0 else ""
     return key if SHA.match(key) else ""
 
 
