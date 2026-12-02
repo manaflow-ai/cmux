@@ -6,6 +6,7 @@ import CmuxNextCompat
 @testable import CmuxNextDaemon
 import Foundation
 import Testing
+import CmuxNextWakeups
 
 /// New Tab spare after memory pressure (2026-12-02, dev build 2f86d4d7 on a loaded 32 GB Mac): one minute after launch
 /// the hibernation pass read a warning level (`memory pressure warning` in the log) and the pool dropped its spare. The
@@ -57,7 +58,7 @@ struct NewTabSparePressureTests {
         let events = MemoryPressureEvents(source: source)
         let pool = NewTabSparePool(services: services, memoryPressure: events)
         let record = Record()
-        let observation = events.observe { record.levels.append($0) }
+        let observation = events.observe { record.levels.append($0); spareDbg(pool, "TEST record level \($0) count=\(record.levels.count)") }
         defer {
             observation.cancel()
             pool.makeSpare = nil
@@ -91,7 +92,8 @@ struct NewTabSparePressureTests {
         pool.prewarm()
         pool.retarget(window)
         try await PasswordManagerRouteTests.until({ pool.spare != nil }, within: .seconds(10), report: { "fixture: no launch spare (\(record.made.count) made)" })
-        let cmdT = { pool.take(for: window, size: NewTabSparePool.newTabContentSize(in: pane))?.view }
+        spareDbg(pool, "TEST fixture done: spare parked")
+        let cmdT = { spareDbg(pool, "TEST cmdT"); return pool.take(for: window, size: NewTabSparePool.newTabContentSize(in: pane))?.view }
         try await body(pool, source, cmdT, record)
     }
 
@@ -125,9 +127,11 @@ struct NewTabSparePressureTests {
     /// nothing warms after that read: past several quiet-input windows and a second Cmd-T, no spare was made and the
     /// pool still holds the pressure. Only a normal reading brings the spare back, here the kernel's normal event (the
     /// other route, a read that finds normal, is ``aSpareComesBackWhenTheKernelNeverSignalsNormal(level:)``).
-    @Test(arguments: [MemoryPressureLevel.warning, .critical])
-    func noSpareIsMadeWhileThePressureLasts(level: MemoryPressureLevel) async throws {
+    @Test(arguments: [MemoryPressureLevel.warning, .critical], 0..<20)
+    func noSpareIsMadeWhileThePressureLasts(level: MemoryPressureLevel, rep: Int) async throws {
         try await Self.withParkedSpare { pool, source, cmdT, record in
+            spareDbg(pool, "TEST case noSpare level=\(level) rep=\(rep)")
+            defer { spareDbg(pool, "TEST end noSpare level=\(level) rep=\(rep) levels=\(record.levels)") }
             source.level = level
             source.send(level)
             try #require(pool.spares.isEmpty && pool.pressured, "fixture: memory pressure (\(level)) did not drop the spare")
