@@ -41,7 +41,7 @@ final class CEFOrphanTabs {
         earlyEvents[browser] = []
         if let host = runtime.hosts.values.first(where: { $0.owns(window: window) }) {
             let placement = runtime.takePlacement(window: window, fallback: disposition, created: created)
-            host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds)
+            host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds, url: created.url)
             return
         }
         if runtime.hosts.values.contains(where: \.isCreatingWindow) {
@@ -69,7 +69,7 @@ final class CEFOrphanTabs {
         // on the next main-actor turn.
         Task { @MainActor [weak self, weak host] in
             guard let self, let host, self.runtime.tabsByBrowser[browser] == nil, !self.ledger.isClosed(browser) else { return }
-            host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds)
+            host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds, url: created.url)
         }
     }
 

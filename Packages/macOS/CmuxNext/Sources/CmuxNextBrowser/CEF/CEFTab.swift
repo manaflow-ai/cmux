@@ -563,6 +563,16 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         machine.apply(.started(id, url: url))
     }
 
+    /// A tab Chromium made for a page's link or window.open (`CEFPaneHost.adoptChromiumTab`) shows where it goes
+    /// and loads from its adoption, before Chromium's first load event names it: Chromium is on its way there.
+    /// Chromium's own load events carry it from there; a tab that already reported a load keeps it.
+    func startsAdoptedLoad(to url: URL) {
+        guard !isClosed, state.url == nil, !state.isLoading else { return }
+        let id = makeNavigationID()
+        navigation = id
+        machine.apply(.started(id, url: url))
+    }
+
     /// The placeholder hands its browser to the page that takes it (`CEFPaneHost.adoptPlaceholder`): this tab
     /// forgets it, so its close never closes that browser.
     func handBrowserOver() {
