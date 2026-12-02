@@ -233,6 +233,9 @@ pub fn call(op: &str, request: Value) -> Result<Value, OpError> {
     if let Some(answer) = crate::restored_history::call(op, request.clone()) {
         return answer;
     }
+    if let Some(answer) = crate::omnibar::call(op, request.clone()) {
+        return answer;
+    }
     if let Some(answer) = crate::automation_ops::call(op, request.clone()) {
         return answer;
     }

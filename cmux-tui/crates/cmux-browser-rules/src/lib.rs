@@ -27,6 +27,7 @@
 //! - [`links`]: what a link click does (the gesture of a click, the person's
 //!   `browser.links.*` mapping), where Chromium's link requests go (`CEFLinkClicks`) and the one
 //!   decision for every window Chromium wants to open (`CEFWindowPolicy`).
+//! - [`omnibar`]: the omnibar state machine (focus, editing, inline completion, rows, keyword sessions).
 //! - [`restored_history`]: where a relaunched tab's saved back/forward entries sit around the
 //!   engine's own list (`BrowserRestoredHistory`).
 //! - [`link_routes`]: which URLs only a Chromium tab shows, the New Tab page, which sign-in tab to
@@ -52,6 +53,7 @@ pub mod input;
 pub mod link_routes;
 pub mod links;
 pub mod load_waits;
+pub mod omnibar;
 pub mod ops;
 pub mod page_events;
 pub mod password_fill;
@@ -86,6 +88,8 @@ mod link_routes_tests;
 mod links_tests;
 #[cfg(test)]
 mod load_waits_tests;
+#[cfg(test)]
+mod omnibar_tests;
 #[cfg(test)]
 mod page_events_tests;
 #[cfg(test)]
