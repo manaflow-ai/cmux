@@ -71,9 +71,9 @@ struct SettingsFileIntegerRangeTests {
     }
 
     /// A key code that is present but is not a valid `UInt16` marks a corrupt
-    /// binding. `1e19` and a fraction must not import the shortcut from its key
-    /// string alone, and `2^64 + 20` must not wrap to the key code of "3".
-    @Test(arguments: ["1e19", "18446744073709551636", "70000", "-1", "20.5", "true"])
+    /// binding. `1e19`, a fraction and a string must not import the shortcut from
+    /// its key string alone, and `2^64 + 20` must not wrap to the key code of "3".
+    @Test(arguments: ["1e19", "18446744073709551636", "70000", "-1", "20.5", "true", "\"20\"", "[20]"])
     func corruptKeyCodeRejectsTheBinding(keyCode: String) throws {
         let fixture = try Fixture()
         defer { fixture.tearDown() }
@@ -94,10 +94,13 @@ struct SettingsFileIntegerRangeTests {
         #expect(withKeyCode?.key == "3")
         #expect(withKeyCode?.keyCode == 20)
 
-        try fixture.writePrimary(Self.openBrowserBinding(keyCode: nil))
-        let withoutKeyCode = fixture.makeStore().override(for: .openBrowser)
-        #expect(withoutKeyCode?.key == "3")
-        #expect(withoutKeyCode?.keyCode == nil)
+        // An absent key code, written either way, imports from the key string.
+        for absent in [nil, "null"] {
+            try fixture.writePrimary(Self.openBrowserBinding(keyCode: absent))
+            let withoutKeyCode = fixture.makeStore().override(for: .openBrowser)
+            #expect(withoutKeyCode?.key == "3")
+            #expect(withoutKeyCode?.keyCode == nil)
+        }
     }
 
     private static func openBrowserBinding(keyCode: String?) -> String {
