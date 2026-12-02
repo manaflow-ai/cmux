@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "build": "4678519757201",
+  "notes": "notes/4678519757201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 72320,
+      "title": "Revert \"Agent pane: a new chat holds still after it shows, and Full access holds through a harness switch (real acpmux) (#71491)\"",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72356,
+      "title": "Menu field editor: implement init(frame:textContainer:) so a right-click menu does not trap.",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72264,
+      "title": "Revert \"carrier ssh: pace the dial's key asks and honour a 429's Retry-After (#69855)\"",
+      "author": "manaflow-glaeda-route[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72264/hv-66d02da7f2bd-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
