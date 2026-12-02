@@ -169,11 +169,9 @@ on:
         default: false
         type: boolean
       # How the shipped (lto: fat) legs split the release build (scripts/ci/cmux-tui-release-profile.sh):
-      # `release` is cmux-tui/Cargo.toml's profile as written; `nightly` gives the four giant crates 16
-      # codegen units each, thin LTO kept, so the acpmux lib is no longer one rustc thread for 12 of its
-      # build's 13 minutes (867 s -> 288 s cold on a 128-thread host; the stripped x86_64 acpmux grows
-      # 79 -> 99 MB, its turn overhead bench does not move). Leo, 2026-12-01: "cant we get builds faster
-      # too?"; "ok well idrc dev build or nightly build we just have to unfuck the situation".
+      # `release` is cmux-tui/Cargo.toml's profile as written. `nightly` uses eight codegen units
+      # for each of the four giant crates, keeping ThinLTO and parallel code generation.
+      # Leo, 2026-12-01: "cant we get builds faster too?".
       # cmux-tui-artifacts.yml passes `nightly` everywhere but main and rc/**
       # (scripts/cmux-next/cmux-tui-build-profiles.json). lto: thin legs ignore it.
       release_profile:

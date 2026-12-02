@@ -252,8 +252,8 @@ git_q -C "$src" commit -m "publishing-only edit"
 [[ "$(key --version v2)" == "$before" ]] || fail "a publishing-only edit of $artifacts moved the tree key"
 
 # The rest of what decides the build outside cmux-tui/: the Zig version
-# reader, the pinned Rust toolchain install and the detector staging.
-for input in scripts/ghostty-zig-version.sh .github/actions/setup-cmux-tui-rust/action.yml scripts/ci/stage-agent-detector.sh; do
+# reader, the pinned Rust toolchain install, detector staging and the nightly profile.
+for input in scripts/ghostty-zig-version.sh .github/actions/setup-cmux-tui-rust/action.yml scripts/ci/stage-agent-detector.sh scripts/ci/cmux-tui-release-profile.sh; do
   before=$(key --version v2)
   mkdir -p "$(dirname "$src/$input")"
   echo "# changed" >> "$src/$input"

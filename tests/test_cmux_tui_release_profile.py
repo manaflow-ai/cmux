@@ -219,7 +219,7 @@ class ChannelOnlyThinTest(unittest.TestCase):
 
 
 class NightlyReleaseProfileTest(unittest.TestCase):
-    """Off main and rc/** the shipped legs build `nightly`: 16 codegen units for the four giant crates, thin LTO kept.
+    """Off main and rc/** the shipped legs build `nightly`: 8 codegen units for the four giant crates, thin LTO kept.
 
     Leo, 2026-12-01: "cant we get builds faster too?" Under the release profile the acpmux lib is one rustc
     thread: 824 of a cold build's 867 s on a 128-thread host (scripts/ci/cmux-tui-release-profile.sh)."""
@@ -248,7 +248,7 @@ class NightlyReleaseProfileTest(unittest.TestCase):
         self.assertEqual((lib["package"]["name"], lib["lib"]["name"]), ("cmux-tui-lib", "cmux_tui"))
         argv, quoted = lines[:-1], lines[-1]
         self.assertEqual(argv[0::2], ["--config"] * len(split))
-        self.assertEqual(sorted(argv[1::2]), sorted(f"profile.release.package.{name}.codegen-units=16" for name in split))
+        self.assertEqual(sorted(argv[1::2]), sorted(f"profile.release.package.{name}.codegen-units=8" for name in split))
         self.assertNotIn("lto", quoted)
         # The quoted string is the same arguments once bash evaluates it (cargo-groups.sh group commands).
         again = subprocess.run(["bash", "-c", f"printf '%s\\n' {quoted[len('ARGS='):]}"], capture_output=True, text=True)
@@ -263,12 +263,15 @@ class NightlyReleaseProfileTest(unittest.TestCase):
         self.assertEqual(shipped["release_profile_main"], "release")
         self.assertEqual(shipped["release_profile"], "nightly")
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
-        for name in ("build", "build-linux", "build-darwin-fallback"):
+        selected = jobs["tree-preflight"]["outputs"]["release_profile"]
+        profile_source = PROFILE_REF.pattern.replace(r"needs\.tree-preflight", r"steps\.darwin-builder")
+        self.assertEqual(re.findall(profile_source, selected),
+                         [("shipped", "release_profile_main"), ("shipped", "release_profile")])
+        self.assertTrue(selected.startswith("${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && "),
+                        selected)
+        for name in ("build", "build-linux", "build-linux-retry", "build-darwin-fallback"):
             with self.subTest(job=name):
-                value = jobs[name]["with"]["release_profile"]
-                self.assertEqual(PROFILE_REF.findall(value),
-                                 [("shipped", "release_profile_main"), ("shipped", "release_profile")])
-                self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && "), value)
+                self.assertEqual(jobs[name]["with"]["release_profile"], "${{ needs.tree-preflight.outputs.release_profile }}")
         inputs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")[True]["workflow_call"]["inputs"]
         self.assertEqual(inputs["release_profile"]["default"], "release")
 
@@ -293,7 +296,7 @@ class BuildProfileSourceTest(unittest.TestCase):
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
         calls = {name: job.get("with") or {} for name, job in jobs.items()
                  if isinstance(job, dict) and job.get("uses") == BUILD_PACKAGE}
-        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-windows"])
+        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-linux-retry", "build-windows"])
         keyed = profiles()
         for name, inputs in calls.items():
             for key in BUILD_DEFINING:
@@ -301,6 +304,12 @@ class BuildProfileSourceTest(unittest.TestCase):
                     continue
                 value = str(inputs[key])
                 with self.subTest(job=name, input=key):
+                    if key == "release_profile":
+                        self.assertEqual(value, "${{ needs.tree-preflight.outputs.release_profile }}")
+                        continue
+                    if name == "build-linux-retry" and key == "target_set":
+                        self.assertEqual(value, "${{ needs.linux-retry-plan.outputs.target_set }}")
+                        continue
                     if name == "build-darwin-fallback" and key == "target_set":
                         # The targets `build` left unbuilt, under the same profile.
                         self.assertEqual(value, "${{ needs.darwin-fallback-plan.outputs.target_set }}")
