@@ -563,6 +563,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The held reorder's backstop: a tap that stops a coast can end it with no end callback, so the
     /// list looks for rest every 0.1 s while a reorder waits (WorkspacesListController's).
     private var restTimer: Timer?
+
+    isolated deinit {
+        // A controller gone with a reorder still held: its rest check stops with it.
+        restTimer?.invalidate()
+    }
     /// A scroll's end callbacks run (UIKit still reads as scrolling in them): the list is at rest.
     private var endingScroll = false
     /// Updates held off screen, reorders held while scrolling, held reorders applied at rest, and
@@ -987,6 +992,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             slides = isAtRestAtTop && !UIAccessibility.isReduceMotionEnabled
             if slides { slidReorders += 1 }
         }
+        // Not a pure reorder of the rows shown: rows arrived or left (they apply at once, with the
+        // order they come in, as WorkspacesListController did), or the order is the shown one again
+        // (nothing is left to hold).
         heldReorder = nil
         apply(sections: given, edge: newEdge, newerEdge: newNewerEdge, slides: slides)
     }
@@ -1081,7 +1089,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // than the spinner): above the rows of an `.up` list read at its oldest end, it moved every row
         // the reader sees, and under a finger nothing put them back (review r3 of #45778, finding M4).
         let edgeResized = (edgeChanged && showsEdge && newShowsEdge) || (newerEdgeChanged && showsNewerEdge && newShowsNewerEdge)
-        let anchor = !slides && (rowsChanged || !changed.isEmpty || !changedHeads.isEmpty || edgeResized) && loaded && (!follows || slidesDown || holdsForSlide)
+        let anchor = !slides && seek == nil && (rowsChanged || !changed.isEmpty || !changedHeads.isEmpty || edgeResized) && loaded && (!follows || slidesDown || holdsForSlide)
             ? captureAnchor(fromBottom: direction == .up && followsNewest) : nil
         items = next
         order = newOrder
@@ -1089,6 +1097,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         heads = newHeads
         showsEdge = newShowsEdge
         showsNewerEdge = newShowsNewerEdge
+        // Rows that leave keep their heights (a cleared filter measures none again), within the cap.
+        if rowsChanged { for size in heights.keys { boundHeights(at: size) } }
         if !changedHeads.isEmpty || headHeights.count > 2 * Self.keptTextSizes * max(16, newHeads.count) {
             headHeights = headHeights.filter { key, _ in
                 newHeads[key.id].map { key.text == (key.footer ? $0.footer : $0.header) && key.info == $0.info } ?? false
@@ -2073,7 +2083,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     // MARK: Scrolling from the screen
 
     /// Lets `control` scroll this list and read it.
-    func attach(_ control: PagedListControl<Item.ID>) {
+    func attach(_ control: PagedListControl<Item.ID>?) {
+        guard control !== attachedControl else { return }
+        if let old = attachedControl {
+            // A control the screen replaced or removed no longer moves or reads this list.
+            old.scroll = nil
+            old.bottom = nil
+            old.frame = nil
+        }
+        attachedControl = control
+        guard let control else { return }
         control.scroll = { [weak self] id, position, animated, completion in
             guard let self else {
                 completion?(.notHeld)
@@ -2084,6 +2103,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         control.bottom = { [weak self] in self?.visibleBottom ?? .infinity }
         control.frame = { [weak self] id in self?.frame(of: id) }
     }
+
+    /// The control the screen attached (``attach(_:)``).
+    private weak var attachedControl: PagedListControl<Item.ID>?
 
     /// Where the visible area ends, from the list's top edge.
     var visibleBottom: CGFloat { collectionView.bounds.height - collectionView.adjustedContentInset.bottom }
@@ -2189,12 +2211,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                         point: CGPoint) -> UIContextMenuConfiguration? {
         guard let contextMenu, indexPaths.count == 1, case .row(let id)? = dataSource.itemIdentifier(for: indexPaths[0]),
-              let item = items[id], contextMenu(item) != nil else { return nil }
-        // Built as it opens, from the row's value then (a live row may change during the press).
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            guard let self, let current = self.items[id] else { return nil }
-            return self.contextMenu?(current)
-        }
+              let item = items[id], let menu = contextMenu(item) else { return nil }
+        // Built once, as the press begins, from the row's value then.
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
     }
 
     /// The screen's EditButton: rows ``canEdit`` accepts show their delete control.

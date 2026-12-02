@@ -271,6 +271,7 @@ import UIKit
             host.settle()
         }
         let size = host.list.traitCollection.preferredContentSizeCategory
+        #expect(host.controller.rowMeasures > cap, "only \(host.controller.rowMeasures) rows measured: the table never passed its cap")
         #expect(host.controller.heightCount(at: size) <= cap, "\(host.controller.heightCount(at: size)) heights kept, cap \(cap)")
         #expect(host.controller.heightCount(at: size) > 0)
     }

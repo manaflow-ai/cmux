@@ -148,6 +148,20 @@ import UIKit
         #expect(PagedListControl<Int>().visibleBottom == .infinity)
     }
 
+    /// A control the screen replaced no longer moves or reads the list; the new one does.
+    @Test func aReplacedControlIsDetached() {
+        let host = Host()
+        let next = PagedListControl<Int>()
+        host.controller.attach(next)
+        var old: [PagedListScrollResult] = []
+        host.control.scrollTo(50, at: .top, animated: false) { old.append($0) }
+        #expect(old == [.notHeld])
+        #expect(host.control.visibleBottom == .infinity)
+        var new: [PagedListScrollResult] = []
+        next.scrollTo(50, at: .top, animated: false) { new.append($0) }
+        #expect(new == [.arrived])
+    }
+
     /// A second scroll asked while the first runs ends the first (once, interrupted); a drag does too.
     @Test func eachCompletionRunsOnce() {
         let host = Host()

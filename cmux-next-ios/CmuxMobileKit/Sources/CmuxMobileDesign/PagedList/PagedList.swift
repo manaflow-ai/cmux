@@ -664,7 +664,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.contextMenu = contextMenu
         controller.canEdit = canEdit
         controller.holdsReorders = holdsReorders
-        if let control { controller.attach(control) }
+        controller.attach(control)
         controller.loadMore = loadMore
         controller.loadNewer = loadNewer ?? {}
         controller.onReading = onReading
