@@ -71,7 +71,6 @@ pub mod multipath;
 mod paths;
 #[path = "wireguard_reply_source.rs"]
 mod reply_source;
-pub use super::turn::{FAST_FAILOVER_ENV, fast_failover, set_fast_failover};
 pub use multipath::{InterfaceKind, NetInterface, set_cellular_assist, set_interfaces};
 pub use paths::{app_backgrounded, set_app_backgrounded};
 #[cfg(feature = "testing")]
@@ -1871,18 +1870,6 @@ impl HybridUnderlay {
                 self.resend_initiation_now();
             }
             Control::Reached { from, via_turn } => self.reached(from, via_turn),
-            Control::PeerQuiet => {
-                if super::turn::fast_failover()
-                    && let Some(turn) = self.turn.as_ref()
-                {
-                    let bound = turn.fast_server_bound();
-                    tracing::debug!(
-                        ?bound,
-                        "the peer's route to us went quiet; checking our TURN server now"
-                    );
-                    turn.check_server(bound);
-                }
-            }
             Control::Blackhole => {
                 self.blackhole = true;
                 self.retire_turn();
@@ -2988,14 +2975,7 @@ impl Underlay for HybridUnderlay {
         if let Some(rtt_us) = self.paths.take_turn_quiet()
             && let Some(turn) = self.turn.as_ref()
         {
-            // Fast failover: the server's own round trip bounds the check,
-            // not the peer's (`TurnCarrier::fast_server_bound`).
-            let bound = if super::turn::fast_failover() {
-                turn.fast_server_bound()
-            } else {
-                paths::Paths::turn_server_bound(rtt_us)
-            };
-            turn.check_server(bound);
+            turn.check_server(paths::Paths::turn_server_bound(rtt_us));
         }
         due
     }

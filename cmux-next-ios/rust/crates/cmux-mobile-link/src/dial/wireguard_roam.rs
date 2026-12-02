@@ -115,12 +115,6 @@ pub(super) enum Control {
     Dark(bool),
     /// Debug and tests: the TURN allocation's stream to its server dies.
     KillTurn,
-    /// The peer sent through signaling an announcement this side already
-    /// applied: its nudge (`Session::nudge_peer`), as its route to us went
-    /// quiet. Under `turn::fast_failover` this side checks its TURN server
-    /// at once (the peer reaches us through it), not at its own route's
-    /// next unanswered probe.
-    PeerQuiet,
     /// Take a socket on the second interface (cell beside Wi-Fi), or drop it.
     Secondary(Option<super::multipath::SecondarySocket>),
     /// The second interface became the primary one: carry the session on
@@ -1936,8 +1930,6 @@ async fn run_control(
     // empty list follows a mere signaling-socket move.
     let mut peer_first: Option<String> = None;
     loop {
-        // The message this turn received came through signaling, not the tunnel.
-        let mut via_signal = false;
         let resend = async {
             match resend_at {
                 Some(at) => tokio::time::sleep_until(at).await,
@@ -2038,10 +2030,7 @@ async fn run_control(
             }
             received = async {
                 tokio::select! {
-                    Some(message) = injected.recv() => {
-                        via_signal = true;
-                        Some(Ok(message))
-                    }
+                    Some(message) = injected.recv() => Some(Ok(message)),
                     received = socket.recv_from() => {
                         let (payload, from) = received?;
                         Some(if from.ip() != peer.ip() {
@@ -2080,9 +2069,6 @@ async fn run_control(
                     }) => {
                         send_message(&socket, peer, &RoamMessage::Ack { generation: theirs }).await;
                         if theirs <= applied {
-                            if via_signal && control.send(Control::PeerQuiet).is_err() {
-                                return;
-                            }
                             continue;
                         }
                         applied = theirs;
