@@ -240,8 +240,15 @@ fn spawn_brain(brain: &Path, home: &ChiefHome, socket: &Path, user: &str) -> std
         .env("MUX_HOST_LOG", home.host_log())
         .env("MUX_USER_NAME", user)
         .env("MUX_CHIEF_TITLE", CHIEF_TITLE)
-        .env("CMUX_SOCKET_PATH", home.root.join("state/app.sock"))
-        .env("CMUX_APP_DAEMON_SOCKET", home.root.join("state/app-daemon.sock"))
+        // The app's links where the app publishes them (a long home's at their short alias).
+        .env(
+            "CMUX_SOCKET_PATH",
+            cmux_unix_socket::chief_host_socket(&home.root.join("state/app.sock")),
+        )
+        .env(
+            "CMUX_APP_DAEMON_SOCKET",
+            cmux_unix_socket::chief_host_socket(&home.root.join("state/app-daemon.sock")),
+        )
         .env("ACPMUX_HOME", home.acpmux_home())
         .env("ACPMUX_SOCKET", home.acpmux_socket(uid))
         .stdin(Stdio::null())

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 /// Which app the Chief works in (agreed with the workspace-routing lane,
 /// feat-cmux-next-chief-ws-routing): two symlinks in the Chief home point at
@@ -11,6 +12,8 @@ import Foundation
 /// that started it; with no app running a link dangles and a `cmux` call fails
 /// at once instead of reaching a dead build.
 public nonisolated enum ChiefAppLinks {
+    private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "home")
+
     /// The links' paths (Rust `chief_home.app_links`).
     private struct Links: Decodable {
         let controlLink: String
@@ -22,9 +25,10 @@ public nonisolated enum ChiefAppLinks {
     private static func links(_ home: ChiefHome) -> Links {
         struct Request: Encodable { let root: String }
         if let links: Links = try? ChiefHomeRules().call("app_links", Request(root: home.root.path)) { return links }
-        // The rules not running: the same paths, so the host never loses the app.
+        // The rules not running: the same paths, so the host never loses the app (a long home's at their short alias).
         let state = home.root.appendingPathComponent("state", isDirectory: true)
-        let control = state.appendingPathComponent("app.sock").path, daemon = state.appendingPathComponent("app-daemon.sock").path
+        let control = ChiefHostSocket.path(state.appendingPathComponent("app.sock").path)
+        let daemon = ChiefHostSocket.path(state.appendingPathComponent("app-daemon.sock").path)
         return Links(controlLink: control, daemonLink: daemon, stateDirectory: state.path,
                      hostEnvironment: ["CMUX_SOCKET_PATH": control, "CMUX_APP_DAEMON_SOCKET": daemon])
     }
@@ -35,12 +39,21 @@ public nonisolated enum ChiefAppLinks {
     /// The links the brain host gets (`HomeBrainHost.childEnvironment`).
     static func hostEnvironment(_ home: ChiefHome) -> [String: String] { links(home).hostEnvironment }
 
-    /// Points both links at this app (last writer wins), each atomically.
+    /// Points both links at this app (last writer wins), each atomically. A link of a long home is at its short
+    /// alias (``ChiefHostSocket``), put there only when the alias folder is this user's alone.
     public static func publish(home: ChiefHome, controlSocket: String, daemonSocket: String?) {
-        let state = URL(fileURLWithPath: links(home).stateDirectory, isDirectory: true)
+        let links = links(home)
+        let state = URL(fileURLWithPath: links.stateDirectory, isDirectory: true)
         try? FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
-        point(controlLink(home), at: controlSocket)
-        if let daemonSocket { point(daemonLink(home), at: daemonSocket) }
+        for (link, target) in [(links.controlLink, controlSocket), (links.daemonLink, daemonSocket)] {
+            guard let target else { continue }
+            guard ChiefHostSocket.prepareAliasDirectory(for: link) else {
+                // Every `cmux` call of this Chief fails until the folder is this user's alone (mode 0700).
+                logger.error("Chief app link not published: \((link as NSString).deletingLastPathComponent, privacy: .public) is not this user's private folder")
+                continue
+            }
+            point(URL(fileURLWithPath: link), at: target)
+        }
     }
 
     /// Removes the links that still point at this app's sockets (another

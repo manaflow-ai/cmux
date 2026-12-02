@@ -128,6 +128,23 @@ fn chief_host_alias(bytes: &[u8], uid: libc::uid_t) -> std::path::PathBuf {
     std::path::PathBuf::from(format!("/tmp/optchat-{uid}/{hash:016x}.sock"))
 }
 
+/// Whether a client may use `path` (a [`chief_host_socket`] answer, or a link the app put at one): true for a path
+/// that is not an alias; for an alias, its folder `/tmp/optchat-<uid>` is a directory (not a symlink) of this user
+/// with mode 0700, so no other user put anything in it (a `/tmp` cleaner may have removed the host's folder).
+#[cfg(unix)]
+pub fn chief_alias_is_private(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    let folder = std::path::PathBuf::from(format!("/tmp/optchat-{uid}"));
+    if path.parent() != Some(folder.as_path()) {
+        return true;
+    }
+    std::fs::symlink_metadata(&folder).is_ok_and(|meta| {
+        meta.file_type().is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0
+    })
+}
+
 /// Connects to the Chief host socket named `path` ([`chief_host_socket`]) after checking what is there: a Unix
 /// socket, not a symlink, owned by this user. The alias lives in `/tmp`; a cleaner that removed its directory while the
 /// host ran would let another user put a socket at the same name, and a client sends the host its keys.

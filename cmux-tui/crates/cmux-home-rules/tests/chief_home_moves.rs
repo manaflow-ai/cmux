@@ -83,6 +83,20 @@ fn app_links_live_in_the_home_state() {
         op("app_temporary_link", json!({ "link": "/s/app.sock", "pid": 9 }))["path"],
         "/s/app.sock.9.tmp"
     );
+    // A long home (a capture lease home): `state/app.sock` would pass sun_path, so both links are at their short
+    // alias, the host's environment names the same paths, and the two links stay apart.
+    let root = "/Users/Shared/cmux-capture/slots/1/lease-ed21f6a580cb/home/.cmux/chief/isolated/t3opus-z3b-capslot1";
+    let links = op("app_links", json!({ "root": root }));
+    for key in ["controlLink", "daemonLink"] {
+        let link = links[key].as_str().unwrap();
+        assert!(
+            link.starts_with("/tmp/optchat-") && link.ends_with(".sock") && link.len() <= 103,
+            "{key}: {link}"
+        );
+    }
+    assert_ne!(links["controlLink"], links["daemonLink"]);
+    assert_eq!(links["hostEnvironment"]["CMUX_SOCKET_PATH"], links["controlLink"]);
+    assert_eq!(links["hostEnvironment"]["CMUX_APP_DAEMON_SOCKET"], links["daemonLink"]);
 }
 
 #[test]

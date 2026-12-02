@@ -115,10 +115,12 @@ pub struct Links {
     pub host_environment: std::collections::BTreeMap<String, String>,
 }
 
-/// `ChiefAppLinks.controlLink`, `daemonLink`, `hostEnvironment`.
+/// `ChiefAppLinks.controlLink`, `daemonLink`, `hostEnvironment`. Each link is
+/// reached at [`socket_link`]: in the home's `state/` when it fits, else at its
+/// short alias, so no path a client connects to passes `sun_path`.
 pub fn links(root: &str) -> Links {
-    let control_link = join(root, "state/app.sock");
-    let daemon_link = join(root, "state/app-daemon.sock");
+    let control_link = socket_link(&join(root, "state/app.sock"));
+    let daemon_link = socket_link(&join(root, "state/app-daemon.sock"));
     let host_environment = [
         ("CMUX_SOCKET_PATH".to_owned(), control_link.clone()),
         ("CMUX_APP_DAEMON_SOCKET".to_owned(), daemon_link.clone()),
@@ -126,6 +128,23 @@ pub fn links(root: &str) -> Links {
     .into_iter()
     .collect();
     Links { control_link, daemon_link, state_directory: join(root, "state"), host_environment }
+}
+
+/// Where a link (or socket) named `path` under a Chief home lives and is
+/// reached: the one short-socket rule of the Chief host and its clients
+/// (`cmux_unix_socket::chief_host_socket`): `path` when it fits 103 bytes,
+/// else `/tmp/optchat-<uid>/<fnv1a64 of path, 16 hex>.sock`. A long Chief home
+/// (a capture lease home) put `state/app.sock` past `sun_path`, and every
+/// `cmux` call of its Chief failed.
+#[cfg(unix)]
+pub fn socket_link(path: &str) -> String {
+    cmux_unix_socket::chief_host_socket(std::path::Path::new(path)).display().to_string()
+}
+
+/// No Unix sockets here: the path as it is.
+#[cfg(not(unix))]
+pub fn socket_link(path: &str) -> String {
+    path.to_owned()
 }
 
 /// `ChiefAppLinks.point`'s temporary link: `<link>.<pid>.tmp`.

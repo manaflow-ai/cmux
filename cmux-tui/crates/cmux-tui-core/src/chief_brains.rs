@@ -193,6 +193,18 @@ fn sockets_fit(mux_home: &Path) -> bool {
     mux_home.join(LONGEST_SOCKET).as_os_str().len() <= cmux_unix_socket::PORTABLE_MAX_PATH_BYTES
 }
 
+/// Where the app's link named `path` is reached: the short-socket rule
+/// (`cmux_unix_socket::chief_host_socket`), as the app publishes it.
+#[cfg(unix)]
+fn app_link(path: &Path) -> String {
+    cmux_unix_socket::chief_host_socket(path).display().to_string()
+}
+
+#[cfg(not(unix))]
+fn app_link(path: &Path) -> String {
+    path.display().to_string()
+}
+
 /// The brain's whole environment (the brain starts from an empty one): the
 /// one list of what a Chief brain needs, from the Chief home, the brain's
 /// own directory, the app's values and a few user variables of the daemon.
@@ -245,8 +257,11 @@ pub fn brain_environment(
     // `cmux chief` in the brain's turns opens this build's Chief home.
     put("CMUX_CHIEF_HOME", config.home.display().to_string());
     // The constant links to the app that last opened Home (ChiefAppLinks).
-    put("CMUX_SOCKET_PATH", config.home.join("state/app.sock").display().to_string());
-    put("CMUX_APP_DAEMON_SOCKET", config.home.join("state/app-daemon.sock").display().to_string());
+    // The app's links, where the app publishes them (cmux-home-rules `chief_home::acpmux::links`: a long
+    // home's links are at their short alias).
+    let link = |name: &str| app_link(&config.home.join(name));
+    put("CMUX_SOCKET_PATH", link("state/app.sock"));
+    put("CMUX_APP_DAEMON_SOCKET", link("state/app-daemon.sock"));
     // The Chief home's acpmux, the default Chief's (the brain derives the
     // socket from the home); shared: the brain never shuts it down.
     put("ACPMUX_HOME", config.home.join("acpmux").display().to_string());

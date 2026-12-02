@@ -33,12 +33,15 @@ pub(super) fn daemon_socket(
     Some(owner)
 }
 
-/// Whether `path` (a link is followed) is a socket now.
+/// Whether `path` (a link is followed) is a socket now. A long Chief home's
+/// links are at their short alias in `/tmp/optchat-<uid>`: one in a folder
+/// that is not this user's alone counts as no socket (the owner daemon then).
 pub(super) fn is_socket(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::FileTypeExt;
-        std::fs::metadata(path).is_ok_and(|m| m.file_type().is_socket())
+        cmux_unix_socket::chief_alias_is_private(path)
+            && std::fs::metadata(path).is_ok_and(|m| m.file_type().is_socket())
     }
     #[cfg(not(unix))]
     {

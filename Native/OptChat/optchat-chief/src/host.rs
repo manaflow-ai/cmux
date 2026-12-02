@@ -503,6 +503,49 @@ pub fn session_env(
     session_env
 }
 
+/// The app's links, which the host and its turns connect to by the exact
+/// path given (not `ACPMUX_SOCKET`: acpmux maps a long one to its own alias,
+/// `acpmux_daemon::socket_path_for`).
+const LINK_KEYS: [&str; 2] = ["CMUX_SOCKET_PATH", crate::cmux_env::APP_DAEMON_KEY];
+
+/// Checks the socket paths the host was given against `sun_path`. A socket
+/// under a long Chief home is named by its short alias
+/// (`cmux_unix_socket::chief_host_socket`; the app's links, cmux-home-rules
+/// `chief_home::acpmux::links`), so a raw long path is a regression: one the
+/// host itself must reach (`--daemon-socket`, the Cloud VM relay
+/// `CMUX_CHIEF_APP_SOCKET`) refuses the start; a long app link (an older
+/// daemon or app that started this host) is logged, and the Chief still
+/// answers without its `cmux` calls, as before.
+fn socket_paths_fit(
+    daemon_socket: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    let named = |key: &str| env(key).filter(|value| !value.is_empty());
+    let required = std::iter::once(("--daemon-socket", Some(daemon_socket.to_owned()))).chain(
+        std::iter::once((
+            crate::cmux_env::REMOTE_APP_KEY,
+            named(crate::cmux_env::REMOTE_APP_KEY),
+        )),
+    );
+    for (name, value) in required {
+        let Some(value) = value.filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        cmux_unix_socket::check_path(Path::new(&value)).map_err(|e| format!("{name}: {e}"))?;
+    }
+    for key in LINK_KEYS {
+        if let Some(value) = named(key)
+            && let Err(e) = cmux_unix_socket::check_path(Path::new(&value))
+        {
+            log(format!(
+                "{key}: {e}; this Chief's cmux calls cannot reach the app (the app or daemon that \
+                 started this host does not use the short socket alias)"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Where the Chief conversation lives (`--conversation-source`).
 pub enum Source {
     /// The local owner of the daemon (local-conversations-v1), bound as
@@ -595,6 +638,10 @@ pub fn run(flags: &Flags, started_ms: u64) -> i32 {
     if let Some(why) = crate::migrate::refusal(&home) {
         eprintln!("optchat-chief host: {why}");
         return crate::migrate::MOVED_EXIT;
+    }
+    if let Err(why) = socket_paths_fit(&daemon_socket, &|key| env(key)) {
+        eprintln!("optchat-chief host: {why}");
+        return 2;
     }
     let source = match conversation_source(flags) {
         Ok(source) => source,
