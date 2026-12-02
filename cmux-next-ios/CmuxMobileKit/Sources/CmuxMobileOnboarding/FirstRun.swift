@@ -19,7 +19,21 @@ private let theme = CmuxMobileTheme.standard
 struct IntroStep: View {
     let next: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var page: IntroTourPage.ID? = IntroTourPage.all.first?.id
+    @State private var page: IntroTourPage.ID? = IntroStep.openingPage
+
+    /// The page the strip opens on: the first, or in DEBUG the one a capture names
+    /// (`-cmux-mobile-intro-page browser`). It is the state's first value, so the strip's first
+    /// layout is already at that page. Set later, from onAppear, the line and dots moved while
+    /// the strip could stay on its first page (round 7's dark capture of the agent page).
+    private static var openingPage: IntroTourPage.ID? {
+        #if DEBUG
+        if let name = UserDefaults.standard.string(forKey: "cmux-mobile-intro-page"),
+           IntroTourPage.all.contains(where: { $0.id == name }) {
+            return name
+        }
+        #endif
+        return IntroTourPage.all.first?.id
+    }
 
     /// The page after the current one, or nil on the last page (Continue then leaves). The
     /// strip's scroll position can read nil mid-bounce; that is the first page, not the last.
@@ -60,15 +74,6 @@ struct IntroStep: View {
         #if DEBUG
         // The recorded onboarding demo leaves the strip in one step, as Skip does.
         .onChange(of: DemoDirector.shared.serial) { if DemoDirector.shared.command == .setupContinue { next() } }
-        #endif
-        #if DEBUG
-        // Captures of one page of the strip: `-cmux-mobile-intro-page browser`.
-        .onAppear {
-            if let name = UserDefaults.standard.string(forKey: "cmux-mobile-intro-page"),
-               IntroTourPage.all.contains(where: { $0.id == name }) {
-                page = name
-            }
-        }
         #endif
     }
 
