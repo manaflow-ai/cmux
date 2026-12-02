@@ -151,6 +151,17 @@ public final class BookmarkEditBubble: NSObject {
     public var shownFolder: String { chromeView?.folderBox.selectedTitle ?? model.folders.first { $0.id == model.folder }?.title ?? "" }
     public var nameFocused: Bool { chromeView?.nameBox.isEditing ?? false }
 
+    /// Clicks Remove, Done or Close of Chrome's bubble (`debug.bookmarks press`); nil or another name does nothing.
+    public func debugPress(_ name: String?) {
+        guard let view = chromeView else { return }
+        switch name {
+        case "remove": view.removeButton.performClick(nil)
+        case "done": view.doneButton.performClick(nil)
+        case "close": view.closeButton.performClick(nil)
+        default: break
+        }
+    }
+
     private func save() {
         guard !finished else { return }
         // Chrome's Name field writes the model on each key; a close takes what it shows.

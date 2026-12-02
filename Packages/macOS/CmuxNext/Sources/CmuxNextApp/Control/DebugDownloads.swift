@@ -27,6 +27,11 @@ enum DebugDownloads {
 extension DebugDownloads {
     static func handle(_ params: [String: JSONValue], list: BrowserDownloadList, folder: URL = DownloadDestination.defaultDirectory) -> JSONValue {
         let row = { (key: String) in params[key]?.stringValue.flatMap { id in list.items.first { $0.id.uuidString == id } } }
+        // "all" pauses or cancels every running download (captures, which cannot know an id ahead).
+        for item in list.items where item.status == .inProgress {
+            if params["pause"]?.stringValue == "all" { item.setPaused(true) }
+            if params["cancel"]?.stringValue == "all" { item.cancel() }
+        }
         if let item = row("pause") { item.setPaused(true) }
         if let item = row("resume") { item.setPaused(false) }
         if let item = row("retry") { list.retry(item) }

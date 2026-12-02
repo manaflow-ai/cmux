@@ -35,6 +35,8 @@ enum BookmarkControl {
             },
             .mainActor("debug.bookmarks") { [weak services] call in
                 guard let services else { return .value(.null) }
+                // `press` (remove, done, close) first clicks that button of the open bubble, as the person does.
+                BookmarkEditBubble.current?.debugPress(call.params["press"]?.stringValue)
                 return .value(debug(services, tab: call.params["tab"]?.stringValue))
             },
         ]

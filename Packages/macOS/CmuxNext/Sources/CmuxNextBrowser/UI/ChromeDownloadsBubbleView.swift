@@ -492,7 +492,8 @@ public final class ChromeDownloadRowView: NSView, NSDraggingSource {
 /// Paused"; a download that ended without its file reads the App's line (`ended`).
 public enum ChromeDownloadStatus {
     public static func text(_ download: BrowserDownload, ended: (BrowserDownload) -> String) -> String {
-        let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+        // Chrome's sizes are binary (ui::FormatBytes: 19968 bytes read "19.5 KB").
+        let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary) }
         switch download.status {
         case .finished:
             return "\(size(download.totalBytes ?? download.receivedBytes)) • \(Strings.downloadsDone)"
