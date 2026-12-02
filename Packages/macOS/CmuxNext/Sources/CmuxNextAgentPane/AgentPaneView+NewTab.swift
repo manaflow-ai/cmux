@@ -33,6 +33,12 @@ extension AgentPaneView {
         return true
     }
 
+    /// Outcome of preparing a parked or reserved New Tab view (``AgentPaneNewTabPreparer``).
+    public enum PrepareNewTabResult {
+        case ready(prepared: Bool)
+        case deferred
+    }
+
     /// A chat without a session that is a new tab page after all
     /// (``AgentPaneModel/becomeNewTab(_:)``): the page shows it at once.
     public func becomeNewTab(_ page: AgentPaneNewTab) {
@@ -88,4 +94,27 @@ extension AgentPaneView {
         evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-newtab-adopt', {detail: \(json)}))")
         applyTheme()
     }
+}
+
+/// Tracks parked and reserved New Tab views waiting for their first paint before `prepareNewTab(_:)` runs.
+public struct AgentPaneNewTabPreparer {
+    private var awaitingPaint: Set<ObjectIdentifier> = []
+
+    public init() {}
+
+    /// Prepares `view` once handshaked and painted; while still loading, registers at most one
+    /// `whenPainted` callback to invoke `whenReady` and returns `.deferred`.
+    public mutating func prepare(_ view: AgentPaneView, page: AgentPaneNewTab,
+                                 whenReady: (@MainActor () -> Void)? = nil) -> AgentPaneView.PrepareNewTabResult {
+        guard view.model.hasHandshake, view.model.hasPainted else {
+            if let whenReady, !view.model.hasPainted, awaitingPaint.insert(ObjectIdentifier(view)).inserted {
+                view.model.whenPainted { whenReady() }
+            }
+            return .deferred
+        }
+        awaitingPaint.remove(ObjectIdentifier(view))
+        return .ready(prepared: view.prepareNewTab(page))
+    }
+
+    public mutating func reset() { awaitingPaint.removeAll() }
 }

@@ -59,11 +59,20 @@ export function newTabStart(
         turnCount: snapshot.summary?.turnCount ?? 0,
         harness,
         // The agent's model, named on the chip (its own "default" when none is known yet).
+        // Pass the page's snapshotted `remembered.model` into `defaultModel` so a live composer
+        // never re-reads another tab's later localStorage write via `lastModel`.
         model:
           (kept && harness === picked && remembered && !isDefaultChoice({ id: remembered.model })
             ? remembered.model
             : undefined) ??
-          defaultModel(harness, snapshot.catalog, undefined, folder, true) ??
+          defaultModel(
+            harness,
+            snapshot.catalog,
+            undefined,
+            folder,
+            true,
+            harness === picked && remembered ? remembered.model : undefined,
+          ) ??
           "default",
       },
     },
