@@ -1,5 +1,7 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextWakeups
 import Testing
 @testable import CmuxNextAgentPane
 
@@ -90,5 +92,35 @@ struct PageImageBackgroundTests {
         #expect(!PageImageBackground.covers(flat, pageIsOpaque: false))
         #expect(PageImageBackground.covers(flat, pageIsOpaque: true))
         #expect(PageImageBackground.covers(try Self.page(), pageIsOpaque: false))
+    }
+
+    /// Leo's relaunch: a Chromium chat over a see-through window had no last frame at all (its JPEG snapshot is black
+    /// where the page is clear), so every restored chat showed its loading state until the page booted.
+    @Test func clearChromiumPageTakesItsAlphaPicture() {
+        #expect(PageImageBackground.plan(keepsClearAreas: false, pageIsOpaque: false, isChromium: true) == .clearPicture)
+        #expect(PageImageBackground.plan(keepsClearAreas: false, pageIsOpaque: true, isChromium: true) == .snapshot)
+        #expect(PageImageBackground.plan(keepsClearAreas: true, pageIsOpaque: false, isChromium: false) == .snapshot)
+        #expect(PageImageBackground.plan(keepsClearAreas: false, pageIsOpaque: false, isChromium: false) == .none)
+    }
+
+    /// The relaunch path end to end for the picture a clear Chromium chat now has: saved, read by the next launch,
+    /// taken at the pane's first frame. Prints the restore-to-content time (`RELAUNCH_FIRST_CONTENT_MS`).
+    @Test func aSavedClearChatPictureIsTheNextLaunchsFirstFrame() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "relaunch-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let context = try #require(CGContext(data: nil, width: 2880, height: 1800, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 100, y: 100, width: 1200, height: 800))
+        let picture = NSImage(cgImage: try #require(context.makeImage()), size: NSSize(width: 1440, height: 900))
+        await AgentPaneLaunchImages(directory: directory).save(["tab_chat": picture])
+        let relaunched = AgentPaneLaunchImages(directory: directory)
+        let start = ContinuousClock.now
+        await relaunched.prefetch(on: BackgroundWork())?.value
+        let shown = try #require(relaunched.take("tab_chat", size: NSSize(width: 1440, height: 900)))
+        let elapsed = start.duration(to: .now)
+        print("RELAUNCH_FIRST_CONTENT_MS=\(Int(elapsed / .milliseconds(1)))")
+        #expect(shown.size == NSSize(width: 1440, height: 900))
+        #expect(PageImageBackground.covers(shown, pageIsOpaque: false), "a clear picture must cover a see-through page")
     }
 }
