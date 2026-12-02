@@ -21,6 +21,7 @@ pub mod hybrid_tools;
 pub mod keep_count;
 pub mod list_wait;
 pub mod machine_bootstrap;
+pub mod machine_chip;
 pub mod machine_config;
 pub mod machine_create;
 pub mod machine_repo;
