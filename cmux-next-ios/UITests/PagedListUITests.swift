@@ -390,6 +390,12 @@ final class PagedListUITests: XCTestCase {
             let common = Set(before.keys).intersection(after.keys)
             let moved = common.map { abs(after[$0]! - before[$0]!) }.max() ?? -1
             results.append("{\"op\":\"\(name)\",\"rowsCompared\":\(common.count),\"shift\":\(moved)}")
+            // Scratch diagnosis (#71347): every row's top before and after, and the lab's HUD (its
+            // worst frame shift and worst landing, each with the list's own trail).
+            func tops(_ d: [String: CGFloat]) -> String {
+                d.sorted { $0.value < $1.value }.map { "\($0.key.replacingOccurrences(of: "lab.row.", with: ""))@\(Int($0.value))" }.joined(separator: " ")
+            }
+            record("diag-\(direction)-\(op)", "before: \(tops(before)) | after: \(tops(after)) | hud: \(app.staticTexts["lab.hud"].value as? String ?? "")")
             attach(app, "\(direction)-keeps-\(op)")
             XCTAssertGreaterThanOrEqual(common.count, 2, "\(name): the rows being read are gone (\(before.keys.sorted()) → \(after.keys.sorted()))")
             XCTAssertLessThanOrEqual(moved, 0.5, "\(name) moved the rows being read by \(moved) pt")
