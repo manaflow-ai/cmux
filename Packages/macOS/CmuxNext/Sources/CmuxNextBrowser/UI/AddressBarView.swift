@@ -38,6 +38,10 @@ public final class AddressBarView: NSView {
     /// The card top's reach above the bar (`OmnibarStyle.cardTopOutset(bar:)`), measured at each layout from where the
     /// bar sits in its window.
     private lazy var backdropTop = backdrop.topAnchor.constraint(equalTo: topAnchor)
+    /// The chip's x and the text's gap after it: Chrome indents both while the suggestions are open
+    /// (``OmnibarStyle/popupChipLeading``), so the icon and the text sit on the rows' columns.
+    private lazy var chipLeading = chip.leadingAnchor.constraint(equalTo: leadingAnchor)
+    private lazy var fieldLeading = field.leadingAnchor.constraint(equalTo: chip.trailingAnchor)
     let chip = PageInfoChipButton()
     let field = AddressField()
     private let machineBadgeView = MachineBadgeView()
@@ -46,7 +50,11 @@ public final class AddressBarView: NSView {
     /// browser profile is the toolbar's profile button, outside the bar (`BrowserToolbarButtonsView.profileBadge`).
     let focusModeBadgeView = FocusModeBadgeView()
     private var focusModeBadgeWanted = false
-    private lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, starButton])
+    private var badgeWidths: OmnibarNarrowFit.Widths? // the last measure's (``updateBadgeSpace()``)
+    /// Whether a narrow bar folds, instead of ``OmnibarNarrowFit/setting`` (tests).
+    var foldsWhenNarrowOverride: Bool?
+    private var foldsWhenNarrow: Bool { foldsWhenNarrowOverride ?? OmnibarNarrowFit.setting.value }
+    lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, starButton])
     // Built on first use in init (no IUO).
     private lazy var fieldToEdge = field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -OmnibarStyle.trailingPadding)
     private lazy var fieldToBadge = field.trailingAnchor.constraint(equalTo: badges.leadingAnchor, constant: -OmnibarStyle.fieldTrailingGap)
@@ -213,13 +221,13 @@ public final class AddressBarView: NSView {
             backdropTop,
             backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            density.bind(chip.leadingAnchor.constraint(equalTo: leadingAnchor)) { OmnibarStyle.chipLeading },
+            density.bind(chipLeading) { [weak self] in self?.indentsForPopup == true ? OmnibarStyle.popupChipLeading : OmnibarStyle.chipLeading },
             chip.centerYAnchor.constraint(equalTo: centerYAnchor),
             density.bind(chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)) { OmnibarStyle.chipSize },
             density.bind(chip.heightAnchor.constraint(equalToConstant: 0)) { OmnibarStyle.chipSize },
 
-            density.bind(field.leadingAnchor.constraint(equalTo: chip.trailingAnchor)) {
-                OmnibarStyle.textLeading
+            density.bind(fieldLeading) { [weak self] in
+                self?.indentsForPopup == true ? OmnibarStyle.popupTextLeading : OmnibarStyle.textLeading
             },
             fieldToEdge,
             fieldCenter,
@@ -287,7 +295,7 @@ public final class AddressBarView: NSView {
     /// the first Escape armed the exit, "Esc again to exit". It fades in and
     /// out (at once with fades off in the motion settings; Reduce Motion keeps a short fade).
     public func setFocusModeBadge(armed: Bool?) {
-        if let armed { focusModeBadgeView.show(armed: armed) }
+        if let armed { focusModeBadgeView.show(armed: armed); if focusModeBadgeWanted { updateBadgeSpace() } } // new words, width
         let shown = armed != nil
         guard focusModeBadgeWanted != shown else { return }
         focusModeBadgeWanted = shown
@@ -319,10 +327,35 @@ public final class AddressBarView: NSView {
     public var focusModeBadgeText: String? { showsFocusModeBadge ? focusModeBadgeView.shownText : nil }
 
     func updateBadgeSpace() {
-        let visible = !machineBadgeView.isHidden || !starButton.isHidden || !focusModeBadgeView.isHidden
+        let wanted = !machineBadgeView.isHidden || !starButton.isHidden || !focusModeBadgeView.isHidden
+        applyNarrowFit()
+        let visible = wanted && !badges.isHidden
         guard fieldToBadge.isActive != visible else { return }
         fieldToEdge.isActive = !visible
         fieldToBadge.isActive = visible
+    }
+
+    /// A narrow bar folds the chip's label, then hides the badges, before the text runs under them (OmnibarNarrowFit),
+    /// while ``OmnibarNarrowFit/setting`` is on. Off (the default) nothing folds and nothing is measured.
+    private func applyNarrowFit() {
+        guard foldsWhenNarrow else {
+            badgeWidths = nil
+            chip.collapsesLabel = false
+            if badges.isHidden { badges.isHidden = false }
+            return
+        }
+        benchProbe?("badges.measure") // the chip's label and each badge measured (tests count it)
+        let shown = badges.arrangedSubviews.filter { !$0.isHidden }
+        let badgesWidth = shown.isEmpty ? 0 : shown.reduce(0) { $0 + $1.fittingSize.width } + badges.spacing * CGFloat(shown.count - 1)
+        let widths = OmnibarNarrowFit.Widths(chipLeading: OmnibarStyle.chipLeading, chipIcon: OmnibarStyle.chipSize, chipLabeled: chip.labeledWidth,
+                                             textLeading: OmnibarStyle.textLeading, badges: badgesWidth, badgesInset: OmnibarStyle.badgesTrailingInset,
+                                             fieldTrailingGap: OmnibarStyle.fieldTrailingGap, trailingPadding: OmnibarStyle.trailingPadding)
+        badgeWidths = widths
+        let fit = widths.fit(at: bounds.width)
+        chip.collapsesLabel = !fit.showsChipLabel
+        if badges.isHidden == fit.showsBadges { badges.isHidden = !fit.showsBadges }
+        // A folded label lets the open card indent the icon and text again (Chrome's `should_indent`).
+        updatePopupIndent()
     }
 
     /// Shows the page's URL again after a commit that loaded nothing in
@@ -505,7 +538,7 @@ public final class AddressBarView: NSView {
     /// height. The chip, badges and star keep the arrow and their presses.
     var textArea: NSRect {
         let leading = chip.isHidden ? bounds.minX : chip.frame.maxX
-        let trailing = badges.arrangedSubviews.contains { !$0.isHidden } ? badges.frame.minX : bounds.maxX
+        let trailing = !badges.isHidden && badges.arrangedSubviews.contains { !$0.isHidden } ? badges.frame.minX : bounds.maxX
         return NSRect(x: leading, y: bounds.minY, width: max(0, trailing - leading), height: bounds.height)
     }
 
@@ -565,11 +598,33 @@ public final class AddressBarView: NSView {
         if text.maxX < bounds.maxX { addCursorRect(NSRect(x: text.maxX, y: bounds.minY, width: bounds.maxX - text.maxX, height: bounds.height), cursor: edge) }
     }
 
+    /// With the fold on, a new width can fold or unfold the chip's label and the badges: measured again only when it
+    /// crosses a fold of the last measure (``OmnibarNarrowFit/Widths``). The bar's width comes from the toolbar, never
+    /// from what folds here. Off, a new width changes nothing here.
+    public override func setFrameSize(_ newSize: NSSize) {
+        let old = frame.width
+        super.setFrameSize(newSize)
+        guard newSize.width != old, foldsWhenNarrow else { return }
+        if badgeWidths.map({ $0.fit(at: old) != $0.fit(at: newSize.width) }) ?? true { updateBadgeSpace() }
+    }
+
     public override func layout() {
         // Before the pass, so the card top's frame takes this reach in the same pass, not the next one.
         updateBackdropReach()
         super.layout()
         if textArea != cursorTextArea, !isServedByPanePointerArea { window?.invalidateCursorRects(for: self) }
+    }
+
+    /// Chrome indents the icon and the text while the suggestions are open, unless the chip shows a label (a "Not
+    /// secure" or keyword chip) (`LocationBarView::Layout`'s `should_indent`, location_bar_view.cc:797-813).
+    private var indentsForPopup: Bool { controller.state.isPopupOpen && (chip.indicator.label == nil || chip.collapsesLabel) }
+
+    private func updatePopupIndent() {
+        let indent = indentsForPopup
+        let chipX = indent ? OmnibarStyle.popupChipLeading : OmnibarStyle.chipLeading
+        let gap = indent ? OmnibarStyle.popupTextLeading : OmnibarStyle.textLeading
+        if chipLeading.constant != chipX { chipLeading.constant = chipX }
+        if fieldLeading.constant != gap { fieldLeading.constant = gap }
     }
 
     /// Keeps the card top's reach on the tab pills above the bar as the bar moves (a resize, a split, a density).
@@ -603,7 +658,9 @@ public final class AddressBarView: NSView {
         }
         let site = PageInfoSite(url: state.pageURL, security: security)
         chip.indicator = PageInfoIndicator.resolve(site: site, chip: OmnibarPresentation(state).chip)
+        updatePopupIndent()
         updateStarVisibility()
+        updateBadgeSpace() // a new label (Not secure, a keyword) may not fit the bar's width
         updateQuietIcons(fade: nil)
     }
 

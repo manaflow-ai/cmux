@@ -42,6 +42,7 @@
 .github/language-boundaries.toml
 .github/live-runner-labels.txt
 .github/nightly-known-bad.json
+.github/nightly-next-gates.toml
 .github/nightly-step-coverage.json
 .github/post-merge-batch.json
 .github/post-merge-checks.json
@@ -193,6 +194,7 @@
 .github/workflows/ios-internal-nightly-trigger.yml
 .github/workflows/ios-internal-nightly.yml
 .github/workflows/ios-launch-tti-hosted.yml
+.github/workflows/ios-link-ffi-linux.yml
 .github/workflows/ios-reliability-matrix.yml
 .github/workflows/ios-review-gate.yml
 .github/workflows/ios-screenshots.yml
@@ -271,6 +273,7 @@ Native/DiffSidecar/Cargo.lock
 Native/DiffSidecar/src/server.rs
 Native/OptChat/chief-kernel/src/tools.rs
 Native/OptChat/optchat-chief/inspector/index.html
+Native/OptChat/optchat-chief/measure/first_turn_cost.py
 Native/OptChat/optchat-chief/src/acpmux_peer.rs
 Native/OptChat/optchat-chief/src/brain/media.rs
 Native/OptChat/optchat-chief/src/code_signature.rs
@@ -477,6 +480,7 @@ backend/packages/**
 ci/proof-record/schema.json
 ci/run
 ci/steps.d/**
+ci/steps.d/acpmux-skew-matrix.toml
 ci/steps.toml
 cmux-next-ios/AGENTS.md
 cmux-next-ios/App/ChiefVoiceIntents.swift
@@ -508,7 +512,6 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/EmailSignIn.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Welcome.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/BillingDemo.swift
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ChatShareOpener.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LiveTests.swift
@@ -562,7 +565,7 @@ cmux-next-ios/scripts/set-test-notes.sh
 cmux-next-ios/scripts/testflight-build.sh
 cmux-next-ios/scripts/try.sh
 cmux-next-ios/verify/ACCEPTANCE.md
-cmux-next-ios/verify/agent-cli-hybrid
+cmux-next-ios/verify/agent-cli-hybrid/**
 cmux-next-ios/verify/alignment/alignscan.swift
 cmux-next-ios/verify/design/terminal/ACCEPTANCE.md
 cmux-next-ios/verify/parity-mac.md
@@ -647,6 +650,7 @@ cmux-tui/crates/cmux-app-ffi/Cargo.toml
 cmux-tui/crates/cmux-app-ffi/src/**
 cmux-tui/crates/cmux-app-ffi/src/lib.rs
 cmux-tui/crates/cmux-app-host/src/lib.rs
+cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts
 cmux-tui/crates/cmux-auth-coordinator/Cargo.toml
 cmux-tui/crates/cmux-autocloud/src/login.rs
 cmux-tui/crates/cmux-braid-path/src/race.rs
@@ -817,6 +821,7 @@ docs/ci/health-report.md
 docs/ci/landing.md
 docs/ci/merge-freeze.md
 docs/ci/merge-main.md
+docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md
 docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md
 docs/cli-contract.md
 docs/cmux-next/customize-recipes.md
