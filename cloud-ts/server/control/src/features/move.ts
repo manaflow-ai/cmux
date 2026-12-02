@@ -523,7 +523,10 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       `);
       for (const r of c.sql.all<Row>("SELECT * FROM move_chats WHERE thread_id IS NOT NULL")) byThread.set(r.thread_id!, r.id);
       const sweepMs = o.sweepMs ?? 5_000;
-      if (sweepMs) timer = setInterval(() => void sweep(), sweepMs);
+      // One timer: a second control plane in this process (tests) must not leave the first's
+      // running against a database that is gone, where every tick would throw.
+      if (timer) clearInterval(timer);
+      if (sweepMs) timer = setInterval(() => void sweep().catch(() => {}), sweepMs);
     },
     routes: () => routes,
     onThreadCreated(thread) {

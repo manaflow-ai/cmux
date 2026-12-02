@@ -100,7 +100,9 @@ async function connect() {
 beforeAll(async () => {
   if (!BIN) return;
   process.env.ECHO_TOKEN_MS = "15";
-  process.env.CLOUD_TS_CLAUDE_ACP = `bun ${join(import.meta.dir, "fake-acp-cards.ts")}`;
+  // `pi` on the machine is the full fake adapter (pickers, permission cards with their details).
+  process.env.CLOUD_TS_PI_ACP = `bun ${join(import.meta.dir, "fake-acp.ts")}`;
+  process.env.FAKE_ACP_STATE = join(dir, "fake-acp");
   for (const d of [home, work, join(xdg, "cmux-next", "harnesses"), join(xdg, "cmux", "harnesses")]) mkdirSync(d, { recursive: true });
   app = await start({ port: 0, dataDir: join(dir, "control"), pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false });
   // What `cmux-cloud-v2 enable` writes, into this daemon's own harness folder.
@@ -118,6 +120,8 @@ afterAll(async () => {
   app.stop();
   if (kept === undefined) delete process.env.ECHO_TOKEN_MS;
   else process.env.ECHO_TOKEN_MS = kept;
+  delete process.env.CLOUD_TS_PI_ACP;
+  delete process.env.FAKE_ACP_STATE;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -141,16 +145,18 @@ test.skipIf(!BIN)(
     expect(app.control.listThreads().length).toBe(before + 1);
     const thread = app.control.listThreads()[0]!;
     // Only the person's words reach the machine, not this computer's context blocks.
-    expect(app.store.events(thread.id)[0]!.ev).toEqual({ t: "user", text: "Reply with exactly: streamed from the cloud" });
+    expect(app.store.events(thread.id)[0]!.ev).toEqual({ t: "user", text: "Reply with exactly: streamed from the cloud", id: expect.any(String) });
 
     // Follow-up.
     page.events.length = 0;
     expect((await page.prompt(sessionId, "Reply with exactly: and again")).stopReason).toBe("end_turn");
     expect(page.reply()).toBe("and again");
 
-    // Queue and steer: prompts sent while a turn runs wait for it, then run as the next turns.
+    // Queue and steer. The daemon holds a queued prompt until the turn ends. A steer it passes on
+    // at once (the bridge says it takes steers): the machine interrupts the running turn for it
+    // (echo cannot take one into a turn), and the chat's prompt goes on through the steered one.
     page.events.length = 0;
-    const slow = page.prompt(sessionId, `Reply with exactly: ${Array.from({ length: 60 }, (_, i) => `a${i}`).join(" ")}`);
+    const slow = page.prompt(sessionId, `Reply with exactly: ${Array.from({ length: 200 }, (_, i) => `a${i}`).join(" ")}`);
     await until(() => page.reply().length > 0);
     const queued = page.prompt(sessionId, "Reply with exactly: queued turn");
     const steered = page.request<{ stopReason: string }>("session/prompt", {
@@ -160,14 +166,12 @@ test.skipIf(!BIN)(
     });
     const ends = await Promise.all([slow, queued, steered].map((p) => p.then((r) => r.stopReason, (e: Error) => `error: ${e.message}`)));
     expect(ends).toEqual(["end_turn", "end_turn", "end_turn"]);
-    expect(page.reply()).toMatch(/a58 a59(queued turnsteered turn|steered turnqueued turn)$/);
-    // The machine saw them as turns of their own after the running one. (A steer is not folded into
-    // the running turn for this harness: the daemon holds it, and may run it ahead of the queue.)
-    const said = app.store
-      .events(thread.id)
-      .filter((e) => e.ev.t === "user")
-      .map((e) => (e.ev as { text: string }).text);
-    expect(said.slice(-2).sort()).toEqual(["Reply with exactly: queued turn", "Reply with exactly: steered turn"]);
+    expect(page.reply()).toEndWith("steered turnqueued turn");
+    expect(page.reply()).not.toContain("a199");
+    const log = app.store.events(thread.id).map((e) => e.ev);
+    const said = log.filter((e) => e.t === "user");
+    expect(said.slice(-2)).toMatchObject([{ text: "Reply with exactly: steered turn", steer: true }, { text: "Reply with exactly: queued turn" }]);
+    expect(log.filter((e) => e.t === "turn_end").slice(-3).map((e) => (e as { stop: string }).stop)).toEqual(["cancelled", "end_turn", "end_turn"]);
 
     // A permission ask: made by the agent on the machine, it reaches the daemon as the harness's own
     // request and the daemon's answer reaches the machine. (A script's chat starts in a mode the daemon
@@ -176,15 +180,17 @@ test.skipIf(!BIN)(
     const chat = (await cards.request<{ sessionId: string }>("session/new", { cwd: work, mcpServers: [], _meta: { acpmux: { harness: "cloud-v2" } } })).sessionId;
     await cards.request("_acpmux/attach", { sessionId: chat, eventStream: true });
     // The model id names the agent the machine runs.
-    await cards.request("session/set_model", { sessionId: chat, modelId: "claude/default" });
-    expect((await cards.prompt(chat, "write the notes")).stopReason).toBe("end_turn");
-    const kinds = cards.events.map((e) => e.kind);
-    expect(kinds).toContain("agent_thought_chunk");
-    expect(kinds).toContain("tool_call");
+    await cards.request("session/set_model", { sessionId: chat, modelId: "pi/default" });
+    expect((await cards.prompt(chat, "!perm")).stopReason).toBe("end_turn");
+    expect(cards.events.map((e) => e.kind)).toContain("tool_call");
+    // The card has the tool call's own details and the harness's own option kinds.
     const ask = cards.events.find((e) => e.kind === "session/request_permission")!;
-    expect(ask.msg.params).toMatchObject({ toolCall: { title: "Write notes.txt" }, options: [{ optionId: "allow" }, { optionId: "reject" }] });
-    expect(cards.reply()).toBe("picked allow");
-    expect(app.control.listThreads()[0]!.agent).toBe("claude");
+    expect(ask.msg.params).toMatchObject({
+      toolCall: { toolCallId: "perm1", title: "Write secret.txt", kind: "edit", content: [{ type: "diff", path: "secret.txt" }] },
+      options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "always", kind: "allow_always" }, { optionId: "reject", kind: "reject_once" }],
+    });
+    expect(cards.reply()).toMatch(/^perm:(allow|always)$/);
+    expect(app.control.listThreads()[0]!.agent).toBe("pi");
     cards.close();
 
     // Reopen after the daemon restarted: the chat's history is there, and it goes on in the

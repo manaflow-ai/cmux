@@ -10,6 +10,8 @@ export type SessionRecord = {
   effort?: Effort;
   mode: PermissionMode;
   size: MachineSize;
+  /** The harness's other settings picked for this chat, by config id (e.g. fast mode). */
+  config?: Record<string, string>;
   cwd?: string;
   repo?: RepoRef;
   createdAt: number;

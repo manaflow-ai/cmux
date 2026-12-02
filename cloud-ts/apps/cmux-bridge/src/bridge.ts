@@ -2,14 +2,20 @@ import { CloudClient, CloudError, type LiveSocket } from "@cloud-ts/client";
 import type {
   AgentKind,
   ChatEvent,
+  ConfigOption,
   CreateThreadRequest,
   Effort,
   FromControl,
+  HarnessInfo,
   MachineSize,
   PermissionMode,
+  PromptPart,
+  QuestionField,
   RepoRef,
+  SessionOptions,
   StoredEvent,
   ThreadInfo,
+  ToolContent,
 } from "@cloud-ts/protocol";
 import { SIZES } from "@cloud-ts/protocol";
 import { type Json, RpcError, type RpcPeer } from "./rpc.ts";
@@ -21,7 +27,10 @@ import { type SessionRecord, SessionStore } from "./state.ts";
 // composer page renders that session. This process is such a harness. `session/new` makes a
 // chat with no thread yet; the first `session/prompt` creates the thread with the prompt
 // pipelined (one request, as the web client does); thread events come back on the live socket
-// and leave as `session/update`; a permission event becomes `session/request_permission`.
+// and leave as `session/update`; a permission event becomes `session/request_permission` and a
+// question `elicitation/create`. The pickers are the harness's own (`GET /v1/harnesses` before
+// the thread exists, the thread's `options` after), and a pick made mid-thread goes to the
+// machine (`POST /v1/threads/:id/config`).
 // `session/load` replays the thread's log, so a reopened chat or a restarted bridge shows it.
 // The machine, its pause and its resume are the control plane's: a follow-up to a thread on a
 // paused machine is one `prompt` call, which resumes it.
@@ -34,23 +43,13 @@ export type BridgeOptions = {
   size: MachineSize;
   /** Where the chat-to-thread map is kept. */
   statePath: string;
-  /** Model ids offered when the control plane serves no options route yet. */
+  /** Model ids offered while the control plane reports no harness (it is unreachable, or no machine is linked). */
   models?: string[];
   /** How long a cancelled turn may go without its `turn_end` before the bridge ends it. */
   cancelGraceMs?: number;
+  /** How long a pick sent to a running thread waits for the machine to say what is in effect. */
+  configWaitMs?: number;
   log?: (line: string) => void;
-};
-
-/** `GET /v1/options` (see docs/composer-integration.md, "needs from v2"). */
-export type CloudOptions = {
-  agents?: {
-    id: AgentKind;
-    name?: string;
-    models?: { id: string; name?: string; efforts?: Effort[]; defaultEffort?: Effort }[];
-    defaultModel?: string;
-    modes?: { id: PermissionMode; name?: string }[];
-  }[];
-  sizes?: MachineSize[];
 };
 
 const MODES: { id: PermissionMode; name: string; description: string }[] = [
@@ -60,11 +59,27 @@ const MODES: { id: PermissionMode; name: string; description: string }[] = [
   { id: "bypassPermissions", name: "Bypass Permissions", description: "Never asks" },
 ];
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
-const AGENTS: AgentKind[] = ["claude", "codex", "echo"];
+// Every harness id the protocol names (apps/machine/src/agents/registry.ts has the entries).
+const AGENTS = Object.keys({
+  echo: 1,
+  claude: 1,
+  codex: 1,
+  gemini: 1,
+  opencode: 1,
+  pi: 1,
+  cursor: 1,
+  antigravity: 1,
+  hermes: 1,
+  openclaw: 1,
+  muse: 1,
+} satisfies Record<AgentKind, 1>) as AgentKind[];
 const STOPS = new Set(["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"]);
 
 /** Config option ids the bridge offers beside ACP's own mode and model. */
 export const OPTION = { size: "cloud_machine_size", effort: "effort" } as const;
+
+/** The settings a picker of its own shows (model, effort, mode); the rest of a harness's settings are listed by id. */
+const PICKER_CATEGORIES = ["model", "thought_level", "mode"];
 
 type Turn = {
   resolve: (r: Json) => void;
@@ -72,7 +87,17 @@ type Turn = {
   cancelled: boolean;
   failed?: string;
   timer?: ReturnType<typeof setTimeout>;
+  /** The stop of the last machine turn that ended under this prompt. */
+  stop?: string;
+  /** Steers sent as prompts of their own (cmux's shape): each is answered with the turn it rode in. */
+  riders: { resolve: (r: Json) => void; reject: (e: Error) => void }[];
+  /** Token counts and adapter `_meta` of the turn, for the prompt's result. */
+  usage?: Json;
+  meta?: Json;
 };
+
+/** A pick sent to the machine, waiting for the `config` event that says what is in effect. */
+type Configuring = { resolve: () => void; reject: (e: Error) => void; errors: string[]; timer: ReturnType<typeof setTimeout> };
 
 type Session = SessionRecord & {
   id: string;
@@ -80,6 +105,9 @@ type Session = SessionRecord & {
   lastSeq: number;
   turn?: Turn;
   tools: Set<string>;
+  /** Prompts sent as a steer that have not started a turn of their own. */
+  steers: Set<string>;
+  configuring?: Configuring;
   /** A `session/load` waiting for its snapshot. */
   loading?: { resolve: () => void; reject: (e: Error) => void; replay: boolean };
   subscribed: boolean;
@@ -92,7 +120,10 @@ export class Bridge {
   private readonly store: SessionStore;
   private readonly sessions = new Map<string, Session>();
   private readonly byThread = new Map<string, Session>();
-  private options: CloudOptions | null | undefined;
+  private harnessCache: { at: number; list: HarnessInfo[] } | null = null;
+  private readonly probed = new Set<string>();
+  /** Whether cmux shows form questions (ACP `elicitation/create`). */
+  private elicitation = false;
 
   constructor(
     private readonly peer: RpcPeer,
@@ -108,7 +139,10 @@ export class Bridge {
   close() {
     this.live?.close();
     this.live = null;
-    for (const s of this.sessions.values()) if (s.turn?.timer) clearTimeout(s.turn.timer);
+    for (const s of this.sessions.values()) {
+      if (s.turn?.timer) clearTimeout(s.turn.timer);
+      if (s.configuring) clearTimeout(s.configuring.timer);
+    }
   }
 
   private log(line: string) {
@@ -121,16 +155,20 @@ export class Bridge {
     this.log(`<- ${method} ${JSON.stringify(p).slice(0, 4000)}`);
     switch (method) {
       case "initialize":
+        this.elicitation = Boolean(((p.clientCapabilities ?? {}) as Json).elicitation);
         return {
           protocolVersion: 1,
           agentCapabilities: {
             loadSession: true,
-            promptCapabilities: { image: false, audio: false, embeddedContext: true },
+            // Images and files ride in the thread's prompt; a harness that takes none says so in the chat.
+            promptCapabilities: { image: true, audio: false, embeddedContext: true },
             mcpCapabilities: { http: false, sse: false },
             sessionCapabilities: { resume: {} },
           },
           agentInfo: { name: "cmux-cloud-v2", title: "cmux Cloud v2", version: "0.1.0" },
           authMethods: [],
+          // The steering extension claude-agent-acp and codex-acp have: `_session/steering`.
+          _meta: { steering: { supported: true } },
         };
       case "authenticate":
         return {};
@@ -143,6 +181,8 @@ export class Bridge {
         return this.loadSession(p, false);
       case "session/prompt":
         return this.prompt(p);
+      case "_session/steering":
+        return this.steer(p);
       case "session/set_mode":
         return this.setOption(p, "mode", String(p.modeId ?? ""));
       case "session/set_model":
@@ -166,14 +206,28 @@ export class Bridge {
     return s;
   }
 
-  private async cloudOptions(): Promise<CloudOptions | null> {
-    if (this.options !== undefined) return this.options;
+  /**
+   * Every harness with what the machines report about it (`GET /v1/harnesses`): installed, its
+   * models, efforts, modes and other settings. A harness no machine has started yet has no
+   * lists; it is asked to start one (`probe`), and the answer is not kept so the next look finds them.
+   */
+  private async harnesses(agent: AgentKind): Promise<HarnessInfo[]> {
+    const c = this.harnessCache;
+    if (c && Date.now() - c.at < 3000) return c.list;
+    let list: HarnessInfo[];
     try {
-      this.options = await this.client.call<CloudOptions>("GET", "/v1/options");
-    } catch {
-      this.options = null; // the route is not there yet: the built-in lists below
+      list = await this.client.harnesses();
+    } catch (e) {
+      this.log(`harnesses: ${(e as Error).message}`);
+      return c?.list ?? [];
     }
-    return this.options;
+    const mine = list.find((h) => h.id === agent);
+    if (mine?.available && !mine.options && !this.probed.has(agent)) {
+      this.probed.add(agent);
+      void this.client.call("POST", `/v1/harnesses/${agent}/probe`, {}).catch(() => {});
+    }
+    this.harnessCache = !mine || mine.options ? { at: Date.now(), list } : null;
+    return list;
   }
 
   private async newSession(p: Json) {
@@ -195,31 +249,48 @@ export class Bridge {
   }
 
   private adopt(id: string, rec: SessionRecord): Session {
-    const s: Session = { ...rec, id, lastSeq: 0, tools: new Set(), subscribed: false };
+    const s: Session = { ...rec, id, lastSeq: 0, tools: new Set(), steers: new Set(), subscribed: false };
     this.sessions.set(id, s);
     if (s.threadId) this.byThread.set(s.threadId, s);
     return s;
   }
 
-  /** Modes, models and config options as cmux's pickers read them. */
+  /**
+   * Modes, models and config options as cmux's pickers read them. Before the thread exists
+   * they are the harness's defaults and lists as machines report them; once it runs, the
+   * session's own (`thread.options`, kept current by `config` events).
+   */
   private async sessionState(s: Session) {
-    const opts = await this.cloudOptions();
-    const agent = opts?.agents?.find((a) => a.id === s.agent);
-    type Model = NonNullable<NonNullable<CloudOptions["agents"]>[number]["models"]>[number];
-    // One picker lists every agent's models, each id `<agent>/<model>`: picking a model picks
-    // the agent the machine runs. Once the thread exists only its own agent's models stay.
     const started = Boolean(s.threadId);
-    const listed = (opts?.agents ?? []).filter((a) => !started || a.id === s.agent);
-    const models: Model[] = listed.length
-      ? listed.flatMap((a) => (a.models ?? []).map((m) => ({ ...m, id: `${a.id}/${m.id}`, name: m.name ?? m.id })))
-      : (this.o.models ?? []).map((id) => ({ id, name: id }));
-    const modes = agent?.modes?.map((m) => ({ id: m.id, name: m.name ?? m.id })) ?? MODES;
-    const picked = s.model ?? agent?.defaultModel;
-    const model =
-      picked === undefined
-        ? models[0]?.id
-        : (models.find((m) => m.id === `${s.agent}/${picked}` || m.id === picked)?.id ?? `${s.agent}/${picked}`);
-    const efforts = models.find((m) => m.id === model)?.efforts ?? EFFORTS;
+    const live = started ? (s.thread?.options ?? undefined) : undefined;
+    const infos = live ? [] : await this.harnesses(s.agent);
+    const o: SessionOptions | undefined = live ?? infos.find((h) => h.id === s.agent)?.options ?? undefined;
+    type Model = { id: string; name: string; description?: string };
+    const of = (agent: string, name: string, list: SessionOptions["models"]): Model[] =>
+      list?.length ? list.map((m) => ({ id: `${agent}/${m.id}`, name: m.name, description: m.description })) : [{ id: `${agent}/default`, name: `${name} default` }];
+    // One picker lists every installed harness's models, each id `<agent>/<model>`: picking a
+    // model picks the agent the machine runs. Once the thread exists only its own agent's stay.
+    let models: Model[];
+    if (started) models = o?.models?.length ? of(s.agent, s.agent, o.models) : [];
+    else {
+      models = infos.filter((h) => h.available && h.id !== s.agent).flatMap((h) => of(h.id, h.name, h.options?.models));
+      const mine = infos.find((h) => h.id === s.agent);
+      if (infos.length) models.unshift(...of(s.agent, mine?.name ?? s.agent, mine?.options?.models));
+      else models = (this.o.models ?? []).map((id) => ({ id, name: id }));
+    }
+    const has = (id: string) => models.some((m) => m.id === id);
+    const picked = (started ? o?.model : undefined) ?? s.model ?? o?.model ?? undefined;
+    // A configured list (no harness reported) has bare ids; every other id names its agent.
+    const idOf = (m: string) => (has(m) && !has(`${s.agent}/${m}`) ? m : `${s.agent}/${m}`);
+    const model = picked !== undefined ? idOf(picked) : has(`${s.agent}/default`) ? `${s.agent}/default` : models[0]?.id;
+    if (model && !has(model)) models.push({ id: model, name: picked ?? model });
+
+    const modes = o?.modes?.length ? o.modes.map((m) => ({ id: m.id, name: m.name, ...(m.description ? { description: m.description } : {}) })) : MODES;
+    // The chat's pick is a composer mode or the harness's own id; the picker shows the harness's.
+    const mode = [started ? o?.mode : undefined, o?.modeAliases?.[s.mode], s.mode, o?.mode].find((id) => id && modes.some((m) => m.id === id)) ?? modes[0]!.id;
+
+    const efforts = o ? (o.efforts ?? []).map((e) => ({ value: e.id, name: e.name })) : EFFORTS.map((e) => ({ value: e, name: e }));
+    const effort = (started ? o?.effort : undefined) ?? s.effort ?? o?.effort ?? "medium";
     const select = (id: string, name: string, category: string, value: string, values: { value: string; name: string }[]) => ({
       id,
       name,
@@ -229,30 +300,16 @@ export class Bridge {
       options: values,
     });
     return {
-      modes: { currentModeId: s.mode, availableModes: modes },
-      ...(models.length
-        ? { models: { currentModelId: model, availableModels: models.map((m) => ({ modelId: m.id, name: m.name ?? m.id })) } }
-        : {}),
+      modes: { currentModeId: mode, availableModes: modes },
+      ...(models.length ? { models: { currentModelId: model, availableModels: models.map((m) => ({ modelId: m.id, name: m.name, ...(m.description ? { description: m.description } : {}) })) } } : {}),
       configOptions: [
-        select(
-          OPTION.effort,
-          "Effort",
-          "thought_level",
-          s.effort ?? "medium",
-          efforts.map((e) => ({ value: e, name: e })),
+        ...(efforts.length ? [select(OPTION.effort, "Effort", "thought_level", effort, efforts)] : []),
+        // The harness's other settings (fast mode, ...), by their own ids.
+        ...extraSettings(o).map((c) =>
+          select(c.id, c.name, c.category ?? "other", (started ? undefined : s.config?.[c.id]) ?? c.current, c.choices.map((x) => ({ value: x.id, name: x.name }))),
         ),
         // How big a machine is a pick of the start: fixed once the thread exists.
-        ...(started
-          ? []
-          : [
-              select(
-                OPTION.size,
-                "Machine size",
-                "cloud",
-                s.size,
-                (opts?.sizes ?? (Object.keys(SIZES) as MachineSize[])).map((z) => ({ value: z, name: z })),
-              ),
-            ]),
+        ...(started ? [] : [select(OPTION.size, "Machine size", "cloud", s.size, (Object.keys(SIZES) as MachineSize[]).map((z) => ({ value: z, name: z })))]),
       ],
     };
   }
@@ -268,10 +325,11 @@ export class Bridge {
     };
   }
 
-  private async setOption(p: Json, key: "mode" | "model" | "effort" | "size", value: string) {
+  private async setOption(p: Json, key: "mode" | "model" | "effort" | "size" | "config", value: string, configId = "") {
     const s = this.session(p);
     if (!value) throw new RpcError(-32602, `no ${key} given`);
     if (key === "size" && s.threadId) throw new RpcError(-32602, "the chat's machine size is fixed once it has started");
+    const before = { agent: s.agent, model: s.model, effort: s.effort, mode: s.mode, size: s.size, config: s.config };
     let sent = value;
     if (key === "mode") s.mode = value as PermissionMode;
     else if (key === "model") {
@@ -280,23 +338,53 @@ export class Bridge {
       if (agent && agent !== s.agent) {
         if (s.threadId) throw new RpcError(-32602, `this chat runs ${s.agent}; start a new chat for ${agent}`);
         s.agent = agent;
+        // Another harness has its own efforts, modes and settings: its defaults until picked again.
+        s.config = undefined;
       }
       s.model = model;
       sent = model ?? "";
     } else if (key === "effort") s.effort = value as Effort;
+    else if (key === "config") s.config = { ...s.config, [configId]: value };
     else s.size = value as MachineSize;
-    this.persist(s);
     if (s.threadId && sent && key !== "size") {
-      // A running thread's pick changes on the machine ("needs from v2"); until the route
-      // exists the pick is kept here and the log says it did not reach the machine.
+      // A running thread's pick changes on the machine. What the harness refuses is said, and
+      // the picker stays where it was.
       try {
-        await this.client.call("POST", `/v1/threads/${s.threadId}/options`, { [key]: sent });
+        await this.configure(s, key === "config" ? { config: { [configId]: sent } } : { [key]: sent });
       } catch (e) {
-        if (!(e instanceof CloudError) || e.status !== 404) throw new RpcError(-32603, (e as Error).message);
-        this.log(`thread options route missing: ${key} kept locally`);
+        Object.assign(s, before);
+        throw e;
       }
     }
+    this.persist(s);
     return { ...(await this.sessionState(s)), _meta: this.meta(s) };
+  }
+
+  /** `POST /v1/threads/:id/config`, then the machine's answer: a `config` event, with `error` events for what it refused. */
+  private async configure(s: Session, patch: { model?: string; effort?: string; mode?: string; config?: Record<string, string> }) {
+    try {
+      if (!s.subscribed) this.subscribe(s, await this.lastSeq(s));
+      const answered = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => this.settleConfig(s), this.o.configWaitMs ?? 10_000);
+        s.configuring = { resolve, reject, errors: [], timer };
+      });
+      answered.catch(() => {}); // awaited below; a failure of the call itself comes first
+      await this.client.configure(s.threadId!, patch);
+      await answered;
+    } catch (e) {
+      if (s.configuring) clearTimeout(s.configuring.timer);
+      s.configuring = undefined;
+      throw e instanceof RpcError ? e : new RpcError(-32603, cloudMessage(e, this.o.baseUrl));
+    }
+  }
+
+  private settleConfig(s: Session) {
+    const c = s.configuring;
+    if (!c) return;
+    s.configuring = undefined;
+    clearTimeout(c.timer);
+    if (c.errors.length) c.reject(new RpcError(-32602, c.errors.join("; ")));
+    else c.resolve();
   }
 
   private setConfigOption(p: Json) {
@@ -306,11 +394,13 @@ export class Bridge {
     if (id === OPTION.size) return this.setOption(p, "size", value);
     if (id === "mode") return this.setOption(p, "mode", value);
     if (id === "model") return this.setOption(p, "model", value);
-    throw new RpcError(-32602, `unknown option ${id}`);
+    if (!id) throw new RpcError(-32602, "no option given");
+    // Any other id is one of the harness's own settings; the machine refuses what it does not have.
+    return this.setOption(p, "config", value, id);
   }
 
   private persist(s: Session) {
-    const { id, lastSeq: _l, turn: _t, tools: _o, loading: _g, subscribed: _s, thread: _h, ...rec } = s;
+    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, configuring: _c, loading: _g, subscribed: _s, thread: _h, ...rec } = s;
     this.store.put(id, rec);
   }
 
@@ -318,10 +408,19 @@ export class Bridge {
 
   private async prompt(p: Json): Promise<Json> {
     const s = this.session(p);
-    if (s.turn) throw new RpcError(-32603, "a turn is already running in this chat");
-    const text = promptText(p.prompt);
+    if (s.turn) {
+      // cmux sends a steer as a prompt marked `steer` while the turn runs (it does so for a
+      // harness that says it takes steers, as this one does in `initialize`).
+      const m = (p._meta ?? {}) as Json;
+      if (m.steer !== true && (m.acpmux as Json | undefined)?.steer !== true) throw new RpcError(-32603, "a turn is already running in this chat");
+      const turn = s.turn;
+      if ((await this.steer(p)).outcome === "failed") throw new RpcError(-32603, "the steer did not reach the Cloud agent");
+      if (s.turn !== turn) return { stopReason: "end_turn", _meta: this.meta(s) };
+      return new Promise<Json>((resolve, reject) => turn.riders.push({ resolve, reject }));
+    }
+    const { text, content } = promptParts(p.prompt);
     const done = new Promise<Json>((resolve, reject) => {
-      s.turn = { resolve, reject, cancelled: false };
+      s.turn = { resolve, reject, cancelled: false, riders: [] };
     });
     const turn = s.turn!;
     try {
@@ -331,8 +430,11 @@ export class Bridge {
           agent: s.agent,
           model: s.model,
           effort: s.effort,
-          mode: s.mode,
+          // "default" is the harness's own default mode (a harness may have no modes at all).
+          ...(s.mode !== "default" ? { mode: s.mode } : {}),
           size: s.size,
+          ...(content.length ? { content } : {}),
+          ...(s.config && Object.keys(s.config).length ? { config: s.config } : {}),
           ...(s.repo ? { repo: s.repo } : {}),
         };
         const thread = await this.client.createThread(req);
@@ -346,7 +448,7 @@ export class Bridge {
       } else {
         // Events of earlier turns are already shown: only what follows this prompt is new.
         if (!s.subscribed) this.subscribe(s, await this.lastSeq(s));
-        await this.client.prompt(s.threadId, text);
+        await this.client.prompt(s.threadId, text, content.length ? { content } : undefined);
       }
     } catch (e) {
       s.turn = undefined;
@@ -355,6 +457,26 @@ export class Bridge {
     return done.finally(() => {
       if (turn.timer) clearTimeout(turn.timer);
     });
+  }
+
+  /**
+   * A prompt for the turn that is running: `_session/steering` (the extension the Claude and
+   * Codex adapters have), or a `session/prompt` marked `steer` (how cmux sends one). The machine
+   * takes it into the turn when the harness can; otherwise it interrupts the turn and runs the
+   * prompt next, and the chat's prompt goes on through both.
+   */
+  private async steer(p: Json): Promise<Json> {
+    const s = this.session(p);
+    if (!s.turn || !s.threadId) return { outcome: "promptRequired" };
+    const { text, content } = promptParts(p.prompt);
+    try {
+      // Its `user` event (marked `steer`) arrives on the socket before anything it causes.
+      await this.client.prompt(s.threadId, text, { steer: true, ...(content.length ? { content } : {}) });
+      return { outcome: "injected" };
+    } catch (e) {
+      this.log(`steer failed: ${(e as Error).message}`);
+      return { outcome: "failed" };
+    }
   }
 
   private async lastSeq(s: Session): Promise<number> {
@@ -377,10 +499,16 @@ export class Bridge {
     const turn = s.turn;
     if (!turn) return;
     s.turn = undefined;
+    s.steers.clear();
     if (turn.timer) clearTimeout(turn.timer);
-    if (stop === "error" && !turn.cancelled) return turn.reject(new RpcError(-32603, turn.failed ?? "the Cloud agent failed"));
+    if (stop === "error" && !turn.cancelled) {
+      const e = new RpcError(-32603, turn.failed ?? "the Cloud agent failed");
+      for (const r of turn.riders) r.reject(e);
+      return turn.reject(e);
+    }
     const stopReason = turn.cancelled ? "cancelled" : STOPS.has(stop) ? stop : "end_turn";
-    turn.resolve({ stopReason, _meta: this.meta(s) });
+    for (const r of turn.riders) r.resolve({ stopReason, _meta: this.meta(s) });
+    turn.resolve({ stopReason, ...(turn.usage ? { usage: turn.usage } : {}), _meta: { ...turn.meta, ...this.meta(s) } });
   }
 
   // ---------- history ----------
@@ -466,59 +594,195 @@ export class Bridge {
   private onEvent(s: Session, e: StoredEvent, how: "live" | "replay" | "skip") {
     if (e.seq <= s.lastSeq) return;
     s.lastSeq = e.seq;
-    const ev = e.ev as ChatEvent & { acp?: Json };
+    const ev = e.ev;
     if (how === "skip") {
       if (ev.t === "tool") s.tools.add(ev.id);
       return;
     }
-    // The harness's own ACP update, when the machine passes it through, loses nothing.
-    if (ev.acp && ev.t !== "permission" && typeof ev.acp.sessionUpdate === "string") return this.update(s, ev.acp);
+    const live = how === "live";
     switch (ev.t) {
       case "user":
+        if (ev.steer && ev.id && live && s.turn) s.steers.add(ev.id);
         // cmux drew the prompt it sent; only a replayed log needs it said again.
-        if (how === "replay") this.update(s, { sessionUpdate: "user_message_chunk", content: { type: "text", text: ev.text } });
+        if (how !== "replay") return;
+        if (ev.text) this.update(s, { sessionUpdate: "user_message_chunk", content: { type: "text", text: ev.text } });
+        for (const c of ev.content ?? []) {
+          if (c.type === "image") this.update(s, { sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: c.mimeType, data: c.data } });
+          else if (c.type === "file") this.update(s, { sessionUpdate: "user_message_chunk", content: { type: "resource_link", uri: c.uri ?? `file:///${encodeURIComponent(c.name)}`, name: c.name } });
+        }
         return;
       case "text":
-        return this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: ev.text } });
-      case "thinking":
-        return this.update(s, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: ev.text } });
-      case "tool": {
-        const status = ev.status === "done" ? "completed" : ev.status === "running" ? "in_progress" : ev.status;
-        const content = ev.detail ? [{ type: "content", content: { type: "text", text: ev.detail } }] : undefined;
-        const first = !s.tools.has(ev.id);
-        s.tools.add(ev.id);
+      case "thinking": {
+        const raw = obj(ev.raw);
+        const meta = withParent(obj(raw?._meta), ev.parent);
         return this.update(s, {
-          sessionUpdate: first ? "tool_call" : "tool_call_update",
-          toolCallId: ev.id,
-          ...(first || ev.title ? { title: ev.title || "Tool" } : {}),
-          ...(first ? { kind: "other" } : {}),
-          status,
-          ...(content ? { content } : {}),
+          ...raw,
+          sessionUpdate: ev.t === "text" ? "agent_message_chunk" : "agent_thought_chunk",
+          // A block that is not text (an image the agent made) rode whole in `raw`.
+          content: raw?.content ?? { type: "text", text: ev.text },
+          ...(ev.messageId ? { messageId: ev.messageId } : {}),
+          ...(meta ? { _meta: meta } : {}),
         });
       }
+      case "tool":
+        return this.update(s, this.toolUpdate(s, ev));
+      case "tool_output":
+        // A command's output as it runs, the way claude-agent-acp streams it.
+        return this.update(s, {
+          sessionUpdate: "tool_call_update",
+          toolCallId: ev.id,
+          _meta: { terminal_output: { terminal_id: ev.terminalId ?? ev.id, data: ev.data } },
+        });
+      case "plan": {
+        const raw = obj(ev.raw);
+        const meta = withParent(obj(raw?._meta), ev.parent);
+        return this.update(s, {
+          ...raw,
+          sessionUpdate: "plan",
+          entries: ev.entries.map((x) => ({ content: x.content, status: x.status, priority: x.priority ?? "medium" })),
+          ...(meta ? { _meta: meta } : {}),
+        });
+      }
+      case "commands":
+        return this.update(s, {
+          sessionUpdate: "available_commands_update",
+          availableCommands: ev.commands.map((c) => ({ name: c.name, description: c.description ?? "", input: c.hint ? { hint: c.hint } : null })),
+        });
+      case "config":
+        // What is in effect now: after a pick from here or anywhere else, or a mode the agent changed itself.
+        if (s.thread) s.thread.options = ev.options;
+        if (!live) return;
+        this.settleConfig(s);
+        return void this.sessionState(s).then((st) => {
+          this.update(s, { sessionUpdate: "current_mode_update", currentModeId: st.modes.currentModeId });
+          this.update(s, { sessionUpdate: "config_option_update", configOptions: st.configOptions });
+        });
+      case "usage": {
+        const raw = obj(ev.raw);
+        if (ev.usage.turn && s.turn && live) {
+          const t = ev.usage.turn;
+          s.turn.usage = dropUndefined({
+            inputTokens: t.input,
+            outputTokens: t.output,
+            cachedReadTokens: t.cachedRead,
+            cachedWriteTokens: t.cachedWrite,
+            thoughtTokens: t.reasoning,
+            totalTokens: t.total,
+          });
+          if (obj(raw?._meta)) s.turn.meta = obj(raw?._meta);
+        }
+        // ACP's usage update is the context window: how much is used, of how much.
+        const used = ev.usage.used ?? s.thread?.usage?.used;
+        const size = ev.usage.size ?? s.thread?.usage?.size;
+        if (ev.usage.turn || used === undefined || size === undefined) return;
+        const meta = { ...obj(raw?._meta), ...(ev.usage.model ? { "_claude/model": ev.usage.model } : {}) };
+        return this.update(s, {
+          ...raw,
+          sessionUpdate: "usage_update",
+          used,
+          size,
+          ...(ev.usage.cost ? { cost: ev.usage.cost } : {}),
+          ...(Object.keys(meta).length ? { _meta: meta } : {}),
+        });
+      }
+      case "info":
+        return this.update(s, { ...obj(ev.raw), sessionUpdate: "session_info_update", ...(ev.title !== undefined ? { title: ev.title } : {}) });
+      case "raw": {
+        // What the machine had no event for, as the harness sent it: a session update it does
+        // not know goes on as one, an adapter's own notification under its own method.
+        const data = obj(ev.data);
+        if (!data) return;
+        if (typeof data.sessionUpdate === "string") return this.update(s, data);
+        if (ev.kind.startsWith("_")) return this.peer.notify(ev.kind, { ...data, sessionId: s.id });
+        return;
+      }
       case "permission":
-        if (how === "live") void this.askPermission(s, ev);
+        if (live) void this.askPermission(s, ev);
+        return;
+      case "question":
+        if (live) void this.askQuestion(s, ev);
         return;
       case "error":
+        if (s.configuring && live && CONFIG_ERROR.test(ev.message)) {
+          s.configuring.errors.push(ev.message);
+          // A harness with no settings at all sends no `config` event after it.
+          if (/no settings to change/.test(ev.message)) this.settleConfig(s);
+          return;
+        }
         if (s.turn) s.turn.failed = ev.message;
         return;
+      case "turn_start":
+        // A steer the harness could not take into the turn now runs as the next one.
+        if (ev.id) s.steers.delete(ev.id);
+        return;
       case "turn_end":
-        if (how === "live") this.endTurn(s, ev.stop);
-        return;
+        if (!live || !s.turn) return;
+        s.turn.stop = ev.stop;
+        // The machine interrupted the turn for a steer: the chat's prompt goes on with the
+        // steered one. Its `status: idle` ends the prompt if nothing follows after all.
+        if (ev.stop === "cancelled" && !s.turn.cancelled && s.steers.size) return;
+        return this.endTurn(s, ev.stop);
       case "status":
+        if (live && ev.status === "idle" && s.turn?.stop !== undefined) this.endTurn(s, s.turn.stop);
         return;
+      // `queue` is the machine's own queue (cmux queues before the bridge), `resolved` a card
+      // answered (cmux knows its own answer), `resumed` the agent coming back by itself.
     }
   }
 
-  private async askPermission(s: Session, ev: Extract<ChatEvent, { t: "permission" }> & { acp?: Json }) {
+  /** A tool call's full state as the ACP update cmux draws: kind, diffs, terminals, locations, input and output. */
+  private toolUpdate(s: Session, ev: Extract<ChatEvent, { t: "tool" }>): Json {
+    const first = !s.tools.has(ev.id);
+    s.tools.add(ev.id);
+    const raw = obj(ev.raw);
+    const status = ev.status === "done" ? "completed" : ev.status === "running" ? "in_progress" : ev.status;
+    const content = ev.content ? ev.content.map(acpToolContent) : ev.detail ? [{ type: "content", content: { type: "text", text: ev.detail } }] : undefined;
+    const terminal = ev.content?.find((c) => c.type === "terminal") as Extract<ToolContent, { type: "terminal" }> | undefined;
+    const rawMeta = obj(raw?._meta);
+    const claude = { ...obj(rawMeta?.claudeCode), ...(ev.name ? { toolName: ev.name } : {}), ...(ev.parent ? { parentToolUseId: ev.parent } : {}) };
+    const meta: Json = {
+      ...rawMeta,
+      ...(Object.keys(claude).length ? { claudeCode: claude } : {}),
+      ...(terminal ? { terminal_info: { terminal_id: terminal.terminalId } } : {}),
+      ...(ev.exit ? { terminal_exit: { terminal_id: terminal?.terminalId ?? ev.id, exit_code: ev.exit.code, signal: ev.exit.signal ?? null } } : {}),
+    };
+    return {
+      ...raw,
+      sessionUpdate: first ? "tool_call" : "tool_call_update",
+      toolCallId: ev.id,
+      ...(first || ev.title ? { title: ev.title || "Tool" } : {}),
+      ...(ev.kind ? { kind: ev.kind } : first ? { kind: "other" } : {}),
+      status,
+      ...(content ? { content } : {}),
+      ...(ev.locations ? { locations: ev.locations } : {}),
+      ...(ev.input !== undefined ? { rawInput: ev.input } : {}),
+      ...(ev.output !== undefined ? { rawOutput: ev.output } : {}),
+      ...(Object.keys(meta).length ? { _meta: meta } : {}),
+    };
+  }
+
+  private async askPermission(s: Session, ev: Extract<ChatEvent, { t: "permission" }>) {
     const threadId = s.threadId!;
-    const options = ev.options.map((o) => ({ optionId: o.id, name: o.label, kind: optionKind(o.id, o.label) }));
+    // The harness's own option kinds; a harness that names none gets a guess from the labels.
+    const options = ev.options.map((o) => ({ optionId: o.id, name: o.label, kind: o.kind ?? optionKind(o.id, o.label) }));
+    const raw = obj(ev.raw);
+    const toolMeta = obj(obj(raw?.toolCall)?._meta);
     let optionId = "";
     try {
       const r = await this.peer.request<{ outcome?: { outcome?: string; optionId?: string } }>("session/request_permission", {
         sessionId: s.id,
-        toolCall: (ev.acp?.toolCall as Json | undefined) ?? { toolCallId: ev.id, title: ev.title, kind: "other", status: "pending" },
-        options: (ev.acp?.options as Json[] | undefined) ?? options,
+        toolCall: {
+          toolCallId: ev.toolCallId ?? ev.id,
+          title: ev.title,
+          kind: ev.tool?.kind ?? "other",
+          status: "pending",
+          ...(ev.tool?.content ? { content: ev.tool.content.map(acpToolContent) } : {}),
+          ...(ev.tool?.locations ? { locations: ev.tool.locations } : {}),
+          ...(ev.tool?.input !== undefined ? { rawInput: ev.tool.input } : {}),
+          ...(toolMeta ? { _meta: toolMeta } : {}),
+        },
+        options,
+        ...(obj(raw?._meta) ? { _meta: raw!._meta } : {}),
       });
       if (r.outcome?.outcome === "selected" && r.outcome.optionId) optionId = r.outcome.optionId;
     } catch (e) {
@@ -526,6 +790,48 @@ export class Bridge {
     }
     // Not answered (the turn was cancelled, or cmux went away): the machine's wait ends too.
     this.live?.send({ op: "permission", threadId, requestId: ev.id, optionId: optionId || "__cancel__" });
+  }
+
+  /**
+   * An ask-user question: the form the harness asked for, as ACP `elicitation/create`. A
+   * client that shows no forms gets the first choice field as a permission card instead.
+   */
+  private async askQuestion(s: Session, ev: Extract<ChatEvent, { t: "question" }>) {
+    const threadId = s.threadId!;
+    let action: "accept" | "decline" | "cancel" = "cancel";
+    let content: Record<string, unknown> | undefined;
+    try {
+      if (this.elicitation) {
+        const r = await this.peer.request<{ action?: string; content?: Record<string, unknown> }>("elicitation/create", {
+          mode: ev.url ? "url" : "form",
+          message: ev.message,
+          ...(ev.url ? { url: ev.url } : { requestedSchema: schemaOf(ev.fields) }),
+          ...(ev.toolCallId ? { toolCallId: ev.toolCallId } : {}),
+          // The harness's own request (its schema has previews and defaults the fields leave out).
+          ...obj(ev.raw),
+          sessionId: s.id,
+        });
+        if (r.action === "accept" || r.action === "decline") action = r.action;
+        if (action === "accept") content = r.content ?? {};
+      } else {
+        const field = ev.fields.find((f) => f.options?.length);
+        if (!field) action = "decline";
+        else {
+          const r = await this.peer.request<{ outcome?: { outcome?: string; optionId?: string } }>("session/request_permission", {
+            sessionId: s.id,
+            toolCall: { toolCallId: ev.toolCallId ?? ev.id, title: [ev.message, field.title].filter(Boolean).join(": "), kind: "other", status: "pending" },
+            options: field.options!.map((o) => ({ optionId: o.value, name: o.label, kind: "allow_once" })),
+          });
+          if (r.outcome?.outcome === "selected" && r.outcome.optionId !== undefined) {
+            action = "accept";
+            content = { [field.key]: field.kind === "multiselect" ? [r.outcome.optionId] : r.outcome.optionId };
+          }
+        }
+      }
+    } catch (e) {
+      this.log(`question ask failed: ${(e as Error).message}`);
+    }
+    this.live?.send({ op: "answer", threadId, requestId: ev.id, action, ...(content ? { content } : {}) });
   }
 }
 
@@ -565,23 +871,89 @@ export function gitRepoOf(cwd: string | undefined): RepoRef | undefined {
   return { owner: m[1]!, name: m[2]!, ...(ref ? { ref } : {}) };
 }
 
-/** A prompt's content blocks as the one text the thread takes. */
-export function promptText(blocks: unknown): string {
-  if (typeof blocks === "string") return blocks;
+/**
+ * A prompt's ACP content blocks as what a thread takes: the words as `text`, images and
+ * embedded files as `content` parts (the machine hands them to the harness as ACP blocks
+ * again). A link to a file on this computer stays a mention: the machine cannot read it.
+ */
+export function promptParts(blocks: unknown): { text: string; content: PromptPart[] } {
+  if (typeof blocks === "string") return { text: blocks, content: [] };
   const out: string[] = [];
+  const content: PromptPart[] = [];
+  const nameOf = (uri: string) => decodeURIComponent(uri.replace(/[?#].*$/, "").split("/").pop() || "file");
   for (const b of (Array.isArray(blocks) ? blocks : []) as Json[]) {
     // cmux adds context blocks about this computer and its own tool servers to every prompt.
     // Neither is true on the Cloud machine, so they stay here.
     if (((b._meta as Json | undefined)?.acpmux as Json | undefined)?.context === true) continue;
     if (b.type === "text") out.push(String(b.text ?? ""));
-    else if (b.type === "resource_link") out.push(`@${String(b.uri ?? b.name ?? "")}`);
+    else if (b.type === "image" && typeof b.data === "string") {
+      content.push({ type: "image", mimeType: String(b.mimeType ?? "image/png"), data: b.data, ...(typeof b.uri === "string" ? { uri: b.uri } : {}) });
+    } else if (b.type === "resource_link") out.push(`@${String(b.uri ?? b.name ?? "")}`);
     else if (b.type === "resource") {
       const r = (b.resource ?? {}) as Json;
-      if (typeof r.text === "string") out.push(`\n<file path="${String(r.uri ?? "")}">\n${r.text}\n</file>\n`);
-      else out.push(`@${String(r.uri ?? "")}`);
+      const uri = String(r.uri ?? "");
+      const mime = typeof r.mimeType === "string" ? { mimeType: r.mimeType } : {};
+      if (typeof r.text === "string") content.push({ type: "file", name: nameOf(uri), text: r.text, ...(uri ? { uri } : {}), ...mime });
+      else if (typeof r.blob === "string") content.push({ type: "file", name: nameOf(uri), data: r.blob, ...(uri ? { uri } : {}), ...mime });
+      else out.push(`@${uri}`);
     }
   }
-  return out.join("");
+  return { text: out.join(""), content };
+}
+
+/** The words of a prompt alone. */
+export function promptText(blocks: unknown): string {
+  return promptParts(blocks).text;
+}
+
+const obj = (v: unknown): Json | undefined => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : undefined);
+
+function dropUndefined(o: Json): Json {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+}
+
+/** What the machine says when a harness refuses a pick (apps/machine/src/agents/options.ts, main.ts). */
+const CONFIG_ERROR = /could not set |no settings to change/;
+
+/** A harness's settings that are not the model, effort or mode pickers. */
+function extraSettings(o: SessionOptions | undefined): ConfigOption[] {
+  const taken: string[] = [OPTION.effort, OPTION.size, "model", "mode"];
+  return (o?.config ?? []).filter((c) => !PICKER_CATEGORIES.includes(c.category ?? "") && !taken.includes(c.id) && c.choices.length > 0);
+}
+
+/** `_meta` with the subagent run an event belongs to, where claude-agent-acp puts it. */
+function withParent(meta: Json | undefined, parent: string | undefined): Json | undefined {
+  if (!parent) return meta;
+  return { ...meta, claudeCode: { ...obj(meta?.claudeCode), parentToolUseId: parent } };
+}
+
+/** One piece of a tool call's content as ACP's tool call content. */
+function acpToolContent(c: ToolContent): Json {
+  switch (c.type) {
+    case "text":
+      return { type: "content", content: { type: "text", text: c.text } };
+    case "image":
+      return { type: "content", content: { type: "image", mimeType: c.mimeType, data: c.data } };
+    case "diff":
+      return { type: "diff", path: c.path, oldText: c.oldText, newText: c.newText };
+    case "terminal":
+      return { type: "terminal", terminalId: c.terminalId };
+    case "other":
+      return obj(c.raw) ?? { type: "content", content: { type: "text", text: String(c.raw) } };
+  }
+}
+
+/** Question fields as the JSON schema of an ACP form elicitation (used when the harness's own schema is not at hand). */
+function schemaOf(fields: QuestionField[]): Json {
+  const properties: Json = {};
+  for (const f of fields) {
+    const choices = (f.options ?? []).map((o) => ({ const: o.value, title: o.label, ...(o.description ? { description: o.description } : {}) }));
+    const base = { ...(f.title ? { title: f.title } : {}), ...(f.description ? { description: f.description } : {}) };
+    if (f.kind === "multiselect") properties[f.key] = { type: "array", ...base, items: { anyOf: choices } };
+    else if (f.kind === "select") properties[f.key] = { type: "string", ...base, oneOf: choices };
+    else properties[f.key] = { type: f.kind === "text" ? "string" : f.kind, ...base };
+  }
+  return { type: "object", properties, required: fields.filter((f) => f.required).map((f) => f.key) };
 }
 
 function optionKind(id: string, label: string): string {
