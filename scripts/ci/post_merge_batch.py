@@ -502,12 +502,13 @@ ROOT_PROBE_ENV = "POST_MERGE_PROBE_ROOT"
 # id listed in its suite's "leg_probes" (.github/post-merge-batch.json) takes `ID-N`, N the leg's first number, and the
 # callee's matrix runs that leg alone. POST_MERGE_PROBE_LEG=0 probes every leg again.
 LEG_PROBE_ENV = "POST_MERGE_PROBE_LEG"
+NUMBERED_LEG = re.compile(r" \((\d+)[^)]*\)$")
 
 
 def leg_only(job_id: str, display: str) -> str:
     """`job_id-N` for the matrix leg named display ('Web tests (3/4)' -> 'web-tests-3'); job_id when display names no
     numbered leg or POST_MERGE_PROBE_LEG=0."""
-    leg = re.search(r" \((\d+)[^)]*\)$", display)
+    leg = NUMBERED_LEG.search(display)
     if not leg or (os.environ.get(LEG_PROBE_ENV) or "1").strip() == "0":
         return job_id
     return f"{job_id}-{leg.group(1)}"
@@ -1884,6 +1885,9 @@ def probe_conclusion(verdicts: dict[str, tuple[str, str]], probe: Probe, steps: 
 def probe_verdict(verdicts: dict[str, tuple[str, str]], probe: Probe) -> str:
     mine = {n: c for n, (s, c) in verdicts.items() if s == probe.suite}
     if probe.job not in mine:
+        leg = NUMBERED_LEG.search(probe.job)
+        if leg and probe.only.endswith(f"-{leg.group(1)}"):
+            return ""  # A numbered selector must get a verdict from its own shard.
         # A matrix leg ("s / health (0)") that never ran is listed by its bare name ("s / health"): the matrix
         # did not expand. Probe run 45969411338 (gallery-health, 11-27): its plan lost its runner, health showed as
         # skipped by its bare name, and the suite's worst job (the lost plan, a failure) was read as the leg's red,
