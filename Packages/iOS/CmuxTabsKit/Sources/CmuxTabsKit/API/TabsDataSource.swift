@@ -122,6 +122,11 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// still attaching): the kit keeps the tab's card over it, so opening a
     /// card never flashes blank. Default true.
     func isContentReady(_ id: TabsKitTab.ID) -> Bool
+    /// A finger is on something that opens `id`: its card touched or lifted
+    /// into its menu, or a toolbar swipe heading to it. Start what its live
+    /// content needs (a terminal's attach) so it is ready when the tab shows.
+    /// Called again for the same tab; keep it cheap and bounded. Default: nothing.
+    func warmAhead(_ id: TabsKitTab.ID)
     /// Groups of items above Close Tab and Close Other Tabs in a card's
     /// long-press menu (Safari: Copy Link, Duplicate Tab). Default none.
     func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]]
@@ -185,6 +190,7 @@ extension TabsDataSource {
     public func reloadOrStop(_ id: TabsKitTab.ID) {}
     public func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
+    public func warmAhead(_ id: TabsKitTab.ID) {}
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public var supportsReordering: Bool { false }
     public var pinnedTabIDs: Set<TabsKitTab.ID> { [] }
