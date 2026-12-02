@@ -39,8 +39,9 @@ class FakeCodexImport:
         self.prepared, self.cleared = None, False
         FakeCodexImport.made.append(self)
 
-    def prepare(self, bundle, auth_text):
+    def prepare(self, bundle, auth_text, config_file=None):
         self.prepared = (bundle, auth_text)
+        self.config_file = config_file
         return dict(FakeCodexImport.answer)
 
     def clear(self):
@@ -122,6 +123,16 @@ class CloudChatProofTests(unittest.TestCase):
                     self.assertEqual(json.loads(path.read_text()), {"cloud": {"useMyClaudeLoginOnMyCloudMachines": True}})
                     if path not in configs:
                         configs.append(path)
+                elif codex:
+                    if Path(config) not in configs:
+                        configs.append(Path(config))
+                    # A Codex proof's app runs on a scratch settings file too, the one its import's daemon wrote the
+                    # chatgpt route beside (staging run 46680355774: the route went to the default folder and the app
+                    # listed only `codex-login`).
+                    path = Path(config)
+                    self.assertEqual(path.name, "cmux-next.json")
+                    self.assertEqual(json.loads(path.read_text()), {})
+                    self.assertEqual(FakeCodexImport.made[-1].config_file, path)
                 else:
                     self.assertEqual(config, os.environ.get("CMUX_NEXT_CONFIG_FILE"))
                 self.assertTrue(capture_output)
@@ -277,7 +288,7 @@ class CloudChatProofTests(unittest.TestCase):
                 home = next(iter(claude_homes))
                 expected_launch += ["--env", f"ACPMUX_HOME={home}"]
                 self.assertFalse(Path(home).exists(), "The proof removes its acpmux home")
-            if grant:
+            if grant or codex:
                 self.assertEqual(len(configs), 1, "The CLI and the launch read one scratch cmux.json")
                 expected_launch += ["--env", f"CMUX_NEXT_CONFIG_FILE={configs[0]}"]
                 self.assertFalse(configs[0].parent.exists(), "The proof removes its scratch cmux.json")
