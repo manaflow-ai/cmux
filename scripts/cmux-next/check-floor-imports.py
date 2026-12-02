@@ -259,7 +259,10 @@ def main(argv: list[str]) -> int:
         return 2
     problems = []
     for binary in binaries:
-        imports, libs = parse_dyld_imports(run(["xcrun", "dyld_info", "-imports", "-dependents", str(binary)]))
+        # arm64 only: a universal framework's x86_64 slice imports names arm64 never had (`_objc_msgSend_stret`,
+        # `_opendir$INODE64`), which no arm64 OS exports. A binary with no arm64 slice prints nothing and is skipped.
+        imports, libs = parse_dyld_imports(run(["xcrun", "dyld_info", "-arch", "arm64", "-imports", "-dependents",
+                                                str(binary)]))
         for symbol, install in missing(imports, libs, exports_of):
             problems.append({"binary": str(binary), "symbol": symbol, "library": install})
     against = f"SDK {args.floor_sdk}" if args.floor_sdk else "this OS (" + run(["sw_vers", "-productVersion"]).strip() + ")"
