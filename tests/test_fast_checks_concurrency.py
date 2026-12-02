@@ -1,4 +1,4 @@
-"""Fast-checks coalescing must preserve distinct commands and tested trees."""
+"""Fast-checks must start for any command: no concurrency group embeds free text."""
 
 from pathlib import Path
 import re
@@ -9,17 +9,12 @@ WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/fast-checks.
 
 
 class FastChecksConcurrencyTest(unittest.TestCase):
-    def test_dispatches_share_only_the_exact_check_key(self) -> None:
+    def test_no_concurrency_group_embeds_the_command(self) -> None:
+        # GitHub refuses a group name of 400 characters or more before any job exists, so a group holding the raw
+        # command failed every long-command dispatch at startup with 0 jobs (2026-12-02, run 46967501084).
         text = WORKFLOW.read_text(encoding="utf-8")
-        match = re.search(
-            r"(?ms)^concurrency:\n(?P<body>(?:^  .*\n)+?)(?=^\S|\Z)", text
-        )
-        self.assertIsNotNone(match, "fast-checks must coalesce duplicate dispatches")
-        body = match.group("body")
-        self.assertIn("inputs.tested_sha || inputs.source_sha", body)
-        for field in ("inputs.command", "inputs.directory", "inputs.setup"):
-            self.assertIn(field, body)
-        self.assertIn("cancel-in-progress: false", body)
+        for match in re.finditer(r"(?m)^\s*concurrency:.*\n(?:^\s+group:.*\n)?", text):
+            self.assertNotIn("inputs.command", match.group(0))
 
     def test_workflow_remains_dispatch_only(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
