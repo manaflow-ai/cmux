@@ -18,7 +18,8 @@ import WebKit
 /// - a web view that comes free goes at once to the host waiting with the most demand, or else to a measurement,
 ///   or else waits ready (`maxIdle`), its template loaded: new content is a JS call, never a page load;
 /// - heights measured in JS (sync on render, then `ResizeObserver`) and cached by (content, style, width, text
-///   size); `prefetchHeights` measures ahead off screen with one web view, the measurer.
+///   size); `prefetchHeights` and `measure` measure ahead off screen with one web view, the measurer, so a row
+///   the Feed prefetches comes in at its height and its paint never resizes it.
 @MainActor
 public final class WebMarkdownRenderer {
     public static let shared = WebMarkdownRenderer()
@@ -131,6 +132,7 @@ public final class WebMarkdownRenderer {
     }
 
     private var measureQueue: [(String, Style, CGFloat)] = []
+    private var measureWaiters: [HeightKey: [(CGFloat) -> Void]] = [:]
     private var measuring = false
     /// Notifies cells whose height arrived from the prefetcher.
     public private(set) var heightRevision = 0
@@ -319,6 +321,26 @@ public final class WebMarkdownRenderer {
         pumpMeasure()
     }
 
+    /// Measures `markdown` at `width` off screen (the one measurer) and calls `completion` with its height:
+    /// at once when it is cached, never when it cannot be measured.
+    public func measure(_ markdown: String, style: Style, width: CGFloat, completion: @escaping (CGFloat) -> Void) {
+        guard width > 0 else { return }
+        if let height = cachedHeight(markdown: markdown, style: style, width: width) { return completion(height) }
+        let key = Self.heightKey(markdown, style, width)
+        if measureWaiters[key] == nil { measureQueue.append((markdown, style, width)) }
+        measureWaiters[key, default: []].append(completion)
+        // A fast scroll asks for more than the measurer keeps up with: the oldest asks (rows long passed) go,
+        // and those rows measure when they show.
+        while measureQueue.count > Self.measureQueueLimit {
+            let (old, oldStyle, oldWidth) = measureQueue.removeFirst()
+            measureWaiters.removeValue(forKey: Self.heightKey(old, oldStyle, oldWidth))
+        }
+        pumpMeasure()
+    }
+
+    /// The most bodies waiting to be measured ahead (about two screens of rows).
+    static let measureQueueLimit = 32
+
     private func pumpMeasure() {
         guard !measuring else { return }
         guard !measureQueue.isEmpty else {
@@ -336,18 +358,24 @@ public final class WebMarkdownRenderer {
         }
         guard let measurer else { return }
         let (markdown, style, width) = measureQueue.removeFirst()
-        if cachedHeight(markdown: markdown, style: style, width: width) != nil {
+        let key = Self.heightKey(markdown, style, width)
+        if let height = heights[key] {
+            measureWaiters.removeValue(forKey: key)?.forEach { $0(height) }
             pumpMeasure()
             return
         }
         measuring = true
         measurer.frame = CGRect(x: 0, y: 0, width: width, height: 100)
-        measurer.render(markdown: markdown, style: style) { [weak self] height in
+        // Off screen nothing lays it out: the page must have the column's width before it renders.
+        measurer.layoutIfNeeded()
+        measurer.measure(markdown: markdown, style: style) { [weak self] height in
             guard let self else { return }
             self.measuring = false
+            let waiters = self.measureWaiters.removeValue(forKey: key) ?? []
             if let height {
                 self.store(height: height, markdown: markdown, style: style, width: width)
                 self.heightRevision &+= 1
+                waiters.forEach { $0(height) }
             }
             self.pumpMeasure()
         }
@@ -417,6 +445,33 @@ final class PooledWebView: UIView, WKNavigationDelegate {
     #if DEBUG
     /// Made since launch (`WebMarkdownRenderer.census`).
     nonisolated static let made = Atomic<Int>(0)
+    /// What this view's page did (tests: cmux#72002): renders asked, its messages (current render's / an earlier
+    /// one's), and the paint snapshots asked, answered and dropped.
+    struct PageTrace: Sendable {
+        var renders = 0
+        var ready = 0
+        var heights = 0
+        var staleHeights = 0
+        var painted = 0
+        var stalePainted = 0
+        var answers = 0
+        var dropped = 0
+        /// Loads of the template finished, failed (the last error's code), and web processes that ended.
+        var loaded = 0
+        var failed = 0
+        var lastError = 0
+        var terminated = 0
+    }
+    private(set) var pageTrace = PageTrace()
+    var pageTraceLine: String {
+        let t = pageTrace
+        return "ready=\(isReady)/\(t.ready) renders=\(t.renders) heights=\(t.heights)/\(t.staleHeights) "
+            + "painted=\(t.painted)/\(t.stalePainted) snaps=\(t.answers)/\(t.dropped) alpha=\(webView.alpha) "
+            + "loads=\(t.loaded)/\(t.failed)(\(t.lastError)) ended=\(t.terminated) loading=\(webView.isLoading) "
+            + "inWindow=\(window != nil) hidden=\(window?.isHidden == true)"
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { pageTrace.loaded += 1 }
     #endif
 
     let webView: WKWebView
@@ -472,9 +527,7 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         clipsToBounds = true
         isUserInteractionEnabled = false
         addSubview(webView)
-        if let directory = WebMarkdownRenderer.resourceDirectory {
-            webView.loadFileURL(directory.appendingPathComponent("template.html"), allowingReadAccessTo: directory)
-        }
+        loadTemplate()
         Self.alive.add(1, ordering: .relaxed)
         #if DEBUG
         Self.made.add(1, ordering: .relaxed)
@@ -511,6 +564,10 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         switch type {
         case "ready":
             isReady = true
+            failedLoads = 0
+            #if DEBUG
+            pageTrace.ready += 1
+            #endif
             let work = pending
             pending = nil
             work?()
@@ -519,6 +576,9 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         case "height":
             // The height of this view's current render only: not the page's first layout (posted before any
             // render, empty: 0), and not an earlier body's (posted as the view went to another host).
+            #if DEBUG
+            if (message["token"] as? NSNumber)?.intValue == renderToken { pageTrace.heights += 1 } else { pageTrace.staleHeights += 1 }
+            #endif
             if let value = message["height"] as? Double, (message["token"] as? NSNumber)?.intValue == renderToken {
                 onHeight?(CGFloat(value))
             }
@@ -533,6 +593,9 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         let key = Self.key(markdown: markdown, style: style)
         renderedKey = key
         renderToken &+= 1
+        #if DEBUG
+        pageTrace.renders += 1
+        #endif
         let token = renderToken
         isPainted = false
         // A recycled view still shows its previous body until the new one paints: hidden until then (the host's
@@ -550,10 +613,32 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         if isReady { work() } else { pending = work }
     }
 
+    /// Measures `markdown` at the view's width (no window needed): its height once the math font has loaded.
+    func measure(markdown: String, style: WebMarkdownRenderer.Style, completion: @escaping (CGFloat?) -> Void) {
+        renderedKey = nil
+        isPainted = false
+        webView.alpha = 0
+        let work = { [weak self] in
+            guard let self else { return }
+            self.webView.callAsyncJavaScript("return await cmuxMobileMeasure(markdown, compact)",
+                                             arguments: ["markdown": markdown, "compact": style == .compact],
+                                             in: nil, in: .page) { result in
+                let value = try? result.get()
+                let height = (value as? Double).map { CGFloat($0) } ?? (value as? Int).map { CGFloat($0) }
+                    ?? (value as? NSNumber).map { CGFloat($0.doubleValue) }
+                MainActor.assumeIsolated { completion(height) }
+            }
+        }
+        if isReady { work() } else { pending = work }
+    }
+
     /// The page drew render `token` (`painted`, posted two animation frames after it, once the math font has
     /// loaded): WebKit's next presentation update puts that frame on screen, and only then does the view show.
     /// A page that draws no frame (its process throttled, out of a window) keeps its host's text until it does.
     private func painted(_ token: Int) {
+        #if DEBUG
+        if token == renderToken, !isPainted { pageTrace.painted += 1 } else { pageTrace.stalePainted += 1 }
+        #endif
         guard token == renderToken, !isPainted else { return }
         let configuration = WKSnapshotConfiguration()
         configuration.rect = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -568,6 +653,8 @@ final class PooledWebView: UIView, WKNavigationDelegate {
                 #if DEBUG
                 let answered = CACurrentMediaTime()
                 defer { Self.paintCost.answer(CACurrentMediaTime() - answered) }
+                self?.pageTrace.answers += 1
+                if let self, token != self.renderToken || self.isPainted { self.pageTrace.dropped += 1 }
                 #endif
                 guard let self, token == self.renderToken, !self.isPainted else { return }
                 self.isPainted = true
@@ -623,7 +710,63 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         "\(style.rawValue)\u{0}\(WebMarkdownRenderer.textSizeKey)\u{0}\(markdown)"
     }
 
+    #if DEBUG
+    /// Tests: the next web views made load a page that is not there first (a template load that fails).
+    static var failingTemplateLoads = 0
+    #endif
+
+    /// Template loads that failed in a row (none once the page is ready).
+    private var failedLoads = 0
+    /// Loads after the first that a view tries before it stays as it is (its host shows its text).
+    static let templateLoadRetries = 3
+
+    /// Loads the page template. Until it posts `ready`, renders wait (`pending`).
+    private func loadTemplate() {
+        guard let directory = WebMarkdownRenderer.resourceDirectory else { return }
+        var page = directory.appendingPathComponent("template.html")
+        #if DEBUG
+        if Self.failingTemplateLoads > 0 {
+            Self.failingTemplateLoads -= 1
+            page = directory.appendingPathComponent("no-such-template.html")
+        }
+        #endif
+        webView.loadFileURL(page, allowingReadAccessTo: directory)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        loadFailed(error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        loadFailed(error)
+    }
+
+    /// A load failed. Before the page is ready that is the template's: it loads again (a few times), or the view
+    /// would never render, measure or paint, and its host would show its text for good (cmux#72002). Once ready, a
+    /// failed navigation (a link the policy cancelled) leaves the page as it is, and a load a newer one replaced
+    /// (cancelled) is not a failure: the newer one reports its own.
+    private func loadFailed(_ error: any Error) {
+        #if DEBUG
+        pageTrace.failed += 1
+        pageTrace.lastError = (error as NSError).code
+        #endif
+        let error = error as NSError
+        guard !isReady, failedLoads < Self.templateLoadRetries,
+              !(error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled) else { return }
+        failedLoads += 1
+        // Not inside WebKit's callback: the next turn of the run loop.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.isReady else { return }
+                self.loadTemplate()
+            }
+        }
+    }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        #if DEBUG
+        pageTrace.terminated += 1
+        #endif
         isReady = false
         renderedKey = nil
         isPainted = false
@@ -786,6 +929,12 @@ public final class WebMarkdownUIView: UIView {
     #if DEBUG
     /// The height its web view drew the current body at (tests: a drawing taller than its row stays hidden).
     var drawnBodyHeight: CGFloat? { drawnHeight }
+    /// A drawn height waiting for its scroll view to rest (tests: none goes in while the list moves).
+    var waitingHeight: CGFloat? { heldHeight }
+    /// The web view it holds now (tests: its page's height message, injected).
+    var heldWebView: PooledWebView? { web }
+    /// Web views it has taken since it was made (tests: a cell built for a row off screen never takes one).
+    private(set) var attachCount = 0
     #endif
 
     /// Takes, keeps or gives back a web view as `demand` says, and renders the body into the one it holds.
@@ -829,6 +978,9 @@ public final class WebMarkdownUIView: UIView {
 
     private func attach(_ view: PooledWebView) {
         WebMarkdownRenderer.shared.attaches &+= 1
+        #if DEBUG
+        attachCount &+= 1
+        #endif
         web = view
         drawnHeight = nil
         insertSubview(view, belowSubview: fallback)

@@ -228,6 +228,26 @@ class IOSSimRuntimeTest(unittest.TestCase):
         self.assertEqual(p.stdout.split()[0], "com.apple.CoreSimulator.SimRuntime.iOS-26-5")
         self.assertTrue(p.stdout.rstrip().endswith("iPhone 16e"), p.stdout)
 
+    # 2026-12-01: a host had iOS 27.2's iPhone19,4 runtime (only iPhone Duo) beside the standard 27.2
+    # one; device=iPhone,17,Pro took the newest and failed (or, unnamed, ran on the Duo).
+    def test_device_takes_the_newest_runtime_that_has_it(self):
+        duo = runtime("27.2", "24B91016s", phones=("iPhone Duo",))
+        duo["identifier"] += "-iPhone19-4"
+        listing = {"runtimes": [runtime("26.5", "23F77"), runtime("27.2", "24B8117"), duo]}
+        p = run(listing, None, ("--device", "iPhone,17,Pro"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.split(), ["com.apple.CoreSimulator.SimRuntime.iOS-27-2",
+                                            "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"])
+        # Declared builds stay strict: the Duo-only build declared alone still fails with the phones it has.
+        p = run(listing, "24B91016s", ("--device", "iPhone,17,Pro"))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("available iPhone types: iPhone Duo", p.stderr)
+        # Declared builds where one has the phone: that one.
+        p = run(listing, "24B91016s 23F77", ("--device", "iPhone,17,Pro", "--runtime-only"))
+        self.assertEqual(p.stdout.strip(), "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4")
+        p = run(listing, "24B91016s 23F77", ("--device", "iPhone,17,Pro"))
+        self.assertEqual(p.stdout.split()[0], "com.apple.CoreSimulator.SimRuntime.iOS-26-5")
+
     def test_runtime_only_prints_one_identifier(self):
         p = run(BLACKSMITH, "23F77", ("--runtime-only",))
         self.assertEqual(p.stdout.split(), ["com.apple.CoreSimulator.SimRuntime.iOS-26-5"])
