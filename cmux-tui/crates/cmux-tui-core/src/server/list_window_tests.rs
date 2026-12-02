@@ -236,15 +236,19 @@ fn a_changed_listed_row_sends_its_body_alone() {
 /// A changed sticky list or groups list is a change, even when every row is the same.
 #[test]
 fn the_sticky_and_groups_digests_are_checked() {
+    // The client asks with the digests it was last given (the fixture's as it was).
+    let before = Fixture::new("a b c");
+    let (held, chunks, rows) = before.holding();
+    let asked = ask(0, &held, &chunks, &rows, &before);
+    assert!(before.compose(&asked, &[]).unchanged);
     let mut fixture = Fixture::new("a b c");
-    let (held, chunks, rows) = fixture.holding();
     fixture.sticky_digest = 9;
-    let reply = fixture.compose(&ask(0, &held, &chunks, &rows, &fixture), &[]);
-    assert!(!reply.unchanged && reply.sticky_changed && !reply.groups_changed);
+    let reply = fixture.compose(&asked, &[]);
+    assert!(!reply.unchanged && reply.sticky_changed && !reply.groups_changed, "{reply:?}");
     let mut fixture = Fixture::new("a b c");
     fixture.groups_digest = 9;
-    let reply = fixture.compose(&ask(0, &held, &chunks, &rows, &fixture), &[]);
-    assert!(!reply.unchanged && reply.groups_changed && !reply.sticky_changed);
+    let reply = fixture.compose(&asked, &[]);
+    assert!(!reply.unchanged && reply.groups_changed && !reply.sticky_changed, "{reply:?}");
 }
 
 /// A sticky row past the prefix that the client does not list enters with its body; a needed one
