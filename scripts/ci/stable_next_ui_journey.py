@@ -4,8 +4,8 @@
 The app is the exact DMG stable publishes (Developer ID, or ad hoc in a dry run), launched from a
 fresh home by scripts/ci/fresh_home_launch_smoke.py (Home must render, no crash). Then, in the same
 launch, this runs the session a new user has, through the app's release control socket (the methods
-every release build serves: action.run, snapshot.get, browser.page.state, settings.open,
-palette.query, system.ping, renderers.list, renderers.profile) and the CLI the app bundles
+every release build serves: action.run, snapshot.get, browser.page.state, browser.page.eval,
+settings.open, palette.query, system.ping, renderers.list, renderers.profile) and the CLI the app bundles
 (Contents/Resources/bin/cmux), and checks each step's result in the app's own state, not only that a
 call returned:
 
@@ -16,10 +16,14 @@ call returned:
   webkit     the same page loads in a WebKit tab
   markdown   a Markdown file opened in the shown pane (file.open) renders its content (its page's DOM holds it)
   diff       the diff viewer opened there on a git repo (openDiffViewer) renders its change (the same)
+  code       a Python file opened there renders in the code editor page (cmux.editor; the same)
+  text       a plain text file renders in the same editor page (the same)
+  image      a PNG opens in an image tab whose document holds the decoded image at its size (browser.page.eval)
+  pdf        a PDF opens in a tab whose document is the PDF viewer (its content type and plugin element)
   palette    the command palette finds Settings
   settings   Settings opens
   sidebar    the sidebar hides and shows again
-  close      Close Tab removes the selected tab (the diff viewer)
+  close      Close Tab removes the selected tab
   home       Home shows again
   alive      the app answers a ping in under 2 s after all of it
   quit       Quit ends the app with status 0 within 30 s
@@ -28,10 +32,11 @@ A screenshot after each step (shot-<n>-<step>.png) and a screen recording of the
 (session.mov) are evidence, never the verdict (screencapture may lack the Screen Recording grant).
 The report (report.json "journey") lists every step with its detail.
 
-markdown and diff read the viewer page's DOM node count with renderers.profile, which a release build
+markdown, diff, code and text read the viewer page's DOM node count with renderers.profile, which a release build
 serves only with the hidden CMUXPageProfiler default: the app is launched with -CMUXPageProfiler YES (the
 argument domain; nothing is written). A viewer that only draws its frame, the blank-page class of bug
-(the page's config call fails, its script throws, a chunk is missing), stays far under the bound.
+(the page's config call fails, its script throws, a chunk is missing), stays far under the bound. image and
+pdf open in WebKit tabs, read with browser.page.eval: a tab that never loaded its file has no such document.
 
 Usage: stable_next_ui_journey.py --dmg DMG|--app APP --out DIR [--seconds S] [--startup-timeout S]
 Exit 0: every step passed and the app never crashed. 1: a step failed or the app crashed.
@@ -46,10 +51,12 @@ import os
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
 import time
+import zlib
 from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
@@ -71,6 +78,16 @@ MARKDOWN_ITEMS = 200
 MARKDOWN_MIN_NODES = 400
 DIFF_LINES = 120
 DIFF_MIN_NODES = 600
+# The code and text editor page (cmux.editor), same build and host: 825 nodes for CODE_FUNCTIONS functions, 1044
+# for TEXT_LINES lines and 1526 for an empty file; 30 to 90 with the page's script removed (its frame only).
+CODE_FUNCTIONS = 80
+TEXT_LINES = 150
+EDITOR_MIN_NODES = 300
+# The image fixture's size: the image tab's <img> reports it once WebKit decoded the file's header.
+IMAGE_SIZE = (320, 200)
+# What a WebKit file tab's document is: its type, its images' (complete, width, height), its plugin elements.
+FILE_DOCUMENT_SCRIPT = ("JSON.stringify({type: document.contentType, images: [...document.images].map("
+                        "i => [i.complete, i.naturalWidth, i.naturalHeight]), embeds: document.embeds.length})")
 VIEWER_TIMEOUT = 60.0
 PROFILER_ARGS = ["-CMUXPageProfiler", "YES"]
 RECORD_SECONDS = 600
@@ -252,6 +269,48 @@ class Journey:
             detail["selected"] = [{k: t.get(k) for k in ("id", "kind", "page", "title", "url")} for t in self.selected_tabs()]
         self.step(name, bool(done), detail)
 
+    def file_document(self, tab: str | None) -> dict | None:
+        """The file tab's document (FILE_DOCUMENT_SCRIPT), or None before it answers."""
+        if not tab:
+            return None
+        value = self.call("browser.page.eval", {"tab": tab, "script": FILE_DOCUMENT_SCRIPT}).get("value")
+        try:
+            document = json.loads(value) if isinstance(value, str) else None
+        except ValueError:
+            return None
+        return document if isinstance(document, dict) else None
+
+    def file_tab_step(self, name: str, path: Path, expected) -> None:
+        """Opens PATH in the shown pane; passes once its tab's document satisfies EXPECTED (image and PDF tabs)."""
+        opened = self.open_in_shown_pane("file.open", {"path": str(path)})
+        made = [str(i) for i in opened.get("created") or [] if str(i).startswith("tab_")]
+        last: dict = {}
+
+        def loaded():
+            tab = made[-1] if made else next((str(t.get("id")) for t in self.selected_tabs()
+                                              if str(t.get("url") or "").endswith("/" + path.name)), None)
+            document = self.file_document(tab)
+            last.update({"tab": tab, "document": document})
+            return document if document and expected(document) else None
+
+        done = self.wait(loaded, VIEWER_TIMEOUT, every=1.0) if "error" not in opened else None
+        detail = {"open": opened, "read": last or None}
+        if not done:
+            detail["selected"] = [{k: t.get(k) for k in ("id", "kind", "page", "title", "url")} for t in self.selected_tabs()]
+        self.step(name, bool(done), detail)
+
+    def file_fixtures(self) -> dict[str, Path]:
+        """A Python file, a text file, a PNG of IMAGE_SIZE and a one-page PDF, for the code, text, image and pdf steps."""
+        root = Path(self.env["TMPDIR"]) / "viewers"
+        root.mkdir(parents=True, exist_ok=True)
+        files = {"code": root / "stable-journey.py", "text": root / "stable-journey.txt",
+                 "image": root / "stable-journey.png", "pdf": root / "stable-journey.pdf"}
+        files["code"].write_text("".join(f"def f{i}(x):\n    return x * {i}\n\n" for i in range(CODE_FUNCTIONS)), encoding="utf-8")
+        files["text"].write_text("".join(f"plain text line {i}\n" for i in range(TEXT_LINES)), encoding="utf-8")
+        files["image"].write_bytes(png(*IMAGE_SIZE))
+        files["pdf"].write_bytes(pdf("cmux stable journey"))
+        return files
+
     def viewer_fixtures(self) -> tuple[Path, Path]:
         """A Markdown file of MARKDOWN_ITEMS items and a git repo with DIFF_LINES changed lines."""
         root = Path(self.env["TMPDIR"]) / "viewers"
@@ -338,6 +397,11 @@ class Journey:
         doc, repo = self.viewer_fixtures()
         self.viewer_step("markdown", "cmux.markdown", self.open_in_shown_pane("file.open", {"path": str(doc)}), MARKDOWN_MIN_NODES)
         self.viewer_step("diff", "cmux.diff", self.open_in_shown_pane("openDiffViewer", {"path": str(repo)}), DIFF_MIN_NODES)
+        files = self.file_fixtures()
+        self.viewer_step("code", "cmux.editor", self.open_in_shown_pane("file.open", {"path": str(files["code"])}), EDITOR_MIN_NODES)
+        self.viewer_step("text", "cmux.editor", self.open_in_shown_pane("file.open", {"path": str(files["text"])}), EDITOR_MIN_NODES)
+        self.file_tab_step("image", files["image"], image_shown)
+        self.file_tab_step("pdf", files["pdf"], pdf_shown)
 
         # palette.query needs a scope; a ranked row's own title must name Settings (the reply echoes the
         # query, so matching the whole reply would pass with no row at all).
@@ -381,6 +445,44 @@ class Journey:
         except subprocess.TimeoutExpired:
             status = None
         self.step("quit", status == 0, {"run": reply, "exit_status": status})
+
+
+def image_shown(document: dict) -> bool:
+    """An image tab's document: the PNG, decoded to IMAGE_SIZE."""
+    return document.get("type") == "image/png" and document.get("images") == [[True, *IMAGE_SIZE]]
+
+
+def pdf_shown(document: dict) -> bool:
+    """A PDF tab's document: the PDF viewer's one plugin element."""
+    return document.get("type") == "application/pdf" and document.get("embeds") == 1
+
+
+def png(width: int, height: int) -> bytes:
+    """An RGB PNG of WIDTH x HEIGHT (a gradient), from the standard library."""
+    rows = b"".join(b"\x00" + bytes(c for x in range(width) for c in ((x * 255) // width, (y * 255) // height, 160))
+                    for y in range(height))
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+def pdf(text: str) -> bytes:
+    """A one-page PDF that shows TEXT, with a valid cross-reference table."""
+    stream = f"BT /F1 36 Tf 72 700 Td ({text}) Tj ET".encode("latin-1")
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+               b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+               b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+               b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = b"%PDF-1.4\n", []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    table = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode() + b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
+    return out + f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n".encode()
 
 
 def journey(process, socket_path, env, app, out, report) -> list[str]:
