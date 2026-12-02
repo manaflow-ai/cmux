@@ -196,10 +196,13 @@ irrelevant shit". It is a toast now, with one line, drawn on the glass the windo
 a close button; `cursor/live/import-nudge-dismiss-on-hover`: a quiet nudge with a close button,
 not a banner).
 
-- **Surface.** The native card is the toast surface's glass (`SurfaceRole.toast`: the neutral
-  glass, the theme-tinted veil and rim, radius 9, opaque under Reduce Transparency). This is the
-  material the window's toasts draw on the same overlay host, with the popups' elevation-2
-  shadow. The line and the answers are native views on it. Width: the pane's, at most 7/8 of
+- **Surface.** The native card is the surface the window's toasts draw on the same overlay host,
+  made by the same code (`Glass.makeSurface(toastOf:)`): the shared hover surface
+  (`HoverSurfaceLook`, the solid popup surface with its hairline by default, as the terminal's
+  selection hint), else the toast glass a toast style or Debug Settings picks (`SurfaceRole.toast`,
+  radius 9, opaque under Reduce Transparency), with the popups' elevation-2 shadow. The line's
+  color fits that ground. Until 2026-12-02 the shared helper missed the hover surface, and the
+  card drew clear glass beside the dark selection hint. The line and the answers are native views on it. Width: the pane's, at most 7/8 of
   the palette width (560 at Standard).
 - **Layout (Standard density).** Padding 12 on every side. The browser's app icon is 32 and sits
   12 before the line. The line is `Typography.cardTitle` (the title's weight) and wraps to a
