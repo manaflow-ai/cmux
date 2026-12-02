@@ -136,8 +136,9 @@ thread."
   web inspector, then reload.
 - **One control** (`jumpControl.ts`, from #40813; Leo, 2026-11-10: "There's also no point doubling up on
   this" and "this should be more selective"). Jump up is not a second disc: it is Jump to latest's disc with
-  its arrow turned up in place (`data-jump="up"`), shown only while a row the person has not seen lies above
-  the view. With nothing unseen there is no up arrow at all: no fallback to their last prompt or last stop.
+  its arrow turned up in place (`data-jump="up"`), shown once a full viewport of unseen content has accumulated
+  and its first row lies above the view. With nothing unseen there is no up arrow at all: no fallback to their
+  last prompt or last stop.
   Otherwise the disc is Jump to latest while the view is away from the latest message, and hidden at it. An
   ask waiting below (the Needs you pill) comes first.
 - Unseen rows are the rows after the person's seen cursor (below) by an agent or another person; their own

@@ -9,13 +9,12 @@
 // view while the reader attended the chat (direct.ts `markSeenRows`). Unseen rows are the rows
 // after it by an agent or another person; the reader's own prompts and notice, status and mux rows
 // never are. So:
-// - `up`: an unseen row lies wholly above the view: the disc points up, a press lands that row near
-//   the top;
+// - `up`: a viewport of unseen content has accumulated and its first row lies above the view;
+//   a press lands at that first row;
 // - `latest`: away from the latest message (or a chat this one started waits on an answer): down;
 // - `hidden`: neither. A restart, an update or a reconnect moves no cursor, so with nothing new
 //   there is no arrow.
-// Pure, and every per-frame read is O(1) or O(log n): VirtualTranscript.tsx feeds it rows, the
-// layout and where the view is. God chats hold tens of thousands of rows.
+// VirtualTranscript.tsx measures the unseen content only when the layout, rows or cursor change.
 
 import type { LayoutGeometry } from "./conversationGeometry";
 import type { AcpmuxRow } from "./model";
@@ -153,6 +152,26 @@ export function firstUnseen(
   }
   scan.current = { chat, rows, length: rows.length, lastId: rows.at(-1)?.id, readThrough, me, found, from };
   return found;
+}
+
+export function hasUnseenViewport(
+  rows: readonly AcpmuxRow[],
+  geometry: Pick<LayoutGeometry, "count" | "topAt" | "totalHeight" | "scan">,
+  first: number,
+  through: number | undefined,
+  viewport: number,
+  me = "owner",
+): boolean {
+  if (first < 0 || first >= geometry.count || through === undefined || viewport <= 0) return false;
+  if (geometry.totalHeight - geometry.topAt(first) < viewport) return false;
+  let remaining = viewport;
+  geometry.scan(first, Math.min(rows.length, geometry.count), (index, _top, height) => {
+    const row = rows[index]!;
+    const seq = newestSeq(row);
+    if ((seq === undefined || seq > through) && countsUnseen(row, me)) remaining -= height;
+    return remaining > 0;
+  });
+  return remaining <= 0;
 }
 
 /// The rows the reader sees, in layout px: rows `first` to `last` (inclusive) cross the band from

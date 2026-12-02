@@ -221,6 +221,7 @@ import {
   countsUnseen,
   emptyUnseenScan,
   firstUnseen,
+  hasUnseenViewport,
   lineOver,
   jumpControl,
   seenThrough,
@@ -7749,14 +7750,18 @@ function TranscriptView({
   // The rows the reader sees, in layout px: rows draw THREAD_TOP under their layout tops, and the
   // floating tab row and the dock cover the view's edges.
   const viewTop = shownTop - THREAD_TOP;
+  const readableHeight = height - topInset - dockSpace;
+  const geometry = layout.geometry;
   const seenView =
-    jumpButton || onSeenRows
-      ? visibleRows(layout.geometry, viewTop, viewTop + height - topInset - dockSpace)
-      : { first: 0, last: -1 };
-  // One control, three states (jumpControl.ts): up while an unseen row lies above the view, Jump to
+    jumpButton || onSeenRows ? visibleRows(geometry, viewTop, viewTop + readableHeight) : { first: 0, last: -1 };
+  // One control, three states (jumpControl.ts): up after a screen of unseen content, Jump to
   // latest while away from the latest message, else hidden. The single look draws Jump to latest alone.
   const [pairLook] = useState(() => experimentArm(jumpPairLook));
-  const unseenAbove = jumpUp && pairLook !== "single" && !caught && unseenIndex >= 0 && unseenIndex < seenView.first;
+  const firstAbove = jumpUp && pairLook !== "single" && !caught && unseenIndex >= 0 && unseenIndex < seenView.first;
+  const unseenAbove = useMemo(
+    () => firstAbove && hasUnseenViewport(rows, geometry, unseenIndex, through, readableHeight, promptAuthor),
+    [firstAbove, rows, geometry, unseenIndex, through, readableHeight, promptAuthor],
+  );
   const control: JumpControl = jumpButton
     ? jumpControl({
         unseenAbove,

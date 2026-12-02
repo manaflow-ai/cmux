@@ -4,12 +4,14 @@
 // control's state (Leo, 2026-11-12: "when you restart the update, all of a sudden it's just, like,
 // you know, it's there and it's noisy").
 import { expect, test } from "bun:test";
+import { geometryFromHeights } from "./conversationGeometry";
 import { MESSAGE_RUN, type AcpmuxRow } from "./model";
 import {
   countsUnseen,
   emptyUnseenScan,
   firstIndexAfter,
   firstUnseen,
+  hasUnseenViewport,
   jumpControl,
   lineOver,
   seenThrough,
@@ -50,6 +52,16 @@ function geometry(count: number, height = 100) {
 
 test("a run of messages counts: jumpControl.ts writes out model.ts MESSAGE_RUN", () => {
   expect(countsUnseen(row("run", 1, MESSAGE_RUN))).toBe(true);
+});
+
+test("Jump up needs a full viewport of unseen content, not notices or rows already seen", () => {
+  const rows = [row("old", 1), row("first", 2), row("notice", 3, "notice"), row("second", 4)];
+  const layout = geometryFromHeights([900, 199, 900, 200]);
+  expect(hasUnseenViewport(rows, layout, 1, 1, 400)).toBe(false);
+  expect(hasUnseenViewport(rows, layout, 1, 1, 399)).toBe(true);
+  expect(hasUnseenViewport(rows, layout, 1, 1, 398)).toBe(true);
+  expect(hasUnseenViewport(rows, layout, 1, 2, 399)).toBe(false);
+  expect(hasUnseenViewport(rows, layout, -1, 4, 399)).toBe(false);
 });
 
 test("an agent's rows and another person's prompts count; your own prompts, notices and status never do", () => {
