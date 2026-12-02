@@ -1470,6 +1470,14 @@ public final class AgentChatStore {
         return agent.items.count > limit
     }
 
+    /// A store that builds a page of history (or a gap's records) to move into this one. It keeps
+    /// every subagent item: a window there would put items in a spill that goes with that store.
+    private static func scratch(summary: AgentSessionSummary) -> AgentChatStore {
+        let store = AgentChatStore(source: EarlierHistorySource(summary: summary))
+        store.subagentWindowLimit = nil
+        return store
+    }
+
     /// The item count at which a subagent's next streamed trim is tried, after one that cut nothing.
     @ObservationIgnored private var subagentNextTrim: [String: Int] = [:]
 
@@ -1762,7 +1770,7 @@ public final class AgentChatStore {
     /// history.
     private func prependEarlier(_ events: [AgentSessionEvent]) {
         guard !events.isEmpty else { return }
-        let older = AgentChatStore(source: EarlierHistorySource(summary: summary))
+        let older = AgentChatStore.scratch(summary: summary)
         older.nextFrame = nil
         older.apply(.batch(events))
         turnSeqs.merge(older.turnSeqs) { current, _ in current }
@@ -1834,7 +1842,7 @@ public final class AgentChatStore {
 
     private func openGap(before turnID: String) {
         if gapFiller != nil { closeGap() }
-        let filler = AgentChatStore(source: EarlierHistorySource(summary: summary))
+        let filler = AgentChatStore.scratch(summary: summary)
         filler.nextFrame = nil
         if let last = turns.last {
             // The gap's first records may continue this turn (its answer, its result).
@@ -1943,7 +1951,7 @@ public final class AgentChatStore {
                 let firstNewer = subagents.firstIndex { agent in agent.turnID.map { newer.contains($0) } ?? false } ?? subagents.count
                 var rebuiltAgents = filler.subagents
                 if !gapNewerAgentEvents.isEmpty, !rebuiltAgents.isEmpty {
-                    let rebuilt = AgentChatStore(source: EarlierHistorySource(summary: summary))
+                    let rebuilt = AgentChatStore.scratch(summary: summary)
                     rebuilt.nextFrame = nil
                     rebuilt.subagents = rebuiltAgents
                     for event in gapNewerAgentEvents { rebuilt.applyEvent(event) }
