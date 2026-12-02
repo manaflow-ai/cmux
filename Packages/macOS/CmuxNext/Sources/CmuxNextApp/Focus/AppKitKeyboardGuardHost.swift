@@ -29,8 +29,8 @@ final class AppKitKeyboardGuardHost: NoActivateKeyboardGuard.Host {
     }
 
     func giveActivationBack(to app: NSRunningApplication?, while applies: @escaping @MainActor @Sendable () -> Bool) {
-        // Deactivate synchronously so the guard never retains the keyboard. The handoff is deferred: off the main actor a
-        // previous app with no window on screen gives way to one that has one (NoActivateGiveBackTarget), then it activates.
+        // Deactivate synchronously so the guard never retains the keyboard. The handoff is deferred: off the main actor an
+        // agent with no window on screen gives way to an app that has one (NoActivateGiveBackTarget), then it activates.
         NSApp.deactivate()
         NoActivateGiveBackTarget().resolve(app) { target in
             MainDelivery().run {
