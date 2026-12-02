@@ -51,8 +51,7 @@ public final class MenuPickKeyHold {
     /// in another view. Only with nothing held yet: behind held keys it waits too, so keys keep typing order.
     public func capture(_ event: NSEvent, in window: NSWindow? = nil) -> Bool {
         guard openMenus > 0, event.type == .keyDown else { return false }
-        // `NSApp?`: no application object yet (a test process) is no key window, not a trap (9944228d, #71504).
-        if held.isEmpty, (window ?? event.window ?? NSApp?.keyWindow)?.performMenuEditShortcut(event) == true { return true }
+        if held.isEmpty, (window ?? event.window ?? NSApp.keyWindow)?.performMenuEditShortcut(event) == true { return true }
         held.append(event)
         return true
     }
