@@ -51,6 +51,11 @@ on:
   # and the checks read `cmux-next fast gates / <job>`. The status `cmux-next/fast-gates` is unchanged; a merger
   # that finds none dispatches this workflow as before.
   workflow_call:
+    inputs:
+      static_checks_empty_at:
+        description: Merge SHA for which the PR router selected no static guards
+        type: string
+        default: ''
     secrets:
       CMUX_BOT_APP_KEY:
         description: App key for posting the fast-gates status
@@ -974,7 +979,7 @@ jobs:
   # Like compile-route it skips no land tier (no build, about 3 minutes); vars.CI_FAST_STATIC_CHECKS=0 turns it off.
   static-checks:
     name: static checks (changed inputs)
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_STATIC_CHECKS) != '0' && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && inputs.static_checks_empty_at != github.sha && format('{0}', vars.CI_FAST_STATIC_CHECKS) != '0' && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:

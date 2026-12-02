@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("fgsc", ROOT / "scripts/ci/fast_gate_static_checks.py")
-mod = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(mod)
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import fast_gate_static_checks as mod  # noqa: E402
+import pr_router  # noqa: E402
 
 
 class Test(unittest.TestCase):
@@ -38,6 +41,40 @@ class Test(unittest.TestCase):
         self.assertIn("Workspace Swift package groups",
                       [g[0] for g in mod.selected(["cmux.xcworkspace/contents.xcworkspacedata"])])
         self.assertNotIn("XCStrings structure", [g[0] for g in mod.selected(["webviews/src/x.tsx"])])
+
+    def test_only_a_known_empty_selection_gets_a_merge_sha(self):
+        sha = "a" * 40
+        with mock.patch.object(pr_router.subprocess, "check_output", return_value=f"{sha}\n") as git:
+            self.assertEqual(pr_router.static_checks_empty_at(None), "")
+            self.assertEqual(pr_router.static_checks_empty_at(["webviews/src/ä.tsx"]), "")
+            git.assert_not_called()
+            self.assertEqual(pr_router.static_checks_empty_at(["docs/example.md"]), sha)
+        with mock.patch.object(mod, "selected", side_effect=RuntimeError("selector failed")):
+            self.assertEqual(pr_router.static_checks_empty_at(["docs/example.md"]), "")
+
+    def test_relays_the_merge_sha_and_checks_it_before_allocating_a_runner(self):
+        router = (ROOT / ".github/workflows/pr-router.yml").read_text()
+        fast_gates = (ROOT / ".github/workflows/cmux-next-fast-gates.yml").read_text()
+        self.assertIn("static_checks_empty_at: ${{ steps.route.outputs.static_checks_empty_at }}", router)
+        self.assertIn("static_checks_empty_at: ${{ needs.route.outputs.static_checks_empty_at }}", router)
+        condition = re.search(r"^  static-checks:\n    name: .+\n    if: (.+)$", fast_gates, re.M)
+        self.assertIsNotNone(condition)
+        self.assertIn("inputs.static_checks_empty_at != github.sha", condition.group(1))
+
+    def test_diff_preserves_paths_that_git_quotes_without_nul_termination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            git = ["git", "-C", directory, "-c", "user.name=t", "-c", "user.email=t@invalid"]
+            subprocess.run([*git, "init", "-q"], check=True)
+            subprocess.run([*git, "commit", "-qm", "base", "--allow-empty"], check=True)
+            path = "Resources/å\ncatalog.xcstrings"
+            (root / path).parent.mkdir()
+            (root / path).write_text("{}")
+            subprocess.run([*git, "add", "--", path], check=True)
+            subprocess.run([*git, "commit", "-qm", "catalog"], check=True)
+            changed = mod.changed_files(root, "HEAD^1", "HEAD")
+            self.assertEqual(changed, [path])
+            self.assertIn("XCStrings structure", [guard[0] for guard in mod.selected(changed)])
 
     def test_only_a_new_red_fails(self):
         merge = {"a": (1, "", 0.0), "b": (1, "", 0.0), "c": (0, "", 0.0)}
