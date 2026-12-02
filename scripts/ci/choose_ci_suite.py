@@ -343,7 +343,7 @@ def reverse_unsure_names(root: Path, paths: Iterable[str] | None, app_diff: str 
     A name `HOT_TEST_FILES` test files mention cannot say which suite observes
     it, so a diff that changes one is one the mapping is unsure about: it runs
     every unit suite rather than the few the other names reach. A name that is
-    only generic vocabulary (`body`, `text`) says nothing and does not count.
+    generic vocabulary (`body`, `apply`) counts too: it hides the very change a search would have followed (replayed misses in Sources/Cloud).
     """
     if paths is None or app_diff is None or not app_diff.strip():
         return []
@@ -357,7 +357,7 @@ def reverse_unsure_names(root: Path, paths: Iterable[str] | None, app_diff: str 
             # A sweep reaches behavior no name search follows (replayed misses: 11 to 29 files).
             return [f"{len(app_files)} app files (more than {SWEEP_APP_FILES})"]
         selection = reverse.select(reverse.read_root(root), app_diff)
-        return [f"{reverse.seed_label(seed)} ({reason})" for seed, reason in selection.dropped if reason.startswith("hot")]
+        return [f"{reverse.seed_label(seed)} ({reason})" for seed, reason in selection.dropped if reason.startswith(("hot", "generic"))]
     except Exception as error:  # unsure means more tests, never fewer
         print(f"::warning::Reverse test impact check failed: {error!r}", file=sys.stderr)
         return []
