@@ -48,6 +48,7 @@ HACK = "cmux-workspace-hack"
 # The job's own files: a change to how it compiles or judges is a change to its result.
 JOB_FILES = (
     ".gitattributes",
+    ".cargo/",
     ".github/workflows/cmux-next-fast-gates.yml",
     ".github/actions/setup-cmux-tui-rust/",
     ".github/scripts/cmux-tui-clippy-changed.py",
@@ -55,6 +56,7 @@ JOB_FILES = (
     "scripts/install-zig-ci.sh",
     "scripts/cmux-next/rust_panic_ratchet.py",
     "scripts/ci/compile_rust_inputs_key.py",
+    "scripts/ci/clippy-base-seed.sh",
     "scripts/ci/cargo_test_verdict.py",
     "scripts/ci/affected-jobs.json",
     ".github/actions/tree-result/",
