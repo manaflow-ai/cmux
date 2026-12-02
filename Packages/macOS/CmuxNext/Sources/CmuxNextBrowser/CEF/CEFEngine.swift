@@ -154,6 +154,14 @@ public final class CEFEngine: BrowserEngine {
         CEFRuntime.shared.preload(layout: layout)
     }
 
+    /// Overlap the keychain preparation with the launch window when its focused chat will use Chromium.
+    /// The first start shares this task and still owns framework loading and initialization.
+    public func prepareKeychainForRestoredChat() {
+        guard unavailableReason == nil, !isRunning else { return }
+        adoptStores()
+        _ = CEFRuntime.shared.prepareKeychain(environment: ProcessInfo.processInfo.environment)
+    }
+
     /// Starts mapping the shim and the framework of `layout` now, from any thread, on a background task, for a
     /// caller that knows a Chromium page will ask soon (a restored Chromium chat). No Chromium code runs and
     /// nothing touches the loader on the calling thread; `CefInitialize` still waits for a page (or the warm
