@@ -692,7 +692,7 @@ impl Job {
             let surface = surfaces.get_mut(slot)?;
             // On its way, or the receiver still holds it: this frame is skipped, as a full queue
             // skips one.
-            if !held.contains(&slot) && !crate::mac::frame_port::in_use(surface.as_ptr()) {
+            if !crate::mac::frame_port::in_use(surface.as_ptr()) {
                 let counter = u32::try_from(sequence & 0xffff).unwrap_or(0);
                 if let Err(e) = surface.paint(&painter, (width, height), counter, counter) {
                     return Some(e.to_string());
