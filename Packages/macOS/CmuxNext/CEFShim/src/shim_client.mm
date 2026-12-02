@@ -461,7 +461,7 @@ class Client : public CefClient,
   // a cmux incognito window. "Open Link in New Window" and "Open Link in Split
   // View" stay in Chrome's place for the host, which runs cmux's action behind
   // them and drops them where it has none (Swift
-  // BrowserContextMenuItem.withHitActions / withoutChromiumWindowRows): Chromium
+  // BrowserContextMenuItem.withHitActions, BrowserContextMenuBuilder): Chromium
   // never runs them.
   void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams>,
                            CefRefPtr<CefMenuModel> model) override {

@@ -38,6 +38,8 @@ public final class BrowserContextMenuBuilder {
     /// all, Chromium runs it.
     private func items(for request: BrowserContextMenuRequest, host: inout HostRows) -> [NSMenuItem] {
         let rows = request.items.compactMap { model -> NSMenuItem? in
+            // Rows that would open a Chromium window run only as the host's action, never as Chromium's command.
+            if !host.given, BrowserContextMenuItem.opensChromiumWindow(model.id) { return nil }
             guard let action = model.replacement, host.given else { return item(for: model, request: request) }
             guard let row = host.take(Self.actionIdentifier(action)) else {
                 // A page row (Print…) stays Chromium's where the host has no page rows (a popup, a sign-in window).
@@ -163,14 +165,28 @@ extension BrowserContextMenuBuilder {
             for (index, row) in menu.items.enumerated() {
                 if row.identifier?.rawValue == identifier {
                     menu.removeItem(at: index)
+                    tidySeparators(in: menu)
                     return row
                 }
                 if let submenu = row.submenu, let found = take(identifier, from: submenu) {
-                    if !submenu.items.contains(where: { !$0.isSeparatorItem }) { menu.removeItem(at: index) }
+                    if !submenu.items.contains(where: { !$0.isSeparatorItem }) {
+                        menu.removeItem(at: index)
+                        tidySeparators(in: menu)
+                    }
                     return found
                 }
             }
             return nil
+        }
+
+        /// `menu` with no leading, trailing or doubled separator once a row left it.
+        private static func tidySeparators(in menu: NSMenu) {
+            var index = 0
+            while index < menu.items.count {
+                let previousIsSeparator = index == 0 || menu.items[index - 1].isSeparatorItem
+                if menu.items[index].isSeparatorItem, previousIsSeparator { menu.removeItem(at: index) } else { index += 1 }
+            }
+            if menu.items.last?.isSeparatorItem == true { menu.removeItem(at: menu.items.count - 1) }
         }
     }
 

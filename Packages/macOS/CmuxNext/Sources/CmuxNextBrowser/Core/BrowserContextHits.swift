@@ -94,10 +94,10 @@ extension BrowserContextMenuItem {
     /// Replacing actions whose Chrome row Chromium still runs when the host has no row for it: the page rows.
     static let runsInChromiumWithoutHostRow = Set(ChromiumCommand.page.values)
 
-    /// Pure: `items` (Chromium's model for a page with no host rows) without the rows that would open a
-    /// Chromium window (``ChromiumCommand/chromiumWindow``), with no stray separators.
-    public static func withoutChromiumWindowRows(_ items: [BrowserContextMenuItem]) -> [BrowserContextMenuItem] {
-        visibleItems(items.filter { !ChromiumCommand.chromiumWindow.contains($0.id) })
+    /// Whether Chromium's row `id` would open a Chromium window (``ChromiumCommand/chromiumWindow``): the menu
+    /// builder shows it only with the host's action behind it.
+    static func opensChromiumWindow(_ id: Int) -> Bool {
+        ChromiumCommand.chromiumWindow.contains(id)
     }
 }
 
