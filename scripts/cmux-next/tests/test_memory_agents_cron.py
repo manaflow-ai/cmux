@@ -207,6 +207,40 @@ class SettledPhaseTests(unittest.TestCase):
         self.assertNotIn("incomplete", written)
         self.assertIn("per_chat", written["settled_breakdown"])
 
+    def test_raw_bench_output_does_not_collide_with_report(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            report_path = os.path.join(folder, "memory-agents.json")
+
+            def bench(cmd, cwd):
+                raw = cmd[cmd.index("--out") + 1]
+                self.assertEqual(raw, os.path.join(folder, "memory-agents.raw.json"))
+                with open(raw, "w") as f:
+                    json.dump({"samples": [EMPTY, TEN]}, f)
+                return mock.Mock(returncode=0)
+
+            with mock.patch.object(cron.subprocess, "run", side_effect=bench), mock.patch("builtins.print"):
+                self.assertEqual(cron.main(["--app", "/x.app", "--json", report_path, "--out", folder]), 0)
+            with open(report_path) as f:
+                written = json.load(f)
+            self.assertIn("memory.app_agents.ratio_vs_empty", {r["name"] for r in written["rows"]})
+            self.assertTrue(os.path.exists(os.path.join(folder, "memory-agents.raw.json")))
+
+    def test_missing_raw_bench_output_fails_even_when_bench_returns_zero(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            report_path = os.path.join(folder, "report.json")
+            raw_path = os.path.join(folder, "memory-agents.json")
+            with open(raw_path, "w") as f:
+                json.dump({"samples": [EMPTY, TEN]}, f)
+            with mock.patch.object(cron.subprocess, "run", return_value=mock.Mock(returncode=0)), mock.patch("builtins.print"):
+                self.assertEqual(cron.main(["--app", "/x.app", "--json", report_path, "--out", folder]), 1)
+            with open(report_path) as f:
+                written = json.load(f)
+            self.assertTrue(any("no empty-app sample" in item for item in written["incomplete"]))
+
 
 class ChatCountTests(unittest.TestCase):
     """memory-per-chat: every run says how many chats opened of how many asked; a short count fails loudly."""

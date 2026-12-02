@@ -488,6 +488,12 @@ def main(argv: list[str] | None = None) -> int:
         print("memory-agents: FAILED: " + why, file=sys.stderr)
         return 2
     raw = os.path.join(out_dir, "memory-agents.json")
+    if os.path.abspath(raw) == os.path.abspath(args.json):
+        raw = os.path.join(out_dir, "memory-agents.raw.json")
+    try:
+        os.unlink(raw)
+    except FileNotFoundError:
+        pass
     cmd = bench_cmd(args, raw)
     status = subprocess.run(cmd, cwd=ROOT).returncode
     try:
