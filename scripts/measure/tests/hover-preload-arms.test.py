@@ -71,6 +71,9 @@ class Arms(unittest.TestCase):
         self.git("init", "-q")
         with open(SCRIPT) as handle:
             write(os.path.join(self.repo, "scripts/measure/hover-preload.sh"), handle.read(), 0o755)
+        # hover-preload.sh sources this before it checks out an arm (#71494); the fixture repo needs it too.
+        with open(os.path.join(os.path.dirname(SCRIPT), "arm-derived-data.sh")) as handle:
+            write(os.path.join(self.repo, "scripts/measure/arm-derived-data.sh"), handle.read(), 0o755)
         write(os.path.join(self.repo, "scripts/reload.sh"), RELOAD, 0o755)
         write(os.path.join(self.repo, "scripts/cmux-next/bench_hover_preload.py"), BENCH)
         self.commit("base")
