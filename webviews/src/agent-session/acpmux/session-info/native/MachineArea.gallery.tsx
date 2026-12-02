@@ -156,7 +156,7 @@ export default componentEntry({
   load: async () => MachineArea,
   variants: {
     local: variant("local"),
-    cloudAwake: variant("cloudAwake"),
+    "cloud-awake": variant("cloudAwake"),
     asleep: variant("asleep"),
     waking: variant("waking"),
     moving: variant("moving"),
