@@ -346,6 +346,11 @@ impl Shared {
     }
 }
 
+/// This process's running share host (a joined machine's hub device); None until one starts.
+pub(crate) fn running() -> Option<Arc<Shared>> {
+    RUNNING.get().cloned()
+}
+
 /// [`Shared::device_hub_of`] of this daemon's running share host; None when none runs.
 pub(crate) fn device_hub_of(host: &str) -> Option<Value> {
     RUNNING.get()?.device_hub_of(host)

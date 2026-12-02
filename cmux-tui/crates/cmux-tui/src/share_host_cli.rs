@@ -17,7 +17,11 @@ struct Args {
 #[derive(clap::Subcommand)]
 enum Cmd {
     /// Run the share host until stopped (launchd or a user systemd unit runs it).
-    Serve,
+    Serve {
+        /// An unsigned build only: read the app's person key from this descriptor at start.
+        #[arg(long, hide = true)]
+        person_key_fd: Option<i32>,
+    },
     #[command(flatten)]
     Host(cmux_share_host::ShareHostCmd),
 }
@@ -52,7 +56,7 @@ pub(crate) fn run(words: Vec<String>) -> i32 {
     };
     let result = runtime.block_on(async move {
         match args.cmd {
-            Cmd::Serve => cmux_share_host::serve(home).await,
+            Cmd::Serve { person_key_fd } => cmux_share_host::serve(home, person_key_fd).await,
             Cmd::Host(cmd) => cmux_share_host::run(cmd, args.json, &home).await,
         }
     });

@@ -15,11 +15,16 @@ pub(crate) struct Authority {
 }
 
 impl Authority {
+    /// The authority of this OS account: [`root_in`] its home, copied once from the folder the
+    /// agent daemon kept ([`migrate_once`]).
     pub(crate) fn current(legacy: PathBuf) -> Result<Self> {
-        Ok(Self {
-            root: crate::consent::resolve_supervised_home(&account_home()?).join("machine-consent"),
-            legacy,
-        })
+        let home = account_home()?;
+        let root = root_in(&home);
+        let old = crate::consent::resolve_supervised_home(&home).join("machine-consent");
+        if let Err(why) = migrate_once(&old, &root) {
+            tracing::warn!("{}: the consent record was not moved from {}: {why}", crate::LOG, old.display());
+        }
+        Ok(Self { root, legacy })
     }
 
     /// The directory the authority's files are in.
@@ -78,8 +83,8 @@ impl Authority {
             crate::fsutil::write_atomic(&marker, if sign_in { MARKER_SIGN_IN } else { MARKER })?;
         }
         // Retry all durability barriers even if a previous attempt wrote the
-        // marker then failed. The account home persists a newly-created .acpmux;
-        // .acpmux persists machine-consent, and machine-consent persists marker.
+        // marker then failed. `.cmux` persists a newly-created share-host;
+        // share-host persists machine-consent, and machine-consent persists marker.
         sync(&marker)?;
         for path in self.root.ancestors().take(3) {
             sync(path)?;
@@ -303,6 +308,63 @@ pub(crate) fn for_account(mut status: Value, account: Option<&str>) -> Value {
         status.insert("lastRefusal".into(), Value::Null);
     }
     status
+}
+
+/// The consent record's folder for the OS account whose home is `home`:
+/// `<home>/.cmux/share-host/machine-consent`, one per account, whatever the tag or environment.
+pub(crate) fn root_in(home: &Path) -> PathBuf {
+    home.join(".cmux").join("share-host").join("machine-consent")
+}
+
+/// Copies the consent record from `old` (the agent daemon's `~/.acpmux/machine-consent`) to `new`
+/// once: only while `new` does not exist, so a later change here is never overwritten by the old
+/// record. Each owner-only regular file is copied (`consent.json`, `enrolled.json`,
+/// `refusal.json`, the grant files and log); a file another account owns or may write, a
+/// symlink, a folder or the lock is not. The copy is staged beside `new` and renamed into place,
+/// so a reader sees all of it or none; of two processes that migrate at once, one rename wins.
+/// `old` is left as it was.
+#[cfg(unix)]
+pub(crate) fn migrate_once(old: &Path, new: &Path) -> Result<()> {
+    use std::io::Read as _;
+    if exists(new)? {
+        return Ok(());
+    }
+    // A redirected old folder (a symlink) is not followed.
+    let Ok(metadata) = std::fs::symlink_metadata(old) else { return Ok(()) };
+    if !metadata.is_dir() {
+        return Ok(());
+    }
+    let parent = new.parent().ok_or_else(|| anyhow::anyhow!("{} has no parent", new.display()))?;
+    crate::fsutil::private_state_dir(parent)?;
+    let staging =
+        parent.join(format!(".machine-consent.moving-{}-{}", std::process::id(), crate::fsutil::now_ms()));
+    crate::fsutil::private_state_dir(&staging)?;
+    let copied = (|| -> Result<()> {
+        for entry in std::fs::read_dir(old)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name == "write.lock" || name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let Ok(mut file) = crate::fsutil::private_state_file(&entry.path()) else { continue };
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            crate::fsutil::write_atomic(&staging.join(&name), &bytes)?;
+        }
+        Ok(())
+    })();
+    let moved = copied.and_then(|()| std::fs::rename(&staging, new).map_err(Into::into));
+    if moved.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+        // Another process moved it first: its copy is the one.
+        if exists(new)? {
+            return Ok(());
+        }
+    }
+    moved
 }
 
 /// The enrollment marker; with `by`, only sign-in joins made it.
