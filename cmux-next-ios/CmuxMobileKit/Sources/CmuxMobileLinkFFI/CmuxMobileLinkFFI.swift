@@ -3583,6 +3583,392 @@ public func FfiConverterTypeComposerOutbox_lower(_ value: ComposerOutbox) -> UIn
 
 
 /**
+ * The Feed's merged list over its sources (one per linked Mac and kind).
+ */
+public protocol FeedPagerCoreProtocol: AnyObject, Sendable {
+    
+    /**
+     * A source joins: it counts, and owes its first page from `now_ms`.
+     */
+    func addSource(id: String, nowMs: UInt64) 
+    
+    /**
+     * Cards that arrived live (new ones, or a card's new key).
+     */
+    func arrive(cards: [FeedPagerCard], nowMs: UInt64)  -> FeedPagerMerge
+    
+    /**
+     * A page was asked of `source` at `now_ms`.
+     */
+    func asked(source: String, nowMs: UInt64) 
+    
+    /**
+     * The reader asked for the newest cards (tapped the pill).
+     */
+    func clearPill() 
+    
+    /**
+     * Whether `source` counts toward the cutoff now (`None`: no such source).
+     */
+    func counts(source: String)  -> Bool?
+    
+    /**
+     * The key below which cards wait.
+     */
+    func cutoff()  -> Int64?
+    
+    /**
+     * `source` answered a page (`more` when older pages exist; an empty page ends it).
+     */
+    func page(source: String, cards: [FeedPagerCard], more: Bool, nowMs: UInt64)  -> FeedPagerMerge
+    
+    func pill()  -> UInt32
+    
+    /**
+     * A filter shows `filtered` rows, fewer than a screen: whether to read on.
+     */
+    func reachMore(filtered: UInt64, screen: UInt64)  -> Bool
+    
+    /**
+     * Cards that left.
+     */
+    func remove(ids: [String])  -> FeedPagerMerge
+    
+    /**
+     * A source leaves: it stops holding the cutoff (its cards stay until removed).
+     */
+    func removeSource(id: String)  -> FeedPagerMerge
+    
+    /**
+     * The shown cards' ids, newest first.
+     */
+    func shown()  -> [String]
+    
+    /**
+     * Time passed (call about once a second while a source owes a page).
+     */
+    func tick(nowMs: UInt64)  -> FeedPagerMerge
+    
+    /**
+     * The top and bottom rows on screen, and whether the reader is at the top.
+     */
+    func viewport(top: String?, bottom: String?, atTop: Bool)  -> FeedPagerMerge
+    
+    /**
+     * Cards waiting: below the cutoff, or held off a place on screen.
+     */
+    func waiting()  -> UInt64
+    
+    /**
+     * Sources to read now, `near_end` when the reader nears the end of the shown list.
+     */
+    func wants(nearEnd: Bool)  -> [FeedPagerAsk]
+    
+}
+/**
+ * The Feed's merged list over its sources (one per linked Mac and kind).
+ */
+open class FeedPagerCore: FeedPagerCoreProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_feedpagercore(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_feedpagercore_new($0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_feedpagercore(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * A source joins: it counts, and owes its first page from `now_ms`.
+     */
+open func addSource(id: String, nowMs: UInt64)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_add_source(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+}
+}
+    
+    /**
+     * Cards that arrived live (new ones, or a card's new key).
+     */
+open func arrive(cards: [FeedPagerCard], nowMs: UInt64) -> FeedPagerMerge  {
+    return try!  FfiConverterTypeFeedPagerMerge_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_arrive(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeFeedPagerCard.lower(cards),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * A page was asked of `source` at `now_ms`.
+     */
+open func asked(source: String, nowMs: UInt64)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_asked(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(source),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+}
+}
+    
+    /**
+     * The reader asked for the newest cards (tapped the pill).
+     */
+open func clearPill()  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_clear_pill(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+    
+    /**
+     * Whether `source` counts toward the cutoff now (`None`: no such source).
+     */
+open func counts(source: String) -> Bool?  {
+    return try!  FfiConverterOptionBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_counts(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(source),$0
+    )
+})
+}
+    
+    /**
+     * The key below which cards wait.
+     */
+open func cutoff() -> Int64?  {
+    return try!  FfiConverterOptionInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_cutoff(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * `source` answered a page (`more` when older pages exist; an empty page ends it).
+     */
+open func page(source: String, cards: [FeedPagerCard], more: Bool, nowMs: UInt64) -> FeedPagerMerge  {
+    return try!  FfiConverterTypeFeedPagerMerge_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_page(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(source),
+        FfiConverterSequenceTypeFeedPagerCard.lower(cards),
+        FfiConverterBool.lower(more),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+open func pill() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_pill(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * A filter shows `filtered` rows, fewer than a screen: whether to read on.
+     */
+open func reachMore(filtered: UInt64, screen: UInt64) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_reach_more(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(filtered),
+        FfiConverterUInt64.lower(screen),$0
+    )
+})
+}
+    
+    /**
+     * Cards that left.
+     */
+open func remove(ids: [String]) -> FeedPagerMerge  {
+    return try!  FfiConverterTypeFeedPagerMerge_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_remove(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceString.lower(ids),$0
+    )
+})
+}
+    
+    /**
+     * A source leaves: it stops holding the cutoff (its cards stay until removed).
+     */
+open func removeSource(id: String) -> FeedPagerMerge  {
+    return try!  FfiConverterTypeFeedPagerMerge_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_remove_source(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),$0
+    )
+})
+}
+    
+    /**
+     * The shown cards' ids, newest first.
+     */
+open func shown() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_shown(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Time passed (call about once a second while a source owes a page).
+     */
+open func tick(nowMs: UInt64) -> FeedPagerMerge  {
+    return try!  FfiConverterTypeFeedPagerMerge_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_tick(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * The top and bottom rows on screen, and whether the reader is at the top.
+     */
+open func viewport(top: String?, bottom: String?, atTop: Bool) -> FeedPagerMerge  {
+    return try!  FfiConverterTypeFeedPagerMerge_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_viewport(
+            self.uniffiCloneHandle(),
+        FfiConverterOptionString.lower(top),
+        FfiConverterOptionString.lower(bottom),
+        FfiConverterBool.lower(atTop),$0
+    )
+})
+}
+    
+    /**
+     * Cards waiting: below the cutoff, or held off a place on screen.
+     */
+open func waiting() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_waiting(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Sources to read now, `near_end` when the reader nears the end of the shown list.
+     */
+open func wants(nearEnd: Bool) -> [FeedPagerAsk]  {
+    return try!  FfiConverterSequenceTypeFeedPagerAsk.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_feedpagercore_wants(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(nearEnd),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeedPagerCore: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = FeedPagerCore
+
+    public static func lift(_ handle: UInt64) throws -> FeedPagerCore {
+        return FeedPagerCore(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: FeedPagerCore) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeedPagerCore {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: FeedPagerCore, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeedPagerCore_lift(_ handle: UInt64) throws -> FeedPagerCore {
+    return try FfiConverterTypeFeedPagerCore.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeedPagerCore_lower(_ value: FeedPagerCore) -> UInt64 {
+    return FfiConverterTypeFeedPagerCore.lower(value)
+}
+
+
+
+
+
+
+/**
  * One viewer's follow camera.
  */
 public protocol FollowCameraProtocol: AnyObject, Sendable {
@@ -6525,6 +6911,504 @@ public func FfiConverterTypeMailboxTracker_lift(_ handle: UInt64) throws -> Mail
 #endif
 public func FfiConverterTypeMailboxTracker_lower(_ value: MailboxTracker) -> UInt64 {
     return FfiConverterTypeMailboxTracker.lower(value)
+}
+
+
+
+
+
+
+/**
+ * One list's window from one Mac.
+ */
+public protocol PagedWindowCoreProtocol: AnyObject, Sendable {
+    
+    /**
+     * Applies the list command's whole reply to read `seq`.
+     */
+    func apply(seq: UInt64, replyJson: String)  -> PagedApplied
+    
+    /**
+     * The request for a read of `kind`, or `None` while another is in flight (a check asked for
+     * then comes back in that reply's `next`).
+     */
+    func begin(kind: PagedReadKind, position: UInt64, nowMs: UInt64)  -> PagedRead?
+    
+    /**
+     * Milliseconds to wait before a check read starts.
+     */
+    func checkDelay(urgent: Bool, nowMs: UInt64)  -> UInt64
+    
+    func count()  -> UInt64
+    
+    /**
+     * The digest of the body held for `id` (16 hex digits), or `None` for a placeholder.
+     */
+    func digest(id: String)  -> String?
+    
+    /**
+     * The rows the list draws, top to bottom.
+     */
+    func drawn()  -> [String]
+    
+    /**
+     * The reply fields the window does not read itself (`edges`, `groups`, `needs_you_total`,
+     * ...), as one JSON object.
+     */
+    func extrasJson()  -> String
+    
+    /**
+     * The read `seq` got no reply.
+     */
+    func fail(seq: UInt64)  -> PagedWant
+    
+    /**
+     * The list dropped these rows' bodies from memory.
+     */
+    func forget(rows: [String])  -> PagedWant
+    
+    func loaded()  -> Bool
+    
+    /**
+     * Rows past the prefix exist.
+     */
+    func more()  -> Bool
+    
+    /**
+     * Which row holds the id `key` of kind `kind` (`workspaces`, `surfaces`, `tabs`, `sessions`).
+     */
+    func needed(kind: String, key: String)  -> PagedNeeded
+    
+    /**
+     * A held row entered (`on`) or left Needs You on the phone's own evidence.
+     */
+    func needsYou(row: String, on: Bool)  -> PagedLocalMove
+    
+    func placeOf(id: String)  -> PagedRowPlace?
+    
+    /**
+     * The held prefix, in the Mac's order.
+     */
+    func prefix()  -> [String]
+    
+    /**
+     * The drawn row at the reader's top.
+     */
+    func reading(row: String?)  -> PagedWant
+    
+    func registryId()  -> String?
+    
+    /**
+     * Drops the window: the rows it drew, for the list to remove.
+     */
+    func reset()  -> [String]
+    
+    /**
+     * The line the list's command goes over now (a reconnect is a new line).
+     */
+    func setLine(line: UInt64)  -> PagedWant
+    
+    /**
+     * The ids the window must hold, as JSON (`{"workspaces": [...], "surfaces": [...]}`).
+     */
+    func setNeed(needJson: String) throws  -> PagedWant
+    
+    /**
+     * The list's own request fields, as one JSON object (`query`, `filter`, `shape`, ...).
+     */
+    func setParams(paramsJson: String) throws  -> PagedWant
+    
+    func sticky()  -> [PagedSticky]
+    
+    /**
+     * The list's length at the last reply.
+     */
+    func total()  -> UInt64
+    
+}
+/**
+ * One list's window from one Mac.
+ */
+open class PagedWindowCore: PagedWindowCoreProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_pagedwindowcore(self.handle, $0) }
+    }
+    /**
+     * A window on `list`, reading `page` rows a page (1 to 200).
+     */
+public convenience init(list: PagedListKind, page: UInt32) {
+    let handle =
+        try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_pagedwindowcore_new(
+        FfiConverterTypePagedListKind_lower(list),
+        FfiConverterUInt32.lower(page),$0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_pagedwindowcore(handle, $0) }
+    }
+
+    
+    /**
+     * A window on a list keyed `id_key`, sticky rows drawn first when `sticky_first`.
+     */
+public static func custom(idKey: String, stickyFirst: Bool, page: UInt32) -> PagedWindowCore  {
+    return try!  FfiConverterTypePagedWindowCore_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_pagedwindowcore_custom(
+        FfiConverterString.lower(idKey),
+        FfiConverterBool.lower(stickyFirst),
+        FfiConverterUInt32.lower(page),$0
+    )
+})
+}
+    
+
+    
+    /**
+     * Applies the list command's whole reply to read `seq`.
+     */
+open func apply(seq: UInt64, replyJson: String) -> PagedApplied  {
+    return try!  FfiConverterTypePagedApplied_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_apply(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(seq),
+        FfiConverterString.lower(replyJson),$0
+    )
+})
+}
+    
+    /**
+     * The request for a read of `kind`, or `None` while another is in flight (a check asked for
+     * then comes back in that reply's `next`).
+     */
+open func begin(kind: PagedReadKind, position: UInt64, nowMs: UInt64) -> PagedRead?  {
+    return try!  FfiConverterOptionTypePagedRead.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_begin(
+            self.uniffiCloneHandle(),
+        FfiConverterTypePagedReadKind_lower(kind),
+        FfiConverterUInt64.lower(position),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * Milliseconds to wait before a check read starts.
+     */
+open func checkDelay(urgent: Bool, nowMs: UInt64) -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_check_delay(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(urgent),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+open func count() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_count(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The digest of the body held for `id` (16 hex digits), or `None` for a placeholder.
+     */
+open func digest(id: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_digest(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),$0
+    )
+})
+}
+    
+    /**
+     * The rows the list draws, top to bottom.
+     */
+open func drawn() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_drawn(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The reply fields the window does not read itself (`edges`, `groups`, `needs_you_total`,
+     * ...), as one JSON object.
+     */
+open func extrasJson() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_extras_json(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The read `seq` got no reply.
+     */
+open func fail(seq: UInt64) -> PagedWant  {
+    return try!  FfiConverterTypePagedWant_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_fail(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(seq),$0
+    )
+})
+}
+    
+    /**
+     * The list dropped these rows' bodies from memory.
+     */
+open func forget(rows: [String]) -> PagedWant  {
+    return try!  FfiConverterTypePagedWant_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_forget(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceString.lower(rows),$0
+    )
+})
+}
+    
+open func loaded() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_loaded(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Rows past the prefix exist.
+     */
+open func more() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_more(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Which row holds the id `key` of kind `kind` (`workspaces`, `surfaces`, `tabs`, `sessions`).
+     */
+open func needed(kind: String, key: String) -> PagedNeeded  {
+    return try!  FfiConverterTypePagedNeeded_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_needed(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(kind),
+        FfiConverterString.lower(key),$0
+    )
+})
+}
+    
+    /**
+     * A held row entered (`on`) or left Needs You on the phone's own evidence.
+     */
+open func needsYou(row: String, on: Bool) -> PagedLocalMove  {
+    return try!  FfiConverterTypePagedLocalMove_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_needs_you(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(row),
+        FfiConverterBool.lower(on),$0
+    )
+})
+}
+    
+open func placeOf(id: String) -> PagedRowPlace?  {
+    return try!  FfiConverterOptionTypePagedRowPlace.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_place_of(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),$0
+    )
+})
+}
+    
+    /**
+     * The held prefix, in the Mac's order.
+     */
+open func prefix() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_prefix(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The drawn row at the reader's top.
+     */
+open func reading(row: String?) -> PagedWant  {
+    return try!  FfiConverterTypePagedWant_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_reading(
+            self.uniffiCloneHandle(),
+        FfiConverterOptionString.lower(row),$0
+    )
+})
+}
+    
+open func registryId() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_registry_id(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Drops the window: the rows it drew, for the list to remove.
+     */
+open func reset() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_reset(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The line the list's command goes over now (a reconnect is a new line).
+     */
+open func setLine(line: UInt64) -> PagedWant  {
+    return try!  FfiConverterTypePagedWant_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_set_line(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(line),$0
+    )
+})
+}
+    
+    /**
+     * The ids the window must hold, as JSON (`{"workspaces": [...], "surfaces": [...]}`).
+     */
+open func setNeed(needJson: String)throws  -> PagedWant  {
+    return try  FfiConverterTypePagedWant_lift(try rustCallWithError(FfiConverterTypePagedWindowError_lift) {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_set_need(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(needJson),$0
+    )
+})
+}
+    
+    /**
+     * The list's own request fields, as one JSON object (`query`, `filter`, `shape`, ...).
+     */
+open func setParams(paramsJson: String)throws  -> PagedWant  {
+    return try  FfiConverterTypePagedWant_lift(try rustCallWithError(FfiConverterTypePagedWindowError_lift) {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_set_params(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(paramsJson),$0
+    )
+})
+}
+    
+open func sticky() -> [PagedSticky]  {
+    return try!  FfiConverterSequenceTypePagedSticky.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_sticky(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The list's length at the last reply.
+     */
+open func total() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_pagedwindowcore_total(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedWindowCore: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = PagedWindowCore
+
+    public static func lift(_ handle: UInt64) throws -> PagedWindowCore {
+        return PagedWindowCore(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: PagedWindowCore) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedWindowCore {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: PagedWindowCore, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedWindowCore_lift(_ handle: UInt64) throws -> PagedWindowCore {
+    return try FfiConverterTypePagedWindowCore.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedWindowCore_lower(_ value: PagedWindowCore) -> UInt64 {
+    return FfiConverterTypePagedWindowCore.lower(value)
 }
 
 
@@ -11400,6 +12284,177 @@ public func FfiConverterTypeFeedInsertGroup_lower(_ value: FeedInsertGroup) -> R
 
 
 /**
+ * A page to ask a source for.
+ */
+public struct FeedPagerAsk: Equatable, Hashable {
+    public var source: String
+    public var why: FeedPagerWhy
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(source: String, why: FeedPagerWhy) {
+        self.source = source
+        self.why = why
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FeedPagerAsk: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeedPagerAsk: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeedPagerAsk {
+        return
+            try FeedPagerAsk(
+                source: FfiConverterString.read(from: &buf), 
+                why: FfiConverterTypeFeedPagerWhy.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FeedPagerAsk, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.source, into: &buf)
+        FfiConverterTypeFeedPagerWhy.write(value.why, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeedPagerAsk_lift(_ buf: RustBuffer) throws -> FeedPagerAsk {
+    return try FfiConverterTypeFeedPagerAsk.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeedPagerAsk_lower(_ value: FeedPagerAsk) -> RustBuffer {
+    return FfiConverterTypeFeedPagerAsk.lower(value)
+}
+
+
+/**
+ * One card of a Feed source: its id and its key (milliseconds; newer is larger).
+ */
+public struct FeedPagerCard: Equatable, Hashable {
+    public var id: String
+    public var key: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, key: Int64) {
+        self.id = id
+        self.key = key
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FeedPagerCard: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeedPagerCard: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeedPagerCard {
+        return
+            try FeedPagerCard(
+                id: FfiConverterString.read(from: &buf), 
+                key: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FeedPagerCard, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterInt64.write(value.key, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeedPagerCard_lift(_ buf: RustBuffer) throws -> FeedPagerCard {
+    return try FfiConverterTypeFeedPagerCard.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeedPagerCard_lower(_ value: FeedPagerCard) -> RustBuffer {
+    return FfiConverterTypeFeedPagerCard.lower(value)
+}
+
+
+/**
+ * The shown list's edits from one call, and the "N new" pill after it.
+ */
+public struct FeedPagerMerge: Equatable, Hashable {
+    public var edits: [PagedEdit]
+    public var pill: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(edits: [PagedEdit], pill: UInt32) {
+        self.edits = edits
+        self.pill = pill
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FeedPagerMerge: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeedPagerMerge: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeedPagerMerge {
+        return
+            try FeedPagerMerge(
+                edits: FfiConverterSequenceTypePagedEdit.read(from: &buf), 
+                pill: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FeedPagerMerge, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypePagedEdit.write(value.edits, into: &buf)
+        FfiConverterUInt32.write(value.pill, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeedPagerMerge_lift(_ buf: RustBuffer) throws -> FeedPagerMerge {
+    return try FfiConverterTypeFeedPagerMerge.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeedPagerMerge_lower(_ value: FeedPagerMerge) -> RustBuffer {
+    return FfiConverterTypeFeedPagerMerge.lower(value)
+}
+
+
+/**
  * What stacking needs to know of one Feed event.
  */
 public struct FeedStackItem: Equatable, Hashable {
@@ -12904,6 +13959,514 @@ public func FfiConverterTypeNetworkReturn_lift(_ buf: RustBuffer) throws -> Netw
 #endif
 public func FfiConverterTypeNetworkReturn_lower(_ value: NetworkReturn) -> RustBuffer {
     return FfiConverterTypeNetworkReturn.lower(value)
+}
+
+
+/**
+ * A reply applied.
+ */
+public struct PagedApplied: Equatable, Hashable {
+    public var outcome: PagedOutcome
+    /**
+     * The drawn order's edits, in order.
+     */
+    public var edits: [PagedEdit]
+    /**
+     * A page read's new rows, appended at the end of the drawn order.
+     */
+    public var page: [String]
+    /**
+     * Every body the reply carried.
+     */
+    public var bodies: [PagedBody]
+    public var left: [PagedLeft]
+    /**
+     * The `position` the read began with.
+     */
+    public var position: UInt64
+    public var next: PagedWant
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(outcome: PagedOutcome, 
+        /**
+         * The drawn order's edits, in order.
+         */edits: [PagedEdit], 
+        /**
+         * A page read's new rows, appended at the end of the drawn order.
+         */page: [String], 
+        /**
+         * Every body the reply carried.
+         */bodies: [PagedBody], left: [PagedLeft], 
+        /**
+         * The `position` the read began with.
+         */position: UInt64, next: PagedWant) {
+        self.outcome = outcome
+        self.edits = edits
+        self.page = page
+        self.bodies = bodies
+        self.left = left
+        self.position = position
+        self.next = next
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PagedApplied: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedApplied: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedApplied {
+        return
+            try PagedApplied(
+                outcome: FfiConverterTypePagedOutcome.read(from: &buf), 
+                edits: FfiConverterSequenceTypePagedEdit.read(from: &buf), 
+                page: FfiConverterSequenceString.read(from: &buf), 
+                bodies: FfiConverterSequenceTypePagedBody.read(from: &buf), 
+                left: FfiConverterSequenceTypePagedLeft.read(from: &buf), 
+                position: FfiConverterUInt64.read(from: &buf), 
+                next: FfiConverterTypePagedWant.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PagedApplied, into buf: inout [UInt8]) {
+        FfiConverterTypePagedOutcome.write(value.outcome, into: &buf)
+        FfiConverterSequenceTypePagedEdit.write(value.edits, into: &buf)
+        FfiConverterSequenceString.write(value.page, into: &buf)
+        FfiConverterSequenceTypePagedBody.write(value.bodies, into: &buf)
+        FfiConverterSequenceTypePagedLeft.write(value.left, into: &buf)
+        FfiConverterUInt64.write(value.position, into: &buf)
+        FfiConverterTypePagedWant.write(value.next, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedApplied_lift(_ buf: RustBuffer) throws -> PagedApplied {
+    return try FfiConverterTypePagedApplied.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedApplied_lower(_ value: PagedApplied) -> RustBuffer {
+    return FfiConverterTypePagedApplied.lower(value)
+}
+
+
+/**
+ * A row's body as the reply sent it: the row's JSON, with its `digest` and `place`.
+ */
+public struct PagedBody: Equatable, Hashable {
+    public var id: String
+    public var place: PagedBodyPlace
+    public var json: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, place: PagedBodyPlace, json: String) {
+        self.id = id
+        self.place = place
+        self.json = json
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PagedBody: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedBody: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedBody {
+        return
+            try PagedBody(
+                id: FfiConverterString.read(from: &buf), 
+                place: FfiConverterTypePagedBodyPlace.read(from: &buf), 
+                json: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PagedBody, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterTypePagedBodyPlace.write(value.place, into: &buf)
+        FfiConverterString.write(value.json, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedBody_lift(_ buf: RustBuffer) throws -> PagedBody {
+    return try FfiConverterTypePagedBody.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedBody_lower(_ value: PagedBody) -> RustBuffer {
+    return FfiConverterTypePagedBody.lower(value)
+}
+
+
+/**
+ * A listed row that left the window, and the daemon's reason (`closed`, `filtered`, `outside`).
+ */
+public struct PagedLeft: Equatable, Hashable {
+    public var id: String
+    public var why: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, why: String) {
+        self.id = id
+        self.why = why
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PagedLeft: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedLeft: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedLeft {
+        return
+            try PagedLeft(
+                id: FfiConverterString.read(from: &buf), 
+                why: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PagedLeft, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.why, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedLeft_lift(_ buf: RustBuffer) throws -> PagedLeft {
+    return try FfiConverterTypePagedLeft.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedLeft_lower(_ value: PagedLeft) -> RustBuffer {
+    return FfiConverterTypePagedLeft.lower(value)
+}
+
+
+/**
+ * The phone's own Needs You move of a held row, and the check that confirms it.
+ */
+public struct PagedLocalMove: Equatable, Hashable {
+    public var edits: [PagedEdit]
+    public var next: PagedWant
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(edits: [PagedEdit], next: PagedWant) {
+        self.edits = edits
+        self.next = next
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PagedLocalMove: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedLocalMove: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedLocalMove {
+        return
+            try PagedLocalMove(
+                edits: FfiConverterSequenceTypePagedEdit.read(from: &buf), 
+                next: FfiConverterTypePagedWant.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PagedLocalMove, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypePagedEdit.write(value.edits, into: &buf)
+        FfiConverterTypePagedWant.write(value.next, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedLocalMove_lift(_ buf: RustBuffer) throws -> PagedLocalMove {
+    return try FfiConverterTypePagedLocalMove.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedLocalMove_lower(_ value: PagedLocalMove) -> RustBuffer {
+    return FfiConverterTypePagedLocalMove.lower(value)
+}
+
+
+/**
+ * The answer for one needed id: `answered` once a reply named it, and the row that holds it.
+ */
+public struct PagedNeeded: Equatable, Hashable {
+    public var answered: Bool
+    public var row: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(answered: Bool, row: String?) {
+        self.answered = answered
+        self.row = row
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PagedNeeded: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedNeeded: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedNeeded {
+        return
+            try PagedNeeded(
+                answered: FfiConverterBool.read(from: &buf), 
+                row: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PagedNeeded, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.answered, into: &buf)
+        FfiConverterOptionString.write(value.row, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedNeeded_lift(_ buf: RustBuffer) throws -> PagedNeeded {
+    return try FfiConverterTypePagedNeeded.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedNeeded_lower(_ value: PagedNeeded) -> RustBuffer {
+    return FfiConverterTypePagedNeeded.lower(value)
+}
+
+
+/**
+ * A request to send: `window_json` is the list command's `window` object.
+ */
+public struct PagedRead: Equatable, Hashable {
+    public var seq: UInt64
+    public var kind: PagedReadKind
+    public var windowJson: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(seq: UInt64, kind: PagedReadKind, windowJson: String) {
+        self.seq = seq
+        self.kind = kind
+        self.windowJson = windowJson
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PagedRead: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedRead: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedRead {
+        return
+            try PagedRead(
+                seq: FfiConverterUInt64.read(from: &buf), 
+                kind: FfiConverterTypePagedReadKind.read(from: &buf), 
+                windowJson: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PagedRead, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.seq, into: &buf)
+        FfiConverterTypePagedReadKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.windowJson, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedRead_lift(_ buf: RustBuffer) throws -> PagedRead {
+    return try FfiConverterTypePagedRead.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedRead_lower(_ value: PagedRead) -> RustBuffer {
+    return FfiConverterTypePagedRead.lower(value)
+}
+
+
+/**
+ * A sticky row and its reason (`needs_you`, `pinned`, `home`, ...).
+ */
+public struct PagedSticky: Equatable, Hashable {
+    public var id: String
+    public var why: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, why: String) {
+        self.id = id
+        self.why = why
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PagedSticky: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedSticky: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedSticky {
+        return
+            try PagedSticky(
+                id: FfiConverterString.read(from: &buf), 
+                why: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PagedSticky, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.why, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedSticky_lift(_ buf: RustBuffer) throws -> PagedSticky {
+    return try FfiConverterTypePagedSticky.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedSticky_lower(_ value: PagedSticky) -> RustBuffer {
+    return FfiConverterTypePagedSticky.lower(value)
+}
+
+
+/**
+ * The read to start next, if any, and whether it skips the coalescing wait.
+ */
+public struct PagedWant: Equatable, Hashable {
+    public var read: PagedReadKind?
+    public var urgent: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(read: PagedReadKind?, urgent: Bool) {
+        self.read = read
+        self.urgent = urgent
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PagedWant: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedWant: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedWant {
+        return
+            try PagedWant(
+                read: FfiConverterOptionTypePagedReadKind.read(from: &buf), 
+                urgent: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PagedWant, into buf: inout [UInt8]) {
+        FfiConverterOptionTypePagedReadKind.write(value.read, into: &buf)
+        FfiConverterBool.write(value.urgent, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedWant_lift(_ buf: RustBuffer) throws -> PagedWant {
+    return try FfiConverterTypePagedWant.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedWant_lower(_ value: PagedWant) -> RustBuffer {
+    return FfiConverterTypePagedWant.lower(value)
 }
 
 
@@ -18370,6 +19933,92 @@ public func FfiConverterTypeComposerSendOutcome_lower(_ value: ComposerSendOutco
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * Why a source should be read.
+ */
+
+public enum FeedPagerWhy: Equatable, Hashable {
+    
+    /**
+     * It has not answered its first page.
+     */
+    case first
+    /**
+     * It is late: it reads back toward the shown bottom.
+     */
+    case backfill
+    /**
+     * The reader nears the end and this source holds the cutoff.
+     */
+    case more
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FeedPagerWhy: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeedPagerWhy: FfiConverterRustBuffer {
+    typealias SwiftType = FeedPagerWhy
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeedPagerWhy {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .first
+        
+        case 2: return .backfill
+        
+        case 3: return .more
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FeedPagerWhy, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .first:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .backfill:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .more:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeedPagerWhy_lift(_ buf: RustBuffer) throws -> FeedPagerWhy {
+    return try FfiConverterTypeFeedPagerWhy.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeedPagerWhy_lower(_ value: FeedPagerWhy) -> RustBuffer {
+    return FfiConverterTypeFeedPagerWhy.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * One row of the stacked list.
  */
 
@@ -20651,6 +22300,652 @@ public func FfiConverterTypeNewTabSlot_lower(_ value: NewTabSlot) -> RustBuffer 
 }
 
 
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * Where a body belongs.
+ */
+
+public enum PagedBodyPlace: Equatable, Hashable {
+    
+    case prefix
+    case sticky
+    case needed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PagedBodyPlace: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedBodyPlace: FfiConverterRustBuffer {
+    typealias SwiftType = PagedBodyPlace
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedBodyPlace {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .prefix
+        
+        case 2: return .sticky
+        
+        case 3: return .needed
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PagedBodyPlace, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .prefix:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .sticky:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .needed:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedBodyPlace_lift(_ buf: RustBuffer) throws -> PagedBodyPlace {
+    return try FfiConverterTypePagedBodyPlace.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedBodyPlace_lower(_ value: PagedBodyPlace) -> RustBuffer {
+    return FfiConverterTypePagedBodyPlace.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * One edit of the drawn order, in PagedList's vocabulary.
+ */
+
+public enum PagedEdit: Equatable, Hashable {
+    
+    case remove(ids: [String]
+    )
+    /**
+     * New rows, in order, right below `after` (at the top when `None`).
+     */
+    case insert(ids: [String], after: String?
+    )
+    /**
+     * A row moves right below `after` (to the top when `None`).
+     */
+    case move(id: String, after: String?
+    )
+    /**
+     * Rows whose bodies came again, in place.
+     */
+    case update(ids: [String]
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PagedEdit: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedEdit: FfiConverterRustBuffer {
+    typealias SwiftType = PagedEdit
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedEdit {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .remove(ids: try FfiConverterSequenceString.read(from: &buf)
+        )
+        
+        case 2: return .insert(ids: try FfiConverterSequenceString.read(from: &buf), after: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        case 3: return .move(id: try FfiConverterString.read(from: &buf), after: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        case 4: return .update(ids: try FfiConverterSequenceString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PagedEdit, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .remove(ids):
+            writeInt(&buf, Int32(1))
+            FfiConverterSequenceString.write(ids, into: &buf)
+            
+        
+        case let .insert(ids,after):
+            writeInt(&buf, Int32(2))
+            FfiConverterSequenceString.write(ids, into: &buf)
+            FfiConverterOptionString.write(after, into: &buf)
+            
+        
+        case let .move(id,after):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(id, into: &buf)
+            FfiConverterOptionString.write(after, into: &buf)
+            
+        
+        case let .update(ids):
+            writeInt(&buf, Int32(4))
+            FfiConverterSequenceString.write(ids, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedEdit_lift(_ buf: RustBuffer) throws -> PagedEdit {
+    return try FfiConverterTypePagedEdit.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedEdit_lower(_ value: PagedEdit) -> RustBuffer {
+    return FfiConverterTypePagedEdit.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * Which list a window pages: its rows' id key and whether sticky rows are drawn first.
+ */
+
+public enum PagedListKind: Equatable, Hashable {
+    
+    /**
+     * `workspace.list`: rows keyed `resource_id`, Needs You and pinned rows drawn above the rest.
+     */
+    case workspaces
+    /**
+     * `notification.list`: rows keyed `id`, in the list's own order.
+     */
+    case notifications
+    /**
+     * `home.list`: rows keyed `id`, sticky rows drawn above the rest.
+     */
+    case home
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PagedListKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedListKind: FfiConverterRustBuffer {
+    typealias SwiftType = PagedListKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedListKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .workspaces
+        
+        case 2: return .notifications
+        
+        case 3: return .home
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PagedListKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .workspaces:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .notifications:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .home:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedListKind_lift(_ buf: RustBuffer) throws -> PagedListKind {
+    return try FfiConverterTypePagedListKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedListKind_lower(_ value: PagedListKind) -> RustBuffer {
+    return FfiConverterTypePagedListKind.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * What became of a reply.
+ */
+
+public enum PagedOutcome: Equatable, Hashable {
+    
+    case applied
+    case unchanged
+    /**
+     * It answered a read that is no longer in flight: nothing applied.
+     */
+    case dropped
+    /**
+     * The reply has no `window`: this Mac does not page this list; keep the whole-list path.
+     */
+    case notPaged
+    /**
+     * The window was dropped and is read again from the start (its edits remove every row).
+     */
+    case reset(why: String
+    )
+    /**
+     * The reply could not be read.
+     */
+    case failed(why: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PagedOutcome: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedOutcome: FfiConverterRustBuffer {
+    typealias SwiftType = PagedOutcome
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedOutcome {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .applied
+        
+        case 2: return .unchanged
+        
+        case 3: return .dropped
+        
+        case 4: return .notPaged
+        
+        case 5: return .reset(why: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 6: return .failed(why: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PagedOutcome, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .applied:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .unchanged:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .dropped:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .notPaged:
+            writeInt(&buf, Int32(4))
+        
+        
+        case let .reset(why):
+            writeInt(&buf, Int32(5))
+            FfiConverterString.write(why, into: &buf)
+            
+        
+        case let .failed(why):
+            writeInt(&buf, Int32(6))
+            FfiConverterString.write(why, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedOutcome_lift(_ buf: RustBuffer) throws -> PagedOutcome {
+    return try FfiConverterTypePagedOutcome.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedOutcome_lower(_ value: PagedOutcome) -> RustBuffer {
+    return FfiConverterTypePagedOutcome.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * What a read asks for, from the least to the most a read covers.
+ */
+
+public enum PagedReadKind: Equatable, Hashable {
+    
+    /**
+     * The rows that entered the band since they were last checked (the reader scrolled).
+     */
+    case band
+    /**
+     * Every held row the phone checks (an event, a reconnect).
+     */
+    case check
+    /**
+     * The next page past the prefix.
+     */
+    case page
+    /**
+     * A check that reads the top rows' bodies again (pull to refresh).
+     */
+    case refresh
+    /**
+     * The first window.
+     */
+    case first
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PagedReadKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedReadKind: FfiConverterRustBuffer {
+    typealias SwiftType = PagedReadKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedReadKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .band
+        
+        case 2: return .check
+        
+        case 3: return .page
+        
+        case 4: return .refresh
+        
+        case 5: return .first
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PagedReadKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .band:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .check:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .page:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .refresh:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .first:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedReadKind_lift(_ buf: RustBuffer) throws -> PagedReadKind {
+    return try FfiConverterTypePagedReadKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedReadKind_lower(_ value: PagedReadKind) -> RustBuffer {
+    return FfiConverterTypePagedReadKind.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * Where a held row is.
+ */
+
+public enum PagedRowPlace: Equatable, Hashable {
+    
+    case sticky(why: String
+    )
+    case prefix
+    case needed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PagedRowPlace: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedRowPlace: FfiConverterRustBuffer {
+    typealias SwiftType = PagedRowPlace
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedRowPlace {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .sticky(why: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 2: return .prefix
+        
+        case 3: return .needed
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PagedRowPlace, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .sticky(why):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(why, into: &buf)
+            
+        
+        case .prefix:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .needed:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedRowPlace_lift(_ buf: RustBuffer) throws -> PagedRowPlace {
+    return try FfiConverterTypePagedRowPlace.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedRowPlace_lower(_ value: PagedRowPlace) -> RustBuffer {
+    return FfiConverterTypePagedRowPlace.lower(value)
+}
+
+
+
+public enum PagedWindowError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    case Invalid(message: String
+    )
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension PagedWindowError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePagedWindowError: FfiConverterRustBuffer {
+    typealias SwiftType = PagedWindowError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PagedWindowError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .Invalid(
+            message: try FfiConverterString.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PagedWindowError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case let .Invalid(message):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(message, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedWindowError_lift(_ buf: RustBuffer) throws -> PagedWindowError {
+    return try FfiConverterTypePagedWindowError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePagedWindowError_lower(_ value: PagedWindowError) -> RustBuffer {
+    return FfiConverterTypePagedWindowError.lower(value)
+}
+
 
 /**
  * Why the store refused.
@@ -22689,6 +24984,30 @@ fileprivate struct FfiConverterOptionTypeFeedInsertEdit: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypePagedRead: FfiConverterRustBuffer {
+    typealias SwiftType = PagedRead?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePagedRead.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePagedRead.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeParsedCmuxLink: FfiConverterRustBuffer {
     typealias SwiftType = ParsedCmuxLink?
 
@@ -23113,6 +25432,54 @@ fileprivate struct FfiConverterOptionTypeMacRecoveryResult: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeMacRecoveryResult.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypePagedReadKind: FfiConverterRustBuffer {
+    typealias SwiftType = PagedReadKind?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePagedReadKind.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePagedReadKind.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypePagedRowPlace: FfiConverterRustBuffer {
+    typealias SwiftType = PagedRowPlace?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePagedRowPlace.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePagedRowPlace.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -23715,6 +26082,56 @@ fileprivate struct FfiConverterSequenceTypeFeedInsertGroup: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeFeedPagerAsk: FfiConverterRustBuffer {
+    typealias SwiftType = [FeedPagerAsk]
+
+    public static func write(_ value: [FeedPagerAsk], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFeedPagerAsk.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FeedPagerAsk] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FeedPagerAsk]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFeedPagerAsk.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFeedPagerCard: FfiConverterRustBuffer {
+    typealias SwiftType = [FeedPagerCard]
+
+    public static func write(_ value: [FeedPagerCard], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFeedPagerCard.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FeedPagerCard] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FeedPagerCard]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFeedPagerCard.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeFeedStackItem: FfiConverterRustBuffer {
     typealias SwiftType = [FeedStackItem]
 
@@ -23932,6 +26349,81 @@ fileprivate struct FfiConverterSequenceTypeMacScreenIceServer: FfiConverterRustB
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeMacScreenIceServer.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePagedBody: FfiConverterRustBuffer {
+    typealias SwiftType = [PagedBody]
+
+    public static func write(_ value: [PagedBody], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePagedBody.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PagedBody] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PagedBody]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePagedBody.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePagedLeft: FfiConverterRustBuffer {
+    typealias SwiftType = [PagedLeft]
+
+    public static func write(_ value: [PagedLeft], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePagedLeft.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PagedLeft] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PagedLeft]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePagedLeft.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePagedSticky: FfiConverterRustBuffer {
+    typealias SwiftType = [PagedSticky]
+
+    public static func write(_ value: [PagedSticky], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePagedSticky.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PagedSticky] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PagedSticky]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePagedSticky.read(from: &buf))
         }
         return seq
     }
@@ -24457,6 +26949,31 @@ fileprivate struct FfiConverterSequenceTypeFeedStackRow: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFeedStackRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePagedEdit: FfiConverterRustBuffer {
+    typealias SwiftType = [PagedEdit]
+
+    public static func write(_ value: [PagedEdit], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePagedEdit.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PagedEdit] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PagedEdit]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePagedEdit.read(from: &buf))
         }
         return seq
     }
@@ -27361,6 +29878,123 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_mailboxtracker_state() != 32551) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_add_source() != 19285) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_arrive() != 40477) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_asked() != 17253) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_clear_pill() != 24370) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_counts() != 15556) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_cutoff() != 5378) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_page() != 48055) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_pill() != 44810) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_reach_more() != 37480) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_remove() != 37972) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_remove_source() != 62005) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_shown() != 41896) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_tick() != 57349) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_viewport() != 12405) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_waiting() != 40095) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_feedpagercore_wants() != 17594) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_apply() != 32919) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_begin() != 12026) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_check_delay() != 12656) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_count() != 54804) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_digest() != 47823) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_drawn() != 5484) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_extras_json() != 3641) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_fail() != 29899) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_forget() != 28769) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_loaded() != 37796) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_more() != 12491) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_needed() != 64) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_needs_you() != 15336) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_place_of() != 28315) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_prefix() != 54384) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_reading() != 50546) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_registry_id() != 10088) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_reset() != 5641) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_set_line() != 50950) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_set_need() != 36707) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_set_params() != 47021) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_sticky() != 35700) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_pagedwindowcore_total() != 37279) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_phonereadstore_count() != 35356) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -27587,6 +30221,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_mailboxtracker_new() != 49973) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_feedpagercore_new() != 36603) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_pagedwindowcore_custom() != 61747) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_pagedwindowcore_new() != 8313) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_phonereadstore_open() != 41914) {

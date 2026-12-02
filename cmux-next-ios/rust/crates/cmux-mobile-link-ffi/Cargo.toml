@@ -35,6 +35,8 @@ cmux-follow-cam.workspace = true
 cmux-mobile-auto.workspace = true
 cmux-mobile-core.workspace = true
 cmux-mobile-link.workspace = true
+# The paging core (src/paging.rs): the list window a Mac pages, and the Feed's merge.
+cmux-mobile-paging.workspace = true
 # transport.tailnetCarrier's modes, read like the Mac (src/lan.rs, RFD 0164 T5).
 cmux-mobile-tailnet.workspace = true
 cmux-rd-ffi.workspace = true

@@ -891,6 +891,7 @@ dependencies = [
  "cmux-mobile-core",
  "cmux-mobile-host",
  "cmux-mobile-link",
+ "cmux-mobile-paging",
  "cmux-mobile-tailnet",
  "cmux-rd-core",
  "cmux-rd-engine",
@@ -920,6 +921,13 @@ dependencies = [
  "uniffi",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "cmux-mobile-paging"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

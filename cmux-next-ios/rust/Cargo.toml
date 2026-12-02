@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/cmux-mobile-link", "crates/cmux-mobile-host", "crates/cmux-mobile-link-ffi", "crates/cmux-mobile-auto", "crates/cmux-mobile-tailnet", "crates/cmux-region-pick", "crates/cmux-mobile-api"]
+members = ["crates/cmux-mobile-link", "crates/cmux-mobile-host", "crates/cmux-mobile-link-ffi", "crates/cmux-mobile-auto", "crates/cmux-mobile-tailnet", "crates/cmux-region-pick", "crates/cmux-mobile-api", "crates/cmux-mobile-paging"]
 
 [workspace.package]
 edition = "2024"
@@ -21,6 +21,8 @@ cmux-mobile-link = { path = "crates/cmux-mobile-link" }
 cmux-wire-lockstep = { path = "../../cmux-tui/crates/cmux-wire-lockstep" }
 # The phone's app-level API: method list, schemas, strict request check, discovery (contract/README.md).
 cmux-mobile-api = { path = "crates/cmux-mobile-api" }
+# The phone's paging core: the list window it pages against the daemon, and the Feed's merge.
+cmux-mobile-paging = { path = "crates/cmux-mobile-paging" }
 cmux-api-compat = { path = "../../cmux-tui/crates/cmux-api-compat" }
 # Auto chats from the phone with no Mac (plans/cmux-next/auto-mode/DESIGN.md, slice E), and the
 # shared core they use: the Cloud store's wire types and the store as a trait.
