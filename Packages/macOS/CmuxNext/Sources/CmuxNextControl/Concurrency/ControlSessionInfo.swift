@@ -1,4 +1,4 @@
-import CmuxNextDaemon
+public import CmuxNextDaemon
 
 /// One cmux-tui session the app federates (plans/cmux-next/data-model.md
 /// 1.1): the home session (the local daemon) or a remote one (SSH, Cloud).
