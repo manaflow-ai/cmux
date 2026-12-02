@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# sb mac|cloud CMD...: run CMD in one of the move matrix's two machines: a bubblewrap sandbox with
+# its own home folder (mac: /Users/tester, cloud: this user's own home path, so its sshd logs in
+# there), on the same kernel and loopback. Nothing of the real home is visible in either.
+set -euo pipefail
+R=${MM_ROOT:?MM_ROOT}; T=${MM_TOOLS:?MM_TOOLS}
+REAL_HOME=$(getent passwd "$(id -un)" | cut -d: -f6)
+which=$1; shift
+case "$which" in
+  mac)   H=$R/mac-home;   HOMEP=/Users/tester ;;
+  cloud) H=$R/cloud-home; HOMEP=$REAL_HOME ;;
+  *) echo "sb mac|cloud CMD..." >&2; exit 2 ;;
+esac
+args=(--tmpfs / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run
+  --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind-try /opt /opt --ro-bind-try /var /var
+  --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/sbin /sbin
+  --dir /Users --dir /srv --bind "$H" "$REAL_HOME" --ro-bind "$T" /srv/tools --bind "$R/git" /srv/git)
+[ "$which" = mac ] && args+=(--bind "$H" /Users/tester)
+keep=(--die-with-parent); [ -n "${MM_KEEP:-}" ] && keep=(--new-session)
+exec bwrap "${args[@]}" --setenv HOME "$HOMEP" --setenv USER "$(id -un)" \
+  --setenv PATH "$HOMEP/.local/bin:/srv/tools:/usr/local/bin:/usr/bin:/bin:/usr/sbin" \
+  --setenv MM_GIT_PORT "${MM_GIT_PORT:?MM_GIT_PORT}" --chdir "$HOMEP" "${keep[@]}" "$@"

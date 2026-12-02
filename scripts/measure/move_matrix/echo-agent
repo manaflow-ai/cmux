@@ -1,0 +1,4 @@
+#!/bin/bash
+# stand-in agent for folder cells: answers where it runs and what it sees there
+p=$(cat)
+printf 'echo cwd=%s entries=%s branch=%s probe=%s\n' "$(pwd -P)" "$(ls -A 2>/dev/null | wc -l | tr -d ' ')" "$(git branch --show-current 2>/dev/null)" "$(cat .probe 2>/dev/null | head -c 40)"

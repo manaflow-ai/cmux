@@ -9,17 +9,20 @@
 //! What stays on the source, named in a note: `.env` files, keys, credential folders and the
 //! always-heavy folders (`node_modules`, `.venv`, `.next`, `__pycache__`, `.gradle`, caches),
 //! the same list `cmux link seed` leaves out. A folder over [`MAX_BYTES`] packed is not sent:
-//! the move names `--cwd` and `cmux link seed` instead of copying half of it.
+//! the move names `--cwd` and `cmux link seed` instead of copying half of it. That is found
+//! before the chat is frozen ([`over_bound`], the same pack with nothing kept), so a dry run says
+//! it and a real move never freezes a chat it cannot carry.
 
 use super::*;
 
 /// The most a packed folder may be (compressed bytes) to travel inside a move.
 pub(crate) const MAX_BYTES: u64 = 64 << 20;
 
-/// Reads the folder (line 1) and the byte bound (line 2) from stdin. Prints `missing` when the
+/// Reads the folder (line 1) and the byte bound (line 2) from stdin; a third line `probe` asks
+/// only for the size (`ok N` or `big N`, no pack, no note). Prints `missing` when the
 /// folder is not there, `big N` when its pack passed the bound (N = max+1, the most it wrote), else `ok N` then the
 /// pack in base64. Notes for the person go on stderr with the `acpmux move: ` prefix.
-pub(crate) const PACK_SCRIPT: &str = r#"read -r d || exit 2; read -r max || exit 2
+pub(crate) const PACK_SCRIPT: &str = r#"read -r d || exit 2; read -r max || exit 2; read -r probe || probe=""
 case "$d" in /*) ;; *) exit 2;; esac
 if [ ! -d "$d" ]; then echo missing; exit 0; fi
 cd -- "$d" || exit 2
@@ -37,6 +40,7 @@ trap 'rm -rf -- "$s"' EXIT
 n=$(wc -c <"$s/t" | tr -d ' ')
 if [ "$n" -gt "$max" ]; then echo "big $n"; exit 0; fi
 read -r rc <"$s/rc" 2>/dev/null; if [ "${rc:-1}" != 0 ]; then cat -- "$s/err" >&2; exit 3; fi
+if [ "$probe" = probe ]; then echo "ok $n"; exit 0; fi
 left=$(find . \( -name '.env' -o -name '.env.*' -o -name '*.pem' -o -name '*.key' -o -name 'id_rsa*' -o -name 'id_ed25519*' -o -name .netrc -o -name .ssh -o -name .aws -o -name .gnupg -o -name .docker -o -name node_modules -o -name .venv -o -name .next -o -name __pycache__ -o -name .gradle -o -name .cache -o -name .wt-mirrors \) -prune -print 2>/dev/null | head -20 | tr '\n' ' ')
 if [ -n "$left" ]; then echo "acpmux move: left on this machine: $left" >&2; fi
 echo "ok $n"
@@ -70,10 +74,35 @@ pub(crate) enum Packed {
     Files(Vec<u8>),
 }
 
+/// What a move says of a folder whose pack is `n` bytes, over the bound.
+pub(crate) fn too_big(dir: &Path, n: u64) -> String {
+    format!(
+        "{} is {n} bytes packed, over the {MAX_BYTES} a move carries: pass --cwd to run the chat in a folder that is already there, or send the folder with `cmux link seed`",
+        dir.display()
+    )
+}
+
+/// Whether `dir`'s pack would pass the bound, asked before anything is frozen: the bytes it
+/// reached (max+1) when it would, none when it fits or the folder is not there. The same pack
+/// as [`pack_folder`]'s, with nothing kept or sent.
+pub(crate) fn over_bound(ssh: Option<&str>, dir: &Path) -> Result<Option<u64>> {
+    Ok(match run_pack(ssh, dir, true)? {
+        Packed::TooBig(n) => Some(n),
+        Packed::Missing | Packed::Files(_) => None,
+    })
+}
+
 /// [`PACK_SCRIPT`] on the source (this machine, or the ssh host `ssh`) for `dir`.
 pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
+    run_pack(ssh, dir, false)
+}
+
+/// [`PACK_SCRIPT`] for `dir`; with `probe` only its size is read ([`over_bound`]) and a folder
+/// that fits answers an empty pack.
+fn run_pack(ssh: Option<&str>, dir: &Path, probe: bool) -> Result<Packed> {
     use base64::Engine as _;
-    let input = format!("{}\n{MAX_BYTES}\n", dir.display());
+    let probe_line = if probe { "probe\n" } else { "" };
+    let input = format!("{}\n{MAX_BYTES}\n{probe_line}", dir.display());
     let out = match ssh {
         None => run_here(PACK_SCRIPT, input.as_bytes())?,
         Some(ssh) => crate::cli::hosts::Remote::exec(
@@ -99,6 +128,9 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
     }
     if !first.starts_with("ok ") {
         bail!("packing {} answered {first:?}", dir.display());
+    }
+    if probe {
+        return Ok(Packed::Files(Vec::new()));
     }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(lines.next().unwrap_or_default().trim())?;

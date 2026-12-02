@@ -101,3 +101,24 @@ fn the_wt_mirrors_folder_stays_behind() {
     assert!(there.join("a.txt").exists());
     assert!(!there.join(".wt-mirrors").exists());
 }
+
+/// A folder over the bound is known before the chat is frozen: the probe answers its size with
+/// no pack, and a folder that fits (or is not there) answers nothing to refuse.
+#[test]
+fn a_folder_over_the_bound_is_known_without_packing_it() {
+    let base = tempfile::tempdir().unwrap();
+    let src = base.path().join("p");
+    write(&src.join("a.txt"), "a");
+    assert_eq!(over_bound(None, &src).unwrap(), None);
+    assert_eq!(over_bound(None, &base.path().join("nope")).unwrap(), None);
+    // The bound is read from stdin: a zero bound makes any pack too big, and the probe prints
+    // only the size line.
+    let input = format!("{}\n0\nprobe\n", src.display());
+    let out = run_here(PACK_SCRIPT, input.as_bytes()).unwrap();
+    assert!(out.stdout.starts_with("big "), "{out:?}");
+    let input = format!("{}\n{MAX_BYTES}\nprobe\n", src.display());
+    let out = run_here(PACK_SCRIPT, input.as_bytes()).unwrap();
+    assert_eq!(out.stdout.lines().count(), 1, "no pack is printed: {out:?}");
+    assert!(out.stdout.starts_with("ok "), "{out:?}");
+    assert!(too_big(&src, MAX_BYTES + 1).contains("--cwd"));
+}

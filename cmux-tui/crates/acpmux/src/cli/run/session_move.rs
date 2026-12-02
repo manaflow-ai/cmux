@@ -912,11 +912,8 @@ async fn prepare(
                     packed_files = true;
                     packed = Some(bytes);
                 }
-                files::Packed::TooBig(n) => bail!(
-                    "{} is {n} bytes packed, over the {} a move carries: pass --cwd to run the chat in a folder that is already there, or send the folder with `cmux link seed`",
-                    cwd.display(),
-                    files::MAX_BYTES
-                ),
+                // It grew past the bound since the check before the freeze (`move_steps`).
+                files::Packed::TooBig(n) => bail!("{}", files::too_big(cwd, n)),
                 files::Packed::Missing => {}
             }
         }
