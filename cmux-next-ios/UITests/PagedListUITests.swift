@@ -354,8 +354,9 @@ final class PagedListUITests: XCTestCase {
     // MARK: Changes while the reader holds still mid-list
 
     /// Each change the list can get while someone reads the middle of it, none of which may move a
-    /// row on screen: the reading row removed or moved to the newest end, a row above it growing, a
-    /// newest row arriving, a top banner coming and going, the first page read again, and a rotation.
+    /// row on screen: the reading row removed or moved to the newest end, the row above it (cut by the
+    /// top edge) or one above the screen growing, a newest row arriving, a top banner coming and going,
+    /// the first page read again, and a rotation.
     @MainActor func testDownKeepsTheReaderThroughChanges() { assertKeepsTheReader("down:normal", direction: .down) }
     @MainActor func testUpKeepsTheReaderThroughChanges() { assertKeepsTheReader("up:normal", direction: .up) }
 
@@ -374,7 +375,8 @@ final class PagedListUITests: XCTestCase {
         waitFor("an idle edge", timeout: 10) { self.hud(app).edge == "more" }
         settle(app.collectionViews["lab.list"].cells.firstMatch)
         var results: [String] = []
-        for (op, name) in [("grow", "a row above grows"), ("insert", "a newest row arrives"), ("banner", "a top banner shows"),
+        for (op, name) in [("grow", "the row above grows"), ("above", "a row above the screen grows"),
+                           ("insert", "a newest row arrives"), ("banner", "a top banner shows"),
                            ("banner", "the top banner goes"), ("remove", "the reading row is removed"),
                            ("move", "the reading row moves to the newest end"), ("reload", "the first page is read again")] {
             let before = readableTops(app)

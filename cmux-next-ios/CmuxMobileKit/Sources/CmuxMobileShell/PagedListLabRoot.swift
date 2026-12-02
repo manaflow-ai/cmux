@@ -120,6 +120,7 @@ public struct PagedListLabRoot: View {
         .preferredColorScheme(scheme)
         .task {
             probe.pageLanded = { [hud] shift, rows in hud.landed(shift: shift, rows: rows) }
+            probe.landingDetail = { [hud] shift, detail in hud.landedDetail(shift, detail) }
             probe.scrolling = { [hud] moving in hud.scrolling(moving) }
             probe.frameShift = { [hud] shift in hud.sampled(shift) }
             probe.shiftDetail = { [hud] shift, detail in hud.shifted(shift, detail) }
@@ -161,8 +162,9 @@ public struct PagedListLabRoot: View {
     }
 
     /// Changes a test makes while the reader holds still mid-list; none may move a row on screen
-    /// (UITests `test*KeepsTheReaderThrough*`). "The reading row" is the probe's: the first row under
-    /// the list's top edge. Each goes through the source, as a backend's change would.
+    /// (UITests `test*KeepsTheReaderThrough*`). "The reading row" is the probe's: the first row whose
+    /// top is in view, the row an update keeps still first. Each goes through the source, as a
+    /// backend's change would.
     private var operations: some View {
         HStack(spacing: 4) {
             operation("Remove", "remove") {
@@ -171,12 +173,11 @@ public struct PagedListLabRoot: View {
             operation("Move", "move") {
                 if let id = probe.readingID?.base as? Int { source.moveToNewest(id) }
             }
-            operation("Grow", "grow") {
-                let items = model.items
-                if let id = probe.readingID?.base as? Int, let index = items.firstIndex(where: { $0.id == id }), index > 0 {
-                    source.grow(items[index - 1].id)
-                }
-            }
+            // The row right above the reading row: the row the top edge cuts, when one is cut.
+            operation("Grow", "grow") { growAbove(by: 1) }
+            // A row above that, out of view (what Grow grew before the reading row became the first
+            // whose top is in view; review r2 of #71347, L4).
+            operation("Above", "above") { growAbove(by: 2) }
             operation("Insert", "insert") { source.insertNewest() }
             // A newest row 2.5 s from now: a test rests a finger on the list before it lands.
             operation("Later", "later") {
@@ -193,6 +194,14 @@ public struct PagedListLabRoot: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("lab.ops")
+    }
+
+    /// Grows the row `rows` rows above the reading row.
+    private func growAbove(by rows: Int) {
+        let items = model.items
+        if let id = probe.readingID?.base as? Int, let index = items.firstIndex(where: { $0.id == id }), index >= rows {
+            source.grow(items[index - rows].id)
+        }
     }
 
     private func operation(_ title: String, _ id: String, _ action: @escaping () -> Void) -> some View {
@@ -397,6 +406,9 @@ final class PagedLabHUD {
     var frameShift: CGFloat = 0
     /// What the list was doing in the worst shifted frame (the controller's probe detail).
     var worstShift = ""
+    /// What the update did in the worst landing that moved the reader (the controller's landing detail).
+    var worstLanding = ""
+    private var worstLandingShift: CGFloat = 0
     /// Layout passes the measure sampled, and those whose shift passed half a point.
     var samples = 0
     var shiftedFrames = 0
@@ -451,6 +463,12 @@ final class PagedLabHUD {
         heldRows += rows
     }
 
+    func landedDetail(_ shift: CGFloat, _ detail: String) {
+        guard shift >= worstLandingShift else { return }
+        worstLandingShift = shift
+        worstLanding = detail
+    }
+
     func landed(shift: CGFloat, rows: Int) {
         self.rows = rows
         landings += 1
@@ -468,7 +486,7 @@ final class PagedLabHUD {
 
     func json(edge: String, newer: String = "end", changes: Int = 0, flushes: Int = 0) -> String {
         let ratio = seconds > 0 ? hitchMs / seconds : 0
-        return #"{"edge":"\#(edge)","newer":"\#(newer)","rows":\#(rows),"landings":\#(landings),"maxShift":\#(maxShift),"frameShift":\#(frameShift),"samples":\#(samples),"shiftedFrames":\#(shiftedFrames),"frames":\#(frames),"hitches":\#(hitches),"dropped":\#(dropped),"worstMs":\#(worstMs),"hitchMsPerS":\#(ratio),"changes":\#(changes),"flushes":\#(flushes),"inMemory":\#(inMemory),"total":\#(total),"onDisk":\#(onDisk),"diskBytes":\#(diskBytes),"slides":\#(slides),"slideFrames":\#(slideFrames),"held":\#(heldRows),"worstShift":"\#(worstShift)"}"#
+        return #"{"edge":"\#(edge)","newer":"\#(newer)","rows":\#(rows),"landings":\#(landings),"maxShift":\#(maxShift),"frameShift":\#(frameShift),"samples":\#(samples),"shiftedFrames":\#(shiftedFrames),"frames":\#(frames),"hitches":\#(hitches),"dropped":\#(dropped),"worstMs":\#(worstMs),"hitchMsPerS":\#(ratio),"changes":\#(changes),"flushes":\#(flushes),"inMemory":\#(inMemory),"total":\#(total),"onDisk":\#(onDisk),"diskBytes":\#(diskBytes),"slides":\#(slides),"slideFrames":\#(slideFrames),"held":\#(heldRows),"worstShift":"\#(worstShift)","worstLanding":"\#(worstLanding)"}"#
     }
 }
 
