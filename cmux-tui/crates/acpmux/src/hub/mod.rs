@@ -163,6 +163,9 @@ mod held_asks;
 mod held_lock;
 pub mod here;
 pub(crate) mod history_delete;
+mod history_fold;
+#[cfg(test)]
+mod history_fold_tests;
 pub(crate) mod history_search;
 mod history_timing;
 mod host_level;
@@ -1156,40 +1159,7 @@ pub struct PromptOptions {
 /// The outcome of one client prompt id, shared with a resend of it.
 pub(super) type PromptOutcome = Arc<tokio::sync::watch::Sender<Option<Result<Value, RpcError>>>>;
 
-/// What the agent's stream says about the current assistant message, used
-/// to record `message_superseded` and to attach streamed error text to
-/// `turn_result`.
-#[derive(Debug, Default)]
-pub(super) struct StreamState {
-    capacity_retries: capacity_retry::Retries,
-    /// `messageId` of the assistant message streaming now.
-    pub(super) open_message: Option<String>,
-    /// Set by a harness retry signal while `open_message` was streaming:
-    /// (abandoned messageId, the retry notice text).
-    pub(super) retry_from: Option<(String, String)>,
-    /// A terminal error the harness reported in-band during this turn.
-    pub(super) harness_error: Option<Value>,
-    /// Text and sequences of the trailing `agent_message_chunk` records of
-    /// the current message; compared with the error text when a turn fails.
-    pub(super) trailing_text: String,
-    pub(super) trailing_seqs: Vec<u64>,
-    pub(super) trailing_overflow: bool,
-    /// The reply segment streaming now (`stream.rs` `reply_segment`): the id stamped on each of
-    /// its `agent_message_chunk` records, until a new message or a prompt (a steer) ends it.
-    pub(super) reply_segment: Option<String>,
-    /// Reply segments started in this turn, which numbers the next one.
-    pub(super) reply_segments: u32,
-    /// Reply segments started outside any turn since the daemon started (`reply_segment_for`):
-    /// never reset, so text between turns never reuses an earlier id.
-    pub(super) loose_segments: u32,
-    /// The turn `reply_segments` counts in, and the `messageId` of the segment streaming now.
-    pub(super) segment_turn: Option<String>,
-    pub(super) segment_message: Option<String>,
-    /// This turn's agent thought or called a tool (`stream.rs`), and how much reply
-    /// text it streamed (`after_agent_update`): what `unstored_turn_worked` reads.
-    pub(super) agent_worked: bool,
-    pub(super) reply_chars: usize,
-}
+use stream::StreamState;
 
 /// An inline `/btw` side session's transcript owner: its family and the parent chat's env.
 pub(super) type InlineBtwOwner = (String, std::collections::BTreeMap<String, String>);
@@ -1443,7 +1413,7 @@ pub struct Hub {
     /// spawns wait for it; every other request is answered at once.
     pub(super) startup_ready: tokio::sync::watch::Sender<bool>,
     /// False from `begin_startup` until the model list is first read or `KEPT_LIST_PROBE_DEFER`
-    /// after startup: background probes of lists already served wait for it (`model_probe.rs`).
+    /// after startup: background model probes, list kept or missing, wait (`model_probe.rs`).
     pub(super) kept_list_probes: tokio::sync::watch::Sender<bool>,
     /// When `kept_list_probes` opens unread: a deadline the waiting probes sleep to, not a task.
     pub(super) kept_list_probe_bound: StdMutex<Option<tokio::time::Instant>>,
@@ -2624,7 +2594,7 @@ impl Hub {
             book_hint: Arc::new(AtomicU64::new(meta.last_seq)),
             found_at_start: meta.last_seq,
             book_opened: Arc::default(),
-            meta: StdMutex::new(meta),
+            meta: meta.into(),
             child: Mutex::new(None),
             spawn_lock: Arc::new(Mutex::new(())),
             fork_lock: Mutex::new(()),
@@ -2633,10 +2603,12 @@ impl Hub {
             idle_refusal_logged: AtomicU64::new(0),
             append_lock: Default::default(),
             time_breakdown: StdMutex::new(Default::default()),
+            turn_clock: StdMutex::new(Default::default()),
             meta_writer: Default::default(),
             message_ids: StdMutex::new(None),
             log_deferral: StdMutex::new(Default::default()),
             reply_slot: Default::default(),
+            history_fold: StdMutex::new(None),
             loading: AtomicBool::new(false),
             replaying: StdMutex::new(Vec::new()),
             caught_up: AtomicBool::new(true),
@@ -3409,7 +3381,8 @@ impl Hub {
                 host_seq,
             }
         } else {
-            EventRecord { seq, at, dir: dir.into(), kind: kind.into(), msg, host_seq }
+            let record = EventRecord { seq, at, dir: dir.into(), kind: kind.into(), msg, host_seq };
+            history_timing::stamp(session, record)
         };
         // The agent message runaway guard reads progress from here, not the store.
         if agent_pairs::progress_record(&record) {
@@ -3657,134 +3630,10 @@ impl Hub {
             .map_err(|e| RpcError::internal(format!("the session's log could not be read: {e}")))
     }
 
-    /// Turn-by-turn summary from the event log.
+    /// Turn-by-turn summary from the event log (`history_fold.rs`): the records since the
+    /// chat's last read, folded onto what that read kept.
     pub fn history(&self, session: &Session, limit: usize) -> Vec<Value> {
-        // Only the kinds a summary reads are parsed, one record at a time: the whole log
-        // as records grew the daemon by 347 MB for a 70 MB Chief log (perf100, rbx).
-        const KINDS: &[&str] = &[
-            "user_message",
-            "tool_call",
-            "permission_request",
-            "permission_auto",
-            "usage_update",
-            "turn_result",
-            "turn_end",
-            "turn_error",
-        ];
-        let kinds: Vec<&str> = KINDS.iter().chain(history_timing::KINDS).copied().collect();
-        let mut timing = history_timing::Timing::default();
-        let mut turns: Vec<Value> = Vec::new();
-        let mut cur: Option<serde_json::Map<String, Value>> = None;
-        let _ = self.scan_kinds_off(&session.id, &kinds, &mut |e: EventRecord| {
-            let mut opened = false;
-            match e.kind.as_str() {
-                "user_message" if e.msg.get("steer").and_then(Value::as_bool) != Some(true) => {
-                    if let Some(t) = cur.take() {
-                        turns.push(Value::Object(t));
-                    }
-                    let mut t = serde_json::Map::new();
-                    t.insert("seq".into(), json!(e.seq));
-                    t.insert("startedAt".into(), json!(e.at));
-                    t.insert(
-                        "prompt".into(),
-                        json!(short_text(
-                            e.msg.get("text").and_then(Value::as_str).unwrap_or(""),
-                            120
-                        )),
-                    );
-                    t.insert("toolCalls".into(), json!(0));
-                    t.insert("permissions".into(), json!(0));
-                    t.insert("status".into(), json!("running"));
-                    cur = Some(t);
-                    opened = true;
-                }
-                "tool_call" => {
-                    if let Some(t) = cur.as_mut() {
-                        let n = t.get("toolCalls").and_then(Value::as_u64).unwrap_or(0);
-                        t.insert("toolCalls".into(), json!(n + 1));
-                    }
-                }
-                "permission_request" | "permission_auto" => {
-                    if let Some(t) = cur.as_mut() {
-                        let n = t.get("permissions").and_then(Value::as_u64).unwrap_or(0);
-                        t.insert("permissions".into(), json!(n + 1));
-                    }
-                }
-                "usage_update" => {
-                    if let Some(t) = cur.as_mut()
-                        && let Some(u) =
-                            e.msg.pointer("/params/update/used").and_then(Value::as_u64)
-                    {
-                        t.insert("tokens".into(), json!(u));
-                    }
-                }
-                "turn_result" => {
-                    if let Some(t) = cur.as_mut() {
-                        if let Some(id) = e.msg.get("turnId") {
-                            t.insert("turnId".into(), id.clone());
-                        }
-                        t.insert(
-                            "status".into(),
-                            e.msg.get("status").cloned().unwrap_or(json!("completed")),
-                        );
-                        t.insert(
-                            "stopReason".into(),
-                            e.msg.get("stopReason").cloned().unwrap_or(Value::Null),
-                        );
-                        t.insert("endedAt".into(), json!(e.at));
-                        let started = t.get("startedAt").and_then(Value::as_u64).unwrap_or(e.at);
-                        t.insert("wallMs".into(), json!(e.at.saturating_sub(started)));
-                        if let Some(err) = e.msg.get("error") {
-                            t.insert("error".into(), err.clone());
-                        }
-                        // Why a failed turn ended with no answer (`outcome_unknown`: a daemon
-                        // restart cut it short), so a reader tells that from an agent error.
-                        if let Some(detail) = e.msg.get("detail") {
-                            t.insert("detail".into(), detail.clone());
-                        }
-                    }
-                }
-                "turn_end" | "turn_error" => {
-                    // Older logs without turn_result.
-                    if let Some(t) = cur.as_mut()
-                        && t.get("endedAt").is_none()
-                    {
-                        let failed = e.kind == "turn_error";
-                        t.insert(
-                            "status".into(),
-                            json!(if failed { "failed" } else { "completed" }),
-                        );
-                        t.insert(
-                            "stopReason".into(),
-                            e.msg.get("stopReason").cloned().unwrap_or(Value::Null),
-                        );
-                        t.insert("endedAt".into(), json!(e.at));
-                        let started = t.get("startedAt").and_then(Value::as_u64).unwrap_or(e.at);
-                        t.insert("wallMs".into(), json!(e.at.saturating_sub(started)));
-                    }
-                }
-                _ => {}
-            }
-            timing.note(&e, cur.as_mut(), opened);
-            true
-        });
-        if let Some(t) = cur.take() {
-            turns.push(Value::Object(t));
-        }
-        let n = turns.len();
-        turns.into_iter().skip(n.saturating_sub(limit)).collect()
-    }
-
-    /// The seq of the log's last `turn_result`; only those records are parsed.
-    pub(super) fn latest_turn_result(&self, id: &str) -> Result<Option<u64>, RpcError> {
-        let mut latest = None;
-        self.store
-            .scan_kinds(id, &["turn_result"], &mut |e: EventRecord| {
-                latest = latest.max(Some(e.seq));
-                true
-            })
-            .map_err(|e| RpcError::internal(e.to_string()))?;
-        Ok(latest)
+        self.history_folded(session, limit)
     }
 
     /// Lists the temporary folders of sessions this daemon no longer has

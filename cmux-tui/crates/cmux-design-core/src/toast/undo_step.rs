@@ -151,11 +151,18 @@ pub enum Event {
     Redo { manager: String },
     /// The inverse an undo or redo ran returned: the manager's `undo()`/`redo()` ends.
     Finished { manager: String },
-    /// `isTop(of:)` (the toast's `ownsUndoTop`).
+    /// The real `UndoManager` ran this step's `performUndo` while it undoes or redoes (`mode`).
+    /// The app's manager also holds other targets' actions, so the app says which step it ran
+    /// rather than this model popping its own top ([`Event::Undo`]).
+    Performed { step: StepId, mode: Mode },
+    /// `isTop(of:)` (the toast's `ownsUndoTop`). `action_name`: the real manager's
+    /// `undoActionName` (another target's action may be on top); none reads this model's.
     IsTop {
         step: StepId,
         #[serde(default)]
         manager: Option<String>,
+        #[serde(default)]
+        action_name: Option<String>,
     },
 }
 
@@ -275,8 +282,12 @@ impl Undos {
                     stack.mode = Mode::Idle;
                 }
             }
-            Event::IsTop { step, manager } => {
-                let is_top = self.is_top(step, manager.as_deref());
+            Event::Performed { step, mode } => self.performed(step, mode, effects),
+            Event::IsTop { step, manager, action_name } => {
+                let is_top = match action_name {
+                    Some(name) => self.is_top_named(step, manager.as_deref(), &name),
+                    None => self.is_top(step, manager.as_deref()),
+                };
                 effects.push(Effect::Top { step, is_top });
             }
         }
@@ -339,8 +350,32 @@ impl Undos {
         };
         let Some(entry) = entry else { return };
         stack.mode = mode;
+        self.run_from_stack(manager, entry.step, effects);
+    }
+
+    /// The real manager ran `id` while undoing or redoing: its entry leaves the side it ran from.
+    fn performed(&mut self, id: StepId, mode: Mode, effects: &mut Vec<Effect>) {
+        if mode == Mode::Idle {
+            // Not inside an undo or redo: the inverse runs as is (ToastUndoStep.swift:205).
+            return self.run(id, false, effects);
+        }
+        let Some(manager) = self.step(id).and_then(|s| s.manager.clone()) else {
+            return self.run(id, false, effects);
+        };
+        let stack = self.stacks.entry(manager.clone()).or_default();
+        let side = if mode == Mode::Redoing { &mut stack.redo } else { &mut stack.undo };
+        if let Some(at) = side.iter().rposition(|e| e.step == id) {
+            side.remove(at);
+        }
+        stack.mode = mode;
+        self.run_from_stack(&manager, id, effects);
+    }
+
+    /// Runs a step from `manager`'s stack; the manager stays undoing or redoing until the app
+    /// reports [`Event::Finished`] when an effect asks it to.
+    fn run_from_stack(&mut self, manager: &str, id: StepId, effects: &mut Vec<Effect>) {
         let before = effects.len();
-        self.run(entry.step, false, effects);
+        self.run(id, false, effects);
         let finishes = effects
             .get(before..)
             .unwrap_or_default()
@@ -464,12 +499,18 @@ impl Undos {
 
     /// `isTop(of:)`: still to run, registered last, and the top of `manager` by its action name.
     pub fn is_top(&self, id: StepId, manager: Option<&str>) -> bool {
+        let name = manager.and_then(|m| self.stacks.get(m)).map_or("", Stack::undo_action_name);
+        self.is_top_named(id, manager, name)
+    }
+
+    /// `isTop(of:)` with the manager's `undoActionName` as the app read it.
+    pub fn is_top_named(&self, id: StepId, manager: Option<&str>, action_name: &str) -> bool {
         let (Some(step), Some(manager)) = (self.step(id), manager) else { return false };
         let still = step.inverse.is_some()
             || (step.awaits_reply && step.is_empty() && step.requested.is_none());
         if !still || self.newest != Some(id) || step.manager.as_deref() != Some(manager) {
             return false;
         }
-        self.stacks.get(manager).map_or("", Stack::undo_action_name) == step.title
+        action_name == step.title
     }
 }

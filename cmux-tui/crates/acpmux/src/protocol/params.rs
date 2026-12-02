@@ -286,7 +286,10 @@ keyed! {
     /// `_acpmux/peers`.
     PeersParams: [];
     /// `_acpmux/prewarm`.
-    PrewarmParams: ["harness", "cwd", "release", "model", "workspaceId", "credentials", "reserveHome", "wait", "shapes"];
+    PrewarmParams: [
+        "harness", "cwd", "release", "model", "workspaceId", "credentials", "reserveHome", "wait",
+        "shapes", "claudeTeamRoute", "claudeMachineLogin",
+    ];
     /// `_acpmux/process/kill`.
     ProcessKillParams: ["sessionId", "processId", "signal"];
     /// `_acpmux/process/list`.

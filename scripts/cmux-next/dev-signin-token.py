@@ -81,6 +81,10 @@ def credentials_path(home: Path) -> Path:
 
 def seed(session: dict, home: Path) -> Path:
     path = credentials_path(home)
+    # A runner can hold this project path as a non-directory (a dangling symlink or a file an earlier run left behind);
+    # mkdir(exist_ok=True) then raises FileExistsError (run 46450242852). Replace it: this folder only holds the seed.
+    if (path.parent.is_symlink() or path.parent.exists()) and not path.parent.is_dir():
+        path.parent.unlink()
     path.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
