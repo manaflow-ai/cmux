@@ -212,17 +212,14 @@ extension AppServices {
         return RemoteDesktopWatchFeed(name: name, agentActs: agentActs) { connect?(false) }
     }
 
-    /// Draws the branded agent cursor over a Chief's screen: a Linux screen capture does not include it.
+    /// Draws the shared agent cursor over a Chief's screen (a Linux screen capture does not include
+    /// it): it glides from point to point as Computer Use's cursor does.
     @MainActor
     func chiefComputerPointerPainter(chief: @escaping () -> String) -> (CALayer) -> (CGPoint?) -> Void {
         { layer in
-            let session = "chief-computer"
-            let host = AgentCursorLayerHost(hostLayer: layer, color: AgentCursorStack.sessionColor, label: { _ in chief() })
-            return { point in
-                guard let point else { return host.apply(.remove(session: session)) }
-                host.apply(.confine(session: session, bounds: layer.bounds))
-                host.apply(.place(session: session, point: point))
-            }
+            let track = AgentCursorPointerTrack(host: AgentCursorLayerHost(hostLayer: layer, label: { _ in chief() }),
+                                                session: "chief-computer")
+            return { track.show($0, in: layer.bounds) }
         }
     }
 }

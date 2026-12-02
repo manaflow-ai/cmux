@@ -4550,15 +4550,24 @@ bash scripts/ci/app-store-shelf-check.sh
 # crate whose license it does not accept: cmux#59540 added jpeg-encoder (IJG) and the nightly stopped there hours
 # after the merge. cmux-next-guards.yml's rust-notices-tree runs the same command only with full-ci, so a landing
 # head on the affected tier never ran it; this step does (pr_router.py nightly_gate_steps). The inputs are that
-# job's filter.
+# job's filter, plus cmux-rd's release license gate.
+# cmux-rd's license gate (cmux-tui/crates/cmux-rd-host/scripts/release.py license-gate, `cargo metadata` only, no
+# compile) runs here too, for both Linux targets: it stops a cmux-rd whose linked crates include a GPL-only or
+# unlicensed crate that OWN_CRATES does not name. Before, a pull request ran it only when cmux-rd-host's own files
+# changed (its release_features tests); a change elsewhere met it only after the merge (those tests in the post-merge
+# batch, the advisory rd-host macOS check, the channel build, where a stop only leaves cmux-rd out of the published
+# tree, and cmux-rd-release.yml): #70993 linked cmux-build-space, cmux-agent-pane-policy and cmux-unix-socket into
+# cmux-rd through cmux-hub-host's Cargo.toml, and the cmux-tui trees published after it carried no cmux-rd (fixed by
+# #73009).
 [step.rust-notices]
 job = "linux"
 tier = "push"
-# cmux-next-guards.yml's rust-notices-tree bound (25 min) less its checkout; cargo metadata over every workspace.
+# cmux-next-guards.yml's rust-notices-tree bound (25 min) less its checkout; cargo metadata over every workspace,
+# and cmux-rd-host's own lock for its license gate (seconds once its crates are fetched).
 alone = true
 timeout = 1200
 title = "Rust third-party notices (as the nightly generates them)"
-about = "the third-party notices generate from this tree's Rust crates and Swift packages, every license accepted"
+about = "the third-party notices generate from this tree's Rust crates and Swift packages, every license accepted, and cmux-rd's release license gate passes for both Linux targets"
 needs = ["rust"]
 nightly = [
   "nightly.yml:nightly-next-one:Generate third-party notices (cmux-next)",
@@ -4573,12 +4582,20 @@ inputs = [
   "scripts/cmux-next/generate-third-party-notices.sh",
   "scripts/cmux-next/notices/**",
   "Packages/macOS/CmuxNext/Package.resolved",
+  "cmux-tui/crates/cmux-rd-host/scripts/release.py",
 ]
 run = '''
 export RUNNER_TEMP="${RUNNER_TEMP:-$(mktemp -d)}"
+status=0
 CMUX_NOTICES_ALLOW_CARGO=1 CMUX_NOTICES_CACHE="$RUNNER_TEMP/cmux-notices" \
   ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
-  --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees
+  --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees || status=1
+# From cmux-tui/, so cargo takes its rust-toolchain.toml, as the generator's cmux-tui trees do.
+for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+  echo "cmux-rd license gate ($target):"
+  (cd cmux-tui && python3 -I crates/cmux-rd-host/scripts/release.py license-gate --target "$target") || status=1
+done
+exit "$status"
 '''
 
 # cmux-vm-clients.yml's rust job; its sdk job is the step cmux-vm-sdk, and `inputs` is the filter the two jobs
