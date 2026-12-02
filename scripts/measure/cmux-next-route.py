@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Replay a changed file list on the base and current NEXT routers against the same checkout.
+"""Replay the base and current NEXT routing and placement code against one checkout.
 
-Reports wall seconds and GitTree blob reads, and exits nonzero if outputs or reasons differ.
+Both use this checkout's inputs and graph reader. Reports wall seconds and GitTree blob reads,
+and exits nonzero if outputs or reasons differ.
 
-    python3 scripts/measure/cmux-next-route.py --base HEAD^ [PATH ...]
-    cmux-ci run --class light --measurement --ref SHA --script scripts/measure/cmux-next-route.py
+    python3 scripts/measure/cmux-next-route.py --base BASE [PATH ...]
 """
 
 from __future__ import annotations
@@ -12,9 +12,11 @@ from __future__ import annotations
 import argparse
 import cProfile
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
+from types import ModuleType
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,6 +25,17 @@ import cmux_next_route_replay as replay  # noqa: E402
 import git_tree  # noqa: E402
 
 WEB_CHANGE = ["webviews/src/agent-session/acpmux/direct.ts", "webviews/test/agent-pane-cached-chat-open.test.ts"]
+
+
+def measure_base(ref: str, paths: list[str]):
+    # The replay loader pins the router and Swift selector. The daemon router imports placement lazily.
+    path = ROOT / "scripts/ci/affected_jobs.py"
+    source = subprocess.check_output(["git", "show", f"{ref}:{path.relative_to(ROOT)}"], cwd=ROOT)
+    placement = ModuleType("affected_jobs")
+    placement.__file__ = str(path)
+    with mock.patch.dict(sys.modules, affected_jobs=placement):
+        exec(compile(source, placement.__file__, "exec"), vars(placement))
+        return measure(replay.load_router(ROOT, ref), paths)
 
 
 def measure(router: replay.Router, paths: list[str]):
@@ -43,15 +56,17 @@ def measure(router: replay.Router, paths: list[str]):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--base", default="HEAD^", help="git ref of the base router")
+    parser.add_argument("--base", required=True, help="git ref of the base router")
     parser.add_argument("--profile", action="store_true", help="also profile a fresh current router")
     parser.add_argument("paths", nargs="*", help="changed paths (default: a web view source and test)")
     args = parser.parse_args()
     paths = args.paths or WEB_CHANGE
-    before, base_cost = measure(replay.load_router(ROOT, args.base), paths)
+    base_ref = subprocess.check_output(["git", "rev-parse", "--verify", f"{args.base}^{{commit}}"],
+                                       cwd=ROOT, text=True).strip()
+    before, base_cost = measure_base(base_ref, paths)
     after, current_cost = measure(replay.load_router(ROOT, None), paths)
     same = before == after
-    result = {"base_ref": args.base, "paths": paths, "same": same, "base": base_cost, "current": current_cost}
+    result = {"base_ref": base_ref, "paths": paths, "same": same, "base": base_cost, "current": current_cost}
     if not same:
         result.update(before=before, after=after)
     print(json.dumps(result))
