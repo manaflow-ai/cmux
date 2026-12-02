@@ -38,8 +38,10 @@ fn splice(socket: cmux::local_socket::Stream) -> DuplexStream {
     };
     let mut writer = socket;
     // Socket -> circuit.
+    // task-owner: the session circuit; ends on a socket EOF or error, or when the circuit closes.
+    // A thread that cannot start drops its ends, which closes both directions.
     let up = runtime.clone();
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("hub-session-up".into()).spawn(move || {
         let mut buf = vec![0u8; SPLICE_BYTES];
         loop {
             let n = match reader.read(&mut buf) {
@@ -55,7 +57,8 @@ fn splice(socket: cmux::local_socket::Stream) -> DuplexStream {
         let _ = reader.shutdown(std::net::Shutdown::Both);
     });
     // Circuit -> socket.
-    std::thread::spawn(move || {
+    // task-owner: the session circuit; ends when the circuit closes or the socket write fails.
+    let _ = std::thread::Builder::new().name("hub-session-down".into()).spawn(move || {
         let mut buf = vec![0u8; SPLICE_BYTES];
         loop {
             let n = match runtime.block_on(from_circuit.read(&mut buf)) {
@@ -72,6 +75,6 @@ fn splice(socket: cmux::local_socket::Stream) -> DuplexStream {
     ours
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_session_windows_tests.rs"]
 mod tests;

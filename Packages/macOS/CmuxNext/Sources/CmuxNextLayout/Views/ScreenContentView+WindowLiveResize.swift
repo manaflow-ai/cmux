@@ -30,13 +30,19 @@ extension ScreenContentView {
     /// `followers`: the pane contents follow it as a divider drag (a person's resize). Off for the chrome's own motion
     /// (``contentAreaMotionBegan()``), whose contents already do what they do in a spring (`NSView.isInPaneMotion`).
     func windowLiveResizeBegan(followers: Bool = true) {
-        guard windowResizeListeners == nil, window != nil, !isHiddenOrHasHiddenAncestor, !isParkedOrHasParkedAncestor
+        guard windowResizeListeners == nil, let window, !isHiddenOrHasHiddenAncestor, !isParkedOrHasParkedAncestor
         else { return }
         // A divider drag's release still landing hands its contents over to this resize: they hear its end at the end.
         if resizeGesture != .idle { finishResizeGesture() }
         paneFrameNotices.hold(displayedHosts)
-        let listeners = followers ? displayedHosts.flatMap { $0.content.paneResizeGestureFollowers() }
+        // The window's listed followers inside the displayed panes (``PaneResizeGestureFollowers``): no other view is read.
+        var examined = 0
+        let listeners = followers ? (PaneResizeGestureFollowers.listed(in: window)?
+            .followers(under: displayedHosts.map(\.content), examined: &examined) ?? [])
             .map { PaneResizeGestureListener(view: $0) } : []
+        #if DEBUG
+        context.resizeStartExamined = examined
+        #endif
         windowResizeListeners = listeners
         for listener in listeners { listener.view?.paneResizeGestureDidChange(active: true) }
     }

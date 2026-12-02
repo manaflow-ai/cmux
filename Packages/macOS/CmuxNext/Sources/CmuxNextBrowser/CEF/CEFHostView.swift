@@ -96,10 +96,8 @@ final class CEFHostView: NSView {
         window.makeFirstResponder(self)
     }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateBackground()
-    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateBackground() }
+    override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); if superview != nil { updateBackground() } }
 
     override func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
@@ -118,8 +116,12 @@ final class CEFHostView: NSView {
     override func setFrameSize(_ newSize: NSSize) {
         let wasEmpty = bounds.isEmpty
         // Before super, whose frame notice makes the fork's tracker resize the page window: a drag that moves this page
-        // for the first time detaches it now (``CEFTabContentView/pageWillMoveInMotion()``).
-        if newSize != frame.size { (superview as? CEFTabContentView)?.pageWillMoveInMotion() }
+        // for the first time detaches it now (``CEFTabContentView/pageWillMoveInMotion()``). The flight recorder (DEBUG and
+        // bench builds) keeps the page this sends its new size (``ResizeStepTimes/notePage(_:width:height:)``).
+        if newSize != frame.size {
+            (superview as? CEFTabContentView)?.pageWillMoveInMotion()
+            if let browser = layerHosting.browser { ResizeStepTimes.notePage(browser, width: newSize.width, height: newSize.height) }
+        }
         super.setFrameSize(newSize)
         // After super: the fork's tracker resized the page window in the frame notice, so its compositor has the new
         // size the window's resize fence asks for (fork API 32, ``CEFLayerHosting/pageViewResized()``).
@@ -288,7 +290,7 @@ final class CEFHostView: NSView {
     }
 
     override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
+        super.viewDidMoveToWindow(); updateBackground()
         // The fork's tracker re-places the page on this view's frame notices and its ancestors'. A resize drag
         // keeps the pane views' notices for its end (`FrameNoticeHold`): a move they did not post reaches the fork
         // here, once (the window's page update in the same frame then finds the fork's read current).
