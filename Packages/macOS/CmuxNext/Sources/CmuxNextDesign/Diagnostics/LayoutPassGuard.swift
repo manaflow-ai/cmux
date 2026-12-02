@@ -336,11 +336,11 @@ public final class LayoutPassGuard {
                                              countsLayout: Bool) -> @convention(block) (NSView) -> Void {
         { view in
             guard Thread.isMainThread else { return original(view, selector) }
+            let began = CACurrentMediaTime()
+            original(view, selector)
             MainActor.assumeIsolated { // main-proof: checked above
                 let guardian = LayoutPassGuard.shared
-                let began = guardian.firstPass.attributing ? CACurrentMediaTime() : nil
-                original(view, selector)
-                if let began { guardian.attributeLayout(view, began: began, ended: CACurrentMediaTime()) }
+                guardian.attributeLayout(view, began: began)
                 // Only the base implementation feeds the loop detector and existing pass counts.
                 if countsLayout { guardian.record(view) }
             }
