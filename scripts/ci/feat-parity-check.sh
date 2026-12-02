@@ -37,6 +37,9 @@
 #                        --workspace --all-targets --locked --keep-going` of cmux-tui (its tests). It
 #                        shares clippy-changed's warm target. Exit 1 for a compile or lock red, 3
 #                        when the tools could not be set up (no verdict).
+#   tui-artifact-check PROFILE
+#                        cmux-tui-artifacts.yml's parallel check of its shipped musl binaries'
+#                        lead Cargo group. Exit 1 with a source error receipt, 3 for no verdict.
 #   react-doctor BASE    cmux-next-react-doctor.yml `React Doctor (changed React projects)`, required
 #                        on feat-cmux-next: the gate on the projects BASE..HEAD touches.
 #   notices              cmux-next-guards.yml rust-notices-tree's "Generate the Rust notices from
@@ -52,7 +55,7 @@
 # step: outside one (CMUX_CI_STEP_KEY) the script refuses.
 set -euo pipefail
 usage() {
-  echo "usage: feat-parity-check.sh rust-workspace ROOT | swift-portable PKG | clippy-changed BASE | head-check BASE | react-doctor BASE | sdk-rust | sdk-msrv | cef-shim-cpp | web | notices" >&2
+  echo "usage: feat-parity-check.sh rust-workspace ROOT | swift-portable PKG | clippy-changed BASE | head-check BASE | tui-artifact-check PROFILE | react-doctor BASE | sdk-rust | sdk-msrv | cef-shim-cpp | web | notices" >&2
   exit 2
 }
 if [[ -z "${CMUX_CI_STEP_KEY:-}" ]]; then
@@ -68,6 +71,7 @@ case "$mode" in
   rust-workspace | swift-portable | clippy-changed | head-check | react-doctor)
     [[ $# -eq 2 && "$workspace" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && "/$workspace/" != *"/../"* && "/$workspace/" != *"/./"* ]] || usage
     ;;
+  tui-artifact-check) [[ $# -eq 2 && ( "$workspace" == release || "$workspace" == nightly ) ]] || usage ;;
   sdk-rust | sdk-msrv | cef-shim-cpp | web | notices) [[ $# -eq 1 ]] || usage ;;
   *) usage ;;
 esac
@@ -485,6 +489,52 @@ if [[ "$mode" == head-check ]]; then
     first_rc=1  # a compile or lock red, whatever code cargo gave
   fi
   finish
+fi
+if [[ "$mode" == tui-artifact-check ]]; then
+  # Both musl artifacts are required for publication. Check the worker's own
+  # target, with the same Cargo group and release profile as its artifact leg.
+  case "$(uname -s):$(uname -m)" in
+    Linux:x86_64|Linux:aarch64) target="$(uname -m)-unknown-linux-musl" ;;
+    *) exit 3 ;;
+  esac
+  export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
+  unset CMUX_GHOSTTY_SRC
+  ghostty_next || exit 3
+  if ! command -v zig >/dev/null 2>&1; then ./scripts/install-zig-ci.sh || exit 3; fi
+  use_root_cargo cmux-tui || exit 3
+  use_pinned_go "$root" || exit 3
+  export CMUX_TUI_BUILD_COMMIT CMUX_TUI_GHOSTTY_COMMIT CMUX_TUI_DISTRIBUTION_VERSION
+  CMUX_TUI_BUILD_COMMIT="$(git rev-parse HEAD)" || exit 3
+  CMUX_TUI_GHOSTTY_COMMIT="$(git rev-parse HEAD:ghostty-next)" || exit 3
+  CMUX_TUI_DISTRIBUTION_VERSION="0.0.0-r2.sha-$CMUX_TUI_BUILD_COMMIT"
+  cd cmux-tui
+  source ../scripts/lib/rust-targets.sh
+  ensure_rust_targets "$target" || exit 3
+  source ../scripts/ci/cmux-tui-release-profile.sh "$workspace" || exit 3
+  source ../scripts/ci/cmux-tui-linux-lead-packages.sh "$target" || exit 3
+  export CARGO_TARGET_DIR="$root/.build/cmux-tui-artifact-check-target"
+  mkdir -p "$CARGO_TARGET_DIR"
+  log="$(mktemp "$CARGO_TARGET_DIR/check.XXXXXXXX")"
+  trap 'rm -f "$log"' EXIT
+  status=0
+  cargo check --release --locked --target "$target" --message-format=short \
+    "${CMUX_TUI_RELEASE_PROFILE_ARGV[@]}" "${CMUX_TUI_LINUX_LEAD_ARGV[@]}" 2>&1 | tee "$log" || status=$?
+  [[ "$status" -eq 0 ]] && exit 0
+  # Reuse the artifact retry planner's distinction between a Rust source error
+  # and a failed toolchain, dependency download or killed compiler.
+  error="$(python3 -I - "$root" "$log" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/ci"))
+from cmux_tui_linux_retry_plan import compile_error
+
+print(compile_error(Path(sys.argv[2]).read_text(errors="replace")) or "")
+PY
+)" || exit 3
+  [[ -n "$error" ]] || exit 3
+  echo "cmux-tui artifact source error ($target): $error"
+  exit 1
 fi
 if [[ "$mode" == react-doctor ]]; then
   # cmux-next-react-doctor.yml `React Doctor (changed React projects)`, its pull request leg.
