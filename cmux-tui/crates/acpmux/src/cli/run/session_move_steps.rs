@@ -245,7 +245,7 @@ pub(super) async fn move_steps(
     let stage = std::time::Instant::now();
     let of =
         folder::FolderOf { cwd: &cwd, home: &home, target: &target, remote: &remote, args, source };
-    let ahead = folder::stage(&of, o).await;
+    let ahead = folder::stage(&of, o).await?;
     if ahead.is_some() {
         o.stages.add("prestage", stage);
     }
