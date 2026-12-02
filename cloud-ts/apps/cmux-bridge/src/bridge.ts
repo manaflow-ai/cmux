@@ -589,6 +589,8 @@ export class Bridge {
         this.subscribe(s, 0);
         await loaded;
       }
+      // A chat reopened (or cmux restarted) learns again where its thread is.
+      this.announce(s);
     }
     return { ...(await this.sessionState(s)), _meta: this.meta(s) };
   }
