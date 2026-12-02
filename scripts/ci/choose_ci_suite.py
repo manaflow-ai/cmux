@@ -133,6 +133,23 @@ SHARD_LAYOUT_PATHS = (
     "scripts/ci/run-app-host-unit-batches.sh",
 )
 
+# Paths whose effect no name search can map to a suite: the app project (it
+# decides which files compile into which target), a package manifest or lock
+# (it changes what every importer links), a build setting file. A diff that
+# touches one runs every unit suite, as a shard layout change does, because a
+# selection that guessed would be the thing a regression slipped past.
+UNSURE_PATH_RE = re.compile(
+    r"^(?:cmux\.xcodeproj/"
+    r"|Packages/(?:macOS|Shared)/[^/]+/Package\.(?:swift|resolved)$"
+    r"|Package\.(?:swift|resolved)$"
+    r"|[^/]+\.xcconfig$|.*/[^/]+\.xcconfig$)"
+)
+
+
+def unsure_paths(paths: Iterable[str] | None) -> list[str]:
+    """The changed paths the mapping cannot judge; an unreadable diff is not unsure here."""
+    return [path.strip() for path in paths or () if UNSURE_PATH_RE.match(path.strip())]
+
 
 def diff_needs_the_suite(paths: Iterable[str] | None) -> bool:
     """True when the diff contains changes compile admission cannot judge.
@@ -696,6 +713,11 @@ def main(argv: list[str]) -> int:
 
     full = wants_full_suite(args.event_name, args.pull_request_policy, labels)
     layout = shard_layout_changed(args.root, paths, diff)
+    unsure = unsure_paths(paths)
+    if unsure:
+        print(f"note: {unsure[0]} cannot be mapped to suites; running every unit suite "
+              f"(skipped none, {len(unsure)} unsure path(s)).", file=sys.stderr)
+    layout = layout or bool(unsure) and args.event_name == "pull_request"
     unit = layout or wants_unit_suite(args.event_name, args.pull_request_policy, labels, paths)
     opted_out = SUITE_OPT_OUT_LABEL in {label.strip() for label in labels or ()}
     ui_run = args.event_name == "pull_request" and not opted_out
