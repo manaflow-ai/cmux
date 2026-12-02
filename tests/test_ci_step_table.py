@@ -528,9 +528,14 @@ class NightlyGateTest(unittest.TestCase):
         steps = ci_steps.load().steps
         # scripts/cmux-next/* also feeds the pre-push hook's fixtures (web-lint-hook-tests, whose nightly twin is the
         # webview checks), so a script there names both causes.
+        # #70993's paths linked three crates OWN_CRATES did not name into cmux-rd, and release.py is the gate
+        # rust-notices runs for it (cmux-rd's license gate).
         for name, paths in ((["rust-notices"], ["cmux-tui/Cargo.lock"]),
                             (["web-lint-hook-tests", "rust-notices"],
-                             ["scripts/cmux-next/generate-third-party-notices.sh"])):
+                             ["scripts/cmux-next/generate-third-party-notices.sh"]),
+                            (["rust-notices"], ["cmux-tui/crates/cmux-hub-host/Cargo.toml",
+                                                "cmux-tui/crates/cmux-rd-host/Cargo.lock"]),
+                            (["rust-notices"], ["cmux-tui/crates/cmux-rd-host/scripts/release.py"])):
             with self.subTest(paths[0]):
                 self.assertTrue(all(steps[n].nightly for n in name))
                 # The land_gate steps a path also routes run beside the nightly's (next-state-roots scans
@@ -538,6 +543,11 @@ class NightlyGateTest(unittest.TestCase):
                 # the steps with a nightly twin are the nightly's causes.
                 self.assertEqual([n for n in ci_steps.nightly_gate_steps(ci_steps.load(), paths)
                                   if steps[n].nightly], name)
+        # The step those paths route runs cmux-rd's license gate for both Linux targets.
+        run = steps["rust-notices"].run
+        self.assertIn("crates/cmux-rd-host/scripts/release.py license-gate", run)
+        for target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"):
+            self.assertIn(target, run)
 
     def test_a_storage_key_change_runs_the_persisted_formats_registry_on_the_pr_and_the_landing_head(self) -> None:
         # cmux#57474 (cmux.acpmux.modelPickerOrder), #62806 (two newTab keys) and #54956 added a webviews storage key
@@ -734,6 +744,10 @@ def table(steps: str, jobs: str = 'linux = "l"\nadvisory = "a"') -> ci_steps.Tab
 PIPELINE_LAND_TIER_JOBS = ("linux", "web-browser", "ios", "mac")
 PIPELINE_LAND_TIER = "(github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && (contains(github.event.pull_request.labels.*.name, 'ready-to-land') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0')))"
 PIPELINE_LABEL_GUARD = '!(github.event_name == \'pull_request\' && github.event.pull_request.base.ref == \'feat-cmux-next\' && (github.event.action == \'labeled\' || github.event.action == \'unlabeled\') && !contains(fromJSON(\'["full-ci","ready-to-land"]\'), github.event.label.name))'
+# cmux#72470: a pull request never builds the iPhone app. The ios job, its Mac picker ios-runner and its macOS leg
+# ios-macos lead with this, so a push or a dispatch alone reaches the rest of their condition.
+PIPELINE_NO_PULL_REQUEST = "github.event_name != 'pull_request'"
+PIPELINE_NEVER_ON_A_PULL_REQUEST = ("ios-runner", "ios", "ios-macos")
 # The linux job's heavy-at-land switch (CI_PR_LINUX_AT_LAND=1): a ready-to-land head runs it only on the event that
 # adds the label. Unset, the expression reads as PIPELINE_LAND_TIER.
 PIPELINE_LINUX_LAND_TIER = PIPELINE_LAND_TIER.replace(
@@ -2268,15 +2282,18 @@ class PipelineTest(unittest.TestCase):
             if name in pickers:
                 with self.subTest(picker=name):
                     routed = f"inputs.jobs == '' || contains(fromJSON(inputs.jobs), '{pickers[name]}')"
-                    # The picker runs exactly when its job does: the land tier too.
-                    self.assertEqual(job["if"], f"${{{{ ({routed}) && {PIPELINE_HEAVY_LAND_TIER} && {PIPELINE_LABEL_GUARD} }}}}")
+                    # The picker runs exactly when its job does: never on a pull request, the land tier otherwise.
+                    self.assertEqual(job["if"], f"${{{{ {PIPELINE_NO_PULL_REQUEST} && ({routed}) && "
+                                                f"{PIPELINE_HEAVY_LAND_TIER} && {PIPELINE_LABEL_GUARD} }}}}")
+                    self.assertEqual(job["if"], wf["jobs"][pickers[name]]["if"])
                     self.assertFalse([s for s in job["steps"] if "ci/run" in s.get("run", "")])
                     self.assertIn(name, wf["jobs"][pickers[name]]["needs"])
                 continue
             if name in splits:
                 table_job, only = splits[name]
                 with self.subTest(split=name):
-                    self.assertEqual(job["if"], f"${{{{ inputs.jobs == '' || contains(fromJSON(inputs.jobs), '{table_job}') }}}}")
+                    self.assertEqual(job["if"], f"${{{{ {PIPELINE_NO_PULL_REQUEST} && "
+                                                f"(inputs.jobs == '' || contains(fromJSON(inputs.jobs), '{table_job}')) }}}}")
                     runs = [s["run"] for s in job["steps"] if f"ci/run run --job {table_job} " in s.get("run", "")]
                     self.assertEqual(runs, [f'ci/run run --job {table_job} ${{PATHS_FILE:+--paths-file "$PATHS_FILE"}} '
                                             f'--only {" ".join(only)}'])
@@ -2295,7 +2312,8 @@ class PipelineTest(unittest.TestCase):
                     # The land tier (#54886's condition and label guard): runs only at the head handed to land.
                     deferred = "!inputs.defer_web_browser && " if name == "web-browser" else ""
                     tier = PIPELINE_LINUX_LAND_TIER if name == "linux" else PIPELINE_HEAVY_LAND_TIER
-                    self.assertEqual(job["if"], f"${{{{ {deferred}({routed}) && {tier} && {PIPELINE_LABEL_GUARD} }}}}")
+                    never = f"{PIPELINE_NO_PULL_REQUEST} && " if name in PIPELINE_NEVER_ON_A_PULL_REQUEST else ""
+                    self.assertEqual(job["if"], f"${{{{ {never}{deferred}({routed}) && {tier} && {PIPELINE_LABEL_GUARD} }}}}")
                 else:
                     self.assertEqual(job["if"], f"${{{{ {routed} }}}}")
                 runs = [s for s in job["steps"] if f"ci/run run --job {name} " in s.get("run", "")]
