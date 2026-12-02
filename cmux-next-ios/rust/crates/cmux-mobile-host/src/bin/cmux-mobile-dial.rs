@@ -4,7 +4,7 @@
 //!            [--transport webrtc|wireguard]... [--relay-only] [--block-udp]
 //!            [--drop-wireguard] [--proxy-only]
 //!            [--exclude-cgnat] [--bytes N] [--daemon] [--pings N] [--no-turn]
-//!            [--no-turn-prewarm] [--relay]
+//!            [--relay]
 //!
 //! Prints one JSON line per transport: connect time, path, RTT, echo
 //! throughput, and the daemon `identify` answer.
@@ -39,9 +39,7 @@
 //!
 //! As the app does, `GET /v1/ice` runs beside the signaling socket's open
 //! (the device registration, which the app does at sign-in, comes first and
-//! is not timed), and once ICE answers a WireGuard dial's TURN allocation
-//! starts beside the rest of the open (`EarlyTurn`, as a redial's does beside
-//! its reconnect). `--no-turn-prewarm` leaves the allocation to the dial.
+//! is not timed); the dial starts once both have answered.
 //! `ice_fetch_ms` is `/v1/ice`'s time and `connect_ms` the time from its
 //! answer to link up, so `ice_fetch_ms + connect_ms` stays the link up time
 //! (now with ICE and signaling overlapped); `timings` count from the start of
@@ -74,7 +72,6 @@ struct Args {
     daemon: bool,
     pings: usize,
     stock_ice_waits: bool,
-    no_turn_prewarm: bool,
     hold_seconds: f64,
     probe_ms: u64,
     watch_net: bool,
@@ -100,7 +97,7 @@ fn parse() -> Result<Args> {
     let (mut stock_ice_waits, mut block_udp) = (false, false);
     let (mut drop_wireguard, mut proxy_only) = (false, false);
     let (mut bytes, mut pings) = (10 * 1024 * 1024, 20);
-    let (mut no_input_lane, mut no_turn_prewarm) = (false, false);
+    let mut no_input_lane = false;
     let mut turn_ca = None;
     let mut network_probe_ms = 1000;
     let (mut hold_seconds, mut probe_ms, mut watch_net, mut dead_after_ms) = (0.0, 200, false, 0);
@@ -129,7 +126,6 @@ fn parse() -> Result<Args> {
             "--turn-ca" => turn_ca = Some(value()?),
             "--network-probe-ms" => network_probe_ms = value()?.parse()?,
             "--no-input-lane" => no_input_lane = true,
-            "--no-turn-prewarm" => no_turn_prewarm = true,
             "--daemon" => daemon = true,
             "--stock-ice-waits" => stock_ice_waits = true,
             "--hold-seconds" => hold_seconds = value()?.parse()?,
@@ -163,7 +159,6 @@ fn parse() -> Result<Args> {
         daemon,
         pings,
         stock_ice_waits,
-        no_turn_prewarm,
         hold_seconds,
         probe_ms: probe_ms.max(10),
         watch_net,
@@ -232,8 +227,7 @@ async fn run(args: &Args, kind: TransportKind) -> Result<serde_json::Value> {
             },
         ));
     }
-    // `/v1/ice` beside the signaling socket's open, as the app does; the TURN
-    // allocation starts once ICE answers.
+    // `/v1/ice` beside the signaling socket's open, as the app does.
     let ice = async {
         let mut ice_servers = api.ice().await.map(|c| c.ice_servers).unwrap_or_default();
         let ice_fetch = started.elapsed();
@@ -244,15 +238,7 @@ async fn run(args: &Args, kind: TransportKind) -> Result<serde_json::Value> {
             }
             ice_servers.retain(|server| !server.urls.is_empty());
         }
-        let early = if args.no_turn_prewarm {
-            None
-        } else {
-            cmux_mobile_link::dial::EarlyTurn::for_dial(
-                kind,
-                &DialOptions { ice_servers: ice_servers.clone(), ..options.clone() },
-            )
-        };
-        (ice_servers, ice_fetch, early)
+        (ice_servers, ice_fetch)
     };
     let signaling = async {
         let signaling = SignalingClient::connect(&args.base_url, &args.token, &args.team, &device).await;
@@ -260,15 +246,13 @@ async fn run(args: &Args, kind: TransportKind) -> Result<serde_json::Value> {
         timeline.mark("signaling_open");
         signaling.map(|signaling| (signaling, signaled))
     };
-    let ((ice_servers, ice_fetch, early), signaling) = tokio::join!(ice, signaling);
+    let ((ice_servers, ice_fetch), signaling) = tokio::join!(ice, signaling);
     let (signaling, signaled) = signaling?;
     let turn_urls = cmux_mobile_link::dial::turn_url_count(&ice_servers);
     let options = DialOptions { ice_servers, ..options };
     // From ICE's answer, so that ice_fetch_ms + connect_ms is the link up time.
     let mut result =
-        measure(args, kind, signaling, options, early, started + ice_fetch, signaled, ice_fetch, device)
-            .await?;
-    result["turn_prewarm"] = json!(!args.no_turn_prewarm);
+        measure(args, kind, signaling, options, started + ice_fetch, signaled, ice_fetch, device).await?;
     result["ice_beside_signaling"] = json!(true);
     result["ice_fetch_ms"] = json!(millis(ice_fetch));
     result["ice_turn_urls"] = json!(turn_urls);
@@ -298,22 +282,14 @@ async fn measure(
     kind: TransportKind,
     signaling: SignalingClient,
     options: DialOptions,
-    early: Option<cmux_mobile_link::dial::EarlyTurn>,
     connect_from: Instant,
     signaled: Duration,
     ice_fetch: Duration,
     device: String,
 ) -> Result<serde_json::Value> {
     let timeline = options.timeline.clone();
-    let connected = cmux_mobile_link::dial::connect_with_early_turn(
-        &signaling,
-        &args.mac,
-        kind,
-        &options,
-        LinkConfig::default(),
-        early,
-    )
-    .await?;
+    let connected =
+        cmux_mobile_link::dial::connect(&signaling, &args.mac, kind, &options, LinkConfig::default()).await?;
     let connect = connect_from.elapsed();
     if args.hold_seconds > 0.0 {
         let path = format!("{:?}", *connected.path.borrow()).to_lowercase();
@@ -420,7 +396,6 @@ async fn measure(
         "signaling_ms": millis(signaled),
         "connect_ms": millis(connect),
         "timings": marks,
-        "ice_turn_urls": turn_urls,
         "pings": rtts.len(),
         "rtt_ms": {"min": millis(rtts[0]), "median": millis(median), "p95": millis(p95), "max": millis(*rtts.last().unwrap())},
         "first_echo_ms": millis(first_echo),
@@ -498,26 +473,30 @@ async fn hold(
                 if now != last {
                     event(json!({"event": "net-change", "from": last, "to": now, "epoch_ms": epoch_ms()}));
                     last = now;
-                    // As the app (cmux-mobile-link-ffi network_changed_on): roam, and at the same
-                    // time open a new signaling socket, the old one probed beside it
-                    // (`after_network_change`), and rehome onto the new one.
+                    // As the app (cmux-mobile-link-ffi network_changed_on): roam, open a new
+                    // signaling socket and rehome onto it; the old one is probed only when no
+                    // new one opens.
                     let roam = tokio::spawn(cmux_mobile_link::dial::wireguard::network_changed());
                     let current = shared.lock().await.clone();
-                    let open = SignalingClient::connect(&base_url, &token, &team, &device);
-                    use cmux_mobile_link::signaling::{AfterNetworkChange, after_network_change};
-                    match after_network_change(Some(&current), open).await {
-                        AfterNetworkChange::Opened(fresh) => {
+                    match SignalingClient::connect(&base_url, &token, &team, &device).await {
+                        Ok(fresh) => {
                             let moved = cmux_mobile_link::dial::wireguard::rehome(&fresh);
                             event(json!({"event": "rehomed", "sessions": moved, "epoch_ms": epoch_ms()}));
                             current.close();
                             *shared.lock().await = fresh;
                         }
-                        AfterNetworkChange::OldAnswered { .. } => {
-                            event(json!({"event": "signaling-alive", "epoch_ms": epoch_ms()}));
+                        Err(error) if current.probe(Duration::from_secs(1)).await => {
+                            let moved = cmux_mobile_link::dial::wireguard::rehome(&current);
+                            event(json!({
+                                "event": "signaling-alive",
+                                "sessions": moved,
+                                "error": error.to_string(),
+                                "epoch_ms": epoch_ms(),
+                            }));
                         }
-                        AfterNetworkChange::Failed(error) => event(json!({
+                        Err(error) => event(json!({
                             "event": "signaling-failed",
-                            "error": error.map(|e| e.to_string()).unwrap_or_default(),
+                            "error": error.to_string(),
                             "epoch_ms": epoch_ms(),
                         })),
                     }

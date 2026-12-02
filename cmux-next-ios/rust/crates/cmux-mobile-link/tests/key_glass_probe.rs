@@ -43,7 +43,6 @@ fn relay(server: &FakeSignaling, device: &str) -> Option<RelayEndpoint> {
 fn spawn_echo_mac(server: &FakeSignaling, mac: SignalingClient, mac_id: &str) {
     let endpoint = relay(server, mac_id);
     let mac_options = options();
-    mac.accept_early_relay_cue(mac_options.relay_first);
     tokio::spawn(async move {
         while let Some(session) = mac.next_session().await {
             let events = SessionEvents {
@@ -81,12 +80,7 @@ async fn probe(force_relay: bool, keys: usize) -> serde_json::Value {
     spawn_echo_mac(&server, mac, &mac_id);
     let phone_id = uuid::Uuid::new_v4().to_string();
     let phone = SignalingClient::connect(&server.base_url, "user:alice", "team", &phone_id).await.unwrap();
-    let dial_options = DialOptions {
-        force_relay,
-        relay: relay(&server, &phone_id),
-        relay_first: !force_relay && options().relay_first,
-        ..options()
-    };
+    let dial_options = DialOptions { force_relay, relay: relay(&server, &phone_id), ..options() };
     let connected =
         dial::connect(&phone, &mac_id, TransportKind::WireGuard, &dial_options, LinkConfig::default())
             .await
