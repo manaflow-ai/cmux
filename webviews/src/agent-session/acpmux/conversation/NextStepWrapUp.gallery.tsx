@@ -1,45 +1,34 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 // The agent's own wrap-up call (wrapUp.ts, acpmux's `wrap_up` tool) as the next-step box at the end
-// of a turn: a recap of what changed and where things stand, and, when the turn leaves a decision,
-// one question with one or two answers (reference claude/web/october-recap-card). Three looks:
-// box (shipped: the recap muted at the top of the box, then the question and the answers, as
-// Claude desktop), divider (the same box with a hairline between the recap and the question) and
-// split (the recap as plain muted prose above a box that holds only the question). Each with two
-// answers, a yes-or-no question, a recap alone and answered.
+// of a turn that leaves a decision: one question with one or two answers. The call's recap is not
+// drawn: the agent writes it in its answer, above the box. A recap alone draws no box.
 import { componentEntry } from "../../../gallery/format";
 import { chosenAnswer } from "./nextStepAsk";
 import { NextStepCard } from "./NextStepCard";
 import { wrapUpAsk } from "./wrapUp";
 
-type Look = "box" | "divider" | "split";
-type Props = { look: Look; input: Record<string, unknown>; reply?: string };
+type Props = { input: Record<string, unknown>; reply?: string };
 
-const PROSE = "Done. The grid reserves its space now.";
-const RECAP =
-  "Product images now have a width and height, and the grid reserves a 4:5 box while they load, so the product grid no longer shifts. All 14 tests pass, including the new layout shift test.";
+const PROSE =
+  "Done. Product images now have a width and height, and the grid reserves a 4:5 box while they load. All 14 tests pass.";
+const RECAP = "The grid reserves its space now.";
 const CHOICES = { recap: RECAP, ask: "Should I open a PR for this?", actions: ["Yes, open PR", "Not now"] };
 const YES_NO = { recap: RECAP, ask: "Should I also fix the same shift on the cart page?" };
-const ALONE = { recap: RECAP };
 
-function WrapUpInPane({ look, input, reply }: Props) {
+function WrapUpInPane({ input, reply }: Props) {
   const ask = wrapUpAsk({
     title: "mcp__acpmux__wrap_up",
     status: "completed",
     inputSummary: JSON.stringify(input),
   } as Parameters<typeof wrapUpAsk>[0])!;
-  const shown = look === "split" && ask.question ? { ...ask, recap: undefined } : ask;
   return (
     <div
       className="acpmux-shell acpmux-next-step-gallery"
-      data-next-step-look={look}
       style={{ flexDirection: "column", justifyContent: "flex-end", gap: 12, padding: 16 }}
     >
       <p style={{ margin: 0, color: "var(--agent-text)" }}>{PROSE}</p>
-      {look === "split" && ask.question && ask.recap && (
-        <p style={{ margin: 0, color: "var(--agent-muted)" }}>{ask.recap}</p>
-      )}
       <NextStepCard
-        ask={shown}
+        ask={ask}
         answer={reply === undefined ? undefined : chosenAnswer(ask, reply)}
         onAnswer={() => Promise.resolve()}
         registerKey={() => () => undefined}
@@ -48,9 +37,9 @@ function WrapUpInPane({ look, input, reply }: Props) {
   );
 }
 
-const variant = (look: Look, input: Record<string, unknown>, reply: string | undefined, note: string) => ({
+const variant = (input: Record<string, unknown>, reply: string | undefined, note: string) => ({
   note,
-  props: { look, input, reply },
+  props: { input, reply },
 });
 
 export default componentEntry({
@@ -65,13 +54,8 @@ export default componentEntry({
   styles: () => Promise.all([import("../styles.css"), import("./NextStepCard.gallery.css")]),
   load: async () => WrapUpInPane,
   variants: {
-    "box-choices": variant("box", CHOICES, undefined, "Shipped: the recap muted on top, the question, two answers."),
-    "box-yes-no": variant("box", YES_NO, undefined, "Shipped: a question with no answers gets Yes and Not now."),
-    "box-recap-only": variant("box", ALONE, undefined, "Shipped: nothing to decide, the recap alone."),
-    "box-answered": variant("box", CHOICES, "Yes, open PR", "Shipped: answered, the recap stays above the answer."),
-    "divider-choices": variant("divider", CHOICES, undefined, "Alternative: a hairline between recap and question."),
-    "divider-recap-only": variant("divider", ALONE, undefined, "Alternative: recap alone."),
-    "split-choices": variant("split", CHOICES, undefined, "Alternative: the recap as prose, the box only asks."),
-    "split-recap-only": variant("split", ALONE, undefined, "Alternative: recap alone."),
+    "box-choices": variant(CHOICES, undefined, "The question and two answers, under the answer."),
+    "box-yes-no": variant(YES_NO, undefined, "A question with no answers gets Yes and Not now."),
+    "box-answered": variant(CHOICES, "Yes, open PR", "Answered: the question and the answer."),
   },
 });

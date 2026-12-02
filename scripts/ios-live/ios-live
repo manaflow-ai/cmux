@@ -399,7 +399,7 @@ signin_host() {
 
 # --- pairs: an always-on Mac and iPhone, paired and signed in -------------------------------------------------------
 # IOS_LIVE_PAIRS (default below): HOST/N, the pairs in the order a take tries them. Each is one GUI user's pair.
-pairs_default="aws-m4pro-7/1"
+pairs_default="aws-m4pro-7/1,cmux10s-mac-mini/1,cmux11s-mac-mini/1"
 pair=""
 pair_held_file="${XDG_CACHE_HOME:-$HOME/.cache}/ios-live/pair-held-$(printf '%s' "$owner" | tr -c 'A-Za-z0-9._-' '_')"
 pair_list() { IFS=', ' read -r -a pairs <<<"${IOS_LIVE_PAIRS:-$pairs_default}"; }
@@ -480,7 +480,8 @@ pair_main() {
     setup)  # setup HOST/N: sign the host in (when it is not), build the pair at the tip and start it
       pair_at "${1:?pair setup HOST/N}"
       host_sh signin-status >/dev/null 2>&1 || signin_host "$host"
-      pair_at "$1"; host_sh pair-up ios-live-pair-keeper ;;
+      # Detached on the host (a cold build of both apps runs past reach's command bound); `pair list` says when it is up.
+      pair_at "$1"; host_sh pair-start ;;
     *) die "ios-live pair [shot|take|beat|release|list|swap|up|tap|type|tree|video|grid|reserve|setup]" ;;
   esac
 }
