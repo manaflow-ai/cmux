@@ -9750,3 +9750,153 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   border-radius: var(--surface-card-radius);
   background: var(--ds-surface-card);
 }
+
+/* Annotations (annotations.ts, CMUX-1143): Comment beside Reply over a selection, its comment field,
+   and the composer's numbered card with its "N annotations" chip (AnnotationsCard.tsx). */
+/* Comment shares Reply's chip look (above), placed beside it. */
+.cv-selection-comment {
+  --cv-selection-reply-veil: 90%;
+  position: fixed;
+  z-index: var(--layer-dropdown);
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4 * var(--ui-px, 1px));
+  height: calc(28 * var(--ui-px, 1px));
+  padding-inline: calc(8 * var(--ui-px, 1px)) calc(12 * var(--ui-px, 1px));
+  border: var(--cmux-hairline, 0.5px) solid var(--acpmux-composer-edge);
+  border-radius: 8px;
+  --glass-tint: color-mix(in srgb, var(--glass-surface) var(--cv-selection-reply-veil), transparent);
+  --glass-backdrop: blur(var(--glass-frost)) saturate(var(--ds-glass-saturation));
+  --glass-elevation: var(--elevation-2);
+  color: var(--agent-text);
+  font-family: var(--cv-font);
+  font-size: var(--text-control);
+  line-height: calc(20 * var(--ui-px, 1px));
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+.cv-selection-comment[data-look="icon"] {
+  width: calc(28 * var(--ui-px, 1px));
+  padding: 0;
+  justify-content: center;
+}
+.cv-selection-comment:hover {
+  background: var(--ds-surface-hover-layer), var(--glass-tint);
+}
+.cv-selection-comment[data-hidden="true"] {
+  visibility: hidden;
+  pointer-events: none;
+}
+.cv-annotation-form {
+  position: fixed;
+  z-index: var(--layer-dropdown);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(6 * var(--ui-px, 1px));
+  width: min(calc(320 * var(--ui-px, 1px)), calc(100% - 16 * var(--ui-px, 1px)));
+  padding: calc(8 * var(--ui-px, 1px));
+  border: var(--cmux-hairline, 0.5px) solid var(--acpmux-composer-edge);
+  border-radius: 10px;
+  --glass-tint: color-mix(in srgb, var(--glass-surface) 96%, transparent);
+  --glass-backdrop: blur(var(--glass-frost)) saturate(var(--ds-glass-saturation));
+  --glass-elevation: var(--elevation-2);
+  color: var(--agent-text);
+  font-family: var(--cv-font);
+  font-size: var(--text-control);
+}
+.cv-annotation-form textarea,
+.cv-annotation-edit {
+  box-sizing: border-box;
+  width: 100%;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.cv-annotation-add {
+  height: calc(24 * var(--ui-px, 1px));
+  padding-inline: calc(10 * var(--ui-px, 1px));
+  border: 0;
+  border-radius: 6px;
+  background: var(--agent-text);
+  color: var(--agent-page-bg, var(--glass-surface));
+  font: inherit;
+}
+.cv-annotation-add:disabled {
+  opacity: 0.4;
+}
+.cv-annotations {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(6 * var(--ui-px, 1px));
+  margin-bottom: calc(6 * var(--ui-px, 1px));
+}
+.cv-annotations-list {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: calc(240 * var(--ui-px, 1px));
+  overflow-y: auto;
+  margin: 0;
+  padding: calc(4 * var(--ui-px, 1px)) calc(8 * var(--ui-px, 1px));
+  list-style: none;
+  border: var(--cmux-hairline, 0.5px) solid var(--acpmux-composer-edge);
+  border-radius: 12px;
+  --glass-tint: color-mix(in srgb, var(--glass-surface) 96%, transparent);
+  --glass-backdrop: blur(var(--glass-frost)) saturate(var(--ds-glass-saturation));
+  color: var(--agent-text);
+  font-family: var(--cv-font);
+  font-size: var(--text-control);
+}
+.cv-annotation {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: calc(8 * var(--ui-px, 1px));
+  padding: calc(6 * var(--ui-px, 1px)) 0;
+}
+.cv-annotation + .cv-annotation {
+  border-top: var(--cmux-hairline, 0.5px) solid var(--acpmux-composer-edge);
+}
+.cv-annotation-index,
+.cv-annotation-label {
+  color: var(--agent-text-secondary, var(--agent-text));
+  opacity: 0.7;
+}
+.cv-annotation-body {
+  min-width: 0;
+}
+.cv-annotation-text {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  margin-bottom: calc(4 * var(--ui-px, 1px));
+}
+.cv-annotation-comment {
+  white-space: pre-wrap;
+}
+.cv-annotation-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(2 * var(--ui-px, 1px));
+}
+.cv-annotations-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4 * var(--ui-px, 1px));
+  height: calc(24 * var(--ui-px, 1px));
+  padding-inline: calc(8 * var(--ui-px, 1px));
+  border: var(--cmux-hairline, 0.5px) solid var(--acpmux-composer-edge);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--agent-text);
+  font: inherit;
+  font-size: var(--text-detail);
+}
+.cv-annotations-chip:hover {
+  background: var(--ds-surface-hover-layer);
+}

@@ -211,6 +211,8 @@ import { outcomeAsk } from "./outcomeAsk.experiment";
 import { withOutcomeAsk } from "./outcomeAsk";
 import type { ComposerEditCommand } from "./composerEditCommand";
 import { ComposerCustomizer } from "./ComposerCustomizer";
+import { AnnotationsCard } from "./conversation/AnnotationsCard";
+import { annotationsOf, annotationsPrompt, clearAnnotations, setAnnotationChat } from "./conversation/annotations";
 
 /// Composer copy: English defaults until the host passes localized labels.
 /// How long the Stop button that replaces Send ignores clicks after a send.
@@ -870,6 +872,9 @@ function ComposerFrame({
 }: Props) {
   acpmuxPerf.render("composer");
   const t = useT();
+  // Comments taken on reply text (SelectionReply.tsx Comment) go to this chat's annotations.
+  const annotationsChat = snapshot.summary?.sessionId || sessionId || "";
+  useEffect(() => setAnnotationChat(annotationsChat), [annotationsChat]);
   // A send held while acpmux starts or reconnects stays in the prompt; this says so (sendWhenReady.ts).
   const heldForHost = useSyncExternalStore(sendsHeldForHost.subscribe, sendsHeldForHost.get);
   // The chat's peer link for the quiet row, as acpmux reports it; null on this Mac (peerLink.ts).
@@ -2270,7 +2275,11 @@ function ComposerFrame({
       setAttachError(t(command.key, { command: command.name }));
       return false;
     }
-    if (!prompt.trim() && placed.attachments.length === 0) {
+    // Comments on reply text (annotations.ts) go before the prompt as quoted context, then clear.
+    const annotationChat = snapshot.summary?.sessionId || sessionId || "";
+    const annotations = isCommand ? [] : annotationsOf(annotationChat);
+    if (annotations.length) placed = { ...placed, text: annotationsPrompt(placed.text, annotations) };
+    if (!prompt.trim() && placed.attachments.length === 0 && !annotations.length) {
       plusDraft.current = undefined;
       return false;
     }
@@ -2314,6 +2323,7 @@ function ComposerFrame({
       sentAt.current = Date.now();
       refocusSend.current = fromSend;
     };
+    if (annotations.length) clearAnnotations(annotationChat);
     if (!(taken instanceof Promise)) {
       clear();
       return true;
@@ -3393,6 +3403,8 @@ function ComposerFrame({
           />,
           findingFiles,
         )}
+      {/* Comments on reply text waiting for the next send (conversation/annotations.ts). */}
+      <AnnotationsCard chat={snapshot.summary?.sessionId || sessionId || ""} />
       {/* The bottom stack's queue slot (bottomStack.css): above the strip, in the layout flow. */}
       <ComposerQueue
         // One per chat: a long queue keeps its fold state across chat switches.
