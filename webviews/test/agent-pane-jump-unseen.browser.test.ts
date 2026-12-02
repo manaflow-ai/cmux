@@ -390,6 +390,7 @@ await requireBrowserLane("agent-pane-jump-unseen.browser.test.ts", async () => {
         try {
           await settleSeen(page);
           const before = chat.readThrough;
+          const seenRequests = chat.seen.length;
           const attaches = chat.attaches;
           for (const socket of sockets) socket.close();
           await page.waitForFunction(() => document.querySelector(".acpmux-scroll") !== null);
@@ -404,6 +405,7 @@ await requireBrowserLane("agent-pane-jump-unseen.browser.test.ts", async () => {
           await frames(page, 8);
           await settleSeen(page);
           expect(chat.readThrough).toBe(before);
+          expect(chat.seen.slice(seenRequests)).toEqual([]);
           const at = await read(page);
           expect(at.jump === "up" && at.shown).toBe(false);
         } finally {

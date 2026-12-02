@@ -1137,55 +1137,59 @@ function TranscriptView({
   // `transcript_per_stream_event` read 2.6 instead of ~1.25 (composer-typing.bench.ts).
   if (acpmuxPerf.enabled) acpmuxPerf.render("transcript:body");
   const scrollRef = useRef({ top: 0, delta: 0 });
-  /// What the scroll handler reads between commits for the soft edges and the rows on screen: the last
-  /// commit's layout, rows, viewport height and lift, and the chat and callback its seen rows go to.
-  const scrollInputs = useRef<{
-    layout?: PlacedLayout;
+  type ScrollInputs = {
+    layout: PlacedLayout;
     rows: readonly AcpmuxRow[];
     height: number;
+    readableHeight: number;
     lift: number;
+    unseen: number;
+    promptAuthor: string | undefined;
     session?: string;
     onSeen?: typeof onSeenRows;
-  }>({ rows: [], height: 0, lift: 0 });
-  /// The rows on screen last told to `onSeenRows`, so a commit or a scroll frame that shows the same rows
-  /// tells nothing.
-  const seenReported = useRef<{ first: number; last: number; rows: readonly AcpmuxRow[]; session?: string }>(undefined);
+  };
+  const scrollInputs = useRef<ScrollInputs>(undefined);
+  const seenReported = useRef<{ first: number; last: number; inputs: ScrollInputs }>(undefined);
   const seenFrame = useRef(0);
-  /// `rowsNow`, `session` and `report` come from the same commit as `onScreen`: a commit passes its own,
-  /// a scroll frame the last commit's (`scrollInputs`), so a range never slices another commit's rows.
-  const reportSeenRows = (
-    onScreen: { first: number; last: number },
-    rowsNow: readonly AcpmuxRow[],
-    session: string | undefined,
-    report: typeof onSeenRows,
-  ) => {
-    if (!report || session === undefined || onScreen.last <= onScreen.first) return;
+  const reportSeenRows = (view: { first: number; last: number }, inputs: ScrollInputs) => {
+    const { rows, session, onSeen, unseen, promptAuthor } = inputs;
+    if (!onSeen || session === undefined || inputs.readableHeight <= 0) return;
     const before = seenReported.current;
     if (
       before &&
-      before.first === onScreen.first &&
-      before.last === onScreen.last &&
-      before.rows === rowsNow &&
-      before.session === session
+      before.first === view.first &&
+      before.last === view.last &&
+      before.inputs.rows === rows &&
+      before.inputs.session === session &&
+      before.inputs.onSeen === onSeen &&
+      before.inputs.unseen === unseen &&
+      before.inputs.promptAuthor === promptAuthor
     )
       return;
-    seenReported.current = { first: onScreen.first, last: onScreen.last, rows: rowsNow, session };
-    report(rowsNow.slice(onScreen.first, onScreen.last));
+    seenReported.current = { ...view, inputs };
+    const candidate = seenThrough(rows, view, unseen, promptAuthor);
+    const beforeSeq = unseen > view.last ? rows[unseen]?.seq : undefined;
+    onSeen(
+      candidate === undefined
+        ? []
+        : rows.slice(view.first, view.last + 1).filter((row) => countsUnseen(row, promptAuthor)),
+      beforeSeq,
+    );
   };
   /// The scroll handler's half of the soft edges and the rows on screen, from the live offset: a scroll frame
   /// that mounts nothing new commits nothing, and these still follow it. Seen rows once a frame at most.
   const paintScrolled = (node: HTMLDivElement) => {
-    const { layout: drawnLayout, height: drawnHeight } = scrollInputs.current;
-    if (!drawnLayout || drawnHeight <= 0) return;
+    const drawn = scrollInputs.current;
+    if (!drawn || drawn.height <= 0) return;
     const top = node.scrollTop - scrollOrigin(node);
-    paintSoftEdges(node, top, drawnLayout.totalHeight - drawnHeight - top, followingRef.current);
-    if (!onSeenRows || seenFrame.current !== 0) return;
+    paintSoftEdges(node, top, drawn.layout.totalHeight - drawn.height - top, followingRef.current);
+    if (!drawn.onSeen || seenFrame.current !== 0) return;
     seenFrame.current = requestAnimationFrame(() => {
       seenFrame.current = 0;
       const live = scrollInputs.current;
-      if (!live.layout || !ref.current) return;
-      const shown = ref.current.scrollTop - live.lift - scrollOrigin(ref.current);
-      reportSeenRows(visibleLayoutRange(live.layout, shown, live.height, 0), live.rows, live.session, live.onSeen);
+      if (!live || !ref.current) return;
+      const top = ref.current.scrollTop - live.lift - scrollOrigin(ref.current) - THREAD_TOP;
+      reportSeenRows(visibleRows(live.layout.geometry, top, top + live.readableHeight), live);
     });
   };
   useEffect(
@@ -4593,9 +4597,6 @@ function TranscriptView({
   const view = visibleLayoutRange(layout, shownTop, height);
   // The rows the reader sees, without the overscan rows mounted for smooth scrolling (#65320's clip below starts here).
   const onScreen = visibleLayoutRange(layout, shownTop, height, 0);
-  useLayoutEffect(() => {
-    reportSeenRows(onScreen, rows, sessionId, onSeenRows);
-  });
   const range = ahead.find((each) => each.first <= view.first && view.first < each.last) ?? view;
   // Rows a viewport either side of the reader also mount, in a deferred render between frames, so a
   // scroll finds them drawn and measured. A jump past them mounts only what it shows.
@@ -7761,10 +7762,6 @@ function TranscriptView({
   };
   // Jump to latest stays shown once far behind, avoiding flicker near the threshold.
   const below = layout.totalHeight - height - (renderScroll.top - origin);
-  useLayoutEffect(() => {
-    scrollInputs.current = { layout, rows, height, lift, session: sessionId, onSeen: onSeenRows };
-    if (ref.current) paintSoftEdges(ref.current, renderScroll.top - origin, below, renderFollowing);
-  });
   // A fold closed at the very bottom pins the view to its end each frame (`beginBottomStackFold`; an open
   // grows down and stops following): a mid-fold render laid out ahead of that pin is not the reader falling
   // behind and must not bring the arrow up (Leo, 2026-11-06: "way too discontinuous", the arrow came up
@@ -7846,23 +7843,22 @@ function TranscriptView({
   const upTarget = upRow >= 0 ? { rowId: rows[upRow]!.id, top: layout.geometry.topAt(upRow) } : undefined;
   const [upBadge] = useState(() => experimentArm(jumpUpBadge));
   const upTurns = drawnControl.kind === "up" && upBadge === "count" ? unseenTurns(rows, unseenIndex) : 0;
-  // What is in view is seen once the reader attends (the client decides that): reported when it
-  // changes, never past an unseen row above the view unless the reader went to the latest (`caughtUp`).
-  const seenCandidate = seenThrough(rows, seenView, caught ? -1 : unseenIndex, promptAuthor);
-  const seenBefore = !caught && unseenIndex > seenView.last ? rows[unseenIndex]?.seq : undefined;
-  // One reporting path owns both the write and the viewport kept for focus return. An empty
-  // report clears the previous viewport when unread rows above prevent advancing the cursor.
-  // Keep the rows themselves: the client knows the newest event of a streamed row whose id
-  // and first seq stay unchanged, and first-open chats still need to establish their cursor.
   useLayoutEffect(() => {
-    if (!onSeenRows || sessionId === undefined) return;
-    onSeenRows(
-      seenCandidate === undefined
-        ? []
-        : rows.slice(seenView.first, seenView.last + 1).filter((row) => countsUnseen(row, promptAuthor)),
-      seenBefore,
-    );
-  }, [onSeenRows, rows, sessionId, seenView.first, seenView.last, seenCandidate, seenBefore, promptAuthor]);
+    const inputs: ScrollInputs = {
+      layout,
+      rows,
+      height,
+      readableHeight,
+      lift,
+      unseen: caught ? -1 : unseenIndex,
+      promptAuthor,
+      session: sessionId,
+      onSeen: onSeenRows,
+    };
+    scrollInputs.current = inputs;
+    if (ref.current) paintSoftEdges(ref.current, renderScroll.top - origin, below, renderFollowing);
+    reportSeenRows(seenView, inputs);
+  });
   // Everything this render drew from the scroll offset, as one key, worked out as the render above
   // works it out (`ahead`, `view`, `onScreen`, `range`, `warmAt`, `flingMount`, `warm`, `history`,
   // `standIns`, `behind`, the soft edges):

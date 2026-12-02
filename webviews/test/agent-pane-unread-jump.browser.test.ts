@@ -72,7 +72,16 @@ await requireBrowserLane("agent-pane-unread-jump.browser.test.ts", async () => {
   const turns = (from: number, count: number) =>
     Array.from({ length: count }, (_, i) => [
       row(`turn-${from + i}-user`, "user", `Check retry case ${from + i}`, { seq: 2 * (from + i) - 1 }),
-      row(`turn-${from + i}-answer`, "assistant", paragraph(from + i), { seq: 2 * (from + i) }),
+      row(
+        `turn-${from + i}-answer`,
+        "assistant",
+        Array(4)
+          .fill(paragraph(from + i))
+          .join("\n\n"),
+        {
+          seq: 2 * (from + i),
+        },
+      ),
     ]).flat();
   /// The reader saw the first fourteen turns.
   const SEEN_THROUGH = 28;
