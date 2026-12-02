@@ -56,6 +56,28 @@ import Testing
         #expect(!spoiled)
     }
 
+    /// A Fit to Phone page claims its size once it adopts the session: the attach ahead
+    /// claimed none, and the page's claimer (which assumes a session starts claiming) is obeyed.
+    @Test func theAdoptingPageClaimsItsSizeAndNothingWasClaimedBefore() async throws {
+        let mac = StreamingMac()
+        mac.daemon.afterAttach = nil
+        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+            DaemonClient(channel: mac.openChannel())
+        }
+        defer { session.stop() }
+        #expect(session.startAhead {})
+        try await waitUntil { session.isAttached }
+        session.resize(columns: 54, rows: 42)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(mac.commands("resize-surface").isEmpty, "a tab nobody opened resized the Mac's pane")
+        session.start { _ in }
+        session.resize(columns: 54, rows: 42)
+        try await waitUntil { !mac.commands("resize-surface").isEmpty }
+        let claim = try #require(mac.commands("resize-surface").last, "the adopting page never claimed its size")
+        #expect(claim["cols"] as? Int == 54)
+        #expect(claim["rows"] as? Int == 42)
+    }
+
     @Test func anAttachAheadLetGoClosesItsChannel() async throws {
         let mac = StreamingMac()
         mac.daemon.afterAttach = nil
