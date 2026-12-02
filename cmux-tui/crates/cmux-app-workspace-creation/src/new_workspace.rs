@@ -67,7 +67,7 @@ pub struct NewWorkspaceDecision {
     pub opens_new_tab_page: bool,
     /// Show and activate.
     pub focus: NewWorkspaceFocus,
-    /// It starts in the folder of the focused terminal or chat.
+    /// It starts in the folder of the focused terminal or chat (a terminal; never the New Tab page).
     pub inherits_cwd: bool,
     /// The app picks a target window (shown, or no window open).
     pub picks_target: bool,
@@ -99,8 +99,6 @@ pub fn decide(spawn: &Spawn, facts: &NewWorkspaceFacts) -> NewWorkspaceDecision 
     }
     let focus = NewWorkspaceFocus::new(facts.focus, facts.activate);
     let show = focus.shows;
-    let inherits_cwd =
-        by_person && !facts.has_machine && facts.inherits_window_cwd && facts.focused_on_home;
     let picks = picks_target(show, facts.has_open_window);
     let target = if picks { facts.target_window.as_deref() } else { None };
     let refused = facts.has_machine && !facts.machine_connected;
@@ -115,6 +113,15 @@ pub fn decide(spawn: &Spawn, facts: &NewWorkspaceFacts) -> NewWorkspaceDecision 
         && !spawn.has_first_chat
         && spawn.first_session.is_none()
         && facts.tabs.opens_first_page(false);
+    // A terminal starts in the focused terminal's or chat's folder. The New Tab page does not: it starts
+    // where the person last sent a message (webviews newtab/startedProject.ts), not in whichever
+    // workspace happens to be selected (Austin 2026-12-01: "instead of cmd N doing it from the last
+    // selected workspace, maybe we just do the last used one instead").
+    let inherits_cwd = by_person
+        && !facts.has_machine
+        && facts.inherits_window_cwd
+        && facts.focused_on_home
+        && !opens_page;
     let holds_page_keys = opens_page && in_source;
     let holds_terminal_keys = !refused
         && by_person

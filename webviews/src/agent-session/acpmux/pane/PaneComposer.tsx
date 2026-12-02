@@ -119,6 +119,7 @@ import type { ComposerPlusExtension, CaptureMode } from "../composerPlusRegistry
 import type { UploadProgressReport, UploadResult } from "../cloudUploads";
 import type { MarkdownFieldHandle } from "../MarkdownField";
 import { commandPlace } from "../commandPlace";
+import { announceChatSent } from "../selectedChatPick";
 import type { Held } from "./paneHeld";
 
 /// A failed worktree start and where (App.tsx `worktreeError`).
@@ -1119,6 +1120,10 @@ export function drawPaneComposer({
               // composer kept for a refused draft sends Persistent once picked. Trust continuation uses
               // ComposerHandle.send(force), never bypassing auth.
               if (authBlock || cloningGitHub) return false;
+              // The chat the person sends in is the one Cmd+N starts as: its place, agent, model and folder
+              // (selectedChatPick.ts). A new chat's first send remembers its folder when it starts (below).
+              if (snapshot.sessionId && !projectDraft && surfaceRef.current !== "quick")
+                announceChatSent(snapshot.sessionId);
               // A send to this pane's own chat that nothing else takes first (Cloud start or wake, sandbox, folder
               // trust, held fork, Start Agent, View Only): it leaves the composer at once and waits in the pane, in
               // order, for acpmux or earlier sends. (A still-attaching file never holds it: composer/sendBehind.ts,
