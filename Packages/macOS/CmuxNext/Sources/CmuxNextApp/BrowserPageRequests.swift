@@ -88,8 +88,12 @@ final class BrowserPageRequests: BrowserTabDelegate {
     /// Pages created by an engine for a daemon tab that is still being
     /// created, by the new tab's surface. `TabContentCache` takes them.
     private var adoptions: [SurfaceID: any BrowserTab] = [:]
-    /// The wait of a background tab's page for its daemon tab's record (``mountPage(on:)``).
+    /// The wait of a background tab's page for its daemon tab's record (``mountPage(on:daemon:)``).
     private var pageMounts: [SurfaceID: Task<Void, Never>] = [:]
+    /// How long a background tab's page waits for its record (a tab closed or refused before it appeared).
+    static let pageMountLimit: Duration = .seconds(30)
+    /// The clock of that bound (a test's own).
+    var pageMountClock: any Clock<Duration> = ContinuousClock()
     /// Adopted pages that closed before their daemon tab existed (an
     /// extension's chrome.tabs.remove right after chrome.tabs.create).
     /// Weak: a page closed by its user (already uninstalled) lands here too
@@ -358,7 +362,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         let address = child == nil ? (url?.absoluteString ?? "about:blank") : BrowserNewTabPage.blankURL
         WorkspaceHandlers.show(.browser(WorkspaceFirstBrowserTab(url: address, engine: choice.engine, profileID: profile), profile: room) { [weak self] _, created in
             await browserTabs.opened(choice, created.surface, on: daemon)
-            if let child { await self?.adopt(child, surface: created.surface) }
+            if let child { await self?.adopt(child, surface: created.surface, on: daemon) }
         }, services: services, newWindow: newWindow, window: window)
     }
 
@@ -427,7 +431,8 @@ final class BrowserPageRequests: BrowserTabDelegate {
                 let surface = try await openers.open(opener, foreground: !background, in: pane, browserTabs: browserTabs) { after in
                     try await browserTabs.open(choice, in: pane, url: address, profile: profile, activate: !background, after: after)
                 }
-                if let child { self?.adopt(child, surface: surface) } else if background { self?.mountPage(on: surface) }
+                let daemon = self?.services?.daemon(for: pane)
+                if let child { self?.adopt(child, surface: surface, on: daemon) } else if background { self?.mountPage(on: surface, daemon: daemon) }
                 return nil
             } catch {
                 child?.close()
@@ -447,7 +452,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
     /// `page` belongs to the daemon tab on `surface`. When that tab's page
     /// was already created (the tree arrived before the create reply), the
     /// adopted page replaces it.
-    func adopt(_ page: any BrowserTab, surface: SurfaceID) {
+    func adopt(_ page: any BrowserTab, surface: SurfaceID, on daemon: DaemonService? = nil) {
         guard let services else { page.close(); return }
         if let index = closedBeforeAdoption.firstIndex(where: { $0.page === page }) {
             // The page closed while its tab was created: no ghost tab.
@@ -458,7 +463,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
             services.cache.replacePage(of: tab, with: page)
         } else {
             adoptions[surface] = page
-            mountPage(on: surface)
+            mountPage(on: surface, daemon: daemon)
         }
     }
 
@@ -468,17 +473,32 @@ final class BrowserPageRequests: BrowserTabDelegate {
     /// then its title and favicon); it never reads "New Tab" (Lawrence 2026-12-02: a Command-click's tab showed
     /// its bare address, then New Tab, and loaded nothing a person could see until it was selected). A hidden page
     /// loads at its engine's background priority and takes no focus.
-    func mountPage(on surface: SurfaceID) {
+    /// `daemon`: the machine whose pane holds the tab (a surface id is its daemon's own), the local one by default.
+    func mountPage(on surface: SurfaceID, daemon: DaemonService? = nil) {
         guard let services else { return }
-        if let tab = services.locateTab(surface: surface) { _ = services.cache.browser(for: tab); return }
+        let store = (daemon ?? services.daemon).store
+        if let tab = store.tab(surface: surface) { return mount(tab) }
         pageMounts[surface]?.cancel()
-        pageMounts[surface] = Task { @MainActor [weak self] in
-            for await found in ObservationStream({ services.locateTab(surface: surface) != nil }) where found {
+        let wait = Task { @MainActor [weak self] in
+            for await found in ObservationStream({ _ = store.tabListRevision; return store.tab(surface: surface) != nil }) where found {
                 self?.pageMounts[surface] = nil
-                if let tab = services.locateTab(surface: surface) { _ = services.cache.browser(for: tab) }
+                if let tab = store.tab(surface: surface) { self?.mount(tab) }
                 return
             }
         }
+        pageMounts[surface] = wait
+        // A tab whose record never comes (closed or refused first) is not waited for past the bound.
+        let clock = pageMountClock
+        Task { @MainActor [weak self] in
+            try? await clock.sleep(for: Self.pageMountLimit)
+            if self?.pageMounts[surface] == wait { self?.pageMounts.removeValue(forKey: surface)?.cancel() }
+        }
+    }
+
+    private func mount(_ tab: TabModel) {
+        guard let services, tab.kind == .browser else { return }
+        titleAttention.awaitsFirstTitle(tab.id)
+        _ = services.cache.browser(for: tab)
     }
 
     /// A background tab's link text (`linkTitles`): read from its page now, while the link is there.
@@ -491,7 +511,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         }
         guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         let titles = linkTitles
-        Task { @MainActor in titles.note(await BrowserLinkText.text(for: url, in: page), for: url) }
+        Task { @MainActor in titles.note(await page.linkText(for: url), for: url) }
     }
 
     /// Selects the live browser tab of `pane` that ``BrowserTabMatch`` picks for `url` (#17444); never for a background open.

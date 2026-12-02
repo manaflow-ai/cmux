@@ -327,7 +327,8 @@ final class PaneController: SurfacePresenter, PresentablePane {
                 item.profileBadge = state.map { services.browserProfiles.tabBadge(for: tab, workspaceID: ownWorkspace?.id, roomBrowserProfile: $0.roomBrowserProfileID) }
                     ?? services.browserProfiles.tabBadge(for: tab, workspaceID: ownWorkspace?.id, room: nil)
                 if services.cache.pageRequests.titleAttention.marks(tab, selected: stripSelection == tab.id, in: services.cache) { item.isUnread = true }
-                if let link = services.cache.pageRequests.linkTitles.title(for: tab.url, showing: item.title, untitled: Strings.untitledBrowser) { item.title = link }
+                if services.cache.existingBrowser(tab.id)?.tab.state.isLoading == true,
+                   let link = services.cache.pageRequests.linkTitles.title(for: tab.url, showing: item.title, untitled: Strings.untitledBrowser) { item.title = link }
             }
             browserIcon(key: tab.id, recordFavicon: incognito ? nil : tab.faviconURL, recordURL: tab.url, known: (tab, incognito)).apply(to: &item)
             item.audio = BrowserTabAudio.badge(services.cache.existingBrowser(tab.id)?.tab.state)

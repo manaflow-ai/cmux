@@ -414,7 +414,7 @@ final class CEFPaneHost {
     func adoptChromiumTab(browser: Int32, disposition: BrowserNewTabDisposition = .foregroundTab, bounds: CGRect? = nil,
                           url: String? = nil) {
         // The spare window has no pane to announce it to: the tab that takes it adopts it.
-        if let spare = runtime.spareWindowHolding(self) { return spare.park(browser, disposition: disposition, bounds: bounds) }
+        if let spare = runtime.spareWindowHolding(self) { return spare.park(browser, disposition: disposition, bounds: bounds, url: url) }
         let opener = visibleTab ?? tabs.last
         if disposition == .popup { return adoptPopup(browser: browser, bounds: bounds, opener: opener) }
         let tab = CEFTab(id: .random(), profile: key.profile, host: self, runtime: runtime)
@@ -431,9 +431,11 @@ final class CEFPaneHost {
         // Chromium, not us, drives its document, so its page area is its own.
         tab.reachedFirstRealPage(settled: true)
         tab.replayEarlyEvents()
-        // A window.open's tab has no address yet (its opener's renderer starts the load later): it shows where it
-        // goes, loading, from now, so its tab is never made as a blank page ("New Tab", Lawrence 2026-12-02).
-        if let url = url.flatMap(URL.init(string:)) { tab.startsAdoptedLoad(to: url) }
+        // A background window.open's tab has no address yet (its opener's renderer starts the load later): it shows
+        // where it goes, loading, from now, so its tab is never made as a blank page ("New Tab", Lawrence 2026-12-02).
+        // A foreground tab is shown at once and takes Chromium's own address (and the same-pane reuse never closes a
+        // window.open the page holds a handle to).
+        if disposition == .backgroundTab, let url = url.flatMap(URL.init(string:)) { tab.startsAdoptedLoad(to: url) }
         tab.inheritDelegates(from: opener)
         // Chromium made a foreground tab this window's active tab, and a page window draws its active tab: the
         // opener's pane, its tab still selected, showed the new page (blank while it loads) until the new tab's own

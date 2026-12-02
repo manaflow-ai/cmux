@@ -269,6 +269,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored var firstCommittedURL: URL?
     /// An adopted page's one commit check (`CEFPaneHost.adoptPlaceholder`): its deadline, which the first commit cancels.
     @ObservationIgnored var adoptedCommitCheck: DemandTimer?
+    /// The address this tab showed from its adoption (``startsAdoptedLoad(to:)``) until a document commits.
+    @ObservationIgnored var adoptedAddress: URL?
     /// The first address the tab was asked to load, before any redirect: the page the app opened it for
     /// (``BrowserExternalApps/noteFlowPage(_:)``), which a redirect may never commit.
     @ObservationIgnored var firstRequestedURL: URL?
@@ -563,14 +565,27 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         machine.apply(.started(id, url: url))
     }
 
-    /// A tab Chromium made for a page's link or window.open (`CEFPaneHost.adoptChromiumTab`) shows where it goes
-    /// and loads from its adoption, before Chromium's first load event names it: Chromium is on its way there.
-    /// Chromium's own load events carry it from there; a tab that already reported a load keeps it.
+    /// A background tab Chromium made for a page's link or window.open (`CEFPaneHost.adoptChromiumTab`) shows where
+    /// it goes and loads from its adoption, before Chromium's first load event names it: Chromium is on its way
+    /// there. Only a web address (an about:, data: or javascript: target may report no load). Chromium's own load
+    /// events carry it from there; a tab that already reported a load keeps it. Until a document commits, the address
+    /// follows Chromium's visible entry (``withdrawsAdoptedAddress(loading:visible:)``).
     func startsAdoptedLoad(to url: URL) {
-        guard !isClosed, state.url == nil, !state.isLoading else { return }
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), !isClosed, state.url == nil, !state.isLoading else { return }
         let id = makeNavigationID()
         navigation = id
+        adoptedAddress = url
         machine.apply(.started(id, url: url))
+    }
+
+    /// Chromium's rule for a page-opened tab's address before its first commit (`GetVisibleEntry`): it shows the
+    /// pending address only while the opener has not touched the new window's empty document. A load state that no
+    /// longer shows it, or a load that ends with no document, takes the adopted address back, so an opener that
+    /// writes into the window and stops its load never shows its content under the address it asked for.
+    func withdrawsAdoptedAddress(loading: Bool, visible: String) {
+        guard adoptedAddress != nil, !loading || visible.isEmpty else { return }
+        adoptedAddress = nil
+        machine.apply(.pendingAddressWithdrawn)
     }
 
     /// The placeholder hands its browser to the page that takes it (`CEFPaneHost.adoptPlaceholder`): this tab

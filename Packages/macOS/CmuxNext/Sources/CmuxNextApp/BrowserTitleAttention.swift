@@ -13,6 +13,13 @@ final class BrowserTitleAttention {
     /// The last title each background tab showed, with its URL.
     private var seen: [String: (url: String?, title: String)] = [:]
     private var marked: Set<String> = []
+    /// Background tabs whose page loads now (`BrowserPageRequests.mountPage`) and has not named itself yet: the
+    /// strip shows a stand-in title (the address or the link's text) first, and the page's own first title is not
+    /// news. One per tab, gone at that first title or when the tab is shown.
+    private var awaitingFirstTitle: Set<String> = []
+
+    /// Background tab `key`'s page starts loading before it is shown: its first title marks nothing.
+    func awaitsFirstTitle(_ key: String) { awaitingFirstTitle.insert(key) }
 
     /// Whether browser tab `tab` shows the attention dot; never while
     /// Settings hides attention on tabs. A title that comes while its live
@@ -26,13 +33,15 @@ final class BrowserTitleAttention {
             return false
         }
         guard !selected, !tab.titleText.isEmpty else {
-            if selected { marked.remove(key) }
+            if selected { marked.remove(key); awaitingFirstTitle.remove(key) }
             seen[key] = nil
             return marked.contains(key)
         }
-        // A page's first title after its address stood in for one (a background tab's load) is not news.
-        if let last = seen[key], last.url == tab.url, last.title != tab.titleText, !BrowserAddressTitle.isAddress(last.title, of: last.url),
-           cache.existingBrowser(key)?.tab.state.isLoading != true { marked.insert(key) }
+        if awaitingFirstTitle.contains(key) {
+            // Until the page names itself, its titles are stand-ins (its address, its host).
+            if !BrowserAddressTitle.isAddress(tab.titleText, of: tab.url) { awaitingFirstTitle.remove(key) }
+        } else if let last = seen[key], last.url == tab.url, last.title != tab.titleText,
+                  cache.existingBrowser(key)?.tab.state.isLoading != true { marked.insert(key) }
         seen[key] = (tab.url, tab.titleText)
         return marked.contains(key)
     }
@@ -40,6 +49,7 @@ final class BrowserTitleAttention {
     /// Tab `key` became the selected tab: its dot goes. True when it had one.
     func viewed(_ key: String) -> Bool {
         seen[key] = nil
+        awaitingFirstTitle.remove(key)
         return marked.remove(key) != nil
     }
 }
