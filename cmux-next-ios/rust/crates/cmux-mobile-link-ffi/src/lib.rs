@@ -26,7 +26,6 @@ mod catch_up;
 mod chat_prompt_outbox;
 mod classic_leftovers;
 mod cloud_wake;
-mod machine_chip;
 mod cmux_link;
 mod composer_outbox;
 mod feed_list_edit;
@@ -38,6 +37,7 @@ mod link_side;
 pub mod local_link;
 mod mac_reachability;
 mod mac_screen;
+mod machine_chip;
 mod mailbox_client;
 mod pair_requests;
 mod pane_filter;
@@ -83,7 +83,6 @@ pub use chat_prompt_outbox::{
     ChatPromptOutcome, ChatPromptRequest, ChatPromptTaken, ChatUploadState, ChatUploadedAttachment,
 };
 pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
-pub use machine_chip::{MachineChip, machine_chip};
 pub use cloud_wake::{
     CloudWakeAnswer, CloudWakeHint, CloudWakeIdle, CloudWakeOutcome, cloud_wake_hint, cloud_wake_idle,
     cloud_wake_input, cloud_wake_resumed, cloud_wake_version,
@@ -103,6 +102,7 @@ pub use mac_reachability::{
     mac_recovery_advanced, mac_recovery_combined, mac_recovery_timed_out,
 };
 pub use mac_screen::{MacScreenAnswer, MacScreenDisplay, MacScreenIceServer, MacScreenObserver, MacScreenRd};
+pub use machine_chip::{MachineChip, machine_chip};
 pub use pane_filter::{
     PaneFilter, PaneFilterResult, PaneKind, PaneScope, pane_filter_apply, pane_filter_decode,
     pane_filter_default, pane_filter_encode, pane_filter_shows,

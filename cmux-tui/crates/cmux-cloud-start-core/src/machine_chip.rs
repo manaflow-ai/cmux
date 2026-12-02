@@ -34,11 +34,12 @@ pub enum MachineChipState {
     Leaving,
 }
 
-/// The dot's tint: green, busy, grey, red.
+/// The dot: none at rest (the machine's own icon says it is there), one steady yellow dot for
+/// every busy state (no pulse), grey while asleep or leaving, red on a failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MachineChipDot {
-    Live,
+    None,
     Busy,
     Idle,
     Error,
@@ -104,7 +105,7 @@ pub fn machine_chip_state(facts: &MachineChipFacts<'_>) -> MachineChipState {
 /// The dot for `state`.
 pub fn machine_chip_dot(state: MachineChipState) -> MachineChipDot {
     match state {
-        MachineChipState::Ready => MachineChipDot::Live,
+        MachineChipState::Ready => MachineChipDot::None,
         MachineChipState::Asleep | MachineChipState::Leaving => MachineChipDot::Idle,
         MachineChipState::Failed | MachineChipState::Partial | MachineChipState::MachineFailed => {
             MachineChipDot::Error

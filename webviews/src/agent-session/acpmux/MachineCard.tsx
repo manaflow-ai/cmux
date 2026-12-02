@@ -11,10 +11,9 @@
 // so Continue on is that menu's list), chatgpt/live/sidebar-machine-details-hover-card (the machine
 // and its status dot together at the top) and claude/live/sidebar-project-groups-status-dots (a
 // dot, words only where there is something to read).
-import { WaitSpinner } from "./conversation/WaitSpinner";
 import { useT } from "./i18n";
 import type { MachineCardModel } from "./machineCardModel";
-import { formatNumber, machineSpecsText, machineStatusWord } from "./machineCardText";
+import { machineSpecsText, machineStatusDot, machineStatusWord, machineUsageRows } from "./machineCardText";
 import "./planUsageCard.css";
 import "./machineCard.css";
 
@@ -32,44 +31,26 @@ export function MachineCard({ model }: { model: MachineCardModel }) {
           {specs && <span className="acpmux-machine-card-specs">{specs}</span>}
         </div>
         {model.status && (
-          <span className="acpmux-machine-card-status" data-status={model.status}>
-            <span className="acpmux-machine-card-mark" aria-hidden="true">
-              {model.status === "starting" ? (
-                <WaitSpinner size={12} loading className="acpmux-machine-card-spinner" />
-              ) : (
+          <span
+            className="acpmux-machine-card-status"
+            data-status={model.status}
+            data-dot={machineStatusDot(model.status)}
+          >
+            {/* The machine chip's dot: none while Awake, one steady yellow dot while Waking (never a spinner). */}
+            {machineStatusDot(model.status) !== "none" && (
+              <span className="acpmux-machine-card-mark" aria-hidden="true">
                 <span className="acpmux-machine-card-dot" />
-              )}
-            </span>
+              </span>
+            )}
             {machineStatusWord(model.status, t)}
           </span>
         )}
       </div>
       {usage.kind === "readings" && (
         <ul className="acpmux-plan-usage-rows acpmux-machine-card-usage">
-          {usage.load && (
-            <UsageRow
-              name={t("machineCard.load")}
-              value={t("machineCard.loadValue", {
-                load: formatNumber(usage.load.load),
-                cores: formatNumber(usage.load.cores),
-              })}
-              fraction={usage.load.fraction}
-            />
-          )}
-          {usage.memory && (
-            <UsageRow
-              name={t("machineCard.memory")}
-              value={
-                usage.memory.totalGB !== undefined
-                  ? t("machineCard.memoryFreeOf", {
-                      free: formatNumber(usage.memory.freeGB),
-                      total: formatNumber(usage.memory.totalGB),
-                    })
-                  : t("machineCard.memoryFree", { free: formatNumber(usage.memory.freeGB) })
-              }
-              fraction={usage.memory.fraction}
-            />
-          )}
+          {machineUsageRows(usage, t).map((row) => (
+            <UsageRow key={row.id} name={row.name} value={row.value} fraction={row.fraction} />
+          ))}
         </ul>
       )}
       {usage.kind === "unread" && <p className="acpmux-machine-card-note">{t("machineCard.usageUnread")}</p>}

@@ -448,7 +448,11 @@
        ],
        "cpus": 16,
        "ram": {
-        "freeBytes": 1200000000
+        "freeBytes": 1200000000,
+        "totalBytes": 32000000000
+       },
+       "disk": {
+        "freeBytes": 99
        },
        "pressure": {
         "cores": 10,

@@ -7,12 +7,16 @@ import {
   machineChipDot,
   machineChipState,
   machineChipStateWith,
+  machineChipStatus,
   machineMenuRows,
   machineWhere,
   moveDestinationName,
   shownMachineName,
+  otherMoveTargets,
 } from "./machineChipModel";
 import { isRawMachineId } from "../machineCardText";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const MOVE: MoveView = {
   session: "s",
@@ -85,9 +89,9 @@ test("a finished or cancelled move says nothing; a sleeping machine is paused an
     at: "cloud",
     status: { session_id: "s", home: "cloud", phase: "sleeping", size: { mode: "auto" }, sleep: { mode: "auto" } },
   });
-  expect(machineChipState(sleeping)).toBe("paused");
-  expect(machineChipDot("paused")).toBe("idle");
-  expect(machineChipDot("ready")).toBe("live");
+  expect(machineChipState(sleeping)).toBe("asleep");
+  expect(machineChipDot("asleep")).toBe("idle");
+  expect(machineChipDot("ready")).toBe("none");
 });
 
 test("the app's place names where the chat runs over the page's guess", () => {
@@ -118,8 +122,8 @@ test("an id is never shown as a machine's name; a name that only looks technical
 });
 
 test("with no move and no app status, the account's record of the machine sets the chip's state", () => {
-  expect(machineChipStateWith("ready", "paused")).toBe("paused");
-  expect(machineChipStateWith("ready", "pausing")).toBe("paused");
+  expect(machineChipStateWith("ready", "paused")).toBe("asleep");
+  expect(machineChipStateWith("ready", "pausing")).toBe("asleep");
   for (const stage of ["requesting", "creating", "booting", "connecting", "resuming"])
     expect(machineChipStateWith("ready", stage)).toBe("waking");
   expect(machineChipStateWith("ready", "failed")).toBe("machineFailed");
@@ -181,4 +185,109 @@ test("Cancel names where the move goes, never the machine the chat is leaving, a
   // Coming back: this Mac by name when the move carries none.
   expect(moveDestinationName({ to: "", direction: "toLocal" }, "Studio", "Cloud")).toBe("Studio");
   expect(moveDestinationName({ to: "Studio", direction: "toLocal" }, "Laptop", "Cloud")).toBe("Studio");
+});
+
+test("finishing moves hide Cancel, and status-only moves/failures drive menu rows", () => {
+  const on = { cancel: false, toCloud: false, devices: false, nowhere: false, failed: false, retry: false };
+  const base = { onCloud: false, move: undefined, canMoveToCloud: true, canBringBack: false, devices: 0 };
+  // A move marked finishing cannot be cancelled even if canCancel is still true.
+  expect(
+    machineMenuRows({ ...base, move: { state: "moving", canCancel: true, finishing: true, canRetry: false } }),
+  ).toEqual(on);
+  // Status-only moving (without place.move) still blocks starting another move and offers Cancel when cancellable.
+  expect(
+    machineMenuRows({
+      ...base,
+      status: {
+        session_id: "s",
+        home: "this_mac",
+        phase: "moving",
+        move: { direction: "to_cloud", cancellable: true },
+        size: { mode: "auto" },
+        sleep: { mode: "auto" },
+      },
+    }),
+  ).toEqual({ ...on, cancel: true });
+  // Status-only move_failed (without place.move) shows the failed line and Retry, not Move to Cloud.
+  expect(
+    machineMenuRows({
+      ...base,
+      status: {
+        session_id: "s",
+        home: "this_mac",
+        phase: "move_failed",
+        size: { mode: "auto" },
+        sleep: { mode: "auto" },
+      },
+    }),
+  ).toEqual({ ...on, failed: true, retry: true });
+});
+
+test("otherMoveTargets excludes local and the current machine case-insensitively", () => {
+  const targets = [
+    { id: "local", label: "Studio", kind: "local" as const },
+    { id: "vm-1", label: "Atlas-Box", kind: "cloud" as const },
+    { id: "vm-2", label: "gpu-box", kind: "cloud" as const },
+    { id: "atlas-box", label: "Friendly", kind: "cloud" as const },
+  ];
+  expect(otherMoveTargets(targets, { kind: "cloud", name: "atlas-box" }).map((t) => t.id)).toEqual(["vm-2"]);
+  expect(otherMoveTargets(targets, { kind: "cloud" }, "ATLAS-BOX").map((t) => t.id)).toEqual(["vm-2"]);
+});
+
+// The one table Rust's `machine_chip` runs too (cmux-cloud-start-core machine_chip_tests.rs): the composer chip and
+// Session Info's machine row draw machineChipStatus, so neither can drift from Rust or from the other.
+type ChipCase = {
+  facts: { move?: NonNullable<MoveView["chipState"]>; phase?: string; movingToMac?: boolean; stage?: string };
+  state: string;
+  dot: string;
+};
+const CASES: ChipCase[] = JSON.parse(
+  readFileSync(
+    fileURLToPath(
+      new URL("../../../../../cmux-tui/crates/cmux-cloud-start-core/src/machine_chip_cases.json", import.meta.url),
+    ),
+    "utf8",
+  ),
+).cases;
+
+function placeFor(facts: ChipCase["facts"]): PlaceState | undefined {
+  return placeOf({
+    mode: "cloud",
+    at: "cloud",
+    ...(facts.move
+      ? {
+          move: {
+            session: "s",
+            direction: "toCloud",
+            state: facts.move === "failed" || facts.move === "partial" ? "failed" : "moving",
+            chipState: facts.move,
+            step: "preflight",
+            stepIndex: 0,
+            stepCount: 8,
+          },
+        }
+      : {}),
+    ...(facts.phase
+      ? {
+          status: {
+            session_id: "s",
+            home: "cloud",
+            phase: facts.phase,
+            size: { mode: "auto" },
+            sleep: { mode: "auto" },
+            ...(facts.movingToMac ? { move: { direction: "to_mac" } } : {}),
+          },
+        }
+      : {}),
+  });
+}
+
+test("the chip's status is Rust's machine_chip table, case for case (no dot at rest, steady busy, Asleep)", () => {
+  expect(CASES.length).toBeGreaterThan(20);
+  for (const c of CASES) {
+    const got = machineChipStatus(placeFor(c.facts), c.facts.stage);
+    expect({ facts: c.facts, state: got.state, dot: got.dot }).toEqual({ facts: c.facts, state: c.state, dot: c.dot });
+  }
+  expect(machineChipStatus(undefined, "paused").word).toBe("machineCard.asleep");
+  expect(machineChipStatus(undefined, "ready").word).toBeUndefined();
 });
