@@ -278,6 +278,10 @@ interrupt_hosted_run() {
 cancel_on_interrupt=false
 run_id=""
 run_url=""
+# The jobs whose "Fail fast (cancel the run)" step ran and succeeded, one
+# "name<TAB>url" line each (tests/test_verify_cmux_tui_hosted.py runs it on
+# the jobs of a real fail-fast run).
+fail_fast_jobs_jq='.jobs[] | select(any(.steps[]?; .name == "Fail fast (cancel the run)" and .conclusion == "success")) | [.name, (.url // "")] | @tsv'
 trap cleanup EXIT
 trap 'exit_on_signal 129' HUP
 trap interrupt_hosted_run INT
@@ -512,14 +516,18 @@ exec 3<> "$watch_result_fifo"
   # never to a state that means "not done yet".
   # Whether a job of the run cancelled it (its "Fail fast (cancel the run)" step
   # ran and succeeded). One read, made only for a cancelled run; a read that
-  # fails answers no, which keeps the rescue wait.
+  # fails answers no, which keeps the rescue wait. The job is picked by that
+  # step, not by its conclusion: the job whose step cancels the run ends
+  # "cancelled" itself (runs 46534332673 and 46535330530, 2026-11-30), so a
+  # filter on conclusion "failure" never matched and every fail-fast run waited
+  # out the rescue window as "cancelled outside this script". The answer file
+  # keeps "name<TAB>url" of each such job for the report.
   run_failed_fast() {
     local answer="$temp_dir/fail-fast"
     : > "$answer"
     run_child 60 gh run view --repo "$REPO" "$run_id" --json jobs \
-      --jq '[.jobs[] | select(.conclusion == "failure") | .steps[]? | select(.name == "Fail fast (cancel the run)" and .conclusion == "success")] | length' \
-      > "$answer" 2>/dev/null
-    [[ "$child_status" -eq 0 && "$(head -c 20 "$answer")" =~ ^[1-9] ]]
+      --jq "$fail_fast_jobs_jq" > "$answer" 2>/dev/null
+    [[ "$child_status" -eq 0 && -s "$answer" ]]
   }
   read_run_state() {
     : > "$run_state_file"
@@ -719,6 +727,9 @@ if [[ "$run_conclusion" != "success" ]]; then
     echo "The run was cancelled outside this script and was not re-run within ${rescue_window_seconds}s." >&2
   elif [[ "$run_conclusion" == "failure (fail fast)" ]]; then
     echo "A job failed and cancelled the rest of the run (fail fast; --no-fail-fast runs every job)." >&2
+    while IFS=$'\t' read -r failed_job failed_job_url; do
+      [[ -n "$failed_job" ]] && echo "Failed job: $failed_job ${failed_job_url}" >&2
+    done < "$temp_dir/fail-fast"
   fi
   gh run view --repo "$REPO" "$run_id" --log-failed || true
   exit 1
