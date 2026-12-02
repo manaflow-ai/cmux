@@ -15,11 +15,7 @@ cmuxterm-hq's now_base_reds_per_100.py names a base red's check from base-red-wa
 It also prints each class's narrowest holding range (commits) and, for `late_wide`, how many rows' fix message
 names the late page's job (`--fix-words`): the test of whether taking late pages would name the right check.
 
-    tools/now show now.json > now.json                                # any now.json with base_red_rate.rows
-    lane-gh fetch manaflow-ai/cmuxterm-hq --dir D --branch reconciler-state/base-red-watch --depth 1 --path pages.jsonl
-    git -C D show origin/reconciler-state/base-red-watch:pages.jsonl > pages.jsonl
-    python3 scripts/measure/base_red_no_push_red.py --now now.json --pages pages.jsonl [--repo .] [--json]
-
+See the base-red attribution example in scripts/measure/README.md.
 Reads local git only (`git log --first-parent origin/feat-cmux-next`), no GitHub API.
 """
 

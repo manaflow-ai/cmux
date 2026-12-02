@@ -437,6 +437,18 @@ actions, including doctor refusal and terminal MCP denial.
 | `export-action-surfaces.sh` | Regenerates action surfaces, docs and links (generator). | - | 2026-11-03 | active |
 | `export-settings-artifacts.sh` | Regenerates settings artifacts with the CI-pinned Xcode (generator). | cx-aha.12 | 2026-10-12 | stale |
 
+### Base-red attribution
+
+`base_red_no_push_red.py` explains why a base-red row has no check name. Supply a `now.json`
+snapshot with `base_red_rate.rows` and the matching `pages.jsonl` export from base-red-watch:
+
+```sh
+python3 scripts/measure/base_red_no_push_red.py --now now.json --pages pages.jsonl
+```
+
+Add `--json` for machine-readable output, or `--repo PATH` to read first-parent history from another checkout.
+The script reads only local inputs and Git history; it does not fetch either snapshot.
+
 ## Misc
 
 | name | what it measures | ticket / owner | last touched | status |
