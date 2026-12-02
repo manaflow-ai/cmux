@@ -316,6 +316,12 @@ pub(super) fn manifest() -> Manifest {
             "NAT port mapping undone 2026-12-01; the mapped endpoint reads as a plain one".into(),
         );
     }
+    // The nearby-Mac local hub (2026-11-24 to 2026-12-01) is undone: no hub sends `hubVersion`, and
+    // the Worker never did.
+    manifest.retired.insert(
+        "field:hello#hubVersion".into(),
+        "local hub undone 2026-12-01; a hello's hubVersion is ignored".into(),
+    );
     manifest
 }
 

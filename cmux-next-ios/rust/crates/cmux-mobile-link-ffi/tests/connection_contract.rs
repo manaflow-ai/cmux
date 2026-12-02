@@ -255,8 +255,6 @@ fn every_protocol_version_matches_and_names_its_old_peer_tests() {
         let actual: Option<u32> = match name {
             "WG_VERSION" => Some(cmux_mobile_link::signaling::WG_VERSION),
             "WG_REACH_VERSION" => Some(cmux_mobile_link::signaling::WG_REACH_VERSION),
-            "AD_VERSION" => Some(cmux_mobile_link::local::AD_VERSION),
-            "HUB_VERSION" => Some(cmux_mobile_link::local::HUB_VERSION),
             _ => None,
         };
         assert_eq!(actual.map(u64::from), v["value"].as_u64(), "{name}: bump it here and in iOS");

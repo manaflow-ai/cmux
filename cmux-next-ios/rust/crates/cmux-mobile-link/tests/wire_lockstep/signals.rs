@@ -92,7 +92,6 @@ pub(super) fn names() -> BTreeSet<String> {
                 last_seen_at: Some(serde_json::json!(1)),
                 owner_user_id: Some("user".into()),
             }],
-            hub_version: 1,
         },
         SignalMessage::Presence {
             mac: MacPresence {
