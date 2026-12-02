@@ -224,16 +224,18 @@ def bring_back_test_ids() -> list[str]:
     return ids
 
 
-def run_bring_back_step(listed: list[str], list_status: int = 0, red: str = "") -> tuple[int, str, list[list[str]]]:
+def run_bring_back_step(listed: list[str], list_status: int = 0, red: str = "",
+                        empty: str = "") -> tuple[int, str, list[list[str]]]:
     """The CloudBringBack step run as the workflow runs it (`bash -e` from Packages/macOS/CmuxNext), with a `swift`
-    whose `swift test list` prints LISTED and a hang-sampler wrapper that records each call and fails the one
-    whose filter matches RED. Returns the exit status, stdout and the wrapper calls' arguments."""
+    whose `swift test list` prints LISTED and a hang-sampler wrapper that records each call, prints Swift Testing's
+    summary of one test (of none for the call whose filter matches EMPTY) and fails the one whose filter matches
+    RED. Returns the exit status, stdout and the wrapper calls' arguments."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         step = root / "scripts/ci/cmux-next-steps" / BRING_BACK.name
         step.parent.mkdir(parents=True)
         step.write_text(BRING_BACK.read_text())
-        for helper in ("run_with_timeout.py", "ci_process_tree.py"):
+        for helper in ("run_with_timeout.py", "ci_process_tree.py", "require_swift_test_execution.py"):
             (root / "scripts/ci" / helper).write_text((ROOT / "scripts/ci" / helper).read_text())
         calls = root / "calls"
         wrapper = root / "scripts/cmux-next/swift-test-with-hang-sampler.sh"
@@ -242,7 +244,11 @@ def run_bring_back_step(listed: list[str], list_status: int = 0, red: str = "") 
             "#!/usr/bin/env bash\n"
             f"printf '%s\\0' \"$@\" >> {calls}; printf '\\n' >> {calls}\n"
             'filter="${@: -1}"\n'
-            f'[[ -z "$RED" ]] || ! python3 -c \'import re,sys; sys.exit(0 if re.search(sys.argv[1], sys.argv[2]) else 1)\' "$filter" "$RED" || exit 3\n')
+            'selects() { [[ -n "$1" ]] && python3 -c \'import re,sys; sys.exit(0 if re.search(sys.argv[1], sys.argv[2]) else 1)\' "$filter" "$1"; }\n'
+            # Swift Testing's summary: one test ran, or (EMPTY's filter) none matched.
+            'if selects "$EMPTY"; then echo "✔ Test run with 0 tests passed after 0.001 seconds."; '
+            'else echo "✔ Test run with 1 test in 1 suite passed after 0.001 seconds."; fi\n'
+            '! selects "$RED" || exit 3\n')
         wrapper.chmod(0o755)
         listing = root / "listing"
         listing.write_text("".join(f"{test}\n" for test in listed))
@@ -256,7 +262,7 @@ def run_bring_back_step(listed: list[str], list_status: int = 0, red: str = "") 
         package = root / "Packages/macOS/CmuxNext"
         package.mkdir(parents=True)
         done = subprocess.run(["bash", "-e", f"../../../scripts/ci/cmux-next-steps/{BRING_BACK.name}"], cwd=package,
-                              env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "RED": red, "TMPDIR": tmp},
+                              env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "RED": red, "EMPTY": empty, "TMPDIR": tmp},
                               capture_output=True, text=True)
         records = calls.read_text().split("\n") if calls.exists() else []
         return done.returncode, done.stdout, [r.rstrip("\0").split("\0") for r in records if r]
@@ -312,6 +318,16 @@ class CloudBringBackCases(unittest.TestCase):
         self.assertEqual(len(calls), len(tests))
         self.assertIn(f"Cloud bring-back case failed: {red} (status 3)", stdout)
         self.assertIn(f"::error title=CloudBringBack cases red::1 of {len(tests)}: {red}", stdout)
+
+    def test_a_case_whose_process_ran_no_test_is_a_red(self):
+        # A filter that matched nothing makes `swift test` pass with 0 tests; that is no result, never a pass.
+        tests = bring_back_test_ids()
+        empty = next(test for test in tests if "onlyTheCreatorOwnsATeamMachine" in test)
+        status, stdout, calls = run_bring_back_step(tests, empty=empty)
+        self.assertEqual(status, 1, stdout)
+        self.assertEqual(len(calls), len(tests))
+        self.assertIn(f"::error title=CloudBringBack case ran no test::{empty}: its filter ", stdout)
+        self.assertIn(f"::error title=CloudBringBack cases red::1 of {len(tests)}: {empty}", stdout)
 
     def test_no_list_is_a_red_and_runs_nothing(self):
         for listed, list_status, why in ((bring_back_test_ids(), 1, "swift test list --skip-build exited 1"),

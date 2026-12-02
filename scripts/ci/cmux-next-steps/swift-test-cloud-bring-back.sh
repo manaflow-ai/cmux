@@ -10,10 +10,12 @@
 # test products list (`swift test list --skip-build`), so a test added to the suite runs here with no edit to
 # this file. Until 2026-12-02 this was a fixed list of the 12 tests the suite had on 2026-10-18 (#21612), and
 # the 11 added after that ran in no lane. A list that fails, or that names no CloudBringBackTests test, fails
-# the step: no case ran.
+# the step: no case ran. So does a case whose process ran no test (its filter matched none), which would
+# otherwise read as a pass.
 set -euo pipefail
 list="$(mktemp -t cloud-bring-back-list.XXXXXX)" list_errors="$(mktemp -t cloud-bring-back-list-errors.XXXXXX)"
-trap 'rm -f "$list" "$list_errors"' EXIT
+log="$(mktemp -t cloud-bring-back-case.XXXXXX)"
+trap 'rm -f "$list" "$list_errors" "$log" "$log.skips"' EXIT
 list_status=0
 SWIFT_BACKTRACE=enable=no python3 ../../../scripts/ci/run_with_timeout.py \
   --timeout-seconds "${CMUX_SWIFT_TEST_SUITE_TIMEOUT_SECONDS:-300}" \
@@ -44,10 +46,16 @@ for id in "${cases[@]}"; do
   filter="${filter//(/\\(}"
   filter="^${filter//)/\\)}(\$|/)"
   echo "Running isolated CloudBringBack case: $id"
-  if ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter "$filter"; then
-    :
-  else
-    case_status=$?
+  case_status=0
+  ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter "$filter" \
+    | tee "$log" || case_status=$?
+  # A test that ran or that its traits skipped (the same-tree cmux-tui missing) is a result; a run of no test is not.
+  if (( case_status == 0 )) &&
+      ! python3 ../../../scripts/ci/require_swift_test_execution.py --log "$log" --skip-report "$log.skips" > /dev/null; then
+    case_status=1
+    echo "::error title=CloudBringBack case ran no test::$id: its filter $filter matched no test"
+  fi
+  if (( case_status != 0 )); then
     (( status == 0 )) && status=$case_status
     failed+=("$id")
     echo "Cloud bring-back case failed: $id (status $case_status)"
