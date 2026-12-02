@@ -46,7 +46,8 @@ export function driverConformance(s: Subject) {
         development: false,
         features: [],
         driver: () => driver,
-        env: { ...process.env, ...(made.publicWs ? { CLOUD_TS_PUBLIC_WS: made.publicWs } : {}) },
+        // Only this subject's own public URL: one set for the real-VM subject must not reach the others.
+        env: { ...process.env, CLOUD_TS_PUBLIC_WS: made.publicWs },
       });
     }, stepMs);
 
