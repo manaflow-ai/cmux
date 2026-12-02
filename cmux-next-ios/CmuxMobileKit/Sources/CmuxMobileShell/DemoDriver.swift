@@ -26,7 +26,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["home-pull-refresh", tailscale-phone-off", "tailscale-mac-off", "tailscale-unreachable", "tailscale-no-answer", "tailscale-fallback", "tailscale-tour", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-first-launch-handoff", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-saved-copy", "ws-terminal-composer", "ws-terminal-cancel-send", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "live-screens", "live-attach", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline"]).union(feedClosedTabsNames)
+    nonisolated static let names: Set<String> = Set(["home-pull-refresh", tailscale-phone-off", "tailscale-mac-off", "tailscale-unreachable", "tailscale-no-answer", "tailscale-fallback", "tailscale-tour", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-first-launch-handoff", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-saved-copy", "ws-terminal-composer", "ws-terminal-cancel-send", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "live-screens", "live-attach", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "machine-chip-cloud-awake", "machine-chip-cloud-asleep", "machine-chip-cloud-unread", "machine-chip-cloud-failed", "machine-chip-local"]).union(feedClosedTabsNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -448,6 +448,95 @@ struct DemoDriver {
             shell.tab = .home
             shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
         case "kbd-chat":
+            shell.tab = .home
+            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+        case "machine-chip-cloud-awake", "machine-chip-cloud-asleep", "machine-chip-cloud-unread",
+             "machine-chip-cloud-failed", "machine-chip-local":
+            AgentSessionDirectory.shared.makeSource = { summary in
+                var summary = summary
+                summary.status = .idle
+                let spec = AgentCloudMachineSpec(cpu: 4, memoryMB: 16 * 1024, diskMB: 64 * 1024)
+                let readings = AgentMachineResources(
+                    ramFreeGB: 12.9,
+                    ramTotalGB: 17.18,
+                    diskFreeGB: 60.13,
+                    diskTotalGB: 68.72,
+                    load1: 0.4,
+                    cores: 4
+                )
+                let initialMachine: AgentChatMachineState = switch name {
+                case "machine-chip-cloud-awake":
+                    AgentChatMachineState(
+                        kind: .cloud,
+                        id: "vm-atlas",
+                        name: "atlas-box",
+                        connected: true,
+                        cloudMachine: AgentCloudMachineInfo(id: "vm-atlas", name: "atlas-box", status: .running, size: spec),
+                        resources: readings
+                    )
+                case "machine-chip-cloud-asleep":
+                    AgentChatMachineState(
+                        kind: .cloud,
+                        id: "vm-atlas",
+                        name: "atlas-box",
+                        connected: false,
+                        chipState: .paused,
+                        cloudMachine: AgentCloudMachineInfo(id: "vm-atlas", name: "atlas-box", status: .paused, size: spec)
+                    )
+                case "machine-chip-cloud-unread":
+                    AgentChatMachineState(
+                        kind: .cloud,
+                        id: "0195f1b2-3c4d-7e8f-9a0b-1c2d3e4f5a6b",
+                        name: "0195f1b2-3c4d-7e8f-9a0b-1c2d3e4f5a6b",
+                        connected: true,
+                        cloudMachine: AgentCloudMachineInfo(
+                            id: "0195f1b2-3c4d-7e8f-9a0b-1c2d3e4f5a6b",
+                            name: "",
+                            status: .running,
+                            size: AgentCloudMachineSpec(cpu: 2, memoryMB: 4 * 1024, diskMB: 16 * 1024)
+                        )
+                    )
+                case "machine-chip-cloud-failed":
+                    AgentChatMachineState(
+                        kind: .cloud,
+                        id: "vm-gpu",
+                        name: "gpu-box",
+                        connected: false,
+                        chipState: .machineFailed,
+                        cloudMachine: AgentCloudMachineInfo(
+                            id: "vm-gpu",
+                            name: "gpu-box",
+                            status: .failed,
+                            size: spec,
+                            error: "Start quota reached"
+                        )
+                    )
+                default:
+                    AgentChatMachineState(
+                        kind: .local,
+                        name: "Studio",
+                        localName: "Studio",
+                        connected: true
+                    )
+                }
+                summary.machine = initialMachine
+                let mock = MockAgentSession(summary: summary, richFirstTurn: false, history: true)
+                if name == "machine-chip-cloud-asleep" {
+                    mock.onWakeCloudMachine = { session in
+                        try await Task.sleep(for: .milliseconds(1200))
+                        let running = AgentChatMachineState(
+                            kind: .cloud,
+                            id: "vm-atlas",
+                            name: "atlas-box",
+                            connected: true,
+                            cloudMachine: AgentCloudMachineInfo(id: "vm-atlas", name: "atlas-box", status: .running, size: spec),
+                            resources: readings
+                        )
+                        session.setMachine(running)
+                    }
+                }
+                return mock
+            }
             shell.tab = .home
             shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
         case "kbd-tab":

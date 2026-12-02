@@ -30,7 +30,7 @@ extension AcpmuxHub {
     /// Reads that change nothing on the Mac: safe to ask again on a fresh channel.
     nonisolated static let steadyMethods: Set<String> = [
         "_acpmux/sessions", "_acpmux/watch", "_acpmux/harnesses", "_acpmux/info",
-        "_acpmux/events", "_acpmux/models", "_acpmux/attachment",
+        "_acpmux/events", "_acpmux/models", "_acpmux/attachment", "_acpmux/status",
     ]
 
     /// Failures of the channel or link itself (not the Mac's answer): worth a fresh channel.

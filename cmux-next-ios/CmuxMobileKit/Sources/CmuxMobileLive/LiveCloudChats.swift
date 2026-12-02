@@ -94,6 +94,7 @@ public final class CloudChatRelay {
     init(machine: CloudChatMachine, macID: String) {
         self.machine = machine
         self.macID = macID
+        hub.cloudContext = machine.agentCloudMachineInfo()
         hub.onSubmit = { CloudWakeOnIntent.shared.input(machine: machine.machineID) }
     }
 
@@ -187,10 +188,18 @@ public final class CloudChatRelay {
     public func store(sessionID: String) -> AgentChatStore? {
         guard !isRetired, let session = hub.sessions[sessionID], session.peer == nil else { return nil }
         if let store = stores[sessionID] { return store }
+        let initialCloud = hub.cloudContext ?? machine.agentCloudMachineInfo()
+        let initialMachine = AgentChatMachineState(
+            kind: .cloud,
+            id: initialCloud.id,
+            name: initialCloud.name,
+            connected: hub.isReady && initialCloud.status == .running,
+            cloudMachine: initialCloud
+        )
         let summary = AgentSessionSummary(
             id: session.id, name: session.shownName ?? "", harness: session.harness, agentName: session.harness,
             cwd: session.cwd, workspaceTitle: machine.name, macName: machine.name,
-            status: session.summaryStatus, macID: macID
+            status: session.summaryStatus, macID: macID, machine: initialMachine
         )
         let store = AgentChatStore(source: hub.source(sessionID: sessionID, summary: summary))
         store.boundsMemoryOffScreen()

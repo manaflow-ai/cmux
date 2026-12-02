@@ -2,6 +2,7 @@ import CmuxAgentQuestion
 import CmuxConnectivityTelemetry
 import CmuxMobileAgentChat
 import CmuxMobileArtifacts
+import CmuxMobileChief
 #if os(iOS)
 import CmuxMobileDesign
 #endif
@@ -155,6 +156,18 @@ public final class AcpmuxHub {
     @ObservationIgnored public var transcriptCache: AgentTranscriptCache?
     /// Watch-level events for the Feed: `(sessionId, notification)`.
     @ObservationIgnored public var onWatchEvent: (@MainActor (AcpmuxHub.WatchEvent) -> Void)?
+    /// Cloud machine backing this hub when the hub serves `CloudChatRelay` (`cloud-acpmux`).
+    @ObservationIgnored public var cloudContext: AgentCloudMachineInfo? {
+        didSet { syncOpenSourcesMachineState() }
+    }
+    /// Latest `_acpmux/status` reply (`device` and `peers` with optional health).
+    public private(set) var peerStatusReply = AcpmuxStatusReply()
+    /// Latest Cloud machine inventory (specs, status, spend cap) matched by ID / unique name.
+    public private(set) var cloudMachines: [AgentCloudMachineInfo] = []
+    /// Test/preview override for fetching Cloud machines (`nil` uses `ChiefSources.shared.account`).
+    @ObservationIgnored public var fetchCloudMachines: (@MainActor () async -> [AgentCloudMachineInfo])?
+    /// Test/preview override for waking a Cloud machine (`nil` calls `cloud.machine.start`).
+    @ObservationIgnored public var startCloudMachine: (@MainActor (_ machineID: String, _ teamID: String?) async throws -> Void)?
     /// Signs an Allow or an answer with the phone's approval key
     /// (verify/phone-approvals.md); nil while this phone is not paired.
     @ObservationIgnored public var approver: Approver?
@@ -786,6 +799,98 @@ public final class AcpmuxHub {
         for source in liveSources { source.fullAccessChanged(false) }
     }
 
+    private func handlePeerStateChanged(_ params: JSONValue) {
+        guard let name = params["peer"]?.stringValue ?? params["name"]?.stringValue,
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return }
+        var peer = peerStatusReply.peer(named: name) ?? AcpmuxPeerStatus(name: name)
+        if let connected = params["connected"] {
+            peer.connected = connected == .bool(true)
+            if !peer.connected { peer.health = nil }
+        }
+        if let state = params["state"]?.stringValue {
+            peer.state = state
+        }
+        if let cloudID = params["cloudRegistryId"]?.stringValue, !cloudID.isEmpty {
+            peer.cloudRegistryID = cloudID
+        }
+        peerStatusReply.peers[peer.name] = peer
+        syncOpenSourcesMachineState()
+    }
+
+    func syncOpenSourcesMachineState() {
+        for source in liveSources { source.syncMachineState() }
+    }
+
+    /// Best-effort refresh of `_acpmux/status` (peer health) and `cloud.machine.list` / `.get`
+    /// when the user opens the composer machine card. Failures never disrupt the chat.
+    public func refreshMachineStatus(for sessionID: String? = nil) async {
+        if cloudContext == nil {
+            if let reply = try? await request("_acpmux/status", .object([:]), timeout: .seconds(8)) {
+                peerStatusReply = AcpmuxStatusReply(json: reply)
+            }
+        }
+        if let fetchCloudMachines {
+            cloudMachines = await fetchCloudMachines()
+        } else if let fetched = await defaultFetchCloudMachines() {
+            cloudMachines = fetched
+        }
+        if let sessionID {
+            for source in liveSources(of: sessionID) { source.syncMachineState() }
+        } else {
+            syncOpenSourcesMachineState()
+        }
+    }
+
+    /// Wakes an asleep Cloud machine (`cloud.machine.start`), keeping the popover card open on Waking.
+    public func wakeCloudMachine(machineID: String, teamID: String?) async throws {
+        if let startCloudMachine {
+            try await startCloudMachine(machineID, teamID)
+        } else {
+            guard let account = ChiefSources.shared.account else {
+                throw AcpmuxConnection.RPCError(code: 0, message: "Sign in to wake Cloud machines.", reason: nil)
+            }
+            let key = "start-\(machineID)-\(UUID().uuidString.lowercased())"
+            let data = try await account.mutate("cloud.machine.start", params: ["machine": machineID], key: key, team: teamID, origin: "user")
+            let updated = CloudMachine.list(data).map { $0.agentCloudMachineInfo(teamID: teamID) }
+            for machine in updated {
+                if let index = cloudMachines.firstIndex(where: { $0.id == machine.id }) {
+                    cloudMachines[index] = machine
+                } else {
+                    cloudMachines.append(machine)
+                }
+                if cloudContext?.id == machine.id { cloudContext = machine }
+            }
+        }
+        await refreshMachineStatus()
+    }
+
+    private func defaultFetchCloudMachines() async -> [AgentCloudMachineInfo]? {
+        guard let account = ChiefSources.shared.account else { return nil }
+        if let cloud = cloudContext,
+           let data = try? await account.read("cloud.machine.get", params: ["machine": cloud.id], team: cloud.teamID),
+           let parsed = CloudMachine.list(data).first {
+            let info = parsed.agentCloudMachineInfo(teamID: cloud.teamID)
+            cloudContext = info
+            return [info]
+        }
+        var collected: [AgentCloudMachineInfo] = []
+        var cursor: String?
+        do {
+            repeat {
+                var params: [String: any Sendable] = ["limit": 100]
+                if let cursor { params["cursor"] = cursor }
+                let page = try await account.read("cloud.machine.list", params: params)
+                let batch = try AccountCloud.listItems("machines", in: page).compactMap(CloudMachine.parse)
+                collected += batch.map { $0.agentCloudMachineInfo() }
+                cursor = ((try? JSONSerialization.jsonObject(with: page)) as? [String: Any])?["next_cursor"] as? String
+            } while cursor != nil
+            return collected
+        } catch {
+            return nil
+        }
+    }
+
     private func handle(_ notification: AcpmuxConnection.Notification) {
         // Anything heard from the Mac is the link making progress: a prompt waiting its turn
         // keeps going rather than coming back at a fixed 10 s (Leo, 2026-11-24).
@@ -827,6 +932,8 @@ public final class AcpmuxHub {
         case "_acpmux/permission_pending":
             guard let sessionID, let permissionID = params["permissionId"]?.stringValue, let request = params["request"] else { return }
             onWatchEvent?(.permissionPending(sessionID: sessionID, permissionID: permissionID, request: request))
+        case "_acpmux/peer_state_changed":
+            handlePeerStateChanged(params)
         case "_acpmux/lagged":
             if (params["dropped"]?.numberValue ?? 0) > 0 {
                 droppedSinceWatch = true
@@ -875,7 +982,10 @@ public final class AcpmuxHub {
             onWatchEvent?(.sessionChanged(session, recordKind: kind, seq: seq))
             // The open chat's footer facts (RFD 0130), from the row acpmux decided them on.
             let facts = AgentFooterFacts(composerStatus: value["composerStatus"])
-            for entry in sources[session.id] ?? [] { entry.source?.footerFactsChanged(facts) }
+            for entry in sources[session.id] ?? [] {
+                entry.source?.footerFactsChanged(facts)
+                entry.source?.syncMachineState()
+            }
         }
         if params["kind"]?.stringValue == "permission_resolved" { onWatchEvent?(.permissionResolved(sessionID: session.id)) }
         if params["kind"]?.stringValue == "purged" {
@@ -982,6 +1092,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         self.summary = summary
         records = AcpmuxRecords(sessionID: sessionID)
         restoreKept()
+        syncMachineState()
         if hub.isReady { linkUp() }
     }
 
@@ -2436,6 +2547,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         gapTask = nil
         saveKept()
         emit(.status(.disconnected))
+        syncMachineState()
         // A chat with history catches up again when the link comes back (a new chat stays new).
         if lastSeq > 0 { emit(.historyLoading(true)) }
         // Only a connection's own `initialize` says Full access covers it (`attach` sends it again).
@@ -2476,6 +2588,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     func linkUp() {
         // Prompts a blip held go first, in order.
         flushHeldPrompts()
+        syncMachineState()
         // Kept records still being read: the attach starts once they are in (`restoreKept`).
         guard !attaching, !restoring, let hub, hub.isReady else { return }
         // The Mac could not resolve this chat a moment ago: it is asked again at its time, alone,
@@ -3235,16 +3348,20 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         // Always, unlike a row's: the attach's catch-up is what a new reader starts from.
         if let detail = result["session"] {
+            attachSessionDetail = detail
             let facts = AgentFooterFacts(composerStatus: detail["composerStatus"])
             lastFooterFacts = facts
             emit(.footerFacts(facts))
         }
         emit(.status(summary.status))
+        syncMachineState()
     }
 
     /// The footer facts last sent to the chat: a row that repeats them (each turn event's
     /// `session_changed`) adds nothing to the replay.
     private var lastFooterFacts: AgentFooterFacts?
+    private var lastMachineState: AgentChatMachineState?
+    private var attachSessionDetail: JSONValue?
 
     /// The session's footer facts from its row (`composerStatus.facts`, RFD 0130), sent to the chat
     /// when they changed.
@@ -3252,6 +3369,41 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         guard facts != lastFooterFacts else { return }
         lastFooterFacts = facts
         emit(.footerFacts(facts))
+    }
+
+    func syncMachineState() {
+        guard let hub else { return }
+        guard let next = resolveAcpmuxMachineState(
+            session: hub.sessions[sessionID],
+            attachDetail: attachSessionDetail,
+            summary: summary,
+            cloudContext: hub.cloudContext,
+            statusReply: hub.peerStatusReply,
+            cloudMachines: hub.cloudMachines,
+            isOffline: isOffline
+        ), next != lastMachineState else { return }
+        lastMachineState = next
+        if summary.machine != next { summary.machine = next }
+        emit(.machineChanged(next))
+    }
+
+    public func refreshMachineCard() {
+        guard let hub else { return }
+        Task { @MainActor [weak hub, sessionID] in
+            await hub?.refreshMachineStatus(for: sessionID)
+        }
+    }
+
+    public func wakeCloudMachine() async throws {
+        guard let hub else {
+            throw AcpmuxConnection.RPCError(code: 0, message: "Not connected", reason: nil)
+        }
+        guard let machineID = lastMachineState?.cloudMachine?.id ?? lastMachineState?.id ?? hub.cloudContext?.id,
+              !machineID.isEmpty else {
+            throw AcpmuxConnection.RPCError(code: 0, message: "Missing Cloud machine ID", reason: nil)
+        }
+        let teamID = lastMachineState?.cloudMachine?.teamID ?? hub.cloudContext?.teamID
+        try await hub.wakeCloudMachine(machineID: machineID, teamID: teamID)
     }
 
     /// The session's models (from attach), for the menu after a pick.

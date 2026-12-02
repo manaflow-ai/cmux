@@ -408,6 +408,15 @@ struct ChatComposer: View {
                     if store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty
                         || store.effortOption?.options.isEmpty == false { pickerMenu }
                     Spacer(minLength: 0)
+                    if let machine = store.composerMachine {
+                        ComposerMachineChip(
+                            machine: machine,
+                            isOffline: store.isOffline,
+                            onOpenCard: { store.refreshMachineCard() },
+                            onWakeMachine: { store.wakeCloudMachine() }
+                        )
+                        Spacer(minLength: 0)
+                    }
                     if let usage = store.contextUsage { ContextUsageRing(usage: usage) }
                     // RFD 0130: live counters (or an info mark) opening the Session card; off by default.
                     ComposerFooterFactsView(facts: store.footerFacts, mode: .stored(footerFactsMode))

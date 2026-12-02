@@ -23,6 +23,8 @@ public struct AgentSessionSummary: Hashable, Sendable, Identifiable {
     /// The acpmux session the chat shows when the tab itself names none: a terminal tab's chat
     /// face (Toggle Terminal and Chat), a View Only chat of the session its agent runs.
     public var acpmuxSessionID: String?
+    /// Where the started chat runs (composer machine chip + Cloud card); nil falls back to `macName`.
+    public var machine: AgentChatMachineState?
 
     /// The harness as people name it ("Claude", "Codex", "OpenCode"), never a raw id: the
     /// composer's model menu nests the models under it, as the Mac's does.
@@ -40,10 +42,11 @@ public struct AgentSessionSummary: Hashable, Sendable, Identifiable {
     public init(
         id: String, name: String, harness: String, agentName: String, cwd: String, workspaceTitle: String,
         macName: String, branch: String? = nil, status: Status = .idle, macID: String = "", accountID: String = "",
-        acpmuxSessionID: String? = nil
+        acpmuxSessionID: String? = nil, machine: AgentChatMachineState? = nil
     ) {
         self.id = id
         self.acpmuxSessionID = acpmuxSessionID
+        self.machine = machine
         self.macID = macID
         self.accountID = accountID
         self.name = name
@@ -130,6 +133,8 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// (attach, the chat's own `session_changed`) or a census row's, which leaves out the facts
     /// that repeat the row's fields (``AgentFooterFacts/updated(with:)``).
     case footerFacts(AgentFooterFacts)
+    /// Updated machine metadata / Cloud status / peer health for the composer machine chip.
+    case machineChanged(AgentChatMachineState)
     /// A call the source made for the person failed (refused allow, trust gate, link down).
     case clientError(String)
     /// A prompt that never reached the agent (an attachment upload failed, the
@@ -150,7 +155,7 @@ extension AgentSessionEvent {
     /// the Mac offers), not a change to the chat's turns, ask or queue.
     var isLinkState: Bool {
         switch self {
-        case .historyLoading, .status, .fullAccess, .modelsAvailable, .modesAvailable, .earlierHistory: true
+        case .historyLoading, .status, .fullAccess, .modelsAvailable, .modesAvailable, .earlierHistory, .machineChanged: true
         default: false
         }
     }
@@ -325,6 +330,10 @@ public protocol AgentSessionSource: AnyObject {
     /// The chat reached the oldest turn it shows: read the page before it, delivered as
     /// ``AgentSessionEvent/earlierPage(_:hasEarlier:)``. Sources that hold the whole history do nothing.
     func loadEarlierHistory()
+    /// Refreshes live machine state / Cloud specs / health when the composer machine card opens.
+    func refreshMachineCard()
+    /// Wakes a sleeping Cloud machine from its composer card while keeping the card open.
+    func wakeCloudMachine() async throws
 
     // Chat polish parity (the Mac's copy rows, Session Info, bookmarks, permissions, Event
     // Inspector and Replay Conversation). Sources without one throw `AgentFeatureUnavailable`.
@@ -362,6 +371,8 @@ extension AgentSessionSource {
     public var isStarting: Bool { false }
     public var awaitsFirstPrompt: Bool { false }
     public var isOffline: Bool { false }
+    public func refreshMachineCard() {}
+    public func wakeCloudMachine() async throws {}
 }
 
 extension AgentSessionSource {

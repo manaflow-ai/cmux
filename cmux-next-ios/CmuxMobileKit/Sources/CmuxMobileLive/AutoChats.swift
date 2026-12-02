@@ -333,7 +333,45 @@ public final class AutoChatSource: AgentSessionSource {
         records = AcpmuxRecords(sessionID: row.id)
         summary = AgentSessionSummary(id: row.id, name: row.name, harness: row.harness, agentName: row.harness,
                                       cwd: "", workspaceTitle: row.repo?.name ?? "", macName: AutoChatWords.cloud,
-                                      branch: row.repo?.branch, status: .ready)
+                                      branch: row.repo?.branch, status: .ready,
+                                      machine: Self.machineState(for: row, isOffline: false))
+    }
+
+    private static func machineState(for row: AutoChatRow, isOffline: Bool) -> AgentChatMachineState? {
+        switch row.place {
+        case .cloud, .comingBack:
+            AgentChatMachineState(
+                kind: .cloud,
+                name: AutoChatWords.cloud,
+                connected: !isOffline,
+                chipState: isOffline ? .reconnecting : .ready
+            )
+        case .resuming:
+            AgentChatMachineState(
+                kind: .cloud,
+                name: AutoChatWords.cloud,
+                connected: false,
+                chipState: .waking
+            )
+        case .onMac:
+            AgentChatMachineState(
+                kind: .local,
+                name: AutoChatWords.onMac,
+                connected: !isOffline,
+                chipState: isOffline ? .reconnecting : .ready
+            )
+        case .noMachine:
+            AgentChatMachineState(
+                kind: .cloud,
+                name: AutoChatWords.cloud,
+                connected: false,
+                chipState: .machineFailed
+            )
+        case .idle:
+            row.inCloud
+                ? AgentChatMachineState(kind: .cloud, name: AutoChatWords.cloud, connected: false, chipState: .paused)
+                : AgentChatMachineState(kind: .local, name: AutoChatWords.onMac, connected: !isOffline, chipState: isOffline ? .reconnecting : .ready)
+        }
     }
 
     /// The chat from its first record, then what arrives. A second reader replaces the first.
@@ -427,6 +465,9 @@ public final class AutoChatSource: AgentSessionSource {
         if batch.offline != isOffline {
             isOffline = batch.offline
             continuation.yield(.status(batch.offline ? .disconnected : .ready))
+            if let machine = Self.machineState(for: row, isOffline: isOffline) {
+                continuation.yield(.machineChanged(machine))
+            }
         }
         let events = batch.records.flatMap { records.map($0) }
         if !events.isEmpty {
@@ -457,6 +498,9 @@ public final class AutoChatSource: AgentSessionSource {
         guard row != self.row else { return }
         self.row = row
         if summary.name != row.name { summary.name = row.name }
+        if let machine = Self.machineState(for: row, isOffline: isOffline) {
+            continuation?.yield(.machineChanged(machine))
+        }
         changed(row)
     }
 }

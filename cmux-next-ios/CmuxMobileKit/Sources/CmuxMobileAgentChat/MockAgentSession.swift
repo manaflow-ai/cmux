@@ -45,6 +45,9 @@ public final class MockAgentSession: AgentSessionSource {
     public var chunkSize = 6
     public var chunkDelay: Duration = .milliseconds(16)
 
+    public var onRefreshMachineCard: (@MainActor (MockAgentSession) -> Void)?
+    public var onWakeCloudMachine: (@MainActor (MockAgentSession) async throws -> Void)?
+
     public init(
         summary: AgentSessionSummary, richFirstTurn: Bool = true, history: Bool = true,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -53,6 +56,19 @@ public final class MockAgentSession: AgentSessionSource {
         self.richFirstTurn = richFirstTurn
         self.history = history
         self.sleep = sleep
+    }
+
+    public func refreshMachineCard() {
+        onRefreshMachineCard?(self)
+    }
+
+    public func wakeCloudMachine() async throws {
+        try await onWakeCloudMachine?(self)
+    }
+
+    public func setMachine(_ machine: AgentChatMachineState) {
+        summary.machine = machine
+        emit(.machineChanged(machine))
     }
 
     public func events() -> AsyncStream<AgentSessionEvent> {

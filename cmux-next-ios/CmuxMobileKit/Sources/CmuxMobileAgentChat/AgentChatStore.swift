@@ -207,6 +207,62 @@ public final class AgentChatStore {
     /// The session's quiet metadata as acpmux decides it (`composerStatus.facts`, RFD 0130): the
     /// composer's counters and Session card (``ComposerFooterFactsMode``).
     public private(set) var footerFacts = AgentFooterFacts()
+    /// Live machine state for the composer machine chip + Cloud card.
+    public private(set) var machine: AgentChatMachineState?
+    public private(set) var isWakingOptimistically = false
+    public private(set) var wakeError: String?
+
+    /// Where this started chat runs, merged with optimistic waking / wake errors for the composer chip.
+    public var composerMachine: AgentChatMachineState? {
+        guard !isNewChat else { return nil }
+        guard var resolved = machine ?? summary.machine ?? fallbackMachineFromSummary else { return nil }
+        if isWakingOptimistically {
+            resolved.isWaking = true
+            resolved.wakeError = nil
+        } else if let wakeError, !wakeError.isEmpty {
+            resolved.wakeError = wakeError
+        }
+        return resolved
+    }
+
+    private var fallbackMachineFromSummary: AgentChatMachineState? {
+        if let factMachine = footerFacts.facts.first(where: { $0.kind == .machine })?.text, !factMachine.isEmpty {
+            return AgentChatMachineState(
+                kind: .local,
+                name: factMachine,
+                localName: summary.macName.isEmpty ? factMachine : summary.macName,
+                connected: summary.status != .disconnected && !isOffline
+            )
+        }
+        guard !summary.macName.isEmpty else { return nil }
+        return AgentChatMachineState(
+            kind: .local,
+            name: summary.macName,
+            localName: summary.macName,
+            connected: summary.status != .disconnected && !isOffline
+        )
+    }
+
+    /// Asks the source to refresh live Cloud machine status/specs/health when the machine card opens.
+    public func refreshMachineCard() {
+        source.refreshMachineCard()
+    }
+
+    /// Wakes a sleeping Cloud machine while keeping the popover card open cleanly on Waking.
+    public func wakeCloudMachine() {
+        guard !isWakingOptimistically else { return }
+        wakeError = nil
+        isWakingOptimistically = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await source.wakeCloudMachine()
+            } catch {
+                self.isWakingOptimistically = false
+                self.wakeError = UserFacingError.message(error)
+            }
+        }
+    }
     /// The chat opened on its newest history only: older records stay on the Mac, so the
     /// first turn shown is not where the session started (``AgentSessionEvent/earlierHistory(_:)``).
     public private(set) var hasEarlierHistory = false
@@ -1254,6 +1310,15 @@ public final class AgentChatStore {
             assign(\.modes, ACPMode.phoneChoices(offeredModes, current: currentModeID, fullAccess: on))
         case .footerFacts(let next):
             assign(\.footerFacts, footerFacts.updated(with: next))
+        case .machineChanged(let next):
+            if let status = next.cloudMachine?.status, status != .paused && status != .pausing {
+                isWakingOptimistically = false
+                wakeError = nil
+            } else if next.isWaking {
+                isWakingOptimistically = false
+                wakeError = nil
+            }
+            assign(\.machine, next)
         case .status(let status):
             setStatus(status)
             if status != .disconnected, wantsBookmarks { loadBookmarks() }
