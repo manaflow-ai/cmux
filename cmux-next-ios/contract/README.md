@@ -34,7 +34,7 @@ A version bump that leaves the fixture behind fails `every_protocol_version_matc
 | Mac asleep / offline | presence "offline" closes a live link; an open retries forever | scenario `Mac asleep…`; reachability cases `Mac asleep…`; ConnectivityMatrixTests |
 | Mac silent, listed online | probe failure closes instead of keeping a standby | scenario `Mac silent while listed online…`; reachability `listed online, the dial got no answer` |
 | network change | a live link redialed instead of roamed (row 11), a dial left on a dead path | scenario `network change…`; LiveTests `networkChangeRoamsWithoutRedialing`, `changesDuringARoamWaitForItAndRoamOnceMore`; NetworkPathFilterTests |
-| background / foreground | a short stay redialed, a long one closing first | scenarios `background…` (three) |
+| background / foreground | a return that keeps a link left across suspension, or a dial in flight not restarted | scenarios `background…` (two) |
 | media | a `MediaState` iOS does not map, media left on after a drop | scenarios `browser media…`, `a dead link's late events…` |
 | status words | Rust resolves a kind the view cannot show, or the words change | ConnectionContractCopyTests |
 | the whole flow on devices | anything above, end to end | FlowSuite `reconnect-after-drop` (pair_e2e), now selected by any change to the link, FFI, host, protocol or the Swift link sources |

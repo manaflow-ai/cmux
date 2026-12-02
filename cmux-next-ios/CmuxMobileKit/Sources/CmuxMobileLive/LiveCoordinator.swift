@@ -141,8 +141,6 @@ public final class LiveCoordinator {
     /// (`followForegroundNotification`): the scene's `.active` a frame or more later is a repeat.
     @ObservationIgnored private var foregroundedEarly = false
     @ObservationIgnored private var foregroundObserver: NSObjectProtocol?
-    /// When the scene last went to the background (ContinuousClock counts the suspension).
-    @ObservationIgnored private var backgroundedAt: ContinuousClock.Instant?
     /// Major connectivity incidents of a cmux team account, for the team's Slack (PROTOCOL.md
     /// "Connectivity incidents"); idle for everyone else.
     @ObservationIgnored let incidents: ConnectivityIncidentReporter
@@ -1333,7 +1331,6 @@ public final class LiveCoordinator {
     public func background() {
         isBackgrounded = true
         foregroundedEarly = false
-        backgroundedAt = ContinuousClock.now
         incidents.appActive(false)
         for session in sessions.values { session.link.send(.background) }
         discovery.pause()
@@ -1385,20 +1382,13 @@ public final class LiveCoordinator {
         await incidents.signOut()
     }
 
-    /// App foreground: keep the links a short suspend left alive, replace stale ones, refresh presence.
+    /// App foreground: immediately replace stale links and refresh presence.
     public func foreground() {
         // `willEnterForeground` already resumed this return.
         if foregroundedEarly {
             foregroundedEarly = false
             return
         }
-        let away = backgroundedAt.map { ContinuousClock.now - $0 }
-        backgroundedAt = nil
-        foreground(after: away)
-    }
-
-    /// `away` is how long iOS kept the app away; nil (no background seen) redials every link.
-    func foreground(after away: Duration?) {
         isBackgrounded = false
         incidents.appActive(true)
         log.info("foreground: \(String(describing: self.link.phase), privacy: .public)")
@@ -1410,8 +1400,7 @@ public final class LiveCoordinator {
         presence?.backgrounded = false
         presence?.kick()
         discovery.resume()
-        // How long iOS kept the app away decides whether the links are kept (LinkMachine.shortSuspend).
-        for session in sessions.values { session.link.send(away.map { .resumed(after: $0) } ?? .resume) }
+        for session in sessions.values { session.link.send(.resume) }
         #if canImport(CmuxMobileLinkFFI)
         pairRequests.foreground()
         catchUpOnForeground()

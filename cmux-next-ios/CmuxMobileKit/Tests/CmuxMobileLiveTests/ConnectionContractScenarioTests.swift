@@ -60,9 +60,7 @@ import Testing
         case "foreground": return machine.handle(.foreground)
         case "network_changed": return machine.handle(.networkChanged)
         case "mac_signaled": return machine.handle(.macSignaled)
-        case "resumed":
-            let ms = (step["away_ms"] as? NSNumber)?.int64Value ?? 0
-            return machine.handle(.resumed(after: .milliseconds(ms)))
+        case "resume": return machine.handle(.resume)
         case "link":
             // A dead link's events carry the generation before the current one.
             let gen = step["stale"] as? Bool == true ? generation - 1 : generation

@@ -635,38 +635,6 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
         return Rig(live: live, mac: mac, clock: clock, session: session, chat: chat, pick: pick)
     }
 
-    /// Leo, 2026-11-22: "shit shouldnt somehow instantly dissipate after i navigate away for like
-    /// one second". A 1 s app switch keeps the link: with the Mac's answers held (no round trip
-    /// yet), the same link, pairing, chats, daemon channel and chat are all still there, so the
-    /// first key and the first frame cost no round trip. The old `.resume` closed the link here
-    /// and every one of these waited for the chain `reconnectChainAfterForeground` measures.
-    @Test func shortResumeKeepsTheLinkWithNoRoundTrip() async throws {
-        let rig = try await rig()
-        defer { rig.stop() }
-        let (live, mac, session, chat) = (rig.live, rig.mac, rig.session, rig.chat)
-        let kept = try #require(session.link.link) as AnyObject
-        let serial = session.workspaces.connectionSerial
-        var lines: [String] = []
-        for _ in 0..<20 {
-            mac.lockstep.hold()
-            live.background()
-            live.foreground(after: .seconds(1))
-            #expect((session.link.link as AnyObject?) === kept, "a 1 s resume replaced the link")
-            #expect(session.workspaces.connectionSerial == serial, "a 1 s resume unbound the workspaces")
-            #expect(session.workspaces.daemon != nil, "a key typed now would throw no-link")
-            #expect(session.pairingState == .paired)
-            #expect(session.acpmux.isReady)
-            #expect(chat.turns.contains { $0.id == "l0" })
-            // The quick probe's pong comes back in one round trip; the link stays.
-            mac.lockstep.roundTrip()
-            mac.lockstep.release()
-            #expect((session.link.link as AnyObject?) === kept)
-        }
-        lines.append(#"RESUME_KEEP {"away_s":1,"n":20,"round_trips_to_input":0,"round_trips_to_frame":0,"redials":0}"#)
-        print(lines[0])
-        Attachment.record(lines.joined(separator: "\n"), named: "resume-keep.txt")
-    }
-
     /// Leo, 2026-11-24: back from another app, "the like multi-second long reattach where like
     /// the entire thing is somehow grayed out". The reconnect starts at UIKit's
     /// `willEnterForeground` (before the first frame), and the scene's `.active` after it is a
@@ -675,12 +643,18 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
         let rig = try await rig()
         defer { rig.stop() }
         let (live, session) = (rig.live, rig.session)
-        let kept = try #require(session.link.link) as AnyObject
-        let serial = session.workspaces.connectionSerial
+        let suspended = try #require(session.link.link) as AnyObject
         live.background()
         #expect(session.link.isBackgrounded)
         live.willEnterForeground()
         #expect(!session.link.isBackgrounded, "the reconnect waited for the scene's .active")
+        // The return replaces the link kept across the suspension (`.resume`).
+        try await waitFor("the redial after the return") {
+            (session.link.link as AnyObject?).map { $0 !== suspended } == true && session.pairingState == .paired
+                && session.acpmux.isReady && session.workspaces.daemon != nil
+        }
+        let kept = try #require(session.link.link) as AnyObject
+        let serial = session.workspaces.connectionSerial
         live.foreground()
         live.willEnterForeground()
         #expect((session.link.link as AnyObject?) === kept, "the repeat replaced the link")
@@ -725,8 +699,8 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
                 mac.lockstep.hold()
                 live.background()
                 marks.mark("resume")
-                // A suspend iOS ended the link of: `.resume` replaces it (a short one keeps it).
-                live.foreground(after: nil)
+                // A suspend iOS ended the link of: `.resume` replaces it.
+                live.foreground()
                 // Main-actor marks: each counts once its old state was seen gone.
                 var sawUnpaired = false
                 var sawNotReady = false
@@ -792,10 +766,9 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
     /// the fake Mac 80 ms away (40 ms each way): per app switch, whether the chat kept its content,
     /// how long the first typed key takes to reach the Mac's daemon (through the terminal's `send`
     /// path, retried every 5 ms while it throws no-link), the round trips that took, and the links
-    /// dialed. The away time is injected (`foreground(after:)`), never slept: the link machine
-    /// decides on it alone. Each row runs twice in the same process: `base` is the pre-fix return
-    /// (`foreground(after: nil)` sends `.resume`, which redials every link, the path every return took
-    /// before), `after` is the return with its away time. Asserts only that the key lands.
+    /// dialed. The away time is not slept: every return sends `.resume`, which redials every
+    /// link whatever the time away, so a row's `away_s` only names it. Asserts only that the key
+    /// lands.
     ///
     /// Two clocks per key: `first_key_*` to the Mac's daemon (it includes the fake wire's 40 ms
     /// one way, a fixed floor no app change moves), and `key_on_link_*` to the key's bytes on the
@@ -820,7 +793,7 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
         }
         var report: [String] = []
         let rows: [(away: Int, duress: Bool)] = [(1, false), (5, false), (30, false), (300, false), (1, true), (30, true)]
-        for mode in ["base", "after"] { for row in rows {
+        for mode in ["resume"] { for row in rows {
             var keyMillis: [Double] = []
             var linkMillis: [Double] = []
             var roundTrips: [Double] = []
@@ -840,7 +813,7 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
                 mac.resetKey()
                 let dialsBefore = mac.dials
                 live.background()
-                live.foreground(after: mode == "base" ? nil : .seconds(row.away))
+                live.foreground()
                 let start = ContinuousClock.now
                 // The screen's model, read on every pass until the key lands: never cleared.
                 var contentKept = pre.allSatisfy { id in chat.turns.contains { $0.id == id } }
@@ -939,7 +912,7 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
 /// terminal is bound to a new connection, or after 3 s), reconnects (links dialed), and the
 /// channel payload bytes the phone received (with the duress stream's share).
 ///
-/// Suspension is modeled, not slept: the away time is injected (`foreground(after:)`), and a
+/// Suspension is modeled, not slept: every return redials (`.resume`) whatever the time away, and a
 /// process suspended for `pathDiesAfter` or longer finds its link stalled: from the moment it
 /// left, nothing crosses it either way and nothing closes it (a carrier's UDP NAT mapping or the
 /// Mac's session gone while the phone sent no keepalive). The coordinator's clock follows wall
@@ -1021,7 +994,7 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
     static func model(_ away: Away, _ reentry: Reentry) -> String {
         let link: String
         if away.seconds == nil { link = "relaunch: new coordinator on the saved snapshot, keys and identity" }
-        else if reentry == .shareSheet { link = "no suspension (the sheet is in-process): link live, foreground(after: nil) only" }
+        else if reentry == .shareSheet { link = "no suspension (the sheet is in-process): link live, foreground() only" }
         else if away.seconds! >= pathDiesAfter { link = "suspended past the path's life: link stalled, never closed" }
         else { link = "suspended: link alive" }
         switch reentry {
@@ -1142,13 +1115,13 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
                 case let seconds?:
                     if reentry == .shareSheet {
                         start = .now
-                        live.foreground(after: nil)
+                        live.foreground()
                     } else {
                         live.background()
                         // Frozen past the path's life: the link died while the phone sent nothing.
                         if seconds >= Self.pathDiesAfter { mac.currentLink?.stall() }
                         start = .now
-                        live.foreground(after: .seconds(seconds))
+                        live.foreground()
                         if reentry == .notificationTap {
                             chat = AgentChatStore(source: session.acpmux.source(sessionID: "s1", summary: Self.summary))
                         }

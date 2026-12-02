@@ -137,24 +137,14 @@
       ]
     },
     {
-      "name": "background a moment: keep the link and probe it",
+      "name": "background and back: the link kept across suspension is closed and redialed",
       "behaviour": "background-foreground",
       "steps": [
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
         {"do": "background", "phase": "connected", "effects": []},
-        {"do": "resumed", "away_ms": 5000, "phase": "connected", "effects": ["quickProbe"]}
-      ]
-    },
-    {
-      "name": "background two minutes: redial with the old link kept beside it",
-      "behaviour": "background-foreground",
-      "steps": [
-        {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
-        {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
-        {"do": "background", "phase": "connected", "effects": []},
-        {"do": "resumed", "away_ms": 120000, "phase": "connecting", "effects": ["keepStandby", "dial"]},
-        {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": ["closeStandby"]}
+        {"do": "resume", "phase": "connecting", "effects": ["close", "dial"]},
+        {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []}
       ]
     },
     {
@@ -163,7 +153,7 @@
       "steps": [
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
         {"do": "background", "phase": "connecting", "effects": []},
-        {"do": "resumed", "away_ms": 60000, "phase": "connecting", "effects": ["close", "dial"]},
+        {"do": "resume", "phase": "connecting", "effects": ["close", "dial"]},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
         {"do": "foreground", "phase": "connected", "effects": ["probe"]}
       ]
