@@ -6691,6 +6691,126 @@
             "state": "translated",
             "value": "cmux records your screen when a web page in its browser shares your screen, such as a video call."
           }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يسجّل cmux شاشتك عندما تشارك صفحة ويب في متصفحه شاشتك، مثل مكالمة فيديو."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux snima vaš ekran kada web stranica u njegovom pregledniku dijeli vaš ekran, npr. tokom video poziva."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux optager din skærm, når en webside i dens browser deler din skærm, f.eks. et videoopkald."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nimmt deinen Bildschirm auf, wenn eine Webseite in seinem Browser deinen Bildschirm teilt, etwa bei einem Videoanruf."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux graba tu pantalla cuando una página web en su navegador comparte tu pantalla, como en una videollamada."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux enregistre votre écran quand une page web de son navigateur partage votre écran, par exemple lors d’un appel vidéo."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux registra lo schermo quando una pagina web nel suo browser condivide lo schermo, ad esempio in una videochiamata."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux のブラウザ内の Web ページが画面を共有するとき (ビデオ通話など)、cmux は画面を収録します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ថតអេក្រង់របស់អ្នក នៅពេលទំព័របណ្ដាញក្នុងកម្មវិធីរុករករបស់វាចែករំលែកអេក្រង់របស់អ្នក ដូចជាការហៅជាវីដេអូ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 브라우저의 웹 페이지가 화면을 공유할 때(예: 화상 통화) cmux가 화면을 기록합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux tar opp skjermen din når en nettside i nettleseren deler skjermen din, for eksempel i en videosamtale."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nagrywa ekran, gdy strona internetowa w jego przeglądarce udostępnia ekran, na przykład podczas rozmowy wideo."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux grava sua tela quando uma página web no navegador dele compartilha sua tela, como em uma videochamada."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux записывает экран, когда веб-страница в его браузере показывает ваш экран, например во время видеозвонка."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux บันทึกหน้าจอของคุณเมื่อหน้าเว็บในเบราว์เซอร์ของ cmux แชร์หน้าจอของคุณ เช่น การโทรวิดีโอ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux, tarayıcısındaki bir web sayfası ekranınızı paylaştığında (örneğin bir görüntülü aramada) ekranınızı kaydeder."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux записує ваш екран, коли вебсторінка в його браузері показує ваш екран, наприклад під час відеодзвінка."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ghi màn hình của bạn khi một trang web trong trình duyệt của nó chia sẻ màn hình của bạn, ví dụ khi gọi video."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "当 cmux 浏览器中的网页共享你的屏幕（例如视频通话）时，cmux 会录制你的屏幕。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "當 cmux 瀏覽器中的網頁分享你的螢幕（例如視訊通話）時，cmux 會錄製你的螢幕。"
+          }
         }
       }
     }
