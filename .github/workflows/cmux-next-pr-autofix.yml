@@ -1532,6 +1532,7 @@ jobs:
         if: steps.areas.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           GRAPH: ${{ steps.areas.outputs.graph }}
           DUMP: ${{ steps.dump.outcome }}
           STRINGS: ${{ steps.areas.outputs.strings }}
@@ -1612,7 +1613,14 @@ jobs:
             if [[ "${RUST_SETUP:-}" == failure ]]; then left "the phone API contract" Rust; else args+=(--phone-api); fi
           fi
           [[ "${JOB_INPUTS:-}" == true ]] && grep -q -- '--job-inputs)' "$AUTOFIX/base-autofix.sh" && args+=(--job-inputs)
-          [[ "${SHELLGUARD:-}" == true ]] && grep -q -- '--shell-guard-reads)' "$AUTOFIX/base-autofix.sh" && args+=(--shell-guard-reads)
+          if [[ "${SHELLGUARD:-}" == true ]] && grep -q -- '--shell-guard-reads)' "$AUTOFIX/base-autofix.sh"; then
+            # The context artifact only carries the common helpers. Load the generator from the same base on demand.
+            generator=scripts/ci/shell_guards_reading_changes.py
+            if [[ ! -f "$AUTOFIX/../../$generator" ]]; then
+              git show "$BASE_SHA:$generator" > "$AUTOFIX/../../$generator"
+            fi
+            args+=(--shell-guard-reads)
+          fi
           [[ -s "$RUNNER_TEMP/webviews-fmt.patch" ]] && args+=(--webviews-fmt-patch "$RUNNER_TEMP/webviews-fmt.patch")
           [[ "$FMT" == true ]] || args+=(--no-fmt)
           cat "$RUNNER_TEMP/clippy.txt" "$RUNNER_TEMP/autofix-left.txt" 2>/dev/null > "$RUNNER_TEMP/autofix.txt" || true

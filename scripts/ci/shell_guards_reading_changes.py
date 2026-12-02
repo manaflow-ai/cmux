@@ -43,10 +43,21 @@ def tracked(root: Path) -> set[str]:
     return {p for p in out.decode("utf-8", "replace").split("\0") if p}
 
 
+def regular_path(root: Path, path: str) -> bool:
+    """Inputs in a PR tree must resolve to their own path, including parent directories."""
+    candidate = root.resolve() / path
+    try:
+        return candidate.resolve() == candidate and not candidate.is_symlink()
+    except (OSError, RuntimeError):
+        return False
+
+
 def guards(root: Path = ROOT) -> list[str]:
     """The shell guards ci-guards.yml runs."""
+    if not regular_path(root, WORKFLOW):
+        raise ValueError(f"{WORKFLOW} must be a regular file in the repository")
     text = (root / WORKFLOW).read_text(encoding="utf-8")
-    return sorted({g for g in GUARD.findall(text) if (root / g).is_file()})
+    return sorted({g for g in GUARD.findall(text) if regular_path(root, g) and (root / g).is_file()})
 
 
 # A spelled path no file has yet still counts under these trees, when it names a file (an extension): the pull
@@ -74,10 +85,9 @@ def reads(root: Path = ROOT, files: set[str] | None = None) -> dict[str, set[str
 
     def of(path: str) -> set[str]:
         if path not in cache:
-            try:
-                cache[path] = spelled((root / path).read_text(encoding="utf-8", errors="replace"), files)
-            except OSError:
-                cache[path] = set()
+            source = root / path
+            cache[path] = (spelled(source.read_text(encoding="utf-8", errors="replace"), files)
+                           if regular_path(root, path) and source.is_file() else set())
         return cache[path]
 
     out: dict[str, set[str]] = {}
@@ -124,8 +134,8 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if args.write:
         output = args.root / INPUTS
-        if output.is_symlink():
-            parser.error(f"{INPUTS} must be a regular file")
+        if not regular_path(args.root, INPUTS):
+            parser.error(f"{INPUTS} must be a regular file in the repository")
         rendered = render(args.root)
         if not output.is_file() or output.read_text(encoding="utf-8") != rendered:
             output.write_text(rendered, encoding="utf-8")
