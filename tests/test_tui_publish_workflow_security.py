@@ -2143,6 +2143,33 @@ def sweep_world(run_status: str, *, adopts: bool = True, manifest: int = 404, at
     return result, reruns
 
 
+def test_sweep_indexes_recent_runs_once_and_falls_back_to_the_exact_head():
+    from unittest.mock import patch
+
+    import cmux_tui_manifest_sweep as sweeper
+
+    heads = [f"{n:040x}" for n in range(16)]
+    recent = [{"head_sha": head, "id": i + 10} for i, head in enumerate(heads[:-1])]
+    recent.append({"head_sha": heads[0], "id": 1})
+    old = [{"head_sha": heads[-1], "id": 2}]
+
+    def listing(runs):
+        return subprocess.CompletedProcess([], 0, json.dumps({"workflow_runs": runs}), "")
+
+    with patch.object(sweeper.handoff, "_gh", side_effect=[listing(recent), listing(old)]) as gh:
+        find_run = sweeper.push_run_lookup("owner/repo", "feat-cmux-next")
+        gh.assert_not_called()
+        assert [find_run(head)["id"] for head in heads] == [*range(10, 25), 2]
+        assert gh.call_count == 2
+        assert gh.call_args_list[0].args[1].endswith("?event=push&branch=feat-cmux-next&per_page=100")
+        assert gh.call_args_list[1].args[1].endswith(f"&head_sha={heads[-1]}&per_page=5")
+
+    unavailable = subprocess.CompletedProcess([], 1, "", "page unavailable")
+    with patch.object(sweeper.handoff, "_gh", side_effect=[unavailable, listing(old)]) as gh:
+        assert sweeper.push_run_lookup("owner/repo", "feat-cmux-next")(heads[-1]) == old[0]
+        assert gh.call_count == 2
+
+
 def test_sweep_skips_a_coalesced_run():
     # A later push of a coalesce window built no tree by design: a re-run of it is wasted.
     import cmux_tui_manifest_sweep as sweeper
