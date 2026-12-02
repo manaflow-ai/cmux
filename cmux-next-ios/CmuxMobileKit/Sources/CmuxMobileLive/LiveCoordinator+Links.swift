@@ -373,17 +373,6 @@ extension LiveCoordinator {
         // An agent on the Mac drives the tabs this iPhone shows itself (RFD 0089).
         let phoneName = deviceName
         Task { await PhonePageChannel.serve(on: link, macID: macID, deviceName: phoneName) }
-        #if canImport(CmuxMobileLinkFFI)
-        // Other devices waiting for this Mac's Allow, answered from here (ask-45c37458ea).
-        pairRequests.linkServed(macID: macID, source: MacPairRequests.Source(
-            link: { [weak session] in session?.servedLink },
-            name: { [weak session] in session?.name ?? "" },
-            capabilities: { [weak self] in self?.store.macCapabilities[macID] }
-        ))
-        #endif
-        // The Mac's tabs (titles, favicons, pictures, terminal screens), for as long as this link lives.
-        let tabs = self.tabs
-        Task { await tabs.read(on: link, macID: macID) }
         #if DEBUG
         // Swift live code patches from the Mac, in cmux Dev launched by scripts/live-code/ios-device.sh.
         Task.detached(priority: .utility) { await LiveCodeLinkFeed.read(on: link) }
@@ -790,10 +779,6 @@ extension LiveCoordinator {
         let protocolVersion = object?["link"] as? Int ?? 1
         let capabilities = Set(object?["capabilities"] as? [String] ?? [])
         if store.macCapabilities[macID] != capabilities { store.macCapabilities[macID] = capabilities }
-        #if canImport(CmuxMobileLinkFFI)
-        // The signal a pairing-requests poll that found no capabilities yet waits for (ask-45c37458ea).
-        pairRequests.capabilitiesKnown(macID: macID)
-        #endif
         // The Mac is up and said what it serves: Chief info's Computer card reads its Cloud directory again.
         ChiefComputer.shared.macChanged()
         log.info("Mac host: \(object?["hostd"] as? String ?? "before 0.2", privacy: .public), link protocol \(protocolVersion, privacy: .public)")
@@ -1490,8 +1475,9 @@ extension LiveCoordinator {
 
     /// The app is in front again with `session`'s link down: its outage counts from `now`
     /// (``LinkOutageClock/foregrounded(at:)``), and what the old count put up while the app was
-    /// away comes down: terminals offline (Send refused, "Mac offline"), the stall's "Not
-    /// responding", the banner. Each shows again only once the outage, from now, lasts its bound.
+    /// away comes down: terminals offline (Send refused, "Mac offline") and the stall's "Not
+    /// responding" show again only once the outage, from now, lasts its bound; the banner is set
+    /// again from the link's phase.
     func outageRestarted(_ session: MacSession, at now: ContinuousClock.Instant) {
         session.outage.foregrounded(at: now)
         let macID = session.macID
@@ -1499,28 +1485,42 @@ extension LiveCoordinator {
             store.macConnection[macID] = .connecting
             if store.macFailure[macID] == .hostUnreachable { store.macFailure[macID] = nil }
         }
-        if session === focused { bannerHold.show(nil) }
+        if session === focused { banner = nil }
         phaseChanged(session)
+    }
+
+    /// Why a dial failed, from the link's display reason (``LinkController/reason(_:)``), for
+    /// ``AppStore/macFailure``.
+    nonisolated static func failure(waitingReason reason: String) -> MacLinkFailure {
+        switch reason {
+        case LinkController.reason(LinkError(code: "not_admitted", message: "")): .notAllowed
+        case LinkController.reason(LinkError(code: LinkError.unauthorized, message: "")): .authRequired
+        case LinkController.reason(LinkError(code: LinkError.tailscaleOffPhone, message: "")): .tailscale(.phoneOff)
+        case LinkController.reason(LinkError(code: LinkError.tailscaleOffMac, message: "")): .tailscale(.macOff)
+        case LinkController.reason(LinkError(code: LinkError.tailscaleUnreachable, message: "")): .tailscale(.unreachable)
+        case LinkController.reason(LinkError(code: LinkError.tailscaleNoAnswer, message: "")): .tailscale(.noAnswer)
+        case LinkController.reason(LinkError(code: LinkError.tailscaleUnsupported, message: "")): .tailscale(.unsupported)
+        default: .hostUnreachable
+        }
     }
 
     /// The stall's line (``updateMacStalled(_:down:)``).
     static let stalledLine = "Not responding"
 
-    /// How long a redial may run before the Mac's view says it isn't responding: the shared quiet
+    /// How long a redial may run before the Mac's view says it didn't answer: the shared quiet
     /// bound, twice that for a first dial (a slow connect is not a dead Mac).
     static let macStallAfter: Duration = QuietStatusGate.threshold
 
     /// A Mac whose link stays down while the phone keeps redialing it (frozen, overloaded, or a
     /// socket the service still holds open, so it lists the Mac online): past ``macStallAfter`` its
-    /// view says "<Mac> isn't responding" with Retry, instead of the service's "Online" for as long
-    /// as the redials last (cmux#52200 walk: a frozen Mac read "Online" for 5 minutes). Not while a
-    /// Retry runs: that has its own steps and deadline. A connected link clears it (`updateMacState`).
+    /// view says the Mac didn't answer (``MacReachability/noAnswer``) with Retry, instead of the service's "Online" for as long
+    /// as the redials last (cmux#52200 walk: a frozen Mac read "Online" for 5 minutes). A connected
+    /// link clears it (`updateMacState`).
     private func updateMacStalled(_ session: MacSession, down: Duration) {
         session.stallTask?.cancel()
         session.stallTask = nil
         let macID = session.macID
-        guard case .connecting(_, let attempt) = session.link.phase, session.linkDownSince != nil,
-              store.macRecovery[macID]?.isRunning != true else { return }
+        guard case .connecting(_, let attempt) = session.link.phase, session.linkDownSince != nil else { return }
         let bound = attempt <= 1 ? Self.macStallAfter * 2 : Self.macStallAfter
         guard down < bound else {
             if store.macConnection[macID] == .connecting { store.macConnection[macID] = .failed(Self.stalledLine) }
@@ -1579,45 +1579,36 @@ extension LiveCoordinator {
         let phase = session.link.phase
         bannerTask?.cancel()
         let name = session.link.target?.name ?? "Mac"
-        // A link coming up or coming back shows nothing until it took longer than
-        // the shared 10 s bound (QuietStatusGate.threshold); a state with an
-        // action (offline with Retry, can't reach, sign in) shows at once.
         switch phase {
         case .idle:
-            bannerHold.show(nil)
+            banner = nil
         case .macOffline:
-            bannerHold.show(.macOffline(name, identity: session.macID))
+            banner = .macOffline(name, identity: session.macID)
         case .signedOut:
-            bannerHold.show(.signedOut)
+            banner = .signedOut
         case .connected:
-            // "Connected" only answers a banner that was on screen; a held one never showed.
-            if everConnected, let shown = banner, shown != .connected {
-                bannerHold.show(.connected)
+            if everConnected, banner != nil, banner != .connected {
+                banner = .connected
                 bannerTask = Task { [weak self, clock] in
                     do { try await clock.sleep(for: .milliseconds(1500)) } catch { return }
-                    self?.bannerHold.show(nil)
+                    self?.banner = nil
                 }
             } else {
-                bannerHold.show(nil)
+                banner = nil
             }
             everConnected = true
             if let macID = session.link.target?.macID { connectedMacIDs.insert(macID) }
         case .connecting(_, let attempt):
             if attempt == 1, !everConnected {
-                bannerHold.hold(.connecting(to: name, identity: session.macID), for: QuietStatusGate.threshold)
+                banner = .connecting(to: name, identity: session.macID)
             } else {
-                bannerHold.hold(.reconnecting(to: name, identity: session.macID), for: QuietStatusGate.threshold)
+                banner = .reconnecting(to: name, identity: session.macID)
             }
         case .waiting(let transport, let attempt, let reason, _):
-            let state = Self.waitingBanner(
+            banner = Self.waitingBanner(
                 macName: name, transport: transport, reason: reason, attempt: attempt,
                 wasConnected: session.link.target.map { connectedMacIDs.contains($0.macID) } ?? false,
                 relayAvailable: relayAvailable, identity: session.macID)
-            if state == .reconnecting(to: name, identity: session.macID) {
-                bannerHold.hold(state, for: QuietStatusGate.threshold)
-            } else {
-                bannerHold.show(state)
-            }
         }
     }
 

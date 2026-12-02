@@ -51,7 +51,8 @@ final class HomeMacDisconnectedUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10), "back on Home\n\(app.debugDescription)")
         try expectToast(app, saying: "Offline", above: row)
         attach(app, "1b-home-offline-toast")
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "the rows stay")
+        app.buttons["Retry"].firstMatch.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the rows stay after Retry")
     }
 
     @MainActor
@@ -64,11 +65,11 @@ final class HomeMacDisconnectedUITests: XCTestCase {
     }
 
     @MainActor
-    func testNothingKeptShowsWorkspacesEmptyStateWithoutRetry() throws {
+    func testNothingKeptShowsWorkspacesEmptyStateWithRetry() throws {
         let app = launch("retry-home-unreachable-empty")
         let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Can't connect to Demo Mac 1")).firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 30), "Workspaces' empty state\n\(app.debugDescription)")
-        XCTAssertFalse(app.buttons["Retry"].exists, "it retries on its own\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["Retry"].exists, "Retry\n\(app.debugDescription)")
         XCTAssertFalse(app.staticTexts["No Conversations"].exists, "one empty state, not two")
         attach(app, "4-home-unreachable-empty")
     }
@@ -82,12 +83,13 @@ final class HomeMacDisconnectedUITests: XCTestCase {
         attach(app, "5-home-asleep-empty")
     }
 
-    /// Workspaces' connection toast: its words, no Retry, above the rows (never over them).
+    /// Workspaces' connection toast: its words and Retry, above the rows (never over them).
     @MainActor
     private func expectToast(_ app: XCUIApplication, saying text: String, above row: XCUIElement) throws {
         let toast = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
         XCTAssertTrue(toast.waitForExistence(timeout: 10), "the connection toast\n\(app.debugDescription)")
-        XCTAssertFalse(app.buttons["Retry"].firstMatch.exists, "no Retry on the toast\n\(app.debugDescription)")
+        let retry = app.buttons["Retry"].firstMatch
+        XCTAssertTrue(retry.exists, "Retry on the toast\n\(app.debugDescription)")
         XCTAssertLessThanOrEqual(toast.frame.maxY, row.frame.minY, "the toast covers no row")
     }
 
