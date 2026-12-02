@@ -200,6 +200,31 @@ import Testing
         window.contentView.map(tell)
     }
 
+    /// The hold empties the view's autoresizing mask from the drag's start to its end, as `withdraw` parks a hidden
+    /// workspace: in a window whose layout engine sizes its views (every app window), the engine sets the view's frame
+    /// from its autoresizing-mask constraints, not through `resize(withOldSuperviewSize:)` (#72708 review). The end
+    /// gives the mask back; a view shown in the drag keeps the mask its shower gave it.
+    @Test func theHoldEmptiesTheAutoresizingMaskUntilTheEnd() {
+        let rig = makeRig()
+        defer { rig.window.close() }
+        let mask = rig.reserved.autoresizingMask
+        rig.startLiveResize()
+        #expect(rig.reserved.autoresizingMask == [], "held with mask \(rig.reserved.autoresizingMask.rawValue)")
+        rig.step(width: 1500)
+        #expect(rig.reserved.autoresizingMask == [])
+        rig.endLiveResize()
+        #expect(rig.reserved.autoresizingMask == mask, "the end left mask \(rig.reserved.autoresizingMask.rawValue)")
+
+        rig.startLiveResize()
+        rig.step(width: 1400)
+        rig.reserved.setParked(false)
+        rig.reserved.frame = rig.host.bounds
+        rig.reserved.autoresizingMask = [.width]
+        rig.step(width: 1380)
+        rig.endLiveResize()
+        #expect(rig.reserved.autoresizingMask == [.width], "the end replaced the shower's mask")
+    }
+
     /// A live resize whose end never reaches the view: the next resize gives it the window's whole size, not its own
     /// change added to the held size.
     @Test func aResizeAfterAHoldWithNoEndTakesTheWindowsWholeSize() {
