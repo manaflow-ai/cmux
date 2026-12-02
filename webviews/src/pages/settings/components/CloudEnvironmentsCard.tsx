@@ -206,6 +206,7 @@ function AddEnvironment({ busy, onCreate }: { busy: boolean; onCreate: (name: st
     <form
       className="host-form"
       data-environments-form="new"
+      data-cmux-sensitive=""
       onSubmit={(event) => {
         event.preventDefault();
         void create();
