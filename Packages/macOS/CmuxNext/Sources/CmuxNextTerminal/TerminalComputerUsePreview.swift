@@ -323,7 +323,10 @@ public final class TerminalComputerUsePreview: NSView {
         let room = CGSize(width: max(0, area.width - size.width), height: max(0, area.height - size.height))
         // AppKit grows up: y 0 (the top) is the area's top edge.
         let place = drawn
-        return CGPoint(x: area.minX + CGFloat(place.x) * room.width, y: area.maxY - size.height - CGFloat(place.y) * room.height)
+        // Whole points: the host makes the frame integral, and a fractional origin grew the card by
+        // a point on each axis (181 by 114 for 180 by 113).
+        return CGPoint(x: (area.minX + CGFloat(place.x) * room.width).rounded(),
+                       y: (area.maxY - size.height - CGFloat(place.y) * room.height).rounded())
     }
 
     /// The place of a card whose origin is `origin`: the inverse of ``origin(for:)``, clamped.
