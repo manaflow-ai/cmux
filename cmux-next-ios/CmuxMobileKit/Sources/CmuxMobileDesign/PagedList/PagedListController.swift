@@ -237,6 +237,9 @@ final class PagedListCollectionView: UICollectionView {
     override func layoutSubviews() {
         laying += 1
         defer { laying -= 1 }
+        #if DEBUG
+        passesInTests += 1
+        #endif
         willLayout?()
         super.layoutSubviews()
         didLayout?()
@@ -254,6 +257,8 @@ final class PagedListCollectionView: UICollectionView {
     /// a drag). Off, it is UIKit's own.
     var tracksInTests = false
     override var isTracking: Bool { tracksInTests || super.isTracking }
+    /// The layout passes run so far, for a unit test that needs exactly one between two steps.
+    private(set) var passesInTests = 0
     #endif
 }
 

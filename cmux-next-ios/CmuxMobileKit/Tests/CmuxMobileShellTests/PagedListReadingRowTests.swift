@@ -102,10 +102,14 @@ import UIKit
             controller.scrollViewDidEndDragging(list, willDecelerate: false)
         }
 
-        /// One layout pass, as the next display frame runs it.
-        func onePass() {
-            list.setNeedsLayout()
-            list.layoutIfNeeded()
+        /// One layout pass, as the next display frame runs it: the list's own pass, exactly once.
+        /// `setNeedsLayout()` then `layoutIfNeeded()` can run more than one, and a second pass
+        /// refreshes the row the next update reads, which closes the window a test needs open.
+        func onePass() throws {
+            let before = list.passesInTests
+            list.layoutSubviews()
+            let ran = list.passesInTests - before
+            try #require(ran == 1, "\(ran) layout passes ran, not one")
         }
 
         func update() {
@@ -227,14 +231,16 @@ import UIKit
         #expect(abs(after - below) <= 0.5, "the row being read moved \(after - below) pt when the cut row grew")
     }
 
-    /// The same, with one layout pass between the scroll's end and the edit: the pass reads row 11, so
-    /// the update's anchor keeps it, but the place kept from before the pass still read row 10, and its
-    /// restore after the update's put row 10's top back and moved row 11 down by the growth. One update
-    /// keeps one row (stress run 46594251393: a landing moved the reader 203 pt; review of #71347, H0).
+    /// The same, with exactly one layout pass between the scroll's end and the edit: the pass reads
+    /// row 11, so the update's anchor keeps it, but the place the pass kept was taken before it read
+    /// row 11 and still reads row 10, and its restore after the update's put row 10's top back and
+    /// moved row 11 down by the growth. One update keeps one row (stress run 46594251393: a landing
+    /// moved the reader 203 pt; review of #71347, H0). A second pass before the edit refreshes the
+    /// place, so this needs exactly one.
     @Test func anUpdateOnePassAfterAScrollEndsKeepsOneRow() throws {
         let host = Host()
         try host.endScroll(at: 10, inView: 6, step: 12)
-        host.onePass()
+        try host.onePass()
         let below = try #require(host.top(11))
         host.rows[10].height = 82
         host.update()
@@ -276,6 +282,18 @@ import UIKit
         #expect(host.probe.readingID == AnyHashable(11), "the probe reads row \(String(describing: host.probe.readingID))")
         try host.endScroll(at: 10, inView: 0, step: 0)
         #expect(host.probe.readingID == AnyHashable(10), "the probe reads row \(String(describing: host.probe.readingID))")
+    }
+
+    /// Scratch only: how many passes `setNeedsLayout()` then `layoutIfNeeded()` run where the H0 test
+    /// needs one (red names the count).
+    @Test func scratchLayoutIfNeededRunsOnePass() throws {
+        let host = Host()
+        try host.endScroll(at: 10, inView: 6, step: 12)
+        let before = host.list.passesInTests
+        host.list.setNeedsLayout()
+        host.list.layoutIfNeeded()
+        let ran = host.list.passesInTests - before
+        #expect(ran == 1, "setNeedsLayout then layoutIfNeeded ran \(ran) layout passes")
     }
 }
 #endif
