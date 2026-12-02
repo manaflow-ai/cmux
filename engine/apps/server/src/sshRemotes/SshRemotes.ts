@@ -329,11 +329,13 @@ export const make = Effect.gen(function* () {
   ) {
     const key = yield* withRuntime(remoteStateKey(target));
     tunnels.delete(key);
-    yield* withRuntime(manager.disconnectEnvironment(target)).pipe(Effect.mapError(sshFailure));
+    // Forget the remote before the stop: a failed stop must not leave a listed remote whose
+    // proxy requests wait for readiness on a dying server.
     if (credentials[key] !== undefined) {
       delete credentials[key];
       yield* writeCredentials;
     }
+    yield* withRuntime(manager.disconnectEnvironment(target)).pipe(Effect.mapError(sshFailure));
   });
 
   const upstream = Effect.fn("SshRemotes.upstream")(function* (key: string) {
