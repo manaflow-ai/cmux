@@ -486,6 +486,17 @@ fn write_pane_fixture(events: &[acpmux::store::EventRecord], chat: &str, root: &
             if let Some(turn) = msg.get("turnSeq").and_then(Value::as_u64) {
                 msg["turnSeq"] = json!(turn - base);
             }
+            // The agent start's timing (`hub/history_timing.rs`) is this run's wall clock
+            // (the fake agent's initialize took 29 ms here, 31 ms there): not in the fixture.
+            if let Some(obj) = msg.as_object_mut() {
+                let emptied = obj.get_mut("timing").and_then(Value::as_object_mut).map(|t| {
+                    t.remove("agentStart");
+                    t.is_empty()
+                });
+                if emptied == Some(true) {
+                    obj.remove("timing");
+                }
+            }
             json!({"seq": e.seq - base, "at": e.at, "dir": e.dir, "kind": e.kind, "msg": msg})
         })
         .collect();
