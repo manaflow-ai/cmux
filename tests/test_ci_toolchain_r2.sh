@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/ci/toolchain-r2.sh restore puts the pinned Node, Bun and Rust where setup-node, setup-bun and rustup
-# look first, from the CI cache bucket, on a Freestyle runner only; every miss, bad copy or odd runner leaves
+# look first, from the CI cache bucket, on Freestyle and self-hosted runners; a miss or an ineligible runner leaves
 # the real installer to run. Same shape as test_ci_zig_tarball_r2.sh.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -54,6 +54,8 @@ out="$(bash "$SCRIPT" restore node 9.9.9)"
 [[ -f "$TMP/tool/node/9.9.9/$na.complete" && "$("$TMP/tool/node/9.9.9/$na/bin/node" --version)" == v9.9.9 ]] || fail "node not restored: $out"
 grep -q "sha256 matches the pin" <<<"$out" || fail "node restore did not say it verified: $out"
 out="$(bash "$SCRIPT" restore node 9.9.9)"; grep -q "is in the tool cache" <<<"$out" || fail "second node restore refetched: $out"
+out="$(RUNNER_NAME=cmux-linux-1 RUNNER_ENVIRONMENT=self-hosted TOOLCHAIN_R2_ALL=0 bash "$SCRIPT" restore node 9.9.9)"
+grep -q "is in the tool cache" <<<"$out" || fail "a self-hosted runner could not use the tool cache: $out"
 
 # bun: a hit installs ~/.bun/bin/bun.
 bash "$SCRIPT" restore bun 8.8.8 >/dev/null
@@ -72,10 +74,11 @@ bash "$SCRIPT" restore bun 8.8.9 | grep -q "no pin" || fail "an unpinned bun was
 TOOLCHAIN_R2_URL="http://127.0.0.1:1" bash "$SCRIPT" restore node 9.9.9 >/dev/null || fail "an unreachable bucket failed the step"
 TOOLCHAIN_R2_URL='' bash "$SCRIPT" restore node 9.9.9 | grep -q "no cache URL" || fail "an empty URL did not turn it off"
 
-# Not a Freestyle runner: nothing happens.
+# A GitHub-hosted runner without an explicit override leaves the installer alone.
 rm -rf "$TMP/tool"
-RUNNER_NAME=cmux-linux-1 bash "$SCRIPT" restore node 9.9.9 | grep -q "not a Freestyle or self-hosted runner" || fail "an owned runner was touched"
-[[ ! -e "$TMP/tool" ]] || fail "an owned runner got a node"
+RUNNER_NAME=GitHub-Actions-1 RUNNER_ENVIRONMENT=github-hosted TOOLCHAIN_R2_ALL=0 \
+  bash "$SCRIPT" restore node 9.9.9 | grep -q "not a Freestyle or self-hosted runner" || fail "a GitHub-hosted runner was touched"
+[[ ! -e "$TMP/tool" ]] || fail "a GitHub-hosted runner got a node"
 
 # rust: the toolchain and its update hash go into RUSTUP_HOME and rustup arrives when none is installed.
 export RUSTUP_HOME="$TMP/rustup"
