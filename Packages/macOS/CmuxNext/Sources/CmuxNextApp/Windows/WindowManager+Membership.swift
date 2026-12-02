@@ -228,7 +228,7 @@ extension WindowManager {
         // after the move finds it shown there and picks it (Home took a second click otherwise).
         // Switcher hidden (#48355): this window keeps its view. A workspace of another space shows in its open window, else
         // opens in a window of its own on its space.
-        if shows, !spacesShown, let room = WindowProfiles.room(of: workspaceID, current: state.profileID, machines: services.machines) {
+        if shows, keepsView(state), let room = WindowProfiles.room(of: workspaceID, current: state.profileID, machines: services.machines) {
             if let owner = openOwner(of: workspaceID), let target = controller(for: owner) { return select(workspaceID, in: target.state, via: "claim") }
             let windowID = UUID().uuidString.lowercased()
             self.state(for: windowID).enterProfile(room)
@@ -307,7 +307,7 @@ extension WindowManager {
         // The first that another space shows decides (one still unreported, or already shown here, switches nothing).
         // A window on its own incognito space never leaves it (`switchProfile`).
         // Switcher hidden (#48355): the window keeps its view, and workspaces of another space join it (a pin, as Move to Space).
-        if !spacesShown, incognitoSpaces[windowID] == nil, let state = states[windowID] {
+        if incognitoSpaces[windowID] == nil, let state = states[windowID], keepsView(state) {
             pin(ids, to: state.profileID, selectIn: select ? windowID : nil)
         } else if select, !keepingSpace, incognitoSpaces[windowID] == nil, let state = states[windowID],
            let room = ids.lazy.compactMap({ WindowProfiles.room(of: $0, current: state.profileID, machines: self.services.machines) }).first {

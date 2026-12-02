@@ -197,7 +197,7 @@ struct SpacesOffKeepsCurrentSpaceTests {
         #expect(!windows.spacesShown, "the switcher is hidden by default")
 
         let listed = Set(RegistryPaletteProvider(registry: registry).makeItems().compactMap(\.actionID))
-        for id: ActionID in ["space.new", "space.switch", "space.next", "space.previous", "space.rename", "space.delete",
+        for id: ActionID in ["space.new", "space.switch", "space.next", "space.previous", "space.rename",
                              "workspace.moveToSpace", "sidebar.spaces.show"] {
             #expect(listed.contains(id), "\(id.rawValue) left the palette while the switcher is hidden")
             #expect(registry.unavailableReason(for: id) == nil, "\(id.rawValue) is refused: \(registry.unavailableReason(for: id) ?? "")")
@@ -207,6 +207,17 @@ struct SpacesOffKeepsCurrentSpaceTests {
         #expect(registry.perform("space.switch", invocation: ActionInvocation(target: here, arguments: ["space": .string(Fixture.work.rawValue)])))
         #expect(fixture.state.profileID == Fixture.work, "Switch to Space left the window on \(fixture.state.profileID.rawValue)")
         #expect(fixture.shown == ["k2", "k3"])
+        // Delete Space lists for a space the person can delete (the Default space is kept, so it is out there).
+        let onWork = Set(RegistryPaletteProvider(registry: registry).makeItems().compactMap(\.actionID))
+        #expect(onWork.contains("space.delete"), "Delete Space left the palette while the switcher is hidden")
+        // The person chose this window's space: a pick of its workspace in the other space switches back to that
+        // space, never pins it into Work (the person who made a space in the palette keeps both spaces as they were).
+        windows.select("k1", in: fixture.state)
+        #expect(fixture.state.profileID == .defaultProfile, "a pick left the window on \(fixture.state.profileID.rawValue)")
+        #expect(fixture.state.workspaceID == "k1")
+        #expect(windows.pinSelections.isEmpty, "the pick pinned k1 into Work")
+        #expect(registry.perform("space.next"))
+        #expect(fixture.state.profileID == Fixture.work, "Next Space left the window on \(fixture.state.profileID.rawValue)")
         #expect(registry.perform("space.previous"))
         #expect(fixture.state.profileID == .defaultProfile, "Previous Space left the window on \(fixture.state.profileID.rawValue)")
         #expect(fixture.shown == ["k1"])

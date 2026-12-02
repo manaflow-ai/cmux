@@ -28,6 +28,7 @@ extension WindowManager {
             if ActionRunScope.viewChangeAllowed(), let controller = controller(for: owner) { bringToFront(controller) }
             return
         }
+        if !spacesShown { state.switchesSpaces = true }
         defer { if let shown = controller(for: state.id) { shown.sidebar.sameTurn.showing(space: state.profileID.rawValue) { shown.showWorkspace(requested: state.workspaceID) } } } // content and sidebar rows in this turn, not on observation hops
         let machines = services.machines
         let members = registry.members(of: state.id)
@@ -64,6 +65,9 @@ extension WindowManager {
     /// other way (a palette or notification pick, a drag, Merge All Windows) joins this window's view as a pin, so
     /// the sidebar never swaps out unasked. No settings layer (a headless host) shows it.
     var spacesShown: Bool { services.settings.map { $0.snapshot.sidebarSections.showSpaces } ?? true }
+    /// Whether `state`'s window keeps its view when one of its workspaces of another space is picked (a pin into the
+    /// shown space): the switcher is hidden and the person has not changed this window's space with a space action.
+    func keepsView(_ state: WindowState) -> Bool { !spacesShown && !state.switchesSpaces }
     /// Pins the workspaces `room` does not show there, as Move to Space does (switcher hidden, #48355). One membership read for
     /// the batch. `window` selects the first once its pin lands (`landedPins`), when the move asked to select it.
     func pin(_ ids: [String], to room: ProfileID, selectIn window: String? = nil) {
@@ -116,7 +120,7 @@ extension WindowManager {
     /// notification) shows that room in the window first.
     /// Switcher hidden (#48355): the window keeps its view, and the workspace joins it (a pin, selected once it lands).
     func enterProfile(of workspaceID: String, in state: WindowState) {
-        guard spacesShown else { return pin([workspaceID], to: state.profileID, selectIn: state.id) }
+        guard !keepsView(state) else { return pin([workspaceID], to: state.profileID, selectIn: state.id) }
         guard let room = WindowProfiles.room(of: workspaceID, current: state.profileID, machines: services.machines) else { return }
         state.enterProfile(room)
     }
@@ -182,7 +186,7 @@ extension WindowManager {
         try refuseClosingCreating(sources.map(\.id))
         try refuseLocalTabs((moving.isEmpty ? [] : [state.id]) + sources.map(\.id))
         // Switcher hidden (#48355): this window keeps its view, and the merged workspaces join it (a pin, as Move to Space).
-        if !spacesShown { pin(moving, to: state.profileID) }
+        if keepsView(state) { pin(moving, to: state.profileID) }
         let order = Dictionary(value.recency.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         for source in sources.sorted(by: { order[$0.id, default: .max] < order[$1.id, default: .max] }) {
             guard let other = states[source.id] else { continue }
