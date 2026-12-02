@@ -224,9 +224,7 @@ pub(super) fn turn_opener_seq(line: &[u8]) -> Option<u64> {
         }
         // Non-standard field ordering: only parse if it could plausibly be a user_message.
         _ => {
-            if memchr::memmem::find(trimmed, b"\"user_message\"").is_none() {
-                return None;
-            }
+            memchr::memmem::find(trimmed, b"\"user_message\"")?;
         }
     }
     let rec = parse_record(trimmed).ok()?;
@@ -380,9 +378,8 @@ impl LocalStore {
             0
         };
 
-        let should_persist = (force_persist && covered > 0)
-            || (!had_disk && covered > 0)
-            || scanned >= PERSIST_AFTER;
+        let should_persist =
+            (covered > 0 && (force_persist || !had_disk)) || scanned >= PERSIST_AFTER;
         if should_persist
             && let Err(e) = self.write_turn_index_disk(id, segment, &stamp, covered, &entries)
         {
