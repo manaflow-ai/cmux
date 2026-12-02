@@ -71,6 +71,7 @@ const github = { rest: {
     calls.push(['compare', args.basehead]);
     const base = args.basehead.split('...')[0];
     const by = (fixture.ahead_by_from || {})[base] ?? fixture.ahead_by ?? 1;
+    if ((fixture.compare_throws || []).includes(base)) { const e = new Error('Server Error'); e.status = 502; throw e; }
     return { data: { status: fixture.compare || 'ahead', ahead_by: by, files: (fixture.files_from || {})[base] || [] } };
   } },
   actions: {
@@ -133,6 +134,8 @@ def daemon_job(conclusion, failed_step=None):
 
 def swift_job(conclusion, failed_step=None):
     steps = [{"name": "Set up job", "conclusion": "success"}]
+    if conclusion == "success":  # a passing job ran its package tests
+        steps.append({"name": "Run package tests (changed suites first, then selected targets)", "conclusion": "success"})
     if failed_step:
         steps.append({"name": failed_step, "conclusion": "failure"})
     return [{"name": "cmux-next checks (god files)", "status": "completed", "conclusion": "cancelled", "steps": []},
@@ -140,7 +143,7 @@ def swift_job(conclusion, failed_step=None):
 
 
 def run(runs, jobs=None, compare="ahead", suite=None, ahead_by=1, refuse=False, ahead_by_from=None,
-        files_from=None, reached=False, undeclared=None):
+        files_from=None, reached=False, undeclared=None, compare_throws=None):
     from datetime import datetime, timezone
     for r in runs:
         r["created_at"] = datetime.fromtimestamp(r.pop("created_at_ms") / 1000, timezone.utc).isoformat().replace("+00:00", "Z")
@@ -151,7 +154,8 @@ def run(runs, jobs=None, compare="ahead", suite=None, ahead_by=1, refuse=False, 
     fixture = {"tip": TIP, "now": NOW, "runs": runs, "compare": compare, "suite": suite, "ahead_by": ahead_by,
                "ahead_by_from": ahead_by_from or {},
                "refuse": refuse, "jobs": {str(k): v for k, v in jobs.items()},
-               "files_from": files_from or {}, "reached": reached, "undeclared": undeclared or []}
+               "files_from": files_from or {}, "reached": reached, "undeclared": undeclared or [],
+               "compare_throws": compare_throws or []}
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "fixture.json").write_text(json.dumps(fixture))
         (Path(tmp) / "run.js").write_text(HARNESS)
@@ -386,8 +390,13 @@ CHANGED = [
     {"filename": "Packages/Shared/CmuxFoundation/Tests/CmuxFoundationTests/ClockTests.swift", "status": "modified"},
     {"filename": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/NewTabSparePool.swift", "status": "modified"},
     {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NOTES.md", "status": "added"},
-    # A suite with a step of its own after the broad pass never goes first.
+    # What the Swift suite runs in steps of its own after the broad pass never goes first: the control target,
+    # CloudBringBackTests (a fresh process per case), CommitBoundaryAppKitTests, BranchStateResourcesTests.
     {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/CLISurfaceParityTests.swift", "status": "modified"},
+    {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/ControlLaneTests.swift", "status": "added"},
+    {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudBringBackTests.swift", "status": "modified"},
+    {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CommitBoundaryAppKitTests.swift", "status": "modified"},
+    {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/BranchStateResourcesTests.swift", "status": "modified"},
 ]
 FIRST = "InTreePageWindowPlacementTests,NewTabSparePressureTests,PaneCommitMotionTests,RelaunchBeforeHomeEnsuredTests"
 RUN_STEP = "Run package tests (changed suites first, then selected targets)"
@@ -398,6 +407,10 @@ def retry(files, **kw):
     return run([lost, red_run], jobs={lost["id"]: swift_job("failure", "Set up runner"),
                                       red_run["id"]: swift_job("failure", RUN_STEP)},
                files_from={VERDICT: files}, **kw)
+
+
+def thrown(calls):
+    return next(c[1] for c in calls if c[0] == "thrown")
 
 
 # A retry on the tip: the newest verdict is the red run before it, and its changed suites go first.
@@ -441,6 +454,42 @@ p, calls = retry(CHANGED, undeclared=["tip_priority_suites"])
 check(priority_inputs(calls) == [FIRST, None] and ["sent", True] in calls and ["thrown", None] in calls
       and any(c[0] == "warning" and "tip_priority_suites" in c[1] for c in calls),
       f"a refused priority input must be dropped and the suite dispatched, got {calls}")
+# With the priority input sent, any other refusal still fails the tick, after one dispatch call.
+NO_REF = "No ref found for: refs/heads/feat-cmux-next"
+p, calls = retry(CHANGED, refuse=NO_REF)
+check(len(dispatched(calls)) == 1 and thrown(calls) == NO_REF and ["sent", None] in calls,
+      f"a refusal other than the undeclared input must fail the tick with one dispatch, got {calls}")
+# The newest verdict commit is not an ancestor of the tip (a force push), or GitHub cannot compare: no input, and
+# the suite still runs.
+p, calls = retry(CHANGED, compare="diverged")
+check(priority_inputs(calls) == [None] and ["sent", True] in calls, f"a diverged since must send no input, got {calls}")
+p, calls = retry(CHANGED, compare_throws=[VERDICT])
+check(priority_inputs(calls) == [None] and ["sent", True] in calls and ["thrown", None] in calls,
+      f"a failed compare must send no input and still dispatch, got {calls}")
+check(any(c[0] == "notice" and "cannot compare" in c[1] for c in calls), "the notice says the compare failed")
+# A red verdict from before the package tests (the build, the layout reducer) tested no suite: it is not the
+# since, or the suites changed before it would never go first. The run before it, which ran them, is.
+OLDER = "d" * 40
+lost, build_red, tests_red = tip_run(TIP, age_min=40), tip_run(VERDICT, age_min=100), tip_run(OLDER, age_min=200)
+p, calls = run([lost, build_red, tests_red],
+               jobs={lost["id"]: swift_job("failure", "Set up runner"),
+                     build_red["id"]: swift_job("failure", "Build package and tests"),
+                     tests_red["id"]: swift_job("failure", RUN_STEP)},
+               files_from={OLDER: CHANGED, VERDICT: []})
+check(p.get("since") == OLDER and priority_inputs(calls) == [FIRST],
+      f"a build red must not be the since; the older run that ran its tests is, got {p}, {dispatched(calls)}")
+build_red, tests_red = tip_run(VERDICT, age_min=40), tip_run(OLDER, age_min=200)
+p, calls = run([build_red, tests_red], jobs={build_red["id"]: swift_job("failure", "Build package and tests"),
+                                             tests_red["id"]: swift_job("failure", RUN_STEP)},
+               files_from={OLDER: CHANGED, VERDICT: []}, reached=True)
+check(p["action"] == "route" and p["base"] == VERDICT and p.get("since") == OLDER,
+      f"a routed tip must route from the build red but order from the run that ran its tests, got {p}")
+# A long no-verdict streak before the tip: the since search stays inside the read budget and finds nothing.
+streak = [tip_run(TIP, age_min=40)] + [tip_run(f"{i:x}".rjust(40, "2"), age_min=60 + 30 * i) for i in range(14)]
+p, calls = run(streak, jobs={x["id"]: swift_job("failure", "Set up runner") for x in streak})
+check(p["action"] == "dispatch" and not p.get("since") and len([c for c in calls if c[0] == "jobs"]) <= 10,
+      f"a no-verdict streak must stay within ten job reads and name no since, got {p}")
+
 # The daemon suite orders nothing: no compare for it, no input.
 p, calls = run([daemon_run(VERDICT)], jobs={}, suite="daemon", files_from={VERDICT: CHANGED}, reached=True)
 check(all("tip_priority_suites" not in c[3] for c in dispatched(calls)), f"the daemon suite takes no priority input, got {calls}")

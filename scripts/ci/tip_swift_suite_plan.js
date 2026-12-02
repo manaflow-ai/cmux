@@ -44,6 +44,9 @@ const SUITES = {
 };
 // Steps whose failure is a verdict on the code: the package build and the test steps.
 const VERDICT_STEP = /^(Build package and tests|Run |Test |Script tests)/;
+// The Swift suite's step that runs the changed suites first, then the broad pass. A red verdict from an earlier
+// step (the build, the layout reducer's cargo test) skips it: that run tested no suite.
+const PACKAGE_TESTS_STEP = /^Run package tests\b/;
 const MIN_GAP_MS = 25 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
 // An in-flight run this old whose suite job no runner has taken no longer holds the tick.
@@ -57,12 +60,17 @@ const MAX_JOB_READS = 10;
 const DEFERRED_GRACE_MS = 90 * 60 * 1000;
 const SWIFT_JOB = SUITES.swift.job;
 const SHA = /^[0-9a-f]{40}$/;
-// A CmuxNext test file and the suite it holds: `FooTests.swift` holds FooTests, as feat-cmux-next's router
-// names a pull request's changed suites (priority_suites in cmux_next_route.py), and `FooTests+Part.swift`
-// extends it.
-const TEST_FILE = /^Packages\/macOS\/CmuxNext\/Tests\/[^/]+\/(?:[^/]+\/)*([A-Za-z_][A-Za-z0-9_]*Tests)(?:\+[^/]*)?\.swift$/;
-// Suites with steps of their own after the broad pass (the router's ISOLATED_PRIORITY_SUITES): never first.
-const OWN_STEP_SUITES = new Set(['CmuxNextControlTests', 'BranchStateResourcesTests', 'CLISurfaceParityTests']);
+// A changed CmuxNext test file and the suite it holds: `FooTests.swift` and its extension files
+// `FooTests+Part.swift` hold FooTests (group 2); group 1 is the test target. A changed source file names no suite
+// here: its own suites already ran on the change's pull request or come in the broad pass.
+const TEST_FILE = /^Packages\/macOS\/CmuxNext\/Tests\/([^/]+)\/(?:[^/]+\/)*([A-Za-z_][A-Za-z0-9_]*Tests)(?:\+[^/]*)?\.swift$/;
+// What the Swift suite runs in steps of its own after the broad pass, never in one process with other suites
+// (feat-cmux-next's swift-test-package-tests.sh: --exclude CmuxNextControlTests, --skip of the rest): never first.
+// CloudBringBackTests runs each case in a fresh process, CommitBoundaryAppKitTests reads every main run loop
+// observer, and the control target has its own step.
+const OWN_STEP_TARGETS = new Set(['CmuxNextControlTests']);
+const OWN_STEP_SUITES = new Set(['BranchStateResourcesTests', 'CLISurfaceParityTests', 'CloudBringBackTests',
+  'CommitBoundaryAppKitTests']);
 // GitHub lists at most this many files of a comparison; a longer diff may leave a changed suite out (it
 // still runs in the broad pass, as before).
 const COMPARE_FILES_CAP = 300;
@@ -96,6 +104,10 @@ async function verdict({ github, owner, repo, run, reads, suite = SUITES.swift }
   });
   const job = (data.jobs || []).find((j) => j.name === suite.job);
   if (!job || job.status !== 'completed') return null;
+  if (reads.tested) {
+    reads.tested.set(run.id, (job.steps || []).some((s) => PACKAGE_TESTS_STEP.test(s.name || '')
+      && (s.conclusion === 'success' || s.conclusion === 'failure')));
+  }
   if (job.conclusion === 'skipped') return 'skipped';
   if (job.conclusion === 'success') return 'pass';
   if (job.conclusion !== 'failure') return null;
@@ -119,7 +131,10 @@ async function plan({ github, context, now = Date.now(), suite: requested }) {
     action, reason: stale.length ? `${reason} (${stale.join('; ')})` : reason, tip, base, since, suite: name,
   });
 
-  const reads = { count: 0 };
+  // tested: run id -> whether its package test step ran (verdict() fills it as it reads a job).
+  const reads = { count: 0, tested: new Map() };
+  // The Swift suite's newest verdict run whose package tests ran: the suites changed since then run first.
+  const ranTests = (v, run) => (v === 'pass' || v === 'fail') && reads.tested.get(run.id) === true;
   for (const going of runs.filter((r) => r.status !== 'completed')) {
     const age = now - Date.parse(going.created_at);
     const held = `run ${going.id} on ${testedSha(suite, going)} is in flight`;
@@ -153,7 +168,7 @@ async function plan({ github, context, now = Date.now(), suite: requested }) {
       for (const run of runs.filter((r) => testedSha(suite, r) !== tip)) {
         const v = await verdict({ github, owner, repo, run, reads, suite });
         if (v === undefined) break;
-        if (v === 'pass' || v === 'fail') { since = testedSha(suite, run); break; }
+        if (ranTests(v, run)) { since = testedSha(suite, run); break; }
       }
     }
     return out('dispatch', `retry: ${onTip.length} run(s) on the tip gave no ${suite.job} verdict`, '', since);
@@ -167,17 +182,19 @@ async function plan({ github, context, now = Date.now(), suite: requested }) {
   // The newest verdict of either kind: the everyLandings floor counts from it, so a red periodic run
   // after the last green does not make every later tick dispatch again.
   let latest = '';
+  // The suites changed since the newest verdict run whose package tests ran go first (dispatch()); the daemon
+  // suite has no such order. A pass ran them, so the loop's green stop never comes before it.
+  let since = '';
   for (const run of runs) {
     const v = await verdict({ github, owner, repo, run, reads, suite });
     if (v === undefined) break;
     if (!latest && (v === 'pass' || v === 'fail')) latest = testedSha(suite, run);
+    if (suite.priorityInput && !since && ranTests(v, run)) since = testedSha(suite, run);
     if (v === 'pass') { green = testedSha(suite, run); break; }
     // A deferred run of an older sha (its same-tree run may still come) is no verdict here.
     if (v === 'fail' && !red) red = testedSha(suite, run);
   }
   const base = green || red;
-  // The suites changed since the newest verdict run first (dispatch()); the daemon suite has no such order.
-  const since = suite.priorityInput ? latest : '';
   if (!base) return out('dispatch', `no tip suite run with a ${suite.job} verdict found`);
   const { data: cmp } = await github.rest.repos.compareCommitsWithBasehead({
     owner, repo, basehead: `${base}...${tip}`, per_page: 1,
@@ -186,17 +203,17 @@ async function plan({ github, context, now = Date.now(), suite: requested }) {
   if (cmp.status === 'identical') return out('skip', `the tip is ${what} commit`, base, since);
   if (cmp.status !== 'ahead') return out('dispatch', `${what} ${base} is not an ancestor of the tip`, base, since);
   if (suite.everyLandings) {
-    let since = { sha: base, by: cmp.ahead_by };
+    let floor = { sha: base, by: cmp.ahead_by };
     if (latest && latest !== base) {
       const { data: last } = await github.rest.repos.compareCommitsWithBasehead({
         owner, repo, basehead: `${latest}...${tip}`, per_page: 1,
       });
       if (last.status === 'identical') return out('skip', `the tip is the newest ${suite.job} verdict's commit`, base);
       // Not an ancestor (a force push): the floor counts from the green, as before.
-      if (last.status === 'ahead') since = { sha: latest, by: last.ahead_by };
+      if (last.status === 'ahead') floor = { sha: latest, by: last.ahead_by };
     }
-    if (since.by >= suite.everyLandings) {
-      return out('dispatch', `the tip is ${since.by} commits past the newest verdict ${since.sha}`, base);
+    if (floor.by >= suite.everyLandings) {
+      return out('dispatch', `the tip is ${floor.by} commits past the newest verdict ${floor.sha}`, base);
     }
   }
   return out('route', `diff ${what} ${base} with the tip`, base, since);
@@ -221,7 +238,7 @@ async function changedSuites({ github, owner, repo, since, tip }) {
   const names = new Set();
   for (const file of files) {
     const match = file.status === 'removed' ? null : TEST_FILE.exec(file.filename || '');
-    if (match && !OWN_STEP_SUITES.has(match[1])) names.add(match[1]);
+    if (match && !OWN_STEP_TARGETS.has(match[1]) && !OWN_STEP_SUITES.has(match[2])) names.add(match[2]);
   }
   const sorted = [...names].sort();
   const partial = files.length >= COMPARE_FILES_CAP ? `; GitHub listed only ${files.length} changed files` : '';
