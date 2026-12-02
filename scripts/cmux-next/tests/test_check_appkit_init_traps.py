@@ -285,6 +285,17 @@ nonisolated final class SwitcherMenuItem: NSMenuItem {
                 self.assertEqual(len(hits), 1, hits)
                 self.assertIn(f"`{designated}`", hits[0])
 
+    def test_menu_item_declaring_only_init_coder_fails_copy_trap(self) -> None:
+        # Writing `init(coder:)` is a designated init too: the class stops inheriting init(title:action:keyEquivalent:).
+        src = """\
+final class CoderOnly: NSMenuItem {
+    required init(coder: NSCoder) { super.init(coder: coder) }
+}
+"""
+        hits = self.check(src)
+        self.assertEqual(len(hits), 1, hits)
+        self.assertIn("init(title:action:keyEquivalent:)", hits[0])
+
     def test_copyable_safe_shapes_pass(self) -> None:
         safe = """\
 final class ConvenienceItem: NSMenuItem {
