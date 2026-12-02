@@ -1137,8 +1137,9 @@ def reusable_run(args: argparse.Namespace, suites: dict[str, Suite]) -> tuple[st
     """The earlier run of this same probe (same title: suite, job, commit) whose verdict this run reads instead of
     running the suite again, and why; ("", "") when it runs the suite. The dispatch's own reuse input wins (a judge
     that already had the verdict but could not read its origin run sends it), after validating the verdict for Linux.
-    A confirm run never reuses: its whole point is another render. A hot swap out probe never does either: its tree is not the commit's. Gallery-health
-    commit 72157adeb82 rendered twice (runs 45955682014 and 45961171063, 11-27, 7 runner-hours each) for one verdict."""
+    Confirm runs need another verdict, and hot swap out probes test a modified tree, so neither reuses.
+    Gallery-health commit 72157adeb82 rendered twice (runs 45955682014 and 45961171063, 11-27, 7 runner-hours each)
+    for one verdict."""
     if getattr(args, "confirm", "") or getattr(args, "pieces", ""):
         return "", ""
     reuse = str(getattr(args, "reuse", "") or "")
@@ -1488,7 +1489,8 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
             if kind == "probe":
                 galloping[leg_key] = name  # only while its gallop probes: a leg that found its green holds no other
                 key = (suite, only, at, first["head_sha"])
-                if key not in seen and not any(p.get("status") != "completed" and (p.get("display_title") or "").startswith(probe_prefix(suite, only))
+                prefix = probe_prefix(suite, only)
+                if key not in seen and not any(p.get("status") != "completed" and (p.get("display_title") or "").startswith(prefix)
                                                for p in probes):
                     seen.add(key)
                     gallops.append((name, suite, at, first["head_sha"], n))

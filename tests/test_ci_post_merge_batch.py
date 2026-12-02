@@ -1589,8 +1589,8 @@ class DeeperReachTest(unittest.TestCase):
         for leg in legs[1:]:
             self.assertIn(f"galloping with its leg `{legs[0]}`", skipped[leg])
         with mock.patch.dict(os.environ, {"POST_MERGE_GALLOP_LEGS_ONE": "0"}):
-            gallops, skipped = go()
-        self.assertEqual([g[0] for g in gallops], legs, skipped)
+            all_gallops, uncoalesced = go()
+        self.assertEqual([g[0] for g in all_gallops], legs, uncoalesced)
         # Once the first leg's gallop is green, it bisects and the next leg gallops: no leg waits on another's bisect.
         self.jobs[71] = ({legs[0]: ("pr-pipeline-linux", "success")}, True)
         old_green = run(71, "9" * 40, "2026-11-27T09:00:00Z", title=f"probe pr-pipeline-linux linux-1 at {1:040x}")

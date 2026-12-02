@@ -89,7 +89,11 @@ on:
 
 run-name: >-
   ${{ inputs.mode == 'probe'
-      && format('probe {0}{1} {2} at {3}{4}{5}', inputs.suite == 'pr-pipeline-linux' && inputs.checkout_version == 'checkout-v2' && 'checkout-v2 ' || '', inputs.suite, inputs.only || 'all', inputs.sha, inputs.confirm && format(' confirm {0}', inputs.confirm) || '', inputs.states_key && format(' states {0}', inputs.states_key) || '')
+      && format('probe {0}{1} {2} at {3}{4}{5}',
+        inputs.suite == 'pr-pipeline-linux' && inputs.checkout_version == 'checkout-v2' && 'checkout-v2 ' || '',
+        inputs.suite, inputs.only || 'all', inputs.sha,
+        inputs.confirm && format(' confirm {0}', inputs.confirm) || '',
+        inputs.states_key && format(' states {0}', inputs.states_key) || '')
       || format('batch {0}', inputs.reason || github.event_name) }}
 
 permissions: {}
