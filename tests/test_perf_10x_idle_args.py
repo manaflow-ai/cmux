@@ -75,6 +75,15 @@ class Report(unittest.TestCase):
         self.assertEqual(rows, ['PERF-IDLE-WRITER app-agents idle-10 kind=acpmux-daemon pid=7 disk_write_mb_per_h=7.3 '
                                 'logical_write_mb_per_h=21.1 command="acpmux daemon"'])
 
+    def test_missing_report_after_success_is_failure(self):
+        text = SCRIPT.read_text()
+        start = text.index('  if [[ ! -f "$work/report.json" ]]; then')
+        end = text.index('  python3 - "$work/report.json"', start)
+        block = text[start:end]
+        self.assertIn('if (( status != 0 )); then', block)
+        self.assertIn('exit 1', block)
+        self.assertNotIn('exit "${status:-1}"', block)
+
 
 if __name__ == "__main__":
     unittest.main()

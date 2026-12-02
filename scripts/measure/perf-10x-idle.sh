@@ -163,16 +163,16 @@ if [[ -n "${CMUX_CI_TOOL_APPZIP:-}" ]]; then
   producer_job="${producer_job:-${CMUX_CI_TOOL_APPZIP_PRODUCER_JOB:-}}"
   [[ -n "$app_sha" ]] || { echo "perf-10x-idle: prebuilt app has no app_sha= producer identity" >&2; exit 3; }
   [[ -n "$producer_job" ]] || { echo "perf-10x-idle: prebuilt app has no producer_job= producer identity" >&2; exit 3; }
-  mkdir -p "$work/prebuilt"
-  ditto -x -k "$CMUX_CI_TOOL_APPZIP" "$work/prebuilt"
-  app="$(ls -d "$work"/prebuilt/*.app "$work"/prebuilt/*/*.app 2>/dev/null | head -n 1 || true)"
-  [[ -n "$app" && -d "$app" ]] || { echo "perf-10x-idle: app zip had no .app bundle" >&2; exit 3; }
   expected_tool_sha="${CMUX_CI_TOOL_APPZIP_SHA256#sha256:}"
   actual_tool_sha="$(shasum -a 256 "$CMUX_CI_TOOL_APPZIP" | awk '{print $1}')"
   [[ -n "$expected_tool_sha" && "$actual_tool_sha" == "$expected_tool_sha" ]] || {
     echo "perf-10x-idle: app zip digest mismatch expected=${expected_tool_sha:-unset} actual=$actual_tool_sha" >&2
     exit 3
   }
+  mkdir -p "$work/prebuilt"
+  ditto -x -k "$CMUX_CI_TOOL_APPZIP" "$work/prebuilt"
+  app="$(ls -d "$work"/prebuilt/*.app "$work"/prebuilt/*/*.app 2>/dev/null | head -n 1 || true)"
+  [[ -n "$app" && -d "$app" ]] || { echo "perf-10x-idle: app zip had no .app bundle" >&2; exit 3; }
   echo "PERF-IDLE-APP prebuilt-tool ${app##*/}"
 elif [[ -n "$published_app" ]]; then
   if [[ "$published_app" == nightly ]]; then
@@ -210,8 +210,12 @@ app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$work/reload.log" | tail -n 1)"
 fi
 tui="$app/Contents/Resources/bin/cmux-tui"
 [ -x "$tui" ] || { echo "perf-10x-idle: no bundled cmux-tui at $tui" >&2; exit 1; }
-app_sha="${app_sha:-$(git rev-parse HEAD)}"
-producer_job="${producer_job:-${CMUX_CI_JOB_ID:-local-build}}"
+if [[ -z "$app_sha" && -z "$published_app" ]]; then
+  app_sha="$(git rev-parse HEAD)"
+fi
+if [[ -z "$producer_job" && -z "$published_app" ]]; then
+  producer_job="${CMUX_CI_JOB_ID:-local-build}"
+fi
 status=0
 
 # Runs "$@" with its output in the log file $1, printing one line every 5 min while it runs. The controller stops
@@ -241,7 +245,13 @@ if [[ "$suite" == memory-agents ]]; then
     --app "$app" --json "$work/report.json" --out "$work" \
     --agents "$agents" --measure "$measure" --settled-at "$settled" --no-app-vm \
     || status=$?
-  [[ -f "$work/report.json" ]] || { echo "perf-10x-idle: memory-agents wrote no report" >&2; exit "${status:-1}"; }
+  if [[ ! -f "$work/report.json" ]]; then
+    echo "perf-10x-idle: memory-agents wrote no report" >&2
+    if (( status != 0 )); then
+      exit "$status"
+    fi
+    exit 1
+  fi
   python3 - "$work/report.json" "$app_sha" "$producer_job" "$actual_tool_sha" "$(git rev-parse HEAD)" <<'PY'
 import json
 import os
