@@ -41,17 +41,21 @@ extension CEFRuntime {
     ///
     /// Chromium's DevTools freeze hides the page first (`WebContents::WasHidden`, then `SetPageFrozen(true)`;
     /// content/browser/devtools/protocol/page_handler.cc), and its thaw only unfreezes it (`SetPageFrozen(false)`).
-    /// Chromium reads a page's visibility again only when its view moves into a window, hides or shows. A page shown
-    /// with no such change (the cmux pages' spare placeholder: it is already its window's active tab, and its window
-    /// was never shown) stayed hidden after its thaw: `document.visibilityState` "hidden", no animation frames, a blank
-    /// page area until a tab switch, an app hide or a resize. So once the thaw is answered (the freeze before it has
-    /// run too: one call order), the page's views read their visibility as Chromium reads it at those moments
-    /// (`cmux_shim_tab_update_visibility`): a shown page is visible again, and a page that is really hidden (a
-    /// background tab, out of its window; a hidden pane, its view hidden) stays hidden. A thaw that ended because the
-    /// browser closed or quit began reads nothing.
+    /// Chromium reads a page's visibility again only when its view moves into a window, hides or shows, or its
+    /// window's occlusion changes. A page shown with no such change (the cmux pages' spare placeholder: it is already
+    /// its window's active tab, and its window was never shown) stayed hidden after its thaw:
+    /// `document.visibilityState` "hidden", no animation frames, a blank page area until a tab switch, an app hide or
+    /// a resize. So once the thaw is answered (the freeze before it has run too: one call order), the page view reads
+    /// its visibility as Chromium reads it at those moments (`cmux_shim_tab_update_visibility`): a shown page is
+    /// visible again, and a page that is really hidden (a background tab, out of its window; a hidden pane, its view
+    /// hidden) stays hidden. A page whose page window was never shown has no hidden view (the fork hides a widget only
+    /// once it was visible), so it reads visible again, as it was before its freeze (a media command's wake, a push to
+    /// a hidden chat, a made-ahead page that took the placeholder in a hidden host); the hidden-page planners freeze
+    /// it again. A thaw that ended because the browser closed or quit began reads nothing.
     ///
     /// - Returns: A wait that ends once the page read its visibility (or the browser was gone): true when Chromium
-    ///   answered the thaw.
+    ///   answered the thaw with success; false when it answered with an error, gave no answer in time, or the
+    ///   browser closed.
     @discardableResult
     func thawDevToolsFreeze(_ browser: Int32) -> @MainActor @Sendable () async -> Bool {
         let thaw = startDevTools(browser, method: "Page.setWebLifecycleState", params: ["state": "active"]) { true }
@@ -66,9 +70,10 @@ extension CEFRuntime {
             } catch BrowserTabError.closed {
                 return false
             } catch {
-                // Unanswered within the DevTools timeout, which starts only once the thaw was sent: Chromium's browser
-                // process runs `Page.setWebLifecycleState` inside the shim's send (`PageHandler`), so the thaw has
-                // run and the page still reads its visibility after it.
+                // Chromium answered with an error, or gave no answer within the DevTools timeout, which starts only
+                // once the thaw was sent. Its browser process runs `Page.setWebLifecycleState` inside the shim's send
+                // (`PageHandler`), so a thaw that was sent has run by now: the page still reads its visibility, which
+                // changes nothing for a page the error left as it was.
                 answered = false
             }
             self?.readPageVisibility(browser)

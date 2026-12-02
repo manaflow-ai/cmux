@@ -19,7 +19,7 @@ extension CEFTab: BrowserFreezing {
         guard frozen else {
             // The DevTools freeze also hid the page to Chromium (`WasHidden`): the thaw has it read its visibility
             // again once answered (`CEFRuntime.thawDevToolsFreeze`), so a hidden page stays hidden and a shown one
-            // shows.
+            // shows; one whose page window was never shown reads visible, as before its freeze.
             runtime.thawDevToolsFreeze(browserID)
             return true
         }
