@@ -27,6 +27,7 @@ use prompt_sender::{app_pane_unproven, owner_terminal};
 mod presets;
 mod queued;
 mod session_new;
+use session_new::refuse_full_access_policy;
 mod session_open;
 mod session_resources;
 mod signature;
@@ -2152,7 +2153,8 @@ async fn dispatch_method(
                             .then(|| serde_json::to_value(sender).ok())
                             .flatten()
                     });
-            let mut on_accepted = Some(composer::on_accepted(hub, conn, &s, &params)?);
+            let own = (provenance.is_none() && agent.is_none()).then_some(sent_text.as_str());
+            let mut on_accepted = Some(composer::on_accepted(hub, conn, &s, &params, own)?);
             // A key replaces its sender's queued prompts (`supersede.rs`), which knows agents and
             // the owner only: a person's prompt neither replaces nor is replaced.
             let supersede = crate::hub::supersede_key(&params)?.filter(|_| !person_message);
@@ -4327,19 +4329,6 @@ async fn dispatch_method(
             heap(|| hub.forward(&s, other, params)).await
         }
     }
-}
-
-/// MDM forces `sessions.allowFullAccess` off: a request for the approve-all policy (`approve-all`, `yolo`)
-/// on `session/new`, `_acpmux/set_policy` or `_acpmux/set_default_policy` is refused, as a
-/// switch into a full-access mode is (`full_access_off`). A stored approve-all runs as `ask`
-/// meanwhile (`Hub::policy_for`).
-fn refuse_full_access_policy(hub: &Hub, policy: Option<PermissionPolicy>) -> Result<(), RpcError> {
-    if policy.is_some_and(crate::hub::full_access_bound::policy_is_full_access)
-        && !hub.approve_all_allowed()
-    {
-        return Err(crate::hub::start_mode::full_access_off());
-    }
-    Ok(())
 }
 
 #[cfg(test)]
