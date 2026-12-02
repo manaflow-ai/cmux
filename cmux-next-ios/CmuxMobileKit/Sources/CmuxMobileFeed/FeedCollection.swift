@@ -468,6 +468,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// `rectForRow(at:)`, `indexPathForRow(at:)`) ends nothing and is read freely.
     private var shownCells: [ObjectIdentifier: FeedRowCell] = [:]
     private var visibleCells: [FeedRowCell] { Array(shownCells.values) }
+    /// How many cells the list's own record holds (tests: an accessibility walk adds none for rows off screen).
+    var shownCellCount: Int { shownCells.count }
 
     // MARK: Store updates
 
