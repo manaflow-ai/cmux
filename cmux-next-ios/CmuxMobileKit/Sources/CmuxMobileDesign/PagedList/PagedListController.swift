@@ -57,6 +57,29 @@ public struct PagedListSection<Item: Identifiable>: Identifiable {
         self.footer = footer
         self.info = info
     }
+
+    /// `items` (in the order they show) as sections, one per run of rows with the same `key`: the
+    /// sections of a windowed ``PagedListModel`` whose rows carry their section (Needs You, Pinned,
+    /// Recent), so only the rows in the window are held, whichever section they are in
+    /// (verify/paged-list.md, "Sections and memory"). A key that comes back after another run is a
+    /// section of its own (its id gets `#2`, `#3`, ...): a section's id is unique, and a row moved
+    /// into the middle of another run splits it rather than leaving its place.
+    public static func runs(of items: [Item], key: (Item) -> String, header: (String) -> String? = { _ in nil },
+                            footer: (String) -> String? = { _ in nil }) -> [PagedListSection<Item>] {
+        var sections: [PagedListSection<Item>] = []
+        var seen: [String: Int] = [:]
+        for item in items {
+            let k = key(item)
+            if let last = sections.last, last.info == AnyHashable(k) {
+                sections[sections.count - 1].items.append(item)
+                continue
+            }
+            let n = seen[k, default: 0] + 1
+            seen[k] = n
+            sections.append(PagedListSection(n == 1 ? k : "\(k)#\(n)", items: [item], header: header(k), footer: footer(k), info: AnyHashable(k)))
+        }
+        return sections
+    }
 }
 
 /// What a custom section header or footer draws from (``PagedList/pagedSectionHeader(_:)``).
@@ -1726,7 +1749,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     // MARK: Swipe actions
 
-    private func swipeConfiguration(at indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+    func swipeConfiguration(at indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         guard let swipeActions, case .row(let id)? = dataSource.itemIdentifier(for: indexPath), let item = items[id] else { return nil }
         // No actions: the row doesn't swipe.
         let actions = swipeActions(item)
@@ -1765,6 +1788,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         collectionView.deselectItem(at: indexPath, animated: !UIAccessibility.isReduceMotionEnabled)
         guard let item = selectableItem(at: indexPath) else { return }
         onSelect?(item)
+    }
+
+    /// The row's id at `indexPath` (nil: an edge, or the list's header or footer).
+    func rowID(at indexPath: IndexPath) -> Item.ID? {
+        guard case .row(let id)? = dataSource.itemIdentifier(for: indexPath) else { return nil }
+        return id
     }
 
     /// The row at `indexPath` when a tap selects it: rows only, with an `onSelect`, that the screen

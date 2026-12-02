@@ -21,6 +21,52 @@ is `-cmux-mobile-paged-lab DIRECTION:SCENARIO` (`CmuxMobileShell/PagedListLabRoo
 | New rows at the newest end slide in | A critically damped spring on the display link ("New rows at the newest end") | `testUpStaysOnNewestThroughKeyboardAndSend`, `testDownNewRowSlidesInAtTheTop` (slide frames > 5) |
 | The rows ride a composer and the keyboard | `pagedBottomAccessory` pins any view to `keyboardLayoutGuide`; the list's bottom edge is its top ("Bottom edge", "Bottom accessory") | `testUpComposerRidesTheKeyboardMidList` |
 | Pages are read once | "Paging guards" | `PagedListModelGuardTests` |
+| Sections hold the reader too | A section, a section header or footer, or the list's header that comes, goes or resizes above the reader is kept like a row: the anchor, the restore and the shift measure place rows by their position in the list's flat order across sections ("Sections") | `PagedListSectionsTests`, the stress cases `STRESS-{down,up}-medium-sections` |
+
+## Sections
+
+`PagedList(direction:sections:...)` takes `[PagedListSection<Item>]`: each section has an id, its rows,
+and an optional `header` and `footer` (text) plus `info` (anything a custom header draws from). The
+`items:` init is one section with no header. Each section is a real collection view section, its header
+and footer the list layout's supplementaries: they scroll with the rows (PagedList never pins them).
+
+| Option | What it does |
+|---|---|
+| `.pagedAppearance(.insetGrouped, minRowHeight:)` | The system's grouped rows, as a SwiftUI `Form` or a Settings page: list cells (rounded groups, system separators, the grouped cell background and its tap highlight), the system's row margins and a 44 pt minimum height, grouped header and footer text. The screen draws `bgGrouped` behind the list. `.plain` (the default) keeps the app's own rows: edge to edge, separators drawn by the row |
+| `.pagedSectionHeader { head in }` / `.pagedSectionFooter { head in }` | The screen's own views for headers and footers (default: the system's text for the list's look). A header is drawn again when its text or `info` changes; its height is kept like a row's |
+| `.pagedHeader { }` / `.pagedFooter { }` | A view above every section (Home's pinned tiles, an intro) or below them. Drawn again on each update; a height change above the reader moves nothing they read |
+| `.pagedSectionSpacing(pt)` | The gap above each section but the first (Workspaces: 4 pt) |
+| `.pagedOnSelect(selectable:) { item in }` | A tap selects a row (system highlight, then the action). `selectable` leaves out rows holding their own control (a Toggle, a Menu, a Picker). Rows get no environment from the screen, so a `NavigationLink` inside one doesn't push: push from the action with `navigationDestination(item:)` or a path |
+| `.pagedSwipeActions(allowsFullSwipe:) { item in [...] }` | Trailing swipe in any section; `[]` for a row with none. `PagedListAction(isEnabled: false)` shows grey and does nothing; a disabled first action is never the full swipe's. Never a leading swipe (the team sidebar's) |
+| `.pagedOnAwayChange { away in }` | The reader left (true) or came back to (false) the newest end, as `PagedListNewest.isAway` (with its hysteresis) |
+
+A row that holds no data (a "Scan QR" row, "New Chat", "Take Snapshot", a title row) is an item like the
+others: give the list an enum of row kinds and draw each in `row`. A section with no rows and a header or
+footer still shows them, and a list of only such sections is not drawn as empty. Paging reads at the
+list's ends: the older edge is below the last section of a `.down` list (above the first of an `.up` one),
+so the section at that end is the one that grows. A row whose id moves to another section moves there (a
+diffable move, unanimated; the reader kept).
+
+The grouped look against the system's: `-cmux-mobile-paged-lab grouped:paged` and `grouped:form` draw one
+Settings page both ways (`PagedListGroupedGallery`); `PagedListGalleryUITests` shoots both, light and dark.
+
+### Sections and memory
+
+A windowed model (`PagedListModel(..., memory: .window(N))`) holds about N rows wherever they are. A list
+whose rows fall in sections (Workspaces: Needs You, Pinned, Recent) keeps its rows in one model, ordered
+as they show, each row carrying its section, and builds the sections from the window:
+`PagedList(model, sections: { PagedListSection.runs(of: $0, key: \.section, header: ...) }, row:)`. So the
+cap holds across every section: Needs You and Pinned are rows like the others, held while they are in the
+window, on disk when the reader is deep in Recent, and read back as the reader nears the top. Nothing is
+"resident" outside the cap. A section split by the window's edge shows the part in memory, with the edge's
+spinner at the side still reading. A screen that keeps a small section as its own array beside the model
+(a few rows at most, which it can bound, such as recovery panels) passes it as another section; it is not
+counted in the window and must stay bounded on its own.
+
+Not yet (owner: the PagedList library, next PR): an animated slide when a row moves between sections at
+rest at the top; holding reorders until a scroll ends; a per-row context menu (`pagedContextMenu`); row
+heights kept per text size (`textSizeChanged` empties them today); holding updates while the list is off
+screen; edit mode (EditButton's delete circles, `.onDelete`) for Settings Devices.
 
 ## Bottom edge
 
@@ -128,6 +174,7 @@ every direction (down, up) × speed (slow held drags, medium short flings, fast 
 | `edits` | 300 edits/s and a 2000-edit burst every 2 s |
 | `inserts` | 80 mid-list inserts/s, 20 removals and 20 moves/s |
 | `busy` | `flood` with the main thread busy 4 ms of every 50 (hitches measured, not judged) |
+| `sections` | `flood` on a list of sections (runs of 8 rows, a "New" section at the newest end; a `.down` list grouped with footers), under a header above every section whose height changes every 1.5 s: every change can add, split, empty or retitle a section above the reader |
 | `huge` | 100,000 rows in pages of 200, in a 300-row window, with 10 newest rows/s, 60 edits/s, 10 mid-list inserts/s, 5 removals and 5 moves/s and a 1000-edit burst every 2 s |
 
 The lab's probe measures, after every layout pass, how far the row being read moved on screen beyond

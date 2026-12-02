@@ -448,6 +448,25 @@ extension PagedList where Item: Sendable {
         showNewest = { model.showNewest() }
         beyondWindow = model.unseenNewest
     }
+
+    /// A list over a ``PagedListModel`` whose rows show in sections: `sections` groups the rows the
+    /// model holds (its window, when memory is bounded) in the order they show, for example with
+    /// ``PagedListSection/runs(of:key:header:footer:)``. Only the rows in the window are held, in
+    /// whichever section they are (verify/paged-list.md, "Sections and memory").
+    public init(
+        _ model: PagedListModel<Item>,
+        sections: ([Item]) -> [PagedListSection<Item>],
+        @ViewBuilder row: @escaping (Item) -> Row,
+        @ViewBuilder empty: @escaping () -> Empty
+    ) {
+        self.init(direction: model.direction, sections: sections(model.items), phase: model.phase, edge: model.edge,
+                  loadMore: { Task { await model.loadMore() } }, retry: { await model.retry() }, row: row, empty: empty)
+        newerEdge = model.newerEdge
+        loadNewer = { model.loadNewer() }
+        onReading = { model.reading($0) }
+        showNewest = { model.showNewest() }
+        beyondWindow = model.unseenNewest
+    }
 }
 
 /// The edge's row: a spinner while more pages exist (the reader rarely reaches it: the page is read
