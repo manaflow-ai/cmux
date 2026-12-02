@@ -13,6 +13,7 @@ import UIKit
     struct Transcript {
         let controller: ChatTranscriptController
         let store: AgentChatStore
+        let source: SmoothChatTests.Silent
         let surface: AgentChatSurface
         let scroll: UIScrollView
         let window: UIWindow
@@ -37,10 +38,13 @@ import UIKit
         }
     }
 
-    func transcript() throws -> Transcript {
-        let store = AgentChatStore(source: SmoothChatTests.Silent())
+    /// Turns `turns` shown; with `earlier`, older history waits on the Mac.
+    func transcript(turns: Range<Int> = 0 ..< 60, earlier: Bool = false) throws -> Transcript {
+        let source = SmoothChatTests.Silent()
+        let store = AgentChatStore(source: source)
         store.nextFrame = nil
-        store.apply(.batch((0..<60).flatMap { SmoothChatTests.turn($0) }))
+        if earlier { store.apply(.earlierHistory(true)) }
+        store.apply(.batch(turns.flatMap { SmoothChatTests.turn($0) }))
         let surface = AgentChatSurface()
         let controller = ChatTranscriptController(
             placement: .owned, surface: surface, store: store,
@@ -56,13 +60,47 @@ import UIKit
             controller.view.layoutIfNeeded()
         }
         try #require(scroll.contentSize.height >= 4000, "content measured \(scroll.contentSize.height)")
-        return Transcript(controller: controller, store: store, surface: surface, scroll: scroll, window: window)
+        return Transcript(controller: controller, store: store, source: source, surface: surface, scroll: scroll, window: window)
     }
 
-    @Test func theTranscriptIsAPagedList() throws {
+    /// Review of #73142, finding 1: the layout holds its link to PagedList weakly, and the list freed it
+    /// at init, so no correction or size the layout made reached the shift measure.
+    @Test func theTranscriptsLayoutStaysLinkedToPagedList() throws {
         let transcript = try transcript()
         defer { transcript.window.isHidden = true }
-        #expect(transcript.scroll is PagedListCollectionView)
+        #expect(transcript.controller.transcriptList.layout.link != nil)
+    }
+
+    @Test func anOlderPageAboveAReaderMovesNothingTheyRead() throws {
+        let transcript = try transcript(turns: 30 ..< 90, earlier: true)
+        defer { transcript.window.isHidden = true }
+        transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 3, animated: false)
+        transcript.settle()
+        let before = try #require(transcript.reading())
+        transcript.store.apply(.earlierPage((0 ..< 30).flatMap { SmoothChatTests.turn($0) }, hasEarlier: true))
+        transcript.settle()
+        let after = try #require(transcript.controller.transcriptList.cell(for: before.id))
+        let moved = (after.frame.minY - transcript.scroll.contentOffset.y) - before.y
+        #expect(abs(moved) <= 0.5, "an older page moved the row being read \(moved) pt")
+    }
+
+    /// Review of #73142, finding 3: a page that brought no new turns left the older edge at `.loading`
+    /// (nothing reloads after it), and PagedList asks for pages only at `.more`: reading ahead stopped.
+    @Test func readingAheadGoesOnAfterAPageThatBroughtNothingNew() throws {
+        let transcript = try transcript(turns: 0 ..< 40, earlier: true)
+        defer { transcript.window.isHidden = true }
+        transcript.controller.scrollTranscript(toContentY: 0, animated: false)
+        transcript.settle()
+        let asked = transcript.source.earlierHistoryRequests
+        #expect(asked > 0, "the reader at the oldest row asks for the page before it")
+        // A streamed token reloads the list while that page is on its way.
+        transcript.store.apply(.batch(SmoothChatTests.turn(40, finished: false)))
+        transcript.settle()
+        transcript.store.apply(.earlierPage([], hasEarlier: true))
+        transcript.settle()
+        transcript.scroll.contentOffset.y += 1
+        transcript.settle()
+        #expect(transcript.source.earlierHistoryRequests > asked, "after an empty page the next scroll step asks again")
     }
 
     @Test func newTurnsBelowAReaderScrolledUpMoveNothingAndCountAsUnseen() throws {

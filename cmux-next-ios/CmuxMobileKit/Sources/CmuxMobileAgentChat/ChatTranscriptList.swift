@@ -766,13 +766,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     /// The older edge's state for PagedList: `.more` while older history waits (on the Mac, on
-    /// disk, or a subagent's on disk) and the list reads ahead, `.loading` while a page is on its
-    /// way, `.end` otherwise. The tab grid's card holds its transcript: it reads nothing.
+    /// disk, or a subagent's on disk) and the list reads ahead, `.end` otherwise. Never `.loading`:
+    /// the transcript draws its own top rows, and PagedList asks only at `.more`, so an edge left at
+    /// `.loading` by a reload mid-load stopped the reading ahead for good after a page that brought
+    /// no new turns (nothing reloads then). A page on its way is checked live in ``loadOlder()``.
+    /// The tab grid's card holds its transcript: it reads nothing.
     private var olderEdge: PagedListEdge {
         guard readsAhead, !surface.holdsTranscript else { return .end }
         if let earlier = source.earlier { return earlier.canLoad() ? .more : .end }
         guard source.pagesHistory, store.hasEarlierHistory else { return .end }
-        return store.isLoadingEarlier ? .loading : .more
+        return .more
     }
 
     /// PagedList asks for the older page: the reader is within `AgentChatStore.readAheadScreens`
@@ -786,6 +789,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             earlier.load()
             return
         }
+        guard !store.isLoadingEarlier else { return }
         store.loadEarlier()
     }
 
@@ -1178,6 +1182,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             let live = Set(ids).union(heldRows)
             rows = rows.filter { live.contains($0.key) }
             contentKeys = contentKeys.filter { live.contains($0.key) }
+            // A row that comes back starts at stamp 0: PagedList takes it as a new row.
+            stamps = stamps.filter { live.contains($0.key) }
             revisions.retain(live)
             lookup.layouts.retain(live)
             layout.retainMeasured(live)
