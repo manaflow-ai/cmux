@@ -3055,6 +3055,19 @@ class FastTierTriggers(unittest.TestCase):
                          "scripts/cmux-next/quarantine.json", "scripts/cmux-next/tests/fast-tier.test.sh"):
                 self.assertTrue(any(fnmatch.fnmatch(path, pattern) for pattern in paths), f"{event}: {path}")
 
+    def test_the_cloud_app_manifest_is_a_cargo_input_and_starts_the_workflow(self):
+        from cargo_affected import root_reads, tree_inputs
+
+        manifest = "first-party-apps/cloud/cmux-app.v2.json"
+        self.assertTrue(manifest in tree_inputs(ROOT, "cmux-tui"), f"missing tree input {manifest}")
+        catalog_tests = ROOT / "cmux-tui/crates/cmux-tui-core/src/apps/catalog_tests.rs"
+        self.assertIn(manifest, root_reads(str(ROOT), catalog_tests.read_text(encoding="utf-8")))
+        document = load_yaml(WORKFLOW.read_text(encoding="utf-8"))
+        triggers = document.get("on", document.get(True))
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                self.assertIn(manifest, triggers[event]["paths"])
+
 
 class NightlyControlPushAdmission(unittest.TestCase):
     def release_compile_requested(self, changed_path):
