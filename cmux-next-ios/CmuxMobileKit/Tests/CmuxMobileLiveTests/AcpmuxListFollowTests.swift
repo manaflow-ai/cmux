@@ -100,6 +100,10 @@ import Testing
                     result = ["sessions": rows.values.map(\.json).filter { ($0["pendingPermissions"] as? Int ?? 0) > 0 }]
                 case "_acpmux/sessions":
                     result = page(after: params["cursor"] as? String, limit: params["limit"] as? Int, reset: false)
+                case "_acpmux/events" where params["sessionId"] as? String == "s0":
+                    result = ["events": [["kind": "permission_request", "msg": [
+                        "permissionId": "ask-s0", "request": ["title": "Allow this action?"]
+                    ]]]]
                 default:
                     result = [:]
                 }
@@ -290,13 +294,21 @@ import Testing
         mac.holdAsk("s0")
         let hub = AcpmuxHub()
         hub.listPlan = AcpmuxListPlan(recentFirst: true)
+        var deliveredAsks: [String] = []
+        hub.onWatchEvent = { event in
+            if case let .permissionPending(sessionID, permissionID, _) = event, sessionID == "s0" {
+                deliveredAsks.append(permissionID)
+            }
+        }
         await hub.bind(Channel(mac, answersPendingList: false), requestTimeout: .milliseconds(250))
         #expect(hub.isReady)
         #expect(hub.sessions["s0"] == nil)
+        #expect(deliveredAsks.isEmpty)
 
         mac.forget()
         await hub.bind(Channel(mac), requestTimeout: .seconds(2))
         #expect(hub.sessions["s0"]?.pendingPermissions == 1)
+        #expect(deliveredAsks == ["ask-s0"])
         #expect(mac.rowsRead == 1, "unchanged reconnect should read only the one pending chat")
         #expect(hub.restOfList == nil)
         #expect(!hub.listWhole)
@@ -304,6 +316,7 @@ import Testing
         mac.forget()
         await hub.bind(Channel(mac), requestTimeout: .seconds(2))
         #expect(!mac.methods.contains("_acpmux/sessions"))
+        #expect(deliveredAsks == ["ask-s0"])
     }
 
     /// Off (the App Store until a real-phone test): the connect reads the whole list as before.

@@ -477,6 +477,29 @@ class Stream:
                 self.proc.kill()
 
 
+def hold_pair(a, app, sock, tag, mac_bundle, mac_id, phone_id, note):
+    """The always-on pair's hold: STATE says the pair is up, then this waits while the Mac app runs. It returns when
+    the app exits (the caller's teardown runs and the pair's launchd agent starts a new hold, which pairs again);
+    SIGTERM ends it as SystemExit(0). STATE is removed on the way out, so a reader never sees a gone pair as up."""
+    state = {"schema": "ios-live.pair.v1", "mac_pid": app.pid, "socket": sock, "tag": tag, "mac_bundle": mac_bundle,
+             "mac_id": mac_id, "phone_id": phone_id, "phone_bundle": a.bundle_id, "udid": a.udid, "sims": a.sims,
+             "mac_app": a.mac_app, "paired_at": int(time.time()), "rig_pid": os.getpid()}
+    tmp = a.hold + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f, indent=1)
+    os.replace(tmp, a.hold)
+    note(f"- hold: pair up (Mac pid {app.pid}, phone {phone_id}); state in {a.hold}")
+    try:
+        while app.poll() is None:
+            time.sleep(2)
+        note(f"- hold: the Mac app exited ({app.returncode}); the pair's agent starts it again")
+    finally:
+        try:
+            os.remove(a.hold)
+        except OSError:
+            pass
+
+
 def wait_for(fn, seconds, every=1.0):
     """Bounded wait on the app's own state (no event reaches this script for it)."""
     deadline = time.monotonic() + seconds
@@ -509,6 +532,10 @@ def main():
     ap.add_argument("--screens", action="store_true")
     # The web pane leg (cmux-next-ios-sim.sh pair-e2e's webpane word): only that leg after pairing.
     ap.add_argument("--web-pane", action="store_true")
+    # The always-on pair (scripts/ios-live pairs): pair, write STATE (JSON: the Mac app's pid, socket, tag and
+    # device id, the phone's bundle and udid), then hold both up until the Mac app exits or SIGTERM. No leg runs.
+    # The Mac is not signed out at the end: its session is the pair host's own, which the phone shares.
+    ap.add_argument("--hold", metavar="STATE", default="")
     a = ap.parse_args()
     drops = [int(x) for x in a.reconnect_drops.split(",") if x.strip()]
     proof_path = os.environ.get("CMUX_IOS_CLOUD_PROOF_FILE")
@@ -665,6 +692,12 @@ def main():
     # The commit's Pair-E2E-Screens: 1 trailer turns the leg on (cmux-next-ios-sim.sh and the controller's
     # word allowlist are reviewed-only, so a trailer runs it with neither changed).
     a.screens = a.screens or commit_trailer("Pair-E2E-Screens") == "1"
+    if a.hold:
+        # Only pairing: the hold below is the run. Every leg reads as passed and is skipped.
+        a.screens, probe, attach, discovery, drops, a.flaps, open_live_runs, connect_runs = (
+            False, False, False, False, [], None, 0, 0)
+        ask_ok = restart_ok = uploaded = live_ok = reconnect_ok = flaps_ok = True
+        signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(0)))
     screens_ok = not a.screens
     keychain = RigKeychain(a.mac_app)
     try:
@@ -792,7 +825,9 @@ def main():
             phone_log.wait(re.compile(r"live data on"), 60)
             phone_settled()  # the Devices list loads from the service after live data starts
             note(f"- phone Settings > Devices after pairing: {phone_shot('phone-devices-paired')}")
-            if paired and a.web_pane:
+            if paired and a.hold:
+                hold_pair(a, app, sock, tag, mac_bundle, mac_id, paired.group(1), note)
+            elif paired and a.web_pane:
                 # Only the web pane leg: the theme, upload, attach and restart legs are the ordinary runs'.
                 uploaded, attach_ok, restart_ok = True, True, True
                 theme_ok = web_pane_leg(simctl, a.udid, a.bundle_id, a.ios_app, phone_env, phone_log, phone_shot, note)
@@ -857,7 +892,8 @@ def main():
             if discovery and paired and not connect_runs and not a.web_pane:  # last: it quits and restarts the Mac
                 app, restart_ok = discovery_restart(app, exe, env, a.out, support, status, phone_log, streams,
                                                     phone_shot, note)
-        note(f"- scanner sheet: {scanner(a.udid, phone_shot)}")
+        if not a.hold:
+            note(f"- scanner sheet: {scanner(a.udid, phone_shot)}")
         if proof is not None:
             if not paired:
                 raise SystemExit("Cloud UI proof requires the real pairing to succeed")
@@ -867,6 +903,12 @@ def main():
                           shot=phone_shot, note=note)
             cloud_ok = True
     finally:
+        if app and app.poll() is None and a.hold:
+            app.terminate()  # a held pair keeps its session: the next hold signs in with it again
+            try:
+                app.wait(15)
+            except subprocess.TimeoutExpired:
+                app.kill()
         if app and app.poll() is None:
             # The app signs itself out first, so it deletes its own tokens wherever its store keeps them
             # (the data-protection Keychain, which `security` can't reach, or its file fallback).
@@ -1959,13 +2001,18 @@ def upload_leg(simctl, udid, bundle_id, phone_env, root, mac_name, size=UPLOAD_B
                         f"{result.get('footprintBefore', 0) >> 20} MiB before, +{grew >> 20} MiB at its peak")
 
 
+# A run's own tag: cmux-next-ios-sim.sh's step (`iospair-<sha8>-<pid>`, its PID in it) or an always-on pair's
+# (scripts/ios-live host.sh pair_tag, `livepair-<host>-<n>`: one per pair, built and held under that pair's drive lock).
+OWN_TAG = re.compile(r"iospair-[0-9a-f]+-\d+|livepair-[a-z0-9-]+-\d+")
+
+
 def step_tag(app):
-    """(bundle id, tag, LSEnvironment) of cmux-next-ios-sim.sh's own tagged Mac app. Its tag holds the
-    step's PID (`iospair-<sha8>-<pid>`), so every path named by the tag or bundle id is this run's."""
+    """(bundle id, tag, LSEnvironment) of the run's own tagged Mac app (OWN_TAG), so every path named by the tag or
+    bundle id is this run's."""
     info = plistlib.load(open(os.path.join(app, "Contents/Info.plist"), "rb"))
     ls_env = {k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()}
     bundle, tag = info.get("CFBundleIdentifier", ""), ls_env.get("CMUX_TAG", "")
-    if not re.fullmatch(r"iospair-[0-9a-f]+-\d+", tag) or not bundle.startswith("com.cmuxterm.app.debug."):
+    if not OWN_TAG.fullmatch(tag) or not bundle.startswith("com.cmuxterm.app.debug."):
         raise SystemExit(f"the Mac app is not this step's tagged build ({bundle!r}, CMUX_TAG {tag!r})")
     return bundle, tag, ls_env
 
@@ -1998,12 +2045,22 @@ def forget_tag(app):
         _forget_tag_files(app, bundle, tag, ls_env)
 
 
+def _reload_log_path(tag):
+    """reload.sh's log for TAG, as scripts/lib/reload-log-path.sh names it (a folder of this account's own). The
+    helper only prints a path (id, tr, sed), so it takes no time limit."""
+    try:
+        return subprocess.run([os.path.join(ROOT, "scripts/lib/reload-log-path.sh"), tag], capture_output=True,
+                              text=True, check=True, stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""  # nothing to remove: the folder is this run's account's, and the next reload empties the log
+
+
 def _forget_tag_files(app, bundle, tag, ls_env):
     """forget_tag's files, folders and defaults domain (see there)."""
     slug = re.sub(r"[^a-z0-9]+", "-", bundle[len("com.cmuxterm.app.debug."):].lower()).strip("-")
     safe = re.sub(r"[^A-Za-z0-9.-]", "_", bundle)  # CrashReportWriter.safe
     homes = {os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir}
-    dirs, files = [], [f"/tmp/cmux-reload-{tag}.log", f"/tmp/cmux-debug-{tag}.sock", f"/tmp/cmux-debug-{tag}.log",
+    dirs, files = [], [_reload_log_path(tag), f"/tmp/cmux-debug-{tag}.sock", f"/tmp/cmux-debug-{tag}.log",
                        f"/tmp/cmux-next-irx-journal-{tag}.jsonl", f"/tmp/cmux-dev-{slug}-last-socket-path"]
     sock = ls_env.get("CMUX_SOCKET_PATH", "")
     if tag in os.path.basename(sock):
