@@ -289,6 +289,11 @@ public struct RootView: View {
                let opened = OpenedURL(url: url) {
                 open(opened)
             }
+            // The same as `https://cmux.com/pair?i=CODE`, for fleet steps whose scene words cannot hold `?`.
+            if let code = ProcessInfo.processInfo.environment["CMUX_MOBILE_DEBUG_MACHINE_INVITE"],
+               let invite = MachineInvite(code: code) {
+                open(.machineInvite(invite))
+            }
             if options.setupPairDemo { await runSetupPairDemo() }
             // The hand-off's --no-auth proof (DogfoodReadiness): this launch resolved signed out.
             if !auth.isSignedIn, !auth.isMock { DogfoodReadiness(auth: auth).writeSignedOut(apiBase: auth.apiBaseURL) }
