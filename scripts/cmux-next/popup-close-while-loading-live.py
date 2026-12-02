@@ -164,9 +164,11 @@ def frame_page(path):
     try:
         size = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", path], capture_output=True, text=True).stdout.split()
         w, h = int(size[size.index("pixelWidth:") + 1]), int(size[size.index("pixelHeight:") + 1])
-        out = os.path.join(scratch, "p.bmp")
+        crop, out = os.path.join(scratch, "c.png"), os.path.join(scratch, "p.bmp")
+        # Two calls: sips refuses a crop and a resample in one.
         subprocess.run(["sips", "-c", str(h // 10), str(w // 5), "--cropOffset", str(h * 3 // 4), str(w * 7 // 10),
-                        "-z", "1", "1", "-s", "format", "bmp", path, "--out", out], capture_output=True)
+                        path, "--out", crop], capture_output=True)
+        subprocess.run(["sips", "-z", "1", "1", "-s", "format", "bmp", crop, "--out", out], capture_output=True)
         data = open(out, "rb").read()
         offset = int.from_bytes(data[10:14], "little")
         b, g, r = data[offset], data[offset + 1], data[offset + 2]
@@ -191,12 +193,29 @@ class CloseShots:
         self.thread.start()
         until(lambda: len(self.rows) >= 1 and "ready", 5)
 
+    @staticmethod
+    def main_window():
+        """The app's largest on-screen window: a plain `shot --pid` takes the first one listed, a thin strip at times."""
+        try:
+            out = subprocess.run(["bash", os.environ["NX_CAPTURE"], "windows", "--pid", str(app.pid)],
+                                 capture_output=True, text=True, timeout=20).stdout
+            result = json.loads(out).get("result") or {}
+            windows = (result.get("structuredContent") or {}).get("windows") or []
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return None
+        def area(w):
+            b = w.get("bounds") or w.get("frame") or w
+            return float(b.get("width") or b.get("w") or 0) * float(b.get("height") or b.get("h") or 0)
+        windows = [w for w in windows if w.get("is_on_screen", True)] or windows
+        return max(windows, key=area).get("window_id") if windows else None
+
     def run(self):
-        index = 0
+        index, window = 0, self.main_window()
+        target = ["--window-id", str(window)] if window else []
         while time.monotonic() - self.began < self.seconds:
             path = os.path.join(self.folder, f"shot-{index:03d}.png")
             begun = time.monotonic()
-            subprocess.run(["bash", os.environ["NX_CAPTURE"], "shot", "--pid", str(app.pid), "--out", path],
+            subprocess.run(["bash", os.environ["NX_CAPTURE"], "shot", "--pid", str(app.pid), *target, "--out", path],
                            capture_output=True, timeout=10)
             if os.path.exists(path):
                 self.rows.append((begun, time.monotonic(), path))
@@ -300,10 +319,18 @@ try:
         before = read_a(tab_a)
         safe_print(what, "A before", before, flush=True)
         count = len(tabs())
-        real_click_element("open")
-        clicked = time.monotonic()
-        opened = until(lambda: len(tabs()) > count and "opened", 5)
+        # The click's point comes from the page's own screen place, which can lag a window move: up to 3 clicks.
+        opened = None
+        for attempt in range(3):
+            real_click_element("open")
+            clicked = time.monotonic()
+            opened = until(lambda: len(tabs()) > count and "opened", 4)
+            if opened:
+                break
         safe_print(f"  new tab after {(time.monotonic() - clicked) * 1000:.0f} ms" if opened else "  no new tab", flush=True)
+        check(bool(opened), f"{what}: the click opens page B's tab")
+        if not opened:
+            continue  # no Cmd-W: it would close page A itself
         until(lambda: time.monotonic() - clicked >= delay and "due", delay + 1)
         shots = CloseShots(os.path.join(opts.out, f"round{index + 1}-shots"), 3.0) if opts.record else None
         if shots:
