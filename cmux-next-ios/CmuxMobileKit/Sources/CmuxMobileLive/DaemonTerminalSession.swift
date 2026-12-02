@@ -2140,8 +2140,10 @@ public final class DaemonTerminalSession: TerminalSession {
         case .openLink(let url, let terminal):
             // The daemon sends it only on a channel attached to the terminal the program runs
             // in; never held behind the reclaim hold, which is about the grid. The URL is never logged.
-            log.notice("surface \(self.surface, privacy: .public): a program in terminal \(terminal ?? "-", privacy: .public) opened a link: it opens on this phone")
-            handler?(.openLink(url))
+            // #68290 undid the phone side (`TerminalSessionEvent.openLink` and the screen that
+            // opened it), so the link is logged here and not forwarded; the URL stays unread.
+            _ = url
+            log.notice("surface \(self.surface, privacy: .public): a program in terminal \(terminal ?? "-", privacy: .public) opened a link: not forwarded (the phone side was undone by #68290)")
         }
     }
 
