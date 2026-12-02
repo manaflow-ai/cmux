@@ -787,11 +787,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // A jump to the top in flight keeps no anchor: restoring one would set the offset and cut the
         // jump's animation short wherever it was (the pill then left the person mid-list).
         // A fold line's toggle keeps no anchor either: its rows come and go below it, under the table's animation.
-        // A changed row the top edge cuts is not the one kept while another row shows: it changes height
-        // across the edge, and keeping its top moved every row on screen by its change (FEED-15: 210 pt,
-        // "apply +0 re1"). The first row whose top is on screen is kept; the cut row grows or shrinks above.
-        let anchor = syncAtTop() || jumpingToTop || animated ? nil
-            : visibleAnchor(excluding: acrossTop(reconfiguring)) ?? visibleAnchor()
+        // The reader's row is kept (``readerRow(changing:)``): a changed row the top edge cuts grows or shrinks
+        // above it (keeping that row's top moved every row on screen by its change, FEED-15: 210 pt, "apply +0 re1").
+        let anchor = syncAtTop() || jumpingToTop || animated ? nil : readerRow(changing: reconfiguring)
         #if DEBUG
         FeedShiftProbe.shared.did("apply +\(plan.inserted.count) re\(plan.reconfigure.count)\(plan.orderChanged ? " order" : "")\(anchor == nil ? " no anchor" : "")\(animated ? " animated" : "")\(mounted != nil ? " relayout" : "")")
         #endif
@@ -1298,9 +1296,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     /// Lays out `ids` again at once (a row's own state changed) and reconfigures them.
-    /// `keepingReader`: rows that changed on their own (web bodies measured, applied at settle): the reader's place
-    /// is kept by #66322's rule (``readerAnchor``, ``gainsAbove``): a row changing at or below the screen's top
-    /// keeps its top, rows changing above it move the list first by what they gain, at once.
+    /// `keepingReader`: rows that changed on their own (web bodies measured, applied at settle): the reader's row
+    /// (``readerRow(changing:)``, the apply's rule) keeps its place (``readerAnchor``, ``gainsAbove``): a row changing
+    /// at or below its top keeps its top, rows changing above it (a cut row's whole change, or a change that starts
+    /// above the screen) move the list first by what they gain, at once.
     /// `then` runs once the table's update has ended: its end puts back the offset the update began with, so a
     /// move of the list made before then is undone (a reply field shown above the keyboard went back under it).
     private func refreshRows(_ ids: [String], animated: Bool, keepingTopOf kept: String? = nil, keepingReader: Bool = false,
@@ -1327,13 +1326,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         var anchor: Anchor?
         var shift: CGFloat = 0
         if keepingReader {
-            let first = jumpingToTop ? nil : present.lazy.compactMap { self.readerAnchor($0, to: keys[$0]) }.first
+            // The row a person reads, by the apply's rule: a changed row the top edge cuts changes above it.
+            let reader = readerRow(changing: Set(present))?.id
+            let first = jumpingToTop ? nil : present.lazy.compactMap { self.readerAnchor($0, to: keys[$0], reader: reader) }.first
             let keepsPlace = !jumpingToTop && (first != nil || !syncAtTop())
             anchor = first ?? (keepsPlace ? visibleAnchor(excluding: Set(present)) : nil)
             // Kept where the reader sees it: its cell's frame, which the table's row rect can be ahead of (a row above
             // measured since the last layout pass moves the rect, not yet the cells).
             if let kept = anchor, let shown = cell(kept.id) { anchor?.delta = shown.frame.minY - collectionView.contentOffset.y }
-            shift = keepsPlace ? gainsAbove(present.map { ($0, keys[$0].flatMap { self.layouts.cached($0) }) }).values.reduce(0, +) : 0
+            shift = keepsPlace ? gainsAbove(present.map { ($0, keys[$0].flatMap { self.layouts.cached($0) }) }, reader: reader).values.reduce(0, +) : 0
         } else {
             anchor = jumpingToTop ? nil
                 : kept.flatMap { toggledRowAnchor($0) } ?? (syncAtTop() ? nil : visibleAnchor(excluding: Set(present)))
@@ -1418,9 +1419,14 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
     }
 
-    /// The cell showing row `id`, if the table shows it (``shownCells``).
+    /// The cell showing row `id`, if the table shows it (``shownCells``). With two copies of the row (an
+    /// accessibility walk prepares its own), the one at the row's rect, as ``syncWebBodies`` picks: a copy at
+    /// a stale frame would give a kept row's place wrong, and the restore would move the list by the error.
     private func cell(_ id: String) -> FeedRowCell? {
-        shownCells.values.first { $0.layout?.key.item.id == id }
+        let matches = shownCells.values.filter { $0.layout?.key.item.id == id }
+        guard matches.count > 1, let collectionView, let indexPath = dataSource?.indexPath(for: id) else { return matches.first }
+        let rect = collectionView.rectForRow(at: indexPath)
+        return matches.first { abs($0.frame.minY - rect.minY) < 0.5 } ?? matches.first
     }
 
     // MARK: Anchoring
@@ -1552,6 +1558,18 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         return nil
     }
 
+    /// The row a person reads while `changing` rows change, for every update that keeps the reader's place (an
+    /// apply, a settle batch of measured heights): the first row whose top is on screen, so a changed row the top
+    /// edge cuts grows or shrinks above it, whatever part of it changes; with none (one row fills the screen, the
+    /// next one's top under the bottom bar or past it), or when the cut row does not change, the first row on
+    /// screen. The shift probe reads the same row (``FeedShiftProbe``).
+    private func readerRow(changing: Set<String>) -> Anchor? {
+        guard let collectionView else { return nil }
+        let bottom = collectionView.contentOffset.y + collectionView.bounds.height - collectionView.adjustedContentInset.bottom
+        if let row = visibleAnchor(excluding: acrossTop(changing)), collectionView.contentOffset.y + row.delta < bottom - 0.5 { return row }
+        return visibleAnchor()
+    }
+
     /// The rows of `ids` the top edge cuts: their top above the screen, the rest on it.
     private func acrossTop(_ ids: Set<String>) -> Set<String> {
         guard !ids.isEmpty, let collectionView, let dataSource else { return [] }
@@ -1584,8 +1602,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// that starts above the screen (Show less of a body read to its end, a web body measured above the
     /// reader) gives nil, and the row after it is kept: nothing on screen moves. A row off screen gives
     /// nil too (the first row on screen is kept). With no shown layout to compare, the change starts at
-    /// the row's top.
-    private func readerAnchor(_ id: String, to key: FeedRowKey?) -> Anchor? {
+    /// the row's top. A row the top edge cuts keeps its top only when it is the reader's row (`reader`,
+    /// ``readerRow(changing:)``: it fills the screen); else it gives nil, and changes above the reader's row
+    /// (#70023 r3 M1: its held height going in at rest moved the row being read 26 pt, Fling pressure84).
+    private func readerAnchor(_ id: String, to key: FeedRowKey?, reader: String?) -> Anchor? {
         guard let collectionView, let indexPath = dataSource?.indexPath(for: id) else { return nil }
         // The cell holds the layout it shows; the cache keeps one layout per row, the new one by now. The cell
         // is the list's own record (``shownCells``): reading it ends no table update (``restoreAfterUpdate``).
@@ -1594,6 +1614,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let visibleTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         let visibleBottom = collectionView.contentOffset.y + collectionView.bounds.height - collectionView.adjustedContentInset.bottom
         guard frame.maxY > visibleTop, frame.minY < visibleBottom else { return nil }
+        guard frame.minY >= visibleTop - 0.5 || id == reader else { return nil }
         let change = old.flatMap { old in new.map { FeedRowLayout.changeTop(from: old, to: $0) } } ?? 0
         guard frame.minY + change >= visibleTop - 0.5 else { return nil }
         return Anchor(id: id, delta: frame.minY - collectionView.contentOffset.y)
@@ -1601,12 +1622,14 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     /// What each of `rows` (a changed row and its new layout; nil: none yet) gains above the visible top,
     /// for the rows the table shows (under the bar, or the top of one filling the screen) whose change starts
-    /// above it (``FeedRowLayout/changeTop(from:to:)``). The table keeps the top of the first row it shows
-    /// through its update, so what such a row gains above the screen moved everything under it; the list
-    /// moves by their sum before the update, so nothing on screen moves. A row wholly above the ones it
-    /// shows needs no move: the table keeps its rows in place through that one's change itself. The cells are
-    /// the list's own record (``shownCells``): reading them ends no table update (``restoreAfterUpdate``).
-    private func gainsAbove(_ rows: [(String, FeedRowLayout?)]) -> [String: CGFloat] {
+    /// above it (``FeedRowLayout/changeTop(from:to:)``), or that the top edge cuts and are not the reader's
+    /// row (`reader`, ``readerRow(changing:)``: such a row grows or shrinks above it, all of its change). The
+    /// table keeps the top of the first row it shows through its update, so what such a row gains above the
+    /// screen moved everything under it; the list moves by their sum before the update, so nothing on screen
+    /// moves. A row wholly above the ones it shows needs no move: the table keeps its rows in place through
+    /// that one's change itself. The cells are the list's own record (``shownCells``): reading them ends no
+    /// table update (``restoreAfterUpdate``).
+    private func gainsAbove(_ rows: [(String, FeedRowLayout?)], reader: String?) -> [String: CGFloat] {
         guard let collectionView, let dataSource else { return [:] }
         let shown = rows.map { cell($0.0)?.layout }
         let visibleTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
@@ -1615,7 +1638,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             guard let new, let old, let indexPath = dataSource.indexPath(for: id) else { continue }
             let frame = collectionView.rectForRow(at: indexPath)
             guard frame.minY < visibleTop - 0.5, abs(new.height - frame.height) > 0.25 else { continue }
-            if frame.minY + FeedRowLayout.changeTop(from: old, to: new) < visibleTop - 0.5 { gains[id] = new.height - frame.height }
+            if id != reader || frame.minY + FeedRowLayout.changeTop(from: old, to: new) < visibleTop - 0.5 { gains[id] = new.height - frame.height }
         }
         return gains
     }

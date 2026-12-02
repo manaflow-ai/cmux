@@ -45,8 +45,8 @@ final class FeedArrivalShiftUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    @MainActor func testDragFeedLive() { run(.drag, liveHz: 3, knownRed: true) }
-    @MainActor func testDragPressure84() { run(.drag, liveHz: 12, knownRed: true) }
+    @MainActor func testDragFeedLive() { run(.drag, liveHz: 3, knownRedCeiling: 5) }
+    @MainActor func testDragPressure84() { run(.drag, liveHz: 12, knownRedCeiling: 5) }
     @MainActor func testFlingFeedLive() { run(.fling, liveHz: 3) }
     @MainActor func testFlingPressure84() { run(.fling, liveHz: 12) }
     @MainActor func testRestOffTopFeedLive() { run(.restOffTop, liveHz: 3) }
@@ -54,10 +54,10 @@ final class FeedArrivalShiftUITests: XCTestCase {
     @MainActor func testRestJustBelowTopPressure84() { run(.restJustBelowTop, liveHz: 12) }
     @MainActor func testHeaderOffTopFeedLive() { run(.headerOffTop, liveHz: 3) }
     @MainActor func testFingerRestingPressure84() { run(.fingerResting, liveHz: 12) }
-    @MainActor func testRestAfterFlingPressure84() { run(.restAfterFling, liveHz: 12, knownRed: true) }
-    @MainActor func testCreepingFingerPressure84() { run(.creepingFinger, liveHz: 12, knownRed: true) }
+    @MainActor func testRestAfterFlingPressure84() { run(.restAfterFling, liveHz: 12, knownRedCeiling: 200) }
+    @MainActor func testCreepingFingerPressure84() { run(.creepingFinger, liveHz: 12, knownRedCeiling: 7.5) }
     @MainActor func testSettleFramePressure84() { run(.settleFrame, liveHz: 12) }
-    @MainActor func testHeaderDuringDragFeedLive() { run(.headerDuringDrag, liveHz: 3, knownRed: true) }
+    @MainActor func testHeaderDuringDragFeedLive() { run(.headerDuringDrag, liveHz: 3, knownRedCeiling: 5) }
     @MainActor func testOnScreenResizeGuard() { run(.onScreenResize, liveHz: 0) }
 
     enum Case: String {
@@ -82,14 +82,30 @@ final class FeedArrivalShiftUITests: XCTestCase {
     /// press-and-drag for a held drag, swipeUp for a fling.
     static let startSignal = "dev.cmux.mobile.feed-shift.start"
 
-    /// The 5 cases still red after #70023 (green27: RestAfterFling pressure84 182.67 pt, CreepingFinger
-    /// pressure84 3.67, Drag feed-live 2.33, Drag pressure84 0.67, HeaderDuringDrag 0.67), fixed forward in
-    /// cmux#72334. Only their shift checks are expected to fail, and not strictly (a fixed case passes): the
-    /// setup checks still fail them, and the other 9 cases guard as before. Drop a case's mark with its fix.
+    /// The 5 cases still red after #70023, fixed forward in cmux#72334. Only their shift checks are expected to
+    /// fail, and not strictly (a fixed case passes): the setup checks still fail them, and the other 9 cases guard
+    /// as before. Drop a case's mark with its fix.
+    ///
+    /// Each mark has a hard ceiling outside it (`knownRedCeiling`, the largest shift in one frame), so a slide back
+    /// toward base still fails (#70023 r3 M3). Worst readings with FEED-15's code (green26, green27; at 6aedbb8d
+    /// RestAfterFling passed) against base (ad03836c), and the ceiling picked:
+    ///
+    /// | Case | FEED-15 worst | Base | Ceiling |
+    /// | --- | --- | --- | --- |
+    /// | RestAfterFling pressure84 | 182.67 | 223.67 | 200 (2x would pass base) |
+    /// | CreepingFinger pressure84 | 3.67 (1.67) | 525.67 | 7.5 (2x) |
+    /// | Drag feed-live | 2.33 (0.67) | 420.67 | 5 (2x, at least 5) |
+    /// | Drag pressure84 | 0.67 | 480.67 | 5 (at least 5) |
+    /// | HeaderDuringDrag feed-live | 0.67 | 319.33 | 5 (at least 5) |
+    ///
+    /// At least 5 pt: one case read 0.67 on one run and 2.33 on the next (Drag feed-live), so 2x a 0.67 reading
+    /// fails a normal run.
     static let knownRedIssue = "https://github.com/manaflow-ai/cmux/issues/72334"
 
     @MainActor
-    private func run(_ which: Case, liveHz: Int, knownRed: Bool = false) {
+    /// `knownRedCeiling`: a known red (``knownRedIssue``): its shift checks are expected to fail, and its largest
+    /// shift in one frame must stay at or under this many points.
+    private func run(_ which: Case, liveHz: Int, knownRedCeiling: Double? = nil) {
         let load = liveHz >= 12 ? "pressure84" : liveHz > 0 ? "feed-live" : "no-load"
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
@@ -256,7 +272,10 @@ final class FeedArrivalShiftUITests: XCTestCase {
             XCTAssertTrue(maxShift <= 0.5 && shifted == 0,
                           "FEED-15 \(which.rawValue) [\(load)]: the row being read moved \(maxShift) pt in a frame the scroll does not explain, \(Int(shifted)) shifted frames: \(reading)")
         }
-        if knownRed {
+        if let ceiling = knownRedCeiling {
+            // Outside the mark: a known red that slides back toward base's 223 to 526 pt still fails.
+            XCTAssertLessThanOrEqual(maxShift, ceiling,
+                                     "FEED-15 \(which.rawValue) [\(load)]: a known red (\(Self.knownRedIssue)) went past its ceiling: the row being read moved \(maxShift) pt, ceiling \(ceiling) pt: \(reading)")
             XCTExpectFailure("FEED-15 known red, fixed forward in \(Self.knownRedIssue)", options: .nonStrict()) { shiftChecks() }
         } else {
             shiftChecks()
