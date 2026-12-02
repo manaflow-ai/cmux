@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -229,20 +230,24 @@ STARTED = """cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)
 === step every Cargo.lock matches its manifests: python3 scripts/cmux-next/cargo-locks.py check --strict --base aaaa
    Compiling cmux-cloud-api v0.1.0
 """
-# A step spilled to the overflow pool: cmux-ci streams only the controller's lines, and `cmux-ci log ID` prints the
-# GitHub job log, each line behind its timestamp.
+# A step spilled to the overflow pool: cmux-ci streams only the controller's lines (linux_pool_overflow.go), and the
+# step's output is its GitHub job log, each line behind its timestamp: `cmux-ci wait ID --full-log PATH` writes the
+# controller's stored copy once it arrives, and `cmux-ci log ID` prints it or reads it through gh.
 SPILLED = """cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)
-pool-overflow ci-step ended failure
-cmux-ci: step 9f2c41 failed on pool-step-overflow
+controller: pool-overflow ci-step ended failure
+cmux-ci: step 9f2c41 failed on pool-step-overflow: pool-overflow ci-step ended failure
 """
-SPILL_LOG_RED = "cmux-ci: step 9f2c41 ran on Blacksmith; its output is GitHub Actions run 1's job log:\n" + "".join(
-    f"2026-12-02T21:12:58.{i:07d}Z {line}\n" for i, line in enumerate(RAN_RED.splitlines()[1:-2]))
+SPILL_LOG_RED = "".join(f"2026-12-02T21:12:58.{i:07d}Z {line}\n" for i, line in enumerate(RAN_RED.splitlines()[1:-2]))
 # A fake cmux-ci: `run` (the linux leg) and `compile-check` (the app leg) each print their FAKE_* file and exit with
-# its FAKE_*_CODE; `log ID` prints FAKE_LOG.
+# its FAKE_*_CODE; `wait ID --full-log PATH` writes FAKE_LOG to PATH when FAKE_FULL is 1 (else exits 74, no whole
+# log), and `log ID` prints FAKE_LOG.
 FAKE_CLIENT = """#!/bin/bash
 case "$1" in
   run) cat "$FAKE_RUN"; exit "$FAKE_RUN_CODE" ;;
   compile-check) cat "$FAKE_APP"; exit "$FAKE_APP_CODE" ;;
+  wait) [[ "$2" == 9f2c41 && "$3" == --full-log ]] || exit 2
+        [[ "$FAKE_FULL" == 1 ]] || exit 74
+        cp "$FAKE_LOG" "$4"; exit 1 ;;
   log) [[ "$2" == 9f2c41 ]] || exit 2; cat "$FAKE_LOG"; exit 0 ;;
 esac
 exit 2
@@ -267,13 +272,14 @@ class HeadCompileReadsTheClient(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def env(self, run: tuple[int, str], app: tuple[int, str] = (0, "app compiles\n"), log: str = "") -> dict[str, str]:
+    def env(self, run: tuple[int, str], app: tuple[int, str] = (0, "app compiles\n"), log: str = "",
+            full: bool = True) -> dict[str, str]:
         (self.dir / "log.txt").write_text(log)
         (self.dir / "run.txt").write_text(run[1])
         (self.dir / "app.txt").write_text(app[1])
         env = {**os.environ, "CMUX_CI_CLIENT": str(self.client), "FAKE_RUN": str(self.dir / "run.txt"),
                "FAKE_RUN_CODE": str(run[0]), "FAKE_APP": str(self.dir / "app.txt"), "FAKE_APP_CODE": str(app[0]),
-               "FAKE_LOG": str(self.dir / "log.txt"), "RUNNER_TEMP": str(self.dir),
+               "FAKE_LOG": str(self.dir / "log.txt"), "FAKE_FULL": "1" if full else "0", "RUNNER_TEMP": str(self.dir),
                "GITHUB_OUTPUT": str(self.dir / "github-output")}
         env.pop("HEAD_COMPILE", None)
         return env
@@ -414,26 +420,86 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertIn("linux red", done.stdout)
 
-    def test_a_spilled_steps_red_is_read_from_its_job_log(self):
+    def test_a_spilled_steps_red_is_read_from_its_whole_log(self):
         done = self.head_compile("linux", self.env((1, SPILLED), log=SPILL_LOG_RED))
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertIn("ran on the overflow pool", done.stdout)
         self.assertIn("linux red", done.stdout)
 
+    def test_a_spilled_steps_red_is_read_through_cmux_ci_log_when_no_whole_log_came(self):
+        log = "cmux-ci: step 9f2c41 ran on Blacksmith; its output is GitHub Actions run 1's job log:\n" + SPILL_LOG_RED
+        done = self.head_compile("linux", self.env((1, SPILLED), log=log, full=False))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("linux red", done.stdout)
+
+    def test_a_step_spilled_under_the_old_worker_name_is_read_too(self):
+        old = SPILLED.replace("pool-step-overflow", "blacksmith-step-overflow")
+        done = self.head_compile("linux", self.env((1, old), log=SPILL_LOG_RED))
+        self.assertEqual(done.returncode, 1, done.stdout)
+
     def test_a_spilled_step_with_no_verdict_in_its_job_log_is_no_verdict(self):
         unread = "cmux-ci: could not read it here (gh exited 1); read it with: gh api ...\n"
-        done = self.head_compile("linux", self.env((1, SPILLED), log=unread))
+        done = self.head_compile("linux", self.env((1, SPILLED), log=unread, full=False))
         self.assertEqual(done.returncode, 75, done.stdout)
         self.assertNotIn("linux red", done.stdout)
 
-    def test_the_red_line_read_here_is_the_one_feat_parity_check_prints(self):
-        # The contract: head-check ends in finish, whose RED line is the one head-compile.sh reads.
+    def test_a_broken_cache_error_code_under_a_red_is_no_verdict(self):
+        # rustc's metadata errors (E0460-E0464, E0514, E0519, E0523, E0786) are a broken warm target, the build legs'
+        # RUNNER_CODES, even with a span in short format.
+        broken = KILLED_RED.replace(
+            "  process didn't exit successfully: `rustc --crate-name cmux_tui_lib` (signal: 9, SIGKILL: kill)\n",
+            "").replace("   Compiling cmux-tui-lib v0.1.0\n",
+                        "crates/cmux-tui-lib/src/lib.rs:3:5: error[E0786]: found invalid metadata files for crate `serde`\n")
+        done = self.head_compile("linux", self.env((1, broken)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertIn("runner fault", done.stdout)
+
+    def test_rustc_out_of_memory_abort_under_a_red_is_no_verdict(self):
+        oom = KILLED_RED.replace("(signal: 9, SIGKILL: kill)", "(signal: 6, SIGABRT: process abort signal)").replace(
+            "   Compiling cmux-tui-lib v0.1.0\n", "memory allocation of 4294967296 bytes failed\n")
+        done = self.head_compile("linux", self.env((1, oom)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+
+    def test_a_lock_check_that_could_not_judge_is_no_verdict(self):
+        # cargo-locks exits 2 when it could not judge (a network error, a timeout); cargo check itself passed.
+        unjudged = RAN_RED.replace("every Cargo.lock matches its manifests pass", "every Cargo.lock matches its manifests FAIL (exit 2)").replace(
+            "cargo check --workspace --all-targets --locked (cmux-tui) FAIL (exit 101)",
+            "cargo check --workspace --all-targets --locked (cmux-tui) pass").replace(
+            "crates/cmux-cloud-api/src/lib.rs:240:31: error[E0308]: mismatched types\n", "").replace(
+            "error: could not compile `cmux-cloud-api` (lib) due to 1 previous error\n", "")
+        done = self.head_compile("linux", self.env((1, unjudged)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+
+    def test_a_stale_lock_is_red_even_beside_a_runner_fault(self):
+        stale = KILLED_RED.replace("every Cargo.lock matches its manifests pass", "every Cargo.lock matches its manifests FAIL (exit 1)").replace(
+            "=== step cargo check", "stale: cmux-tui/Cargo.lock: does not match its manifests (cargo update --workspace --locked: drift)\n=== step cargo check")
+        done = self.head_compile("linux", self.env((1, stale)))
+        self.assertEqual(done.returncode, 1, done.stdout)
+
+    def test_the_lines_read_here_are_the_ones_head_check_prints(self):
+        # The contract: head-check ends in finish, whose RED line is the one head-compile.sh reads; its two steps keep
+        # the names the summary rows are read by; cargo-locks prints the stale line read here; the runner fault codes
+        # are the build legs' own.
         script = (ROOT / "scripts/ci/feat-parity-check.sh").read_text()
+        reader = (ROOT / "scripts/ci/head-compile.sh").read_text()
         self.assertIn('echo "feat-parity-check: RED (first red step exit $first_rc)"', script)
+        self.assertIn("printf '%-36s %-16s %s\\n' \"$a\" \"$b\" \"$c\"", script)
+        self.assertIn('"FAIL (exit $rc)"', script)
         head_check = script[script.index('if [[ "$mode" == head-check ]]; then'):]
-        self.assertIn("first_rc=1", head_check[:head_check.index("\nfi\n")])
-        self.assertIn("  finish\n", head_check[:head_check.index("\nfi\n") + 1])
-        self.assertIn("/^feat-parity-check: RED /", (ROOT / "scripts/ci/head-compile.sh").read_text())
+        head_check = head_check[:head_check.index("\nfi\n") + 1]
+        self.assertIn("first_rc=1", head_check)
+        self.assertIn("  finish\n", head_check)
+        self.assertIn('step "every Cargo.lock matches its manifests"', head_check)
+        self.assertIn('step "cargo check --workspace --all-targets --locked (cmux-tui)"', head_check)
+        self.assertIn("/^feat-parity-check: RED /", reader)
+        self.assertIn("/^every Cargo\\.lock matches its manifests +FAIL \\(exit 2\\)/", reader)
+        self.assertIn("/^cargo check --workspace --all-targets --locked \\(cmux-tui\\) +FAIL /", reader)
+        self.assertIn("Cargo.lock: does not match its manifests", (ROOT / "scripts/cmux-next/cargo-locks.py").read_text())
+        retry = (ROOT / "scripts/ci/cmux_tui_linux_retry_plan.py").read_text()
+        codes = re.search(r'RUNNER_CODES = frozenset\(\{([^}]*)\}\)', retry).group(1)
+        self.assertEqual(sorted(re.findall(r'"(\d{4})"', codes)), ["0460", "0461", "0462", "0463", "0464", "0514", "0519",
+                                                                 "0523", "0786"])
+        self.assertIn("E0(46[0-4]|514|519|523|786)", reader)
 
     def test_a_refused_warm_check_cancels_no_build_leg(self):
         done, output = self.compile_beside(self.env((1, REFUSED)))
