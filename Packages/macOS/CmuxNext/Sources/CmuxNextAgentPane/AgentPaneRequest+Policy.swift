@@ -72,7 +72,7 @@ extension AgentPaneRequest {
         case "cloudHandoffTurn": self = .cloudHandoffTurn(sessionId: text("sessionId"))
         case "cloudSignInCancel": self = .cloudSignInCancel(expired: flag("expired"))
         case "cloudSignIn": self = .cloudSignIn(key: text("key"))
-        case "sandboxRun": self = .sandboxRun(task: text("task"), agent: a["agent"] as? String, key: text("key"))
+        case "sandboxRun": self = .sandboxRun(task: text("task"), agent: a["agent"] as? String, key: text("key"), connection: a["connection"] as? String)
         case "chooseFolder": self = .chooseFolder
         case "chooseChatFolder": self = .chooseChatFolder
         case "shareMachineWithMe": self = .shareMachineWithMe

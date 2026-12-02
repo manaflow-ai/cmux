@@ -14,29 +14,34 @@ package struct CloudStartSessionRequest: Equatable {
     package var cwd: String?
     package var fromFolder: String?
     package var model: String?
+    /// `--connection`: the local Cloud model connection selected for this launch, apart from the account
+    /// scope; every readiness read below picks it as the picker's `account` (``CloudSetup/launchReadiness``).
+    package var connection: String?
     /// The machines ``preflight(setup:scheme:refreshNamed:heldRefusal:)`` found signed in to Claude: ``launchReadiness(setup:machine:)``
     /// takes a yes from it instead of asking the machine again (each ask is a round trip on its link). Not part of the run's identity.
     package var claudeSignedIn: Set<String> = []
 
     package init(machineID: String? = nil, name: String? = nil, agent: String, cwd: String? = nil,
-                 fromFolder: String? = nil, model: String? = nil) {
-        (self.machineID, self.name, self.agent, self.cwd, self.fromFolder, self.model) = (machineID, name, agent, cwd, fromFolder, model)
+                 fromFolder: String? = nil, model: String? = nil, connection: String? = nil) {
+        (self.machineID, self.name, self.agent, self.cwd, self.fromFolder, self.model, self.connection) = (machineID, name, agent, cwd, fromFolder, model, connection)
     }
 
     /// The run's arguments, checked: `--agent` is a harness id, `--cwd` an absolute folder, `--from-folder` one on this Mac.
     @MainActor package static func parse(_ invocation: ActionInvocation, fromFolder: (ActionInvocation, String?) throws -> String?) throws -> Self {
         let checked = CloudStartCore().launchRun(agent: invocation["agent"]?.stringValue, cwd: invocation["cwd"]?.stringValue, name: invocation["name"]?.stringValue,
-                                                 model: invocation["model"]?.stringValue, machineId: invocation.target.flatMap { $0.kind == .machine ? $0.id : nil })
+                                                 model: invocation["model"]?.stringValue, machineId: invocation.target.flatMap { $0.kind == .machine ? $0.id : nil },
+                                                 connection: invocation["connection"]?.stringValue)
         switch checked {
+        case .failure(.connection): throw Refusal(message: "connection_invalid")
         case .failure(let invalid): throw Refusal(message: invalid == .cwd ? CloudStartSessionStrings.cwdInvalid : CloudStartSessionStrings.agentInvalid)
         case .success(let run): // the machine checks the model
-            return Self(machineID: run.machineId, name: run.name, agent: run.agent, cwd: run.cwd, fromFolder: try fromFolder(invocation, run.cwd), model: run.model)
+            return Self(machineID: run.machineId, name: run.name, agent: run.agent, cwd: run.cwd, fromFolder: try fromFolder(invocation, run.cwd), model: run.model, connection: run.connection)
         }
     }
 
     /// The command that asks for this again, every word as the shell reads it back.
     package var command: String {
-        CloudStartCore().launchCommand(.init(machineId: machineID, name: name, agent: agent, cwd: cwd, fromFolder: fromFolder, model: model))
+        CloudStartCore().launchCommand(.init(machineId: machineID, name: name, agent: agent, cwd: cwd, fromFolder: fromFolder, model: model, connection: connection))
     }
 
     package func asked(machine: String) -> CloudStartSessionStrings.Asked {
@@ -50,7 +55,7 @@ package struct CloudStartSessionRequest: Equatable {
     @MainActor package func preflight(setup: CloudSetup, scheme: String, refreshNamed: @MainActor () async throws -> Void = Self.skipNamedRefresh,
                                      heldRefusal: (String) -> String? = { _ in nil }) async throws -> Self {
         if agent == "claude", machineID == nil, name != nil { try await refreshNamed() }
-        let (initialChoice, initialRefusal) = await setup.launchReadiness(harness: agent, model: model, readyClaude: false)
+        let (initialChoice, initialRefusal) = await setup.launchReadiness(harness: agent, model: model, account: connection, readyClaude: false)
         let signedIn: [String]
         let choice: CloudSetup.Choice
         let refusal: CloudSetup.Refusal?
@@ -58,7 +63,7 @@ package struct CloudStartSessionRequest: Equatable {
             signedIn = await setup.readyClaudeMachines(machine: machineID, name: machineID == nil ? name : nil)
             (choice, refusal) = signedIn.isEmpty
                 ? (initialChoice, initialRefusal)
-                : await setup.launchReadiness(harness: agent, model: model, readyClaude: true)
+                : await setup.launchReadiness(harness: agent, model: model, account: connection, readyClaude: true)
         } else {
             signedIn = []
             (choice, refusal) = (initialChoice, initialRefusal)
@@ -145,16 +150,17 @@ package struct CloudStartSessionRequest: Equatable {
     }
 
     @MainActor package func launchReadiness(setup: CloudSetup, machine: String) async -> Readiness {
-        let initial = await setup.launchReadiness(harness: agent, model: model, readyClaude: false)
+        let initial = await setup.launchReadiness(harness: agent, model: model, account: connection, readyClaude: false)
         guard agent == "claude", initial.refusal != nil else { return initial }
         var ready = claudeSignedIn.contains(machine)
         if !ready { ready = await setup.readyClaudeMachines(machine: machine).contains(machine) }
-        return ready ? await setup.launchReadiness(harness: agent, model: model, readyClaude: true) : initial
+        return ready ? await setup.launchReadiness(harness: agent, model: model, account: connection, readyClaude: true) : initial
     }
 
     /// The run as asked: what ``preflight(setup:scheme:refreshNamed:heldRefusal:)`` read on the way (``claudeSignedIn``) is no part of it.
     package static func == (lhs: Self, rhs: Self) -> Bool {
         (lhs.machineID, lhs.name, lhs.agent, lhs.cwd, lhs.fromFolder, lhs.model) == (rhs.machineID, rhs.name, rhs.agent, rhs.cwd, rhs.fromFolder, rhs.model)
+            && lhs.connection == rhs.connection
     }
 
     package func setupRequired(_ refused: CloudSetup.Refusal, scheme: String, machine: String?) -> String {

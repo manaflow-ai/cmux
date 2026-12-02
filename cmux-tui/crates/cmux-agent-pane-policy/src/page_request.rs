@@ -62,6 +62,15 @@ pub fn is_uuid(text: &str) -> bool {
         })
 }
 
+/// Whether `id` can name a connection (an `_acpmux/connections` id, the picker's account), as
+/// `CloudSetup.isConnectionID` and `cloud start-session --connection` read it.
+pub fn is_connection_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'@'))
+}
+
 /// A Cloud environment id as the platform makes them (`env_` and up to 64 letters, digits, `_`
 /// or `-`): the only `environment` `action.run` passes on.
 pub fn is_cloud_environment_id(id: &str) -> bool {
@@ -336,9 +345,16 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
             let agent = p.text("agent");
             let task = p.text("task").filter(|t| !is_blank(t) && graphemes(t) <= MAXIMUM_SANDBOX_TASK);
             let key = p.text("key").filter(|k| is_uuid(k));
-            match (task, key) {
-                (Some(task), Some(key)) if agent.is_none_or(|a| !a.is_empty() && graphemes(a) <= 32) => {
-                    Some(case("sandboxRun", json!({"task": task, "agent": agent, "key": key})))
+            // The composer's selected model connection, apart from the account scope (cmux#68566).
+            let connection = p.optional("connection", is_connection_id);
+            match (task, key, connection) {
+                (Some(task), Some(key), Some(connection))
+                    if agent.is_none_or(|a| !a.is_empty() && graphemes(a) <= 32) =>
+                {
+                    Some(case(
+                        "sandboxRun",
+                        json!({"task": task, "agent": agent, "key": key, "connection": connection}),
+                    ))
                 }
                 _ => None,
             }

@@ -336,7 +336,12 @@ export type PaneComposerDeps = {
   shellRuns: ShellRuns;
   sandbox: SandboxTab;
   sandboxNotNow: "sandbox_spent" | "unavailable_now";
-  startSandbox: (text: string, attachmentCount: number, harness: string | undefined) => string | boolean;
+  startSandbox: (
+    text: string,
+    attachmentCount: number,
+    harness: string | undefined,
+    connection?: string,
+  ) => string | boolean;
   setCloudWaking: React.Dispatch<React.SetStateAction<boolean>>;
   trustHeld: ReturnType<typeof useTrustHeldPrompts>;
   trustHeldCwd: string | undefined;
@@ -1247,7 +1252,9 @@ export function drawPaneComposer({
                 return false;
               }
               if (sandboxing) {
-                const started = startSandbox(text, chips?.length ?? 0, composerSnapshot.summary?.harness);
+                // The Account menu's bound connection goes with it, as a Cloud start's (cmux#68566).
+                const { account } = cloudPickExtras({ route: composerSnapshot.summary?.route });
+                const started = startSandbox(text, chips?.length ?? 0, composerSnapshot.summary?.harness, account);
                 if (typeof started !== "string") return started;
                 // Refused here: the chat view says why and the composer keeps the prompt.
                 sandbox.refuse(text, started);

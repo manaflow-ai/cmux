@@ -80,7 +80,7 @@ import { HEADER_ACTIONS, type ChatMenuItem, filesFolder } from "../header/chatHe
 import { ThreadTitle } from "../header/ThreadTitle";
 import { setHeaderState } from "../header/headerState";
 import { tabRowStyle, type TabRow } from "../header/tabRow";
-import { cloudStartFolder, newTabProjectPick, type CloudSignInRetry } from "../cloudRun";
+import { cloudPickExtras, cloudStartFolder, newTabProjectPick, type CloudSignInRetry } from "../cloudRun";
 import { CloudStartView } from "../CloudStartView";
 import { configureQuickActions, quickActions, type QuickActionMode } from "../header/quickActions";
 import { ChatDisplaySettings } from "../ChatDisplaySettings";
@@ -272,7 +272,12 @@ export type PaneBodyDeps = NewTabShown &
     cloudRetryFolder: React.RefObject<{ cwd: string } | { home: true } | undefined>;
     sendToCloud: SendToCloud;
     sandboxing: boolean;
-    startSandbox: (text: string, attachmentCount: number, harness: string | undefined) => string | boolean;
+    startSandbox: (
+      text: string,
+      attachmentCount: number,
+      harness: string | undefined,
+      connection?: string,
+    ) => string | boolean;
     sandboxNotNow: "sandbox_spent" | "unavailable_now";
     newTabSandboxSent: React.RefObject<boolean>;
     heldBack: React.RefObject<{ text: string; attachments: ComposerAttachment[] }[] | undefined>;
@@ -1086,7 +1091,12 @@ export function drawPaneBody({
                             if (holdsForComputerUseSetup(text, true, "machine")) return false;
                             // Only a run this tab can make goes: a Sandboxed pick left over once a session opened here is refused.
                             const started = sandboxing
-                              ? startSandbox(text, attachments.length, harness)
+                              ? startSandbox(
+                                  text,
+                                  attachments.length,
+                                  harness,
+                                  cloudPickExtras({ route: composerSnapshot.summary?.route }).account,
+                                )
                               : sandboxNotNow;
                             if (started !== false) newTabSandboxSent.current = true;
                             if (typeof started !== "string") return started;

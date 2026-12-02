@@ -4876,8 +4876,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     ],
   );
   /// A Sandboxed send: text only. A page-side refusal returns its code (prompt stays); false: nothing sent.
-  const startSandbox = (text: string, attachmentCount: number, harness: string | undefined): string | boolean =>
-    sandboxPageRefusal(attachmentCount, harness) ?? sandbox.send(text, sandboxAgent(harness));
+  const startSandbox = (
+    text: string,
+    attachmentCount: number,
+    harness: string | undefined,
+    connection?: string,
+  ): string | boolean =>
+    sandboxPageRefusal(attachmentCount, harness) ?? sandbox.send(text, sandboxAgent(harness), connection);
   /// Cloud picked (cloudRun.ts): the first send goes to the host, which opens the chat on a Cloud machine and
   /// closes this tab. False keeps the prompt in the composer; a string is a refusal, also when Cloud is picked but
   /// not offered (`sandboxPickedNotOffered`). The host reports progress and failures (toasts, `cloudStartProgress`;

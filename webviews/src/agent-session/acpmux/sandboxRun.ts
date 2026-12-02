@@ -67,6 +67,7 @@ export async function runSandbox(
   task: string,
   agent: string | undefined,
   key: string,
+  connection?: string,
 ): Promise<SandboxRun> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -74,7 +75,9 @@ export async function runSandbox(
     const lost = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject({ code: "timeout" }), SANDBOX_PAGE_BOUND_MS);
     });
-    const value = (await Promise.race([call("sandbox.run", { task, key, ...(agent ? { agent } : {}) }), lost])) as {
+    // `connection`: the Account menu's bound connection (cloudPickExtras), apart from the account scope.
+    const params = { task, key, ...(agent ? { agent } : {}), ...(connection ? { connection } : {}) };
+    const value = (await Promise.race([call("sandbox.run", params), lost])) as {
       receipt?: unknown;
     } | null;
     const receipt = pageReceipt(value?.receipt);
@@ -244,7 +247,7 @@ export class SandboxTab {
   }
 
   /// Sends `text` as the tab's one Sandboxed send; false when one is out or used, or text is empty.
-  send(text: string, agent: string | undefined): boolean {
+  send(text: string, agent: string | undefined, connection?: string): boolean {
     if (this.spent() || !text.trim()) return false;
     // Reads already out predate this send: drop their answers.
     this.reads += 1;
@@ -252,7 +255,7 @@ export class SandboxTab {
     this.mine = { task: text, key };
     this.refusal = undefined;
     this.emit();
-    void runSandbox(this.call, text, agent, key).then((answer) => {
+    void runSandbox(this.call, text, agent, key, connection).then((answer) => {
       // A read already ended this attempt (or the tab moved on): a late answer changes nothing.
       if (this.mine?.key !== key) return;
       // Reads out while it ran predate its answer: dropped. This is the host's own answer; a refusal

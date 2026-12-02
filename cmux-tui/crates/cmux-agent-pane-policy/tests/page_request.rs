@@ -259,8 +259,15 @@ fn cloud_and_sandbox() {
     refused("cloud.handoffTurn", json!({"sessionId": "a/b"}));
     assert_eq!(
         ask("sandbox.run", json!({"task": "do it", "key": key})),
-        json!({"case": "sandboxRun", "task": "do it", "agent": null, "key": key})
+        json!({"case": "sandboxRun", "task": "do it", "agent": null, "key": key, "connection": null})
     );
+    assert_eq!(
+        ask("sandbox.run", json!({"task": "do it", "key": key, "connection": "personal-1"})),
+        json!({"case": "sandboxRun", "task": "do it", "agent": null, "key": key, "connection": "personal-1"})
+    );
+    for bad in [json!(""), json!("has space"), json!("$(id)"), json!("a".repeat(129)), json!(7)] {
+        refused("sandbox.run", json!({"task": "do it", "key": key, "connection": bad}));
+    }
     refused("sandbox.run", json!({"task": "do it", "key": key, "agent": ""}));
     refused("sandbox.run", json!({"task": "  ", "key": key}));
     assert_eq!(
