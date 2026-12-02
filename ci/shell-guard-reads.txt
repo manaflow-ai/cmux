@@ -353,6 +353,7 @@ scripts/cmux-next/notices/check_ghostty_vt_notices.py
 scripts/cmux-next/notices/compose_notices.py
 scripts/cmux-next/notices/ghostty_themes_notice.py
 scripts/cmux-next/notices/hand-written.md
+scripts/cmux-next/notices/local-src.pin
 scripts/cmux-next/notices/test_check_bundle_notices.py
 scripts/cmux-next/older-tree-for-tip.sh
 scripts/cmux-next/optchat-chief-input-key.py
