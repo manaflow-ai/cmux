@@ -6,6 +6,7 @@
 //    its place, agent, model, level, mode and folder.
 // 2. A send in another chat on the page notes nothing for this one.
 // 3. A send notes the chat as it is then (options that loaded after it showed).
+// 4. Only a send that went or was taken notes it: a kept prompt (false) or a refusal notes nothing.
 // 4. `useLastNewChatPlace` updates live when another page writes `cmux.agentPane.lastNewChatPlace`
 //    (the `storage` event).
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
@@ -25,6 +26,7 @@ const store = new Map<string, string>();
 
 let useSelectedChatPick: typeof import("../src/agent-session/acpmux/selectedChatPick").useSelectedChatPick;
 let announceChatSent: typeof import("../src/agent-session/acpmux/selectedChatPick").announceChatSent;
+let announcingSend: typeof import("../src/agent-session/acpmux/selectedChatPick").announcingSend;
 let startedProjectChoices: typeof import("../src/agent-session/acpmux/newtab/startedProject").startedProjectChoices;
 let noteSelectedChat: typeof import("../src/agent-session/acpmux/selectedChatPick").noteSelectedChat;
 let lastNewChatPlace: typeof import("../src/agent-session/acpmux/lastNewChatPlace").lastNewChatPlace;
@@ -73,7 +75,7 @@ beforeAll(async () => {
   }
   host = dom.window.document.getElementById("root")!;
   (dom.window as unknown as Record<string, unknown>).cmuxAcpmuxActions = { "newTab.remember": async () => undefined };
-  ({ useSelectedChatPick, noteSelectedChat, announceChatSent } =
+  ({ useSelectedChatPick, noteSelectedChat, announceChatSent, announcingSend } =
     await import("../src/agent-session/acpmux/selectedChatPick"));
   ({ startedProjectChoices } = await import("../src/agent-session/acpmux/newtab/startedProject"));
   ({ lastNewChatPlace, useLastNewChatPlace } = await import("../src/agent-session/acpmux/lastNewChatPlace"));
@@ -190,6 +192,54 @@ test("a send notes the chat as it is then, with options that loaded after it sho
   await act(async () => announceChatSent("sess-cold"));
   expect(lastPick(LOCAL_FOLDER)).toEqual({ harness: "antigravity", model: "gemini-4-neon", effort: "medium" });
   expect(newChatModeFor("local", "antigravity")).toBe("full-access");
+});
+
+test("a kept or refused send notes nothing; a taken or queued one notes the chat", async () => {
+  sentInCloudBefore();
+  visibility = "visible";
+  await act(async () => {
+    root = createRoot(host);
+    root.render(<ChatProbe chat={localChat} sessionId="sess-local" />);
+  });
+  const chat = () => "sess-local";
+  // No acpmux yet: the prompt stays in the composer.
+  await act(async () => void announcingSend(chat, () => false)());
+  // The host refused it.
+  await act(async () => {
+    await announcingSend(chat, () => Promise.reject(new Error("refused")))().catch(() => undefined);
+  });
+  // No started chat (a new chat's draft): nothing to note.
+  await act(
+    async () =>
+      void announcingSend(
+        () => undefined,
+        () => true,
+      )(),
+  );
+  expect(lastNewChatPlace()).toEqual({ kind: "cloud" });
+
+  // Taken by the host.
+  await act(async () => {
+    await announcingSend(chat, () => Promise.resolve("taken"))();
+  });
+  expect(lastNewChatPlace()).toEqual({ kind: "local" });
+  expect(startedProjectChoices(undefined)[0]).toBe(LOCAL_FOLDER);
+});
+
+test("a queued send (true) notes the chat at once", async () => {
+  sentInCloudBefore();
+  await act(async () => {
+    root = createRoot(host);
+    root.render(<ChatProbe chat={localChat} sessionId="sess-local" />);
+  });
+  await act(
+    async () =>
+      void announcingSend(
+        () => "sess-local",
+        () => true,
+      )(),
+  );
+  expect(lastNewChatPlace()).toEqual({ kind: "local" });
 });
 
 test("useLastNewChatPlace reacts to storage events from another workspace", async () => {

@@ -163,6 +163,29 @@ export function announceChatSent(sessionId: string): void {
   }
 }
 
+/// `send` (the composer's `onSend`), announcing the chat `sessionId()` names at the press
+/// (``announceChatSent``) once the send went: a result other than false, or a promise that resolved
+/// (the host took it). False (the prompt stays) or a rejected promise (refused) announces nothing.
+export function announcingSend<A extends unknown[], R>(
+  sessionId: () => string | undefined,
+  send: (...args: A) => R,
+): (...args: A) => R {
+  return (...args: A): R => {
+    const chat = sessionId();
+    const sent = send(...args);
+    if (!chat) return sent;
+    if (typeof (sent as { then?: unknown } | undefined)?.then === "function") {
+      void (sent as PromiseLike<unknown>).then(
+        () => announceChatSent(chat),
+        () => undefined,
+      );
+    } else if (sent !== false) {
+      announceChatSent(chat);
+    }
+    return sent;
+  };
+}
+
 /// Notes `chat` (``noteSelectedChat``) when the person sends in it (``announceChatSent`` for
 /// `sessionId`). Focusing the chat or showing its workspace notes nothing. Undefined (no started chat,
 /// a harness still switching) notes nothing.

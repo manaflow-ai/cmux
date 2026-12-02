@@ -105,14 +105,13 @@ pub fn decide(spawn: &Spawn, facts: &NewWorkspaceFacts) -> NewWorkspaceDecision 
     let refusal = refused.then(|| MACHINE_NOT_CONNECTED.to_owned());
     // As Swift compares optionals: no target and no source window are the same window.
     let in_source = target == facts.source_window.as_deref();
-    let opens_page = !refused
-        && show
-        && facts.has_open_window
-        && spawn.opens_new_tab_page
+    // It is born on the New Tab page (shown now or not).
+    let new_tab_page = spawn.opens_new_tab_page
         && spawn.command.is_none()
         && !spawn.has_first_chat
         && spawn.first_session.is_none()
         && facts.tabs.opens_first_page(false);
+    let opens_page = !refused && show && facts.has_open_window && new_tab_page;
     // A terminal starts in the focused terminal's or chat's folder. The New Tab page does not: it starts
     // where the person last sent a message (webviews newtab/startedProject.ts), not in whichever
     // workspace happens to be selected (Austin 2026-12-01: "instead of cmd N doing it from the last
@@ -121,7 +120,7 @@ pub fn decide(spawn: &Spawn, facts: &NewWorkspaceFacts) -> NewWorkspaceDecision 
         && !facts.has_machine
         && facts.inherits_window_cwd
         && facts.focused_on_home
-        && !opens_page;
+        && !new_tab_page;
     let holds_page_keys = opens_page && in_source;
     let holds_terminal_keys = !refused
         && by_person
