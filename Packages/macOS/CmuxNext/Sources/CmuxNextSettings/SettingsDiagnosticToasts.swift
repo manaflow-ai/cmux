@@ -66,11 +66,21 @@ final class SettingsDiagnosticToasts {
 
     private func showPending() {
         let style = SettingsDiagnosticToastStyle.tunable.value
-        guard style != .off, let first = pending.first, let window = NSApp?.keyWindow ?? NSApp?.mainWindow else { return }
+        guard style != .off, let first = pending.first, let window = Self.window() else { return }
         shown = show(first, more: pending.count > 1, style: style, in: window)
         notices.announced(pending)
         pending = []
         save()
+    }
+
+    /// The key window, else the main one, else the frontmost visible window that can be main. An
+    /// app behind another one has neither key nor main window, and the notice the person turned on
+    /// waited for the next activation instead of showing on the window in view (pair-e2e run
+    /// 46418834723: "1 window(s); other toasts []" with the Simulator in front).
+    private static func window() -> NSWindow? {
+        guard let app = NSApp else { return nil }
+        return app.keyWindow ?? app.mainWindow
+            ?? app.orderedWindows.first { $0.isVisible && !$0.isMiniaturized && $0.canBecomeMain }
     }
 
     private func save() {
