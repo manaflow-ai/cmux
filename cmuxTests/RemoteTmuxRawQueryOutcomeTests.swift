@@ -89,6 +89,8 @@ import Testing
         var waitingDeadlines: [Duration] { sleepers.values.map(\.deadline).sorted() }
         /// How many waits ended because the clock reached their deadline, not by cancellation.
         private(set) var deadlineWakeups = 0
+        /// How many waits were started, one per timer arm.
+        private(set) var armedWaits = 0
 
         var clock: RemoteTmuxTimeoutClock {
             RemoteTmuxTimeoutClock(now: { self.now }, sleepUntil: { await self.sleep(until: $0) })
@@ -106,6 +108,7 @@ import Testing
         private func sleep(until deadline: Duration) async {
             guard deadline > now else { return }
             let id = UUID()
+            armedWaits += 1
             await withTaskCancellationHandler {
                 await withCheckedContinuation { sleepers[id] = (deadline, $0) }
             } onCancel: {
@@ -158,6 +161,13 @@ import Testing
         return condition()
     }
 
+    /// Lets every main-actor task already scheduled run until it suspends: a timer task the code
+    /// under test created, and the cancellation hops of the waits it replaced. Without this a
+    /// count read right after synchronous replies would miss tasks that have not started yet.
+    private func settleScheduledTasks() async {
+        for _ in 0..<5 { await Task.yield() }
+    }
+
     private func isUnanswered(_ outcome: RemoteTmuxRawQueryOutcome) -> Bool {
         if case .unanswered = outcome { return true }
         return false
@@ -190,43 +200,72 @@ import Testing
         #expect(connection.connectionState == .connected)
     }
 
-    /// Each answer moves the waiting query's timeout to its new deadline right away, and the
-    /// timeout wakes once, at the deadline it ends on. A timeout that slept to its first deadline
-    /// and then went back to sleep would wake twice here.
-    @Test func eachAnswerMovesTheTimeoutAndItWakesOnlyAtTheFinalDeadline() async {
+    /// An answer only records when tmux last spoke; it sets no timer. A thousand answers inside
+    /// one timeout period leave the single wait alone, and the query costs one extra wake at the
+    /// first deadline, where the timer finds tmux still answering and waits for ten seconds after
+    /// its last answer. The query outlasts its timeout and gets its reply.
+    @Test func aThousandAnswersInsideOneTimeoutCostAtMostOneExtraWake() async {
         let clock = ManualTimeoutClock()
         let (connection, _) = attachedConnection(clock: clock)
-        #expect(connection.sendTracked("display-message -p first") { _ in })
-        #expect(connection.sendTracked("display-message -p second") { _ in })
+        let ahead = 1_000
+        var sent = 0
+        for index in 0..<ahead {
+            if connection.sendTracked("display-message -p \(index)", completion: { _ in }) { sent += 1 }
+        }
+        #expect(sent == ahead)
         let query = Task { @MainActor in
             await connection.queryOutcomeWithTimeout("list-sessions", timeout: 10, reconnectOnTimeout: true)
         }
         #expect(await eventually { clock.waitingDeadlines == [.seconds(10)] })
 
-        clock.advance(to: .seconds(4))
-        reply(connection, lines: ["first"])
-        #expect(await eventually { clock.waitingDeadlines == [.seconds(14)] },
-                "the answer did not move the waiting timeout to ten seconds after it")
-        clock.advance(to: .seconds(8))
-        reply(connection, lines: ["second"])
-        #expect(await eventually { clock.waitingDeadlines == [.seconds(18)] })
+        // tmux answers everything ahead of the query over the next nine seconds.
+        for index in 1...ahead {
+            clock.advance(to: .milliseconds(9 * index))
+            reply(connection, lines: ["\(index)"])
+        }
+        await settleScheduledTasks()
+        #expect(await eventually { clock.waitingDeadlines == [.seconds(10)] },
+                "the answers moved the timer")
+        #expect(clock.armedWaits == 1, "answers set the timer \(clock.armedWaits - 1) more times")
+        #expect(clock.deadlineWakeups == 0)
 
-        // Past both earlier deadlines, short of the last one: nothing has woken.
-        clock.advance(to: .seconds(17))
-        #expect(await eventually { clock.waitingDeadlines == [.seconds(18)] })
-        #expect(clock.deadlineWakeups == 0, "a timeout woke before its final deadline")
-        #expect(connection.rawQueryCompletions.count == 1)
+        clock.advance(to: .seconds(10))
+        #expect(await eventually { clock.waitingDeadlines == [.seconds(19)] },
+                "the timer did not wait for ten seconds after tmux's last answer")
+        #expect(clock.deadlineWakeups == 1)
+        #expect(clock.armedWaits == 2)
+        #expect(connection.rawQueryCompletions.count == 1, "the query gave up while tmux was still answering")
         #expect(connection.connectionState == .connected)
 
-        // tmux goes silent: the query times out once, at the last answer's deadline.
-        clock.advance(to: .seconds(18))
+        reply(connection, lines: ["cmux-view-1", "work"])
+        let outcome = await query.value
+        #expect(outcome.lines == ["cmux-view-1", "work"])
+        #expect(connection.connectionState == .connected)
+    }
+
+    /// When tmux stops answering, the query times out once, at its deadline, and reconnects.
+    @Test func aQuietTmuxGetsExactlyOneTimeoutAtTheDeadline() async {
+        let clock = ManualTimeoutClock()
+        let (connection, _) = attachedConnection(clock: clock)
+        #expect(connection.sendTracked("display-message -p stuck") { _ in })
+        let query = Task { @MainActor in
+            await connection.queryOutcomeWithTimeout("list-sessions", timeout: 10, reconnectOnTimeout: true)
+        }
+        #expect(await eventually { clock.waitingDeadlines == [.seconds(10)] })
+
+        clock.advance(to: .milliseconds(9_999))
+        await settleScheduledTasks()
+        #expect(clock.deadlineWakeups == 0)
+        #expect(connection.rawQueryCompletions.count == 1, "the query timed out before its deadline")
+
+        clock.advance(to: .seconds(10))
         let settled = await eventually { connection.rawQueryCompletions.isEmpty }
         #expect(settled, "the query did not time out at its deadline")
         if !settled { connection.failPendingActivityQueries() }
         #expect(isUnanswered(await query.value))
         #expect(clock.deadlineWakeups == 1)
+        #expect(clock.armedWaits == 1)
         #expect(clock.waitingDeadlines.isEmpty)
-        #expect(connection.rawQueryTimeoutTasks.isEmpty)
         #expect(connection.connectionState == .reconnecting)
     }
 
