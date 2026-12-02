@@ -28,7 +28,8 @@ open class LiveResizeHoldingView: NSView {
             isHoldingSize = true
             return
         }
-        // A hold whose end never came (no `viewDidEndLiveResize`): autoresizing adds only this change to the old size.
+        // A hold whose end never came (no `viewDidEndLiveResize`) takes the superview's whole size: autoresizing would
+        // add only this change to the held size.
         if isHoldingSize { takeHeldSize() } else { super.resize(withOldSuperviewSize: oldSize) }
     }
 
