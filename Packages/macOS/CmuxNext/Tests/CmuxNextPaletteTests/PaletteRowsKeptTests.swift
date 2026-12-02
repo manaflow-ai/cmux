@@ -114,7 +114,9 @@ struct PaletteRowsKeptTests {
         list.setSections(Self.sections("a", [1], titled: false))
         Self.settle(list)
         let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? PaletteRowCell)
+        #expect(cell.isAccessibilityElement())
         #expect(cell.accessibilityRole() == .button)
+        #expect(cell.accessibilityLabel() == "a title 0.0")
         #expect(cell.accessibilityPerformPress())
         #expect(activated == ["a0.0"])
 
@@ -125,6 +127,7 @@ struct PaletteRowsKeptTests {
 
         list.setSections(Self.sections("c", [1], titled: false))
         #expect(cell.isAccessibilityEnabled())
+        #expect(cell.accessibilityLabel() == "c title 0.0")
         #expect(cell.accessibilityPerformPress())
         #expect(activated == ["a0.0", "c0.0"])
     }
