@@ -30799,6 +30799,1464 @@
         }
       }
     },
+    "browser.screenShare.pick": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wants to share your screen. Choose what to share."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يريد %1$@ مشاركة شاشتك. اختر ما تريد مشاركته."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ želi dijeliti vaš ekran. Odaberite šta želite dijeliti."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ vil dele din skærm. Vælg, hvad der skal deles."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ möchte deinen Bildschirm teilen. Wähle aus, was geteilt werden soll."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ quiere compartir tu pantalla. Elige qué compartir."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ souhaite partager votre écran. Choisissez ce que vous voulez partager."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ vuole condividere lo schermo. Scegli cosa condividere."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ が画面の共有を求めています。共有するものを選んでください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ចង់ចែករំលែកអេក្រង់របស់អ្នក។ ជ្រើសរើសអ្វីដែលត្រូវចែករំលែក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 화면을 공유하려고 합니다. 공유할 항목을 선택하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ vil dele skjermen din. Velg hva som skal deles."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ chce udostępnić Twój ekran. Wybierz, co udostępnić."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ quer compartilhar sua tela. Escolha o que compartilhar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ хочет показать ваш экран. Выберите, что показать."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ต้องการแชร์หน้าจอของคุณ เลือกสิ่งที่จะแชร์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ekranınızı paylaşmak istiyor. Neyin paylaşılacağını seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ хоче поширити ваш екран. Виберіть, що поширити."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ muốn chia sẻ màn hình của bạn. Chọn nội dung để chia sẻ."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 想要共享你的屏幕。请选择要共享的内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 想要分享你的螢幕。請選擇要分享的內容。"
+          }
+        }
+      }
+    },
+    "browser.screenShare.helperReady": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can record the screen now."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يمكن لـ %1$@ تسجيل الشاشة الآن."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ sada može snimati ekran."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan nu optage skærmen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann den Bildschirm jetzt aufnehmen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ya puede grabar la pantalla."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ peut maintenant enregistrer l’écran."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ora può registrare lo schermo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ が画面を収録できるようになりました。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ អាចថតអេក្រង់បានឥឡូវនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이제 %1$@에서 화면을 녹화할 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan nå ta opp skjermen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ może teraz nagrywać ekran."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ já pode gravar a tela."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ теперь может записывать экран."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ บันทึกหน้าจอได้แล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ artık ekranı kaydedebilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ тепер може записувати екран."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ giờ đã có thể ghi màn hình."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 现在可以录制屏幕了。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 現在可以錄製螢幕了。"
+          }
+        }
+      }
+    },
+    "browser.screenShare.share": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مشاركة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dijeli"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Del"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teilen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compartir"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Partager"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Condividi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ចែករំលែក"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공유"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Del"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Udostępnij"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compartilhar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แชร์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paylaş"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поширити"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chia sẻ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享"
+          }
+        }
+      }
+    },
+    "browser.screenShare.entireScreen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entire Screen"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الشاشة بأكملها"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cijeli ekran"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hele skærmen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gesamter Bildschirm"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pantalla completa"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Écran entier"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Intero schermo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面全体"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "អេក្រង់ទាំងមូល"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전체 화면"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hele skjermen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cały ekran"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tela inteira"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Весь экран"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ทั้งหน้าจอ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tüm Ekran"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Увесь екран"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toàn bộ màn hình"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整个屏幕"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整個螢幕"
+          }
+        }
+      }
+    },
+    "browser.screenShare.screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen %1$lld"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الشاشة %1$lld"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran %1$lld"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skærm %1$lld"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bildschirm %1$lld"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pantalla %1$lld"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Écran %1$lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schermo %1$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面 %1$lld"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "អេក្រង់ %1$lld"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "화면 %1$lld"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skjerm %1$lld"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran %1$lld"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tela %1$lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экран %1$lld"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หน้าจอ %1$lld"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran %1$lld"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Екран %1$lld"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Màn hình %1$lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏幕 %1$lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "螢幕 %1$lld"
+          }
+        }
+      }
+    },
+    "browser.screenShare.mainScreen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen %1$lld (Main)"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الشاشة %1$lld (الرئيسية)"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran %1$lld (glavni)"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skærm %1$lld (hoved)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bildschirm %1$lld (Hauptbildschirm)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pantalla %1$lld (principal)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Écran %1$lld (principal)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schermo %1$lld (principale)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面 %1$lld（メイン）"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "អេក្រង់ %1$lld (មេ)"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "화면 %1$lld(주 화면)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skjerm %1$lld (hoved)"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran %1$lld (główny)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tela %1$lld (principal)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экран %1$lld (основной)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หน้าจอ %1$lld (หลัก)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran %1$lld (Ana)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Екран %1$lld (основний)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Màn hình %1$lld (Chính)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏幕 %1$lld（主屏幕）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "螢幕 %1$lld（主螢幕）"
+          }
+        }
+      }
+    },
+    "browser.screenShare.size": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        }
+      }
+    },
+    "browser.screenShare.helperAsk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ wants to share your screen. %2$@ shares it through %3$@, and macOS will ask you to allow it once."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يريد %1$@ مشاركة شاشتك. يشاركها %2$@ عبر %3$@، وسيطلب منك macOS السماح له مرة واحدة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ želi dijeliti vaš ekran. %2$@ ga dijeli putem %3$@, a macOS će vas jednom tražiti da to dozvolite."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ vil dele din skærm. %2$@ deler den via %3$@, som macOS beder dig tillade én gang."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ möchte deinen Bildschirm teilen. %2$@ teilt ihn über %3$@, das du in macOS einmal erlauben musst."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ quiere compartir tu pantalla. %2$@ la comparte a través de %3$@, que macOS te pedirá permitir una vez."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ souhaite partager votre écran. %2$@ le partage via %3$@, que macOS vous demandera d’autoriser une fois."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ vuole condividere lo schermo. %2$@ lo condivide tramite %3$@, che macOS ti chiederà di consentire una volta."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ が画面の共有を求めています。%2$@ は %3$@ を通じて共有します。macOS から一度だけ許可を求められます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ចង់ចែករំលែកអេក្រង់របស់អ្នក។ %2$@ ចែករំលែកវាតាមរយៈ %3$@ ដែល macOS នឹងសុំឱ្យអ្នកអនុញ្ញាតម្ដង។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 화면을 공유하려고 합니다. %2$@은(는) %3$@을(를) 통해 공유하며, macOS에서 한 번 허용하도록 요청합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ vil dele skjermen din. %2$@ deler den gjennom %3$@, som macOS ber deg tillate én gang."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ chce udostępnić Twój ekran. %2$@ udostępnia go przez %3$@, na co macOS raz poprosi o zgodę."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ quer compartilhar sua tela. O %2$@ a compartilha por meio do %3$@, que o macOS pede para você permitir uma vez."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ хочет показать ваш экран. %2$@ показывает его через %3$@, и macOS один раз попросит это разрешить."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ต้องการแชร์หน้าจอของคุณ %2$@ แชร์ผ่าน %3$@ ซึ่ง macOS จะขอให้คุณอนุญาตเพียงครั้งเดียว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ekranınızı paylaşmak istiyor. %2$@ bunu %3$@ aracılığıyla paylaşır; macOS buna bir kez izin vermenizi ister."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ хоче поширити ваш екран. %2$@ поширює його через %3$@, і macOS один раз попросить це дозволити."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ muốn chia sẻ màn hình của bạn. %2$@ chia sẻ qua %3$@, và macOS sẽ hỏi bạn cho phép một lần."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 想要共享你的屏幕。%2$@ 通过 %3$@ 共享屏幕，macOS 会请你允许一次。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 想要分享你的螢幕。%2$@ 透過 %3$@ 分享螢幕，macOS 會請你允許一次。"
+          }
+        }
+      }
+    },
+    "browser.screenShare.helperSteps": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow %1$@ to record the screen:\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %2$@.\n2. Come back to %3$@ and choose what to share."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اسمح لـ %1$@ بتسجيل الشاشة:\n1. في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام، شغّل %2$@.\n2. عُد إلى %3$@ واختر ما تريد مشاركته."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dozvolite %1$@ da snima ekran:\n1. U Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i zvuka sistema uključite %2$@.\n2. Vratite se u %3$@ i odaberite šta želite dijeliti."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillad %1$@ at optage skærmen:\n1. Slå %2$@ til i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd.\n2. Vend tilbage til %3$@, og vælg, hvad der skal deles."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erlaube %1$@, den Bildschirm aufzunehmen:\n1. Aktiviere %2$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme.\n2. Kehre zu %3$@ zurück und wähle aus, was geteilt werden soll."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permite que %1$@ grabe la pantalla:\n1. En Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, activa %2$@.\n2. Vuelve a %3$@ y elige qué compartir."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorisez %1$@ à enregistrer l’écran :\n1. Dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système, activez %2$@.\n2. Revenez dans %3$@ et choisissez ce que vous voulez partager."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consenti a %1$@ di registrare lo schermo:\n1. In Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema, attiva %2$@.\n2. Torna su %3$@ e scegli cosa condividere."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ に画面の収録を許可してください：\n1. システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で %2$@ をオンにします。\n2. %3$@ に戻り、共有するものを選びます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "អនុញ្ញាតឱ្យ %1$@ ថតអេក្រង់៖\n1. នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ សូមបើក %2$@។\n2. ត្រឡប់ទៅ %3$@ វិញ ហើយជ្រើសរើសអ្វីដែលត្រូវចែករំលែក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 화면을 녹화하도록 허용하세요.\n1. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %2$@을(를) 켭니다.\n2. %3$@(으)로 돌아와 공유할 항목을 선택합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat %1$@ å ta opp skjermen:\n1. Slå på %2$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak.\n2. Gå tilbake til %3$@, og velg hva som skal deles."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zezwól %1$@ na nagrywanie ekranu:\n1. W: Ustawienia systemowe › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego włącz %2$@.\n2. Wróć do %3$@ i wybierz, co udostępnić."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permita que o %1$@ grave a tela:\n1. Em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema, ative o %2$@.\n2. Volte ao %3$@ e escolha o que compartilhar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешите %1$@ записывать экран:\n1. В разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного аудио включите %2$@.\n2. Вернитесь в %3$@ и выберите, что показать."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อนุญาตให้ %1$@ บันทึกหน้าจอ:\n1. ใน การตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ ให้เปิด %2$@\n2. กลับมาที่ %3$@ แล้วเลือกสิ่งที่จะแชร์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ uygulamasının ekranı kaydetmesine izin verin:\n1. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %2$@ uygulamasını açın.\n2. %3$@ uygulamasına dönün ve neyin paylaşılacağını seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дозвольте %1$@ записувати екран:\n1. У розділі Системні параметри › Приватність і безпека › Записування екрана й системного аудіо увімкніть %2$@.\n2. Поверніться до %3$@ і виберіть, що поширити."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cho phép %1$@ ghi màn hình:\n1. Trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống, hãy bật %2$@.\n2. Quay lại %3$@ và chọn nội dung để chia sẻ."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许 %1$@ 录制屏幕：\n1. 在“系统设置 › 隐私与安全性 › 录屏与系统录音”中打开 %2$@。\n2. 回到 %3$@ 并选择要共享的内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許 %1$@ 錄製螢幕：\n1. 在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中開啟 %2$@。\n2. 回到 %3$@ 並選擇要分享的內容。"
+          }
+        }
+      }
+    },
+    "browser.screenShare.helperStepsStillOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ still can’t record the screen, so %2$@ is waiting to share it:\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %3$@.\n2. Come back to %4$@ and choose what to share."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يزال %1$@ غير قادر على تسجيل الشاشة، لذا ينتظر %2$@ لمشاركتها:\n1. في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام، شغّل %3$@.\n2. عُد إلى %4$@ واختر ما تريد مشاركته."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ još ne može snimati ekran, pa %2$@ čeka da ga dijeli:\n1. U Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i zvuka sistema uključite %3$@.\n2. Vratite se u %4$@ i odaberite šta želite dijeliti."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan stadig ikke optage skærmen, så %2$@ venter på at dele den:\n1. Slå %3$@ til i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd.\n2. Vend tilbage til %4$@, og vælg, hvad der skal deles."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann den Bildschirm noch nicht aufnehmen, daher wartet %2$@ mit dem Teilen:\n1. Aktiviere %3$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme.\n2. Kehre zu %4$@ zurück und wähle aus, was geteilt werden soll."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ todavía no puede grabar la pantalla, así que %2$@ está esperando para compartirla:\n1. En Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, activa %3$@.\n2. Vuelve a %4$@ y elige qué compartir."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut toujours pas enregistrer l’écran, donc %2$@ attend pour le partager :\n1. Dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système, activez %3$@.\n2. Revenez dans %4$@ et choisissez ce que vous voulez partager."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può ancora registrare lo schermo, quindi %2$@ è in attesa di condividerlo:\n1. In Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema, attiva %3$@.\n2. Torna su %4$@ e scegli cosa condividere."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はまだ画面を収録できないため、%2$@ は共有を待っています：\n1. システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で %3$@ をオンにします。\n2. %4$@ に戻り、共有するものを選びます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ នៅតែមិនអាចថតអេក្រង់បាន ដូច្នេះ %2$@ កំពុងរង់ចាំចែករំលែកវា៖\n1. នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ សូមបើក %3$@។\n2. ត្រឡប់ទៅ %4$@ វិញ ហើយជ្រើសរើសអ្វីដែលត្រូវចែករំលែក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 아직 화면을 녹화할 수 없어 %2$@이(가) 공유를 기다리고 있습니다.\n1. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %3$@을(를) 켭니다.\n2. %4$@(으)로 돌아와 공유할 항목을 선택합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan fortsatt ikke ta opp skjermen, så %2$@ venter på å dele den:\n1. Slå på %3$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak.\n2. Gå tilbake til %4$@, og velg hva som skal deles."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nadal nie może nagrywać ekranu, więc %2$@ czeka z jego udostępnieniem:\n1. W: Ustawienia systemowe › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego włącz %3$@.\n2. Wróć do %4$@ i wybierz, co udostępnić."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ainda não pode gravar a tela, então %2$@ está aguardando para compartilhá-la:\n1. Em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema, ative o %3$@.\n2. Volte ao %4$@ e escolha o que compartilhar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ всё ещё не может записывать экран, поэтому %2$@ ждёт, чтобы его показать:\n1. В разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного аудио включите %3$@.\n2. Вернитесь в %4$@ и выберите, что показать."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ยังบันทึกหน้าจอไม่ได้ %2$@ จึงรอที่จะแชร์:\n1. ใน การตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ ให้เปิด %3$@\n2. กลับมาที่ %4$@ แล้วเลือกสิ่งที่จะแชร์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ hâlâ ekranı kaydedemiyor, bu yüzden %2$@ paylaşmak için bekliyor:\n1. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %3$@ uygulamasını açın.\n2. %4$@ uygulamasına dönün ve neyin paylaşılacağını seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ досі не може записувати екран, тому %2$@ чекає, щоб його поширити:\n1. У розділі Системні параметри › Приватність і безпека › Записування екрана й системного аудіо увімкніть %3$@.\n2. Поверніться до %4$@ і виберіть, що поширити."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ vẫn chưa thể ghi màn hình, nên %2$@ đang chờ để chia sẻ:\n1. Trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống, hãy bật %3$@.\n2. Quay lại %4$@ và chọn nội dung để chia sẻ."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 仍无法录制屏幕，因此 %2$@ 正在等待共享：\n1. 在“系统设置 › 隐私与安全性 › 录屏与系统录音”中打开 %3$@。\n2. 回到 %4$@ 并选择要共享的内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 仍無法錄製螢幕，因此 %2$@ 正在等待分享：\n1. 在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中開啟 %3$@。\n2. 回到 %4$@ 並選擇要分享的內容。"
+          }
+        }
+      }
+    },
+    "browser.screenShare.helperNotRunning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t share your screen: %2$@ didn’t start."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ مشاركة شاشتك: لم يبدأ %2$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može dijeliti vaš ekran: %2$@ se nije pokrenuo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke dele din skærm: %2$@ startede ikke."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deinen Bildschirm nicht teilen: %2$@ wurde nicht gestartet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede compartir tu pantalla: %2$@ no se inició."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas partager votre écran : %2$@ n’a pas démarré."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può condividere lo schermo: %2$@ non si è avviato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ は画面を共有できません：%2$@ が起動しませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចចែករំលែកអេក្រង់របស់អ្នកបានទេ៖ %2$@ មិនបានចាប់ផ្ដើម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 화면을 공유할 수 없습니다. %2$@이(가) 시작되지 않았습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke dele skjermen din: %2$@ startet ikke."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może udostępnić Twojego ekranu: %2$@ nie uruchomił się."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode compartilhar sua tela: o %2$@ não iniciou."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может показать ваш экран: %2$@ не запустился."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ แชร์หน้าจอของคุณไม่ได้: %2$@ ไม่ได้เริ่มทำงาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ekranınızı paylaşamıyor: %2$@ başlamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може поширити ваш екран: %2$@ не запустився."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể chia sẻ màn hình của bạn: %2$@ chưa khởi động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法共享你的屏幕：%2$@ 未能启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法分享你的螢幕：%2$@ 未能啟動。"
+          }
+        }
+      }
+    },
+    "browser.screenShare.continue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "متابعة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nastavi"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortsæt"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortfahren"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuer"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continua"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "続ける"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បន្ត"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "계속"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortsett"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontynuuj"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Продолжить"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ดำเนินการต่อ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devam"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Продовжити"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiếp tục"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "继续"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "繼續"
+          }
+        }
+      }
+    },
     "browser.zoomBubble.zoomIn": {
       "comment": "Zoom bubble under the omnibox: the button that zooms the page in (Chrome's zoom bubble).",
       "extractionState": "manual",
