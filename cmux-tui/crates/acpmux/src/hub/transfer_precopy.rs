@@ -789,7 +789,7 @@ impl Hub {
         if !self.store.writes_history() {
             return Ok(None);
         }
-        let Some(dir) = self.store.session_dir(id) else { return Ok(None) };
+        let Some(dir) = self.store.session_path(id) else { return Ok(None) };
         let has_segment = std::fs::read_dir(dir.join("events")).is_ok_and(|entries| {
             entries.flatten().any(|e| e.path().extension().is_some_and(|x| x == "ndjson"))
         });
@@ -807,7 +807,7 @@ impl Hub {
             return Ok(());
         }
         if self.store.writes_history()
-            && let Some(dir) = self.store.session_dir(id)
+            && let Some(dir) = self.store.session_path(id)
         {
             let events = dir.join("events");
             crate::config::private_state_dir(&dir)?;
