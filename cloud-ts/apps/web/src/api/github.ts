@@ -1,17 +1,20 @@
-import { del, get } from "./http.ts";
+import type { GithubConnectRequest, GithubConnectResponse, GithubReposResponse, GithubStatus } from "@cloud-ts/protocol/ext/github";
+import { del, get, post } from "./http.ts";
 
-// GitHub connect. Owned by the GitHub workstream.
+// GitHub connect (server/control/src/features/github.ts; bodies in packages/protocol/src/ext/github.ts).
 //
-// Expected routes:
-//   GET    /v1/github                       -> GithubStatus
-//   GET    /v1/github/repos?q=              -> { repos: GithubRepo[] }   (repos the team's installations can reach)
-//   DELETE /v1/github/installations/:id     -> { ok }
-// `installUrl` is where the browser goes to connect; the workstream's callback returns to /app/integrations.
+// Routes:
+//   GET    /v1/github/status[?refresh=1]            -> GithubStatus { configured, connected, appSlug, installations }
+//   POST   /v1/github/connect                       { returnTo? } -> { url, state }   (open `url` to install the App)
+//   DELETE /v1/github/installations/:id             -> { ok }   (:id is the numeric installation id; forgets it for this team)
+//   GET    /v1/github/repos[?q=&installation_id=]   -> { repos: GithubRepo[], truncated }
+// A server with no GitHub App set up answers status with `configured: false`, and connect and
+// repos with 503 `{ error, code: "not_configured" }`.
 
-export type GithubInstallation = { id: string; account: string; avatarUrl?: string; repoCount?: number; allRepos?: boolean };
-export type GithubStatus = { connected: boolean; installUrl?: string; installations: GithubInstallation[] };
-export type GithubRepo = { owner: string; name: string; private?: boolean; defaultBranch?: string; pushedAt?: number };
+export type { GithubInstallation, GithubRepo, GithubStatus } from "@cloud-ts/protocol/ext/github";
 
-export const status = () => get<GithubStatus>("/v1/github");
-export const repos = (q = "") => get<{ repos: GithubRepo[] }>(`/v1/github/repos${q ? `?q=${encodeURIComponent(q)}` : ""}`);
-export const disconnect = (id: string) => del<{ ok: boolean }>(`/v1/github/installations/${id}`);
+export const status = (refresh = false) => get<GithubStatus>(`/v1/github/status${refresh ? "?refresh=1" : ""}`);
+/** Where the browser goes to install the App; GitHub sends it back to `returnTo` (a same-origin path). */
+export const connect = (returnTo?: string) => post<GithubConnectResponse>("/v1/github/connect", { returnTo } satisfies GithubConnectRequest);
+export const repos = (q = "") => get<GithubReposResponse>(`/v1/github/repos${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+export const disconnect = (installationId: number) => del<{ ok: boolean }>(`/v1/github/installations/${installationId}`);

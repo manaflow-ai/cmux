@@ -1,8 +1,8 @@
 import { type AgentKind, type Effort, type MachineSize, type PermissionMode, SIZES } from "@cloud-ts/protocol";
 
 // What the new-thread pickers offer, and the person's saved defaults. The model lists are the
-// harnesses' own aliases; a server catalog (api/models.ts) replaces them when the model-route
-// workstream serves one, and any other model id can be typed in.
+// harnesses' own aliases (no route serves a model catalog yet), and any other model id can be
+// typed in.
 
 export type Choice<T extends string = string> = { value: T; label: string; hint?: string };
 

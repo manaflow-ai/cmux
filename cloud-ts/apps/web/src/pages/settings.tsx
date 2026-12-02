@@ -4,7 +4,7 @@ import * as accounts from "../api/accounts.ts";
 import { invalidate, setToken, token, useResource } from "../api/http.ts";
 import { type Defaults, EFFORTS, FACTORY_DEFAULTS, HARNESSES, loadDefaults, MODELS, MODES, saveDefaults, SIZE_CHOICES } from "../catalog.ts";
 import { navigate } from "../router.tsx";
-import { dateTime, Empty, ErrorNote, Field, Loaded, Page, Section, Tabs, useAction } from "../ui.tsx";
+import { dateTime, Empty, ErrorNote, Field, Loaded, Page, Section, Tabs, Unavailable, useAction } from "../ui.tsx";
 
 type Tab = "profile" | "team" | "tokens" | "defaults";
 const TABS: { id: Tab; label: string }[] = [
@@ -29,8 +29,6 @@ export default function SettingsPage({ params }: { params: Record<string, string
 }
 
 function Profile({ me }: { me: accounts.Me | undefined }) {
-  const [name, setName] = useState<string | null>(null);
-  const save = useAction();
   const p = me?.principal;
   const [tok, setTok] = useState("");
   return (
@@ -50,28 +48,10 @@ function Profile({ me }: { me: accounts.Me | undefined }) {
               <dt>Team</dt>
               <dd>{me.team?.name ?? p?.teamId ?? ""}</dd>
               <dt>Role</dt>
-              <dd>{p?.role ?? ""}</dd>
+              <dd>{me.team?.role ?? p?.role ?? ""}</dd>
             </dl>
-            {me.user ? (
-              <form
-                className="toolbar"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (name?.trim() && (await save.run(() => accounts.updateMe({ name: name.trim() })))) {
-                    setName(null);
-                    invalidate("me");
-                  }
-                }}
-              >
-                <input className="input grow" aria-label="Display name" value={name ?? me.user.name ?? ""} onChange={(e) => setName(e.target.value)} />
-                <button type="submit" className="btn" disabled={save.pending || name === null}>
-                  Save name
-                </button>
-              </form>
-            ) : (
-              <div className="muted small">This server runs without accounts: everyone with access acts as one local admin.</div>
-            )}
-            <ErrorNote>{save.error}</ErrorNote>
+            {/* No route changes a person's name: it comes from sign-up or the identity provider. */}
+            {!me.user && <div className="muted small">This server runs without accounts: everyone with access acts as one local admin.</div>}
           </>
         ) : (
           <div className="skeleton" />
@@ -121,14 +101,23 @@ function Profile({ me }: { me: accounts.Me | undefined }) {
 }
 
 function TeamTab({ me }: { me: accounts.Me | undefined }) {
-  const teamId = me?.team?.id ?? me?.principal?.teamId ?? null;
+  // Only a caller with an account has a team with members; a local server has one team and no list.
+  const teamId = me?.team?.id ?? null;
+  const selfId = me?.user?.id;
   const members = useResource(teamId ? `team.${teamId}` : null, () => accounts.members(teamId!), 10_000);
   const act = useAction();
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<accounts.Member["role"]>("member");
+  const [role, setRole] = useState<accounts.Role>("member");
   const [name, setName] = useState<string | null>(null);
-  const admin = me?.principal?.role === "admin";
-  if (!teamId) return <div className="skeleton" />;
+  const admin = me?.team?.role === "admin";
+  if (!me) return <div className="skeleton" />;
+  if (!teamId) {
+    return (
+      <Section title="Members" description="People who see this team's threads, machines and knowledge.">
+        <Unavailable what="Team management">This server runs with one local team.</Unavailable>
+      </Section>
+    );
+  }
   const refresh = () => invalidate(`team.${teamId}`);
   return (
     <>
@@ -165,16 +154,16 @@ function TeamTab({ me }: { me: accounts.Me | undefined }) {
                     <select
                       className="input sm"
                       value={m.role}
-                      disabled={!admin || act.pending || m.userId === me?.principal?.userId}
+                      disabled={!admin || act.pending || m.userId === selfId}
                       aria-label="Role"
                       onChange={async (e) => {
-                        if (await act.run(() => accounts.setRole(teamId, m.userId, e.target.value as accounts.Member["role"]))) refresh();
+                        if (await act.run(() => accounts.setRole(teamId, m.userId, e.target.value as accounts.Role))) refresh();
                       }}
                     >
                       <option value="admin">Admin</option>
                       <option value="member">Member</option>
                     </select>
-                    {admin && m.userId !== me?.principal?.userId && (
+                    {admin && m.userId !== selfId && (
                       <button
                         type="button"
                         className="btn sm ghost"
@@ -188,8 +177,8 @@ function TeamTab({ me }: { me: accounts.Me | undefined }) {
                     )}
                   </div>
                 ))}
-                {d.invites?.map((i) => (
-                  <div key={i.id} className="table-row static">
+                {d.invites.map((i) => (
+                  <div key={i.email} className="table-row static">
                     <span className="grow ellipsis">
                       {i.email} <span className="muted">invited {dateTime(i.createdAt)}</span>
                     </span>
@@ -200,7 +189,7 @@ function TeamTab({ me }: { me: accounts.Me | undefined }) {
                         className="btn sm ghost"
                         disabled={act.pending}
                         onClick={async () => {
-                          if (await act.run(() => accounts.revokeInvite(teamId, i.id))) refresh();
+                          if (await act.run(() => accounts.revokeInvite(teamId, i.email))) refresh();
                         }}
                       >
                         Revoke
@@ -221,7 +210,7 @@ function TeamTab({ me }: { me: accounts.Me | undefined }) {
                   }}
                 >
                   <input className="input grow" type="email" required placeholder="Email to invite" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Email to invite" />
-                  <select className="input" value={role} onChange={(e) => setRole(e.target.value as accounts.Member["role"])} aria-label="Role">
+                  <select className="input" value={role} onChange={(e) => setRole(e.target.value as accounts.Role)} aria-label="Role">
                     <option value="member">Member</option>
                     <option value="admin">Admin</option>
                   </select>
@@ -264,7 +253,7 @@ function Tokens() {
                   <div key={t.id} className="table-row static">
                     <span className="grow ellipsis">
                       {t.name}
-                      {t.prefix && <span className="muted"> {t.prefix}…</span>}
+                      <span className="muted"> {t.hint}</span>
                     </span>
                     <span className="muted small">
                       made {dateTime(t.createdAt)}
@@ -292,7 +281,7 @@ function Tokens() {
                 e.preventDefault();
                 const r = await act.run(() => accounts.createToken(name.trim()));
                 if (r) {
-                  setSecret(r.secret);
+                  setSecret(r.token);
                   setName("");
                   invalidate("tokens");
                 }

@@ -289,8 +289,3 @@ a.table-row:hover, .table-row.on { background: var(--surface); }
 .md table { border-collapse: collapse; }
 .md th, .md td { border: 1px solid var(--line); padding: 4px 10px; text-align: left; }
 .md th { font-weight: 600; background: var(--surface); }
-
-/* plain terminal (replaced by the terminals workstream's component) */
-.term { background: #000; }
-.term pre { color: #d4d4d4; padding: 8px; margin: 0; height: 240px; overflow: auto; font: 12px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.term input { width: 100%; font: 12px var(--mono); border: 0; border-top: 1px solid #262626; background: #000; color: #d4d4d4; padding: 6px 8px; outline: 0; }

@@ -98,15 +98,14 @@ export default function UsagePage() {
                 <Stat label="requests" value={num(u.totals.requests)} />
                 <Stat label="input tokens" value={num(u.totals.inputTokens)} />
                 <Stat label="output tokens" value={num(u.totals.outputTokens)} />
-                {u.totals.cachedTokens !== undefined && <Stat label="cached tokens" value={num(u.totals.cachedTokens)} />}
-                {u.totals.credits !== undefined && <Stat label={u.limit ? `of ${num(u.limit.credits)} credits` : "credits"} value={num(u.totals.credits)} />}
+                <Stat label="cached tokens" value={num(u.totals.cacheReadTokens)} />
               </div>
-              {u.byDay.length > 0 && <Bars data={u.byDay.map((d) => ({ label: d.day.slice(5), value: d.inputTokens + d.outputTokens }))} unit="tokens" />}
+              {u.byDay.length > 0 && <Bars data={u.byDay.map((d) => ({ label: d.key!.slice(5), value: d.inputTokens + d.outputTokens }))} unit="tokens" />}
               {u.byModel.length > 0 && (
                 <div className="table">
                   {u.byModel.map((m) => (
-                    <div key={m.model} className="table-row static">
-                      <span className="grow ellipsis">{m.model}</span>
+                    <div key={m.key ?? ""} className="table-row static">
+                      <span className="grow ellipsis">{m.key ?? "Unknown model"}</span>
                       <span className="muted small">{num(m.requests)} requests</span>
                       <span className="muted small">{num(m.inputTokens)} in</span>
                       <span className="muted small">{num(m.outputTokens)} out</span>
@@ -114,11 +113,11 @@ export default function UsagePage() {
                   ))}
                 </div>
               )}
-              {!!u.byThread?.length && (
+              {u.byThread.length > 0 && (
                 <div className="table">
                   {u.byThread.slice(0, 20).map((t) => (
-                    <Link key={t.threadId} to={`/t/${t.threadId}`} className="table-row">
-                      <span className="grow ellipsis">{t.title ?? lists.threads[t.threadId]?.title ?? t.threadId}</span>
+                    <Link key={t.key} to={`/t/${t.key}`} className="table-row">
+                      <span className="grow ellipsis">{lists.threads[t.key!]?.title ?? t.key}</span>
                       <span className="muted small">{num(t.inputTokens + t.outputTokens)} tokens</span>
                     </Link>
                   ))}

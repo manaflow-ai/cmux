@@ -4,7 +4,7 @@ import { invalidate, useResource } from "../api/http.ts";
 import * as api from "../api/machines.ts";
 import { SIZE_CHOICES } from "../catalog.ts";
 import { Link, navigate } from "../router.tsx";
-import { store, useLists } from "../store.ts";
+import { useLists } from "../store.ts";
 import { dateTime, Dot, Empty, ErrorNote, Page, Section, Unavailable, useAction, useSlots } from "../ui.tsx";
 import { MachineActions } from "./machines.tsx";
 import { ThreadTable } from "./threads.tsx";
@@ -14,7 +14,7 @@ export default function MachinePage({ params }: { params: Record<string, string>
   const lists = useLists();
   const m = lists.machines[id];
   const slots = useSlots();
-  const [terms, setTerms] = useState<string[]>([]);
+  const [termOpen, setTermOpen] = useState(false);
   const [made, setMade] = useState<{ id: string; at: number }[]>([]);
   const snaps = useResource(`machines.snapshots.${id}`, () => api.snapshots(id), 10_000);
   const snap = useAction();
@@ -112,18 +112,18 @@ export default function MachinePage({ params }: { params: Record<string, string>
         title="Terminals"
         description="A shell on the machine."
         actions={
-          <button type="button" className="btn" disabled={!linked} title={linked ? undefined : "Resume the machine first"} onClick={() => setTerms((t) => [...t, `t${Date.now().toString(36)}`])}>
+          <button type="button" className="btn" disabled={!linked || termOpen} title={linked ? undefined : "Resume the machine first"} onClick={() => setTermOpen(true)}>
             Open terminal
           </button>
         }
       >
-        {/* Terminal mount point: the component comes from the slots set in app.tsx. */}
-        {terms.map((termId) => (
-          <div key={termId} className="panel">
-            <slots.Terminal machineId={id} termId={termId} send={(msg) => store().send(msg)} sinks={store().termSinks} onClose={() => setTerms((t) => t.filter((x) => x !== termId))} />
+        {/* Terminal mount point: the component comes from the slots set in app.tsx. It has a tab per terminal on the machine. */}
+        {termOpen && linked && (
+          <div className="panel">
+            <slots.Terminal machineId={id} onClose={() => setTermOpen(false)} />
           </div>
-        ))}
-        {!terms.length && <div className="muted small">{linked ? "No terminal open." : "The machine is not running."}</div>}
+        )}
+        {!(termOpen && linked) && <div className="muted small">{linked ? "No terminal open." : "The machine is not running."}</div>}
       </Section>
 
       {slots.Files && (
@@ -160,10 +160,11 @@ export default function MachinePage({ params }: { params: Record<string, string>
             <div className="table">
               {snaps.data.snapshots.map((s) => (
                 <div key={s.id} className="table-row static">
-                  <span className="grow ellipsis">{s.name ?? s.id}</span>
+                  <span className="grow ellipsis">{s.name || s.id}</span>
                   <span className="muted small">{dateTime(s.createdAt)}</span>
                   <button type="button" className="btn sm" disabled={snap.pending} onClick={async () => {
-                    const r = await snap.run(() => api.restore(id, s.id));
+                    // A new machine beside this one (`restore` would replace this machine instead).
+                    const r = await snap.run(() => api.fromSnapshot(s.id));
                     if (r) navigate(`/app/machines/${r.machine.id}`);
                   }}>
                     New machine from this

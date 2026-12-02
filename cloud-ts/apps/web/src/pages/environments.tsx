@@ -29,17 +29,12 @@ export default function EnvironmentsPage() {
                     <Dot status={e.status} />
                     <span className="grow ellipsis">
                       <strong>{e.name}</strong>
-                      {e.repo && (
-                        <span className="muted">
-                          {" "}
-                          {e.repo.owner}/{e.repo.name}
-                        </span>
-                      )}
-                      {e.error && <span className="bad-text"> {e.error}</span>}
+                      <span className="muted"> {api.repoLabel(e)}</span>
+                      {e.build?.status === "failed" && e.build.error && <span className="bad-text"> {e.build.error}</span>}
                     </span>
                     <span className="tag">{e.size.toUpperCase()}</span>
                     <span className="muted small cell-status">{e.status}</span>
-                    <span className="muted small">{e.builtAt ? `built ${dateTime(e.builtAt)}` : "not built"}</span>
+                    <span className="muted small">{e.snapshot ? `built ${dateTime(e.snapshot.builtAt)}` : "not built"}</span>
                     <button
                       type="button"
                       className="btn sm"
@@ -71,6 +66,7 @@ export default function EnvironmentsPage() {
                 className="form"
                 onSubmit={async (ev) => {
                   ev.preventDefault();
+                  if (!parsed) return; // the server needs a repository
                   const r = await act.run(() => api.create({ name: name.trim(), repo: parsed, setup, size }));
                   if (r) {
                     setName("");
@@ -84,7 +80,7 @@ export default function EnvironmentsPage() {
                   <input className="input" required value={name} onChange={(e) => setName(e.target.value)} />
                 </Field>
                 <Field label="Repository" hint={repoBad ? "Write it as owner/name." : undefined}>
-                  <input className={`input${repoBad ? " bad" : ""}`} placeholder="owner/name" value={repo} onChange={(e) => setRepo(e.target.value)} />
+                  <input className={`input${repoBad ? " bad" : ""}`} required placeholder="owner/name" value={repo} onChange={(e) => setRepo(e.target.value)} />
                 </Field>
                 <Field label="Setup script" hint="Runs once in the repository when the environment is built.">
                   <textarea className="input mono" rows={5} placeholder={"bun install\nbun run build"} value={setup} onChange={(e) => setSetup(e.target.value)} />
@@ -99,7 +95,7 @@ export default function EnvironmentsPage() {
                   </select>
                 </Field>
                 <div>
-                  <button type="submit" className="btn primary" disabled={act.pending || !name.trim() || repoBad}>
+                  <button type="submit" className="btn primary" disabled={act.pending || !name.trim() || !parsed}>
                     Create and build
                   </button>
                 </div>

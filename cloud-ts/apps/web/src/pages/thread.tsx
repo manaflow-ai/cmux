@@ -22,7 +22,6 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
   const view = useThreadView(id);
   const slots = useSlots();
   const [panel, setPanel] = useState<"terminal" | "files" | null>(null);
-  const [termId] = useState(() => `t${Date.now().toString(36)}`);
 
   // A thread made in this session gets its server id a moment later; the address follows.
   useEffect(() => {
@@ -124,7 +123,7 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
       {/* Terminal and files mount here; the components come from the slots set in app.tsx. */}
       {panel === "terminal" && machine && (
         <div className="chat-panel">
-          <slots.Terminal machineId={machine.id} termId={termId} send={(m) => s.send(m)} sinks={s.termSinks} onClose={() => setPanel(null)} />
+          <slots.Terminal machineId={machine.id} onClose={() => setPanel(null)} />
         </div>
       )}
       {panel === "files" && machine && slots.Files && (

@@ -2,8 +2,8 @@ import { useSyncExternalStore } from "react";
 import type { CreateThreadRequest, Ext, FromControl, MachineInfo, ThreadInfo, ToControl } from "@cloud-ts/protocol";
 import { addPending, apply, applyAll, emptyTranscript, type Item, markAnswered, revive, type Transcript } from "./transcript.ts";
 
-// The app's live state: one socket for the thread list, the machine list, the open thread's
-// stream and terminals. Lists and each thread's transcript have separate subscribers, so a
+// The app's live state: one socket for the thread list, the machine list and the open thread's
+// stream (terminals have their own socket: terminal.tsx). Lists and each thread's transcript have separate subscribers, so a
 // token stream re-renders the chat view and nothing else, at most once per frame.
 //
 // Three things here make the app feel instant:
@@ -55,7 +55,6 @@ const now = () => (typeof performance === "undefined" ? Date.now() : performance
 
 export class Store {
   lists: Lists = { threads: {}, machines: {}, loaded: false, unauthorized: false, aliases: {} };
-  readonly termSinks = new Map<string, (d: string) => void>();
   private listListeners = new Set<() => void>();
   private transcripts = new Map<string, Transcript>();
   private views = new Map<string, ThreadView>();
@@ -172,10 +171,6 @@ export class Store {
         }
         return;
       }
-      case "term.data":
-        return this.termSinks.get(m.termId)?.(decodeTerm(m.data));
-      case "term.exit":
-        return this.termSinks.get(m.termId)?.(`\n[exited${m.code === null ? "" : ` with ${m.code}`}]\n`);
       case "error":
         // A prompt the server refused will never start a turn.
         this.awaiting.clear();
@@ -443,18 +438,6 @@ export class Store {
       this.write(INDEX_KEY, []);
     }
   }
-}
-
-// UTF-8 safe base64 for terminal bytes (btoa/atob only take Latin-1).
-const termDecoder = new TextDecoder();
-export function decodeTerm(b64: string): string {
-  return termDecoder.decode(
-    Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)),
-    { stream: true },
-  );
-}
-export function encodeTerm(s: string): string {
-  return btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 }
 
 // ---------- hooks ----------

@@ -12,10 +12,9 @@ import { ago, Dot, type Slots, SlotsContext } from "./ui.tsx";
 // chunk, fetched when first opened and warmed up while the browser is idle.
 
 // ─── MOUNT POINT for the terminals/files workstream ─────────────────────────────────────────
-// Swap `PlainTerminal` for the real <Terminal> (same props: ui.tsx `TerminalProps`) and set
-// `Files` to the <Files> component (ui.tsx `FilesProps`). The thread view and the machine page
-// render whatever is here; nothing else changes.
-// The real terminal manages its own PTYs over binary frames, so the slot's core termId is unused.
+// The thread view and the machine page render whatever is here (props: ui.tsx `TerminalProps`
+// and `FilesProps`). The terminal lists and creates the machine's PTYs itself, over its own
+// socket of binary frames (namespace "term"); no page opens one with the core `term.open`.
 const SLOTS: Slots = {
   Terminal: (p) => <Terminals machineId={p.machineId} onClose={p.onClose} />,
   Files: (p) => <Files machineId={p.machineId} path={p.cwd ?? undefined} />,

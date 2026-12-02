@@ -4,7 +4,6 @@ import * as environments from "../api/environments.ts";
 import { projects } from "../api/features.ts";
 import * as github from "../api/github.ts";
 import { useResource } from "../api/http.ts";
-import * as usage from "../api/usage.ts";
 import { type Choice, EFFORTS, HARNESSES, loadDefaults, MODELS, MODES, parseRepo, SIZE_CHOICES } from "../catalog.ts";
 import { Composer } from "../composer.tsx";
 import { navigate } from "../router.tsx";
@@ -52,14 +51,13 @@ export function NewThreadPage() {
   // Optional data: each fills its picker when the server has the route, and is skipped otherwise.
   const envs = useResource("environments", environments.list, 30_000);
   const repos = useResource("github.repos", () => github.repos(), 60_000);
-  const catalog = useResource("models", usage.models, 300_000);
   const projectList = useResource("projects", projects.list);
 
+  // The built-in list (catalog.ts): no route serves a model catalog yet.
   const models: Choice[] = useMemo(() => {
-    const served = catalog.data?.models.filter((m) => m.agent === agent).map((m) => ({ value: m.id, label: m.label }));
-    const base = served?.length ? [{ value: "", label: "Default" }, ...served] : MODELS[agent];
+    const base = MODELS[agent];
     return [...base, ...(model && !base.some((c) => c.value === model) ? [{ value: model, label: model }] : []), { value: CUSTOM, label: "Other…" }];
-  }, [catalog.data, agent, model]);
+  }, [agent, model]);
 
   const machines = Object.values(lists.machines).filter((m) => !m.pooled && m.state !== "deleted" && m.state !== "error");
   const parsedRepo = repo.trim() ? parseRepo(repo) : null;

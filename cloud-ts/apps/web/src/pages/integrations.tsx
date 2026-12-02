@@ -16,11 +16,11 @@ export default function IntegrationsPage() {
                 <div className="table">
                   {s.installations.map((i) => (
                     <div key={i.id} className="table-row static">
-                      <span className="status ok">
+                      <span className={`status ${i.suspended ? "idle" : "ok"}`}>
                         <i className="dot" />
                       </span>
                       <span className="grow ellipsis">{i.account}</span>
-                      <span className="muted small">{i.allRepos ? "all repositories" : i.repoCount !== undefined ? `${i.repoCount} repositories` : ""}</span>
+                      <span className="muted small">{i.suspended ? "suspended" : i.repositorySelection === "all" ? "all repositories" : "selected repositories"}</span>
                       <button
                         type="button"
                         className="btn sm ghost"
@@ -37,12 +37,23 @@ export default function IntegrationsPage() {
               ) : (
                 <div className="muted small">Not connected.</div>
               )}
-              {s.installUrl && (
+              {s.configured ? (
                 <div>
-                  <a className="btn primary" href={s.installUrl}>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={act.pending}
+                    onClick={async () => {
+                      // The server answers the page that installs the App; GitHub sends the browser back here.
+                      const r = await act.run(() => github.connect("/app/integrations"));
+                      if (r) location.assign(r.url);
+                    }}
+                  >
                     {s.installations.length ? "Connect another account" : "Connect GitHub"}
-                  </a>
+                  </button>
                 </div>
+              ) : (
+                <div className="muted small">GitHub is not set up on this server.</div>
               )}
               <ErrorNote>{act.error}</ErrorNote>
             </>
