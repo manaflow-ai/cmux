@@ -338,7 +338,8 @@ import Testing
         let token = UUID()
         connection.rawQueryCompletions[token] = { recorded.append($0) }
         let timer = Task<Void, Never> { try? await Task.sleep(for: .seconds(30)) }
-        connection.rawQueryTimeoutTasks[token] = timer
+        connection.rawQueryTimeoutTasks[token] = RemoteTmuxRawQueryTimeout(
+            sentAt: .zero, window: .seconds(30), reconnectOnTimeout: false, task: timer)
         #expect(connection.sendCommandQueueInternal(
             ["display-message -p first", "list-sessions"], kinds: [.other, .rawQuery(token)]))
 

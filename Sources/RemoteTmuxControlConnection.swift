@@ -180,10 +180,11 @@ final class RemoteTmuxControlConnection {
     /// keyed by the token carried on their `.rawQuery` command. Flushed with
     /// `.unanswered` on any stream reset so an awaiting coordinator never hangs.
     var rawQueryCompletions: [UUID: (RemoteTmuxRawQueryOutcome) -> Void] = [:]
-    var rawQueryTimeoutTasks: [UUID: Task<Void, Never>] = [:]
+    /// The timeout of each raw query in ``rawQueryCompletions``, by the same token.
+    var rawQueryTimeoutTasks: [UUID: RemoteTmuxRawQueryTimeout] = [:]
     /// When tmux last answered a command, on ``rawQueryTimeoutClock``. A raw query's timeout
     /// counts from here or from its send, whichever is later
-    /// (``rawQueryDeadline(sentAt:lastReplyAt:timeout:)``).
+    /// (``rawQueryDeadline(sentAt:lastReplyAt:timeout:)``), and each answer restarts it.
     var lastCommandReplyAt: Duration?
     var rawQueryTimeoutClock = RemoteTmuxTimeoutClock.live()
     /// `true` when this connection is the multiplexer's shared per-host view stream
@@ -1823,6 +1824,9 @@ final class RemoteTmuxControlConnection {
             } else {
                 handleCommandResult(lines: lines, isError: isError)
             }
+            // After the result settles the query it answered, if any: move every query that is
+            // still waiting to its new deadline.
+            rearmRawQueryTimeouts()
         case let .streamError(reason):
             record("stream-error \(reason)")
             beginReconnecting()
