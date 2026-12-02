@@ -84,6 +84,13 @@ class BundleDaemonSockets(unittest.TestCase):
         self.assertEqual(bm.bundle_daemon_sockets("/tmp/A.app", rows=self.ROWS, read_env=self.ENVS.get),
                          [SOCK, "/old/.acpmux/acpmux.sock"])
 
+    def test_the_apps_own_child_wins_over_a_live_chief_daemon(self):
+        chief = "/tmp/acpmux-501/chief.sock"
+        rows = [(67445, 67444, "/tmp/A.app/Contents/Resources/bin/acpmux daemon run"), *self.ROWS]
+        envs = {67445: f"acpmux daemon run ACPMUX_SOCKET={chief}", **self.ENVS}
+        sockets = bm.bundle_daemon_sockets("/tmp/A.app", rows=rows, read_env=envs.get, app_pid=67431)
+        self.assertEqual(sockets[0], SOCK)
+
     def test_a_daemon_without_the_variable_or_with_the_mcp_socket_names_nothing(self):
         envs = {67540: "acpmux daemon run HOME=/h", 67447: "x ACPMUX_SOCKET=/h/acpmux.mcp.sock"}
         self.assertEqual(bm.bundle_daemon_sockets("/tmp/A.app", rows=self.ROWS, read_env=envs.get), [])

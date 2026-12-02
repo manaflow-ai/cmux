@@ -34,11 +34,10 @@ OUTPUT="$("$HELPER" "$BLOCKED" "$TARGET_ONE" 2>&1)"
 grep -qF "$BLOCKED is not owned by this account; keeping it" <<<"$OUTPUT" \
   || fail "the helper did not explain why it kept the existing entry: $OUTPUT"
 
-FOREIGN="$TMP_DIR/cmux-foreign"
-ln -s /etc/passwd "$FOREIGN"
-OUTPUT="$("$HELPER" "$FOREIGN" "$TARGET_ONE" 2>&1)"
-[[ "$(readlink "$FOREIGN")" == /etc/passwd ]] || fail "a foreign symlink was replaced"
-grep -qF "$FOREIGN is not owned by this account; keeping it" <<<"$OUTPUT" \
-  || fail "the helper did not protect a foreign symlink: $OUTPUT"
+OWN_LINK="$TMP_DIR/cmux-own-link"
+ln -s /etc/passwd "$OWN_LINK"
+"$HELPER" "$OWN_LINK" "$TARGET_ONE"
+[[ "$(readlink "$OWN_LINK")" == "$TARGET_ONE" ]] \
+  || fail "an owned symlink whose target is foreign was not updated"
 
 echo "PASS: tagged reload preserves a pre-existing non-owned compatibility entry"

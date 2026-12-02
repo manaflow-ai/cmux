@@ -11,7 +11,7 @@ cmux_reload_compat_link() {
   # Only replace a link this account owns. In particular, do not recurse into
   # or unlink a foreign directory, regular file, or symlink.
   if [[ -e "$link" || -L "$link" ]]; then
-    if [[ ! -L "$link" || ! -O "$link" ]]; then
+    if [[ ! -L "$link" ]] || ! cmux_reload_compat_link_owned "$link"; then
       echo "==> $link is not owned by this account; keeping it" >&2
       return 0
     fi
@@ -32,36 +32,29 @@ cmux_reload_compat_link() {
 
   # Recheck after staging. A concurrent reload may have installed a foreign
   # entry while this one was being prepared.
-  if [[ -e "$link" || -L "$link" ]] && { [[ ! -L "$link" ]] || [[ ! -O "$link" ]]; }; then
+  if [[ -e "$link" || -L "$link" ]] && { [[ ! -L "$link" ]] || ! cmux_reload_compat_link_owned "$link"; }; then
     rm -f "$temp_link" 2>/dev/null || true
     rmdir "$temp_dir" 2>/dev/null || true
     echo "==> $link is not owned by this account; keeping it" >&2
     return 0
   fi
 
-  # mv treats a symlink to a directory as a directory on some platforms. Drop
-  # only our own old link first, then rename into the now-empty slot.
-  if [[ -L "$link" ]]; then
-    if ! rm -f "$link"; then
-      rm -f "$temp_link" 2>/dev/null || true
-      rmdir "$temp_dir" 2>/dev/null || true
-      echo "==> could not replace the compatibility link at $link; keeping the existing entry" >&2
-      return 0
-    fi
-  fi
-  if [[ -e "$link" || -L "$link" ]]; then
-    rm -f "$temp_link" 2>/dev/null || true
-    rmdir "$temp_dir" 2>/dev/null || true
-    echo "==> $link is not owned by this account; keeping it" >&2
-    return 0
-  fi
-  if ! mv "$temp_link" "$link"; then
+  # Perl's rename replaces a symlink itself, rather than following a symlink
+  # to a directory as some mv implementations do. It also keeps the operation
+  # a single directory-entry replacement after the ownership check.
+  if ! perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "$temp_link" "$link"; then
     rm -f "$temp_link" 2>/dev/null || true
     rmdir "$temp_dir" 2>/dev/null || true
     echo "==> could not replace the compatibility link at $link; keeping the existing entry" >&2
     return 0
   fi
   rmdir "$temp_dir" 2>/dev/null || true
+}
+
+cmux_reload_compat_link_owned() {
+  local owner
+  owner="$(perl -e 'my @stat = lstat($ARGV[0]); exit 1 unless @stat; print $stat[4]' "$1" 2>/dev/null)" || return 1
+  [[ "$owner" == "$(id -u)" ]]
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
