@@ -275,6 +275,25 @@ struct AgentPaneDocumentCoverTests {
         #expect(view.documentCover.recoveries.isEmpty, "an uncommitted reload counted as a recovery")
     }
 
+    /// A new document while the loading state still fades out over the first one (its ``MotionFade/fadeIn``, which
+    /// ``AgentPaneLoadingView/leave(over:fades:)`` runs after the first paint report) is covered as any later one: the
+    /// cover skipped it while the fading loading view was still in the pane, the fade then removed that view, and the
+    /// pane showed the empty new document (theCoverPassesClicksToThePage on aws-m4pro-2, 2026-12-01:
+    /// `loadingUp=true painted=true`, no cover, `cause=nil`).
+    @Test(.timeLimit(.minutes(1)))
+    func aNewDocumentDuringTheLoadingFadeIsCovered() async throws {
+        let (view, window) = try await Self.paintedWithPicture()
+        let page = try #require(view.page)
+        defer { page.close(); window.close() }
+        try #require(view.loadingView.superview === view && view.loadingView.isLeaving,
+                     "the loading state left without a fade; this test needs it still fading")
+        page.reload()
+        #expect(view.documentCover.isShown, "a reload during the loading state's fade got no cover")
+        try await Self.settle(.seconds(5)) { view.loadingView.superview !== view }
+        #expect(view.loadingView.superview !== view, "the loading state's fade never ended")
+        #expect(Self.shown(view) == .picture, "the cover went with the loading state's fade")
+    }
+
     /// Clicks over the picture go to the page under it: the composer takes them before the new document painted.
     @Test(.timeLimit(.minutes(1)))
     func theCoverPassesClicksToThePage() async throws {
