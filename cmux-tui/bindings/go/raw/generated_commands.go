@@ -21136,8 +21136,10 @@ type NewFrontendBrowserTabRequest struct {
 	Engine         string           `json:"engine"`
 	FaviconURL     Presence[string] `json:"-"`
 	IdempotencyKey Presence[string] `json:"-"`
-	Owner          Presence[string] `json:"-"`
-	Pane           Presence[ID]     `json:"-"`
+	// The Cloud machine the tab shows (RFD 0089), listed back as the tab's extra.machine, so a phone forwards its localhost pages through that machine.
+	Machine Presence[string] `json:"-"`
+	Owner   Presence[string] `json:"-"`
+	Pane    Presence[ID]     `json:"-"`
 	// Where the tab goes in the strip of pane; it wins over after. Needs pane; refused with workspace or split.
 	Place     Presence[TabPlace] `json:"-"`
 	ProfileID Presence[string]   `json:"-"`
@@ -21209,6 +21211,18 @@ func (value NewFrontendBrowserTabRequest) MarshalJSON() ([]byte, error) {
 			return nil, fmt.Errorf("encode NewFrontendBrowserTabRequest.IdempotencyKey: %w", err)
 		}
 		object["idempotency_key"] = encodedField
+	}
+	if value.Machine.IsAbsent() {
+		delete(object, "machine")
+	} else if value.Machine.IsNull() {
+		object["machine"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Machine.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewFrontendBrowserTabRequest.Machine: %w", err)
+		}
+		object["machine"] = encodedField
 	}
 	if value.Owner.IsAbsent() {
 		delete(object, "owner")
@@ -21332,6 +21346,7 @@ func (value *NewFrontendBrowserTabRequest) UnmarshalJSON(data []byte) error {
 		Engine         *string                        `json:"engine"`
 		FaviconURL     Presence[string]               `json:"favicon_url"`
 		IdempotencyKey Presence[string]               `json:"idempotency_key"`
+		Machine        Presence[string]               `json:"machine"`
 		Owner          Presence[string]               `json:"owner"`
 		Pane           Presence[ID]                   `json:"pane"`
 		Place          Presence[TabPlace]             `json:"place"`
@@ -21362,6 +21377,7 @@ func (value *NewFrontendBrowserTabRequest) UnmarshalJSON(data []byte) error {
 	decoded.Engine = *fields.Engine
 	decoded.FaviconURL = fields.FaviconURL
 	decoded.IdempotencyKey = fields.IdempotencyKey
+	decoded.Machine = fields.Machine
 	decoded.Owner = fields.Owner
 	decoded.Pane = fields.Pane
 	decoded.Place = fields.Place
@@ -21387,8 +21403,10 @@ type NewFrontendBrowserTabOptions struct {
 	Cols           Presence[uint16] `json:"-"`
 	FaviconURL     Presence[string] `json:"-"`
 	IdempotencyKey Presence[string] `json:"-"`
-	Owner          Presence[string] `json:"-"`
-	Pane           Presence[ID]     `json:"-"`
+	// The Cloud machine the tab shows (RFD 0089), listed back as the tab's extra.machine, so a phone forwards its localhost pages through that machine.
+	Machine Presence[string] `json:"-"`
+	Owner   Presence[string] `json:"-"`
+	Pane    Presence[ID]     `json:"-"`
 	// Where the tab goes in the strip of pane; it wins over after. Needs pane; refused with workspace or split.
 	Place     Presence[TabPlace] `json:"-"`
 	ProfileID Presence[string]   `json:"-"`
@@ -21459,6 +21477,18 @@ func (value NewFrontendBrowserTabOptions) MarshalJSON() ([]byte, error) {
 			return nil, fmt.Errorf("encode NewFrontendBrowserTabOptions.IdempotencyKey: %w", err)
 		}
 		object["idempotency_key"] = encodedField
+	}
+	if value.Machine.IsAbsent() {
+		delete(object, "machine")
+	} else if value.Machine.IsNull() {
+		object["machine"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Machine.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode NewFrontendBrowserTabOptions.Machine: %w", err)
+		}
+		object["machine"] = encodedField
 	}
 	if value.Owner.IsAbsent() {
 		delete(object, "owner")
@@ -21581,6 +21611,7 @@ func (value *NewFrontendBrowserTabOptions) UnmarshalJSON(data []byte) error {
 		Cols           Presence[uint16]               `json:"cols"`
 		FaviconURL     Presence[string]               `json:"favicon_url"`
 		IdempotencyKey Presence[string]               `json:"idempotency_key"`
+		Machine        Presence[string]               `json:"machine"`
 		Owner          Presence[string]               `json:"owner"`
 		Pane           Presence[ID]                   `json:"pane"`
 		Place          Presence[TabPlace]             `json:"place"`
@@ -21606,6 +21637,7 @@ func (value *NewFrontendBrowserTabOptions) UnmarshalJSON(data []byte) error {
 	decoded.Cols = fields.Cols
 	decoded.FaviconURL = fields.FaviconURL
 	decoded.IdempotencyKey = fields.IdempotencyKey
+	decoded.Machine = fields.Machine
 	decoded.Owner = fields.Owner
 	decoded.Pane = fields.Pane
 	decoded.Place = fields.Place

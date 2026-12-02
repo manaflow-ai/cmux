@@ -18,6 +18,8 @@ public final class NewFrontendBrowserTabRequest implements WireValue {
     private final String engine;
     private final Field<String> faviconUrl;
     private final Field<String> idempotencyKey;
+    /** The Cloud machine the tab shows (RFD 0089), listed back as the tab's extra.machine, so a phone forwards its localhost pages through that machine. */
+    private final Field<String> machine;
     private final Field<String> owner;
     private final Field<UInt64> pane;
     /** Where the tab goes in the strip of pane; it wins over after. Needs pane; refused with workspace or split. */
@@ -41,6 +43,7 @@ public final class NewFrontendBrowserTabRequest implements WireValue {
         this.engine = Wire.nonNull(builder.engine, "engine");
         this.faviconUrl = builder.faviconUrl;
         this.idempotencyKey = builder.idempotencyKey;
+        this.machine = builder.machine;
         this.owner = builder.owner;
         this.pane = builder.pane;
         this.place = builder.place;
@@ -62,6 +65,7 @@ public final class NewFrontendBrowserTabRequest implements WireValue {
     public String engine() { return engine; }
     public Field<String> faviconUrl() { return faviconUrl; }
     public Field<String> idempotencyKey() { return idempotencyKey; }
+    public Field<String> machine() { return machine; }
     public Field<String> owner() { return owner; }
     public Field<UInt64> pane() { return pane; }
     public Field<TabPlace> place() { return place; }
@@ -97,6 +101,10 @@ public final class NewFrontendBrowserTabRequest implements WireValue {
         Object rawIdempotencyKey = Wire.optional(object, "idempotency_key");
         if (!Wire.isMissing(rawIdempotencyKey)) {
             builder.idempotencyKey(rawIdempotencyKey == null ? null : Wire.string(rawIdempotencyKey, "NewFrontendBrowserTabRequest.idempotency_key"));
+        }
+        Object rawMachine = Wire.optional(object, "machine");
+        if (!Wire.isMissing(rawMachine)) {
+            builder.machine(rawMachine == null ? null : Wire.string(rawMachine, "NewFrontendBrowserTabRequest.machine"));
         }
         Object rawOwner = Wire.optional(object, "owner");
         if (!Wire.isMissing(rawOwner)) {
@@ -148,6 +156,7 @@ public final class NewFrontendBrowserTabRequest implements WireValue {
         Wire.put(object, "engine", engine);
         Wire.put(object, "favicon_url", faviconUrl);
         Wire.put(object, "idempotency_key", idempotencyKey);
+        Wire.put(object, "machine", machine);
         Wire.put(object, "owner", owner);
         Wire.put(object, "pane", pane);
         Wire.put(object, "place", place);
@@ -164,11 +173,11 @@ public final class NewFrontendBrowserTabRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof NewFrontendBrowserTabRequest that)) return false;
-        return Objects.equals(activate, that.activate) && Objects.equals(after, that.after) && Objects.equals(cols, that.cols) && Objects.equals(engine, that.engine) && Objects.equals(faviconUrl, that.faviconUrl) && Objects.equals(idempotencyKey, that.idempotencyKey) && Objects.equals(owner, that.owner) && Objects.equals(pane, that.pane) && Objects.equals(place, that.place) && Objects.equals(profileId, that.profileId) && Objects.equals(rows, that.rows) && Objects.equals(split, that.split) && Objects.equals(title, that.title) && Objects.equals(transaction, that.transaction) && Objects.equals(url, that.url) && Objects.equals(workspace, that.workspace);
+        return Objects.equals(activate, that.activate) && Objects.equals(after, that.after) && Objects.equals(cols, that.cols) && Objects.equals(engine, that.engine) && Objects.equals(faviconUrl, that.faviconUrl) && Objects.equals(idempotencyKey, that.idempotencyKey) && Objects.equals(machine, that.machine) && Objects.equals(owner, that.owner) && Objects.equals(pane, that.pane) && Objects.equals(place, that.place) && Objects.equals(profileId, that.profileId) && Objects.equals(rows, that.rows) && Objects.equals(split, that.split) && Objects.equals(title, that.title) && Objects.equals(transaction, that.transaction) && Objects.equals(url, that.url) && Objects.equals(workspace, that.workspace);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(activate, after, cols, engine, faviconUrl, idempotencyKey, owner, pane, place, profileId, rows, split, title, transaction, url, workspace); }
+    public int hashCode() { return Objects.hash(activate, after, cols, engine, faviconUrl, idempotencyKey, machine, owner, pane, place, profileId, rows, split, title, transaction, url, workspace); }
 
     @Override
     public String toString() { return "NewFrontendBrowserTabRequest" + toWire(); }
@@ -181,6 +190,7 @@ public final class NewFrontendBrowserTabRequest implements WireValue {
         private boolean engineSet;
         private Field<String> faviconUrl = Field.omitted();
         private Field<String> idempotencyKey = Field.omitted();
+        private Field<String> machine = Field.omitted();
         private Field<String> owner = Field.omitted();
         private Field<UInt64> pane = Field.omitted();
         private Field<TabPlace> place = Field.omitted();
@@ -216,6 +226,10 @@ public final class NewFrontendBrowserTabRequest implements WireValue {
         }
         public Builder idempotencyKey(String value) {
             this.idempotencyKey = Field.ofNullable(value);
+            return this;
+        }
+        public Builder machine(String value) {
+            this.machine = Field.ofNullable(value);
             return this;
         }
         public Builder owner(String value) {

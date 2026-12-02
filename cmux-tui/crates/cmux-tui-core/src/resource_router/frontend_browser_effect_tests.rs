@@ -66,6 +66,7 @@ fn frontend_browser(mux: &Arc<Mux>) -> (String, String) {
         favicon_url: None,
         profile_id: None,
         owner: None,
+        machine: None,
     };
     let surface = mux.new_frontend_browser_tab(Some(pane), record, None).unwrap();
     let identity = surface.resource_identity().unwrap().clone();

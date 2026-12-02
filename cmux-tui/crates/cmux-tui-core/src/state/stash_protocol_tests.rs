@@ -22,6 +22,7 @@ fn browser_in(mux: &Arc<Mux>, pane: PaneId, url: &str) -> SurfaceId {
         favicon_url: None,
         profile_id: None,
         owner: None,
+        machine: None,
     };
     mux.new_frontend_browser_tab(Some(pane), record, None).unwrap().id
 }

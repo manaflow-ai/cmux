@@ -19,6 +19,11 @@ pub const TAB_CREATE_BROWSER_AFTER_CAPABILITY: &str = "tab-create-browser-after-
 /// and MCP send it only to a daemon that says so.
 pub const TAB_CREATE_TERMINAL_AFTER_CAPABILITY: &str = "tab-create-terminal-after-v1";
 
+/// `machine` on `new-frontend-browser-tab` and the tab's `extra.machine`:
+/// the Cloud machine a frontend browser shows (RFD 0089), so a phone forwards
+/// its `localhost` pages through that machine.
+pub const FRONTEND_BROWSER_MACHINE_CAPABILITY: &str = "frontend-browser-machine-v1";
+
 /// Verified app registrations may include the `agent_cli` family.
 #[cfg(unix)]
 const AGENT_CLI_APP_PROVIDER_CAPABILITY: &str = "agent-cli-app-provider-v1";
@@ -513,6 +518,7 @@ pub(super) fn advertised_capabilities(
         WINDOW_RECORDS_CAPABILITY,
         TERMINAL_STATE_CAPABILITY,
         FRONTEND_BROWSER_OWNER_CAPABILITY,
+        FRONTEND_BROWSER_MACHINE_CAPABILITY,
         crate::state::frontend_browser_keys::FRONTEND_BROWSER_TAB_KEYS_CAPABILITY,
         crate::launch_credential::LAUNCH_CREDENTIAL_CAPABILITY,
         crate::state::home_store::WORKSPACE_KIND_CAPABILITY,

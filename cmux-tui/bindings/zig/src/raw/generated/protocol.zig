@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a";
+pub const ir_sha256 = "489a3d58ca9401f08711e0bb9f7b2448a9b7c2a1487bc2918a3def5173a81e03";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -8466,6 +8466,8 @@ pub const NewFrontendBrowserTabRequest = struct {
     engine: []const u8,
     favicon_url: wire.Field([]const u8) = .absent,
     idempotency_key: wire.Field([]const u8) = .absent,
+    /// The Cloud machine the tab shows (RFD 0089), listed back as the tab's extra.machine, so a phone forwards its localhost pages through that machine.
+    machine: wire.Field([]const u8) = .absent,
     owner: wire.Field([]const u8) = .absent,
     pane: wire.Field(Id) = .absent,
     /// Where the tab goes in the strip of pane; it wins over after. Needs pane; refused with workspace or split.
@@ -8497,6 +8499,7 @@ pub fn newFrontendBrowserTab(client: anytype, request: NewFrontendBrowserTabRequ
             .since = 12,
             .capability = "frontend-browser-tabs-v1",
             .fields = &.{
+                .{ .name = "machine", .since = null, .capability = "frontend-browser-machine-v1" },
                 .{ .name = "place", .since = null, .capability = "tab-create-place-v1" },
                 .{ .name = "split", .since = null, .capability = "frontend-browser-tab-split-v1" },
                 .{ .name = "transaction", .since = null, .capability = "tab-create-place-v1" },
