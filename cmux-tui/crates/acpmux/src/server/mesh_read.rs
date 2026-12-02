@@ -106,6 +106,7 @@ const EVENT_PARAMS: &[&str] = &[
     "promptIndex",
     "subagent",
     "waitLogs",
+    "waitAfterSeqMs",
 ];
 
 /// The params of `m` that go across: a page's, a history's count of turns, else none.
@@ -222,6 +223,15 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
             params[*key] = value.clone();
         }
     }
+    let wait_for_events = if m == method::MUX_EVENTS
+        && let Some(after) = params["afterSeq"].as_u64()
+        && let Some(ms) = params["waitAfterSeqMs"].as_u64()
+    {
+        hub_wait::after_event(hub, &session, after, ms).await;
+        true
+    } else {
+        false
+    };
     let mut budget = params
         .get("maxBytes")
         .and_then(Value::as_u64)
@@ -250,6 +260,9 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
             super::rpc_call(&tx, &mut rx, id, m, params.clone()).await.map_err(failure)?;
         if m == method::MUX_INFO {
             fit_info(&mut reply);
+        }
+        if wait_for_events {
+            reply["waitedForEvents"] = json!(true);
         }
         let text = reply.to_string();
         if text.len() <= MAX_READ_RESULT_BYTES {

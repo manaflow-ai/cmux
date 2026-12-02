@@ -7,8 +7,7 @@ use crate::cli::errors::{AppError, Code};
 use crate::cli::output::*;
 use crate::cli::run::resolve_id;
 use crate::client::Client;
-use crate::rpc::{Message, method};
-use crate::transcript::Transcript;
+use crate::rpc::method;
 use anyhow::{Result, anyhow};
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
@@ -17,6 +16,7 @@ use std::sync::Arc;
 
 pub(crate) const SKILL: &str = include_str!("../../skills/agents/SKILL.md");
 mod presets;
+mod wait_match;
 #[cfg(all(test, acpmux_tests_cli))]
 mod wait_tests;
 pub(crate) use presets::{defaults, preset};
@@ -64,6 +64,7 @@ pub(crate) fn terminal_notify(title: &str, body: &str) {
 /// there a timeout where it can always check again at some point"): an hour, as `pr-wait`'s.
 pub(crate) const WAIT_BOUND_S: u64 = 3600;
 
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct WaitOpts {
     pub sessions: Vec<String>,
     pub until: Vec<String>,
@@ -110,17 +111,6 @@ impl Matcher {
     }
 }
 
-/// What the agent produced (replies, tool output, thoughts), for --match.
-/// Your own prompts are left out so a wait cannot match its own words.
-fn transcript_text(t: &Transcript) -> String {
-    t.items
-        .iter()
-        .filter(|i| !matches!(i, crate::transcript::Item::User { .. }))
-        .map(crate::transcript::item_text)
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// `acpmux wait`: server-side state wait, or a client-side text match.
 pub(crate) async fn wait(client: Arc<Client>, opts: WaitOpts, json_out: bool) -> Result<()> {
     // One deadline includes name resolution, every reconnect and reply reads.
@@ -164,7 +154,7 @@ async fn wait_inner(
             );
         }
         *timeout_context = "deadline exceeded while waiting for matching text";
-        return wait_match_after_update(
+        return wait_match::wait_match_after_update(
             client,
             &ids,
             matcher,
@@ -398,150 +388,6 @@ fn session_exit_code(s: &Value) -> i32 {
     } else {
         0
     }
-}
-
-/// Resolve when a session's transcript contains the text (with `all`,
-/// when every session's does). Existing text matches at once; then live
-/// updates are followed.
-async fn wait_match_after_update(
-    mut client: Arc<Client>,
-    ids: &[(String, String)],
-    matcher: &Matcher,
-    timeout: Option<u64>,
-    all: bool,
-    notify: bool,
-    json_out: bool,
-) -> Result<()> {
-    let started = tokio::time::Instant::now();
-    let mut retried = false;
-    loop {
-        match wait_match_once(
-            client.clone(),
-            ids,
-            matcher,
-            remaining_timeout(started, timeout),
-            all,
-            notify,
-            json_out,
-        )
-        .await
-        {
-            Ok(()) => return Ok(()),
-            Err(error) if !retried && daemon_closed_error(&error) => {
-                retried = true;
-                let budget = timeout.map(|s| {
-                    std::time::Duration::from_secs(s.saturating_sub(started.elapsed().as_secs()))
-                });
-                client = match budget {
-                    Some(budget) => reconnect_after_update_with_budget(budget).await?,
-                    None => reconnect_after_update().await?,
-                };
-            }
-            Err(error) => return Err(error),
-        }
-    }
-}
-
-async fn wait_match_once(
-    client: Arc<Client>,
-    ids: &[(String, String)],
-    matcher: &Matcher,
-    timeout: Option<u64>,
-    all: bool,
-    notify: bool,
-    json_out: bool,
-) -> Result<()> {
-    let mut notes =
-        client.notifications().await.ok_or_else(|| anyhow!("notifications already taken"))?;
-    let mut transcripts: Vec<(String, String, Transcript)> = Vec::new();
-    for (name, id) in ids {
-        // The whole history, oldest page first: a match can be old. The
-        // first attach subscribes, so nothing written meanwhile is lost.
-        let mut t = Transcript::default();
-        let mut after = 0u64;
-        loop {
-            let page = json!({"sessionId": id, "afterSeq": after, "limit": 5000});
-            let v = client.request(method::MUX_ATTACH, page).await?;
-            let events = v.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
-            for e in &events {
-                t.apply_event(e);
-            }
-            let last = events.last().and_then(|e| e.get("seq")).and_then(Value::as_u64);
-            match last {
-                Some(seq) if v.get("hasMore") == Some(&json!(true)) && seq > after => after = seq,
-                _ => break,
-            }
-        }
-        transcripts.push((name.clone(), id.clone(), t));
-    }
-    let need = if all { transcripts.len() } else { 1 };
-    let mut matched = vec![false; transcripts.len()];
-    let mut rows: Vec<Value> = Vec::new();
-    let report = |name: &str, id: &str, line: &str| {
-        if !json_out {
-            println!("{name:<24} matched: {line}");
-        }
-        if notify {
-            terminal_notify(
-                "acpmux",
-                &format!("{name}: {}", line.chars().take(80).collect::<String>()),
-            );
-        }
-        json!({"name": name, "sessionId": id, "matched": ["text"], "line": line})
-    };
-    for (i, (name, id, t)) in transcripts.iter().enumerate() {
-        if rows.len() >= need {
-            break;
-        }
-        if let Some(line) = matcher.hit(&transcript_text(t)) {
-            matched[i] = true;
-            rows.push(report(name, id, &line));
-        }
-    }
-    let deadline = timeout.map(|s| tokio::time::Instant::now() + std::time::Duration::from_secs(s));
-    while rows.len() < need {
-        let next = async { notes.recv().await };
-        let m = match deadline {
-            Some(d) => match tokio::time::timeout_at(d, next).await {
-                Ok(m) => m,
-                Err(_) => {
-                    return Err(AppError::timeout(
-                        "deadline exceeded while waiting for matching text",
-                    )
-                    .into());
-                }
-            },
-            None => next.await,
-        };
-        let Some(Message::Notification { method: m, params }) = m else {
-            return Err(client.closed("following the session events"));
-        };
-        if m == method::MUX_DISCONNECTED {
-            return Err(client.closed("following the session events"));
-        }
-        let p = params.unwrap_or(Value::Null);
-        let Ok(sid) = crate::cli::resolve::routed_id(&p) else { continue };
-        let Some(i) = transcripts.iter().position(|(_, id, _)| *id == sid) else {
-            continue;
-        };
-        if matched[i] {
-            continue;
-        }
-        let (name, id, t) = &mut transcripts[i];
-        match m.as_str() {
-            method::SESSION_UPDATE => t.apply_update(&p),
-            method::MUX_EVENT => t.apply_event(&p),
-            _ => continue,
-        }
-        if let Some(line) = matcher.hit(&transcript_text(t)) {
-            matched[i] = true;
-            rows.push(report(name, id, &line));
-        }
-    }
-    if json_out {
-        print_json(&json!({"sessions": rows, "timedOut": false}));
-    }
-    Ok(())
 }
 
 /// `acpmux ensure NAME`: the session if it exists, else create it.
