@@ -159,7 +159,7 @@ _NUMBER = re.compile(r"\d+")
 # stay the same; each finding is its own line. The prepush gate's INFO, kept equal to it
 # by tests/test_ci_fast_gate_static_checks.py; 2026-12-01 cmux#70085 failed on check-l10n's tally, then
 # on localization_catalog.py's.
-_INFO = re.compile(r"^(needs_review \(machine translated\)|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: )")
+_INFO = re.compile(r"^(needs_review \(machine translated\)|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: |note: more strings await review than the baseline records: )")
 
 
 def _finding(line: str, roots: tuple[str, ...]) -> str:

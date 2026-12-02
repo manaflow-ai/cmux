@@ -77,6 +77,13 @@ class Test(unittest.TestCase):
         self.assertEqual(mod.added_findings(merge_out + "y.xcstrings: key missing fr\n", base_out),
                          ["y.xcstrings: key missing fr"])
 
+    def test_a_needs_review_note_is_no_finding(self):
+        # 2026-12-02 cmux#72107: needs_review is not enforced, but its "note:" line failed the gate as a new finding.
+        base_out = "note: more strings await review than the baseline records: needs_review 3006 -> 4100\n"
+        merge_out = "note: more strings await review than the baseline records: needs_review 3006 -> 4186\n"
+        self.assertEqual(mod.added_findings(merge_out, base_out), [])
+        self.assertEqual(mod.added_findings(merge_out, ""), [])
+
     def test_info_matches_the_prepush_gates(self):
         spec = importlib.util.spec_from_file_location("prepush", ROOT / "scripts/cmux-next/prepush-gate.py")
         prepush = importlib.util.module_from_spec(spec)
