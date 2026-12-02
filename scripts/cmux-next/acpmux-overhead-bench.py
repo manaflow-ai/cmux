@@ -916,7 +916,10 @@ def via_acpmux(daemon: Daemon, harness, cwd):
     # it took (a spare, a hint), `startPoolWhy` the pool rule a cold start failed. The parity
     # gate's cold-start delta reads differently with and without the spare, so each row says.
     marks = ((r.get("_meta") or {}).get("acpmux") or {}) if isinstance(r, dict) else {}
-    out["start_pool"] = marks.get("startPool") or "cold:" + str(marks.get("startPoolWhy") or "-")
+    # "cold:no_entry", "unshaped:route", "warm": a cold row keeps the reason its claim missed
+    # (`startPool` is "cold" itself then, so `or` alone dropped it).
+    pool, why = marks.get("startPool") or "cold", marks.get("startPoolWhy")
+    out["start_pool"] = f"{pool}:{why}" if why else pool
     io = daemon.io
     try:
         daemon.next += 1
@@ -1535,6 +1538,15 @@ def main():
             pools = collections.Counter(r.get("start_pool") or "?" for r in rows["acpmux"])
             summary["start_pool"] = dict(pools)
             print(f"ACPMUX-START-POOL {h} " + " ".join(f"{k}={v}" for k, v in sorted(pools.items())), flush=True)
+            # The cold-start p50s of each way session/new got its agent: a mix of warm and cold
+            # rows puts the gate's p50 between them, so each group's own delta says which moved.
+            for pool in sorted(pools):
+                group = [r for r in rows["acpmux"] if (r.get("start_pool") or "?") == pool]
+                cells = []
+                for m in ("ready", "first", "end"):
+                    a, raw = pct([r[m] for r in group if r.get(m) is not None], 0.5), summary["raw"][m]["p50"]
+                    cells.append(f"{m}={a - raw:+.1f}" if a is not None and raw is not None else f"{m}=-")
+                print(f"ACPMUX-START-POOL-DELTA {h} {pool} n={len(group)} " + " ".join(cells), flush=True)
             results[h] = summary
     finally:
         daemon.close()
