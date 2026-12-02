@@ -7,12 +7,14 @@ import Testing
 /// In a narrow pane the omnibar's URL text ends before its trailing icons at every width (QA sweep-06675353 D7: at a
 /// 203 pt pane the field showed the warning icon, a sliver of "N", "h." and the star, the URL running under the star).
 /// As in Chrome, the "Not secure" label folds into its icon first, then the trailing badges give way, so the text keeps
-/// room; the field never reaches under a shown badge nor starts under the chip.
+/// room; the field never reaches under a shown badge nor starts under the chip. The fold is behind a Debug Setting, off by
+/// default (``OmnibarNarrowFit/setting``): these bars turn it on, but the last test.
 @MainActor
 @Suite(.closesItsWindows)
 struct OmnibarNarrowFitTests {
-    private func bar(width: CGFloat) -> (AddressBarView, NSWindow, NSLayoutConstraint) {
+    private func bar(width: CGFloat, folds: Bool = true) -> (AddressBarView, NSWindow, NSLayoutConstraint) {
         let bar = AddressBarView()
+        bar.foldsWhenNarrowOverride = folds
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView!.addSubview(bar)
         let widthConstraint = bar.widthAnchor.constraint(equalToConstant: width)
@@ -135,6 +137,23 @@ struct OmnibarNarrowFitTests {
         bar.setFocusModeBadge(armed: true)
         #expect(bar.focusModeBadgeText != nil, "SETUP: the focus mode badge does not show")
         #expect(measures == 1, "the badge's new words measured the badges \(measures) times")
+    }
+
+    /// Off (the default), the bar is as it was before the fold: a narrow one keeps the Not secure label and the star, and
+    /// a resize measures nothing.
+    @Test func withTheFoldOffANarrowBarFoldsNothing() {
+        #expect(OmnibarNarrowFit.setting.defaultValue == false)
+        let (bar, window, width) = bar(width: 840, folds: false)
+        defer { window.closeAfterTest() }
+        var measures = 0
+        bar.benchProbe = { if $0 == "badges.measure" { measures += 1 } }
+        width.constant = 70
+        window.contentView!.layoutSubtreeIfNeeded()
+        #expect(abs(bar.frame.width - 70) <= 0.5, "SETUP: the bar did not narrow to 70 pt: \(bar.frame.width)")
+        #expect(!bar.chip.collapsesLabel)
+        #expect(!bar.starButton.isHiddenOrHasHiddenAncestor)
+        #expect(bar.bookmarkStarAnchor === bar.starButton)
+        #expect(measures == 0, "the resize measured the badges \(measures) times")
     }
 
     @Test func theFitRuleFoldsTheLabelBeforeTheBadges() {

@@ -47,7 +47,10 @@ public final class AddressBarView: NSView {
     let focusModeBadgeView = FocusModeBadgeView()
     private var focusModeBadgeWanted = false
     private var badgeWidths: OmnibarNarrowFit.Widths? // the last measure's (``updateBadgeSpace()``)
-    private lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, starButton])
+    /// Whether a narrow bar folds, instead of ``OmnibarNarrowFit/setting`` (tests).
+    var foldsWhenNarrowOverride: Bool?
+    private var foldsWhenNarrow: Bool { foldsWhenNarrowOverride ?? OmnibarNarrowFit.setting.value }
+    lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, starButton])
     // Built on first use in init (no IUO).
     private lazy var fieldToEdge = field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -OmnibarStyle.trailingPadding)
     private lazy var fieldToBadge = field.trailingAnchor.constraint(equalTo: badges.leadingAnchor, constant: -OmnibarStyle.fieldTrailingGap)
@@ -319,9 +322,25 @@ public final class AddressBarView: NSView {
     /// The focus mode badge's text (tests, diagnostics).
     public var focusModeBadgeText: String? { showsFocusModeBadge ? focusModeBadgeView.shownText : nil }
 
-    func updateBadgeSpace() { benchProbe?("badges.measure") // the chip's label and each badge measured (tests count it)
+    func updateBadgeSpace() {
         let wanted = !machineBadgeView.isHidden || !starButton.isHidden || !focusModeBadgeView.isHidden
-        // A narrow bar folds the chip's label, then hides the badges, before the text runs under them (OmnibarNarrowFit).
+        applyNarrowFit()
+        let visible = wanted && !badges.isHidden
+        guard fieldToBadge.isActive != visible else { return }
+        fieldToEdge.isActive = !visible
+        fieldToBadge.isActive = visible
+    }
+
+    /// A narrow bar folds the chip's label, then hides the badges, before the text runs under them (OmnibarNarrowFit),
+    /// while ``OmnibarNarrowFit/setting`` is on. Off (the default) nothing folds and nothing is measured.
+    private func applyNarrowFit() {
+        guard foldsWhenNarrow else {
+            badgeWidths = nil
+            chip.collapsesLabel = false
+            if badges.isHidden { badges.isHidden = false }
+            return
+        }
+        benchProbe?("badges.measure") // the chip's label and each badge measured (tests count it)
         let shown = badges.arrangedSubviews.filter { !$0.isHidden }
         let badgesWidth = shown.isEmpty ? 0 : shown.reduce(0) { $0 + $1.fittingSize.width } + badges.spacing * CGFloat(shown.count - 1)
         let widths = OmnibarNarrowFit.Widths(chipLeading: OmnibarStyle.chipLeading, chipIcon: OmnibarStyle.chipSize, chipLabeled: chip.labeledWidth,
@@ -331,10 +350,6 @@ public final class AddressBarView: NSView {
         let fit = widths.fit(at: bounds.width)
         chip.collapsesLabel = !fit.showsChipLabel
         if badges.isHidden == fit.showsBadges { badges.isHidden = !fit.showsBadges }
-        let visible = wanted && !badges.isHidden
-        guard fieldToBadge.isActive != visible else { return }
-        fieldToEdge.isActive = !visible
-        fieldToBadge.isActive = visible
     }
 
     /// Shows the page's URL again after a commit that loaded nothing in
@@ -577,12 +592,14 @@ public final class AddressBarView: NSView {
         if text.maxX < bounds.maxX { addCursorRect(NSRect(x: text.maxX, y: bounds.minY, width: bounds.maxX - text.maxX, height: bounds.height), cursor: edge) }
     }
 
-    /// A new width can fold or unfold the chip's label and the badges: measured again only when it crosses a fold of the
-    /// last measure (``OmnibarNarrowFit/Widths``). The bar's width comes from the toolbar, never from what folds here.
+    /// With the fold on, a new width can fold or unfold the chip's label and the badges: measured again only when it
+    /// crosses a fold of the last measure (``OmnibarNarrowFit/Widths``). The bar's width comes from the toolbar, never
+    /// from what folds here. Off, a new width changes nothing here.
     public override func setFrameSize(_ newSize: NSSize) {
         let old = frame.width
         super.setFrameSize(newSize)
-        if newSize.width != old, badgeWidths.map({ $0.fit(at: old) != $0.fit(at: newSize.width) }) ?? true { updateBadgeSpace() }
+        guard newSize.width != old, foldsWhenNarrow else { return }
+        if badgeWidths.map({ $0.fit(at: old) != $0.fit(at: newSize.width) }) ?? true { updateBadgeSpace() }
     }
 
     public override func layout() {

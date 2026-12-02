@@ -1,3 +1,4 @@
+import CmuxNextDesign
 import CoreGraphics
 
 /// What the omnibar gives up as it narrows, so the URL text keeps room and never runs under its icons (QA
@@ -5,9 +6,18 @@ import CoreGraphics
 /// page-info chip's label ("Not secure", "File") folds into its icon first; then the trailing badges (the bookmark
 /// star, the profile, machine and focus mode badges) hide. Each step is taken only while the text would be narrower
 /// than ``minimumTextWidth``; the field's own text then truncates in what is left.
+///
+/// Behind ``setting``, off by default: off, the bar folds nothing and measures nothing, as it did before the fold.
 nonisolated struct OmnibarNarrowFit: Equatable, Sendable {
     var showsChipLabel: Bool
     var showsBadges: Bool
+
+    /// Debug Settings > Browser Chrome. Off by default: the fold changes the omnibar's look in a narrow pane, and that
+    /// look is a design decision still open (cmux#13742); off keeps the bar as it was.
+    static let setting = Tunable<Bool>.toggle(
+        "omnibar.foldsWhenNarrow", BrowserChromeTuning.section, "Fold a narrow omnibar",
+        help: "In a narrow pane the omnibar folds the page info label (Not secure, File) into its icon, then hides the bookmark star, machine and focus mode badges, so the URL keeps about five characters of room. A bar folds or unfolds at its next resize or page change.",
+        default: false, code: "OmnibarNarrowFit.setting")
 
     /// The text width kept before the next thing gives way: about five characters of the omnibar's font.
     static let minimumTextWidth: CGFloat = 40
