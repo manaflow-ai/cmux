@@ -169,10 +169,9 @@ enum DebugLayers {
             "page_views": .array(pageViews.map { view in
                 let pane = controller.inTreePagePane(of: view)
                 var row = view.censusRow
-                let parking: Any = pane == nil ? pageParking(of: view, controller: controller) as Any : NSNull()
                 row["pane"] = pane.map { $0 as Any } ?? NSNull()
                 row["parked"] = pane == nil
-                row["parking"] = parking
+                row["parking"] = pane == nil ? pageParking(of: view, controller: controller) as Any : NSNull()
                 return JSONValue(foundation: row) ?? .null
             }),
             // In-tree pages: page child windows that showed over this window (`WindowOverlayLayer`); must stay empty.

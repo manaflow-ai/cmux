@@ -24,9 +24,9 @@ import Testing
     /// stand-in of the same name.
     private static let pageWindowClass: NSWindow.Type = {
         if let existing = objc_lookUpClass("CefNSWindow") as? NSWindow.Type { return existing }
-        let made: AnyClass = objc_allocateClassPair(NSWindow.self, "CefNSWindow", 0)!
+        guard let made = objc_allocateClassPair(NSWindow.self, "CefNSWindow", 0) else { return NSWindow.self }
         objc_registerClassPair(made)
-        return made as! NSWindow.Type
+        return (made as? NSWindow.Type) ?? NSWindow.self
     }()
 
     /// A page window the way the fork adds one: a borderless `CefNSWindow` over the pane, a child of the cmux window.

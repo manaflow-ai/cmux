@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextCompat
 public import CmuxNextDesignTokens
 
 /// In-tree Chromium pages (plans/cmux-next/in-tree-pages.md): the mode in which a Chromium page's own view
@@ -90,11 +89,12 @@ public final class InTreePages {
         (devTools ? fileOverride(file) : nil, tag)
     }
 
-    /// `browser.inTreePages` as the Debug Settings file `url` holds it at launch (nil without an override).
+    /// `browser.inTreePages` as the Debug Settings file `url` holds it at launch (nil without an override): the launch
+    /// read of the store that `url` activated (``TunableStore/settledOverride(_:)``, the read a launch-time setting
+    /// takes; it reads the file itself only while the store's own load of it is still pending).
     public nonisolated static func fileOverride(_ url: URL?) -> Bool? {
-        // concurrency-allow: one small Debug Settings file, read once at launch before the first window
-        guard let url, let data = try? Data(blockingContentsOf: url) else { return nil }
-        return TunableFile.decode(data)[key] as? Bool
+        guard url != nil else { return nil }
+        return TunableStore.shared.settledOverride(key).flatMap(Bool.init(tunableValue:))
     }
 
     /// The decision ``latch(fileOverride:tag:environment:)`` makes, without latching it (tests).
