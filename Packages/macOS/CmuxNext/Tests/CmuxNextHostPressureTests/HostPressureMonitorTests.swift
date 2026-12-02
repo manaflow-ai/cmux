@@ -63,10 +63,12 @@ struct HostPressureMonitorTests {
         await monitor.memoryPressureChanged(.critical)
         #expect(await levels.next() == .critical)
 
-        // The normal event is one calm sample (the load still warns), the next read the second.
+        // The normal event and the read it brings are two calm samples: the level falls to the load's warning.
         await monitor.memoryPressureChanged(.normal)
-        #expect(await monitor.level == .critical)
+        #expect(await levels.next() == .warning)
         await source.set(local: ScriptedSource.verdict())
+        await monitor.read()
+        #expect(await monitor.level == .warning, "one calm read of two dropped the level")
         await monitor.read()
         #expect(await levels.next() == .normal)
         await monitor.stop()
@@ -189,7 +191,7 @@ struct HostPressureMonitorTests {
     }
 
     @Test func theRealSourcesStartAndStop() async {
-        let monitor = HostPressureMonitor(source: ScriptedSource(), interval: .seconds(3600))
+        let monitor = HostPressureMonitor(source: ScriptedSource())
         await monitor.start { _, _ in }
         #expect(await monitor.isRunning)
         await monitor.stop()
