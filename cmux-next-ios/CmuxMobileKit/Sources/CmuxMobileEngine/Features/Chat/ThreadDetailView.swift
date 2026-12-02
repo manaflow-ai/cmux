@@ -408,6 +408,9 @@ public struct ThreadDetailView: View {
         .task(id: didRestoreDraft) {
             await restoreQueuedEditIfNeeded()
         }
+        // cmux: the chain is split into statements so each one type-checks on its own (the whole
+        // chain timed out in the Release build with Xcode 26.6).
+        let queueing = content
         .onChange(of: detail?.execution) { _, execution in
             guard let edit = currentQueuedEdit, let execution,
                   !edit.isStillQueued(in: execution), !isUpdatingQueue, !isTransferringDraft,
@@ -445,13 +448,14 @@ public struct ThreadDetailView: View {
             onToolDestinationChange(toolSurface?.destination)
         }
         .onChange(of: workspaceActivity?.isActive) { _, _ in updateVisibleThread() }
+        let observing = queueing
         .task(id: pullRequestObservationID) {
             await observeThreadPullRequest()
         }
         .task(id: scenePhase == .active && isForegroundThread ? FeatureThreadVisitRequest(
             observation: FeatureThreadVisitObservation(thread: currentThread), connection: threadConnectionState
         ) : nil) {
-            guard scenePhase == .active, isForegroundThread, threadConnectionState == .connected,
+            guard scenePhase == .active, isForegroundThread, isThreadConnected,
                   let visitor = model.client as? any FeatureThreadVisiting else { return }
             await visitCoordinator.visit(FeatureThreadVisitObservation(thread: currentThread), using: visitor)
         }
@@ -461,12 +465,14 @@ public struct ThreadDetailView: View {
                 await model.refreshWorkspaceProviders(environmentID: environmentID, cwd: cwd, instanceID: instanceID)
             }
         }
+        let watching = observing
         .task(id: FeatureThreadDeviceObservation(
             threadID: currentThread.id, connection: threadConnectionState,
             foreground: scenePhase != .background
         )) {
             remoteDeviceCount = 0
-            guard scenePhase != .background, threadConnectionState == .connected,
+            let inForeground: Bool = scenePhase != .background
+            guard inForeground, isThreadConnected,
                   let devices = model.client as? any FeatureRemoteDeviceManaging else { return }
             do {
                 let states = try await devices.remoteDeviceStates(threadID: currentThread.id)
@@ -485,7 +491,7 @@ public struct ThreadDetailView: View {
         )) {
             browserObserver?.suspend()
             guard scenePhase == .active, isForegroundThread, supportsServerBrowser,
-                  threadConnectionState == .connected,
+                  isThreadConnected,
                   let browser = model.client as? any FeatureServerBrowserManaging else { return }
             let observer = FeatureServerBrowserModel(threadID: currentThread.id, client: browser)
             browserObserver = observer
@@ -500,7 +506,11 @@ public struct ThreadDetailView: View {
         .environment(\.providerSetupContext, currentThread.environmentID.map {
             ProviderSetupContext(model: model, environmentID: $0)
         })
-        return AnyView(content)
+        return AnyView(watching)
+    }
+
+    private var isThreadConnected: Bool {
+        threadConnectionState == .connected
     }
 
     private var supportsServerBrowser: Bool {
