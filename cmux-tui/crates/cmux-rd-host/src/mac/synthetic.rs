@@ -250,10 +250,11 @@ framework! {
     }
 }
 
-/// An NV12 IOSurface held with no use count (`__browser-capture`'s synthetic source,
-/// src/browser_capture.rs), so `IOSurfaceIsInUse` is true only while another process (the frame
-/// port's receiver) holds one, as for ScreenCaptureKit's pool. A [`PixelBuffer`]'s surface reads
-/// as in use for the buffer's whole life: CoreVideo holds a use count on it.
+/// An NV12 IOSurface held with no use count of this process (`__browser-capture`'s synthetic
+/// source, src/browser_capture.rs), so `IOSurfaceIsInUse` reads only others' use: a frame on its
+/// way to the frame port's receiver, or one it holds, as for ScreenCaptureKit's pool. A
+/// [`PixelBuffer`]'s surface reads as in use for the buffer's whole life: CoreVideo holds a use
+/// count on it.
 #[cfg(feature = "browser-capture")]
 pub(crate) struct Surface(IOSurfaceRef);
 
@@ -265,12 +266,15 @@ unsafe impl Send for Surface {}
 impl Surface {
     /// A `width` x `height` 420v surface: CoreVideo lays out its planes, then its buffer goes.
     pub(crate) fn new(width: u32, height: u32) -> Res<Self> {
+        cf::available()?;
         surface_api::available()?;
         let buffer = PixelBuffer::new(width, height)?;
         let surface = buffer.io_surface().ok_or("the synthetic pixel buffer has no IOSurface")?;
         // SAFETY: a live surface; this reference outlives the buffer, dropped (with CoreVideo's
         // use count) as this returns.
-        unsafe { cf::CFRetain(surface.cast_const()) };
+        if unsafe { cf::CFRetain(surface.cast_const()) }.is_null() {
+            return Err("CFRetain of the synthetic surface failed".into());
+        }
         Ok(Self(surface))
     }
 

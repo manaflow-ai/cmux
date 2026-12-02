@@ -663,7 +663,7 @@ impl Job {
         use crate::mac::synthetic::Surface;
         let width = self.max_width.unwrap_or(640).clamp(640, 1920) & !1;
         let height = (width * 9 / 16) & !1;
-        // A ring longer than the frames the app may hold at once, so one is always free to paint.
+        // Surfaces taken in turn; a busy one skips its tick, as a full queue skips a frame.
         let surfaces: crate::Res<Vec<Surface>> =
             (0..HELD_FRAMES + 2).map(|_| Surface::new(width, height)).collect();
         let mut surfaces = match surfaces {
@@ -683,13 +683,16 @@ impl Job {
         let content = [0.0, 0.0, f64::from(width), f64::from(height)];
         let mut sequence = 0u64;
         let mut slot = 0usize;
+        // The slots of the last frames sent, never painted again while listed, as `capture` holds
+        // ScreenCaptureKit's: the receiver takes its use count only after it took the message.
+        let mut held = VecDeque::with_capacity(HELD_FRAMES + 1);
         loop {
             sequence += 1;
             slot = (slot + 1) % surfaces.len();
             let surface = surfaces.get_mut(slot)?;
-            // Still waiting on the frame port (its Mach port in flight), or the receiver still
-            // holds it: this frame is skipped, as a full queue skips one.
-            if !crate::mac::frame_port::in_use(surface.as_ptr()) {
+            // Just sent, still waiting on the frame port (it reads in use while its Mach port is
+            // in flight), or held by the receiver: this tick is skipped.
+            if !held.contains(&slot) && !crate::mac::frame_port::in_use(surface.as_ptr()) {
                 let counter = u32::try_from(sequence & 0xffff).unwrap_or(0);
                 if let Err(e) = surface.paint(&painter, (width, height), counter, counter) {
                     return Some(e.to_string());
@@ -701,8 +704,15 @@ impl Job {
                     content,
                     scale: 2.0,
                 };
-                if let Err(e) = self.send(surface.as_ptr(), &info) {
-                    return Some(e);
+                match self.send(surface.as_ptr(), &info) {
+                    Ok(true) => {
+                        held.push_back(slot);
+                        if held.len() > HELD_FRAMES {
+                            held.pop_front();
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(e) => return Some(e),
                 }
             }
             // The frame pace: the stop pipe's wait doubles as the frame timer.
