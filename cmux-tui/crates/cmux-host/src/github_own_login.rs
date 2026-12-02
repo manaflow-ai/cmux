@@ -20,6 +20,7 @@ use std::io::Read as _;
 use std::path::Path;
 use std::time::Duration;
 
+use cmux_tui_util::retry::{Attempt, Patience};
 use zeroize::Zeroizing;
 
 use crate::cloud::github::TokenAsk;
@@ -31,6 +32,9 @@ use crate::github_cli::{
 pub const HOST: &str = "github.com";
 /// How long the reach check may take.
 const PROBE_WAIT: Duration = Duration::from_secs(20);
+/// How long `cmux github login check` asks again through a blip (offline for a moment, GitHub
+/// busy) before it says GitHub did not answer.
+const CHECK_PATIENCE: Duration = Duration::from_secs(30);
 /// The store's `gh`, past the image's shim.
 const STORE_GH: &str = "/opt/cmux/current/bin/gh";
 
@@ -207,6 +211,8 @@ pub fn cannot(reach: Reach, repo: &str) -> String {
         Reach::Rejected => format!(
             "GitHub rejected your GitHub login on this machine (revoked, expired or replaced): {REJECTED_NEXT}."
         ),
+        // retry-prompt-ok: the person authorizes the login for the organization's single sign-on
+        // first; the same push is refused until then.
         Reach::Sso => format!(
             "your GitHub login is not authorized for the single sign-on of the organization that owns {repo}: authorize it there in your GitHub settings (Applications, GitHub CLI), then try again."
         ),
@@ -312,8 +318,14 @@ fn check(home: &Path) -> u8 {
             return 1;
         }
     };
-    let health =
-        run_gh_i(&probe_gh(), &token, "user").map_or(Health::Unknown, |raw| health_of(&raw));
+    // No answer is asked again inside CHECK_PATIENCE, so the check answers instead of telling the
+    // person to run it again (Leo, 2026-11-22: "vacuous decisions like that should be just done").
+    let health = Patience::new("GitHub to answer", CHECK_PATIENCE)
+        .run(|| match run_gh_i(&probe_gh(), &token, "user").map(|raw| health_of(&raw)) {
+            None | Some(Health::Unknown) => Err(Attempt::Retry(Health::Unknown)),
+            Some(known) => Ok(known),
+        })
+        .unwrap_or_else(|unknown| unknown);
     match health {
         Health::Active { login, scopes } => {
             let who = if login.is_empty() {
@@ -337,7 +349,10 @@ fn check(home: &Path) -> u8 {
             3
         }
         Health::Unknown => {
-            println!("could not reach GitHub to check the carried login; try again in a moment");
+            println!(
+                "GitHub did not answer the check of the carried login in {} s (offline, or GitHub is busy)",
+                CHECK_PATIENCE.as_secs()
+            );
             4
         }
     }

@@ -181,7 +181,10 @@ impl CmuxModels {
             Self::SignedOut => "cmux models need you signed in to cmux",
             Self::Off => "cmux models are not available on this cmux deployment",
             Self::Empty => "no cmux models are available here yet: the model router lists none",
+            // retry-prompt-ok: answers the person's own add of a cmux models endpoint (its model
+            // list check), which only they redo; busy is the router's rate limit, waited out.
             Self::Busy => "cmux models are busy: try again in a minute",
+            // retry-prompt-ok: the same add of an endpoint, as above
             Self::Down => "cmux models are not answering right now: try again in a few minutes",
         }
     }
@@ -194,6 +197,7 @@ impl CmuxModels {
 
 /// The fix for a failed cmux models turn: what the router's refusal means to the person.
 /// `detail` is the turn's (masked) error text, which names the router's own reason.
+/// Every "try again" here re-sends a failed model turn, a paid request the person chooses.
 pub fn cmux_models_fix(problem: Problem, detail: &str) -> String {
     let t = detail.to_ascii_lowercase();
     if t.contains("cannot use the model router") {
@@ -201,24 +205,29 @@ pub fn cmux_models_fix(problem: Problem, detail: &str) -> String {
             .to_owned();
     }
     if has_code(&t, "429") || t.contains("rate limit") || t.contains("rate_limited") {
+        // retry-prompt-ok: re-sends a failed model turn (a paid request) after the rate limit
         return "cmux models are busy or this team reached its limit: wait a minute, then try again"
             .to_owned();
     }
     if has_code(&t, "503") || has_code(&t, "502") || t.contains("unavailable") {
+        // retry-prompt-ok: re-sends a failed model turn (a paid request)
         return "cmux models are not answering right now: try again in a few minutes".to_owned();
     }
     match problem {
         Problem::Key => {
+            // retry-prompt-ok: the person signs in first; then re-sends a paid turn
             "sign in to cmux in the cmux app (Sign In to cmux), then try again".to_owned()
         }
         Problem::Model => {
             "this model is no longer served: fetch the cmux models again and pick one".to_owned()
         }
         Problem::BaseUrl => {
+            // retry-prompt-ok: re-sends a failed model turn (a paid request)
             "cmux was not reached: check your connection, then try again".to_owned()
         }
         Problem::UpdateOpenCode => "Update OpenCode to use this connection.".to_owned(),
         Problem::Credit | Problem::Other => {
+            // retry-prompt-ok: the person checks sign-in and model, then re-sends a paid turn
             "check your cmux sign-in and the model, then try again".to_owned()
         }
     }

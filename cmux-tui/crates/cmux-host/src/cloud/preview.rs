@@ -93,14 +93,11 @@ pub fn answer(
                 body.pointer("/error/code")
                     .and_then(Value::as_str)
                     .unwrap_or("preview.unavailable"),
-                "The preview could not be refreshed. Check this machine's connection and retry.",
+                "The preview could not be refreshed. Check this machine's connection.",
             );
         }
         Answer::Transport => {
-            return refusal(
-                "preview.unreachable",
-                "The preview service did not answer. Retry the preview request.",
-            );
+            return refusal("preview.unreachable", "The preview service did not answer.");
         }
     };
     if inventory.get("machine").and_then(Value::as_str) != Some(machine)
@@ -151,14 +148,11 @@ pub fn answer(
                 body.pointer("/error/code")
                     .and_then(Value::as_str)
                     .unwrap_or("preview.share_failed"),
-                "The preview could not be shared. Check the recipient and retry.",
+                "The preview could not be shared. Check the recipient.",
             );
         }
         Answer::Transport => {
-            return refusal(
-                "preview.unreachable",
-                "The preview service did not answer. Retry the preview request.",
-            );
+            return refusal("preview.unreachable", "The preview service did not answer.");
         }
     };
     // A recipient must authenticate as themselves. Never pass on the owner's
@@ -260,9 +254,8 @@ pub fn ask_agent(socket: &std::path::Path, ask: &PreviewAsk) -> Result<Value, St
     use std::time::Duration;
 
     ask.validate()?;
-    let mut stream = UnixStream::connect(socket).map_err(|e| {
-        format!("Cloud preview agent unavailable: {e}; update or reconnect this machine.")
-    })?;
+    let mut stream = UnixStream::connect(socket)
+        .map_err(|e| format!("Cloud preview agent unavailable: {e}; update this machine."))?;
     stream.set_read_timeout(Some(Duration::from_secs(240))).map_err(|e| e.to_string())?;
     stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
     stream.write_all(format!("{}\n", ask.to_line()).as_bytes()).map_err(|e| e.to_string())?;
@@ -280,7 +273,7 @@ pub fn ask_agent(socket: &std::path::Path, ask: &PreviewAsk) -> Result<Value, St
     Err(reply
         .pointer("/error/message")
         .and_then(Value::as_str)
-        .unwrap_or("The Cloud agent refused the preview request; update this machine and retry.")
+        .unwrap_or("The Cloud agent refused the preview request; update this machine.")
         .to_owned())
 }
 
