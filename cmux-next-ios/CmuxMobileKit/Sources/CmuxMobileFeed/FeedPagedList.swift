@@ -152,6 +152,24 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         }
     }
 
+    /// Rows about to come into view (UIKit's prefetch): laid out off the main thread, so the row costs
+    /// placing views when it scrolls in.
+    func layOutAhead(_ ahead: [FeedRow]) {
+        guard width > 0 else { return }
+        let keys = ahead.map { key(for: $0) }.filter { layouts.cached($0) == nil }
+        guard !keys.isEmpty else { return }
+        let styles = styles, scale = scale
+        queue.async { [weak self] in
+            let built = keys.map { FeedRowLayout.make($0, styles: styles, scale: scale) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    for layout in built where self.layouts.cached(layout.key) == nil { self.layouts.store(layout, for: layout.key) }
+                }
+            }
+        }
+    }
+
     /// A pending question's card shows its saved draft; one answered or cancelled keeps no card state.
     private func restoreQuestionStates() {
         for item in latest {
@@ -190,6 +208,7 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
 
     /// Row `row`'s layout at `width` (the cache's, else built now on the main thread).
     func layout(for row: FeedRow, width: CGFloat) -> FeedRowLayout {
+        if let size = list?.traitCollection.preferredContentSizeCategory.rawValue, size != textSize { textSize = size }
         let key = key(for: row, width: width)
         return layouts.value(for: key) {
             rowsLaidOut += 1
@@ -793,55 +812,86 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
 }
 #endif
 
-/// A Feed row on PagedList: the row's UIKit view (``FeedRowCell``, placed at its ``FeedRowLayout``'s frames,
-/// no SwiftUI inside), at its layout's height.
-struct FeedRowHost: UIViewRepresentable {
+/// A Feed row on PagedList (``PagedList/pagedUIKitRows(_:height:)``): the row's UIKit view (``FeedRowCell``, or
+/// ``FeedFoldCell`` for a fold line), placed at its ``FeedRowLayout``'s frames. No SwiftUI and no hosting view:
+/// a row that scrolls in costs placing reused views (verify/feed-perf-20261022.md).
+struct FeedRowContent: UIContentConfiguration {
     let row: FeedRow
-    let model: FeedPagedModel
+    weak var model: FeedPagedModel?
 
-    func makeUIView(context: Context) -> FeedRowCell {
-        model.makeCell()
-    }
+    func makeContentView() -> any UIView & UIContentView { FeedRowContentView(configuration: self) }
 
-    func updateUIView(_ cell: FeedRowCell, context: Context) {
-        model.configure(cell, row, width: cell.bounds.width > 0 ? cell.bounds.width : model.width)
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: FeedRowCell, context: Context) -> CGSize? {
-        let width = proposal.width ?? model.width
-        guard width > 0, width.isFinite else { return nil }
-        model.noteGeometry(width: width, traits: uiView.traitCollection)
-        let layout = model.layout(for: row, width: width)
-        // Laid out for this width now: the view takes it before it is placed.
-        if uiView.layout?.key != layout.key { uiView.apply(layout, item: row.item) }
-        return CGSize(width: width, height: layout.height)
-    }
+    func updated(for state: any UIConfigurationState) -> FeedRowContent { self }
 }
 
-/// A stack's fold line on PagedList: its UIKit view (``FeedFoldCell``) at its layout's height.
-struct FeedFoldHost: UIViewRepresentable {
-    let row: FeedRow
-    let model: FeedPagedModel
+/// The view a ``FeedRowContent`` draws in: one row view, the event's or the fold line's, kept as the cell is
+/// reused for other rows.
+final class FeedRowContentView: UIView, UIContentView {
+    private var content: FeedRowContent
+    private var event: FeedRowCell?
+    private var fold: FeedFoldCell?
 
-    func makeUIView(context: Context) -> FeedFoldCell {
-        let cell = FeedFoldCell(style: .default, reuseIdentifier: nil)
-        cell.onToggle = { [weak model] id in model?.toggleStack(fold: id) }
-        return cell
+    init(configuration: FeedRowContent) {
+        content = configuration
+        super.init(frame: .zero)
+        apply()
     }
 
-    func updateUIView(_ cell: FeedFoldCell, context: Context) {
-        let width = cell.bounds.width > 0 ? cell.bounds.width : model.width
-        guard width > 0 else { return }
-        cell.apply(model.layout(for: row, width: width))
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var configuration: any UIContentConfiguration {
+        get { content }
+        set {
+            guard let next = newValue as? FeedRowContent else { return }
+            content = next
+            apply()
+        }
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: FeedFoldCell, context: Context) -> CGSize? {
-        let width = proposal.width ?? model.width
-        guard width > 0, width.isFinite else { return nil }
-        model.noteGeometry(width: width, traits: uiView.traitCollection)
-        let layout = model.layout(for: row, width: width)
-        uiView.apply(layout)
-        return CGSize(width: width, height: layout.height)
+    /// The row view that shows now.
+    var rowView: UIView? { content.row.isFold ? fold : event }
+
+    private func apply() {
+        guard let model = content.model else { return }
+        let width = bounds.width > 0 ? bounds.width : model.width
+        if content.row.isFold {
+            let view = fold ?? {
+                let made = FeedFoldCell(style: .default, reuseIdentifier: nil)
+                made.onToggle = { [weak model] id in model?.toggleStack(fold: id) }
+                addSubview(made)
+                fold = made
+                return made
+            }()
+            view.isHidden = false
+            event?.isHidden = true
+            if width > 0 { view.apply(model.layout(for: content.row, width: width)) }
+        } else {
+            let view = event ?? {
+                let made = model.makeCell()
+                addSubview(made)
+                event = made
+                return made
+            }()
+            view.isHidden = false
+            fold?.isHidden = true
+            model.configure(view, content.row, width: width)
+        }
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let model = content.model else { return }
+        model.noteGeometry(width: bounds.width, traits: traitCollection)
+        if window != nil { model.attach(from: self) }
+        for view in [event, fold].compactMap({ $0 }) where view.frame != bounds { view.frame = bounds }
+        // Laid out for another width (the cell's first pass, a rotation): the row takes this width's layout.
+        if !content.row.isFold, let event, bounds.width > 0, event.layout.map({ abs(CGFloat($0.key.width) - bounds.width) > 0.5 }) ?? true {
+            model.configure(event, content.row, width: bounds.width)
+        } else if content.row.isFold, let fold, bounds.width > 0 {
+            fold.apply(model.layout(for: content.row, width: bounds.width))
+        }
     }
 }
 #endif

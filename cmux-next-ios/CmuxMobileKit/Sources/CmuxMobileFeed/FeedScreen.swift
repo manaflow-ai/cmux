@@ -113,13 +113,10 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     /// from disk as the reader nears the end.
     private var list: some View {
         PagedList(direction: .down, items: model.rows, phase: .loaded, edge: olderEdge,
-                  loadMore: { [store] in store.loadOlder() }, retry: { [store] in store.loadOlder() }) { [model] row in
-            if row.isFold {
-                FeedFoldHost(row: row, model: model)
-            } else {
-                FeedRowHost(row: row, model: model)
-            }
-        }
+                  loadMore: { [store] in store.loadOlder() }, retry: { [store] in store.loadOlder() }) { _ in EmptyView() }
+        .pagedUIKitRows({ [model] row in FeedRowContent(row: row, model: model) },
+                        height: { [model] row, width in model.layout(for: row, width: width).height })
+        .pagedPrefetch { [model] rows in model.layOutAhead(rows) }
         .pagedHeader { [store, reconnect, appStore] in
             FeedListHeader(store: store, reconnect: reconnect).environment(appStore)
         }
