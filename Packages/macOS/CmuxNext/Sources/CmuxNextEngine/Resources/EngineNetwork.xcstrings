@@ -1,0 +1,329 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "engineNetwork.confirm.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devices on your tailnet and your local network can reach this Mac's agents after they pair with a one-time link or QR code that this Mac shows.\n\nTailscale is recommended: its traffic is encrypted. Traffic on your local network is not encrypted, so anyone on the same network, such as a shared Wi-Fi, can read it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このMacが表示するワンタイムのリンクまたはQRコードでペアリングすると、tailnetとローカルネットワーク上のデバイスからこのMacのエージェントに接続できるようになります。\n\nTailscaleをおすすめします。通信が暗号化されます。ローカルネットワーク上の通信は暗号化されないため、共有Wi-Fiなど同じネットワーク上の誰でも読み取ることができます。"
+          }
+        }
+      }
+    },
+    "engineNetwork.confirm.cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "キャンセル"
+          }
+        }
+      }
+    },
+    "engineNetwork.confirm.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on network access?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ネットワークアクセスをオンにしますか？"
+          }
+        }
+      }
+    },
+    "engineNetwork.confirm.turnOn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn On"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "オンにする"
+          }
+        }
+      }
+    },
+    "engineNetwork.endpoint.lan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local network"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ローカルネットワーク"
+          }
+        }
+      }
+    },
+    "engineNetwork.endpoint.lan.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reachable from devices on the same network. Not encrypted."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "同じネットワーク上のデバイスから接続できます。暗号化されません。"
+          }
+        }
+      }
+    },
+    "engineNetwork.endpoint.notListening": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not listening here: %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ここでは待ち受けていません: %@。"
+          }
+        }
+      }
+    },
+    "engineNetwork.endpoint.tailnet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale IP"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tailscale IP"
+          }
+        }
+      }
+    },
+    "engineNetwork.endpoint.tailnet.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reachable from devices on the same tailnet. Encrypted."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "同じtailnet上のデバイスから接続できます。暗号化されます。"
+          }
+        }
+      }
+    },
+    "engineNetwork.error.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Network access is still changing. Try again in a moment."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ネットワークアクセスを変更中です。少し待ってからもう一度お試しください。"
+          }
+        }
+      }
+    },
+    "engineNetwork.error.noPrivateAddress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac has no local network or Tailscale address. Join a network, then turn network access on again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このMacにはローカルネットワークまたはTailscaleのアドレスがありません。ネットワークに接続してから、ネットワークアクセスをもう一度オンにしてください。"
+          }
+        }
+      }
+    },
+    "engineNetwork.error.noReport": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent engine did not report where it listens. Network access stays off."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "エージェントエンジンが待ち受け先を報告しませんでした。ネットワークアクセスはオフのままです。"
+          }
+        }
+      }
+    },
+    "engineNetwork.error.notConfirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Network access stays off."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ネットワークアクセスはオフのままです。"
+          }
+        }
+      }
+    },
+    "engineNetwork.error.portInUse": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another app is using port %@. Turn network access on again to pick another port."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "別のアプリがポート%@を使用しています。ネットワークアクセスをもう一度オンにすると、別のポートが選ばれます。"
+          }
+        }
+      }
+    },
+    "engineNetwork.error.refusedByPolicy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac's policy does not allow network access. It stays off."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このMacのポリシーではネットワークアクセスが許可されていません。オフのままです。"
+          }
+        }
+      }
+    },
+    "engineNetwork.error.superseded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Network access was turned off."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ネットワークアクセスはオフにされました。"
+          }
+        }
+      }
+    },
+    "engineNetwork.error.system": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Network access failed: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ネットワークアクセスに失敗しました: %@"
+          }
+        }
+      }
+    },
+    "engineNetwork.error.tooManyRequests": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too many requests."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "リクエストが多すぎます。"
+          }
+        }
+      }
+    },
+    "engineNetwork.error.unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is not available in this build."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この機能はこのビルドでは使用できません。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

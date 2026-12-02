@@ -59,21 +59,30 @@ public nonisolated struct EngineLocation: Sendable, Equatable {
         return location
     }
 
-    /// The folder the engine keeps its state in: `~/Library/Application Support/cmux/engine`, and
-    /// for a tagged dev build its own subfolder (`.../engine/<tag>`), so a dev build never reads or
-    /// writes another build's threads.
+    /// The folder the engine keeps its state in (threads, the network access setting and port,
+    /// paired devices), one per build, the same rule as the Chief home (`ChiefHome.resolve`):
+    /// - a tagged dev build: `~/Library/Application Support/cmux/engine/<tag>`;
+    /// - NIGHTLY, or a process without a bundle id: `.../engine` itself (where every build kept it before);
+    /// - every other build (stable, RC, cmux NEXT): `.../engine/<bundle id>`.
+    /// So two builds that run at the same time never share a state folder.
     ///
     /// - Parameters:
     ///   - tag: The dev build's tag, nil for a build without one.
+    ///   - bundleID: This app's bundle id.
     ///   - applicationSupport: `~/Library/Application Support` (a test passes its own).
-    public static func stateDirectory(tag: String?, applicationSupport: URL? = nil) -> URL {
+    public static func stateDirectory(tag: String?, bundleID: String? = Bundle.main.bundleIdentifier,
+                                      applicationSupport: URL? = nil) -> URL {
         let support = applicationSupport
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
         let base = support.appendingPathComponent("cmux", isDirectory: true).appendingPathComponent(resourceFolder, isDirectory: true)
-        guard let tag = safeTag(tag) else { return base }
-        return base.appendingPathComponent(tag, isDirectory: true)
+        if let tag = safeTag(tag) { return base.appendingPathComponent(tag, isDirectory: true) }
+        guard let build = safeTag(bundleID), build != nightlyBundleID else { return base }
+        return base.appendingPathComponent(build, isDirectory: true)
     }
+
+    /// The one build that keeps the shared `.../engine` folder (`ChiefHome.nightlyBundleID`).
+    static let nightlyBundleID = "com.cmuxterm.app.nightly"
 
     /// `tag` as one path component: letters, digits, `-`, `_` and `.`, never `.` or `..`.
     static func safeTag(_ tag: String?) -> String? {

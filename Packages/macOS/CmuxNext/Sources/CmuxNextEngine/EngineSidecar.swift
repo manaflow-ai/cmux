@@ -117,7 +117,7 @@ public actor EngineSidecar {
 
     /// - Parameters:
     ///   - location: The engine bundle (``EngineLocation/resolve(bundleResources:environment:allowsOverride:fileExists:)``).
-    ///   - stateDirectory: The engine's base folder (``EngineLocation/stateDirectory(tag:applicationSupport:)``).
+    ///   - stateDirectory: The engine's base folder (``EngineLocation/stateDirectory(tag:bundleID:applicationSupport:)``).
     ///   - telemetry: Whether the person allows analytics now; read at each launch.
     ///   - environment: The environment the engine starts from (this process's by default).
     ///   - clock: Times the start deadline, the stop grace and the restart waits (a test passes its own).

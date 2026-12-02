@@ -121,28 +121,23 @@ public nonisolated enum EngineNetworkAccessError: LocalizedError, Sendable, Equa
     case superseded
     /// The person did not confirm turning network access on.
     case notConfirmed
-    /// The page asked for something this app does not do.
+    /// The engine gave no listener report in time.
+    case noReport
+    /// The page asked for something this app does not do (named for the log, not the person).
     case unsupported(String)
     case system(String)
 
     public var errorDescription: String? {
         switch self {
-        case .noPrivateAddress:
-            "This Mac has no local network or Tailscale address. Join a network, then turn network access on again."
-        case .portInUse(let port):
-            "Another app is using port \(port). Turn network access on again to pick another port."
-        case .busy:
-            "Network access is still changing. Try again in a moment."
-        case .refusedByPolicy:
-            "This Mac's policy does not allow network access. It stays off."
-        case .superseded:
-            "Network access was turned off."
-        case .notConfirmed:
-            "Network access stays off."
-        case .unsupported(let what):
-            "\(what) is not available in this build."
-        case .system(let why):
-            "Network access failed: \(why)"
+        case .noPrivateAddress: EngineNetworkStrings.noPrivateAddress
+        case .portInUse(let port): EngineNetworkStrings.portInUse(port)
+        case .busy: EngineNetworkStrings.busy
+        case .refusedByPolicy: EngineNetworkStrings.refusedByPolicy
+        case .superseded: EngineNetworkStrings.superseded
+        case .notConfirmed: EngineNetworkStrings.notConfirmed
+        case .noReport: EngineNetworkStrings.noReport
+        case .unsupported: EngineNetworkStrings.unsupported
+        case .system(let why): EngineNetworkStrings.system(why)
         }
     }
 }
@@ -259,7 +254,7 @@ public actor EngineNetworkAccess {
         // Nothing listens beyond loopback, or no report came: turn it off rather than claim it is on.
         let inUse = report?.failed.contains { $0.code == "EADDRINUSE" } ?? false
         try await turnOff()
-        if report == nil { throw EngineNetworkAccessError.system("the engine did not report where it listens") }
+        if report == nil { throw EngineNetworkAccessError.noReport }
         throw inUse ? EngineNetworkAccessError.portInUse(settings.port ?? 0) : EngineNetworkAccessError.noPrivateAddress
     }
 
@@ -330,7 +325,7 @@ public actor EngineNetworkAccess {
         }
         for failure in report.failed {
             endpoints.append(Self.endpoint(host: failure.host, kind: failure.kind, port: report.port, available: false,
-                                           isDefault: false, note: "Not listening here: \(failure.code)."))
+                                           isDefault: false, note: EngineNetworkStrings.notListening(failure.code)))
         }
         return endpoints
     }
@@ -348,18 +343,18 @@ public actor EngineNetworkAccess {
         switch kind {
         case .lan:
             object["id"] = "desktop-lan:\(http)"
-            object["label"] = "Local network"
+            object["label"] = EngineNetworkStrings.lanLabel
             object["provider"] = ["id": "desktop-core", "label": "Desktop", "kind": "core", "isAddon": false] as [String: Any]
             object["reachability"] = "lan"
             object["source"] = "desktop-core"
-            object["description"] = note ?? "Reachable from devices on the same network."
+            object["description"] = note ?? EngineNetworkStrings.lanDescription
         case .tailnet:
             object["id"] = "tailscale-ip:\(http)"
-            object["label"] = "Tailscale IP"
+            object["label"] = EngineNetworkStrings.tailnetLabel
             object["provider"] = ["id": "tailscale", "label": "Tailscale", "kind": "private-network", "isAddon": true] as [String: Any]
             object["reachability"] = "private-network"
             object["source"] = "desktop-addon"
-            object["description"] = note ?? "Reachable from devices on the same tailnet."
+            object["description"] = note ?? EngineNetworkStrings.tailnetDescription
         }
         if isDefault { object["isDefault"] = true }
         return object

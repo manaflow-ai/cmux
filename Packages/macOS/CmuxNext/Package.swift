@@ -2204,10 +2204,13 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         // Cloud machines: auth, REST client, tunnel and link processes. The
         // App turns each connected machine's link socket into a DaemonService.
         // The cmux engine sidecar: locate the bundled engine, spawn and supervise it, own its token and
-        // the page bridge (`cmuxEngine`) that carries the agent pane's socket and HTTP calls. No UI.
+        // the page bridge (`cmuxEngine`) that carries the agent pane's socket and HTTP calls. Its only UI
+        // is the network access confirmation sheet.
         .target(
             name: "CmuxNextEngine",
             dependencies: ["CmuxNextCompat"],
+            // EngineNetwork.xcstrings: the network access words (errors, the confirmation sheet).
+            resources: [.process("Resources")],
             swiftSettings: daemonSwiftSettings
         ),
         .target(

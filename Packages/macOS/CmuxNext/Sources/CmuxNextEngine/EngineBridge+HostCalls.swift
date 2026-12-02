@@ -13,11 +13,11 @@ extension EngineBridge {
 
     private func hostCall(id: String, body: [String: Any]) {
         guard !hostCalls.running.keys.contains(id), hostCalls.running.count < 8 else {
-            return deliver(["type": "host", "id": id, "ok": false, "message": "Too many requests."])
+            return deliver(["type": "host", "id": id, "ok": false, "message": EngineNetworkStrings.tooManyRequests])
         }
         guard let method = body["method"] as? String, method.hasPrefix("networkAccess."),
               let networkAccess = hostCalls.networkAccess else {
-            return deliver(["type": "host", "id": id, "ok": false, "message": "Not available in this build."])
+            return deliver(["type": "host", "id": id, "ok": false, "message": EngineNetworkStrings.unsupported])
         }
         // The params cross to the actor as JSON (a dictionary of Any is not Sendable).
         let params = body["params"] as? [String: Any]
@@ -28,10 +28,15 @@ extension EngineBridge {
         hostCalls.running[id] = Task { [weak self] in
             let answer: [String: Any]
             do {
+                // Cancelled: answer the unchanged state, so the switch stays off without an error.
+                var confirmed = true
                 if confirm {
-                    guard let self, try await self.confirmNetworkAccess() else { throw EngineNetworkAccessError.notConfirmed }
+                    guard let self else { throw EngineNetworkAccessError.notConfirmed }
+                    confirmed = try await self.confirmNetworkAccess()
                 }
-                let data = try await networkAccess.call(method: method, params: encoded)
+                let data = confirmed
+                    ? try await networkAccess.call(method: method, params: encoded)
+                    : try await networkAccess.call(method: "networkAccess.getState", params: nil)
                 let value = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
                 answer = ["type": "host", "id": id, "ok": true, "value": value]
             } catch {
@@ -53,10 +58,10 @@ extension EngineBridge {
         defer { hostCalls.confirming = false }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Turn on network access?"
-        alert.informativeText = "Devices on your local network and your tailnet can then reach this Mac's agents once they pair with a one-time link or QR code that this Mac shows. Local network traffic is not encrypted."
-        alert.addButton(withTitle: "Turn On")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = EngineNetworkStrings.confirmTitle
+        alert.informativeText = EngineNetworkStrings.confirmBody
+        alert.addButton(withTitle: EngineNetworkStrings.confirmTurnOn)
+        alert.addButton(withTitle: EngineNetworkStrings.confirmCancel)
         return await withCheckedContinuation { continuation in
             alert.beginSheetModal(for: window) { continuation.resume(returning: $0 == .alertFirstButtonReturn) }
         }
