@@ -3425,7 +3425,15 @@ def test_every_setup_bun_step_declares_a_version() -> None:
             if action not in line:
                 continue
             found += 1
-            tail = lines[index + 1:index + 7]
+            # The step's own lines, up to the next step (a comment and an env block
+            # may sit between `uses:` and `with:`).
+            indent = len(line) - len(line.lstrip(" -"))
+            tail = []
+            for candidate in lines[index + 1:]:
+                stripped = candidate.lstrip(" ")
+                if stripped and (len(candidate) - len(stripped) < indent or stripped.startswith("- ")):
+                    break
+                tail.append(candidate)
             assert any("bun-version:" in candidate for candidate in tail), (
                 workflow_path.relative_to(ROOT),
                 index + 1,
