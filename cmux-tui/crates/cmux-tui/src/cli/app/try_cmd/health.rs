@@ -106,26 +106,40 @@ pub(super) trait HealthProbe {
 /// appended to `daemon.log` since `log_offset`.
 pub(super) struct AcpmuxProbe {
     pub socket: PathBuf,
-    pub log_path: Option<PathBuf>,
-    pub log_offset: u64,
+    log_state: std::cell::RefCell<Option<(PathBuf, u64)>>,
 }
 
 impl AcpmuxProbe {
     pub(super) fn new(socket: PathBuf, home: Option<&Path>) -> Self {
-        let log_path = home.map(|h| h.join("daemon.log"));
-        let log_offset =
-            log_path.as_ref().and_then(|p| fs::metadata(p).ok()).map_or(0, |m| m.len());
-        Self { socket, log_path, log_offset }
+        let log_state = home.map(|h| {
+            let path = h.join("daemon.log");
+            let offset = fs::metadata(&path).ok().map_or(0, |m| m.len());
+            (path, offset)
+        });
+        Self { socket, log_state: std::cell::RefCell::new(log_state) }
+    }
+
+    fn note_status_home(&self, status: &Value) {
+        let mut slot = self.log_state.borrow_mut();
+        if slot.is_some() {
+            return;
+        }
+        if let Some(home) = status.get("home").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            let path = PathBuf::from(home).join("daemon.log");
+            let offset = fs::metadata(&path).ok().map_or(0, |m| m.len());
+            *slot = Some((path, offset));
+        }
     }
 
     fn log_has_enroll_unavailable(&self) -> bool {
-        let Some(path) = &self.log_path else {
+        let guard = self.log_state.borrow();
+        let Some((path, offset)) = guard.as_ref() else {
             return false;
         };
         let Ok(bytes) = fs::read(path) else {
             return false;
         };
-        let start = usize::try_from(self.log_offset).unwrap_or(0).min(bytes.len());
+        let start = usize::try_from(*offset).unwrap_or(0).min(bytes.len());
         let tail = String::from_utf8_lossy(&bytes[start..]);
         tail.contains("person.enroll_unavailable")
     }
@@ -144,6 +158,7 @@ impl HealthProbe for AcpmuxProbe {
         }
         match query_acpmux_status(&self.socket, PROBE_RPC_DEADLINE) {
             Ok(status) => {
+                self.note_status_home(&status);
                 let mut sample = parse_status(&status);
                 if self.log_has_enroll_unavailable() {
                     sample.enroll_unavailable = true;
