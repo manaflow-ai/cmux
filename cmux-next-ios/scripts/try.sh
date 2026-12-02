@@ -44,6 +44,12 @@
 # Its Linux tests: python3 ios/tests/test_cnx_review.py (TryScriptTests).
 set -euo pipefail
 
+# No here-documents or here-strings in this script: bash 5.x (Homebrew 5.3 on macOS) writes a
+# small one into a pipe before the reading command starts, and a macOS pipe can be smaller than
+# the body (the kernel gives new pipes a small buffer when pipe memory runs short), so the write
+# blocks forever with no reader. Python bodies go through `python3 -I -c '...' </dev/null`; text
+# goes through printf, and a variable to a reader through `< <(printf '%s\n' "$var")`.
+
 TRY_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # review.sh's helpers (fleet, safe unzip, signing, the phones); its main does not run when sourced.
 # shellcheck source=cmux-next-ios/scripts/review.sh
@@ -251,31 +257,29 @@ try_phone() {
 try_record() {
   local result="$1" total="$2" build="$3" phones="$4"
   mkdir -p "$TRY_HOME"
-  /usr/bin/python3 -I - "$TRY_HOME/history.jsonl" "$result" "$total" "$build" "$phones" "$SHA" "$TRY_LABEL" "$TRY_HOW" <<'PY'
+  /usr/bin/python3 -I -c '
 import json, sys, time
 path, result, total, build, phones, sha, label, how = sys.argv[1:]
 row = {"schema": "cmux.ios-try.run.v1", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "result": result,
        "sha": sha, "target": label, "how": how, "total_s": float(total), "build_s": float(build), "phones": int(phones)}
 with open(path, "a") as f:
-    f.write(json.dumps(row) + "\n")
-PY
+    f.write(json.dumps(row) + "\n")' "$TRY_HOME/history.jsonl" "$result" "$total" "$build" "$phones" "$SHA" "$TRY_LABEL" "$TRY_HOW" </dev/null
 }
 
 try_status() {
   local hist="$TRY_HOME/history.jsonl"
   [[ -f "$hist" ]] || { echo "no tries yet on this Mac ($hist)"; return 0; }
-  /usr/bin/python3 -I - "$hist" <<'PY'
+  /usr/bin/python3 -I -c '
 import json, statistics, sys
 rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 for r in rows[-10:]:
-    print(f"{r['at']}  {r['result']:4}  {r['total_s']:>6.0f} s total, {r['build_s']:>6.0f} s build  {r['target']}  ({r['how']})")
+    print("%s  %-4s  %6.0f s total, %6.0f s build  %s  (%s)" % (r["at"], r["result"], r["total_s"], r["build_s"], r["target"], r["how"]))
 ok = [r for r in rows if r["result"] == "ok"]
 for name, sel in (("built ahead or cached", [r for r in ok if r["how"].startswith("cached")]),
                   ("cold (fleet build)", [r for r in ok if not r["how"].startswith("cached")])):
     if sel:
         t = sorted(r["total_s"] for r in sel)
-        print(f"{name}: n={len(t)} p50={statistics.median(t):.0f} s max={t[-1]:.0f} s")
-PY
+        print(f"{name}: n={len(t)} p50={statistics.median(t):.0f} s max={t[-1]:.0f} s")' "$hist" </dev/null
 }
 
 # The checks cmux-next-ios-try-ahead.yml reports on each iPhone PR head: the fleet job, and the verdict. Detached
