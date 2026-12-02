@@ -33,6 +33,8 @@ final class TokenMemo<Value> {
     /// Drops whose change may not have landed yet: the value is not kept while this is above 0.
     nonisolated private let settling = Atomic<Int>(0)
     nonisolated private let signal = TokenMemoSignal()
+    /// Times ``value(_:)`` ran its `compute` (a miss, a scoped density or a settling change): tests read it.
+    private(set) var computes = 0
 
     init() {}
     nonisolated deinit {}
@@ -40,15 +42,15 @@ final class TokenMemo<Value> {
     /// The kept value, else `compute()` (kept when nothing changed while it ran).
     func value(_ compute: () -> Value) -> Value {
         signal.access()
-        guard DensityTokens.scoped == nil else { return compute() }
+        guard DensityTokens.scoped == nil else { return counted(compute) }
         let active = TunableStore.shared.isActive
         let now = epoch.load(ordering: .acquiring)
         // A change is landing: compute in the caller's own tracking, keep nothing.
-        guard settling.load(ordering: .acquiring) == 0 else { return compute() }
+        guard settling.load(ordering: .acquiring) == 0 else { return counted(compute) }
         if let stored, now == storedEpoch, active == storedActive { return stored }
         // Keyed on the store's activation: a registration armed while it was inert holds no tunable (`override` returns
         // before it registers), so activation arms a fresh one that does.
-        let fresh = tracking.track(shape: active ? [ObjectIdentifier(TunableStore.shared)] : [], compute,
+        let fresh = tracking.track(shape: active ? [ObjectIdentifier(TunableStore.shared)] : [], { counted(compute) },
                                    onChange: { [weak self] in self?.drop() })
         if epoch.load(ordering: .acquiring) == now, settling.load(ordering: .acquiring) == 0 {
             stored = fresh
@@ -56,6 +58,11 @@ final class TokenMemo<Value> {
             storedActive = active
         }
         return fresh
+    }
+
+    private func counted(_ compute: () -> Value) -> Value {
+        computes += 1
+        return compute()
     }
 
     nonisolated private func drop() {
