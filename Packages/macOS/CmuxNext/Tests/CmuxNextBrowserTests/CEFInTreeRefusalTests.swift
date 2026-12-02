@@ -36,6 +36,19 @@ import Testing
         }
     }
 
+    /// A shim at fork API 37 that has every symbol, the three in-tree ones too; every call answers 0 (a layer hosting
+    /// request: refused).
+    static func shimAtForkAPI37() throws -> CEFShimLibrary {
+        let forkAPIVersion: @convention(c) () -> Int32 = { 37 }
+        let nothing: @convention(c) () -> Int = { 0 }
+        return try CEFShimLibrary.resolving { name in
+            switch name {
+            case "cmux_shim_fork_api_version": unsafeBitCast(forkAPIVersion, to: UnsafeMutableRawPointer.self)
+            default: unsafeBitCast(nothing, to: UnsafeMutableRawPointer.self)
+            }
+        }
+    }
+
     private func withInTreeOn(_ body: () throws -> Void) rethrows {
         InTreePages.shared.setForTesting(requested: true, engine: .supported)
         defer { InTreePages.shared.setForTesting(requested: nil) }
@@ -129,5 +142,32 @@ import Testing
             #expect(fork.requests == 0)
             #expect(!hosting.isInTree)
         }
+    }
+
+    /// In-tree pages change nothing below fork API 39: with the switch off, or on with an engine at fork API 37 (it has
+    /// the in-tree symbols, but its version says it cannot host in tree), a new page window over a host view goes to
+    /// layer hosting with its fork, as it did before in-tree pages, and in-tree hosting takes no browser and makes no
+    /// container.
+    @Test(arguments: [true, false])
+    func belowForkAPI39APageWindowGoesToLayerHostingWithItsFork(switchOn: Bool) throws {
+        let shim = try Self.shimAtForkAPI37()
+        #expect(shim.browserSetInTreeHosting != nil && shim.browserInTreeContentView != nil && shim.browserInTreeWidgetDrawing != nil,
+                "SETUP: the stand-in engine lacks an in-tree symbol")
+        InTreePages.shared.setForTesting(requested: switchOn, engine: CEFInTreeCalls.support(shim: shim, apiVersion: 37))
+        defer { InTreePages.shared.setForTesting(requested: nil) }
+        #expect(!InTreePages.shared.isActive, "SETUP: in-tree pages are active with a fork API 37 engine")
+        let turn = Turn()
+        let host = CEFHostView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        host.inTree.schedule = { turn.add($0) }
+        host.layerHosting.schedule = { turn.add($0) }
+
+        host.pageWindowCreated(browser: 9, shim: shim, apiVersion: 37)
+        turn.end()  // the creation stack returned: layer hosting asks the fork
+
+        #expect(host.layerHosting.browser == 9, "layer hosting did not get the page window")
+        #expect(host.layerHosting.forkCalls == 1, "layer hosting got the page without its fork: nothing asked to host it")
+        #expect(host.inTree.browser == nil, "in-tree hosting took the page window")
+        #expect(!host.inTree.isInTree)
+        #expect(host.inTree.container == nil, "in-tree hosting made a page container")
     }
 }
