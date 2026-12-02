@@ -327,6 +327,10 @@ path = "tests/test_ci_fleet_client_fetch.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_sparse_checkout_runs.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fleet_compilation_cache.py"
 lane = "linux-guard"
 
@@ -1350,10 +1354,6 @@ path = "tests/test_ci_sparse_checkout_imports.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_sparse_checkout_runs.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_spec_checks.py"
 lane = "linux-guard"
 
@@ -1396,10 +1396,6 @@ lane = "linux-guard"
 path = "tests/test_ci_swiftpm_prefetch_shared_cache.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_swiftpm_prefetch_shared_cache.py"
-
-[[test]]
-path = "tests/test_ci_sync_labels_rate_limit.py"
-lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tailnet_oidc_identity_scope.py"
