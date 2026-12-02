@@ -134,7 +134,8 @@ def summarize(label, switches):
     print(f"\n== {label}: {len(switches)} switches", flush=True)
     by_kind = {}
     for s in switches:
-        by_kind.setdefault(s.get("kind", "?"), []).append(s)
+        # A cold switch is filed under the kind it showed, with `cold_ms` (cmux#24569): this gate's per-kind budget is the warm one.
+        by_kind.setdefault("cold" if s.get("cold_ms") else s.get("kind", "?"), []).append(s)
     table = {}
     for kind, rows in sorted(by_kind.items()):
         line = {}

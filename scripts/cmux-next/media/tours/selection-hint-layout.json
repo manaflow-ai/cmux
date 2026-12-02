@@ -256,7 +256,8 @@
    "rpc": {
     "method": "debug.tunables",
     "params": {
-     "action": "set", "value": null,
+     "action": "set",
+     "value": null,
      "key": "toast.buttonRow"
     }
    },
@@ -278,6 +279,14 @@
    "wait": 2
   },
   {
+   "title": "Read back where the hint rests and every avoided view (the hint over the terminal, panes split evenly)",
+   "rpc": {
+    "method": "debug.toast",
+    "params": {}
+   },
+   "shot": false
+  },
+  {
    "title": "Drag the divider right: the terminal grows under the hint",
    "rpc": {
     "method": "debug.mouse",
@@ -290,6 +299,14 @@
    },
    "wait": 2,
    "optional": "debug.mouse is DEBUG only"
+  },
+  {
+   "title": "Read back where the hint rests and every avoided view (drag the divider right)",
+   "rpc": {
+    "method": "debug.toast",
+    "params": {}
+   },
+   "shot": false
   },
   {
    "title": "Drag the divider left: the chat's composer slides under the hint",
@@ -306,6 +323,14 @@
    "optional": "debug.mouse is DEBUG only"
   },
   {
+   "title": "Read back where the hint rests and every avoided view (drag the divider left)",
+   "rpc": {
+    "method": "debug.toast",
+    "params": {}
+   },
+   "shot": false
+  },
+  {
    "title": "Hide the sidebar",
    "cmux": [
     "action",
@@ -315,6 +340,14 @@
    "wait": 2
   },
   {
+   "title": "Read back where the hint rests and every avoided view (hide the sidebar)",
+   "rpc": {
+    "method": "debug.toast",
+    "params": {}
+   },
+   "shot": false
+  },
+  {
    "title": "Show the sidebar again",
    "cmux": [
     "action",
@@ -322,6 +355,14 @@
     "toggleSidebar"
    ],
    "wait": 2
+  },
+  {
+   "title": "Read back where the hint rests and every avoided view (show the sidebar again)",
+   "rpc": {
+    "method": "debug.toast",
+    "params": {}
+   },
+   "shot": false
   }
  ]
 }
