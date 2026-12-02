@@ -87,10 +87,16 @@ public struct ResizeStepTimes {
     /// current event's time, `setFrame` runs, and its time is the step's `set_frame` phase, with the frame it set. Out
     /// of a live resize, or with steps not timed, only `setFrame` runs.
     public static func windowStep(_ window: NSWindow, _ setFrame: () -> Void) {
-        guard window.inLiveResize, let start = beginStep(.window, input: NSApp.currentEvent?.timestamp) else { return setFrame() }
+        guard window.inLiveResize else { return setFrame() }
+        let start = beginStep(.window, input: NSApp.currentEvent?.timestamp)
         setFrame()
-        recordLive("set_frame", since: start,
-                   detail: " x=\(Int(window.frame.minX)) w=\(Int(window.frame.width)) h=\(Int(window.frame.height))")
+        if let start {
+            recordLive("set_frame", since: start,
+                       detail: " x=\(Int(window.frame.minX)) w=\(Int(window.frame.width)) h=\(Int(window.frame.height))")
+        }
+        // BENCH (page-sync arm A): ``stepDidLayOut`` after the step's layout, before its commit; not for a step inside a
+        // pass. The hook is copied out first: it writes `live` (its pass), which must not overlap a read of it.
+        if live.passDepth == 0, let hook = live.stepDidLayOut { hook(.window) }
     }
 
     /// Runs `body` as phase `phase` of the open step, or of a live resize of `window`, when steps are timed (else it only
@@ -104,6 +110,11 @@ public struct ResizeStepTimes {
     /// Runs at the start of every resize step, after it opened and before its layout (every build; nil: none). The CEF
     /// host runs the message pump work CEF already asked for here (`CEFMessagePump.runIfDueAtStep`, lever 4e).
     public var stepWillLayOut: (@MainActor (StepKind) -> Void)?
+
+    /// Runs at the end of every window resize step's layout, once each page has its new size and before the step's
+    /// Core Animation commit (every build; nil: none). The CEF host runs the message pump work CEF already asked for
+    /// here (`CEFMessagePump.runIfDueAtStepEnd`, page-sync arm A).
+    public var stepDidLayOut: (@MainActor (StepKind) -> Void)?
 
     /// Passes running now (``pass(_:_:)``), and the steps and timed phases that ran inside one: a pass's callbacks that
     /// reached cmux's views mid-step. Counted, logged, never hidden.

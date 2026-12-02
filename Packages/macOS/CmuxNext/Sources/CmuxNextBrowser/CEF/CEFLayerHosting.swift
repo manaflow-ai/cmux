@@ -387,6 +387,7 @@ final class CEFLayerHosting {
         // Each drag starts in sync again: the page that fell behind in the last one gets its chance.
         fenceMissedInDrag = false
         syncDeadline()
+        if !inPaneDrag { CEFRuntime.shared.pump?.resizeEnded() } // BENCH: lever 4e's steps-only form, at the drag's end
     }
 
     /// The host view took a new size in this turn (`CEFHostView.setFrameSize`; the fork's tracker resized the page window

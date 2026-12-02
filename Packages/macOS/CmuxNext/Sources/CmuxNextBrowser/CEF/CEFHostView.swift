@@ -113,6 +113,7 @@ final class CEFHostView: NSView {
     override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
         layerHosting.windowLiveResize(active: false)
+        CEFRuntime.shared.pump?.resizeEnded() // BENCH: lever 4e's steps-only form runs a held pass at the end
         updateBackground()
     }
 
