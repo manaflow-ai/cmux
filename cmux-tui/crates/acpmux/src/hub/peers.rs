@@ -1792,13 +1792,18 @@ impl Hub {
     /// `pendingPermissions` is above zero. It builds no other row: when list pages were paced, a
     /// host mirroring 8,500 chats paced its pages 4-9 s each, and the app's dialog list
     /// (`cmux agents dialog list`) read every page before it found one ask.
+    ///
+    /// The live chats are filtered by their ask before any is ordered: the phone reads this on
+    /// every connect (recent first, `cmux-mobile-link-ffi` `chat_list_plan.rs`), and ordering
+    /// every live chat first read each one's metadata, a cost that grew with the list.
     pub(crate) fn pending_session_summaries(&self) -> Vec<Value> {
-        let mut rows: Vec<Value> = self
-            .indexed_live_sessions()
-            .iter()
+        let pending: Vec<_> = self
+            .live_session_handles()
+            .into_iter()
             .filter(|session| session.has_pending_permissions())
-            .map(|session| self.session_list_summary(session))
             .collect();
+        let mut rows: Vec<Value> =
+            pending.iter().map(|session| self.session_list_summary(session)).collect();
         self.visit_remote_rows(
             |row| row.pending_permissions() > 0,
             |row| rows.push(super::views::without_summary_tools(row)),

@@ -18,6 +18,9 @@ import Testing
         private let lock = NSLock()
         var epoch = "run-1"
         var follows = true
+        /// `_acpmux/sessions` pages answered before the Mac stops answering them (the link
+        /// drops mid-read); nil answers every page.
+        var pagesBeforeDrop: Int?
         private var head: UInt64 = 0
         /// Each row's JSON and its last position, newest first by `updatedAt`.
         private var rows: [String: (json: [String: Any], at: UInt64, updated: Int)] = [:]
@@ -54,6 +57,20 @@ import Testing
         }
 
         var position: UInt64 { lock.withLock { head } }
+
+        /// An ask opened in `id` without moving it in the list (a test's old chat).
+        func holdAsk(_ id: String) {
+            lock.withLock { rows[id]?.json["pendingPermissions"] = 1 }
+        }
+
+        /// Whether a later page is answered (``pagesBeforeDrop``), counting it.
+        func answersPage() -> Bool {
+            lock.withLock {
+                guard let left = pagesBeforeDrop else { return true }
+                pagesBeforeDrop = left - 1
+                return left > 0
+            }
+        }
         func forget() { lock.withLock { asked = [] } }
         var methods: [String] { lock.withLock { asked.map(\.method) } }
         var rowsRead: Int { lock.withLock { asked.map(\.rows).reduce(0, +) } }
@@ -64,7 +81,7 @@ import Testing
                 let result: [String: Any]
                 switch method {
                 case "initialize":
-                    let capabilities = follows ? ["session-list-follow-v1"] : []
+                    let capabilities = follows ? ["session-list-follow-v1", "session-list-pending-v1"] : []
                     result = ["protocolVersion": 1, "_meta": ["acpmux": ["capabilities": capabilities]]]
                 case "_acpmux/watch":
                     if follows, let after = (params["afterSeq"] as? NSNumber)?.uint64Value {
@@ -79,8 +96,14 @@ import Testing
                     } else {
                         result = page(after: nil, limit: params["limit"] as? Int, reset: false)
                     }
+                case "_acpmux/sessions" where params["pendingOnly"] as? Bool == true:
+                    result = ["sessions": rows.values.map(\.json).filter { ($0["pendingPermissions"] as? Int ?? 0) > 0 }]
                 case "_acpmux/sessions":
                     result = page(after: params["cursor"] as? String, limit: params["limit"] as? Int, reset: false)
+                case "_acpmux/events" where params["sessionId"] as? String == "s0":
+                    result = ["events": [["kind": "permission_request", "msg": [
+                        "permissionId": "ask-s0", "request": ["title": "Allow this action?"]
+                    ]]]]
                 default:
                     result = [:]
                 }
@@ -110,13 +133,15 @@ import Testing
     final class Channel: LinkChannel, @unchecked Sendable {
         let id: UInt32 = 1
         let mac: Mac
+        let answersPendingList: Bool
         private let inbox: AsyncStream<Data>
         private let continuation: AsyncStream<Data>.Continuation
         private var iterator: AsyncStream<Data>.AsyncIterator
         var closedBy: LinkError? { nil }
 
-        init(_ mac: Mac) {
+        init(_ mac: Mac, answersPendingList: Bool = true) {
             self.mac = mac
+            self.answersPendingList = answersPendingList
             (inbox, continuation) = AsyncStream.makeStream()
             iterator = inbox.makeAsyncIterator()
         }
@@ -124,7 +149,11 @@ import Testing
         func send(_ data: Data) async throws {
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let method = object["method"] as? String, let id = object["id"] else { return }
-            let result = mac.answer(method, object["params"] as? [String: Any] ?? [:])
+            let params = object["params"] as? [String: Any] ?? [:]
+            if method == "_acpmux/sessions", params["pendingOnly"] as? Bool == true, !answersPendingList { return }
+            // The link drops mid-read: this page never comes back.
+            if method == "_acpmux/sessions", !mac.answersPage() { return }
+            let result = mac.answer(method, params)
             continuation.yield(Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8))
         }
 
@@ -184,5 +213,121 @@ import Testing
             #expect(read.refresh == ["_acpmux/watch"], "a refresh follows, the list is not read again")
             #expect(read.refreshRows == 3)
         }
+    }
+
+    /// A reconnect that comes while the list's later pages are still being read goes on from the
+    /// page it stopped at, with the rows changed since: before, it read the Mac's whole list again
+    /// (51 to 55 pages for 10,000 chats, on each of a reconnect minute's several rebinds).
+    @Test func aReconnectMidReadReadsOnlyTheRestAndTheChanges() async throws {
+        let chats = 5_000
+        let mac = Mac(chats: chats)
+        mac.pagesBeforeDrop = 3
+        let hub = AcpmuxHub()
+        await hub.bind(Channel(mac), requestTimeout: .seconds(2))
+        _ = await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock())
+        // Three pages of 500 arrive, then the fourth never does: the link dropped.
+        let read = hub.listPlan.firstRows + 3 * hub.listPlan.laterRows
+        let deadline = ContinuousClock.now + Self.wait
+        while hub.sessions.count < read, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!hub.listWhole)
+        #expect(hub.unreadPages != nil)
+        // Away: two chats change, one of them in the pages not read yet.
+        mac.change("s1")
+        mac.change("s100")
+        mac.pagesBeforeDrop = nil
+        mac.forget()
+        await hub.bind(Channel(mac))
+        #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock()))
+        await hub.restOfList?.value
+        #expect(hub.listWhole)
+        #expect(hub.unreadPages == nil)
+        #expect(hub.sessions.count == chats)
+        #expect(hub.sessions["s1"]?.status == "running")
+        #expect(hub.sessions["s100"]?.status == "running")
+        // The changes and the rows not read before; never the ones read already.
+        let unread = chats - read
+        #expect(mac.rowsRead <= unread + 2, "read \(mac.rowsRead) rows, the rest is \(unread)")
+    }
+
+    /// Recent first (Leo, 2026-12-01: "like no more than a dozen or so, but regardless, load
+    /// fast"): a connect to a Mac with 10,000 chats reads the newest dozen and is ready on them,
+    /// reads no older page until asked, and still learns of an ask open in an old chat. A
+    /// reconnect reads only the changes; asked for, the older pages go on from the stored cursor.
+    @Test func recentFirstReadsADozenAndTheRestOnlyWhenAsked() async throws {
+        let chats = 10_000
+        let mac = Mac(chats: chats)
+        // An ask open in the oldest chat.
+        mac.holdAsk("s0")
+        let hub = AcpmuxHub()
+        hub.listPlan = AcpmuxListPlan(recentFirst: true)
+        mac.forget()
+        await hub.bind(Channel(mac), requestTimeout: .seconds(2))
+        #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock()))
+        #expect(hub.sessions.count >= 12)
+        #expect(!hub.listWhole)
+        #expect(hub.unreadPages != nil)
+        #expect(hub.restOfList == nil, "no older page unasked")
+        #expect(mac.rowsRead <= 12 + 1, "connect read \(mac.rowsRead) rows")
+        #expect(hub.sessions["s0"]?.pendingPermissions == 1, "the old chat's ask came by pendingOnly")
+        // Away: two chats change. Back: only the changes.
+        mac.change("s5")
+        mac.change("s7", status: "running", pending: 1)
+        mac.forget()
+        await hub.bind(Channel(mac), requestTimeout: .seconds(2))
+        #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock()))
+        #expect(hub.sessions["s5"]?.status == "running")
+        #expect(hub.sessions["s7"]?.pendingPermissions == 1)
+        #expect(!mac.methods.contains("_acpmux/sessions") || mac.rowsRead <= 4, "reconnect read \(mac.rowsRead) rows")
+        // Asked for (a scroll, a search, a tab naming an older chat): the rest, from the cursor.
+        mac.forget()
+        hub.readOlderChats()
+        await hub.restOfList?.value
+        #expect(hub.listWhole)
+        #expect(hub.sessions.count == chats)
+        #expect(mac.rowsRead <= chats, "read \(mac.rowsRead) rows")
+    }
+
+    @Test func reconnectRetriesAnInterruptedPendingListWithoutReadingOlderPages() async {
+        let mac = Mac(chats: 100)
+        mac.holdAsk("s0")
+        let hub = AcpmuxHub()
+        hub.listPlan = AcpmuxListPlan(recentFirst: true)
+        var deliveredAsks: [String] = []
+        hub.onWatchEvent = { event in
+            if case let .permissionPending(sessionID, permissionID, _) = event, sessionID == "s0" {
+                deliveredAsks.append(permissionID)
+            }
+        }
+        await hub.bind(Channel(mac, answersPendingList: false), requestTimeout: .milliseconds(250))
+        #expect(hub.isReady)
+        #expect(hub.sessions["s0"] == nil)
+        #expect(deliveredAsks.isEmpty)
+
+        mac.forget()
+        await hub.bind(Channel(mac), requestTimeout: .seconds(2))
+        #expect(hub.sessions["s0"]?.pendingPermissions == 1)
+        #expect(deliveredAsks == ["ask-s0"])
+        #expect(mac.rowsRead == 1, "unchanged reconnect should read only the one pending chat")
+        #expect(hub.restOfList == nil)
+        #expect(!hub.listWhole)
+
+        mac.forget()
+        await hub.bind(Channel(mac), requestTimeout: .seconds(2))
+        #expect(!mac.methods.contains("_acpmux/sessions"))
+        #expect(deliveredAsks == ["ask-s0"])
+    }
+
+    /// Off (the App Store until a real-phone test): the connect reads the whole list as before.
+    @Test func recentFirstOffReadsTheWholeList() async throws {
+        let mac = Mac(chats: 700)
+        let hub = AcpmuxHub()
+        #expect(hub.listPlan.firstRows == 100)
+        await hub.bind(Channel(mac), requestTimeout: .seconds(2))
+        #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock()))
+        await hub.restOfList?.value
+        #expect(hub.listWhole)
+        #expect(hub.sessions.count == 700)
     }
 }

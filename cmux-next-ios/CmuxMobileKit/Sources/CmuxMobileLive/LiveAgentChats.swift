@@ -34,7 +34,10 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         }
         // acpmux drops side chats and sessions another chat's agent started (`topLevelOnly`)
         // before it pages; `listing` drops a peer's chats.
-        var params: [String: JSONValue] = ["topLevelOnly": .bool(true), "limit": .number(Double(Self.chatPageSize))]
+        // Recent first: the first page is the newest dozen, drawn at once; the list reads a page
+        // more as the reader nears its end.
+        let rows = cursor == nil && acpmux.listPlan.restOnDemand ? acpmux.listPlan.firstRows : Self.chatPageSize
+        var params: [String: JSONValue] = ["topLevelOnly": .bool(true), "limit": .number(Double(rows))]
         if let cursor { params["cursor"] = .string(cursor) }
         let reply: JSONValue
         do {

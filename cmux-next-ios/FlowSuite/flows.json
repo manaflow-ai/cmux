@@ -246,6 +246,19 @@
       "note": "A pair-e2e run (scripts/ci/cmux_next_pair_e2e.py reconnect leg): the tagged Mac app and its cmux-mobile-host are frozen (SIGSTOP) for each drop, then resumed; the phone's own marks and the Mac's connected phones decide, and simctl records the screen (reconnect-after-drop.mp4 in the evidence zip)."
     },
     {
+      "id": "recent-chats-reconnect-pending-ask",
+      "title": "Reconnect delivers an older chat's pending ask without fetching older pages",
+      "source": ["regression:71162"],
+      "kit": ["CmuxMobileLiveTests/AcpmuxListFollowTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub+SessionPages.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/AcpmuxListFollowTests.swift",
+        "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/chat_list_plan.rs"
+      ]
+    },
+    {
       "id": "tagged-simulator-isolation",
       "title": "Local simulator checks use one simulator per tag, addressed by UDID, deleted at the end",
       "source": ["aziz:ios-dogfood#parallel-simulators"],

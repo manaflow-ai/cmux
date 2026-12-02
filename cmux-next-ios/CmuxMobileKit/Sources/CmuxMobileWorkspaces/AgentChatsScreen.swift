@@ -29,7 +29,9 @@ public final class AgentChatsModel {
     /// list shows that it is updating. A pull to refresh shows its own progress instead.
     public private(set) var refreshing = false
     public var scope: AgentChatScope = .chats
-    public var query = ""
+    public var query = "" {
+        didSet { continueOlderSearch() }
+    }
     /// The chat being opened or archived (its row shows progress; others wait).
     public private(set) var busyID: String?
     /// A refusal to show (an alert).
@@ -57,6 +59,7 @@ public final class AgentChatsModel {
     /// A first-page load is in flight: Show Older Chats waits for its cursor (the old one would
     /// append a page after the new first page and skip the ones between).
     @ObservationIgnored private var loadingFirstPage = false
+    @ObservationIgnored private(set) var olderSearch: Task<Void, Never>?
     @ObservationIgnored private weak var backend: (any AgentChatsBackend)?
     /// Each Mac's chats as this run last listed them: a list opened again starts from them.
     @ObservationIgnored private let memory: AgentChatsMemory?
@@ -123,6 +126,7 @@ public final class AgentChatsModel {
             if generation == listGeneration {
                 loadingFirstPage = false
                 refreshing = false
+                continueOlderSearch()
             }
         }
         do {
@@ -190,7 +194,10 @@ public final class AgentChatsModel {
         guard let backend, let cursor = nextCursor, !loadingMore, !loadingFirstPage else { return }
         loadingMore = true
         moreFailure = nil
-        defer { loadingMore = false }
+        defer {
+            loadingMore = false
+            continueOlderSearch()
+        }
         let generation = listGeneration
         do {
             let page = try await backend.agentChats(on: macID, cursor: cursor)
@@ -210,6 +217,28 @@ public final class AgentChatsModel {
             moreFailure = Self.message(error)
         }
     }
+
+    private func continueOlderSearch() {
+        guard olderSearch == nil, phase == .loaded, !loadingFirstPage, !loadingMore,
+              moreFailure == nil, nextCursor != nil, hasSearchQuery else { return }
+        let generation = listGeneration
+        olderSearch = Task { [weak self] in
+            defer {
+                self?.olderSearch = nil
+                if !Task.isCancelled, let self, self.listGeneration != generation {
+                    self.continueOlderSearch()
+                }
+            }
+            var visited: Set<String> = []
+            while let self, self.listGeneration == generation, self.hasSearchQuery,
+                  !Task.isCancelled, self.moreFailure == nil,
+                  let cursor = self.nextCursor, visited.insert(cursor).inserted {
+                await self.loadMore()
+            }
+        }
+    }
+
+    private var hasSearchQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     // MARK: Live (CHATS-LIVE)
 
@@ -332,6 +361,7 @@ public final class AgentChatsModel {
 
     /// The chats working now (Stop All Agents' count).
     public var activeChats: [AgentChatListing] { chats.filter { $0.isActive && !$0.archived } }
+    var canStopAll: Bool { phase == .loaded && (!activeChats.isEmpty || nextCursor != nil) && !stoppingAll }
 
     /// The last Stop All Agents' result (its toast).
     public var stopResult: AgentChatsStopResult?
@@ -342,10 +372,35 @@ public final class AgentChatsModel {
         guard let backend, !stoppingAll else { return }
         stoppingAll = true
         defer { stoppingAll = false }
-        let result = await backend.stopAll(activeChats, on: macID)
+        let targets: [AgentChatListing]
+        do {
+            targets = nextCursor == nil ? activeChats : try await readAllActiveChats(backend)
+        } catch {
+            failure = Self.message(error)
+            theme.haptics.error()
+            return
+        }
+        let result = await backend.stopAll(targets, on: macID)
         stopResult = result
         if result.stopped.isEmpty, !result.refused.isEmpty { theme.haptics.error() } else { theme.haptics.success() }
         await load()
+    }
+
+    private func readAllActiveChats(_ backend: any AgentChatsBackend) async throws -> [AgentChatListing] {
+        var chats: [AgentChatListing] = []
+        var seen: Set<String> = []
+        var cursors: Set<String> = []
+        var cursor: String?
+        repeat {
+            try Task.checkCancellation()
+            let page = try await backend.agentChats(on: macID, cursor: cursor)
+            chats += page.chats.filter { seen.insert($0.id).inserted && $0.isActive && !$0.archived }
+            cursor = page.nextCursor
+            if let cursor, !cursors.insert(cursor).inserted {
+                throw WorkspaceCreationError("Couldn't read every working chat: the Mac sent the same page twice.", isForPerson: true)
+            }
+        } while cursor != nil
+        return chats
     }
 
     /// Archive or Unarchive on the Mac; the row moves to the other list when the Mac says so.
@@ -387,6 +442,7 @@ struct AgentChatsScreen: View {
     @State private var confirmingStopAll = false
 
     private var stopAllTitle: String {
+        if model.nextCursor != nil { return "Stop all agents on \(source.macName)?" }
         let count = model.activeChats.count
         return count == 1 ? "Stop 1 agent on \(source.macName)?" : "Stop \(count) agents on \(source.macName)?"
     }
@@ -413,7 +469,7 @@ struct AgentChatsScreen: View {
                         Section {
                             // The Mac's Stop All Agents: every chat working now on this Mac.
                             Button("Stop All Agents", systemImage: "stop.circle", role: .destructive) { confirmingStopAll = true }
-                                .disabled(model.activeChats.isEmpty || model.stoppingAll)
+                                .disabled(!model.canStopAll)
                                 .accessibilityIdentifier("agentChats.stopAll")
                         }
                     } label: {
