@@ -179,7 +179,9 @@ async fn failed_wake_stays_listed_and_retries_after_recipient_is_repaired() {
 
 #[tokio::test]
 async fn remote_replay_checkpoints_pages_even_when_total_exceeds_request_deadline() {
-    for (summary, timeout) in [(601, false), (0, false), (601, true)] {
+    // The watched turn ends after the watch is armed (its turn_result is seq 601): a match watch
+    // armed on a turn that had already ended is no news and stays quiet (#60876).
+    for (summary, timeout) in [(600, false), (0, false), (600, true)] {
         let mut a = Daemon::new().await;
         let peer = Peer::scripted(Duration::from_millis(100), 1, summary, timeout).await;
         peer.connect(&a).await;
@@ -219,7 +221,8 @@ async fn stalled_remote_reads_do_not_delay_local_wakes() {
 #[tokio::test]
 async fn remote_replay_resumes_from_saved_page_after_daemon_restart() {
     let mut a = Daemon::new().await;
-    let peer = Peer::new(Duration::from_millis(100), 1).await;
+    // The turn is still running when the watch is armed, so its end (seq 601) is news (#60876).
+    let peer = Peer::scripted(Duration::from_millis(100), 1, 600, false).await;
     peer.connect(&a).await;
     let sink = a.chat("coordinator").await;
     a.watch(&sink, vec!["scripted/job-0".into()], "ready", true, Some("complete")).await;
@@ -289,6 +292,37 @@ async fn a_match_watch_ignores_the_turn_that_ended_before_it_was_armed() {
     let wake = wakes.next(&sink).await;
     assert!(wake.contains("the real report"), "{wake}");
     wakes.quiet(&sink).await;
+    a.stop().await;
+}
+
+/// That old turn stays spent when the helper hibernates and resumes after the watch was armed:
+/// its `stopped` (status idle) and `resumed` (status ready) records name the same turn again.
+/// A one-shot `match` watch, `matchIn` turn or reply, armed on a ready helper whose last final
+/// reply held the text, fired at the hibernation and again at the resume on that old turn
+/// (2026-11-28, three times in a row), and the real final reply woke no one.
+#[tokio::test]
+async fn a_match_watch_is_not_spent_by_the_old_turn_when_the_helper_hibernates_and_resumes() {
+    let mut a = Daemon::new().await;
+    let turn_sink = a.chat("turn-coordinator").await;
+    let reply_sink = a.chat("reply-coordinator").await;
+    let helper = a.chat("helper").await;
+    a.prompt(&helper, "I will send Final. after the merge").await;
+    let mut wakes = Wakes::observe(&a, &[&turn_sink, &reply_sink]).await;
+    a.watch(&turn_sink, vec![helper.clone()], "ready", true, Some("Final.")).await;
+    a.watch_in(&reply_sink, &helper, "Final.", "reply").await;
+    wakes.quiet(&turn_sink).await;
+    wakes.quiet(&reply_sink).await;
+    let paused = a.call("_acpmux/pause", json!({"sessionId": helper})).await;
+    assert_eq!(paused["paused"], true, "{paused}");
+    wakes.quiet(&turn_sink).await;
+    wakes.quiet(&reply_sink).await;
+    let woke = a.call("_acpmux/wake", json!({"sessionId": helper})).await;
+    assert_eq!(woke["woke"], true, "{woke}");
+    wakes.quiet(&turn_sink).await;
+    wakes.quiet(&reply_sink).await;
+    a.prompt(&helper, "Final. the real report").await;
+    assert!(wakes.next(&turn_sink).await.contains("the real report"));
+    assert!(wakes.next(&reply_sink).await.contains("the real report"));
     a.stop().await;
 }
 

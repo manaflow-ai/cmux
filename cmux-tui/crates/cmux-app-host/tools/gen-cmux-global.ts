@@ -60,9 +60,11 @@ const NEVER = /(^settings\.(set|reset|reset_all|edit|undo|restore|reset_group)$|
 
 /** The daemon's Cloud API calls carry the person's own access token in their params; the app's own Cloud code only. */
 const CLOUD_API_CALLS = [
+  "cloud.artifacts.read",
   "cloud.machine.chat_access",
   "cloud.machine.io",
   "cloud.machine.share_chat",
+  "cloud.machine.chat_secrets",
   "cloud.machine.chief_start",
   "cloud.machine.chief_resize",
   "cloud.machine.setup_desktop",
@@ -105,6 +107,7 @@ const CLOUD_API_CALLS = [
   "cloud.vm.publication_api_keys",
   "cloud.vm.publications",
   "cloud.vm.revoke_publication_api_key",
+  "cloud.vm.agent_key_create",
   "cloud.vm.scp_endpoint",
   "cloud.vm.tunnel_attach",
   "cloud.vm.tunnel_detach",
@@ -618,7 +621,7 @@ interface CmuxView {
   /** In a ZStack: the node's center at \`{x, y}\` points, or with \`unit: "fraction"\` 0...1 of the stack (SwiftUI's \`.position\`); a placed child does not size the stack. */
   position(v: Bindable<{ x?: number; y?: number; unit?: "points" | "fraction" }>): this
   cursor(v: "pointer" | "default"): this; help(v: Bindable<string>): this
-  fixed(): this; destructive(): this; disabled(v?: Bindable<boolean>): this; onTap(fn: () => unknown): this; contextMenu(items: CmuxView[] | (() => CmuxView[])): this
+  fixed(): this; destructive(): this; disabled(v?: Bindable<boolean>): this; onTap(fn: () => unknown): this; opens(target: { chat: string } | { closed: string }): this; contextMenu(items: CmuxView[] | (() => CmuxView[])): this
   /** Animate this node's own prop changes from the value on screen: \`smooth\` (the default), \`snappy\` and \`none\` (the motion scale's steps) its opacity, colors, rotation and strikethrough; a motion token, spring or timed curve every animatable prop (opacity, rotation, scale, offset, blur, trim, frame size, colors, glow, ProgressView value). */
   animation(v?: Bindable<CmuxMotion | null>): this
   /** Scale about the node's center (1 = identity). */

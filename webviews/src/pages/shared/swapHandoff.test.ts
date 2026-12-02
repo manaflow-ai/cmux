@@ -81,6 +81,7 @@ test("a busy page and a registered hold keep it invisible until they clear", asy
   startSwapRestore(next.document);
   let shown = false;
   void swapRestored().then(() => (shown = true));
+  // fixed-wait: proves the reveal does NOT happen while held; there is no event for an absence.
   await new Promise((done) => setTimeout(done, 200));
   expect(shown).toBe(false);
   next.document.querySelector("main")!.removeAttribute("aria-busy");
@@ -108,6 +109,27 @@ test("a focused password never enters the serialized hand-off", () => {
   expect(serialized).not.toContain(field.value);
   expect(JSON.parse(serialized).caret).toBeNull();
   expect(JSON.parse(serialized).fields).toEqual([]);
+});
+
+test("a Cloud environment's variable values never enter the hand-off, focused or edited (cmux#66912)", () => {
+  const old = page(
+    `<div data-cmux-sensitive=""><input id="name" value=""><input id="value" value=""></div><input id="other" value="">`,
+  );
+  const name = old.document.getElementById("name") as HTMLInputElement;
+  const value = old.document.getElementById("value") as HTMLInputElement;
+  const other = old.document.getElementById("other") as HTMLInputElement;
+  name.value = "DATABASE_URL";
+  value.value = "postgres://app:example-db-password@db/app";
+  other.value = "kept draft";
+  value.focus();
+  value.setSelectionRange(3, 6);
+  expect(prepareSwap(old.document)).toBe(true);
+  const serialized = old.sessionStorage.getItem(SWAP_HANDOFF_KEY)!;
+  expect(serialized).not.toContain("example-db-password");
+  expect(serialized).not.toContain("DATABASE_URL");
+  expect(JSON.parse(serialized).caret).toBeNull();
+  // A field outside the form still comes back.
+  expect(JSON.parse(serialized).fields).toEqual([{ path: expect.any(String), value: "kept draft" }]);
 });
 
 test.each([

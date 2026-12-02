@@ -22,8 +22,15 @@ does not read back fails the run with its reason and a retry hint.
 
 Secrets come only from the environment and are never printed: CMUX_GITHUB_TEST_LOGIN, _PASSWORD, _TOTP_SEED (the
 GitHub test user), CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD (the staging account, step 4's read), and
-CLAUDE_CODE_OAUTH_TOKEN (the chat's Claude login, as the chat proof). The TOTP code is masked (`::add-mask::`)
+CLAUDE_CODE_OAUTH_TOKEN (the chat's Claude login, as the chat proof; not read with --model-stub). The TOTP code is masked (`::add-mask::`)
 before it is used. `--dry-run` stops before GitHub's sign-in and needs none of the GitHub secrets.
+
+`--model-stub` (cloud-chat-proof.yml's default, Leo 11-30: "id rather we just remove all the true calls to models"):
+no real model call. The chat's Claude login is made up (proof_model_stub.claude_login(), cached with `cloud secret
+set`, never sent to Anthropic), a machine named after the tag is made before step 5 with the shared model stub on it
+(proof_model_stub.install_command; the stub plays the agent's git and gh shell call for the ask), and step 6 also
+reads the stub's log: every model request reached it carrying the made-up login (cred_sha256). A chat the app put on
+another machine has no stub, so step 6 fails with that cause.
 """
 from __future__ import annotations
 
@@ -36,6 +43,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import struct
 import subprocess
@@ -49,6 +57,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_login_cache  # noqa: E402
+import proof_model_stub  # noqa: E402
 from app_launch_env import launch_env  # noqa: E402
 
 parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -62,6 +71,8 @@ parser.add_argument("--slug", default="the staging GitHub App", help="the App's 
 parser.add_argument("--api", default="https://cloud-api-staging.cmux.dev")
 parser.add_argument("--frame-interval", type=float, default=1.0)
 parser.add_argument("--close-pr", action="store_true", help="close the PR in GitHub's page after step 6")
+parser.add_argument("--model-stub", action="store_true",
+                    help="the chat's model is the shared model stub on a machine made for it, with a made-up login")
 parser.add_argument("--dry-run", action="store_true", help="steps 1-2 only: stop before GitHub's sign-in")
 args = parser.parse_args()
 
@@ -350,12 +361,58 @@ def api_get(token: str, path: str) -> tuple[int, dict]:
         return 0, {}
 
 
+ASK = (f"In this repository, make a branch named {BRANCH}, add one line to README.md that says "
+       f"'Edited by the cmux GitHub recording {args.tag}.', commit it, push the branch and open a pull request "
+       f"against the default branch. Reply with the pull request's URL.")
+
+
+def stub_turn() -> dict:
+    """The agent's turn for ASK as model stub steps: one shell call (clone the repository with the machine's GitHub
+    access, the branch, README's line, commit, push, a PR with gh), then the reply is the PR URL it printed."""
+    line = shlex.quote(f"Edited by the cmux GitHub recording {args.tag}.")
+    shell = "; ".join([
+        "set -e; export GIT_TERMINAL_PROMPT=0 GH_PROMPT_DISABLED=1; d=$(mktemp -d); cd \"$d\"",
+        f"git clone -q https://github.com/{REPO}.git repo", "cd repo; base=$(git symbolic-ref --short HEAD)",
+        f"git checkout -q -b {shlex.quote(BRANCH)}", f"printf '%s\\n' {line} >> README.md; git add README.md",
+        f"git -c user.name=cmux-agent -c user.email=agent@cmux.invalid commit -q -m {line}",
+        f"git push -q origin HEAD:refs/heads/{shlex.quote(BRANCH)}",
+        f"gh pr create --base \"$base\" --head {shlex.quote(BRANCH)} --title {line} --body 'cmux GitHub recording (model stub).'",
+    ])
+    return {"version": 1, "steps": [{"shell": shell}, {"text": "{{result.0~(https://github\\.com/\\S+/pull/\\d+)}}"}]}
+
+
+def stub_machine_for_chat() -> str:
+    """--model-stub: a machine named after the tag, running, with the model stub on it (the chat's Cloud start
+    reuses it). Its id; a failure ends the run."""
+    code, out, err = cmux("cloud", "new-machine", "--name", args.tag, "--json", timeout=180)
+    machine = parsed(out).get("machine_id") if code == 0 else None
+    if not machine:
+        fail(f"cloud new-machine for the model stub: exit {code} {scrub(err or out, 200)}")
+
+    def running() -> bool:
+        code, out, _ = cmux("cloud", "machine-status", "--target", f"machine:{machine}", "--json", timeout=60)
+        value = parsed(out)
+        value = value.get("machine") if isinstance(value.get("machine"), dict) else value
+        return code == 0 and value.get("status") == "running"
+    if not poll(900, running, step=10):
+        fail(f"the model stub's machine {machine} never read running")
+    install = proof_model_stub.install_command(True, secrets.token_hex(8), stub_turn())
+
+    def installed() -> bool:
+        code, out, _ = cmux("cloud", "exec", "--target", f"machine:{machine}", "--command", install, "--json", timeout=120)
+        return code == 0 and "stub-ready" in parsed(out).get("stdout", "")
+    if not poll(120, installed, step=10):
+        fail(f"the model stub did not start on {machine} in 120 s")
+    say(f"model stub ready on {machine}")
+    return machine
+
+
 def main() -> None:
     global app_launcher, machines_before
     login = os.environ.get("CMUX_GITHUB_TEST_LOGIN", "")
     password = os.environ.get("CMUX_GITHUB_TEST_PASSWORD", "")
     seed = os.environ.get("CMUX_GITHUB_TEST_TOTP_SEED", "")
-    claude = claude_login_cache.token_from(os.environ)
+    claude = proof_model_stub.claude_login() if args.model_stub else claude_login_cache.token_from(os.environ)
     if not args.dry_run:
         missing = [n for n, v in (("CMUX_GITHUB_TEST_LOGIN", login), ("CMUX_GITHUB_TEST_PASSWORD", password),
                                   ("CMUX_GITHUB_TEST_TOTP_SEED", seed), ("CMUX_DOGFOOD_STACK_EMAIL",
@@ -508,6 +565,7 @@ def main() -> None:
     done(read)
 
     begin("chat")
+    stub_machine = stub_machine_for_chat() if args.model_stub else None
     for method, params in (("action.run", {"action": "palette.newAgentChat", "focus": True}),
                            ("debug.agent_pane", {"action": "pick_folder", "cwd": f"github:{REPO}"}),
                            ("debug.agent_pane", {"action": "run_mode", "mode": "cloud"})):
@@ -516,9 +574,7 @@ def main() -> None:
         if value.get("error"):
             fail(f"{method} {params.get('action')}: {value['error']}")
         time.sleep(2)
-    ask = (f"In this repository, make a branch named {BRANCH}, add one line to README.md that says "
-           f"'Edited by the cmux GitHub recording {args.tag}.', commit it, push the branch and open a pull request "
-           f"against the default branch. Reply with the pull request's URL.")
+    ask = ASK
     value = app_call("debug.agent_pane", {"action": "compose_send", "text": ask})
     click()
     if value.get("error"):
@@ -547,6 +603,13 @@ def main() -> None:
     if not ok:
         fail(f"{url} opened, but the page does not name the branch {BRANCH}")
     detail = f"{url} open, from {BRANCH}"
+    if stub_machine:
+        code, out, err = cmux("cloud", "exec", "--target", f"machine:{stub_machine}", "--command",
+                              proof_model_stub.LOG_COMMAND, "--json", timeout=120)
+        ok, cause, summary = proof_model_stub.verdict(parsed(out).get("stdout", "") if code == 0 else "", claude)
+        if not ok:
+            fail(f"model stub: {cause} ({summary})")
+        detail += f"; model stub: {cause}"
     if args.close_pr:
         detail += "; closed" if click_text(tab, "button", "^close pull request$") else "; close button not found"
     done(detail)

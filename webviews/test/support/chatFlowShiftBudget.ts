@@ -5,8 +5,16 @@ import { MAIN_DOCK } from "../../src/agent-session/acpmux/composerSelectors";
 /// The composer's box, judged by where it paints.
 export const COMPOSER = `${MAIN_DOCK} .acpmux-composer-box`;
 
-export type FlowName = "send" | "thinking" | "compaction" | "compaction-steer" | "background" | "reload";
-export const FLOWS: FlowName[] = ["send", "thinking", "compaction", "compaction-steer", "background", "reload"];
+export type FlowName = "send" | "thinking" | "compaction" | "compaction-steer" | "background" | "typing" | "reload";
+export const FLOWS: FlowName[] = [
+  "send",
+  "thinking",
+  "compaction",
+  "compaction-steer",
+  "background",
+  "typing",
+  "reload",
+];
 /// Per flow: the worst stray move (px), the composer's move over a step (px) and Chromium's
 /// layout-shift score. A budget only comes down: a fix that lowers a flow's number lowers its row.
 export const BUDGET: Record<FlowName, { stray: number; composer: number; cls: number }> = {
@@ -15,6 +23,10 @@ export const BUDGET: Record<FlowName, { stray: number; composer: number; cls: nu
   compaction: { stray: 1, composer: 1, cls: 0.01 },
   "compaction-steer": { stray: 1, composer: 1, cls: 0.01 },
   background: { stray: 1, composer: 1, cls: 0.01 },
+  // Typing while a reply streams (Leo, 2026-11-28: "especially the fucking correctness of the fucking
+  // layout shifts"): the draft wraps, takes Shift-Return lines and is cleared, and the composer grows up
+  // from a bottom that stays put while the rows above follow as one.
+  typing: { stray: 1, composer: 1, cls: 0.01 },
   reload: { stray: 1, composer: 1, cls: 0.01 },
 };
 /// Where base already shifts, the measured worst stands until a fix lowers it (a ratchet, per engine).
@@ -27,8 +39,12 @@ export const BUDGET: Record<FlowName, { stray: number; composer: number; cls: nu
 /// On a chat that already holds compactions (the file's order: compaction runs first), the steered turn's
 /// end folds its "Working for" and the rows above move 12 px against the follow, in both engines, every run
 /// (CI and local, 2026-11-26); the fix for that fold lowers Chromium's row back to 8.
+/// WebKit, typing: the same live "Thinking" row strays when the first reply chunk replaces it while keys
+/// land (19.6 px in 1 of 4 local runs on 2026-11-29, 0 px in the other 3; Chromium 0 px every run); the
+/// fix for the send row lowers this back to 1.
 export const KNOWN: Partial<Record<string, Partial<(typeof BUDGET)[FlowName]>>> = {
   "webkit send": { stray: 12 },
+  "webkit typing": { stray: 20 },
   "webkit compaction-steer": { stray: 40 },
   "chromium compaction-steer": { stray: 12 },
 };

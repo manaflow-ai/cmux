@@ -55,6 +55,9 @@ pub(super) struct Facts {
     pub signed_in: Option<bool>,
     /// Whether the app has loaded its Cloud machines (`loaded: false` lists none, which says nothing).
     pub loaded: bool,
+    /// Why the list cannot say a machine is missing (`cloud_machines::unread_why`): not loaded,
+    /// the app's `last_error`, or no rows; none when it can.
+    pub unread: Option<String>,
     /// The account's Cloud machines; none when not read.
     pub machines: Option<Vec<CloudMachine>>,
 }
@@ -200,6 +203,20 @@ pub(super) fn route(
         return Ok(found(machine));
     }
     if !cloud {
+        // A degraded list says nothing about a machine missing from it: never "unknown".
+        let unread = facts.unread.clone().or_else(|| {
+            (!facts.loaded).then(|| "the cmux app has not loaded its Cloud machines yet".into())
+        });
+        if let Some(why) = unread {
+            return Err(refuse(
+                "cloud.list_unread",
+                format!(
+                    "can't tell whether {} is one of this account's Cloud machines: {why}; run \
+                     this command again in a moment",
+                    named.unwrap_or(target)
+                ),
+            ));
+        }
         return Err(refuse(
             "cloud.machine_unknown",
             format!(
@@ -272,6 +289,7 @@ pub(super) fn chats_of(topology: &Value) -> HashMap<String, ChatTab> {
 pub(super) fn read_list(listed: &Value, facts: &mut Facts) {
     facts.signed_in = listed.pointer("/account/signed_in").and_then(Value::as_bool);
     facts.loaded = listed.get("loaded").and_then(Value::as_bool) != Some(false);
+    facts.unread = super::cloud_machines::unread_why(listed);
     let rows = listed.get("machines").and_then(Value::as_array).into_iter().flatten();
     let machines = rows
         .filter_map(|row| {
@@ -382,6 +400,21 @@ pub(super) struct Ask<'a> {
     pub options: &'a [String],
     pub dry_run: bool,
     pub timings: bool,
+    /// `--yes`: `--all --to here` runs without asking.
+    pub yes: bool,
+}
+
+/// The sessions of every chat the app shows on a Cloud machine, in a stable order.
+pub(super) fn cloud_sessions(facts: &Facts) -> Vec<String> {
+    let mut sessions: Vec<String> = facts
+        .chats
+        .iter()
+        .flatten()
+        .filter(|(_, chat)| chat.cloud_machine.is_some())
+        .map(|(session, _)| session.clone())
+        .collect();
+    sessions.sort();
+    sessions
 }
 
 /// Runs the app's move when any session's route is one; `None` when every route is acpmux's.
@@ -398,11 +431,40 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
                 ),
             ));
         }
-        return None;
+        // `cmux move --all --to here`: every chat the app shows on a Cloud machine comes back.
+        if ask.target != "local" || ask.from.is_some() {
+            return None;
+        }
     }
     let facts = facts(global, ask.target, ask.from);
+    let sessions = if ask.all_idle {
+        let on_cloud = cloud_sessions(&facts);
+        if on_cloud.is_empty() {
+            // Nothing on Cloud: acpmux's own --all-idle brings back what its peers run.
+            return None;
+        }
+        if !ask.dry_run {
+            let question = format!(
+                "Bring {} Cloud chat{} back to this computer? Their machines keep running (and \
+                 costing) until paused: `cmux vm stop --all`",
+                on_cloud.len(),
+                if on_cloud.len() == 1 { "" } else { "s" }
+            );
+            if let Err(code) = super::breakglass::ask_once(
+                global.output,
+                &question,
+                ask.yes,
+                "cmux move --all --to here --yes",
+            ) {
+                return Some(code);
+            }
+        }
+        on_cloud
+    } else {
+        ask.sessions.to_vec()
+    };
     let mut routes = Vec::new();
-    for session in ask.sessions {
+    for session in &sessions {
         match route(ask.target, ask.from, session, &facts) {
             Ok(route) => routes.push(route),
             Err(refusal) => return Some(fail(global, &refusal)),

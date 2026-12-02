@@ -59,6 +59,40 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "daemon expect-relaunch",
+        &[
+            (
+                "Before an update quits the app: wait up to 60 s for it to relaunch",
+                "acpmux daemon expect-relaunch",
+            ),
+            (
+                "Wait up to two minutes, with a reason for the log",
+                "acpmux daemon expect-relaunch --within 120 --reason 'a nightly update'",
+            ),
+        ],
+    ),
+    (
+        "daemon lifecycle",
+        &[
+            (
+                "List the chats a lifecycle pass would take, and why the rest stay",
+                "acpmux daemon lifecycle --dry-run",
+            ),
+            ("Run one lifecycle pass now", "acpmux daemon lifecycle"),
+        ],
+    ),
+    (
+        "daemon transcript-offload",
+        &[
+            ("What a pass would copy and remove", "acpmux daemon transcript-offload --dry-run"),
+            (
+                "Offload transcripts unchanged for 30 days",
+                "acpmux daemon transcript-offload --older-than-days 30",
+            ),
+            ("Bring every transcript back", "acpmux daemon transcript-offload --restore-all"),
+        ],
+    ),
+    (
         "daemon restart",
         &[("Restart the daemon; hosted sessions resume after", "acpmux daemon restart")],
     ),
@@ -156,25 +190,21 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             "acpmux daemon history-offload --dry-run",
         )],
     ),
-    (
-        "daemon transcript-offload",
-        &[
-            (
-                "List the transcripts a pass would copy to cloud history",
-                "acpmux daemon transcript-offload --dry-run",
-            ),
-            (
-                "Bring back every transcript a pass removed",
-                "acpmux daemon transcript-offload --restore-all",
-            ),
-        ],
-    ),
     ("daemon schema", &[("Print the RPC schema as JSON", "acpmux daemon schema")]),
     (
         "daemon models",
         &[
             ("List the model ids each harness offers", "acpmux daemon models"),
             ("Probe every harness for its models again", "acpmux daemon models --refresh"),
+        ],
+    ),
+    (
+        "daemon heap-dump",
+        &[
+            ("Start sampling the heap, one sample per 512 KiB", "acpmux daemon heap-dump --start"),
+            ("The stacks holding the most bytes now", "acpmux daemon heap-dump --top 30"),
+            ("The profile as JSON", "acpmux --json daemon heap-dump"),
+            ("Stop sampling", "acpmux daemon heap-dump --stop"),
         ],
     ),
     (

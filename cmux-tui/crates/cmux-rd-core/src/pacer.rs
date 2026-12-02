@@ -19,6 +19,13 @@
 //! Wi-Fi-away netem profile that meant 31 recovery keyframes instead of 2, and a
 //! key-to-decoded p95 of 272 ms instead of 132 ms.
 //!
+//! A repair of a shard that has not left yet is not queued again: during a keyframe's
+//! burst, a re-sent NACK (the viewer asks again after its NACK round trip, which on a
+//! LAN is shorter than the queued repairs take to drain) or a tail probe of a frame still
+//! in the queue would put a second copy of the same shard ahead of the keyframe's rest,
+//! and every copy delays the keyframe and the P-frames behind it (MoMQ R1: don't resend
+//! keyframe shards mid-burst).
+//!
 //! An ultra sender can opt into [`PacerPolicy::Strict`], which uses one integer
 //! token bucket for every media, FEC, repair, and bandwidth-probe datagram. The
 //! bucket is charged the complete wire datagram length, including its header.
@@ -26,9 +33,9 @@
 //! or acknowledgement remains responsive without silently borrowing media
 //! budget. The balanced policy above stays the default.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
-use cmux_rd_proto::DatagramHeader;
+use cmux_rd_proto::{DatagramHeader, DatagramKind};
 
 /// The balanced pacing rate is at least this multiple of the target bitrate.
 pub const PACING_FACTOR: f64 = 2.5;
@@ -205,6 +212,8 @@ pub struct Pacer {
     /// for [`Pacer::take_dropped`].
     frames_dropped: u64,
     dropped: Vec<Vec<u8>>,
+    /// Repairs not queued because the same shard was still in the queue.
+    repairs_already_queued: u64,
 }
 
 impl Default for Pacer {
@@ -229,6 +238,7 @@ impl Default for Pacer {
             started_frame: 0,
             frames_dropped: 0,
             dropped: Vec::new(),
+            repairs_already_queued: 0,
         }
     }
 }
@@ -320,7 +330,13 @@ impl Pacer {
     /// same rate as frames: never as one burst, and never behind a queued frame.
     /// In strict mode they are charged to the one wire budget (and refused past
     /// its queue bound) like every other budgeted datagram.
+    ///
+    /// A repair of a video or parity shard that is still queued (its frame has not
+    /// finished leaving, or an earlier repair of it is still waiting) is skipped: the
+    /// queued copy is what the viewer will get first, and a second copy only delays
+    /// the frames behind it. Skips are counted ([`Pacer::repairs_already_queued`]).
     pub fn push_repair(&mut self, datagrams: Vec<Vec<u8>>, target_bps: u64, now_us: u64) {
+        let datagrams = self.without_queued_shards(datagrams);
         if datagrams.is_empty() {
             return;
         }
@@ -357,6 +373,29 @@ impl Pacer {
             self.repairs_queued += 1;
         }
         self.set_rate(target_bps);
+    }
+
+    /// `repairs` less the video and parity shards already in the queue (or earlier in
+    /// `repairs`). One pass over the queue's headers; other datagrams always stay.
+    fn without_queued_shards(&mut self, repairs: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        if repairs.iter().all(|d| shard_key(d).is_none()) {
+            return repairs;
+        }
+        let mut queued: HashSet<ShardKey> =
+            self.queue.iter().filter_map(|q| shard_key(&q.datagram)).collect();
+        let before = repairs.len();
+        let kept: Vec<Vec<u8>> = repairs
+            .into_iter()
+            .filter(|d| shard_key(d).is_none_or(|key| queued.insert(key)))
+            .collect();
+        self.repairs_already_queued += (before - kept.len()) as u64;
+        kept
+    }
+
+    /// Repairs [`Pacer::push_repair`] skipped because the same shard was still queued,
+    /// since the pacer began.
+    pub fn repairs_already_queued(&self) -> u64 {
+        self.repairs_already_queued
     }
 
     /// Strict mode, D2: drops whole unstarted frames, oldest first, until `incoming`
@@ -776,6 +815,18 @@ impl Pacer {
             self.strict_last_us = None;
         }
         taken
+    }
+}
+
+/// A video or parity shard: (stream, frame, shard index, parity).
+type ShardKey = (u16, u32, u16, bool);
+
+fn shard_key(datagram: &[u8]) -> Option<ShardKey> {
+    let (header, _) = DatagramHeader::decode(datagram).ok()?;
+    match header.kind {
+        DatagramKind::Video => Some((header.stream, header.frame, header.index, false)),
+        DatagramKind::Fec => Some((header.stream, header.frame, header.index, true)),
+        _ => None,
     }
 }
 

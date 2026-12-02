@@ -38,10 +38,8 @@ public nonisolated struct SidebarRailMark: Hashable, Sendable {
     }
 }
 
-/// Where each rail mark sits: one short tick per mark, top to bottom in
-/// sidebar order, a larger gap between groups. When the marks do not fit,
-/// every pitch shrinks in proportion (like a scrollbar's thumb), down to a
-/// 1 pt tick; the rail never scrolls.
+/// Where each rail mark sits: one short tick per mark, a larger gap between groups, shrinking in proportion when they
+/// do not fit. Rust lays them out (cmux-layout-reducer sidebar_rail_layout.rs, the `sidebar_rail_layout` op).
 public nonisolated struct SidebarRailLayout: Hashable, Sendable {
     public struct Tick: Hashable, Sendable {
         public var mark: SidebarRailMark
@@ -52,7 +50,7 @@ public nonisolated struct SidebarRailLayout: Hashable, Sendable {
 
     /// The geometry, in points. Defaults are the shipped design (variant A,
     /// "Hairline ticks", in plans/cmux-next/minimal-sidebar-gallery).
-    public struct Metrics: Hashable, Sendable {
+    public struct Metrics: Hashable, Sendable, Encodable {
         public var railWidth: CGFloat = 6
         public var tickHeight: CGFloat = 2
         public var tickWidth: CGFloat = 4
@@ -70,29 +68,21 @@ public nonisolated struct SidebarRailLayout: Hashable, Sendable {
     /// The distance between two ticks of a group now (the natural pitch times `scale`).
     public private(set) var pitch: CGFloat = 0
 
+    private struct Request: Encodable { var groups: [[Bool]]; var top, available: CGFloat; var metrics: Metrics }
+    private struct Reply: Decodable { var ticks: [Placed]; var scale, pitch: CGFloat }
+    private struct Placed: Decodable { var y, width, height, rowY: CGFloat }
+
     /// - Parameters:
     ///   - groups: The marks in sidebar order, one array per group or loose run; empty groups are skipped.
     ///   - top: The first tick's top, in flipped coordinates (y grows down).
     ///   - available: The height the ticks may use from `top`.
     public init(groups: [[SidebarRailMark]], top: CGFloat, available: CGFloat, metrics: Metrics = Metrics()) {
-        let runs = groups.filter { !$0.isEmpty }
-        let count = runs.reduce(0) { $0 + $1.count }
-        guard count > 0, available > 0 else { return }
-        let natural = CGFloat(count) * metrics.pitch + CGFloat(runs.count - 1) * metrics.groupGap
-        scale = min(1, available / natural)
-        pitch = metrics.pitch * scale
-        let gap = metrics.groupGap * scale
-        let height = max(1, metrics.tickHeight * scale)
-        var y = top
-        for (index, run) in runs.enumerated() {
-            if index > 0 { y += gap }
-            for mark in run {
-                let width = mark.isSelected ? metrics.selectedTickWidth : metrics.tickWidth
-                ticks.append(Tick(mark: mark, rect: CGRect(x: 0, y: (y + (pitch - height) / 2).rounded(.down), width: width, height: height),
-                                  rowY: y))
-                y += pitch
-            }
-        }
+        let request = Request(groups: groups.map { $0.map(\.isSelected) }, top: top, available: available, metrics: metrics)
+        guard let reply = RustSidebarClient.call("sidebar_rail_layout", request, as: Reply.self) else { return }
+        let marks = groups.joined()
+        guard reply.ticks.count == marks.count else { return }
+        (scale, pitch) = (reply.scale, reply.pitch)
+        ticks = zip(marks, reply.ticks).map { Tick(mark: $0, rect: CGRect(x: 0, y: $1.y, width: $1.width, height: $1.height), rowY: $1.rowY) }
     }
 
     /// The row a tick stands for, in the rail's (flipped) coordinates: the rail's full width and one

@@ -49,6 +49,27 @@ final class UnsentKeysClock {
                 .reduce(into: Data()) { $0.append($1) }
         }
 
+        /// What the Mac got besides focus reports (`ESC [ I`, `ESC [ O`). The
+        /// page coming back focuses the surface, and the app that asked for
+        /// focus reports (1004) is told so: Ghostty's reply comes back on the
+        /// main queue, and on a loaded runner it lands after the reattach
+        /// (run 46346205801: `[27, 91, 73]`). That is the page's state now,
+        /// not a report held from the outage.
+        var sentKeys: Data {
+            let bytes = [UInt8](sent)
+            var out: [UInt8] = []
+            var i = 0
+            while i < bytes.count {
+                if i + 2 < bytes.count, bytes[i] == 0x1B, bytes[i + 1] == 0x5B, bytes[i + 2] == 0x49 || bytes[i + 2] == 0x4F {
+                    i += 3
+                    continue
+                }
+                out.append(bytes[i])
+                i += 1
+            }
+            return Data(out)
+        }
+
         /// The link drops: the session is detached.
         func dropLink() async throws {
             await channels.last?.close(code: "link_closed", reason: "outage")
@@ -94,7 +115,7 @@ final class UnsentKeysClock {
         daemon.afterAttach = "\u{1B}[?1049h\u{1B}[?1000h\u{1B}[?1004h\u{1B}[?2033h\u{1B}[?2048hTUI"
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             // The first attach lands after the size claimer's 1 s delay, as
             // it does in the kit-test job, where every suite starts at once
             // and the attach waits seconds for the main actor.
@@ -154,7 +175,7 @@ final class UnsentKeysClock {
         // The flick starts on the page.
         Self.fling(surface)
         try await rig.dropLink()
-        let sentBefore = rig.sent
+        let sentBefore = rig.sentKeys
 
         // The page leaves (another tab, the grid, the app in the background):
         // the surface leaves the window (a visibility report), the fling's
@@ -170,20 +191,18 @@ final class UnsentKeysClock {
         try await rig.reattachAfterTheHold()
 
         #expect(rig.model.composerNotice == nil, "said keys were not sent with nothing typed: \(rig.model.composerNotice ?? "")")
-        #expect(rig.sent == sentBefore, "a scroll or report from the outage reached the app after the reattach")
+        #expect(rig.sentKeys == sentBefore, "a scroll or report from the outage reached the app after the reattach")
 
         // Typing works after the reattach, and goes.
         surface.perform([.text("x")])
-        try await Self.waitUntil { rig.sent.count > sentBefore.count }
-        #expect(rig.sent.suffix(1) == Data("x".utf8))
+        try await Self.waitUntil { rig.sentKeys.count > sentBefore.count }
+        #expect(rig.sentKeys.suffix(1) == Data("x".utf8))
         #expect(rig.model.composerNotice == nil)
     }
 
     /// (b) Keys the person typed while the Mac was unreachable, dropped past
-    /// the hold: they never run, and nothing is said (Leo, 2026-11-23:
-    /// "remove the 'Keys typed while your Mac was unreachable were not sent.'
-    /// banner ... things just work").
-    @Test func keysTypedDuringAnOutageAreDroppedSilently() async throws {
+    /// the hold: the notice says so, and they never run.
+    @Test func keysTypedDuringAnOutageSayTheyWereNotSent() async throws {
         let rig = try await Self.makeRig()
         defer { rig.close() }
         try await rig.dropLink()
@@ -192,8 +211,8 @@ final class UnsentKeysClock {
         rig.screen.surface.perform([.text("ls")])
         try await rig.reattachAfterTheHold()
 
-        try await Task.sleep(for: .milliseconds(200)) // test: the drop's event reaches the screen
-        #expect(rig.model.composerNotice == nil, "no banner for dropped keys")
+        try await Self.waitUntil { rig.model.composerNotice != nil }
+        #expect(rig.model.composerNotice == TerminalConnectionState.inputNotSentNotice)
         #expect(rig.sent == sentBefore, "keys typed in the outage ran after it")
     }
 
@@ -226,9 +245,8 @@ final class UnsentKeysClock {
 
     /// (d) Leo, 2026-11-24, back from another app: "I can't interact with anything at all".
     /// Three keys typed on the page over a 12 s reattach (past the old 10 s hold) are taken at
-    /// once, the composer says they are pending, and they reach the Mac in order at the attach,
-    /// with no "not sent".
-    @Test func keysTypedOverALongReattachArePendingThenGoInOrder() async throws {
+    /// once and reach the Mac in order at the attach, with no "not sent".
+    @Test func keysTypedOverALongReattachGoInOrder() async throws {
         let rig = try await Self.makeRig()
         defer { rig.close() }
         try await rig.dropLink()
@@ -238,38 +256,13 @@ final class UnsentKeysClock {
             rig.screen.surface.perform([.text(key)])
             rig.clock.now += 6
         }
-        try await Self.waitUntil { rig.model.heldKeyBytes == 3 }
-        #expect(rig.model.heldKeyBytes == 3, "the composer does not say the keys are pending")
         #expect(rig.model.composerNotice == nil)
         #expect(rig.sent == sentBefore, "a key went before the attach")
 
         rig.session.reconnect()
         try await Self.waitUntil { rig.session.isAttached && rig.sent.count >= sentBefore.count + 3 }
         #expect(String(decoding: rig.sent.dropFirst(sentBefore.count), as: UTF8.self) == "abc")
-        #expect(rig.model.heldKeyBytes == 0)
         #expect(rig.model.composerNotice == nil, "said not sent: \(rig.model.composerNotice ?? "")")
-    }
-
-    /// (e) The pending line's Discard: the held keys never reach the Mac, and nothing says
-    /// "not sent" (the person chose it).
-    @Test func discardingPendingKeysSendsNothing() async throws {
-        let rig = try await Self.makeRig()
-        defer { rig.close() }
-        try await rig.dropLink()
-        let sentBefore = rig.sent
-
-        rig.screen.surface.perform([.text("rm")])
-        try await Self.waitUntil { rig.model.heldKeyBytes == 2 }
-        #expect(rig.model.heldKeyBytes == 2)
-        rig.model.discardHeldKeys()
-        #expect(rig.model.heldKeyBytes == 0)
-
-        rig.session.reconnect()
-        try await Self.waitUntil { rig.session.isAttached }
-        for _ in 0..<50 { await Task.yield() }
-        try await Task.sleep(for: .milliseconds(100)) // test: the reattach's drain reaches the fake Mac
-        #expect(rig.sent == sentBefore, "discarded keys reached the Mac")
-        #expect(rig.model.composerNotice == nil)
     }
 }
 #endif

@@ -152,6 +152,14 @@ fn run_once(global: &GlobalArgs, mut plan: RequestPlan, tries: &retry::Tries) ->
     // The caller's terminal belongs to the session its environment names; an
     // explicit route targets that session's current workspace.
     let caller_route = routes_to_caller_session(global);
+    // A Cloud chat's own workspace or tab is the app's that shows the chat (cmux#66086).
+    #[cfg(unix)]
+    if caller_route
+        && let Some(code) =
+            super::cloud_host_call::run_cli(global, &plan, &socket, socket_is_derived)
+    {
+        return code;
+    }
     // An agent's terminal with no place goes beside its chat (beside.rs).
     #[cfg(unix)]
     match super::beside::run_cli(
@@ -1315,6 +1323,8 @@ pub(super) use agent_roster::{NOTIFICATION_LIMIT, daemon_state_for_status};
 // terminal_talk (unix-only) reads unread notifications the same way.
 #[cfg(unix)]
 pub(super) use agent_roster::unseen_terminals;
+#[cfg(unix)]
+pub(super) use created_by_stamp::agent_session;
 pub(super) use created_by_stamp::{
     drop_unsupported as drop_unsupported_created_by, stamp as stamp_created_by,
 };

@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! A reopen's `_acpmux/attach {afterSeq}` (iOS `AcpmuxHub.swift` reopen, the web pane's
 //! reconnect) costs what changed since its cursor, not the chat's length. The network-conditions
 //! harness (`tests/mobile_link_conditions.rs`, warm phase) measured its reply at ~9.5 KB on a

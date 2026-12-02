@@ -83,13 +83,8 @@ public final class AgentSessionDirectory {
         // on its own, as the chat on screen does.
         store.boundsMemoryOffScreen()
         stores[key] = store
-        // Messages the store this one replaces drew but the Mac never recorded go on here.
-        if let waiting = carried.removeValue(forKey: key), !waiting.isEmpty { store.adoptWaiting(waiting) }
         return store
     }
-
-    /// Messages a replaced store was still sending, by tab key, for the store built next.
-    @ObservationIgnored private var carried: [String: [WaitingMessage]] = [:]
 
     /// Every chat loaded in this launch (notification previews save their last messages).
     public var loadedStores: [AgentChatStore] { Array(stores.values) }
@@ -101,22 +96,14 @@ public final class AgentSessionDirectory {
 
     /// Forgets the tab's store; the next `store(for:)` builds one from
     /// `makeSource` again (the tab's session changed on the Mac).
-    public func invalidate(id: String, macID: String = "", carryWaiting: Bool = true) {
-        let key = Self.key(id: id, macID: macID)
-        guard let old = stores.removeValue(forKey: key) else { return }
-        // A message sent while the chat waited for its Mac (a relaunch, the link coming up) is
-        // not lost with the store: the next one draws and sends it.
-        if carryWaiting {
-            let waiting = old.waitingMessages
-            if !waiting.isEmpty { carried[key, default: []] += waiting }
-        }
+    public func invalidate(id: String, macID: String = "") {
+        guard stores.removeValue(forKey: Self.key(id: id, macID: macID)) != nil else { return }
         generation += 1
     }
 
     /// Sign-out: no account's chats stay in memory (notification previews save `loadedStores`, and a
     /// later sign-in must not meet a store bound to the old account's link).
     public func removeAll() {
-        carried.removeAll()
         ChatReplayPlayer.forgetKept()
         guard !stores.isEmpty else { return }
         stores.removeAll()
@@ -165,9 +152,6 @@ public struct AgentChatDestinationView: View {
     @State private var remembered = Remembered()
     /// The tab stayed missing on a connected Mac past the grace: it closed.
     @State private var confirmedClosed = false
-    /// The loading state's words wait out ``QuietStatusGate/threshold``: a cold open usually
-    /// lands first, with only the spinner shown (iOS release bar read-back, 2026-11-22, shot 14).
-    @State private var loadingWords = QuietStatusGate()
 
     private var current: (workspace: Workspace, tab: WorkspaceTab)? {
         guard let workspace = appStore.workspaces.first(where: { $0.id == destination.workspaceID }),
@@ -208,25 +192,11 @@ public struct AgentChatDestinationView: View {
         } else if isLoading {
             // The workspaces are still on their way (a cold open from a notification) and this
             // phone never saved this tab: the chat loads, it is not "closed".
-            VStack(spacing: 12) {
-                // placeholder-ok: the phone never saved this workspace or tab, so no turns can stand in
-                CmuxSpinner()
-                // Keeps its room while hidden, so the spinner never moves when it shows.
-                // placeholder-ok: never-saved tab only; a saved one draws its kept turns above
-                Text("Loading chat…")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .opacity(loadingWords.isShown ? 1 : 0)
-                    .animation(.cmuxMobileSmooth.unlessReduceMotion, value: loadingWords.isShown)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityElement(children: .ignore)
-            // placeholder-ok: the never-saved tab's spinner above, read aloud
-            .accessibilityLabel(Text("Loading chat…"))
-            .accessibilityIdentifier("agentChat.destination.loading")
-            .placeholderBound("chat.destination.loading", .milliseconds(2000))
-            .onAppear { loadingWords.update(down: true) }
-            .onDisappear { loadingWords.update(down: false) }
+            // placeholder-ok: the phone never saved this workspace or tab, so no turns can stand in
+            CmuxSpinner(label: Text("Loading chat…"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("agentChat.destination.loading")
+                .placeholderBound("chat.destination.loading", .milliseconds(2000))
         } else {
             ContentUnavailableView("Tab closed", systemImage: "sparkle", description: Text("This agent tab is no longer open."))
         }
@@ -255,20 +225,7 @@ public struct AgentChatDestinationView: View {
 extension View {
     /// Registers `AgentChatDestination` on the enclosing NavigationStack.
     public func agentChatDestinations() -> some View {
-        navigationDestination(for: AgentChatDestination.self) {
-            AgentChatDestinationView(destination: $0).modifier(TurnsWithPhone())
-        }
-    }
-}
-
-/// A pushed chat turns with the phone while on screen (`AgentChatPageOrientation`).
-private struct TurnsWithPhone: ViewModifier {
-    @State private var id = UUID()
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear { AgentChatPageOrientation.shared.page(id, shows: true) }
-            .onDisappear { AgentChatPageOrientation.shared.page(id, shows: false) }
+        navigationDestination(for: AgentChatDestination.self) { AgentChatDestinationView(destination: $0) }
     }
 }
 #endif

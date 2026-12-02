@@ -80,7 +80,6 @@ enum AppActions {
         ColumnDocking.bind(into: registry, context: context); laps.lap("ColumnDocking.bind")
         ColumnAvailability.bind(into: registry, context: context); laps.lap("ColumnAvailability.bind")
         ScreenHandlers.bind(into: registry, context: context); laps.lap("ScreenHandlers.bind")
-        TerminalHandlers.bind(into: registry, context: context); laps.lap("TerminalHandlers.bind")
         BrowserHandlers.bind(into: registry, context: context); laps.lap("BrowserHandlers.bind")
         ScreenshotHandlers.bind(into: registry, context: context); laps.lap("ScreenshotHandlers.bind")
         DevToolsHandlers.bind(into: registry, context: context); laps.lap("DevToolsHandlers.bind")
@@ -121,7 +120,7 @@ enum AppActions {
         // Last: a catalog row with a daemon request and no handler above sends it (cmux-action-catalog `Action::request`); deferring, a fallback the deferred binder replaces.
         registry.bindingFallbacks(deferring) { CatalogRequestHandlers(host: services).bind(into: registry); laps.lap("CatalogRequestHandlers"); HandlerPlaceholders.bind(into: registry); laps.lap("HandlerPlaceholders.bind") }
         IconMenuVisibility.install(registry, context: context); laps.lap("IconMenuVisibility.install")
-        SpacesMenuVisibility { [weak services] in services.map { SidebarSpaceBar.profiles($0.machines.local, window: $0.windows.active?.state.id ?? "", windows: $0.windows).count } ?? 0 }.install(in: registry); laps.lap("SpacesMenuVisibility")
+        SpacesMenuVisibility(switcherShown: { [weak services] in services?.windows.spacesShown ?? true }) { [weak services] in services.map { SidebarSpaceBar.profiles($0.machines.local, window: $0.windows.active?.state.id ?? "", windows: $0.windows).count } ?? 0 }.install(in: registry); laps.lap("SpacesMenuVisibility")
         TabSelectionTitles(context: context).install(in: registry); laps.lap("TabSelectionTitles")
         TopPages.installActionRules(services); laps.lap("TopPages.installActionRules")
         ActionTargetReasons.refuseHeadlessNameEditors(in: registry) { RefusalStrings.nameArgumentRequired }; laps.lap("ActionTargetReasons.refuseHeadlessNameEditors")
@@ -144,6 +143,7 @@ enum AppActions {
         VoiceRoomHandlers.bind(into: registry, context: context); laps.lap("post_frame.VoiceRoomHandlers"); NowPlayingCardHandlers.bind(into: registry, context: context); laps.lap("post_frame.NowPlayingCardHandlers")
         PictureInPictureHandlers.bind(into: registry, context: context); laps.lap("post_frame.PictureInPictureHandlers"); StatsPageTab.bind(into: registry, context: context); laps.lap("post_frame.StatsPageTab")
         AccountsHandlers.bind(into: registry, context: context); laps.lap("post_frame.AccountsHandlers"); ProfileMenuHandlers.bind(into: registry, context: context); laps.lap("post_frame.ProfileMenuHandlers")
+        TerminalHandlers.bind(into: registry, context: context); laps.lap("post_frame.TerminalHandlers") // read only by keys, menus and palette rows opened after the frame; the gate runs this before any input
     }
 
     static func scope(_ services: AppServices, _ invocation: ActionInvocation = ActionInvocation()) -> ActionScope {

@@ -553,6 +553,43 @@ async fn a_task_with_notify_tells_its_chat_once_when_it_ends() {
     assert_eq!(statuses, [&json!("ok"), &json!("failed")], "{list}");
 }
 
+/// A command whose exit is its last stage's, not its work's (2026-11-11: `cmux-ci test -- ... >
+/// log 2>&1; echo "cmux-ci exit $?" >> log` failed with exit 1 and its end said exit 0), still
+/// runs, and its start and its end say the exit may not be its own (`bg_exit_masking.rs`). A
+/// command that keeps its exit says nothing.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_that_hides_its_exit_runs_and_its_end_says_so() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "masked").await;
+    let masked = json!({"sessionId": id, "notify": true, "description": "wrapped run",
+        "command": "false > /dev/null 2>&1; echo \"run exit $?\""});
+    let task = r.c.request(method::MUX_BG_START, masked).await.unwrap();
+    assert_eq!(task["exitWarning"], "last stage is echo", "{task}");
+    let masked = task["id"].as_str().unwrap().to_owned();
+    let clean = start(&mut r, &id, "set -o pipefail; false | cat").await;
+    assert!(clean.get("exitWarning").is_none(), "{clean}");
+    let clean = clean["id"].as_str().unwrap().to_owned();
+    r.until("the masked task's end never reached its chat", || ends(&r.hub, &id).len() == 1).await;
+    r.until("the clean task never ended", || state(&r, &id, &clean) == "exited").await;
+    let end = &ends(&r.hub, &id)[0];
+    assert!(
+        end.contains("Background command finished: wrapped run (exit 0; this command's exit may not be its own: last stage is echo)"),
+        "{end}"
+    );
+    assert!(end.contains("run exit 1"), "{end}");
+    let list = r.hub.bg_list(&r.hub.resolve(&id).unwrap());
+    let tasks = list["tasks"].as_array().unwrap();
+    let of = |task: &str| tasks.iter().find(|t| t["id"] == task).cloned().unwrap();
+    assert_eq!(of(&masked)["status"], "ok", "{list}");
+    assert_eq!(
+        of(&clean)["summary"],
+        "Background command finished: set -o pipefail; false | cat (exit 1)",
+        "{list}"
+    );
+}
+
 /// A task that dies under nobody's stop still brings its end to its chat: one SIGKILLed from
 /// outside says it was killed and by which signal, and one whose runner itself was SIGKILLed (no
 /// exit is ever written) says it was lost. The watch learns both from the runner's lock, which
@@ -826,8 +863,11 @@ async fn a_task_end_is_sent_once_across_a_restart() {
         acpmux::bg_run::notified_path(&bg, &first).exists() && ends(&hub, &id).len() == 1
     })
     .await;
-    // The second ends while no daemon runs.
-    let second = c.request(method::MUX_BG_START, start("sleep 1; echo second")).await.unwrap();
+    // The second ends while no daemon runs. It fails: an exit-0 end in a chat that is idle
+    // after a turn waits a short while in its inbox (`bg_notify.rs` `end_hold`, #59782), while a
+    // failure is sent at once, so the restart's send is what this reads.
+    let second =
+        c.request(method::MUX_BG_START, start("sleep 1; echo second; exit 3")).await.unwrap();
     let second = second["id"].as_str().unwrap().to_owned();
     hub.shutdown_all().await;
     drop(c);
@@ -903,12 +943,11 @@ async fn a_chat_runs_past_the_old_cap_of_32_tasks_and_every_end_is_sent() {
     }
 }
 
-/// The task ends chat `id` took: as a turn's message, or held by the surge rate in its inbox.
+/// The task ends chat `id` took: as a turn's message, or held in its inbox, by the surge rate or,
+/// once the chat ran a turn, as its own exit-0 end (`bg_notify.rs` `OWN_END_HOLD_MS`, #59782).
 fn reached(hub: &Hub, id: &str) -> Vec<String> {
     let events = hub.events(id, 0, 10_000).unwrap();
-    let held = |e: &&acpmux::store::EventRecord| {
-        e.kind == "inbox" && e.msg["surgeHeld"].as_bool() == Some(true)
-    };
+    let held = |e: &&acpmux::store::EventRecord| e.kind == "inbox";
     events
         .iter()
         .filter(|e| e.kind == "user_message" || held(e))

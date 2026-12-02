@@ -18,6 +18,7 @@
 #    find; the push goes on, and CI's `web lint` job checks it (lint never stops a push). CMUX_WEB_LINT_STRICT=1
 #    refuses on a finding, as `scripts/web-lint.sh` by hand always does. Skip once with
 #    CMUX_WEB_LINT_SKIP_REASON="<the failing check and the base SHA where it also fails>".
+#    CMUX_WEB_LINT_REMOTE=1 leaves it to CI's remote web lint jobs and runs nothing here, unless STRICT=1.
 # 2. cmux-next checks (always): scripts/cmux-next/prepush-gate.py runs the static
 #    checks of the "cmux-next checks" CI job, ast-grep, SwiftFormat and SwiftLint
 #    on what the push changes and refuses a push that adds a violation. Skip once with
@@ -113,6 +114,35 @@ if (( PUSHED_REF_COUNT > 0 && DELETED_REF_COUNT == PUSHED_REF_COUNT )); then
     exit 0
 fi
 
+# A machine checkpoint push passes here too: every ref a `refs/heads/lane/...-wip` side ref (tools/wip_checkpoint.py
+# in leo-workspace) whose pushed commit is that tool's "WIP: automatic checkpoint" commit carrying "[skip ci]". Such a
+# ref only keeps a session's uncommitted work on GitHub so it cannot die with the session; it never lands, runs no CI,
+# and whoever picks the work up pushes a commit of their own, which this hook and CI's pushed-commits check judge.
+# Judging it here held the work on disk instead: a lane VM's lane/sidebar-root-fix was refused by the cmux-next
+# gate for 2 days (263 NOW passes, red wip-dirty), the same for the handoffs cmuxterm-hq#41846, #41954 and #41970.
+# Only these hooks are skipped; the clone's other pre-push hooks (the secret scrub, pr-owner) run as before.
+# CMUX_PREPUSH_CHECKPOINT_PASS=0 judges a checkpoint anyway.
+if [[ "${CMUX_PREPUSH_CHECKPOINT_PASS:-1}" != 0 ]] && (( PUSHED_REF_COUNT > DELETED_REF_COUNT )); then
+    CHECKPOINT_ONLY=1
+    while IFS=' ' read -r _ CP_LOCAL_SHA CP_REMOTE_REF _; do
+        [[ -z "$CP_LOCAL_SHA" || "$CP_LOCAL_SHA" =~ ^0+$ ]] && continue
+        if [[ ! "$CP_REMOTE_REF" =~ ^refs/heads/lane/.+-wip$ ]]; then
+            CHECKPOINT_ONLY=0
+            break
+        fi
+        CP_MESSAGE="$(git log -1 --format=%B "$CP_LOCAL_SHA" 2>/dev/null || true)"
+        if [[ "$CP_MESSAGE" != "WIP: automatic checkpoint"* || "$CP_MESSAGE" != *"[skip ci]"* ]]; then
+            CHECKPOINT_ONLY=0
+            break
+        fi
+    done < "$REFS_FILE"
+    if (( CHECKPOINT_ONLY )); then
+        echo "pre-push: a machine checkpoint (lane/...-wip, [skip ci]) is kept, not judged: it never lands; the" \
+            "commit that picks the work up runs every check (CMUX_PREPUSH_CHECKPOINT_PASS=0 judges it)." >&2
+        exit 0
+    fi
+fi
+
 TIMED=1  # a push with commits to check: report the phase times (header)
 phase setup
 HOOK_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd -P)"
@@ -178,8 +208,8 @@ if [[ "${CMUX_PREPUSH_PASS_CACHE:-1}" != 0 ]]; then
         PASS_SOURCE="$(cd "$HOOK_DIR" && git hash-object -- pre-push web_lint_prepush.py cmux_next_prepush_gate.py \
             2>/dev/null || echo unreadable)"$'\n'
         PASS_SOURCE+="remote ${1:-} ${2:-}"$'\n'
-        for PASS_VAR in CMUX_WEB_LINT_SKIP_REASON CMUX_NEXT_CHECKS_SKIP_REASON CMUX_LOCAL_HEAVY_CHECKS \
-                CMUX_LOCAL_HEAVY_WHEN_FREE_GB CMUX_FAST_TIER_DISABLED CMUX_NEXT_GATE_LIMIT_SECONDS; do
+        for PASS_VAR in CMUX_WEB_LINT_SKIP_REASON CMUX_WEB_LINT_REMOTE CMUX_NEXT_CHECKS_SKIP_REASON \
+                CMUX_LOCAL_HEAVY_CHECKS CMUX_LOCAL_HEAVY_WHEN_FREE_GB CMUX_FAST_TIER_DISABLED CMUX_NEXT_GATE_LIMIT_SECONDS; do
             PASS_SOURCE+="$PASS_VAR=${!PASS_VAR-<unset>}"$'\n'
         done
         while IFS=' ' read -r PASS_LOCAL_REF PASS_LOCAL_SHA PASS_REMOTE_REF PASS_REMOTE_SHA; do

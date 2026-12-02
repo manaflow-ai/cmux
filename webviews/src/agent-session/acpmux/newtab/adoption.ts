@@ -1,8 +1,6 @@
-// A prewarmed spare page adopted by Cmd-T (plans/cmux-next/new-tab.md section 2.2). The spare
-// loads, renders and connects before any tab exists; the host gives it the context a Cmd-T would
-// (NewTabSparePool) and dispatches the real one at the key (AgentPaneView.adoptNewTab). WebKit runs
-// that script before any key the user types after Cmd-T, so the screen (kept, or remounted for
-// another context) gets every key.
+// Prewarmed spare page adopted by Cmd-T (plans/cmux-next/new-tab.md section 2.2). The spare loads and
+// connects before any tab exists; the host gives it the Cmd-T context (NewTabSparePool) and dispatches
+// the real one at the key (AgentPaneView.adoptNewTab), before any later key, so the screen gets every key.
 import { useCallback, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { newTabHost, type NewTabHost } from "../newTabModel";
@@ -12,18 +10,16 @@ import { revealedSubagent } from "../subagents/subagentPanes";
 import { keepHandedTail } from "../tailCache";
 
 export const NEW_TAB_ADOPT_EVENT = "acpmux-newtab-adopt";
-/// The host's open tabs and workspaces changed while the page shows (AgentPaneView.refreshNewTabPlaces).
+/// Host's open tabs/workspaces changed while the page shows (AgentPaneView.refreshNewTabPlaces).
 export const NEW_TAB_PLACES_EVENT = "acpmux-newtab-places";
 
-/// A tab opening an existing chat adopted this prewarmed page (AgentPaneView.adoptSession): the
-/// page leaves its New Tab screen and switches to that chat in place.
+/// A tab opening an existing chat adopted this prewarmed page (AgentPaneView.adoptSession): the page
+/// leaves New Tab and switches to that chat in place.
 export const SESSION_ADOPT_EVENT = "acpmux-session-adopt";
 
-/// The chat a session adopt event names, the turn its open asks to show (a subagent's pane), the
-/// chat's tail the app host kept, when it holds one (read as `chat.tail.get`'s answer is, tailCache.ts),
-/// and where the reader left the chat in this tab (`chat.scrollAnchor.get`'s answer): a place, or null
-/// for none kept (the chat opens at its latest message). Absent: the host did not say, so the page
-/// asks (an older host, one with no place store).
+/// The adopted chat, the turn to show (a subagent's pane), the host's kept chat tail if any (as
+/// `chat.tail.get` answers, tailCache.ts), and the reader's place (`chat.scrollAnchor.get`'s answer):
+/// null for none kept (opens at latest message). Absent: the page asks (older host, no place store).
 export type SessionAdoption = {
   sessionId: string;
   revealTurn?: string;
@@ -31,7 +27,7 @@ export type SessionAdoption = {
   scrollAnchor?: { rowId: string; offset: number } | null;
 };
 
-/// The place an adopt event carries: a place, null for none kept, undefined when it says nothing usable.
+/// The place an adopt event carries: a place, null for none kept, undefined when unusable.
 function adoptedPlace(value: unknown): { rowId: string; offset: number } | null | undefined {
   if (value === null) return null;
   if (typeof value !== "object" || value === undefined) return undefined;
@@ -60,36 +56,32 @@ export function sessionAdoption(detail: unknown): SessionAdoption | undefined {
   };
 }
 
-/// Keeps the tail an adopt event carries for its chat, so the switch that follows draws the chat
-/// from it in the event's own turn, with no host round trip (`chat.tail.get` is raced against
-/// 250 ms, which a busy main thread loses, and the pane then stayed empty until acpmux's attach
-/// answered). True when it kept one; a page that read the chat itself keeps its own.
+/// Keeps the tail an adopt event carries so the switch draws the chat in the event's own turn, with no
+/// host round trip (`chat.tail.get` races a 250 ms limit a busy main thread loses, leaving the pane empty
+/// until acpmux's attach answered). True when kept; a page that read the chat itself keeps its own.
 export function keepAdoptedTail(adoption: SessionAdoption): boolean {
   return adoption.tail !== undefined && keepHandedTail(adoption.sessionId, adoption.tail);
 }
 
-/// What an adoption does before its switch. A subagent's pane shows the subagent from its first
-/// frame (`revealsFirst`: the reveal runs before the switch, not after acpmux's attach, so the page
-/// never draws the chat's rows first) and reads no reading place of the chat, which it does not show
-/// (`readsAnchor`: `chat.scrollAnchor.get` is a host round trip the switch would wait on). Any other
-/// adoption reads where the reader left the chat, then shows its turn once the chat opened; an adopt
-/// event that carries the place (`scrollAnchor`, the host's AgentPaneView.adoptSession) asks nothing,
-/// so the switch runs in the event's own turn, as the tail it carries lets it draw there.
+/// What an adoption does before its switch. A subagent's pane reveals the subagent first
+/// (`revealsFirst`, before the switch, so the chat's rows never draw) and reads no place (`readsAnchor`
+/// false: `chat.scrollAnchor.get` is a host round trip). Other adoptions read the reader's place, then
+/// show their turn once open; an event carrying `scrollAnchor` asks nothing and switches in its own turn.
 export function adoptionPlan(adoption: SessionAdoption): { readsAnchor: boolean; revealsFirst: boolean } {
   const subagent = adoption.revealTurn !== undefined && revealedSubagent(adoption.revealTurn) !== undefined;
   return { readsAnchor: !subagent && adoption.scrollAnchor === undefined, revealsFirst: subagent };
 }
 
-/// The place an adoption opens its chat at without asking the host: the one its event carried (none
-/// kept: undefined, the latest message). Only when `adoptionPlan` reads no anchor.
+/// The place an adoption opens at without asking the host: the event's own (none kept: undefined, latest
+/// message). Only when `adoptionPlan` reads no anchor.
 export function carriedAnchor(
   adoption: SessionAdoption,
 ): ({ rowId: string; offset: number } & { sessionId: string }) | undefined {
   return adoption.scrollAnchor ? { sessionId: adoption.sessionId, ...adoption.scrollAnchor } : undefined;
 }
 
-/// Calls `onAdopt` with each session adopt event, rendered inside the event: the page's next
-/// frame never draws its New Tab screen again.
+/// Calls `onAdopt` with each session adopt event, rendered inside the event so the next frame never
+/// draws New Tab again.
 export function useSessionAdoption(onAdopt: (adoption: SessionAdoption) => void): void {
   useEffect(() => {
     const handle = (event: Event) => {
@@ -101,63 +93,54 @@ export function useSessionAdoption(onAdopt: (adoption: SessionAdoption) => void)
   }, [onAdopt]);
 }
 
-/// The context the host gave as the document committed (AgentPaneNavigation), for the first
-/// render: the page draws New Tab with no round trip (cx-z9kz0). Undefined when it came too late
-/// or the page is not a New Tab page; `useEarlyNewTabContext` asks then.
+/// Context the host gave as the document committed (AgentPaneNavigation), for first render with no
+/// round trip (cx-z9kz0). Undefined if late or not a New Tab page; `useEarlyNewTabContext` asks then.
 export function injectedNewTabContext(): NewTabHost | undefined {
   const injected = (window as { __cmuxNewTabContext?: unknown }).__cmuxNewTabContext;
   return injected === undefined ? undefined : newTabHost({ newTab: injected });
 }
 
-/// A cold New Tab page's context before the handshake (cx-0rpl.10): the host answers
-/// `newTab.context` at once, while `ready` waits for acpmux, so the page draws its frame (layout,
-/// field, empty list) at first render and the rows fill in after. Calls `onContext` once with the
-/// context; `applied` turns true so the handshake keeps what the page did since (a left page stays
-/// left). A page that rendered first with the injected context (`injectedNewTabContext`) does
-/// not ask. `onSettled` runs once the host answered either way (or refused): the page then knows
-/// whether it is a New Tab page.
+/// A cold New Tab page's context before the handshake (cx-0rpl.10): the host answers `newTab.context`
+/// at once while `ready` waits for acpmux, so the frame draws at first render and rows fill in later.
+/// Calls `onContext` once; `applied` turns true so the handshake keeps what the page did since. Pages
+/// that rendered with the injected context don't ask. A reply with no New Tab and a refused read are the
+/// same no-op, as the chat view is opt-in (App `optsIntoChat`) (ask-acaf57cddd).
 export function useEarlyNewTabContext(
   callNative: (method: string) => Promise<unknown>,
   onContext: (host: NewTabHost) => void,
-  onSettled?: () => void,
 ): { readonly current: boolean } {
   const [applied] = useState(() => ({ current: injectedNewTabContext() !== undefined }));
   useEffect(() => {
     if (applied.current) return;
     let cancelled = false;
-    void callNative("newTab.context").then(
-      (reply) => {
+    void callNative("newTab.context")
+      .then((reply) => {
         const host = cancelled ? undefined : newTabHost({ newTab: (reply as { newTab?: unknown } | null)?.newTab });
         if (host && !applied.current) {
           applied.current = true;
           onContext(host);
         }
-        if (!cancelled) onSettled?.();
-      },
-      () => {
-        if (!cancelled) onSettled?.();
-      },
-    );
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [callNative, onContext, onSettled, applied]);
+  }, [callNative, onContext, applied]);
   return applied;
 }
 
-/// The handshake's answer for a page that drew New Tab from an earlier context (the one injected as
-/// the document committed, or `newTab.context`'s): the page keeps its own state and takes only what
-/// that context lacked. The folder the handshake filled in (seed, start folder), and the Commands
-/// palette's actions: they are listed on the frame after the page shows
-/// (NewTabPage.fillPaletteActions), and on a cold page their `acpmux-newtab-places` event can come
-/// before `useNewTabPlaces` listens, so the handshake, read after they were listed, carries them.
+/// Handshake answer for a page that drew New Tab from an earlier context (injected, or
+/// `newTab.context`'s): keeps the page's state and takes only what that lacked: the folder the handshake
+/// filled in (seed, start folder) and the Commands palette actions. Those are listed after the page shows
+/// (NewTabPage.fillPaletteActions) and on a cold page their `acpmux-newtab-places` event can precede
+/// `useNewTabPlaces` listening, so the handshake carries them.
 export function withHandshakeNewTab(
   current: NewTabHost | undefined,
   handshake: { newTab?: unknown; cwd?: unknown },
 ): NewTabHost | undefined {
   if (!current) return current;
   const cwd = !current.cwd && typeof handshake.cwd === "string" && handshake.cwd ? handshake.cwd : undefined;
-  // The handshake's own part joined with the shared part: the actions are in the shared part (sharedPart.ts).
+  // Handshake's own part joined with the shared part, which holds the actions (sharedPart.ts).
   const newTab = wholeNewTab(handshake.newTab);
   const omnibar = typeof newTab === "object" && newTab !== null ? (newTab as { omnibar?: unknown }).omnibar : undefined;
   const actions =
@@ -172,9 +155,8 @@ export function withHandshakeNewTab(
   };
 }
 
-/// `current` with the shared part of `whole` (the kinds' chords, the project folders, the design and the
-/// bar's lists but its open tabs): what a context that came as the page's own part alone lacked. The page's
-/// own part stays as it is.
+/// `current` plus the shared part of `whole` (kinds' chords, project folders, design, bar lists except
+/// open tabs), which a context carrying only the page's own part lacks. The own part stays.
 export function withSharedPart(current: NewTabHost | undefined, whole: NewTabHost): NewTabHost | undefined {
   if (!current) return current;
   const { projects, omnibar } = whole;
@@ -187,11 +169,10 @@ export function withSharedPart(current: NewTabHost | undefined, whole: NewTabHos
   };
 }
 
-/// A context that came as the page's own part, while the document has no shared part for it (`lacksSharedPart`:
-/// the host's mark and the document differ, a lost state): the page asks for its context again, and
-/// `newTab.context`'s answer always carries the shared part. `update` takes it into the shown page in place
-/// (`withSharedPart`). Each adopt event is checked here; the returned check is for a context that a reply
-/// carried (the handshake).
+/// For a context that came as the page's own part with no shared part in the document
+/// (`lacksSharedPart`: host mark and document differ): asks again, as `newTab.context` always carries it,
+/// and `update` merges it in place (`withSharedPart`). Each adopt event is checked here; the returned
+/// check serves contexts a reply carried (the handshake).
 export function useLostSharedPart(
   callNative: (method: string) => Promise<unknown>,
   update: (apply: (host: NewTabHost | undefined) => NewTabHost | undefined) => void,
@@ -217,18 +198,18 @@ export function useLostSharedPart(
   return check;
 }
 
-/// The screen two contexts draw is the same: they differ at most in the input token (each Cmd-T has
-/// its own), the chat's start folder and the bar's places (the open tabs, workspaces and actions, which a places event
-/// updates in place). A spare prepared with the tab's context (NewTabSparePool) gets such an adopt.
+/// Two contexts draw the same screen if they differ at most in input token (per Cmd-T), the chat's start
+/// folder and the bar's places (open tabs, workspaces, actions; places events update them in place). A
+/// spare prepared with the tab's context (NewTabSparePool) gets such an adopt.
 export function sameNewTabScreen(a: NewTabHost | undefined, b: NewTabHost): boolean {
   if (!a) return false;
-  // The start folder is the chat's, not the screen's: an adopt applies it in place (App adoptNewTab).
+  // Start folder is the chat's: an adopt applies it in place (App adoptNewTab).
   const { inputToken: _a1, omnibar: _a2, start: _a3, ...left } = a;
   const { inputToken: _b1, omnibar: _b2, start: _b3, ...right } = b;
   return sameValue(left, right);
 }
 
-/// Deep equality of plain JSON values, key order ignored (a later update re-adds a key at the end).
+/// Deep equality of plain JSON values, key order ignored.
 function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
@@ -238,11 +219,10 @@ function sameValue(a: unknown, b: unknown): boolean {
   return left.length === right.size && left.every(([key, value]) => right.has(key) && sameValue(value, right.get(key)));
 }
 
-/// Calls `onAdopt` with each adopt event's context and returns the adoption count, a key that
-/// remounts the screen so it starts from the new context. An adopt whose context draws the screen
-/// `current()` already shows (``sameNewTabScreen``) takes the token and places in place, with no
-/// remount: the spare's first frame after Cmd-T is its final one (SHORTCUT FRAMES F2: a remount
-/// dropped the sign-in line and the folder's trust card, which came back frames later).
+/// Calls `onAdopt` with each adopt event's context; returns the adoption count, a key that remounts the
+/// screen. If the context draws the screen `current()` shows (`sameNewTabScreen`), token and places apply
+/// in place with no remount, so the spare's first frame after Cmd-T is final (SHORTCUT FRAMES F2: a
+/// remount dropped the sign-in line and folder trust card for frames).
 export function useNewTabAdoption(onAdopt: (host: NewTabHost) => void, current?: () => NewTabHost | undefined): number {
   const [generation, setGeneration] = useState(0);
   useEffect(() => {
@@ -250,8 +230,8 @@ export function useNewTabAdoption(onAdopt: (host: NewTabHost) => void, current?:
       const host = newTabHost({ newTab: (event as CustomEvent).detail });
       if (!host) return;
       const remount = !sameNewTabScreen(current?.(), host);
-      // Render the adopted screen inside this event, before WebKit delivers the next key: a
-      // render left for later would let typed keys land in the old field and be dropped.
+      // Render inside this event, before WebKit delivers the next key; later rendering would drop keys typed
+      // into the old field.
       flushSync(() => {
         onAdopt(host);
         if (remount) setGeneration((value) => value + 1);
@@ -263,10 +243,8 @@ export function useNewTabAdoption(onAdopt: (host: NewTabHost) => void, current?:
   return generation;
 }
 
-/// Takes each places event's open tabs and workspaces (and the palette's actions, when it has them)
-/// into the shown page's bar, in place: no
-/// remount, so what is typed and the caret stay (Leo 2026-10-11: rows for workspaces gone since
-/// stayed listed).
+/// Takes each places event's open tabs, workspaces (and palette actions if present) into the shown bar
+/// in place, so typed text and caret stay (Leo 2026-10-11: rows for workspaces gone since stayed listed).
 export function useNewTabPlaces(
   update: (apply: (host: NewTabHost | undefined) => NewTabHost | undefined) => void,
 ): void {
@@ -282,7 +260,7 @@ export function useNewTabPlaces(
               ...(host.omnibar ?? places),
               tabs: places.tabs,
               workspaces: places.workspaces,
-              // The palette's actions come after the page shows (AgentPaneView.refreshNewTabActions).
+              // Palette actions arrive after the page shows (AgentPaneView.refreshNewTabActions).
               ...(places.actions?.length ? { actions: places.actions } : {}),
             },
           },

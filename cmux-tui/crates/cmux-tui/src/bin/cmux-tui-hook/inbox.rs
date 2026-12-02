@@ -80,7 +80,7 @@ pub(super) fn print_nothing(delivery: Option<Delivery>) {
 }
 
 fn print_output(value: &Value) {
-    super::answer_deadline::answer(|| {
+    answer_deadline::answer(|| {
         let mut stdout = io::stdout().lock();
         let _ = writeln!(stdout, "{value}");
         let _ = stdout.flush();
@@ -92,7 +92,7 @@ pub(super) fn deliver(delivery: Delivery, socket: &Path, terminal: Option<&str>)
         print_nothing(Some(delivery));
         return;
     };
-    let deadline = super::answer_deadline::within(DEADLINE);
+    let deadline = answer_deadline::within(DEADLINE);
     if delivery == Delivery::ContinueTurn {
         let _ = acknowledge_delivered(socket, terminal, deadline);
     }
@@ -240,15 +240,16 @@ impl Connection {
         if let Some(busy) = journal_append::busy_line(&response) {
             bail!("{operation} was refused: {busy}");
         }
-        if response["id"].as_str() != Some(request_id.as_str()) {
+        if response.get("id").and_then(Value::as_str) != Some(request_id.as_str()) {
             bail!("{operation} returned a mismatched request id");
         }
         self.stream = Some(stream);
-        if response["ok"] != true {
-            bail!("{operation} failed: {}", response["error"]["message"]);
+        if response.get("ok").and_then(Value::as_bool) != Some(true) {
+            let message = response.pointer("/error/message").cloned().unwrap_or(Value::Null);
+            bail!("{operation} failed: {message}");
         }
-        let result = response["result"].clone();
-        Ok(if mutation { result["value"].clone() } else { result })
+        let result = response.get("result").cloned().unwrap_or(Value::Null);
+        Ok(if mutation { result.get("value").cloned().unwrap_or(Value::Null) } else { result })
     }
 }
 

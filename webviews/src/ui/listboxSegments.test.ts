@@ -1,7 +1,7 @@
 // A self-windowed Listbox places rows by their own heights: a list of mixed-height rows (a steer
 // queue row with its line and last message) gets spacers and a window that match where each row is.
 import { expect, test } from "bun:test";
-import { listboxOffsets, listboxSegments } from "./Listbox";
+import { listboxOffsets, listboxSegments } from "./listboxMath";
 
 const items = Array.from({ length: 200 }, (_, index) => ({ id: `r${index}` }));
 const getKey = (item: { id: string }) => item.id;

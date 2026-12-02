@@ -6,6 +6,7 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextLayout
+import CmuxNextTabs
 import Observation
 
 // Window membership transitions. Every change goes through `transition`,
@@ -80,7 +81,7 @@ extension WindowManager {
             if home.personal.isLoaded, !home.isProvisional, home.profile(state.profileID) == nil {
                 state.enterProfile(WindowProfiles.fallback(for: state, members: members(), machines: machines) ?? .defaultProfile)
             }
-            var visible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, keeping: !spacesOn ? state.workspaceID.flatMap { pinSelections[$0]?.window == window.id ? $0 : nil } : nil)
+            var visible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, keeping: !spacesShown ? state.workspaceID.flatMap { pinSelections[$0]?.window == window.id ? $0 : nil } : nil)
             // A window waiting for the workspace it just created in a new
             // or empty room keeps that room (asked only when the room shows nothing).
             if visible.isEmpty, !claims.pending.values.contains(window.id),
@@ -204,7 +205,7 @@ extension WindowManager {
     func claim(workspaceID: String, in state: WindowState, select requested: Bool = true) {
         // An action run without view-change permission never shows it.
         let shows = requested && ActionRunScope.viewChangeAllowed()
-        if registry.value.crossesIncognito([workspaceID], to: state.id) {
+        if crossesKinds([workspaceID], to: state.id) {
             services.registry.refuse(RefusalStrings.incognitoMismatch)
             return
         }
@@ -225,9 +226,9 @@ extension WindowManager {
         }
         // A workspace of another room: the window enters that room first, so the selection repair
         // after the move finds it shown there and picks it (Home took a second click otherwise).
-        // Spaces off (#48355): this window keeps its view. A workspace of another space shows in its open window, else
+        // Switcher hidden (#48355): this window keeps its view. A workspace of another space shows in its open window, else
         // opens in a window of its own on its space.
-        if shows, !spacesOn, let room = WindowProfiles.room(of: workspaceID, current: state.profileID, machines: services.machines) {
+        if shows, keepsView(state), let room = WindowProfiles.room(of: workspaceID, current: state.profileID, machines: services.machines) {
             if let owner = openOwner(of: workspaceID), let target = controller(for: owner) { return select(workspaceID, in: target.state, via: "claim") }
             let windowID = UUID().uuidString.lowercased()
             self.state(for: windowID).enterProfile(room)
@@ -297,7 +298,7 @@ extension WindowManager {
     func moveWorkspaces(_ ids: [String], toWindow windowID: String, select: Bool = true, keepingSpace: Bool = false) -> Bool {
         let select = select && ActionRunScope.viewChangeAllowed()
         guard registry.value.window(windowID)?.isOpen == true, !ids.isEmpty else { return false }
-        if registry.value.crossesIncognito(ids, to: windowID) {
+        if crossesKinds(ids, to: windowID) {
             services.registry.refuse(RefusalStrings.incognitoMismatch)
             return false
         }
@@ -305,8 +306,8 @@ extension WindowManager {
         // (New Window opens a new one) used to list them unseen while the window they left closed: in no sidebar.
         // The first that another space shows decides (one still unreported, or already shown here, switches nothing).
         // A window on its own incognito space never leaves it (`switchProfile`).
-        // Spaces off (#48355): the window keeps its view, and workspaces of another space join it (a pin, as Move to Space).
-        if !spacesOn, incognitoSpaces[windowID] == nil, let state = states[windowID] {
+        // Switcher hidden (#48355): the window keeps its view, and workspaces of another space join it (a pin, as Move to Space).
+        if incognitoSpaces[windowID] == nil, let state = states[windowID], keepsView(state) {
             pin(ids, to: state.profileID, selectIn: select ? windowID : nil)
         } else if select, !keepingSpace, incognitoSpaces[windowID] == nil, let state = states[windowID],
            let room = ids.lazy.compactMap({ WindowProfiles.room(of: $0, current: state.profileID, machines: self.services.machines) }).first {
@@ -511,7 +512,7 @@ extension WindowManager {
         // unflagged one of this daemon may be it before its flag arrived:
         // it waits for the create's claim instead of joining a normal window; so does one awaiting its first tab (FirstTabHold).
         // So does one claimed for the launch window before the restore (`awaitsRestore`).
-        let held: Set<String> = FirstTabHold.held(liveSet).union(unopened).union(services.agentTabs.frontedChats.workspaceIDs).union(pendingEphemeralWindows.isEmpty ? [] : live.filter { id in
+        let held: Set<String> = FirstTabHold.held(liveSet).union(unopened).union(services.agentTabs.frontedChats.workspaceIDs).union(pendingEphemeralWindows.isEmpty && agentIncognito.creating.isEmpty ? [] : live.filter { id in
             registered.owner(of: id) == nil && placements[id] == nil
                 && services.machines.workspace(id: id).map { $0.1 === services.daemon } == true
         }).union(placements.compactMap { id, window in liveSet.contains(id) && awaitsRestore(window) ? id : nil })

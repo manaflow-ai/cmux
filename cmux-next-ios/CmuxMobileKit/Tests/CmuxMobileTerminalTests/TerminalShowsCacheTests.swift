@@ -42,46 +42,30 @@ import UIKit
         #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: false, hasScreenText: true) == .nothing)
     }
 
-    /// The link's own line (a network that blocks it) is the stalled panel's reason, over the
-    /// generic words; "Offline" alone adds nothing to the title.
-    @Test func theStalledPanelPrefersTheLinksOwnLine() {
-        #expect(TerminalLoadStalledPanel.notice(.offline(mac: "Mac Studio"), linkStatus: "This network blocks the connection")?.detail
-            == "This network blocks the connection")
-        #expect(TerminalLoadStalledPanel.notice(.offline(mac: "Mac Studio"), linkStatus: "Offline")?.detail
-            == "The terminal opens when it is back.")
-        #expect(TerminalLoadStalledPanel.notice(.failed(message: "x"), linkStatus: "Blocked")?.detail == "Blocked")
-        #expect(TerminalLoadStalledPanel.notice(.reattaching(mac: "Mac Studio"), linkStatus: "Blocked") == nil)
+    /// A page waiting on its Mac draws its own last frame (a Ghostty render in the Mac's theme, font
+    /// and grid), never the Mac's plain screen text over it. #56636 handed the cover no frame whenever
+    /// that text existed, and Leo's TestFlight showed it (2026-11-30: "this is still the fucked up
+    /// version of the terminal though"): uncolored rows in the system monospaced face.
+    @Test func thePageDrawsItsOwnFrameNotTheMacsPlainText() {
+        let frame = Self.frame()
+        let given = TerminalTabPage.coverFrame(coldFrame: frame, screenText: "$ ls\nREADME.md")
+        #expect(given === frame)
+        #expect(TerminalConnectingView.content(hasLastFrame: given != nil, showsPlaceholder: true, hasScreenText: true) == .lastFrame)
+        // With no frame of its own, the text stands in.
+        #expect(TerminalTabPage.coverFrame(coldFrame: nil, screenText: "$ ls") == nil)
     }
 
-    /// The offline subtitle says how old the saved copy is, and only when the page shows one.
-    @Test func theOfflineLineSaysHowOldTheSavedCopyIs() {
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        let model = makeModel()
-        #expect(model.savedCopyAgePhrase(since: now.addingTimeInterval(-20), now: now) == "updated just now")
-        #expect(model.savedCopyAgePhrase(since: now.addingTimeInterval(-185), now: now) == "updated 3 min ago")
-        #expect(model.savedCopyAgePhrase(since: now.addingTimeInterval(-7300), now: now) == "updated 2 h ago")
-        #expect(model.offlineSubtitle(nil) == nil)
-        // Nothing of the Mac's on the page: no age to tell.
-        model.restoreSavedAt(now.addingTimeInterval(-185))
-        #expect(model.offlineSubtitle("Mac offline", now: now) == "Mac offline")
-        model.restoreLastFrame(Self.frame())
-        #expect(model.offlineSubtitle("Mac offline", now: now) == "Mac offline · updated 3 min ago")
-        // An older date never replaces a newer one.
-        model.restoreSavedAt(now.addingTimeInterval(-9000))
-        #expect(model.offlineSubtitle("Mac offline", now: now) == "Mac offline · updated 3 min ago")
-    }
-
-    /// A page with nothing of its own takes a saved copy that arrives late; one that is attached
-    /// or already shows rows never does.
-    @Test func onlyABlankDetachedPageTakesALateSeed() {
-        let model = makeModel()
-        #expect(model.takesLateSeed)
-        model.cardScreenText = "$ ls\nREADME.md"
-        #expect(model.takeSeed() != nil)
-        #expect(!model.takesLateSeed)
-        let attached = makeModel()
-        attached.ingest(.connection(.attached))
-        #expect(!attached.takesLateSeed)
+    /// The text that stands in for a page with no frame draws in the Mac's terminal foreground and
+    /// font, as the Ghostty surface does, not in fixed white system monospace.
+    @Test func theStandInTextTakesTheMacsThemeAndFont() throws {
+        var theme = try #require(CmuxMobileTerminalTheme(lines: ["background = #1a1b26", "foreground = #c0caf5"]))
+        theme.fontFamily = "Menlo"
+        let style = TerminalCardScreenText.style(theme)
+        #expect(style.foreground == theme.foregroundColor)
+        #expect(style.fontFamily == "Menlo")
+        theme.fontFamily = "No Such Font Family"
+        #expect(TerminalCardScreenText.style(theme).fontFamily == nil)
+        #expect(TerminalCardScreenText.style(nil).fontFamily == nil)
     }
 
     /// A cover with no kept frame ends at the composer's top, never under the composer bar
@@ -117,7 +101,7 @@ import UIKit
         model.ingest(.connection(.attached))
         model.ingest(.connection(.reattaching(mac: "Mac Studio")))
         #expect(model.quietStatus.isShown)
-        #expect(model.connectionLine == nil, "a reattach says nothing, however long (Leo 2026-11-22)")
+        #expect(model.connectionLine == "Reconnecting to Mac Studio…")
         // Retries keep the first instant; a failure after them reads plainly.
         model.ingest(.connection(.failed(message: "daemon channel closed")))
         #expect(model.connectionLine == "Can't reach this terminal")
@@ -126,14 +110,13 @@ import UIKit
     }
 
     @Test func quietLinesNeverCarryTransportWords() {
-        for state in [TerminalConnectionState.offline(mac: nil), .failed(message: "daemon channel closed")] {
+        for state in [TerminalConnectionState.connecting(mac: nil), .reattaching(mac: "Mac Studio"), .offline(mac: nil),
+                      .failed(message: "daemon channel closed")] {
             let line = state.quietLine ?? ""
             #expect(!line.isEmpty)
             #expect(!line.contains("daemon") && !line.contains("channel"), "\(line)")
         }
         #expect(TerminalConnectionState.attached.quietLine == nil)
-        #expect(TerminalConnectionState.connecting(mac: nil).quietLine == nil)
-        #expect(TerminalConnectionState.reattaching(mac: "Mac Studio").quietLine == nil)
     }
 }
 #endif

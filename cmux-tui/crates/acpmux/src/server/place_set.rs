@@ -152,7 +152,7 @@ pub(super) async fn get(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcErro
                 continue;
             }
         };
-        let id = session.meta().id;
+        let id = session.read_meta(|m| m.id.clone());
         let mode = hub.place_mode_of(&session);
         chats.push(match stand_of(&id) {
             Some(Stand::AfterTurn) => chat(&id, State::AfterTurn, &mode, &[], None),
@@ -174,7 +174,7 @@ pub(super) async fn undo(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcErr
         Ok(s) => s,
         Err(e) => return Ok(reply(vec![refused(id, &PlaceMode::Auto, e.message)], true)),
     };
-    let sid = session.meta().id;
+    let sid = session.read_meta(|m| m.id.clone());
     let Some((back, was)) = last_move_from(hub, &sid) else {
         let here = hub.place_mode_of(&session);
         return Ok(reply(vec![refused(&sid, &here, "this chat has no move to undo")], true));
@@ -348,7 +348,7 @@ fn begin(
     pending::save(p).map_err(|e| format!("could not keep the move: {e}"))?;
     hub.set_place_mode(session, Some(p.pin.clone()))
         .map_err(|e| format!("could not store the pick: {}", e.message))?;
-    move_line(hub, session, to, machine, p);
+    move_line(hub, session, to, machine, &p.why, &p.move_id, &p.was);
     Ok(())
 }
 
@@ -363,7 +363,7 @@ async fn finish(hub: &Arc<Hub>, p: &Pending, outcome: Result<(), String>) {
                 pause(id, machine).await;
             }
             if let Ok(session) = hub.resolve(id)
-                && session.meta().status != SessionStatus::Closed
+                && session.read_meta(|m| m.status) != SessionStatus::Closed
                 && p.stage == Stage::Moving
                 && let Err(e) = hub.set_place_mode(&session, p.before.clone())
             {
@@ -399,7 +399,7 @@ pub(crate) fn resume(hub: &Arc<Hub>) {
 async fn resume_one(hub: &Arc<Hub>, mut p: Pending) {
     let id = p.session_id.clone();
     let closed = match hub.resolve(&id) {
-        Ok(session) => session.meta().status == SessionStatus::Closed,
+        Ok(session) => session.read_meta(|m| m.status) == SessionStatus::Closed,
         Err(_) => true,
     };
     tracing::info!(session = %id, stage = ?p.stage, closed, "place_set: a move the last daemon left");
@@ -460,7 +460,8 @@ async fn between_turns(
 ) -> Result<(), String> {
     let started = tokio::time::Instant::now();
     let mut waited = waited;
-    while matches!(session.meta().status, SessionStatus::Running | SessionStatus::Waiting) {
+    while matches!(session.read_meta(|m| m.status), SessionStatus::Running | SessionStatus::Waiting)
+    {
         if started.elapsed() > TURN_WAIT {
             return Err(format!("its turn did not end within {}s", TURN_WAIT.as_secs()));
         }
@@ -480,12 +481,13 @@ fn move_line(
     session: &Arc<crate::hub::Session>,
     to: &str,
     machine: Option<&str>,
-    p: &Pending,
+    why: &str,
+    move_id: &str,
+    was: &PlaceMode,
 ) {
     let from = crate::hub::host_label();
-    let why = p.why.as_str();
     let mut line = json!({"text": pm::move_line(to, why), "to": to, "from": from, "why": why,
-                          "moveId": p.move_id, "undo": {"machine": from, "mode": p.was}});
+                          "moveId": move_id, "undo": {"machine": from, "mode": was}});
     if let (Some(machine), Some(o)) = (machine, line.as_object_mut()) {
         o.insert("machine".into(), json!(machine));
     }
@@ -508,6 +510,33 @@ async fn cmux(words: &[String], limit: Duration) -> Result<Value, String> {
         &String::from_utf8_lossy(&out.stdout),
         &String::from_utf8_lossy(&out.stderr),
     )
+}
+
+/// Why a wake's move (`wake_move.rs`, RFD 0181 B6) moved the chat, on its move line.
+pub(super) const WAKE_WHY: &str = "its host was past its lane cap or held when it woke";
+
+/// A wake's move (`wake_move.rs`): the move line, then `acpmux session move`, bounded by
+/// `limit` (its own bound, not `MOVE_LIMIT`'s). A move that fails or runs past it writes its
+/// failed line, as a pick's does.
+pub(super) async fn move_for_wake(
+    hub: &Arc<Hub>,
+    session: &Arc<crate::hub::Session>,
+    to: &str,
+    limit: Duration,
+) -> Result<(), String> {
+    let id = session.id.clone();
+    // Its own move id ties its move line to its failed line, as a pick's `Pending` does.
+    let move_id = uuid::Uuid::now_v7().to_string();
+    let was = hub.place_mode_of(session);
+    move_line(hub, session, to, None, WAKE_WHY, &move_id, &was);
+    let outcome = match tokio::time::timeout(limit, session_move(&id, to, None)).await {
+        Ok(outcome) => outcome,
+        Err(_) => Err(format!("the move ran past {}s", limit.as_secs())),
+    };
+    if let Err(reason) = &outcome {
+        fail_line(hub, &id, to, reason, &move_id);
+    }
+    outcome
 }
 
 /// `acpmux session move` of the chat to `to`.
@@ -539,7 +568,7 @@ async fn session_move(id: &str, to: &str, cwd: Option<String>) -> Result<(), Str
 fn fail_line(hub: &Arc<Hub>, id: &str, to: &str, reason: &str, move_id: &str) {
     let Ok(session) = hub.resolve(id) else { return };
     // The chat left: the line would land in the closed copy here.
-    if session.meta().status == SessionStatus::Closed {
+    if session.read_meta(|m| m.status) == SessionStatus::Closed {
         return;
     }
     hub.append(

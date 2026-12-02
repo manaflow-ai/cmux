@@ -277,7 +277,8 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     }
 
     override func layout() {
-        defer { onHintGeometryChange?() }
+        let liveStart = ResizeStepTimes.startIfLive(window?.inLiveResize) // a resize step's phase, the sidebar's and card's inside
+        defer { onHintGeometryChange?(); ResizeStepTimes.recordLive("window_root_layout", since: liveStart) }
         if let window { TrafficLightsLine.apply(in: window) } // First: the rest reads the lights, now on the top row's line.
         // Before the pass solves the constraints: the lights' frame does not depend on it, and a top set after
         // `super.layout()` showed only on the next pass (bottom tab bars' card sat under the lights until a relayout).
@@ -338,6 +339,9 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
 
     /// Called after `show(_:)` swaps the content (a top page or a workspace).
     var onContentChange: (() -> Void)?
+    /// A workspace's view is about to hide (a switch to another workspace or a top page) while it is still on screen:
+    /// its chats are pictured now, since a hidden chat never is (`AgentPanePictures.willHide`, #56159).
+    var willHideWorkspace: ((NSView) -> Void)?
 
     /// Keeps the outgoing content until its unpainted pages paint, or show their pictures after two frames of its screen.
     let paintHold = PanePaintHold(owner: "window.paint-hold", frames: 2)
@@ -400,6 +404,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     /// leaves the window). Other content leaves the window.
     private func withdraw(_ view: NSView) {
         guard view is WorkspaceContentView, view.superview === contentHost else { return view.removeFromSuperview() }
+        if !view.isHidden { willHideWorkspace?(view) }
         if !view.handKeyboardToWindow(), let window {
             // A field editor that refuses to resign while it validates: end the edit, then resign.
             window.endEditing(for: nil)

@@ -409,6 +409,65 @@ fn a_mount_makes_git_check_only_size_and_mtime_there_and_keeps_it_once() {
 }
 
 #[test]
+fn a_mounts_file_torn_by_a_power_cut_heals_and_git_reads_the_config_again() {
+    // Kill-mid-move drill (#51760, off-dst rows 8-23): a power-off mid-append left
+    // git-mounts.config torn, and every git command on the machine failed "bad config line".
+    let dir = cmux_unix_socket::short_test_dir("pgtorn");
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let (state, home, at) = (base.join("p"), base.join("h"), base.join("m"));
+    for folder in [&state, &home, &at.join("repo")] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    git_stat::keep(&state, &home, &base.join("w")).unwrap();
+    let mounts = state.join(git_stat::MOUNTS);
+    let whole = std::fs::read_to_string(&mounts).unwrap();
+    let torn = format!("{whole}[includeIf \"gitdir:{}/\0\0\0", at.display());
+    std::fs::write(&mounts, &torn).unwrap();
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .env("HOME", &home)
+            .env_remove("GIT_CONFIG_GLOBAL")
+            .env_remove("XDG_CONFIG_HOME")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .arg("-C")
+            .arg(at.join("repo"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let has_git = std::process::Command::new("git").arg("--version").output().is_ok();
+    if has_git {
+        let broken = git(&["init", "-q"]);
+        assert!(
+            !broken.status.success(),
+            "the torn file must break git, else this test proves nothing"
+        );
+    }
+    // A daemon start heals it before any mount.
+    assert!(git_stat::heal(&state).unwrap());
+    assert_eq!(std::fs::read_to_string(&mounts).unwrap(), whole);
+    assert!(!git_stat::heal(&state).unwrap(), "a whole file is left alone");
+    // A mount over a torn file keeps the good sections and adds its own.
+    std::fs::write(&mounts, &torn).unwrap();
+    git_stat::keep(&state, &home, &at).unwrap();
+    let text = std::fs::read_to_string(&mounts).unwrap();
+    assert!(!text.contains('\0'), "{text:?}");
+    assert_eq!(text.matches("[includeIf").count(), 2, "{text}");
+    assert_eq!(text.matches(&format!("gitdir:{}/\"]", at.display())).count(), 1, "{text}");
+    let leftovers: Vec<_> = std::fs::read_dir(&state)
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".new"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+    if has_git {
+        assert!(git(&["init", "-q"]).status.success());
+        let stat = git(&["config", "core.checkStat"]);
+        assert_eq!(String::from_utf8_lossy(&stat.stdout).trim(), "minimal");
+    }
+}
+
+#[test]
 fn git_takes_the_settings_in_a_mount_and_below_it_only() {
     if std::process::Command::new("git").arg("--version").output().is_err() {
         return;
@@ -478,8 +537,20 @@ fn the_away_notice_names_the_folder_the_mac_and_the_failed_reads() {
 
 #[test]
 fn brought_back_and_release_are_projection_frames() {
-    for op in [BROUGHT_BACK, RELEASE, DETACH, LAYER, FILES, DROP, PIN, UNPIN, PINS, WARM, UNSYNCED]
-    {
+    for op in [
+        BROUGHT_BACK,
+        RELEASE,
+        DETACH,
+        LAYER,
+        FILES,
+        DROP,
+        PIN,
+        UNPIN,
+        PINS,
+        WARM,
+        UNSYNCED,
+        SYNC_STATUS,
+    ] {
         let line = json!({"id": 1, "cmd": op, "name": "a"}).to_string();
         assert_eq!(frame_command(&line), Some(op));
     }
@@ -562,6 +633,7 @@ fn detach_draining_a_write_does_not_seal_a_replacement() {
         Arc::new(Projected {
             link: Arc::new(cmux_projection::link::Link::default()),
             digest: AtomicU64::new(0),
+            read_only: false,
             at: at.clone(),
             mounted: Mutex::new(None),
             overlay: Arc::new(
@@ -659,6 +731,7 @@ fn detach_times_out_without_unmounting_or_losing_an_admitted_copy_up() {
     let projected = Arc::new(Projected {
         link: Arc::new(cmux_projection::link::Link::default()),
         digest: AtomicU64::new(0),
+        read_only: false,
         at: at.clone(),
         mounted: Mutex::new(None),
         overlay: Arc::new(
@@ -757,6 +830,7 @@ fn an_extend_finishing_after_detach_does_not_refresh_the_removed_or_replacement_
             Arc::new(Projected {
                 link: Arc::new(cmux_projection::link::Link::default()),
                 digest: AtomicU64::new(0),
+                read_only: false,
                 at: at.clone(),
                 mounted: Mutex::new(None),
                 overlay: Arc::new(
@@ -1032,6 +1106,7 @@ fn pin_unpin_and_pins_answer_the_mounted_overlay_and_its_status() {
     let projected = Arc::new(Projected {
         link,
         digest: AtomicU64::new(0),
+        read_only: false,
         at: home.path().join("at"),
         mounted: Mutex::new(None),
         overlay: Arc::new(overlay),
@@ -1066,6 +1141,77 @@ fn pin_unpin_and_pins_answer_the_mounted_overlay_and_its_status() {
     let again = pin_answer(UNPIN, &pin_line(name, Some("docs"))).unwrap_err();
     assert_eq!(again.0, "projection.not_found");
     projections().lock().unwrap().remove(name);
+}
+
+/// `projection.sync_status` against a projection in the table: one file the Mac has not sent
+/// yet, so nothing is held; a path asked for joins the working set; a projection not mounted here
+/// is refused as unknown.
+#[cfg(target_os = "linux")]
+#[test]
+fn sync_status_answers_the_contract_for_the_mounted_overlay() {
+    use cmux_projection::manifest::{Item, Kind, Manifest};
+    let home = cmux_unix_socket::short_test_dir("proj");
+    let state = home.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let item = |path: &str, kind: Kind, size: u64| Item {
+        path: path.into(),
+        kind,
+        mode: 0o755,
+        size,
+        mtime_ns: 1,
+        link: None,
+    };
+    let manifest = Manifest::build(
+        1,
+        vec![
+            item("docs", Kind::Dir, 0),
+            item("docs/a.md", Kind::File, 3),
+            item("target", Kind::Dir, 0),
+            item("target/big", Kind::File, 50),
+        ],
+    )
+    .unwrap();
+    let link = Arc::new(cmux_projection::link::Link::default());
+    let fetch: Arc<dyn cmux_projection::Fetch> = link.clone();
+    let overlay =
+        cmux_projection::overlay::Overlay::open(Arc::new(manifest), &state, fetch, (0, 0)).unwrap();
+    let name = "sync-status-test";
+    let projected = Arc::new(Projected {
+        link,
+        digest: AtomicU64::new(0),
+        read_only: false,
+        at: home.path().join("at"),
+        mounted: Mutex::new(None),
+        overlay: Arc::new(overlay),
+        ext: Mutex::new(None),
+        barrier: Mutex::new(None),
+        away: cmux_projection::away::Away::new(|_| {}),
+    });
+    projections().lock().unwrap().insert(name.into(), projected.clone());
+
+    let status = sync_status::answer(&pin_line(name, None)).unwrap();
+    assert_eq!(status["schema"], "cmux.sync-status.v1");
+    assert_eq!(status["state"], "syncing");
+    assert_eq!(status["working_set"]["files"], 0);
+    assert_eq!(
+        (status["full"]["files"].as_u64(), status["full"]["bytes"].as_u64()),
+        (Some(1), Some(3))
+    );
+    assert_eq!(status["full"]["held_bytes"], 0);
+    assert_eq!(status["full"]["done"], false);
+    assert_eq!(status["rebuildable_bytes"], 50);
+    assert_eq!(status["trees"][0]["name"], name);
+    assert_eq!(status["trees"][0]["at"], home.path().join("at").display().to_string());
+
+    let line = WayBackLine { paths: vec!["docs".into()], ..pin_line(name, None) };
+    let status = sync_status::answer(&line).unwrap();
+    assert_eq!(
+        (status["working_set"]["files"].as_u64(), status["working_set"]["held_files"].as_u64()),
+        (Some(1), Some(0))
+    );
+    assert_eq!(status["state"], "syncing");
+    projections().lock().unwrap().remove(name);
+    assert_eq!(sync_status::answer(&pin_line(name, None)).unwrap_err().0, "projection.unknown");
 }
 
 /// A head dial leaves the folder's sync barrier at HeadReady, an extend makes it Ready, a
@@ -1156,6 +1302,89 @@ fn a_head_dial_holds_the_barrier_at_head_ready_until_the_extend() {
     let _ = std::fs::remove_dir_all(&state);
 }
 
+/// The machine paused (or its daemon restarted) after a head dial and before its extend: the
+/// head's barrier died with that process and its marker said `0`. The Mac, finding no mount to
+/// extend, sends the whole manifest (`project_head.rs` `extend`); that mount opens the folder.
+/// Before, the new process held no barrier to complete, and every later turn of the chat was
+/// refused "repository sync did not complete".
+#[cfg(target_os = "linux")]
+#[test]
+fn a_whole_remount_after_the_head_daemon_ended_opens_the_barrier() {
+    use cmux_git::sync_barrier::{Probe, probe};
+    use cmux_projection::manifest::{Item, Kind, Manifest};
+
+    if !Path::new("/dev/fuse").exists()
+        || std::process::Command::new("fusermount3").arg("-V").output().is_err()
+    {
+        eprintln!("skipping: no FUSE here");
+        return;
+    }
+    let item = |path: &str| Item {
+        path: path.into(),
+        kind: Kind::File,
+        mode: 0o644,
+        size: 3,
+        mtime_ns: 1,
+        link: None,
+    };
+    let name = "test-head-restart";
+    let home = cmux_unix_socket::short_test_dir("projr");
+    let roots = vec![std::fs::canonicalize(home.path()).unwrap()];
+    let at = roots[0].join("work").join("chat");
+    let head = Manifest::build(1, vec![item("README.md")]).unwrap().encode().unwrap();
+    let full =
+        Manifest::build(1, vec![item("README.md"), item("tail/x.txt")]).unwrap().encode().unwrap();
+    let dial = |extra: Value, manifest: Vec<u8>| {
+        let (machine, mac) = UnixStream::pair().unwrap();
+        let mut line = json!({"id": 1, "cmd": SERVE, "name": name, "at": at,
+                              "manifest_bytes": manifest.len()});
+        for (key, value) in extra.as_object().unwrap() {
+            line[key] = value.clone();
+        }
+        let first = line.to_string();
+        let roots = roots.clone();
+        let served = std::thread::spawn(move || serve(&machine, &first, manifest, &roots));
+        let mut answer = String::new();
+        let mut reader = std::io::BufReader::new(mac.try_clone().unwrap());
+        std::io::BufRead::read_line(&mut reader, &mut answer).unwrap();
+        (serde_json::from_str::<Value>(&answer).unwrap(), mac, served)
+    };
+
+    let (answer, head_mac, head_served) = dial(json!({"head": true}), head);
+    if answer["error_code"] == "projection.mount_failed" {
+        eprintln!("skipping: FUSE refused the mount here: {}", answer["error"]);
+        return;
+    }
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(matches!(probe(&at).unwrap(), Probe::HeadReady));
+    head_mac.shutdown(std::net::Shutdown::Both).unwrap();
+    head_served.join().unwrap();
+
+    // The daemon ends: its table, its barrier (never completed) and its FUSE server go.
+    let ended = projections().lock().unwrap().remove(name).unwrap();
+    drop(ended.barrier.lock().unwrap().take());
+    if let Some(mounted) = ended.mounted.lock().unwrap().take() {
+        mounted.unmount();
+    }
+    drop(ended);
+    assert!(matches!(probe(&at).unwrap(), Probe::Incomplete));
+
+    // The Mac's extend finds no mount and sends the whole folder.
+    let (answer, full_mac, full_served) = dial(json!({}), full);
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(matches!(probe(&at).unwrap(), Probe::Ready(_)));
+    assert!(at.join("tail/x.txt").exists());
+
+    full_mac.shutdown(std::net::Shutdown::Both).unwrap();
+    full_served.join().unwrap();
+    let projected = projections().lock().unwrap().remove(name).unwrap();
+    if let Some(mounted) = projected.mounted.lock().unwrap().take() {
+        mounted.unmount();
+    }
+    let state = crate::platform::workspace_state_dir().unwrap().join("projections").join(name);
+    let _ = std::fs::remove_dir_all(&state);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_swap_link_out_of_the_served_home_keeps_the_projected_git() {
@@ -1177,10 +1406,10 @@ fn a_swap_link_out_of_the_served_home_keeps_the_projected_git() {
 #[test]
 fn the_bulk_copy_runs_unless_turned_off_and_its_log_line_says_why_it_ended() {
     use std::ffi::OsStr;
-    assert!(super::bulk_copy_enabled(None));
-    assert!(super::bulk_copy_enabled(Some(OsStr::new("1"))));
+    assert!(bulk_copy_enabled(None));
+    assert!(bulk_copy_enabled(Some(OsStr::new("1"))));
     for off in ["0", "false", "OFF"] {
-        assert!(!super::bulk_copy_enabled(Some(OsStr::new(off))), "{off}");
+        assert!(!bulk_copy_enabled(Some(OsStr::new(off))), "{off}");
     }
     let took = std::time::Duration::from_millis(1200);
     let mut report = cmux_projection::overlay::bulk::BulkReport {
@@ -1191,13 +1420,27 @@ fn the_bulk_copy_runs_unless_turned_off_and_its_log_line_says_why_it_ended() {
         ..Default::default()
     };
     assert_eq!(
-        super::bulk_copy_line(&report, took),
+        bulk_copy_line(&report, took),
         "complete; 3 files, 4096 bytes in 2 requests, 1200 ms"
     );
     report.complete = false;
     report.full = true;
-    assert!(super::bulk_copy_line(&report, took).starts_with("stopped: the rest does not fit"));
+    assert!(bulk_copy_line(&report, took).starts_with("stopped: the rest does not fit"));
     report.full = false;
     report.away = true;
-    assert!(super::bulk_copy_line(&report, took).starts_with("stopped: the Mac went away"));
+    assert!(bulk_copy_line(&report, took).starts_with("stopped: the Mac went away"));
+}
+
+/// RFD 0211: a Mac asks for a read-only projection with `"read_only": true`; a Mac that says
+/// nothing mounts with an upper layer, as before.
+#[test]
+fn a_serve_line_asks_for_read_only_and_defaults_to_writable() {
+    let asked: ServeLine = serde_json::from_value(json!({
+        "cmd": SERVE, "name": "n", "at": "/w", "read_only": true,
+    }))
+    .unwrap();
+    assert!(asked.read_only);
+    let plain: ServeLine =
+        serde_json::from_value(json!({"cmd": SERVE, "name": "n", "at": "/w"})).unwrap();
+    assert!(!plain.read_only);
 }

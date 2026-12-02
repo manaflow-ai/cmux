@@ -8,7 +8,7 @@
 .cv-since,
 .acpmux-since-jump {
   --unread-accent: var(--cmux-app-accent, var(--agent-text));
-  --unread-on-accent: var(--cmux-app-on-accent, var(--agent-page-bg));
+  --unread-on-accent: var(--cmux-app-on-accent, var(--agent-on-accent, Canvas));
   --unread-accent-text: var(--cmux-app-accent-text, var(--unread-accent));
   --unread-wash: color-mix(in srgb, var(--agent-text) 6%, transparent);
   --unread-separator: color-mix(in srgb, var(--agent-text) 14%, transparent);
@@ -30,6 +30,10 @@
    next row's) showed. A tool card's row does the same for its card (conversation.css). */
 .acpmux-row.acpmux-sinceDivider {
   contain: layout;
+  /* Raised over the rows after it: every row is its own stacking context, painted in transcript
+     order, so the next row's Worked for line (a later sibling) took the mark's clicks and "N new
+     messages" opened or shut the Worked group under it. Only the shown mark takes pointer events. */
+  z-index: var(--layer-raised);
 }
 .cv-since__menu {
   position: absolute;
@@ -283,7 +287,11 @@
 :root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"])
   .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap]))
   + :is(.acpmux-worked, .acpmux-working)
-  :is(.cv-worked.has-divider, .cv-worked.has-divider::after) {
+  .cv-worked.has-divider,
+:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"])
+  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap]))
+  + :is(.acpmux-worked, .acpmux-working)
+  .cv-worked.has-divider::after {
   transition: none;
 }
 

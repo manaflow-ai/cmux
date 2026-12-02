@@ -128,8 +128,8 @@ struct Pipe<R> {
     params: Value,
 }
 
-impl<R: AsyncRead + Unpin> Pipe<R> {
-    async fn serve<W: AsyncWrite + Unpin>(self, writer: W, hub: Arc<Hub>) {
+impl<R: AsyncRead + Unpin + Send> Pipe<R> {
+    async fn serve<W: AsyncWrite + Unpin + Send>(self, writer: W, hub: Arc<Hub>) {
         #[cfg(feature = "hub-carrier")]
         crate::cmux_tui_service::serve_pipe(hub, self.id, self.params, self.reader, writer).await;
         #[cfg(not(feature = "hub-carrier"))]
@@ -418,12 +418,12 @@ async fn write_lines<W: AsyncWrite + Unpin>(
     wr
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "stream_tests.rs"]
 mod tests;
 
 // Unix only: the recorded fixtures are compared byte for byte, and a Windows checkout may
 // rewrite their line ends.
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_server, unix))]
 #[path = "sidebar_mirror_tests.rs"]
 mod sidebar_mirror;

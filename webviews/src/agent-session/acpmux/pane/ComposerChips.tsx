@@ -1,9 +1,22 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type AcpmuxSnapshot } from "../model";
 import { newTabChipSnapshot } from "../newtab/chipDefaults";
 import { useHarnessesPage } from "../harnesses/harnessesPage";
 import { holdCloudModePick } from "../cloudModePick";
-import { holdCloudAgentPick, useCloudAgentPick } from "../cloudAgentPick";
+import { rememberNewChatMode } from "../newChatMode";
+import { modeBucket } from "./modeBucket";
+import {
+  cloudPickShown,
+  holdCloudAgentEffort,
+  holdCloudAgentPick,
+  isCloudPickerActive,
+  localPickForCloud,
+  publishCloudAgentShown,
+  resolveCloudPick,
+  useCloudAgentPicked,
+} from "../cloudAgentPick";
+import { HELD_EFFORT_ID, HELD_FAST_ID, isEffortOption, isFastModeOption } from "../heldOptions";
+import { isDefaultChoice } from "../defaultChoice";
 import { useDraftActionsVersion } from "../composerDraft";
 import { useHarnessesListed } from "../catalog";
 import { usePickerCatalog } from "../modelCatalogHost";
@@ -14,10 +27,9 @@ import { callNative } from "../callNative";
 import { holdModePick } from "../heldModePick";
 import { TerminalPickersNote } from "../TerminalPickersNote";
 
-/// The composer chips on the New Tab page (cx-e2aa): no chat exists yet, so a pick starts a deferred
-/// switch to the shown agent in the page's project (`chat.new {deferred}`): acpmux starts the session
-/// behind the page, which stays, and the pick lands on it (harnessSwitch keeps picks made while a
-/// switch runs). Enter asks the same agent in the same folder, the same switch, which then shows.
+/// New Tab composer chips (cx-e2aa): no chat exists yet, so a pick starts a deferred switch to the shown
+/// agent in the page's project (`chat.new {deferred}`). acpmux starts the session behind the page, which
+/// stays; harnessSwitch keeps picks made mid-switch. Enter asks the same agent and folder.
 export function NewTabComposerChips({
   snapshot,
   cwd,
@@ -30,17 +42,16 @@ export function NewTabComposerChips({
   return <DefaultComposerChips snapshot={snapshot} cwd={cwd} onAddAgent={onAddAgent} startsChat />;
 }
 
-/// The chat's own composer chips, as the pane draws them under a chat (tests drive them directly).
+/// The chat's own composer chips as drawn under a chat (tests drive them directly).
 export function ChatComposerChips({ snapshot }: { snapshot: AcpmuxSnapshot }) {
   return <DefaultComposerChips snapshot={snapshot} />;
 }
 
-/// The composer row's chips. A chat a cmux terminal runs (Toggle Terminal and Chat, `terminal`)
-/// keeps Send, Stop and its attachments: each goes into that terminal's harness (acpmux
-/// `hub/bridge.rs`, `hub/terminal_input.rs`). Its model, effort and mode chips cannot apply there:
-/// the terminal's Claude Code or Codex runs its own and takes no change of them from outside its
-/// terminal, and a pick here would start this chat's own harness (acpmux refuses that while the
-/// terminal runs it). The row says where they are set instead.
+/// The composer row's chips. A chat run by a cmux terminal (Toggle Terminal and Chat, `terminal`) keeps
+/// Send, Stop and attachments, which go into that terminal's harness (acpmux `hub/bridge.rs`,
+/// `hub/terminal_input.rs`). Model, effort and mode chips cannot apply: the terminal's Claude Code or
+/// Codex owns them, and a pick would start this chat's own harness (acpmux refuses while the terminal
+/// runs it). The row says where they are set instead.
 export function DefaultComposerChips(props: {
   snapshot: AcpmuxSnapshot;
   cwd?: string;
@@ -61,73 +72,100 @@ function PickerChips({
   /// The folder a chat the chips start opens in (the New Tab page's project).
   cwd?: string;
   onAddAgent?(): void;
-  /// The chips belong to a page with no chat yet: a model, mode or effort pick starts one first.
+  /// The page has no chat yet: a model, mode or effort pick starts one first.
   startsChat?: boolean;
 }) {
   const inFolder = startsChat ? { ...(cwd ? { cwd } : {}), deferred: true } : {};
   const harnessesPage = useHarnessesPage();
   const addAgent = onAddAgent ?? harnessesPage;
   const signIn = useSignIn();
-  // acpmux has answered with its harnesses: only then can the chip say none is installed.
+  // Only after acpmux answers with its harnesses can the chip say none is installed.
   const harnessesListed = useHarnessesListed();
-  // Cloud picked: the agent picked for the machine (cloudAgentPick.ts) is the one the chips show and the
-  // Cloud send names; this Mac starts no chat for it (cmux#51731).
-  const cloudPick = useCloudAgentPick();
-  const onCloud = snapshot.startsOnCloud === true && !snapshot.summary?.sessionId;
-  const shown: AcpmuxSnapshot =
-    onCloud && cloudPick
-      ? {
-          ...snapshot,
-          summary: {
-            ...snapshot.summary,
-            harness: cloudPick.harness,
-            model:
-              cloudPick.model ??
-              (snapshot.summary?.harness === cloudPick.harness ? snapshot.summary?.model : undefined),
-          } as AcpmuxSnapshot["summary"],
-        }
-      : snapshot;
-  // The page's action map (chat.new, chat.mode) is installed by the connect, after the chips first
-  // draw; the chips draw again when it is installed or dropped.
+  // Cloud (or Auto, which may start the chat there) picked: the chips draw Cloud's own pick
+  // (cloudAgentPick.ts), never This Mac's, and this Mac starts no chat (cmux#51731). A session this Mac
+  // opened for the page is not the one that runs: until the first message the chips keep the Cloud pick
+  // (cmux#59716: the chip read just "Codex" from a local session naming no model or level).
+  const picked = useCloudAgentPicked();
+  const onCloud = isCloudPickerActive(snapshot);
+  const thisMac = localPickForCloud(snapshot);
+  const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked ?? null).harness : undefined;
+  const picker = usePickerCatalog(
+    snapshot.catalog,
+    onCloud
+      ? { harness: cloudAgent }
+      : {
+          harness: snapshot.summary?.harness,
+          model: snapshot.summary?.model,
+          configOptions: snapshot.summary?.configOptions,
+        },
+    snapshot.sessions,
+  );
+  // The pick drawn and sent. A pick naming no model or level starts on the catalog's default for the
+  // agent and that model's default level, so the start runs what the chip says, never the machine's
+  // saved defaults.
+  const cloud = onCloud ? resolveCloudPick(thisMac, picker.catalog.harnesses, picked) : undefined;
+  // Chips and Cloud send share one source (cloudStartPick).
+  publishCloudAgentShown(cloud);
+  const localSession = cloud !== undefined && !!snapshot.summary?.sessionId;
+  const shown: AcpmuxSnapshot = cloud
+    ? {
+        // The Cloud start has no session yet: a local session's id, options and modes are this Mac's.
+        ...(localSession ? withoutSession(snapshot) : snapshot),
+        summary: {
+          ...snapshot.summary,
+          ...(localSession ? { sessionId: "", configOptions: undefined, modes: undefined } : {}),
+          harness: cloud.harness,
+          model: cloud.model,
+        } as AcpmuxSnapshot["summary"],
+      }
+    : snapshot;
+  // The page's action map (chat.new, chat.mode) is installed after the chips first draw; redraw when it
+  // is installed or dropped.
   useDraftActionsVersion();
-  // `chat.new` for the same agent and folder is the switch already running, so a second pick
-  // never restarts it.
-  const start = () => {
-    const harness = snapshot.summary?.harness;
+  // The agent the last pick started (`onHarness`): a level, mode or model picked before the snapshot
+  // names it goes to that agent's chat, not the page's previous one (cmux#59716: Opus 5.5, then Medium,
+  // switched back to Codex).
+  const pickedHarness = useRef<string | undefined>(undefined);
+  // Dropped once the page names that agent or has a session (an effect, so render reads no ref; `start`
+  // applies the same test before the effect runs).
+  const summarySession = snapshot.summary?.sessionId;
+  const summaryHarness = snapshot.summary?.harness;
+  useEffect(() => {
+    if (summarySession || summaryHarness === pickedHarness.current) pickedHarness.current = undefined;
+  }, [summarySession, summaryHarness]);
+  // `chat.new` for the same agent and folder is the switch already running; a second pick never restarts it.
+  // `faceHarness`: the agent the chips name when the snapshot names none (ComposerPickers' chip harness),
+  // which a New Tab mode pick starts.
+  const start = (faceHarness?: string) => {
+    const picked = summarySession || summaryHarness === pickedHarness.current ? undefined : pickedHarness.current;
+    const harness = picked ?? summaryHarness ?? faceHarness;
     if (!startsChat || !harness || snapshot.summary?.sessionId) return;
     void callNative("chat.new", { harness, ...inFolder }).catch(() => undefined);
   };
-  // A New Tab's permission chip is a live menu from its first frame, never the inert placeholder
-  // waiting for the page's actions (Leo, 2026-11-07: "I can't click to adjust the bypass
-  // permissions button there in that new tab screen"; test/newtab-machine-menu.test.ts). A pick
-  // made before the connect installs `chat.mode` is held, and runs through the same chat.new and
-  // chat.mode path as any other pick once it does; a later pick replaces it. The chip shows the
-  // pick meanwhile (AccessMenu's optimistic mode, settled by the returned promise).
-  const pickMode = (modeId: string) => {
-    start();
+  // A New Tab permission chip is a live menu from its first frame, not an inert placeholder (Leo,
+  // 2026-11-07: "I can't click to adjust the bypass
+  // permissions button there in that new tab screen"; test/newtab-machine-menu.test.ts). A pick before
+  // the connect installs `chat.mode` is held, then runs through chat.new and chat.mode; a later pick
+  // replaces it. The chip shows it meanwhile (AccessMenu's optimistic mode).
+  const pickMode = (modeId: string, faceHarness?: string) => {
+    start(faceHarness);
     return callNative("chat.mode", { modeId });
   };
-  // A pick before the connect is the page's (heldModePick.ts), so a first send that unmounts these
-  // chips never loses it; the connect flushes it. The run reads the page's actions when it runs.
-  const onMode = (modeId: string): Promise<unknown> => {
-    // Cloud picked: the pick waits for the Cloud send, which starts the chat in it on the machine;
-    // this Mac starts nothing for it.
+  // A pre-connect pick belongs to the page (heldModePick.ts), so a first send unmounting these chips
+  // never loses it; the connect flushes it, reading the page's actions then.
+  const onMode = (modeId: string, faceHarness?: string): Promise<unknown> => {
+    // Cloud picked: the pick waits for the Cloud send; this Mac starts nothing.
     if (snapshot.startsOnCloud) {
-      holdCloudModePick(shown.summary?.harness, modeId);
+      holdCloudModePick(shown.summary?.harness ?? faceHarness, modeId);
       return Promise.resolve();
     }
-    if (!startsChat || window.cmuxAcpmuxActions?.["chat.mode"] !== undefined) return pickMode(modeId);
-    return holdModePick(modeId, pickMode);
+    // The pick is also its bucket's last one (newChatMode.ts, cmux#57157), the mode the next new chat
+    // starts in: Auto and Cloud chats use Cloud's bucket, This Mac's chats its own.
+    const bucket = modeBucket(snapshot);
+    if (bucket) rememberNewChatMode(bucket, shown.summary?.harness ?? faceHarness, modeId);
+    if (!startsChat || window.cmuxAcpmuxActions?.["chat.mode"] !== undefined) return pickMode(modeId, faceHarness);
+    return holdModePick(modeId, (held) => pickMode(held, faceHarness));
   };
-  const picker = usePickerCatalog(
-    snapshot.catalog,
-    {
-      harness: shown.summary?.harness,
-      model: shown.summary?.model,
-      configOptions: snapshot.summary?.configOptions,
-    },
-    snapshot.sessions,
-  );
   const [refreshStatus, setRefreshStatus] = useState<"idle" | "fetching" | "updated" | "error">("idle");
   const refreshCatalog = useCallback(async () => {
     setRefreshStatus("fetching");
@@ -136,7 +174,7 @@ function PickerChips({
       setRefreshStatus("updated");
     } catch {
       setRefreshStatus("error");
-      // l10n-allow: a developer error for the refresh caller; the picker shows refreshStatus, never this text.
+      // l10n-allow: developer error for the refresh caller; the picker shows refreshStatus.
       throw new Error("models.catalog refresh failed");
     }
   }, [picker]);
@@ -144,12 +182,13 @@ function PickerChips({
     <ComposerPickers
       snapshot={startsChat ? newTabChipSnapshot(shown, picker.catalog) : shown}
       startsChat={startsChat}
-      // A New Tab pick is held whenever the chat has a harness to start (start() sends chat.new
-      // first); before the page's actions are connected, `onMode` holds it until they are.
+      {...(cloud?.effort ? { startLevel: { harness: cloud.harness, value: cloud.effort } } : {})}
+      // A New Tab pick is held when the chat has a harness to start (start() sends chat.new first);
+      // before the page's actions connect, `onMode` holds it.
       holdsModePick={snapshot.switching !== undefined || (startsChat && !!snapshot.summary?.harness)}
-      // A Cloud or other remote machine's chat starts with its first send: until then its mode pick
-      // is held for that start (Leo 2026-11-01: "i couldn't even pick a mode for this kind aqua
-      // sandpaper one"), and once its agent reports its modes, their menu replaces this one.
+      // A Cloud or remote chat starts with its first send: until then its mode pick is held for that start
+      // (Leo 2026-11-01: "i couldn't even pick a mode for this kind aqua
+      // sandpaper one"); once its agent reports modes, their menu replaces this one.
       holdsStartMode={
         (!startsChat && snapshot.origin === "remote" && !snapshot.summary?.sessionId) || snapshot.startsOnCloud === true
       }
@@ -159,22 +198,44 @@ function PickerChips({
           holdCloudAgentPick({ harness: cloudHarness, model: modelId });
           return;
         }
+        // This Mac's pick; Cloud's own pick is kept separately and shown again when Cloud is picked.
         start();
         void callNative("chat.model", { modelId });
       }}
       onMode={onMode}
       onEffort={(configId, value) => {
+        // Cloud picked: a level is held for the Cloud send with the shown agent, like its model, and never
+        // starts this Mac's agent (cmux#59716: a level after Opus 5.5 started a Codex chat). No Fast pick.
+        if (onCloud) {
+          // A level is any reasoning pick: the held id before a session, or an option that is the session's
+          // effort (a profile's own id, e.g. `reasoning_effort`); never Fast or another option.
+          const option = snapshot.summary?.configOptions?.find((candidate) => candidate.id === configId);
+          const level = option
+            ? isEffortOption(option)
+            : !isFastModeOption({ id: configId }) && configId !== HELD_FAST_ID;
+          const model = shown.summary?.model;
+          if (level)
+            holdCloudAgentEffort(
+              shown.summary?.harness,
+              value,
+              model && !isDefaultChoice({ id: model }) ? model : undefined,
+            );
+          return;
+        }
         start();
         void callNative("chat.effort", { configId, value });
       }}
-      // A started chat whose host serves Continue In… but not an in-place fork carries its
-      // conversation there (Continue In…'s review) rather than starting a blank chat (cmux#55750).
+      // A started chat whose host serves Continue In… but no in-place fork carries its conversation there
+      // (Continue In…'s review) instead of starting blank (cmux#55750).
       onHarness={(harness, model, options) => {
-        // Cloud picked: held for the Cloud send, which starts the chat on the machine in it.
+        // Cloud picked: held for the Cloud send, which starts the chat on the machine.
         if (onCloud) {
-          holdCloudAgentPick({ harness, ...(model ? { model } : {}) });
+          // A combo's or carried level rides the pick (heldOptions.ts HELD_EFFORT_ID).
+          const effort = options?.[HELD_EFFORT_ID];
+          holdCloudAgentPick({ harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
           return;
         }
+        if (startsChat) pickedHarness.current = harness;
         void (
           !startsChat && snapshot.sessionId && snapshot.canHandoff && !switchForks(snapshot)
             ? callNative("chat.handoff.prepare", { harness })
@@ -189,23 +250,29 @@ function PickerChips({
       // A started chat switches to any other harness's model (Leo 2026-10-22: "need to be able to
       // switch to different harnesses, can expose as fork"). A pick only holds it (forkHold.ts); the
       // next message forks (Leo 2026-11-06: "it should only need to necessarily fork when you enter
-      // a message on that new model"), in this same pane with no review or question (Leo
+      // a message on that new model"), in this pane with no review or question (Leo
       // 2026-11-11: "it should just be able to seamlesly within the same pane do stuff and stop
       // asking so much bullshit"), App.tsx `chat.switchModel`.
       {...(!startsChat && switchForks(snapshot) ? { fork: true } : {})}
       {...(cwd ? { folder: cwd } : {})}
       // Sent from the pick's own handler: the host's Enable confirmation needs the gesture.
       onHarnessEnable={(folder, id) => void callNative("chat.harness.enable", { folder, id }).catch(() => undefined)}
-      // Add harness… (the picker's last row; the chip itself with no harness): the Harnesses page,
-      // in place, from this click's gesture.
+      // Add harness… (picker's last row; the chip itself with no harness): opens the Harnesses page in
+      // place, from this click's gesture.
       {...(addAgent ? { onAddAgent: addAgent } : {})}
       {...(signIn ? { signIn } : {})}
       harnessesListed={harnessesListed}
       showPlan={false}
       pickerCatalog={picker.catalog}
       catalogRefresh={{ status: refreshStatus, date: picker.date, refresh: refreshCatalog }}
-      // A prewarm hint for the direct client only: the native host has no daemon to warm.
+      // Prewarm hint for the direct client only; the native host has no daemon to warm.
       onHarnessHint={(harness) => void window.cmuxAcpmuxActions?.["chat.harness.hint"]?.({ harness })}
     />
   );
+}
+
+/// `snapshot` without the id of the chat the pane shows.
+function withoutSession(snapshot: AcpmuxSnapshot): AcpmuxSnapshot {
+  const { sessionId: _sessionId, ...rest } = snapshot;
+  return rest as AcpmuxSnapshot;
 }

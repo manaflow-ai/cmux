@@ -26,9 +26,11 @@ import { TimedLabel } from "./TurnTokens";
 import { useTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { formatDuration } from "./turns";
 import { useSubsessionInfo } from "../subagents/subsessions";
-import { WAITING_LABEL, WaitingOnContext } from "./waitingOn";
-import { StatusVerb } from "./StatusVerb";
+import { WaitingOnContext } from "./waitingOn";
+import { WaitingWords } from "./WaitingWords";
 import { LiveShimmer } from "./LiveShimmer";
+import { LiveReconnectingContext } from "./reconnectingLine";
+import { StatusVerb } from "./StatusVerb";
 import { workingParts, WorkingCountsContext } from "./workingForModel";
 import { clockSizerAcrossUnits } from "../../../ui/Typography";
 /// Over the work (`row.below` false), `onToggle` opens and closes the running turn's work under the
@@ -48,9 +50,10 @@ export function WorkingFor({
   const t = useT();
   const counts = useContext(WorkingCountsContext);
   const waiting = useContext(WaitingOnContext);
+  const reconnecting = useContext(LiveReconnectingContext);
   const held = !row.below && row.durationMs !== undefined;
-  // No tick while the line waits on the person: it shows no time.
-  const time = useTicking(!held && waiting === undefined, now);
+  // No tick while the line waits on the person or reconnects: it shows no time.
+  const time = useTicking(!held && waiting === undefined && reconnecting === undefined, now);
   const until = held ? row.at + row.durationMs! : time;
   // While the call's group is open, its own row under the line names it (turns.ts `ownRow`).
   // The Verbose transcript view opens every group, as ToolGroupRow reads it, and the group follows
@@ -75,12 +78,12 @@ export function WorkingFor({
   // its shape across units, so a tick, "59s" into "1m 0s" too, moves nothing after the toggle.
   const ms = Math.max(0, until - row.at);
   const sizer =
-    toggles && !held && !waiting && !doing && !row.thinkingNow && ms >= 1000
+    toggles && !held && !waiting && !reconnecting && !doing && !row.thinkingNow && ms >= 1000
       ? t("turn.working", { time: clockSizerAcrossUnits(formatDuration(ms)) })
       : undefined;
   const label = (
     <>
-      {!waiting && doing && row.doingCommand && !sending && (
+      {!waiting && !reconnecting && doing && row.doingCommand && !sending && (
         <span className="cv-worked__glyph" aria-hidden="true">
           <TerminalSquare />
         </span>
@@ -88,9 +91,11 @@ export function WorkingFor({
       {waiting ? (
         // The live spot's one shimmer, never plain or white words (Leo, 2026-11-22: "if it's in the
         // thinking spot with the timer, it needs to have the glimmer and teh same looking fucking text").
-        <output className="cv-worked__label cv-waiting cv-thinking is-shimmer" data-waiting={waiting}>
+        <WaitingWords waiting={waiting} className="cv-worked__label" />
+      ) : reconnecting ? (
+        <output className="cv-thinking is-shimmer cv-worked__label" data-reconnecting="">
           <span className="cv-shimmer__row">
-            <LiveShimmer label={t(WAITING_LABEL[waiting])} />
+            <LiveShimmer label={reconnecting} />
           </span>
         </output>
       ) : doing || row.thinkingNow ? (

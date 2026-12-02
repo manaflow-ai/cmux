@@ -6,10 +6,11 @@ import CmuxNextTestSupport
 import Testing
 
 /// Leo's first-frame call (BACKLOG "Ideas"): a cold launch with a saved layout paints it in its first
-/// frame and goes live with no flash. The launch window's pane holds its tab strip and content clear
-/// until their data lands (`LaunchReveal`). A relaunch has that data before the window's first frame
-/// (the saved tabs, an agent page's last image), so they must draw in that frame, not fade in from
-/// clear after it. Data that lands after the first frame still fades in. A real pane in a window.
+/// frame and goes live with no flash. Leo, 2026-11-27: "stop putting the opaque thing from the start
+/// like it should just load fast look like as it was asap ... all as soon as it comes": the launch
+/// window's pane draws its tab strip and content from its first frame, and `LaunchReveal` only tracks
+/// when their data lands. Nothing is held clear or faded in, before the first frame or after it. A
+/// real pane in a window.
 @MainActor @Suite(.serialized, .closesItsWindows) struct LaunchFirstFrameRevealTests {
     final class LaunchWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled],
@@ -76,6 +77,27 @@ import Testing
         launch.pane.launchImageMayClear = { true }
         try await Task.sleep(for: .milliseconds(300))
         #expect(launch.pane.launchImageView == nil, "a frame over a page that had drawn stayed past its limit")
+    }
+
+    /// Leo, after a relaunch (paraphrased): the loading after restarting is really bad. The chat's page showed before
+    /// the window drew it in place and drew its empty document, white over the whole pane, above the chat's last frame
+    /// below it (5 frames of a relaunch, 2026-11-30, cmux#68720's frames). The frame comes up over the page as it shows
+    /// (`AgentPaneView.whenPageShowsOverPicture`) and stays until it goes; it takes no clicks there.
+    @Test func theLastFrameComesUpOverThePageAsItShowsAndTakesNoClicks() throws {
+        let launch = LaunchWindow()
+        defer { launch.tearDown() }
+        launch.pane.showLaunchImage(Self.lastFrame())
+        let image = try #require(launch.pane.launchImageView)
+        let host = launch.pane.contentHost
+        let page = NSView(frame: host.bounds)
+        host.addSubview(page)
+        #expect(host.subviews.last === page)
+        launch.pane.raiseLaunchImage(ifShowing: image)
+        #expect(host.subviews.last === image, "the chat's last frame stayed under a page that showed before it drew")
+        let middle = host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.midY), to: host.superview)
+        #expect(host.hitTest(middle) === page, "the chat's last frame over the page took its clicks")
+        launch.pane.clearLaunchImage(ifShowing: image)
+        #expect(image.superview == nil)
     }
 
     @Test func aPreviousPageCannotClearTheNextPagesFrame() throws {
@@ -173,7 +195,8 @@ import Testing
         // The saved tabs, before the window ever drew (PaneController's first strip sync).
         launch.reveal.markReady(.tabs)
         #expect(launch.drawsAtOnce(launch.pane.stripView), "the first frame drew the saved tabs clear, then faded them in")
-        #expect(launch.pane.contentHost.alphaValue == 0, "the pane's content stays held until its own data lands")
+        #expect(!launch.reveal.isReady(.pane), "the pane's region waits for its own data")
+        #expect(launch.drawsAtOnce(launch.pane.contentHost), "the pane's content was held clear until its data landed")
     }
 
     @Test func contentThatArrivesBeforeTheFirstFrameDrawsInIt() {
@@ -199,14 +222,15 @@ import Testing
     /// A host with no screen commits no frame (the layer gets no presentation copy).
     @Test(.enabled("a window with no screen draws no frame") { await MainActor.run { !NSScreen.screens.isEmpty } },
           .enabled("animation speed is off on this host") { await MainActor.run { Motion.speed != .off } })
-    func dataThatArrivesAfterTheFirstFrameFadesIn() throws {
+    func nothingIsHeldClearInTheFirstFrame() throws {
         let launch = LaunchWindow()
         defer { launch.tearDown() }
-        // The window's first frame, with the strip held clear in it.
+        // The window's first frame, before any region is ready: everything draws in it.
         CATransaction.flush()
         try #require(launch.pane.stripView.layer?.presentation() != nil, "the window drew no frame")
+        #expect(launch.drawsAtOnce(launch.pane.stripView), "the first frame drew the tab strip clear")
+        #expect(launch.drawsAtOnce(launch.pane.contentHost), "the first frame drew the pane clear")
         launch.reveal.markReady(.tabs)
-        #expect(launch.pane.stripView.alphaValue == 1)
-        #expect(launch.pane.stripView.layer?.animation(forKey: "opacity") != nil, "tabs that came after the first frame showed with no fade")
+        #expect(launch.drawsAtOnce(launch.pane.stripView), "tabs that came after the first frame faded in from clear")
     }
 }

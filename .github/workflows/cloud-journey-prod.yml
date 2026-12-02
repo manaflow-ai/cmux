@@ -4,16 +4,13 @@ name: Cloud journey (production, hourly)
 # test account, create a machine, pass the selected agent login the way the Mac app does (CloudCredentialTransfer's preflight,
 # fs/write and installer), start the selected agent under acpmux, send a chat, read the reply back, delete the machine.
 #
-# Three scheduled rows:
-# - stub, every hour: everything is real (account, machine, acpmux, the Claude Code binary, the login copy) except
-#   the model endpoint, the shared model stub (tests/fixtures/model-stub) on the machine's loopback. The login
-#   passed is a made-up setup-token shape. The reply must carry the stub's nonce, every model request must carry the
-#   passed login (the credential hop), and one Bash tool call must make the round trip. No Claude secret is used.
-#   probe.json is the cmuxterm-hq probes.py row `cloud-chat-replies-production` (ok with the send-to-reply ms).
-# - real Claude, every six hours (the canary): CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN (the journey's own login), else
-#   the repository's CLAUDE_CODE_OAUTH_TOKEN, and the real model.
-# - real Codex, every six hours (when CODEX_AUTH_JSON is set): the test account's ChatGPT device login and the real
-#   model. An unset secret records a skipped row without creating a machine.
+# One scheduled row, on the shared model stub (tests/fixtures/model-stub) on the machine's loopback: everything is real
+# (account, machine, acpmux, the Claude Code binary, the login copy) except the model endpoint. The login passed is a
+# made-up setup-token shape. The reply must carry the stub's nonce, every model request must carry the passed login (the
+# credential hop), and one Bash tool call must make the round trip. No model secret is used and no real model is called
+# (Leo, 2026-11-30: "id rather we just remove all the true calls to models cuz we've basically got a handle on what kinds
+# of tools and folders they expect at this point"; ask-30c20ba881). probe.json is the cmuxterm-hq probes.py row
+# `cloud-chat-replies-production` (ok with the send-to-reply ms). The scheduled copy is main's (it also runs Codex on the stub).
 #
 # Both models play the app's part on a warm spare first (--preclaim-login, with the cmux-tui the job builds): the
 # login is copied on the spare's cloud.spare.ready, as the app's SpareReady path, so after the claim the login step is
@@ -21,28 +18,26 @@ name: Cloud journey (production, hourly)
 #
 # A red run opens one issue per agent/model row, or rewrites the open one's body; the next green run of that row closes it.
 # Secrets: the production agent test account, CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD in the cmux-next-cloud-journey
-# environment (they shadow the repository's pair, the dev Stack account, which production rejects), and for the real
-# model CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN (same environment), else the repository's CLAUDE_CODE_OAUTH_TOKEN. The staging preclaim below runs in cmux-next-vm-image-dev with that
-# environment's staging pair and the repository's Claude token; production names stay intact.
+# environment (they shadow the repository's pair, the dev Stack account, which production rejects). The staging
+# preclaim below runs in cmux-next-vm-image-dev with that environment's staging pair, also on the model stub.
 # They reach the one run step through env; the journey sends them only in headers and request bodies and scrubs them
 # from its output.
 #
 # The schedule registers from main; the scripts it runs always come from feat-cmux-next, never a pull request's head:
-# the job holds the production account and a Claude login, so no unreviewed code runs with them. Try a change with
+# the job holds the production account, so no unreviewed code runs with it. Try a change with
 # `bun scripts/cmux-next/cloud-journey.ts --backend prod --model stub --credentials FILE` before it lands.
 on:
   schedule:
     - cron: "17 * * * *"
-    - cron: "47 */6 * * *"
   workflow_dispatch:
     inputs:
       model:
-        description: stub (no Claude secret) or real (the journey's Claude login, else CLAUDE_CODE_OAUTH_TOKEN)
+        description: stub (the model stub on the machine; no real model is called)
         type: choice
-        options: [stub, real]
+        options: [stub]
         default: stub
       agent:
-        description: agent for a manual real run (Claude or Codex)
+        description: agent for a manual run (Claude or Codex)
         type: choice
         options: [claude, codex]
         default: claude
@@ -71,8 +66,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   journey:
@@ -86,12 +81,9 @@ jobs:
           - agent: claude
             model: stub
             schedule: "17 * * * *"
-          - agent: claude
-            model: real
-            schedule: "47 */6 * * *"
           - agent: codex
-            model: real
-            schedule: "47 */6 * * *"
+            model: stub
+            schedule: none
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # The cmux-tui build (warm from the rust cache) comes before the journey's own 25 minutes.
     timeout-minutes: 60
@@ -104,7 +96,7 @@ jobs:
       # The red-journey step lists recent cmux VM production deploys (gh run list / view).
       actions: read
     env:
-      # This leg runs on the hourly tick (stub), the six-hourly tick (the two real agents), or a matching dispatch.
+      # The Claude row runs on the hourly tick; either row on a matching dispatch.
       SELECTED: ${{ (github.event_name == 'schedule' && github.event.schedule == matrix.schedule) || (github.event_name == 'workflow_dispatch' && inputs.model == matrix.model && inputs.agent == matrix.agent) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -133,6 +125,13 @@ jobs:
         if: env.SELECTED == 'true'
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
+          # Its own cache saved a ~260 MB `setup-zig-cache-journey-...-<run_id>` entry every hourly run, which kept
+          # the repository's 10 GB cache store churning (every entry evicted within ~35 min on 2026-11-28).
+          # zig-global-cache keys it by job, Zig version and week, and saves once per key.
+          use-cache: false
+      - name: Restore the Zig global cache
+        if: env.SELECTED == 'true'
+        uses: ./.github/actions/zig-global-cache
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         if: env.SELECTED == 'true'
         with:
@@ -150,6 +149,8 @@ jobs:
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |
+          # scripts/ci/cargo-mem-env.sh: one job per 6 GiB of a memory-capped slot, and the acpmux/cmux_tui rustc one at a time (-j2 alone still SIGKILLed both in 14 GiB).
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-tui --bin cmux-tui --locked
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"
@@ -166,32 +167,21 @@ jobs:
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          # The journey's own Claude login first (a cmux-next-cloud-journey environment secret, as backend.yml's
-          # journey-production reads it): the repository's CLAUDE_CODE_OAUTH_TOKEN is shared with claude.yml and
-          # its weekly limit turned the real leg into skips (run 44649399953). Falls back while it is not set.
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ matrix.agent == 'claude' && matrix.model == 'real' && (secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN) || '' }}
-          CODEX_AUTH_JSON: ${{ matrix.agent == 'codex' && secrets.CODEX_AUTH_JSON || '' }}
           AGENT: ${{ matrix.agent }}
           MODEL: ${{ matrix.model }}
           CMUX_TUI: ${{ steps.build-cmux-tui.outputs.path }}
           # The dedicated private sandbox repository (OWNER/REPO) the test team's GitHub connection lists: the live
-          # GitHub cells and, with the real model, the agent's. Unset (the repository variable is not set): skipped.
+          # GitHub cells. Unset (the repository variable is not set): skipped.
           CMUX_JOURNEY_GITHUB_REPO: ${{ vars.CMUX_JOURNEY_GITHUB_REPO }}
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/cloud-journey"
           mkdir -p "$out"
-          if [ "$AGENT" = codex ] && [ -z "${CODEX_AUTH_JSON:-}" ]; then
-            printf '%s\n' '| result | step | ms | detail |' '|---|---|---:|---|' '| skip | pass Codex login | 0 | CODEX_AUTH_JSON is unset; no production machine was created |' > "$out/summary.md"
-            echo "Codex production row skipped: CODEX_AUTH_JSON is unset" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
           probe=cloud-chat-replies-production
-          if [ "$AGENT" = codex ]; then probe=cloud-chat-replies-production-codex; elif [ "$MODEL" = real ]; then probe=cloud-chat-replies-production-real-model; fi
-          home_chat_args=()
-          if [ "$MODEL" = stub ]; then home_chat_args+=(--home-chat reserved); fi
+          if [ "$AGENT" = codex ]; then probe=cloud-chat-replies-production-codex-stub; fi
+          home_chat_args=(--home-chat reserved)
           bun scripts/cmux-next/cloud-journey.ts --backend prod --agent "$AGENT" --model "$MODEL" --out "$out" --probe-out "$out/probe.json" --probe "$probe" --skip sync,pause \
-            --preclaim-login "$CMUX_TUI" --spare-wait 180 "${home_chat_args[@]}"
+            --preclaim-login "$CMUX_TUI" --spare-wait 180 ${home_chat_args[@]+"${home_chat_args[@]}"}
           code=$?
           { echo "### Production, $AGENT, $MODEL model"; echo; cat "$out/summary.md" 2>/dev/null || echo "(no summary written)"; } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
@@ -202,7 +192,7 @@ jobs:
           name: cloud-journey-prod-${{ matrix.agent }}-${{ matrix.model }}
           path: ${{ runner.temp }}/cloud-journey
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       # One issue per row (agent and model): opened on the first red, its body rewritten on later reds (no comment per hour), closed
       # by the next green. A timed-out or cancelled journey counts as red. Only main's own runs touch it.
       - name: Open, update or close the red-journey issue
@@ -211,8 +201,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           OUTCOME: ${{ steps.journey.outcome }}
-          # Claude rows keep their earlier labels ("stub model", "real model"), so an issue already open under that
-          # title is still the one a green run closes; the Codex row is "codex, real model".
+          # The Claude row keeps its earlier label ("stub model"), so an issue already open under that title is still
+          # the one a green run closes; the Codex row is "codex, stub model".
           MODEL: ${{ matrix.agent == 'claude' && format('{0} model', matrix.model) || format('{0}, {1} model', matrix.agent, matrix.model) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -227,7 +217,7 @@ jobs:
           # A red right after a rollout warns, naming it (no rollback: Leo, 2026-11-08, "well idk bout roll back but
           # certainly a warning at least would still be useful today"). A rollout is a cmux VM production deploy
           # (cmux-vm.yml on feat-cmux-next whose deploy-production job ran; an image roll commit is one too) in the
-          # last 6 hours, the real model's interval. A failed lookup only drops the section.
+          # last 6 hours. A failed lookup only drops the section.
           since="$(date -u -d '-6 hours' +%Y-%m-%dT%H:%M:%SZ)"
           rollouts=""
           if runs="$(gh run list --workflow cmux-vm.yml --branch feat-cmux-next --limit 40 \
@@ -269,9 +259,10 @@ jobs:
 
   # A staging-only measurement of the shipped Rust warm/ready path. It is deliberately separate from the production
   # matrix and runs in cmux-next-vm-image-dev, the staging environment whose CMUX_DOGFOOD_STACK_* pair cloud-chat-proof
-  # and machine-vault-e2e already sign in with; CLAUDE_CODE_OAUTH_TOKEN reaches it the same way it reaches
-  # machine-vault-e2e. cmux-next-cloud-journey shadows that pair with the production account, which staging refuses
-  # (EMAIL_PASSWORD_MISMATCH), so the job stays out of it. It never targets the production API or checks out a PR head.
+  # and machine-vault-e2e already sign in with. Each claim's first chat asks the model stub set up on the claimed
+  # machine (--model stub: a made-up login, no real model). cmux-next-cloud-journey shadows that pair with the
+  # production account, which staging refuses (EMAIL_PASSWORD_MISMATCH), so the job stays out of it.
+  # It never targets the production API or checks out a PR head.
   preclaim:
     if: github.repository_owner == 'manaflow-ai' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next') && inputs.preclaim
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
@@ -302,6 +293,9 @@ jobs:
       - uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
+          use-cache: false
+      - name: Restore the Zig global cache
+        uses: ./.github/actions/zig-global-cache
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
         working-directory: cmux-tui
@@ -311,6 +305,8 @@ jobs:
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |
+          # scripts/ci/cargo-mem-env.sh: one job per 6 GiB of a memory-capped slot, and the acpmux/cmux_tui rustc one at a time (-j2 alone still SIGKILLed both in 14 GiB).
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-tui --bin cmux-tui --locked
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"
@@ -332,7 +328,6 @@ jobs:
         env:
           CMUX_STAGING_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_STAGING_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           HQ_GH_TOKEN: ${{ steps.hq-preclaim-token.outputs.token }}
           PRECLAIM_ENSURE_BENCH: ${{ inputs.ensure_bench && '5' || '' }}
         run: |
@@ -341,7 +336,7 @@ jobs:
           private="$RUNNER_TEMP/cloud-preclaim-private.json"
           export PRECLAIM_PRIVATE_ROWS="$private"
           set +e
-          bun scripts/cmux-next/cloud-journey.ts --backend staging --model real --cmux "${{ steps.build-cmux-tui.outputs.path }}" \
+          bun scripts/cmux-next/cloud-journey.ts --backend staging --model stub --cmux "${{ steps.build-cmux-tui.outputs.path }}" \
             --preclaim --claims '${{ inputs.claims }}' --spare-wait '${{ inputs.spare_wait || '300' }}' --out "$out"
           journey_code=$?
           set -e
@@ -365,4 +360,4 @@ jobs:
           name: cloud-preclaim-${{ github.run_id }}
           path: ${{ runner.temp }}/cloud-preclaim
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report

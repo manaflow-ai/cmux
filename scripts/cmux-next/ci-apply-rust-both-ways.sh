@@ -18,7 +18,9 @@
 # is a fleet step (cmux-ci test). A build cargo refused for a stale Cargo.lock (--locked) is a
 # `stale-lock` row, with cargo-locks.py explain's cause and fix on stderr, not `base-build-failed`
 # or a row of empty outcomes.
+# bash32-parse: skip (cmux-ci test runs it on the fleet's Linux pool; mapfile)
 set -uo pipefail
+[ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "$0 needs bash 4 or later (macOS /bin/bash is 3.2): run it on the fleet, cmux-ci test -- bash $0, or with a newer bash" >&2; exit 2; }
 root="$(git rev-parse --show-toplevel)"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # stale_lock LOG: cargo-locks.py explain prints the cause and fix when LOG holds cargo's stale-lock refusal.
@@ -72,7 +74,7 @@ for pair in "$@"; do
   base="${pair%%:*}" head="${pair##*:}" tag="$n-${head:0:12}"
   depth=()  # --depth only in a checkout that is already shallow, so a full clone stays full
   [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=200)
-  if ! git -C "$root" fetch -q --no-tags ${depth[@]+"${depth[@]}"} origin "$base" "$head"; then
+  if ! git -C "$root" fetch --no-recurse-submodules -q --no-tags ${depth[@]+"${depth[@]}"} origin "$base" "$head"; then
     printf '%s\t%s\tfetch-failed\n' "$base" "$head" >> "$out/results.tsv"; failed=1; continue
   fi
   wt="$work/wt-$n"

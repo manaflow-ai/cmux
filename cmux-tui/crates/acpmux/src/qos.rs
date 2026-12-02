@@ -459,68 +459,50 @@ mod imp {
 }
 
 // Its tests read macOS disk policies only.
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, acpmux_tests_rest, target_os = "macos"))]
 #[path = "qos_journal_tests.rs"]
 mod journal_tests;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "qos_tests.rs"]
+mod tests;
 
-    #[test]
-    fn the_daemon_keeps_its_cpu_and_agents_yield() {
-        assert_eq!(tier(Role::Daemon), Tier::Serving);
-        assert_eq!(tier(Role::AgentHost), Tier::AgentStart);
-        assert_eq!(tier(Role::BackgroundTaskRunner), Tier::Agent);
-        assert_eq!(tier(Role::Housekeeping), Tier::Background);
-        assert_eq!(tier(Role::VisibleOpen), Tier::OnScreen);
+/// A blocking read's last result, reused for `keep` after it was read: a reply that a client asks
+/// many times a second (`status`, on every pane's handshake) waits on no blocking thread while
+/// the read is recent. `K`: what the read depends on; another key reads again.
+pub struct Recent<K, T> {
+    slot: std::sync::Mutex<Option<(std::time::Instant, K, T)>>,
+    keep: std::time::Duration,
+}
+
+impl<K: PartialEq + Send + 'static, T: Clone + Send + 'static> Recent<K, T> {
+    pub const fn new(keep: std::time::Duration) -> Self {
+        Self { slot: std::sync::Mutex::new(None), keep }
     }
 
-    #[test]
-    fn an_on_screen_read_returns_its_value() {
-        assert_eq!(on_screen(|| 7), 7);
-    }
-
-    /// The read runs at user-initiated QoS, and the thread goes back to what it had: tokio
-    /// reuses it for other work, and the next on-screen read on it is raised again.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn an_on_screen_read_raises_the_thread_and_puts_it_back() {
-        if !enabled() {
-            return;
+    /// The last read for `key` while it is under `keep` old; else `read`, run on the blocking
+    /// pool (never on a runtime worker) and kept. `None` when the blocking task did not end.
+    pub async fn get(
+        &'static self,
+        key: K,
+        read: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        if let Some(v) = self.fresh(&key) {
+            return Some(v);
         }
-        // `qos_class_t` has no `PartialEq` in libc, so the classes compare as their numbers.
-        let class = |qos: libc::qos_class_t| qos as u32;
-        let (qos, io) = (imp::thread_qos(), imp::thread_io());
-        // The thread's own I/O policy is left alone: a thread-scope `setiopolicy_np` drops the
-        // thread out of QoS (it read 0, unspecified, on macOS 26 and 27) and makes every later
-        // `pthread_set_qos_class_self_np` on it fail with EPERM.
-        let inside = on_screen(|| (class(imp::thread_qos()), imp::thread_io()));
-        assert_eq!(inside, (class(libc::qos_class_t::QOS_CLASS_USER_INITIATED), io));
-        let after = (class(imp::thread_qos()), imp::thread_io());
-        let expected_qos = match qos {
-            libc::qos_class_t::QOS_CLASS_UNSPECIFIED => libc::qos_class_t::QOS_CLASS_DEFAULT,
-            qos => qos,
-        };
-        assert_eq!(after, (class(expected_qos), io));
-        // A pool thread is reused: the next on-screen read on it is raised again.
-        let again = on_screen(|| class(imp::thread_qos()));
-        assert_eq!(again, class(libc::qos_class_t::QOS_CLASS_USER_INITIATED), "the second raise");
+        let v = tokio::task::spawn_blocking(read).await.ok()?;
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = Some((std::time::Instant::now(), key, v.clone()));
+        Some(v)
     }
 
-    /// A background pass (`background`) puts the pool thread back as it found it, so a later
-    /// on-screen read on that thread is still raised.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn a_background_pass_leaves_the_thread_raisable() {
-        if !enabled() {
-            return;
-        }
-        let class = |qos: libc::qos_class_t| qos as u32;
-        let before = class(imp::thread_qos());
-        background(|| ());
-        assert_eq!(class(imp::thread_qos()), before, "the class after a background pass");
-        let raised = on_screen(|| class(imp::thread_qos()));
-        assert_eq!(raised, class(libc::qos_class_t::QOS_CLASS_USER_INITIATED), "raised after it");
+    fn fresh(&self, key: &K) -> Option<T> {
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let (at, k, v) = slot.as_ref()?;
+        (k == key && at.elapsed() < self.keep).then(|| v.clone())
     }
 }
+
+/// How long a status read ([`Recent`]) is reused: what it shows (disk space, the update marker,
+/// the agents' use, itself sampled every 3 s) moves slower than a second.
+pub const STATUS_READ_KEEP: std::time::Duration = std::time::Duration::from_secs(1);

@@ -293,7 +293,7 @@ pub(crate) fn write_blocking(
             }
         }
     };
-    std::fs::create_dir_all(path.parent()?).ok()?;
+    crate::home_fs::create_dirs(path.parent()?).ok()?;
     crate::home_fs::write(&path, text.as_bytes()).ok()?;
     Some(text.len())
 }
@@ -306,7 +306,7 @@ impl super::Hub {
             return;
         }
         let id = session.id.clone();
-        let dir = session.meta().cwd.clone();
+        let dir = session.read_meta(|m| m.cwd.clone());
         let home = crate::config::home();
         self.scope.spawn_named("idle-digest", async move {
             let began = std::time::Instant::now();
@@ -322,6 +322,6 @@ impl super::Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "idle_digest_tests.rs"]
 mod tests;

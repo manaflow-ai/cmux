@@ -345,6 +345,65 @@ fn a_turn_with_no_reply_never_reads_the_turn_befores_through_the_transcript_filt
     assert_eq!(read(5), None);
 }
 
+/// Transcript events: a turn's start, then `parts` in order: `("text", t)` a chunk of its
+/// reply, `("steer", t)` a steer written into it, `("tool", id)` a tool call.
+fn turn_events(parts: &[(&str, &str)]) -> Vec<Value> {
+    let update = |u: Value| {
+        json!({"jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "a", "update": u}})
+    };
+    let mut out = vec![json!({"seq": 1, "dir": "mux", "kind": "turn_started", "msg": {}})];
+    for (i, (kind, t)) in parts.iter().enumerate() {
+        let seq = i as u64 + 2;
+        out.push(match *kind {
+            "text" => json!({"seq": seq, "dir": "in", "kind": "agent_message_chunk",
+                "msg": update(json!({"sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": t}}))}),
+            "steer" => json!({"seq": seq, "dir": "mux", "kind": "user_message",
+                "msg": {"text": t, "steer": true, "promptId": format!("lane-report-{seq}")}}),
+            "tool" => json!({"seq": seq, "dir": "in", "kind": "tool_call",
+                "msg": update(json!({"sessionUpdate": "tool_call", "toolCallId": t,
+                    "title": "Bash", "status": "completed"}))}),
+            other => panic!("{other}"),
+        });
+    }
+    out
+}
+
+#[test]
+fn a_steer_written_in_while_the_reply_streams_cuts_none_of_it() {
+    // 2026-11-28: a lane report steered in between "or you " and "send a stop reason," and the
+    // asker got only the sentence after it.
+    let task = "Thanks, please take one more PR.\n\n**Task:** make the test pass.\n\n- **Check \
+        the cause first.**\n- **Cover the class.**\n- **Stop condition:** the PR is merged, or you ";
+    let events = turn_events(&[
+        ("tool", "t1"),
+        ("text", task),
+        ("steer", "[lane] my part is done · turn 6, idle"),
+        ("text", "send a stop reason, by 00:30Z."),
+    ]);
+    let want = format!("{task}send a stop reason, by 00:30Z.");
+    assert_eq!(last_reply(&events).as_deref(), Some(want.trim()));
+}
+
+#[test]
+fn the_reply_is_the_words_after_the_last_tool_call_steers_or_not() {
+    // Words before a tool call are not the reply; a steer after the reply leaves it whole.
+    let events = turn_events(&[
+        ("text", "Looking."),
+        ("tool", "t1"),
+        ("text", "Done: merged."),
+        ("steer", "a late message"),
+    ]);
+    assert_eq!(last_reply(&events).as_deref(), Some("Done: merged."));
+    // A turn that ends on a tool call still reports its last words before it.
+    let events = turn_events(&[("text", "Sent it."), ("steer", "x"), ("tool", "t1")]);
+    assert_eq!(last_reply(&events).as_deref(), Some("Sent it."));
+    // A turn with no words at all has no reply.
+    let events = turn_events(&[("steer", "x"), ("tool", "t1")]);
+    assert_eq!(last_reply(&events), None);
+}
+
 fn test_hub() -> Arc<Hub> {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
@@ -590,7 +649,11 @@ async fn a_report_taken_for_a_lane_that_closes_before_it_goes_never_reaches_the_
     hub.kill(&lane, true).await.unwrap();
     hub.lane_hand_over(&lane.id, due).await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert_eq!(parent.meta().turn_count, 0, "the closed lane's report went in");
+    // Not `turn_count`: the lane's close hands its parent an exit record (`exit_notify.rs`), a
+    // turn of its own. The report's words are what must not arrive.
+    let records = hub.events(&parent.id, 0, 100_000).unwrap();
+    let went_in = records.iter().any(|r| r.msg.to_string().contains("last words"));
+    assert!(!went_in, "the closed lane's report went in");
     hub.kill(&parent, true).await.unwrap();
 }
 
@@ -870,4 +933,122 @@ async fn a_lane_still_waiting_on_its_own_work_wakes_its_idle_parent_once_at_the_
     for s in [&lane, &parent] {
         hub.kill(s, true).await.unwrap();
     }
+}
+
+/// A daemon restart: the links in memory are gone, the file is read back
+/// (`lane_links_file.rs`).
+fn restart_links(hub: &Arc<Hub>, path: &std::path::Path) -> usize {
+    assert!(crate::disk_writer::flush(std::time::Duration::from_secs(5)), "links not written");
+    assert!(path.exists(), "no links file");
+    hub.lane_links(|links| links.clear());
+    hub.lane_links_restore()
+}
+
+/// The two lanes of 2026-11-29 whose turns failed seconds after their daemon restarted: their
+/// starter heard nothing, since the link was in memory only. Read back from the file, the
+/// failed turn reaches the starter again.
+#[tokio::test]
+async fn a_lane_started_before_a_daemon_restart_still_reports_its_failed_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(super::links_file::FILE);
+    let hub = test_hub();
+    hub.lane_links_open(path.clone());
+    let start = || NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+    let parent = hub.new_session(start()).await.unwrap();
+    let lane = hub.new_session(start()).await.unwrap();
+    hub.lane_link(&parent.id, &lane.id, true);
+    assert_eq!(restart_links(&hub, &path), 1, "the link did not come back");
+    assert_eq!(hub.lane_report_parent(&lane.id).as_deref(), Some(parent.id.as_str()));
+    assert_eq!(hub.lane_links(|l| l.get(&lane.id).map(|l| l.asked)), Some(true));
+    // The lane's turn fails before its agent starts: its parent hears it.
+    lane.meta.lock().unwrap().turn_count = 1;
+    hub.lane_turn_started(&lane, None);
+    hub.lane_turn_ended(&lane, false, 1);
+    for _ in 0..150 {
+        if parent.meta().turn_count > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(parent.meta().turn_count, 1, "the failed turn never reached the starter");
+    for s in [&lane, &parent] {
+        hub.kill(s, true).await.unwrap();
+    }
+}
+
+/// The tag still never makes a link: a lane whose tag was removed or names another session
+/// while the daemon was down, or whose parent closed, is not linked again, and drops out of the
+/// file. A detach and a close take the link out of the file at once.
+#[tokio::test]
+async fn a_link_comes_back_only_while_its_tag_names_its_open_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(super::links_file::FILE);
+    let hub = test_hub();
+    hub.lane_links_open(path.clone());
+    let start = || NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+    let parent = hub.new_session(start()).await.unwrap();
+    let other = hub.new_session(start()).await.unwrap();
+    let [untagged, retagged, kept] = [
+        hub.new_session(start()).await.unwrap(),
+        hub.new_session(start()).await.unwrap(),
+        hub.new_session(start()).await.unwrap(),
+    ];
+    for lane in [&untagged, &retagged, &kept] {
+        hub.lane_link(&parent.id, &lane.id, false);
+    }
+    assert!(crate::disk_writer::flush(std::time::Duration::from_secs(5)));
+    // While the daemon is down: one tag removed, one changed to name another session.
+    hub.lane_links(|links| links.clear());
+    hub.set_tags(&untagged, None, &[TAG.to_owned()], None);
+    let set = serde_json::Map::from_iter([(TAG.to_owned(), json!(other.id))]);
+    hub.set_tags(&retagged, Some(&set), &[], None);
+    assert_eq!(hub.lane_links_restore(), 1, "only the lane still tagged with its parent");
+    assert_eq!(hub.lane_report_parent(&kept.id).as_deref(), Some(parent.id.as_str()));
+    assert_eq!(hub.lane_report_parent(&untagged.id), None);
+    assert_eq!(hub.lane_report_parent(&retagged.id), None, "a tag made a link");
+    // What did not come back left the file.
+    assert!(crate::disk_writer::flush(std::time::Duration::from_secs(5)));
+    let lanes: Vec<String> = super::links_file::read(&path).into_iter().map(|s| s.lane).collect();
+    assert_eq!(lanes, vec![kept.id.clone()]);
+    // A detach takes it out of the file: nothing comes back after the next restart.
+    hub.lane_detach(&kept).unwrap();
+    assert_eq!(restart_links(&hub, &path), 0, "a detached lane came back");
+    // A closed parent: its lane is not linked again.
+    hub.lane_link(&parent.id, &kept.id, false);
+    assert!(crate::disk_writer::flush(std::time::Duration::from_secs(5)));
+    hub.lane_links(|links| links.clear());
+    hub.kill(&parent, true).await.unwrap();
+    assert_eq!(hub.lane_links_restore(), 0, "a lane came back to a closed parent");
+    for s in [&other, &untagged, &retagged, &kept] {
+        hub.kill(s, true).await.unwrap();
+    }
+}
+
+#[test]
+fn the_links_file_reads_back_what_it_wrote_and_nothing_from_a_bad_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(super::links_file::FILE);
+    let mut links = BTreeMap::new();
+    links.insert("l1".to_owned(), Link { parent: "p".into(), asked: true, ..Link::default() });
+    let file = json!({"links": super::links_file::saved(&links)});
+    std::fs::write(&path, file.to_string()).unwrap();
+    let got = super::links_file::read(&path);
+    assert_eq!((got[0].lane.as_str(), got[0].parent.as_str(), got[0].asked), ("l1", "p", true));
+    std::fs::write(&path, b"{not json").unwrap();
+    assert!(super::links_file::read(&path).is_empty());
+    assert!(super::links_file::read(&dir.path().join("missing.json")).is_empty());
+}
+
+#[test]
+fn a_report_of_one_sentence_says_it_once() {
+    let once = Report { reply: "I'll wait for both background tasks.".into(), ..report(2, &[]) };
+    assert_eq!(once.text(), "[lane] I'll wait for both background tasks. · turn 2, idle");
+    let more = Report {
+        reply: "Fixed the crash. The retry now waits for the socket.".into(),
+        ..report(4, &[])
+    };
+    assert_eq!(
+        more.text(),
+        "[lane] Fixed the crash. · turn 4, idle\nFixed the crash. The retry now waits for the socket."
+    );
 }

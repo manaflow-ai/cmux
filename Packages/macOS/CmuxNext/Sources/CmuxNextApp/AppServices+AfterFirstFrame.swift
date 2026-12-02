@@ -47,6 +47,7 @@ extension AppServices {
         }
         DaemonClosedHistory.emptyAgentHomeTrash()
         CloudMachineUpdates.start(self)
+        cloud.agentCredentials.resendOnNewLinks { [machines = self.machines] in machines.cloud.map { .init(machine: $0.machineID, handshake: CloudMachineUpdates.handshake($0, machines: machines)) } }
         autoArchive.start()
         workspaceHibernation.start()
         ssh.start()
@@ -61,7 +62,7 @@ extension AppServices {
             }
         }
         memoryPressure.refresh()
-        if let previous = crashRecovery.recovery.previous, previous.wasLikelyOOM {
+        if crashRecovery.recovery.likelyOOM, let previous = crashRecovery.recovery.previous {
             Task.detached(priority: .utility) {
                 let current = MemoryPressureSnapshot.current()
                 let priorFootprint = previous.context?.footprintMegabytes ?? current.footprintMegabytes

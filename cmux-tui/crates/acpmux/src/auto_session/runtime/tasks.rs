@@ -39,6 +39,8 @@ pub(super) struct Ctx<C> {
     pub commands: Commands,
     pub clock: Arc<dyn WallClock>,
     pub importer: Arc<dyn SessionImporter>,
+    /// The chats' live folder sync (`live.rs`), which an import waits on.
+    pub live: Option<Arc<dyn super::live::LiveSync>>,
 }
 
 impl<C> Clone for Ctx<C> {
@@ -50,6 +52,7 @@ impl<C> Clone for Ctx<C> {
             commands: self.commands.clone(),
             clock: self.clock.clone(),
             importer: self.importer.clone(),
+            live: self.live.clone(),
         }
     }
 }
@@ -78,7 +81,11 @@ fn harness_name(harness: &str) -> String {
 
 /// The error a request gets when the store refused or did not answer.
 pub(super) fn cloud_error(error: &AutoCloudError) -> RpcError {
-    let reason = error.code().map_or("auto.unreachable", |code| code.as_str());
+    let reason = match error.code() {
+        Some(code) => code.as_str(),
+        None if error.sign_in_problem().is_some() => super::moves::SIGNED_OUT,
+        None => "auto.unreachable",
+    };
     RpcError::new(-32000, format!("{reason}: {error}"))
         .with_data(json!({"reason": reason, "retryable": error.retryable()}))
 }
@@ -351,6 +358,12 @@ impl<C: AutoCloud + 'static> Ctx<C> {
                 view.holder, view.epoch
             )));
         }
+        // The chat is this machine's again: its live sync ends before the import changes the
+        // folder. The loop asks the same once it reads this view; a second stop does nothing.
+        if let Some(live) = &self.live {
+            live.set(id, None);
+            live.settled(id).await;
+        }
         self.importer.import(&view, reason).await
     }
 }
@@ -361,16 +374,6 @@ pub(super) fn row(hub: &Hub, id: &str) -> Value {
     crate::auto_session::record::AutoRecord::row_of(record.as_ref())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_harness_name_is_what_the_store_takes() {
-        assert_eq!(harness_name("claude"), "claude");
-        assert_eq!(harness_name("Claude Code"), "claudecode");
-        assert_eq!(harness_name("-odd"), "agent");
-        assert_eq!(harness_name(""), "agent");
-        assert_eq!(harness_name(&"x".repeat(40)).len(), 32);
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "tasks_tests.rs"]
+mod tests;

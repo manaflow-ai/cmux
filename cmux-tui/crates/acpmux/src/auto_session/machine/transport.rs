@@ -7,8 +7,10 @@
 //!
 //! The store takes a VM install for a machine: its holder is `vm:<that machine>`
 //! ([`MachineCloud::holder`]) and it reaches only chats that machine holds. The routes that are
-//! the owner's (the Auto machine setting, `PUT`, `POST`, the list, `wait`, a send to the inbox,
-//! `keep`) are refused here as the store would refuse them, without a request.
+//! the owner's (the Auto machine setting, `PUT`, `POST`, the list, `wait`, a send to the inbox)
+//! are refused here as the store would refuse them, without a request. `keep` and `move` go out:
+//! the store takes them from the machine that holds the chat, for the agent of a chat that runs
+//! there.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -19,10 +21,10 @@ use cmux_auto_session::cloud::{AutoCloud, AutoCloudError, CloudResult};
 use cmux_auto_session::wire::{
     Assignment, Assignments, CreateRequest, EventsAppend, EventsAppended, EventsPage, Fence,
     Holder, InboxAck, InboxMessage, InboxPage, InboxPost, InboxPosted, LeaseAnswer, LeaseRequest,
-    MachineSetting, PutRequest, SessionAnswer, SessionList, SessionView, SnapshotAnswer,
-    SnapshotPost, SnapshotPosted,
+    MachineSetting, MoveRequest, PutRequest, SessionAnswer, SessionList, SessionView,
+    SnapshotAnswer, SnapshotPost, SnapshotPosted,
 };
-use cmux_host::cloud::auto_session::{Call, Kind, SOCKET};
+use cmux_host::cloud::auto_session::{Call, Kind, PAUSING_CODE, SOCKET, pausing_line};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -34,6 +36,9 @@ pub const SOCKET_ENV: &str = "ACPMUX_CLOUD_AUTO_SESSION_SOCKET";
 /// How long past the call's own bound the daemon waits for the reply line: the agent may mint a
 /// bearer first.
 const REPLY_MARGIN: Duration = Duration::from_secs(20);
+
+/// How long [`MachineCloud::pausing`] waits for the agent: the pause waits on it.
+pub const PAUSING_BOUND: Duration = Duration::from_secs(1);
 
 /// The agent's Auto mode socket: [`SOCKET_ENV`], else cmux-host's path.
 pub fn socket_path() -> PathBuf {
@@ -74,6 +79,22 @@ impl MachineCloud {
             Some(machine) => Ok(Holder::vm(machine)),
             None => Err(AutoCloudError::decoding("the Cloud agent did not name its machine")),
         }
+    }
+
+    /// Tells the agent the machine is about to pause, so it ends the `assignments` wait it holds
+    /// at the store and sends none until the resume: the store's answer would arrive mid-pause
+    /// and wake the machine (cmux-host `auto_session_server.rs`, "A pause"). The agent's reply,
+    /// or `None` when it has no socket or did not answer within [`PAUSING_BOUND`].
+    pub async fn pausing(&self) -> Option<Value> {
+        let told = async {
+            let mut stream = tokio::net::UnixStream::connect(&self.socket).await.ok()?;
+            stream.write_all(format!("{}\n", pausing_line()).as_bytes()).await.ok()?;
+            let mut reply = Vec::new();
+            let mut reader = tokio::io::BufReader::new(stream.take(64 * 1024));
+            reader.read_until(b'\n', &mut reply).await.ok()?;
+            serde_json::from_slice(&reply).ok()
+        };
+        tokio::time::timeout(PAUSING_BOUND, told).await.ok().flatten()
     }
 
     /// One call. `Ok` is a reply with `ok: true`.
@@ -275,8 +296,15 @@ impl AutoCloud for MachineCloud {
         Ok(answer.session)
     }
 
-    async fn keep(&self, _id: &str, _keep_in_cloud: bool) -> CloudResult<SessionView> {
-        owners()
+    async fn keep(&self, id: &str, keep_in_cloud: bool) -> CloudResult<SessionView> {
+        let body = serde_json::json!({ "keepInCloud": keep_in_cloud });
+        let answer: SessionAnswer = self.write(Kind::Keep, id, &body).await?;
+        Ok(answer.session)
+    }
+
+    async fn move_(&self, id: &str, request: &MoveRequest) -> CloudResult<SessionView> {
+        let answer: SessionAnswer = self.write(Kind::Move, id, request).await?;
+        Ok(answer.session)
     }
 
     async fn assignments(&self, timeout_ms: u64) -> CloudResult<Vec<Assignment>> {
@@ -284,7 +312,8 @@ impl AutoCloud for MachineCloud {
         let reply = self.exchange(&call).await?;
         // The machine resumed while the store held the wait. The agent ended it so the daemon
         // asks again at once: nothing was lost, there is only nothing to report from this one.
-        if agent_code(&reply) == Some("auto.resumed") {
+        // The machine is about to pause: the agent sent nothing, and the daemon asks again.
+        if matches!(agent_code(&reply), Some("auto.resumed" | PAUSING_CODE)) {
             return Ok(Vec::new());
         }
         let answer: Assignments = body_of(&call, read_reply(reply)?)?;

@@ -32,30 +32,6 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public var retry: Retry?
     /// Tool calls drawn by something else (the subagent row that a spawn call started).
     public var hiddenToolCalls: Set<String> = []
-    /// A message this phone sent that the Mac has not recorded yet: drawn at once as the
-    /// person's bubble (``AgentChatStore/send(prompt:attachments:steer:denyingPermission:)``),
-    /// replaced in place by the Mac's turn when its `user_message` comes. Nil for every turn the
-    /// Mac recorded.
-    public var localSend: LocalSend?
-
-    public enum LocalSend: String, Hashable, Sendable, Codable {
-        /// On its way (held while the link comes back): drawn as sent, with nothing under it.
-        case sending
-        /// It could not reach the Mac within ``AgentChatStore/sendDeadline``: one quiet line under
-        /// the bubble, and a tap sends it again under the same id.
-        case notSent
-    }
-
-    /// The key the turn's rows were drawn under before the Mac named the turn: the bubble this phone
-    /// drew as it sent (`localSend`) keeps its rows when the Mac's turn takes its place, so the
-    /// bubble is never taken out and put in again.
-    public var localKey: String?
-
-    /// What the transcript keys the turn's own rows by (its prompt bubble, working line, footer).
-    public var rowKey: String { localKey ?? id }
-
-    /// Drawn as sent, not yet recorded on the Mac.
-    public var isUnconfirmed: Bool { localSend != nil }
 
     public init(id: String, prompt: String, promptID: String? = nil, attachments: [AgentAttachment] = [], promptAt: Date) {
         self.id = id
@@ -146,33 +122,6 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
-/// A phone-authored message that has not yet been acknowledged by the Mac. A steer is kept
-/// separately from its recorded turn so a store replacement can resend it with the same intent.
-public struct WaitingMessage: Hashable, Sendable {
-    public var prompt: String
-    public var promptID: String
-    public var attachments: [AgentAttachment]
-    public var promptAt: Date
-    public var localSend: AgentTurn.LocalSend
-    public var steer: Bool
-
-    public init(prompt: String, promptID: String, attachments: [AgentAttachment] = [], promptAt: Date,
-                localSend: AgentTurn.LocalSend, steer: Bool = false) {
-        self.prompt = prompt
-        self.promptID = promptID
-        self.attachments = attachments
-        self.promptAt = promptAt
-        self.localSend = localSend
-        self.steer = steer
-    }
-
-    init(turn: AgentTurn, steer: Bool = false) {
-        self.init(prompt: turn.prompt, promptID: turn.promptID ?? turn.id,
-                  attachments: turn.attachments, promptAt: turn.promptAt,
-                  localSend: turn.localSend ?? .sending, steer: steer)
-    }
-}
-
 public enum TurnItem: Hashable, Sendable, Codable, Identifiable {
     case message(id: String, markdown: String)
     case thought(id: String, text: String)
@@ -244,10 +193,6 @@ public final class AgentChatStore {
     public private(set) var summary: AgentSessionSummary
     public private(set) var turns: [AgentTurn] = []
     public private(set) var queue: [QueuedPrompt] = []
-    /// Messages on their way to the Mac, oldest first: each shows at once (with files, its
-    /// upload's progress) until the Mac echoes or queues it (`userMessage`, `queued`) or it comes
-    /// back to the composer (`promptNotSent`).
-    public private(set) var outgoing: [OutgoingMessage] = []
     public private(set) var availableCommands: [ACPAvailableCommand] = []
     public private(set) var configOptions: [ACPConfigOption] = []
     public private(set) var models: [ACPModelInfo] = []
@@ -275,8 +220,7 @@ public final class AgentChatStore {
     /// The source is still reading the chat's history from the Mac
     /// (``AgentSessionSource/loadsHistory``, then ``AgentSessionEvent/historyLoading(_:)``). With no
     /// turns yet the chat shows a loading state, never the empty new-chat screen; with turns it
-    /// shows them (kept from before) and says nothing while it catches up (Leo, 2026-11-24:
-    /// "they dont need to know that it's updating before they KNOW it's updating").
+    /// shows them (kept from before) and says it is updating.
     public private(set) var isLoadingHistory = false
     /// The first message this phone is sending has not shown in the transcript yet (New Task):
     /// the chat still says it is starting. Read live: the source's note goes once the send ends.
@@ -459,13 +403,6 @@ public final class AgentChatStore {
     /// Set by the composer when it took its place without motion (the chat opened on its
     /// history): the bottom stack's next height lands at once too (then cleared).
     @ObservationIgnored var placeBottomStackInstantly = false
-    /// Set by the composer when its draft gained or lost a line: the bottom stack's next
-    /// height change moves on `ComposerLineMotion` (then cleared).
-    @ObservationIgnored var lineMotionPending = false
-    #if os(iOS)
-    /// The new-chat entrance (`NewChatEntrance`) plays once per chat: which parts already did.
-    @ObservationIgnored var newChatEntrance = NewChatEntrance.Played()
-    #endif
     private var currentMessageID: String?
     /// Retained output belongs to the failed attempt, even when chunks carry no message ID.
     private var startsNewAttempt = false
@@ -482,197 +419,24 @@ public final class AgentChatStore {
     /// grid card and the subagent screens share them).
     @ObservationIgnored public let diffs = ChatDiffCache()
 
-    /// Says when a dropped chat may show its line, or a chat with nothing kept its slow-load
-    /// words (after 10 s); kept rows stay on screen the whole time, and a catch-up over them
-    /// shows no line (``connectionLine``).
+    /// Says when a dropped or catching-up chat may show its line (after 10 s);
+    /// its rows stay on screen the whole time.
     @ObservationIgnored public let quietStatus: QuietStatusGate
 
-    /// The chat's one quiet line by the composer. A link that is down or catching up draws
-    /// nothing, however long it takes: the kept rows stay, sends show at once and wait for it
-    /// (Leo, 2026-11-22: "i dont wanna see connecting to cosmic-gray... with the spinner, i want
-    /// it to just work"). Only a call that still could not reach the Mac after
-    /// ``sendDeadline`` says so, here, until the next send or the link is back. A message that
-    /// could not go says so on its own bubble instead (``AgentTurn/LocalSend/notSent``).
+    /// The chat's one quiet status line by the composer: nil while live and for the first
+    /// ``QuietStatusGate/threshold`` of an outage or a catch-up (the kept rows show
+    /// meanwhile), then what it waits for. A chat with nothing kept shows its loading state
+    /// instead (``AgentChatLoadingState``).
     public var connectionLine: String? {
-        unreachable ? String(localized: "mobile.agentChat.couldntReach", defaultValue: "Couldn't reach \(summary.macName). Try again in a moment.", bundle: .module) : nil
+        guard quietStatus.isShown, hasTurns else { return nil }
+        if summary.status == .disconnected { return "Connecting to \(summary.macName)…" }
+        return isLoadingHistory ? "Updating…" : nil
     }
 
-    // MARK: Sends before the Mac has them
-
-    /// How long a message or a call may wait for the Mac before the chat says it did not go.
-    public static let sendDeadline: Duration = .seconds(60)
-    /// What a source reports for a message or call that could not reach the Mac within
-    /// ``sendDeadline``. Never drawn as it is: the bubble says "Not sent", a call sets ``unreachable``.
-    public static let unreachableNotice = "Couldn't reach your Mac."
-    /// A call could not reach the Mac past ``sendDeadline`` (``connectionLine``).
-    public private(set) var unreachable = false
-    /// The id of the bubble drawn for `promptID` until the Mac's turn replaces it.
-    nonisolated static func localTurnID(_ promptID: String) -> String { "local-\(promptID)" }
-    /// Each waiting message's deadline (``sendDeadline``), by prompt id.
-    @ObservationIgnored private var sendDeadlines: [String: Task<Void, Never>] = [:]
-    /// The clock a send's deadline runs on (tests use a short one).
-    @ObservationIgnored var sendDeadlineOverride: Duration?
-    /// The clock the deadlines wait on (a test drives its own).
-    @ObservationIgnored var sendClock: any Clock<Duration> = ContinuousClock()
-
-    /// Draws a message the moment it is sent: as a steer in the running turn, else as a new turn
-    /// of its own. One that will queue behind a running turn shows in the queue once the Mac has it.
-    private func showSent(_ text: String, attachments: [AgentAttachment], promptID: String, steer: Bool) {
-        unreachable = false
-        let id = Self.localTurnID(promptID)
-        if let index = turns.firstIndex(where: { $0.id == id }) {
-            turns[index].localSend = .sending
-        } else if steer, let index = lastRecordedIndex, turns[index].status == .running {
-            guard !turns[index].items.contains(where: { if case .steer(let m) = $0 { m.promptID == promptID } else { false } }) else { return }
-            turns[index].items.append(.steer(SteeredMessage(promptID: promptID, text: text, attachments: attachments, at: Date())))
-        } else if lastRecordedIndex.map({ turns[$0].status != .running }) ?? true {
-            var turn = AgentTurn(id: id, prompt: text, promptID: promptID, attachments: attachments, promptAt: Date())
-            turn.localSend = .sending
-            turns.append(turn)
-            justSent = (id, ProcessInfo.processInfo.systemUptime)
-        } else {
-            return
-        }
-        revision &+= 1
-        refreshDerived()
-        armSendDeadline(promptID)
-    }
-
-    /// The newest turn the Mac recorded (not one of this phone's waiting bubbles).
-    private var lastRecordedIndex: Int? { turns.lastIndex { $0.localSend == nil } }
-
-    private func armSendDeadline(_ promptID: String) {
-        sendDeadlines[promptID]?.cancel()
-        let wait = sendDeadlineOverride ?? Self.sendDeadline
-        let clock = sendClock
-        // A bounded wait on the injected clock, ended by the Mac having the message (`landed`).
-        sendDeadlines[promptID] = Task { [weak self] in
-            do { try await clock.sleep(for: wait) } catch { return }
-            guard !Task.isCancelled else { return }
-            self?.markNotSent(promptID)
-        }
-    }
-
-    /// The Mac has the message (its record, or its place in the queue): its deadline ends.
-    private func landed(_ promptID: String) {
-        sendDeadlines.removeValue(forKey: promptID)?.cancel()
-    }
-
-    /// The message did not reach the Mac in time: its bubble says so (a steer moves to a bubble of its own).
-    private func markNotSent(_ promptID: String) {
-        sendDeadlines.removeValue(forKey: promptID)?.cancel()
-        let id = Self.localTurnID(promptID)
-        if let index = turns.firstIndex(where: { $0.id == id }) {
-            guard turns[index].localSend != .notSent else { return }
-            turns[index].localSend = .notSent
-        } else if let index = turns.indices.last(where: { index in
-            turns[index].items.contains { if case .steer(let m) = $0 { m.promptID == promptID } else { false } }
-        }),
-                  let item = turns[index].items.firstIndex(where: { if case .steer(let m) = $0 { m.promptID == promptID } else { false } }),
-                  case .steer(let message) = turns[index].items[item] {
-            turns[index].items.remove(at: item)
-            var turn = AgentTurn(id: id, prompt: message.text, promptID: promptID, attachments: message.attachments, promptAt: message.at)
-            turn.localSend = .notSent
-            turns.append(turn)
-        } else {
-            return
-        }
-        revision &+= 1
-        refreshDerived()
-    }
-
-    /// Whether `promptID` is drawn as one of this phone's waiting messages (a bubble or a steer).
-    private func showsLocally(_ promptID: String) -> Bool {
-        if turns.contains(where: { $0.id == Self.localTurnID(promptID) }) { return true }
-        return turns.contains { turn in
-            turn.items.contains { if case .steer(let m) = $0 { m.promptID == promptID } else { false } }
-        }
-    }
-
-    /// Takes the waiting bubble (or steer) for `promptID` away (the Mac refused it, or queued it).
-    private func dropLocal(_ promptID: String) {
-        landed(promptID)
-        turns.removeAll { $0.id == Self.localTurnID(promptID) }
-        for index in turns.indices {
-            turns[index].items.removeAll { if case .steer(let m) = $0 { m.promptID == promptID } else { false } }
-        }
-    }
-
-    /// Takes this phone's waiting bubbles off the end of ``turns`` (they are always last), to go
-    /// back after a turn the Mac recorded.
-    private func takeWaitingBubbles() -> [AgentTurn] {
-        guard turns.last?.localSend != nil else { return [] }
-        let start = (turns.lastIndex { $0.localSend == nil } ?? -1) + 1
-        let waiting = Array(turns[start...])
-        turns.removeSubrange(start...)
-        return waiting
-    }
-
-    /// Messages drawn at once that the Mac has not recorded yet, oldest first: a store built in
-    /// this one's place sends them (``AgentSessionDirectory``).
-    public var waitingMessages: [WaitingMessage] {
-        var waiting: [WaitingMessage] = []
-        var carriedIDs: Set<String> = []
-        for turn in turns {
-            if let local = turn.localSend, let promptID = turn.promptID,
-               !deletedSends.contains(promptID), carriedIDs.insert(promptID).inserted {
-                waiting.append(WaitingMessage(prompt: turn.prompt, promptID: promptID,
-                                              attachments: turn.attachments, promptAt: turn.promptAt,
-                                              localSend: local))
-            }
-            for item in turn.items {
-                guard case .steer(let message) = item, !seenPromptIDs.contains(message.promptID),
-                      !deletedSends.contains(message.promptID), carriedIDs.insert(message.promptID).inserted else { continue }
-                waiting.append(WaitingMessage(prompt: message.text, promptID: message.promptID,
-                                              attachments: message.attachments, promptAt: message.at,
-                                              localSend: .sending, steer: true))
-            }
-        }
-        return waiting
-    }
-
-    /// Draws and sends the messages a replaced store was still sending (``waitingMessages``), each
-    /// under its own id as a resend, so the Mac runs one that did arrive only once.
-    public func adoptWaiting(_ waiting: [WaitingMessage]) {
-        for turn in waiting {
-            let promptID = turn.promptID
-            guard !seenPromptIDs.contains(promptID) else { continue }
-            if turn.localSend == .notSent {
-                // A message that already failed keeps its bubble and its retry; nothing sends it
-                // until the person taps (a late echo from the Mac still replaces it).
-                var failed = AgentTurn(id: Self.localTurnID(promptID), prompt: turn.prompt, promptID: promptID,
-                                       attachments: turn.attachments, promptAt: turn.promptAt)
-                failed.localSend = .notSent
-                turns.append(failed)
-                revision &+= 1
-                refreshDerived()
-                continue
-            }
-            source.send(.prompt(text: turn.prompt, attachments: turn.attachments, steer: turn.steer, promptID: promptID, resend: true))
-            showSent(turn.prompt, attachments: turn.attachments, promptID: promptID, steer: turn.steer)
-        }
-    }
-
-    /// Sends a "Not sent" message again, under its own id (the Mac runs an id once).
-    public func sendAgain(turnID: String) {
-        guard let index = turns.firstIndex(where: { $0.id == turnID }), turns[index].localSend == .notSent,
-              let promptID = turns[index].promptID else { return }
-        let turn = turns[index]
-        turns[index].localSend = .sending
-        unreachable = false
-        clientError = nil
-        revision &+= 1
-        refreshDerived()
-        armSendDeadline(promptID)
-        source.send(.prompt(text: turn.prompt, attachments: turn.attachments, steer: false, promptID: promptID, resend: true))
-    }
-
-    /// Feeds ``quietStatus`` from the link state: the session's own status, or a source that can't
-    /// reach its Mac (``loadingText`` says "Connecting" for either once the bound passes). A
-    /// history still loading on a live link does not feed it: its spinner says nothing, since a
-    /// waiting word there is the limbo Leo asked to drop (2026-11-24, #54994).
+    /// Feeds ``quietStatus`` from the link and history state: the session's own status, a source
+    /// that can't reach its Mac, or a history still loading.
     private func updateQuietStatus() {
-        quietStatus.update(down: summary.status == .disconnected || source.isOffline)
+        quietStatus.update(down: summary.status == .disconnected || source.isOffline || isLoadingHistory)
     }
 
     public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate()) {
@@ -681,7 +445,7 @@ public final class AgentChatStore {
         self.isLoadingHistory = source.loadsHistory
         self.isStarting = source.isStarting
         self.quietStatus = quietStatus
-        quietStatus.update(down: source.summary.status == .disconnected || source.isOffline)
+        quietStatus.update(down: source.summary.status == .disconnected || source.isOffline || source.loadsHistory)
         // What the source already holds (a kept transcript) goes in now, so the chat's first
         // frame draws it; the rest streams in.
         let (head, stream) = source.eventsWithHead()
@@ -701,6 +465,7 @@ public final class AgentChatStore {
         task?.cancel()
         chunkFlush?.cancel()
         spill?.discard()
+        for window in subagentSpills.values { window.rows.discard() }
     }
 
     // MARK: Derived state
@@ -730,8 +495,7 @@ public final class AgentChatStore {
 
     /// `lastTurnOnly`: only the newest turn changed (streamed text).
     private func refreshDerived(lastTurnOnly: Bool = false) {
-        // The newest turn the Mac recorded: a bubble still on its way is not a turn yet.
-        let last = lastRecordedIndex.map { turns[$0] }
+        let last = turns.last
         assign(\.hasTurns, !turns.isEmpty)
         assign(\.isRunning, last?.status == .running)
         assign(\.firstPrompt, spilledFirstPrompt ?? turns.first?.prompt)
@@ -812,6 +576,8 @@ public final class AgentChatStore {
     nonisolated static func isTextChunk(_ event: AgentSessionEvent) -> Bool {
         switch event {
         case .update(.agentMessageChunk), .update(.agentThoughtChunk): true
+        // A subagent's tokens too: its open transcript redraws once per frame, not per token.
+        case .subagentUpdate(_, .agentMessageChunk), .subagentUpdate(_, .agentThoughtChunk): true
         default: false
         }
     }
@@ -825,6 +591,12 @@ public final class AgentChatStore {
                 out[out.count - 1] = .update(.agentMessageChunk(text: text + more, messageId: id))
             case (.update(.agentThoughtChunk(let text))?, .update(.agentThoughtChunk(let more))):
                 out[out.count - 1] = .update(.agentThoughtChunk(text: text + more))
+            case (.subagentUpdate(let agent, .agentMessageChunk(let text, let id))?,
+                  .subagentUpdate(let nextAgent, .agentMessageChunk(let more, let nextID))) where agent == nextAgent && id == nextID:
+                out[out.count - 1] = .subagentUpdate(subagentID: agent, .agentMessageChunk(text: text + more, messageId: id))
+            case (.subagentUpdate(let agent, .agentThoughtChunk(let text))?, .subagentUpdate(let nextAgent, .agentThoughtChunk(let more)))
+                where agent == nextAgent:
+                out[out.count - 1] = .subagentUpdate(subagentID: agent, .agentThoughtChunk(text: text + more))
             default:
                 out.append(chunk)
             }
@@ -864,13 +636,6 @@ public final class AgentChatStore {
         resendable = nil
         let promptID = resend ?? UUID().uuidString.lowercased()
         keepSent(attachments, promptID: promptID)
-        // Every message shows the moment Send is tapped, not when the Mac's echo comes back
-        // (Leo, 2026-11-24: "i think the send loading is... hm. i think we can maybe be more
-        // optimistic sometimes. it is a bit slow on ios."). A text-only one draws as a quiet
-        // pending bubble; the transcript's own copy takes its place at the echo.
-        if !outgoing.contains(where: { $0.id == promptID }) {
-            outgoing.append(OutgoingMessage(id: promptID, text: text, attachments: attachments))
-        }
         // One of the agent's own slash commands waits for the turn and runs as its own.
         let steers = steer && !Self.commandWaitsForTurn(text, harness: summary.harness, commands: availableCommands)
         #if DEBUG && os(iOS)
@@ -878,19 +643,6 @@ public final class AgentChatStore {
         #endif
         source.send(.prompt(text: text, attachments: attachments, steer: steers,
                             promptID: promptID, resend: resend != nil))
-        // Drawn now, before the Mac answers: the chat feels connected while the link comes back.
-        if !source.isReadOnly { showSent(text, attachments: attachments, promptID: promptID, steer: steers) }
-    }
-
-    /// The row key of the turn the last send drew and when: its rows settle in on the send's
-    /// motion instead of fading in, in every transcript that shows them first within a moment.
-    @ObservationIgnored private var justSent: (key: String, at: TimeInterval)?
-
-    /// The row key of the turn drawn as sent within the last second (nil when there is none).
-    /// Every transcript showing this store reads it; each shows a row as new only once.
-    func justSentRowKey(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
-        guard let justSent, now - justSent.at < 1 else { return nil }
-        return justSent.key
     }
 
     #if DEBUG && os(iOS)
@@ -916,9 +668,6 @@ public final class AgentChatStore {
     /// never sent again under that id.
     private func reached(_ promptID: String) {
         seenPromptIDs.insert(promptID)
-        // It shows in the transcript or the queue now: its pending copy goes (a queued or
-        // replayed prompt has no `userMessage` echo yet).
-        if outgoing.contains(where: { $0.id == promptID }) { outgoing.removeAll { $0.id == promptID } }
         guard let pending = resendable, pending.promptID == promptID else { return }
         resendable = nil
         let draft = returnedDraft?.promptID == promptID ? returnedDraft : nil
@@ -1189,33 +938,6 @@ public final class AgentChatStore {
     }
 
     /// Resume (the Mac's Resume over a paused queue): acpmux runs the held prompts again.
-    /// Stops a message on its way, at any stage (uploading, waiting for the link or a retry,
-    /// being written): it comes back to the composer (`promptNotSent`) to edit and send again,
-    /// as a new message.
-    public func cancelSend(promptID: String) {
-        stoppedSends.insert(promptID)
-        source.send(.cancelSend(promptID: promptID))
-    }
-
-    /// Deletes a message on its way: its row goes now and nothing comes back to the composer.
-    public func deleteSend(promptID: String) {
-        deletedSends.insert(promptID)
-        outgoing.removeAll { $0.id == promptID }
-        dropLocal(promptID)
-        source.send(.deleteSend(promptID: promptID))
-    }
-
-    /// Send now: a message waiting on a retry goes at once.
-    public func retrySend(promptID: String) {
-        source.send(.retrySend(promptID: promptID))
-    }
-
-    /// Messages the person stopped: one that comes back is sent again as a new message (a
-    /// stopped one may have been taken off the Mac's queue under its id).
-    @ObservationIgnored private var stoppedSends: Set<String> = []
-    /// Messages the person deleted: one that comes back anyway is dropped.
-    @ObservationIgnored private var deletedSends: Set<String> = []
-
     public func resumeQueue() {
         guard queuePaused else { return }
         source.send(.resumeQueue)
@@ -1304,7 +1026,7 @@ public final class AgentChatStore {
         if gapFiller != nil { noteNewer(event) }
         switch event {
         case .turnRetried(let previousTurnID, let turnID):
-            guard let index = lastRecordedIndex, turns[index].id == previousTurnID,
+            guard let index = turns.indices.last, turns[index].id == previousTurnID,
                   turns[index].status == .failed else { break }
             // Keep the original input and partial work: the daemon may continue a cut turn.
             // Its new user_message is an attempt, not another user-authored turn.
@@ -1331,15 +1053,7 @@ public final class AgentChatStore {
             #endif
             retryRequested = false
             currentMessageID = nil
-            outgoing.removeAll { $0.id == promptId }
             reached(promptId)
-            // The Mac's record of a message drawn at once: its turn takes the bubble's place.
-            landed(promptId)
-            // This phone's waiting bubbles stay after the Mac's turns, in the order sent.
-            var waiting = takeWaitingBubbles()
-            let shown = waiting.first { $0.id == Self.localTurnID(promptId) }
-            waiting.removeAll { $0.id == Self.localTurnID(promptId) }
-            defer { if !waiting.isEmpty { turns += waiting } }
             if gapFiller != nil { gapLeftQueue.insert(promptId) }
             // A steer into a running turn shares its id: only the message that opened the turn is its prompt.
             promptedTurnID = nil
@@ -1359,26 +1073,22 @@ public final class AgentChatStore {
                 // A steer the turn ended before the agent read it runs as this turn's prompt, under
                 // its own id (acpmux `steer_end.rs`): it draws once, here, not also as a steer in
                 // the turn before.
-                if let last = lastRecordedIndex {
+                if let last = turns.indices.last {
                     turns[last].items.removeAll { if case .steer(let m) = $0 { m.promptID == promptId } else { false } }
                 }
-                let sent = Self.sentAttachments(sentAttachments[promptId], recorded: attachments)
                 promptedTurnID = turnId
                 startsNewAttempt = false
-                var turn = AgentTurn(id: turnId, prompt: text, promptID: promptId, attachments: sent, promptAt: at)
-                // The prompt this phone drew as it sent it: this turn keeps that bubble's rows.
-                turn.localKey = shown?.id
-                turns.append(turn)
+                turns.append(AgentTurn(id: turnId, prompt: text, promptID: promptId,
+                                       attachments: Self.sentAttachments(sentAttachments[promptId], recorded: attachments),
+                                       promptAt: at))
             }
             // The turn holds them now.
             sentAttachments[promptId] = nil
         case .queued(let text, let promptId, _):
             reached(promptId)
-            // Queued on the Mac: the queue shows it, not a bubble of its own.
-            dropLocal(promptId)
             // A steer that lost a stop race waits in the queue now (the Mac's `dropDeferredSteer`):
             // it is drawn there, not also in the turn it missed.
-            if let last = lastRecordedIndex {
+            if let last = turns.indices.last {
                 turns[last].items.removeAll { if case .steer(let m) = $0 { m.promptID == promptId } else { false } }
             }
             queue.append(QueuedPrompt(id: promptId, text: text))
@@ -1399,7 +1109,7 @@ public final class AgentChatStore {
             }
             setStatus(.running)
         case .retrying(let attempt, let maxAttempts, let status):
-            guard let index = lastRecordedIndex, turns[index].status == .running else { return }
+            guard let index = turns.indices.last, turns[index].status == .running else { return }
             turns[index].retry = AgentTurn.Retry(attempt: attempt, maxAttempts: maxAttempts, status: status)
         case .turnSeq(let turnId, let seq):
             turnSeqs[turnId] = seq
@@ -1454,7 +1164,7 @@ public final class AgentChatStore {
             // The model answered: the retry is over.
             switch update {
             case .agentMessageChunk, .agentThoughtChunk, .toolCall:
-                if let index = lastRecordedIndex, turns[index].retry != nil { turns[index].retry = nil }
+                if let index = turns.indices.last, turns[index].retry != nil { turns[index].retry = nil }
             default:
                 break
             }
@@ -1495,7 +1205,7 @@ public final class AgentChatStore {
                 }
                 return .permission(record)
             }
-            setStatus(lastRecordedIndex.map { turns[$0].status } == .running ? .running : .idle)
+            setStatus(turns.last?.status == .running ? .running : .idle)
         case .elevationRequest(let ask):
             pendingElevation = ask
             sendingElevation = false
@@ -1504,7 +1214,7 @@ public final class AgentChatStore {
             guard pendingElevation?.id == id else { break }
             pendingElevation = nil
             sendingElevation = false
-            setStatus(lastRecordedIndex.map { turns[$0].status } == .running ? .running : .idle)
+            setStatus(turns.last?.status == .running ? .running : .idle)
         case .questionAnswered(let questionId, let answer):
             decidedAsks.insert(questionId)
             updateItems { item in
@@ -1512,7 +1222,7 @@ public final class AgentChatStore {
                 question.state = .answered(answer)
                 return .question(question)
             }
-            setStatus(lastRecordedIndex.map { turns[$0].status } == .running ? .running : .idle)
+            setStatus(turns.last?.status == .running ? .running : .idle)
         // The daemon re-sends these with every attach and turn; a write of the same value
         // still re-renders every reader (the composer's model and mode menus).
         case .modelsAvailable(let models, let current):
@@ -1550,14 +1260,7 @@ public final class AgentChatStore {
             if status != .disconnected, wantsBookmarks { loadBookmarks() }
             // A dropped link can lose the request before the daemon accepts it, with
             // no error or retry record to clear the in-flight tap on reattach.
-            if status == .disconnected { retryRequested = false } else { unreachable = false }
-        case .clientError(let message) where message == Self.unreachableNotice:
-            // A call that could not reach the Mac in time: the one quiet line, never a toast.
-            approvingOptionID = nil
-            sendingElevation = false
-            awaitsPermissionReply = false
-            retryRequested = false
-            unreachable = true
+            if status == .disconnected { retryRequested = false }
         case .clientError(let message):
             approvingOptionID = nil
             sendingElevation = false
@@ -1569,46 +1272,10 @@ public final class AgentChatStore {
             awaitsPermissionReply = false
             retryRequested = false
             clientError = message
-        case .promptUploading(let promptID, let progress):
-            guard let index = outgoing.firstIndex(where: { $0.id == promptID }) else { break }
-            // Steps hop to the main actor one by one: an older one that lands late is dropped.
-            if let shown = outgoing[index].progress, shown.name == progress.name, shown.attempt == progress.attempt,
-               shown.sent > progress.sent, progress.phase == .sending { break }
-            outgoing[index].progress = progress
-        case .pendingSends(let rows):
-            let shown = Dictionary(rows.map { ($0.promptID, $0) }, uniquingKeysWith: { first, _ in first })
-            // Every message stays until the Mac has it (`reached`) or it comes back
-            // (`promptNotSent`): a text one the outbox no longer marks waiting draws as a pending
-            // bubble again rather than leaving a gap until its echo.
-            for index in outgoing.indices {
-                let row = shown[outgoing[index].id]
-                outgoing[index].waiting = row?.waiting ?? false
-                outgoing[index].canSendNow = row?.canSendNow ?? false
-                outgoing[index].stopping = row?.stopping ?? false
-            }
-            for row in rows where !deletedSends.contains(row.promptID) && !outgoing.contains(where: { $0.id == row.promptID }) {
-                outgoing.append(OutgoingMessage(id: row.promptID, text: row.text, attachments: [],
-                                                waiting: row.waiting, canSendNow: row.canSendNow, stopping: row.stopping))
-            }
         case .promptNotSent(let text, let attachments, let promptID, let reason):
-            outgoing.removeAll { $0.id == promptID }
-            if deletedSends.remove(promptID) != nil { break }
-            let stopped = stoppedSends.remove(promptID) != nil
-            defer { if stopped, resendable?.promptID == promptID { resendable = nil } }
             // The transcript already showed it run: only its reply was lost.
             guard !seenPromptIDs.contains(promptID) else { break }
-            if reason == Self.unreachableNotice {
-                // The link stayed down past the deadline: the bubble says so and a tap sends it again.
-                if showsLocally(promptID) {
-                    markNotSent(promptID)
-                    break
-                }
-                unreachable = true
-            } else {
-                // The Mac refused it: the draft comes back with why.
-                dropLocal(promptID)
-                clientError = reason
-            }
+            clientError = reason
             if let earlier = returnedDraft {
                 // Several messages came back before the composer took the first: none is lost.
                 // Joined, they are a new message (no single id runs them all once).
@@ -1629,9 +1296,18 @@ public final class AgentChatStore {
 
         case .subagentUpdate(let id, let update):
             guard let index = subagents.firstIndex(where: { $0.id == id }) else { return }
+            // A record that replays an item on disk is not added again at the end.
+            if let window = subagentSpills[id], Self.replaysSpilledItem(update, window.ids) { return }
             subagents[index].items.apply(update)
             if case .toolCall(let call) = update { subagents[index].action = call.title }
             if case .toolCallUpdate(let call) = update, let title = call.title { subagents[index].action = title }
+            // Past the window, the oldest rows go to disk. A trim that could not cut (a reader holds
+            // the window, a running call near the top) is tried again a page of items later, not
+            // per token: each try reads the rows.
+            if let limit = subagentWindowLimit, subagents[index].items.count > max(limit, subagentNextTrim[id] ?? 0) {
+                let count = subagents[index].items.count
+                subagentNextTrim[id] = trimSubagentWindow(id) > 0 ? nil : count + SubagentWindow.pageRows
+            }
         }
     }
 
@@ -1671,6 +1347,131 @@ public final class AgentChatStore {
         guard let spill, turnsOnDisk > 0, !isLoadingEarlier else { return }
         isLoadingEarlier = true
         restoreSpilled(await spill.pop())
+    }
+
+    // MARK: Subagent windows (SubagentWindow)
+
+    /// The most items a subagent holds in memory while nobody reads its older rows; nil holds
+    /// every item (tests that measure a transcript wholly in memory).
+    @ObservationIgnored var subagentWindowLimit: Int? = SubagentWindow.limit
+
+    /// Subagent `id` holds more items than its window.
+    func subagentOverWindow(_ id: String) -> Bool {
+        guard let limit = subagentWindowLimit, let agent = subagent(id) else { return false }
+        return agent.items.count > limit
+    }
+
+    /// A store that builds a page of history (or a gap's records) to move into this one. It keeps
+    /// every subagent item: a window there would put items in a spill that goes with that store.
+    private static func scratch(summary: AgentSessionSummary) -> AgentChatStore {
+        let store = AgentChatStore(source: EarlierHistorySource(summary: summary))
+        store.subagentWindowLimit = nil
+        return store
+    }
+
+    /// The item count at which a subagent's next streamed trim is tried, after one that cut nothing.
+    @ObservationIgnored private var subagentNextTrim: [String: Int] = [:]
+
+    /// Each subagent's older items on disk, made on its first trim.
+    @ObservationIgnored private var subagentSpills: [String: SubagentSpill] = [:]
+    /// Makes a subagent's spill (tests put it in their own folder).
+    @ObservationIgnored var makeSubagentSpill: @MainActor (String) -> RowSpill<[TurnItem]> = { _ in
+        // Rows are small next to turns; the cap is far above any subagent, so the spill never
+        // drops a page the reader could scroll back to.
+        .forThisRun("agent-subagent", scope: UUID().uuidString, pageSize: SubagentWindow.pageRows, maxRows: 100_000)
+    }
+
+    /// Items of subagent `id` on disk (none: its whole transcript is in memory).
+    func subagentItemsOnDisk(_ id: String) -> Int { subagentSpills[id]?.items ?? 0 }
+
+    /// Whether older items of subagent `id` wait on disk, none is on its way back, and a reader
+    /// away from its end holds the window. A reader on the end reads nothing older: a page brought
+    /// back under them would go to disk again at once (a transcript shorter than the read-ahead
+    /// would bring a page back and trim it on every pass).
+    func subagentCanLoadEarlier(_ id: String) -> Bool {
+        guard let window = subagentSpills[id], window.items > 0, !window.loading else { return false }
+        return subagentWindowHeld(id)
+    }
+
+    private func subagentWindowHeld(_ id: String) -> Bool {
+        subagentHolders[id]?.contains { $0.owner != nil } == true
+    }
+
+    /// A transcript showing subagent `id` holds its window while the reader is away from its end:
+    /// they read its older rows, so none go to disk under them. Released (`holds` false, or the
+    /// owner gone), the window trims again.
+    func holdSubagentWindow(_ id: String, by owner: AnyObject, _ holds: Bool) {
+        var holders = subagentHolders[id] ?? []
+        holders.removeAll { $0.owner == nil || $0.owner === owner }
+        if holds { holders.append(WeakViewer(owner: owner)) }
+        subagentHolders[id] = holders.isEmpty ? nil : holders
+    }
+    /// The transcripts holding each subagent's window, weakly: one that goes stops holding.
+    @ObservationIgnored private var subagentHolders: [String: [WeakViewer]] = [:]
+
+    /// Moves the oldest items of subagent `id` to disk past ``SubagentWindow/limit``, keeping
+    /// `keeping` (whole rows; never a running call or an open ask, nor anything after it), unless a
+    /// reader holds its window or a page is on its way back.
+    @discardableResult
+    func trimSubagentWindow(_ id: String, keeping: Int = SubagentWindow.keep) -> Int {
+        guard subagentWindowLimit != nil, let index = subagents.firstIndex(where: { $0.id == id }), subagents[index].items.count > keeping else { return 0 }
+        if subagentWindowHeld(id) { return 0 }
+        if subagentSpills[id]?.loading == true { return 0 }
+        let items = subagents[index].items
+        let cut = SubagentWindow.cut(items, keeping: keeping)
+        guard cut > 0 else { return 0 }
+        let window = subagentSpills[id] ?? SubagentSpill(rows: makeSubagentSpill(id))
+        subagentSpills[id] = window
+        let rows = SubagentWindow.rows(items, cut: cut)
+        window.rows.push(rows.reversed())
+        window.items += cut
+        window.ids.formUnion(items[0..<cut].map(\.id))
+        subagents[index].items.removeFirst(cut)
+        return cut
+    }
+
+    /// The reader neared the oldest row of subagent `id` shown: the newest page on disk goes back
+    /// in front of it (the transcript keeps the reader's rows in place as it lands).
+    func loadEarlierSubagentItems(_ id: String) {
+        guard let window = subagentSpills[id], window.items > 0, !window.loading else { return }
+        window.loading = true
+        Task { @MainActor [weak self] in
+            let page = await window.rows.pop()
+            self?.restoreSubagentItems(id, page)
+        }
+    }
+
+    /// `loadEarlierSubagentItems`, returning once the page is in (tests).
+    func loadEarlierSubagentItemsNow(_ id: String) async {
+        guard let window = subagentSpills[id], window.items > 0, !window.loading else { return }
+        window.loading = true
+        restoreSubagentItems(id, await window.rows.pop())
+    }
+
+    /// A page of rows (newest first) goes back in front of the subagent's items.
+    private func restoreSubagentItems(_ id: String, _ page: [[TurnItem]]) {
+        guard let window = subagentSpills[id] else { return }
+        window.loading = false
+        let back = page.reversed().flatMap { $0 }
+        window.items = page.isEmpty ? 0 : max(0, window.items - back.count)
+        window.ids.subtract(back.map(\.id))
+        if window.items == 0 { window.ids = [] }
+        guard let index = subagents.firstIndex(where: { $0.id == id }) else { return }
+        let shown = Set(subagents[index].items.map(\.id))
+        let added = back.filter { !shown.contains($0.id) }
+        guard !added.isEmpty else { return }
+        subagents[index].items.insert(contentsOf: added, at: 0)
+    }
+
+    /// Whether `update` brings again an item that is on disk (a replay of the chat's log).
+    private static func replaysSpilledItem(_ update: ACPSessionUpdate, _ ids: Set<String>) -> Bool {
+        guard !ids.isEmpty else { return false }
+        switch update {
+        case .toolCall(let call): return ids.contains(TurnItem.tool(call).id)
+        case .toolCallUpdate(let call): return ids.contains("c-\(call.toolCallId)")
+        case .agentMessageChunk(_, let messageId?): return ids.contains("m-\(messageId)")
+        default: return false
+        }
     }
 
     // MARK: Spill
@@ -1860,7 +1661,7 @@ public final class AgentChatStore {
     /// history.
     private func prependEarlier(_ events: [AgentSessionEvent]) {
         guard !events.isEmpty else { return }
-        let older = AgentChatStore(source: EarlierHistorySource(summary: summary))
+        let older = AgentChatStore.scratch(summary: summary)
         older.nextFrame = nil
         older.apply(.batch(events))
         turnSeqs.merge(older.turnSeqs) { current, _ in current }
@@ -1932,10 +1733,9 @@ public final class AgentChatStore {
 
     private func openGap(before turnID: String) {
         if gapFiller != nil { closeGap() }
-        let filler = AgentChatStore(source: EarlierHistorySource(summary: summary))
+        let filler = AgentChatStore.scratch(summary: summary)
         filler.nextFrame = nil
-        if let lastIndex = lastRecordedIndex {
-            let last = turns[lastIndex]
+        if let last = turns.last {
             // The gap's first records may continue this turn (its answer, its result).
             filler.turns = [last]
             filler.currentMessageID = currentMessageID
@@ -1962,7 +1762,6 @@ public final class AgentChatStore {
                 switch event {
                 case .userMessage(_, let promptId, _, _, _):
                     reached(promptId)
-                    dropLocal(promptId)
                     sentAttachments[promptId] = nil
                     leaveQueueFromGap(promptId)
                 case .queued(let text, let promptId, _):
@@ -2043,7 +1842,7 @@ public final class AgentChatStore {
                 let firstNewer = subagents.firstIndex { agent in agent.turnID.map { newer.contains($0) } ?? false } ?? subagents.count
                 var rebuiltAgents = filler.subagents
                 if !gapNewerAgentEvents.isEmpty, !rebuiltAgents.isEmpty {
-                    let rebuilt = AgentChatStore(source: EarlierHistorySource(summary: summary))
+                    let rebuilt = AgentChatStore.scratch(summary: summary)
                     rebuilt.nextFrame = nil
                     rebuilt.subagents = rebuiltAgents
                     for event in gapNewerAgentEvents { rebuilt.applyEvent(event) }
@@ -2126,7 +1925,7 @@ public final class AgentChatStore {
             return
         }
         var agent = AgentSubagent(id: change.id, parent: change.parent, name: change.name ?? change.task ?? change.id,
-                                  task: change.task, state: change.state ?? .running, startedAt: change.at, turnID: lastRecordedIndex.map { turns[$0].id })
+                                  task: change.task, state: change.state ?? .running, startedAt: change.at, turnID: turns.last?.id)
         if agent.state != .running { agent.endedAt = change.at }
         subagents.append(agent)
         if let parent = change.parent, let index = subagents.firstIndex(where: { $0.id == parent }) {
@@ -2137,8 +1936,8 @@ public final class AgentChatStore {
             }
             return
         }
-        // The Mac's newest turn, never one of this phone's waiting bubbles after it.
-        guard let last = lastRecordedIndex else { return }
+        guard !turns.isEmpty else { return }
+        let last = turns.count - 1
         if let call = change.toolCallID { turns[last].hiddenToolCalls.insert(call) }
         // Subagents spawned with no prose between them share one group; their
         // spawn tool calls are drawn by the group, so they don't split it.
@@ -2157,7 +1956,7 @@ public final class AgentChatStore {
     private func applyUpdate(_ update: ACPSessionUpdate) {
         switch update {
         case .agentMessageChunk(let text, let messageId):
-            guard let last = lastRecordedIndex else { return }
+            guard let last = turns.indices.last else { return }
             // Appended in place: the item's string is taken out first, so it has one
             // owner and grows without copying the whole message per chunk.
             if !startsNewAttempt, case .message(let id, var markdown)? = turns[last].items.last, messageId == nil || messageId == currentMessageID || currentMessageID == nil {
@@ -2175,7 +1974,7 @@ public final class AgentChatStore {
             currentMessageID = messageId
             startsNewAttempt = false
         case .agentThoughtChunk(let text):
-            guard let last = lastRecordedIndex else { return }
+            guard let last = turns.indices.last else { return }
             if !startsNewAttempt, case .thought(let id, var existing)? = turns[last].items.last {
                 let item = turns[last].items.count - 1
                 turns[last].items[item] = .thought(id: id, text: "")
@@ -2233,8 +2032,8 @@ public final class AgentChatStore {
     }
 
     private func appendItem(_ item: TurnItem) {
-        guard let last = lastRecordedIndex else { return }
-        turns[last].items.append(item)
+        guard !turns.isEmpty else { return }
+        turns[turns.count - 1].items.append(item)
     }
 
     private func mutateTurn(_ id: String, _ body: (inout AgentTurn) -> Void) {
@@ -2278,50 +2077,24 @@ private final class EarlierHistorySource: AgentSessionSource {
 }
 
 extension AgentChatStore {
-    /// What the chat's loading state says. Never the link: a chat waiting on its Mac loads like any other (Leo, 2026-11-22: "i dont
-    /// wanna see connecting to cosmic-gray... with the spinner").
+    /// What the chat's loading state says. Connecting first: a chat whose start is over but
+    /// whose Mac dropped (a task that never left the phone) waits on the link, not its agent.
     public var loadingText: String {
-        isStarting || awaitsFirstPrompt ? Self.startingText(summary) : "Loading chat…"
+        if summary.status == .disconnected || isOffline && !awaitsFirstPrompt {
+            return "Connecting to \(summary.macName)…"
+        }
+        return showsStarting ? Self.startingText(summary) : "Loading chat…"
     }
 
-    /// The loading state's words show. A start says so at once (the person just asked for
-    /// it); a chat catching up or reconnecting shows only its spinner, and its words only after
-    /// ``QuietStatusGate/threshold`` (Leo's quiet-connection rule: no "Loading" sentence for a
-    /// wait that ends in a moment; iOS release bar read-back, 2026-11-22, shot 14).
-    public var loadingTextShows: Bool { isStarting || awaitsFirstPrompt || quietStatus.isShown }
+    /// A start in progress: its first send still going, or a start whose Mac is reachable. A start
+    /// whose send is over while its Mac is unreachable loads like any chat, never "Starting <agent>…"
+    /// for good (live run 12: a task that never left the phone).
+    var showsStarting: Bool {
+        awaitsFirstPrompt || isStarting && !isOffline && summary.status != .disconnected
+    }
 
     /// "Starting Claude…"; the Mac's default agent, not named yet, is "Starting chat…".
     public static func startingText(_ summary: AgentSessionSummary) -> String {
         summary.harness.isEmpty ? "Starting chat…" : "Starting \(summary.agentName)…"
-    }
-}
-
-/// A message the phone is sending (``AgentChatStore/outgoing``): shown at once, until the Mac has it.
-public struct OutgoingMessage: Identifiable, Equatable, Sendable {
-    public let id: String
-    public let text: String
-    public let attachments: [AgentAttachment]
-    /// No files to upload.
-    public var isTextOnly: Bool { attachments.isEmpty }
-    /// A text message not waiting yet: a quiet pending bubble, with no status line or exits.
-    public var isQuietPending: Bool { isTextOnly && !waiting && !canSendNow && !stopping }
-    /// The current file's upload; nil until its first step.
-    public var progress: AgentUploadProgress?
-    /// Not gone yet past the quiet threshold (the link, a backoff, a "not now").
-    public var waiting: Bool
-    /// Send now is offered.
-    public var canSendNow: Bool
-    /// Stopped after it may have reached the Mac: its removal is awaited.
-    public var stopping: Bool
-
-    public init(id: String, text: String, attachments: [AgentAttachment], progress: AgentUploadProgress? = nil,
-                waiting: Bool = false, canSendNow: Bool = false, stopping: Bool = false) {
-        self.id = id
-        self.text = text
-        self.attachments = attachments
-        self.progress = progress
-        self.waiting = waiting
-        self.canSendNow = canSendNow
-        self.stopping = stopping
     }
 }

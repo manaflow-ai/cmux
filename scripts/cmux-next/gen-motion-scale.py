@@ -20,7 +20,7 @@ stylesheet, which loads no cmux page CSS.
     python3 scripts/cmux-next/gen-motion-scale.py           # write the copies
     python3 scripts/cmux-next/gen-motion-scale.py --check   # exit 1 when a copy drifted
 """
-import json, os, re, sys
+import json, math, os, re, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 SOURCE = "schemas/motion-scale/motion-scale.json"
@@ -77,7 +77,46 @@ def load():
     assert set(pop) == {"ms", "ease", "scale", "rise", "for"} and isinstance(pop["ms"], int) and 0 < pop["ms"] <= 600, pop
     assert len(pop["ease"]) == 4 and 0 <= pop["ease"][0] <= 1 and 0 <= pop["ease"][2] <= 1, pop
     assert 0.8 <= pop["scale"] < 1 and 0 <= pop["rise"] <= 16, pop
+    springs = data["springs"]
+    assert set(springs) == {"for", "spatial", "effects"}, springs
+    for kind in ("spatial", "effects"):
+        assert tuple(springs[kind]) == SPRING_SPEEDS, (kind, list(springs[kind]))
+        lengths = [springs[kind][speed]["ms"] for speed in SPRING_SPEEDS]
+        assert lengths == sorted(set(lengths)), "%s springs run fast to slow" % kind
+        for speed in SPRING_SPEEDS:
+            spring = springs[kind][speed]
+            assert set(spring) == {"ms", "bounce"} and isinstance(spring["ms"], int), spring
+            assert spring["ms"] in durations, "a spring's duration is a step of the scale: %r" % spring
+            assert 0 <= spring["bounce"] < 1, spring
+            if kind == "effects":
+                assert spring["bounce"] == 0, "an effects spring (colour, opacity, blur) never overshoots"
     return data
+
+
+# RFD 0216 adoption 7: the spatial and effects springs, three speeds each.
+SPRING_SPEEDS = ("fast", "default", "slow")
+SPRING_SAMPLES = 16
+
+
+def spring_progress(t, bounce):
+    """SwiftUI's .spring(duration: 1, bounce:) at t (in durations): natural frequency 2π, damping ratio 1 - bounce."""
+    omega, zeta = 2 * math.pi, 1 - bounce
+    if zeta >= 1:
+        return 1 - (1 + omega * t) * math.exp(-omega * t)
+    damped = omega * math.sqrt(1 - zeta * zeta)
+    return 1 - math.exp(-zeta * omega * t) * (math.cos(damped * t) + zeta * omega / damped * math.sin(damped * t))
+
+
+def spring_curve(spring):
+    """A spring as a CSS `linear()` run over its duration, sampled from the same physics SwiftUI runs."""
+    stops = ["%g" % round(spring_progress(i / SPRING_SAMPLES, spring["bounce"]), 4) for i in range(SPRING_SAMPLES)]
+    return "linear(%s, 1)" % ", ".join(stops)
+
+
+def spring_tokens(data):
+    """(kind-speed, ms, bounce, linear()) for every spring, spatial first."""
+    return [("%s-%s" % (kind, speed), spring["ms"], spring["bounce"], spring_curve(spring))
+            for kind in ("spatial", "effects") for speed, spring in data["springs"][kind].items()]
 
 
 def spring_linear(data):
@@ -114,6 +153,14 @@ def css_block(data):
     lines.append("  /* A fold or Show more that grows or shrinks decelerates into its new height, never past it. */")
     lines.append("  --cmux-motion-settle: %sms;" % settle_ms)
     lines.append("  --cmux-ease-settle: %s;" % bezier(data, data["settle"]["bezier"]))
+    lines.append("  /* A streamed reply's newest words fading in. Unset (initial) follows the host's fade-in,")
+    lines.append("     --agent-motion-in, which ui.animationSpeed scales; a look may set its own. */")
+    lines.append("  --cmux-motion-stream: initial;")
+    lines.append("  --cmux-ease-stream: initial;")
+    lines.append("  /* The spatial (moves) and effects (colour, opacity, blur) springs: a duration and its linear(). */")
+    for name, ms, _bounce, curve in spring_tokens(data):
+        lines.append("  --cmux-spring-%s-duration: %sms;" % (name, ms))
+        lines.append("  --cmux-spring-%s: %s;" % (name, curve))
     lines.append("  /* One turn of every spinner (`cmux-spin`); not a transition. */")
     lines.append("  --cmux-spinner-period: %sms;" % data["spinner"]["ms"])
     lines.append("}")
@@ -130,6 +177,8 @@ def css_block(data):
     lines.append("  --cmux-ease-spring: %s;" % spring_linear(data))
     lines.append("  --cmux-ease-settle: %s;" % bezier(data, data["settle"]["bezier"]))
     lines.append("  --cmux-ease-send: %s;" % bezier(data, data["send"]["ease"]))
+    lines.append("  --cmux-motion-stream: initial;")
+    lines.append("  --cmux-ease-stream: initial;")
     lines += ["}", END]
     return "\n".join(lines)
 
@@ -198,6 +247,15 @@ export const MOTION_SETTLE_MS = {settle_ms};
 
 /** One turn of every spinner (ms, `--cmux-spinner-period`); a loop, not a step of the scale. */
 export const SPINNER_PERIOD_MS = {spinner};
+
+/**
+ * The spatial and effects springs (`--cmux-spring-<kind>-<speed>`): {springs_for}.
+ */
+export const MOTION_SPRINGS = {{
+{springs}
+}} as const;
+
+export type MotionSpringName = keyof typeof MOTION_SPRINGS;
 """.format(pop_for=data["sendPop"]["for"], pop_ms=data["sendPop"]["ms"],
            pop_ease=bezier(data, data["sendPop"]["ease"]), pop_scale="%g" % data["sendPop"]["scale"],
            pop_rise="%g" % data["sendPop"]["rise"], send_for=data["send"]["for"], send_ms=data["send"]["ms"], send_ease=bezier(data, data["send"]["ease"]),
@@ -205,7 +263,15 @@ export const SPINNER_PERIOD_MS = {spinner};
            src=SOURCE, steps=steps, ease=bezier(data), spring=spring_linear(data),
            spring_for=data["spring"]["for"], spring_step=data["spring"]["step"], spinner=data["spinner"]["ms"],
            settle=bezier(data, data["settle"]["bezier"]), settle_for=data["settle"]["for"],
-           settle_ms=data["settle"]["ms"])
+           settle_ms=data["settle"]["ms"], springs_for=data["springs"]["for"],
+           springs="\n".join('  "%s": {\n    ms: %s,\n    bounce: %g,\n    easing:\n      "%s",\n  },' % (name, ms, bounce, curve)
+                              for name, ms, bounce, curve in spring_tokens(data)))
+
+
+def swift_springs(data, kind):
+    return "\n".join("        public static let %s = Spring(duration: %g, bounce: %g)"
+                      % ("`default`" if speed == "default" else speed, spring["ms"] / 1000, spring["bounce"])
+                      for speed, spring in data["springs"][kind].items())
 
 
 def swift(data):
@@ -236,8 +302,26 @@ public nonisolated struct MotionScale: Sendable {{
 
     /// One turn of every spinner (`MotionLoop.spinner`'s default); a loop, not a step of the scale.
     public static let spinnerPeriod: TimeInterval = {spinner}
+
+    /// A spring as SwiftUI's `.spring(duration:bounce:)` takes it, the same physics as the CSS `linear()`.
+    public struct Spring: Sendable, Equatable {{
+        public let duration: TimeInterval
+        public let bounce: Double
+    }}
+
+    /// Springs that move a thing through space.
+    public struct Spatial {{
+        public init() {{}}
+{spatial}
+    }}
+
+    /// Springs that change colour, opacity or blur; they never overshoot.
+    public struct Effects {{
+        public init() {{}}
+{effects}
+    }}
 }}
-""".format(src=SOURCE, steps=steps, all=", ".join(step["name"] for step in data["steps"]),
+""".format(spatial=swift_springs(data, "spatial"), effects=swift_springs(data, "effects"), src=SOURCE, steps=steps, all=", ".join(step["name"] for step in data["steps"]),
            ceiling=data["steps"][-1]["name"], ease=ease, spinner="%g" % (data["spinner"]["ms"] / 1000))
 
 

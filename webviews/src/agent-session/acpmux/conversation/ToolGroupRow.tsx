@@ -20,7 +20,7 @@ import { Magnifier, OpenBook, Pencil, TerminalSquare } from "./icons";
 import { isQuietThought, isThought } from "./thoughts";
 import { countsFailed, groupCalls, isRunning, toolGroupLabel, type ToolGroupKind } from "./toolGroups";
 import { RunScroll } from "./RunScroll";
-import { ShimmerEnabledContext } from "./ShimmerText";
+import { ShimmerEnabledContext } from "./shimmerEnabledContext";
 import { useT } from "../i18n";
 import {
   callDisclosureKeys,
@@ -34,10 +34,11 @@ import { scrollListTo } from "./motionOwner";
 import { WriteLabel } from "./WriteLabel";
 import { writeCall } from "./writeLabelModel";
 import { ToolLabel } from "./ToolVerb";
+import { Tick } from "../subagents/trayMotion";
 import { toolFailure } from "./toolFailure";
 import { InlineFailureCause, ToolFailureCause } from "./ToolFailureCause";
 import { failureWord, InStep } from "./toolFailureCauseModel";
-import { sameList, stepProbe } from "./toolGroupRowModel";
+import { stepProbe, sameList } from "./toolGroupRowModel";
 import { DisclosureChevron } from "./DisclosureChevron";
 import { useRevealPins, useStepWindow, windowedSteps } from "./stepWindow";
 
@@ -62,7 +63,20 @@ type StepEntry = { at: number; key: string; thought: number };
 /// takes another's place), never when a call already listed streams output: the transcript replaces
 /// only that call's activity, so the entries, keyed by tool id and place, stay as they were.
 function useStepEntries(items: readonly AcpmuxActivity[]): StepEntry[] {
-  const last = useRef<{ items: readonly AcpmuxActivity[]; entries: StepEntry[] } | undefined>(undefined);
+  const last = useRef<StepEntriesMemo["current"]>(undefined);
+  return useKeptStepEntries(last, items);
+}
+
+/// The last items and their entries, kept across renders (`useStepEntries`).
+type StepEntriesMemo = { current: { items: readonly AcpmuxActivity[]; entries: StepEntry[] } | undefined };
+
+/// A hook of its own, the memo read in a plain function: a hook that reads its ref during render
+/// (or counts with `++` in a closure) stays out of the React Compiler.
+function useKeptStepEntries(last: StepEntriesMemo, items: readonly AcpmuxActivity[]): StepEntry[] {
+  return keptStepEntries(last, items);
+}
+
+function keptStepEntries(last: StepEntriesMemo, items: readonly AcpmuxActivity[]): StepEntry[] {
   const prior = last.current;
   if (
     prior &&
@@ -204,13 +218,12 @@ function StepList({
   const list = useRef<HTMLDivElement>(null);
   // A new array only when the entries are (a step joins or takes another's place), never per chunk.
   const keys = useMemo(() => entries.map((entry) => entry.key), [entries]);
-  const latest = useRef(items);
-  latest.current = items;
   const pieces = useStepWindow({
     list,
     keys,
+    // Read while this render builds the window (useStepWindow `rebuild`), so this render's items are the latest.
     quiet: (at) => {
-      const item = latest.current[at];
+      const item = items[at];
       return Boolean(item && !item.tool && isQuietThought(item));
     },
     pinned: useRevealPins(items),
@@ -301,8 +314,10 @@ export const ToolGroupRow = memo(function ToolGroupRow({
   closedBy,
   foldId,
   onLoadFold,
-  thoughtId = (n) => `${disclosureKey}:thought:${n}`,
+  thoughtId: thoughtIdOf,
 }: GroupProps) {
+  // Not a default parameter: the React Compiler cannot compile a default that is an arrow.
+  const thoughtId = thoughtIdOf ?? ((n: number) => `${disclosureKey}:thought:${n}`);
   const t = useT();
   const reveal = useContext(FindReveal);
   const showFindTitle = Boolean(findTitle && reveal?.needle && foldFind(findTitle).includes(reveal.needle));
@@ -323,6 +338,8 @@ export const ToolGroupRow = memo(function ToolGroupRow({
   });
   const pin = useFoldPin(disclosureKey);
   const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
+  // Read off the hook's result once: `ref={fold.headerRef}` makes the compiler treat `fold` as a ref.
+  const { headerRef } = fold;
   // Find opens the run; its window keeps the steps that hold the match drawn (StepList).
   useFindReveal(items, () => setOpen(true));
   // Every step shows, as Claude Code desktop lists a run's: no "+K more" behind the latest few.
@@ -349,7 +366,7 @@ export const ToolGroupRow = memo(function ToolGroupRow({
         data-tool-group={disclosureKey}
         aria-expanded={open}
         aria-controls={open ? detailsId : undefined}
-        ref={fold.headerRef}
+        ref={headerRef}
         onClick={(event) => {
           // The click itself, so a drag across the line opens nothing (useAnchoredCollapse `deliberateClick`).
           const opening = !open;
@@ -375,18 +392,22 @@ export const ToolGroupRow = memo(function ToolGroupRow({
               {/* The group's line reads as words, "Ran 2 commands", its count never pushed out to the
                   verb column its calls' rows share (Leo, 2026-10-29: "Why is there space between ran
                   and two?"). */}
-              <ToolLabel
-                whole
-                text={
-                  description ??
-                  toolGroupLabel(
-                    t,
-                    kind,
-                    items,
-                    files.map((file) => file.path),
-                  )
-                }
-              />
+              {/* A count that grows rolls on its own and new words roll in, on the one text roll
+                  every live label shares (ui/motion/TextRoll.tsx, #56303). */}
+              <ToolLabel whole>
+                <Tick
+                  steadyCounts
+                  text={
+                    description ??
+                    toolGroupLabel(
+                      t,
+                      kind,
+                      items,
+                      files.map((file) => file.path),
+                    )
+                  }
+                />
+              </ToolLabel>
             </span>
             {totals && <EditCounts totals={totals} zero={kind === "edits"} />}
             {/* One call says why it failed in a word; several say how many, "(2 failed)", as Claude

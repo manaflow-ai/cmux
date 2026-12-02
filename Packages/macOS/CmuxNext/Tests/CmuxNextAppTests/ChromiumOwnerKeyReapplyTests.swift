@@ -46,6 +46,10 @@ struct ChromiumOwnerKeyReapplyTests {
             try #require(controller.focusApplier.focusedChildWindowPageID == browser)
             // A successful engine grant takes the keys out of the owner. A subsequent reapply
             // must therefore be idempotent, just as it is when Chromium's child becomes key.
+            // No click put the keys there (activation, an accessibility raise): a re-apply leaves them.
+            controller.focus.send(.contentPresented(pane: pane.paneKey))
+            #expect(page.focusGrants == grants, "a re-apply took the keys from the owner with no click")
+            controller.focusApplier.noteOwnerClickReturnedKeys()
             page.onGrant = { services.keyWindowSource = { nil } }
             controller.focus.send(.contentPresented(pane: pane.paneKey))
             #expect(page.focusGrants == grants + 1, "the owner retained the keys because the applier treated recorded focus as actual page focus")
@@ -59,7 +63,7 @@ struct ChromiumOwnerKeyReapplyTests {
 
     /// MockBrowserTab is intentionally in-view. Forward its engine behavior but present this
     /// page as a child window, so the regression goes through FocusEffectApplier's Chromium arm.
-    @Observable @MainActor private final class ChildWindowPage: BrowserTab {
+    @Observable @MainActor fileprivate final class ChildWindowPage: BrowserTab {
         private let backing: MockBrowserTab
         @ObservationIgnored var onGrant: (() -> Void)?
         @ObservationIgnored private(set) var focusGrants = 0

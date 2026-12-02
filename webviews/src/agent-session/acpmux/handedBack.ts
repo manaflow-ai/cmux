@@ -54,3 +54,16 @@ export function withoutHandedBack(draft: string, text: string): string {
   const after = draft.slice(at + text.length).replace(/^\n{1,2}/, "");
   return before && after ? `${before}\n\n${after}` : before + after;
 }
+
+/// Gives prompt `promptId` back to the composer (`restore`) although acpmux may still get it: a lost
+/// prompt whose wait gave up, which the host's prompt journal sends again on the next connection
+/// all the same (lostPrompt.ts `lostPromptSlot`). Not at all when acpmux recorded it already;
+/// otherwise its record, when it comes, takes the copy out of the composer again. Before, the
+/// resent prompt sat in the queue with Send now while the composer still held the same words
+/// (Leo, 2026-11-29: "ok. when i sent off a prompt, the composer text stayed?").
+export function giveBackUnlessRecorded(promptId: string, back: HandedBack, restore: () => void): boolean {
+  if (wasRecorded(promptId)) return false;
+  noteHandedBack(promptId, back);
+  restore();
+  return true;
+}

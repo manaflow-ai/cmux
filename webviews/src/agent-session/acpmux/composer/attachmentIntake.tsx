@@ -19,6 +19,7 @@ import { keptThumb, localImagePreview } from "./imagePool";
 import { localDraftShape, useDraftRatio } from "./draftMediaShape";
 import type { Thumb } from "./imageWork";
 import { useStripReorder } from "./stripReorder";
+import { copiesAsImage, copyAttachmentImage, dragAttachmentImage, isCopyKey } from "./attachmentImageCopy";
 
 import { SourceBadge } from "./SourceBadge";
 import { useSourceLabel, withSourceLabel } from "./sourceBadgeModel";
@@ -106,16 +107,43 @@ export function AttachmentStrip({
   });
   const reorderTo = useRef(onReorder);
   reorderTo.current = onReorder;
+  // A picture dragged out of the strip goes to the host, which drags its file to another app
+  // (attachmentImageCopy.ts); any other chip stays the strip's to reorder.
+  const [dragOut] = useState(() => (id: string) => {
+    const { attachments: chips, t: translate } = live.current;
+    const chip = chips.find((attachment) => attachment.id === id);
+    if (!chip || !copiesAsImage(chip)) return false;
+    void dragAttachmentImage(chip, imageLabel(translate, { name: chip.name })).catch(() => {});
+    return true;
+  });
   const reorder = useStripReorder(
     attachments.map((attachment) => attachment.id),
     onReorder ? move : undefined,
+    dragOut,
   );
   const hint = useId();
   const reorderRef = reorder.ref;
+  // Cmd-C on a focused picture chip (any of its buttons) copies it, as its menu's Copy does.
+  const [stripNode, setStripNode] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!stripNode) return;
+    const key = (event: KeyboardEvent) => {
+      if (!isCopyKey(event) || !(event.target instanceof Element)) return;
+      const slot = event.target.closest<HTMLElement>(".acpmux-attachment-slot");
+      const chip = live.current.attachments[Number(slot?.dataset.attachmentIndex ?? -1)];
+      if (!chip || !copiesAsImage(chip)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void copyAttachmentImage(chip, imageLabel(live.current.t, { name: chip.name })).catch(() => {});
+    };
+    stripNode.addEventListener("keydown", key);
+    return () => stripNode.removeEventListener("keydown", key);
+  }, [stripNode]);
   const stripRef = useCallback(
     (node: HTMLElement | null) => {
       edges(node);
       reorderRef(node);
+      setStripNode(node);
     },
     [edges, reorderRef],
   );
@@ -191,9 +219,12 @@ export function PendingChip({ chip, onCancel }: { chip: PendingAttachment; onCan
       <RemoveGlyph />
     </button>
   );
-  const pendingClass = chip.resolvingPath
-    ? "acpmux-attachment-pending"
-    : `acpmux-attachment-pending ${PASTE_LOADING_CLASS}`;
+  // A video wears the glass from its drop on, resolving its path too: the tile it becomes keeps that
+  // look until its poster comes (VideoAttachmentTile.tsx), so a video loads in one look.
+  const pendingClass =
+    chip.resolvingPath && !chip.video
+      ? "acpmux-attachment-pending"
+      : `acpmux-attachment-pending ${PASTE_LOADING_CLASS}`;
   const indicator = !chip.resolvingPath && (
     <PasteLoadingMark
       look={look}
@@ -254,7 +285,7 @@ export function PendingChip({ chip, onCancel }: { chip: PendingAttachment; onCan
   return (
     <div
       className={`acpmux-attachment acpmux-attachment-image ${pendingClass}`}
-      data-paste-look={chip.resolvingPath ? undefined : look}
+      data-paste-look={chip.resolvingPath && !chip.video ? undefined : look}
       aria-busy="true"
       aria-label={name}
       // tooltip-allow: the tile is a picture; once its upload has been asked again a while, the
@@ -268,7 +299,20 @@ export function PendingChip({ chip, onCancel }: { chip: PendingAttachment; onCan
       {...(chip.preview ? { "data-instant": "" } : {})}
       {...(style ? { style } : {})}
     >
-      {chip.resolvingPath ? chip.image ? <ImageIcon size={16} /> : <PlayTriangle size={16} /> : indicator}
+      {chip.video ? (
+        <>
+          {/* The tile's own play glyph, where the ready tile draws it. */}
+          <span className="ui-glass acpmux-attachment-video-play" data-video-glyph="" aria-hidden="true">
+            <PlayTriangle size={12} style={{ color: "inherit" }} />
+          </span>
+          {/* An upload's progress only: the glyph is its loading mark, as on the tile it becomes. */}
+          {chip.progress !== undefined && indicator}
+        </>
+      ) : chip.resolvingPath ? (
+        <ImageIcon size={16} />
+      ) : (
+        indicator
+      )}
       {remove}
     </div>
   );
@@ -480,7 +524,14 @@ function AttachmentChipPreview({
       {removeButton}
     </>
   );
-  // Its right-click menu: Open (or what a click does) where a click opens it, and Remove (cx-2lm4).
+  // A picture's Copy (Leo, 2026-11-27: "i need to be able to copy images that i pasted"): its whole
+  // image onto the pasteboard through the host (attachmentImageCopy.ts), the menu's first row.
+  const copy =
+    copiesAsImage(attachment) && !broken
+      ? () => void copyAttachmentImage(attachment, imageLabel(t, { name: attachment.name })).catch(() => {})
+      : undefined;
+  // Its right-click menu: Copy for a picture, Open (or what a click does) where a click opens it,
+  // and Remove (cx-2lm4).
   const menu = (
     open: (() => void) | undefined,
     chip: React.ReactNode,
@@ -490,12 +541,13 @@ function AttachmentChipPreview({
     <ContextMenu
       className="acpmux-attachment-menu"
       items={[
+        ...(copy ? [{ id: "copy", label: t("composer.menu.copy"), shortcut: "⌘C", onSelect: copy }] : []),
         ...(open ? [{ id: "open", label: openLabel, onSelect: open }] : []),
         ...(keep ? [{ id: "keep", label: t(ATTACHMENT_LABELS.keepPasted), onSelect: keep }] : []),
         {
           id: "remove",
           label: t(ATTACHMENT_LABELS.removeAttachment, { name }),
-          separatorBefore: Boolean(open || keep),
+          separatorBefore: Boolean(copy || open || keep),
           onSelect: () => onRemove(attachment.id),
         },
       ]}
@@ -517,13 +569,22 @@ function AttachmentChipPreview({
       : undefined;
   const ratio = useDraftRatio(attachment[localDraftShape]);
   if (ratio === 0) return null;
-  const localShape = ratio ? { width: `clamp(48px, var(--acpmux-attach-height) * ${ratio}, 128px)` } : undefined;
+  // The strip's width for the draft's shape; a thumbnail in the text sets --acpmux-thumb-width to its
+  // own (markdownField.css), and its picture keeps the shape so it is its size before it decodes.
+  const localShape = ratio
+    ? { width: `var(--acpmux-thumb-width, clamp(48px, var(--acpmux-attach-height) * ${ratio}, 128px))` }
+    : undefined;
+  const localGlyphShape = ratio ? { ...localShape, "--acpmux-thumb-ratio": String(ratio) } : undefined;
+  const localImageShape = ratio ? { ...localGlyphShape, aspectRatio: String(ratio) } : undefined;
   if (path && !pathPreview && (!drawn || fresh)) {
     return menu(
       open,
       <div
         className="acpmux-attachment acpmux-attachment-image"
-        style={localShape}
+        // The glyph tile has no picture to take its size from: in the text it is the box its picture
+        // lands in (markdownField.css `[data-glyph]`), from the draft's shape.
+        data-glyph=""
+        style={localGlyphShape}
         /* tooltip-allow: the image tile shows its glyph while its preview loads */ title={withSourceLabel(name, from)}
       >
         {open ? (
@@ -549,7 +610,9 @@ function AttachmentChipPreview({
         // A drag moves the chip along the strip (stripReorder.ts), never the picture out as a file.
         draggable={false}
         // Its thumbnail's shape before it decodes, so the chip is its final width from its first frame.
-        style={localShape ?? imageShape(displayedThumb)}
+        // An image with no thumbnail (a kept draft's, a linked file's own bytes) takes its shape
+        // from the picture once it loads.
+        style={localImageShape ?? imageShape(displayedThumb ?? size)}
         src={displayedThumb?.url ?? source}
         // A kept thumbnail that no longer draws (its blob URL gone) falls back to the image's own
         // bytes at once; only those failing too is a broken image.
@@ -674,6 +737,7 @@ function AttachmentChipPreview({
         {menu(
           play,
           <VideoAttachmentTile
+            id={attachment.id}
             name={attachment.name}
             title={withSourceLabel(attachment.name, from)}
             video={attachment.video}

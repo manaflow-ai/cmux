@@ -1,4 +1,7 @@
 import CmuxMobileAgentChat
+#if canImport(CmuxMobileLinkFFI)
+import CmuxMobileLinkFFI
+#endif
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
 import Foundation
@@ -44,8 +47,17 @@ public actor AcpmuxConnection {
     private let continuation: AsyncStream<Notification>.Continuation
 
     /// The `acpmux` channel's open args: large replies (the chat list) come compressed from a
-    /// Mac that can (`DeflatedMessage`, CMUX-563); an older Mac ignores them.
-    public static let channelArgs = ["compression": "deflate"]
+    /// Mac that can (`DeflatedMessage`, CMUX-563); an older Mac ignores them. A Mac that reads
+    /// `compressions` sends every message through one zstd stream instead (`zstd-stream-v1`,
+    /// cmux-mobile-host `link_zstd.rs`), read by the Rust decoder; a Mac before it reads only
+    /// `compression`.
+    public static var channelArgs: [String: String] {
+        #if canImport(CmuxMobileLinkFFI)
+        ["compression": "deflate", "compressions": "zstd-stream-v1,deflate"]
+        #else
+        ["compression": "deflate"]
+        #endif
+    }
 
     /// `held`: a channel opened before this phone checked the Mac (``AcpmuxHub/bind(_:requestTimeout:until:)``).
     /// Until ``admit()``, nothing reaches `notifications`: at most ``heldNotificationLimit``
@@ -292,6 +304,9 @@ public actor AcpmuxConnection {
     /// A write is still going out: a read behind it on this channel is slow, not stalled (the Mac
     /// cannot answer what has not reached it), and the write is bounded by its own deadline.
     var isSending: Bool { !sending.isEmpty }
+    /// Frames heard from the Mac on this channel (not the link's other channels): a read whose
+    /// channel keeps delivering is slow behind other replies, not stalled (``AcpmuxHub/steady``).
+    private(set) var framesHeard: UInt64 = 0
     private var answered: [Int: Result<JSONValue, any Error>] = [:]
 
     /// A JSON-RPC notification (no id, no reply), e.g. `session/cancel`.
@@ -327,6 +342,12 @@ public actor AcpmuxConnection {
         do {
             while let message = try await channel.receive() {
                 route(message)
+                if streamLost {
+                    rpcLog.error("acpmux: a zstd stream message did not decode; closing")
+                    finish(LinkError(code: "closed", message: "acpmux stream lost"))
+                    await channel.close(code: "eof", reason: "zstd stream lost")
+                    return
+                }
                 if held != nil, let cutOff {
                     rpcLog.error("acpmux: \(cutOff, privacy: .public) before this phone checked the Mac; closing")
                     finish(LinkError(code: "refused", message: "The Mac sent too much before pairing finished"))
@@ -346,6 +367,7 @@ public actor AcpmuxConnection {
     func route(_ data: Data) {
         // Bytes heard from the Mac: the link is moving.
         progress.progressed()
+        framesHeard &+= 1
         guard cutOff == nil else { return }
         var joiner = frames
         // Before the check every message, plain or compressed, grows to at most what is left of
@@ -357,6 +379,12 @@ public actor AcpmuxConnection {
         let refused = joiner.takeRefused()
         if let id = joiner.takeClaimed() { claimedReplies.insert(id) }
         frames = joiner
+        if joiner.streamLost, cutOff == nil {
+            // The zstd stream's context is gone: no later message decodes. The channel reopens.
+            cutOff = "an undecodable zstd stream message"
+            streamLost = true
+            return
+        }
         if held != nil, let refused {
             cutOff = "a message of \(refused) bytes"
             return
@@ -368,7 +396,9 @@ public actor AcpmuxConnection {
         dispatch(value, bytes: joiner.lastBytes)
     }
 
-    private var frames = MessageJoiner()
+    private var frames = MessageJoiner(zstd: MessageJoiner.makeZstd())
+    /// The zstd stream failed (``MessageJoiner/streamLost``): the read loop closes the channel.
+    private var streamLost = false
     /// Requests whose answer already took its allowance before the check (one message each).
     private var claimedReplies: Set<Int> = []
 
@@ -448,6 +478,22 @@ public actor AcpmuxConnection {
         private var refused: Int?
         /// The request id a message took the answer's allowance for, since the last ``takeClaimed()``.
         private var claimed: Int?
+        /// The channel's zstd stream decoder (`zstd-stream-v1`), nil where the Rust library is not linked.
+        var zstd: (any ZstdStreamReading)?
+        /// A zstd stream message failed: its context is lost, so the channel must reopen.
+        private(set) var streamLost = false
+
+        init(zstd: (any ZstdStreamReading)? = nil) {
+            self.zstd = zstd
+        }
+
+        static func makeZstd() -> (any ZstdStreamReading)? {
+            #if canImport(CmuxMobileLinkFFI)
+            RustZstdStream()
+            #else
+            nil
+            #endif
+        }
 
         mutating func takeRefused() -> Int? {
             defer { refused = nil }
@@ -464,6 +510,9 @@ public actor AcpmuxConnection {
             // A compressed message (`DeflatedMessage`): its header says where it ends.
             if (pending.first ?? frame.first) == DeflatedMessage.marker {
                 return pushDeflated(frame)
+            }
+            if (pending.first ?? frame.first) == ZstdStreamMessage.marker, zstd != nil {
+                return pushZstd(frame)
             }
             if pending.isEmpty { start(Self.leadingID(frame)) }
             pending.append(frame)
@@ -547,6 +596,48 @@ public actor AcpmuxConnection {
             }
         }
 
+        /// One `zstd-stream-v1` envelope (`ZstdStreamMessage`): joined by its header's length like
+        /// a deflate envelope, then decoded by the channel's one Rust decoder. Every envelope must
+        /// decode, in order (the stream keeps context), so one is never skipped: a bad or lost one
+        /// ends the channel (``streamLost``).
+        private mutating func pushZstd(_ frame: Data) -> JSONValue? {
+            pending.append(frame)
+            guard let header = ZstdStreamMessage(header: pending) else {
+                if pending.count < ZstdStreamMessage.headerBytes { return nil }
+                return lose()
+            }
+            // Before the text is decoded its id is unknown: it may be as long as ``budget``, or as
+            // any message while one of this phone's own requests waits (its id is checked after).
+            // Never more compressed bytes than that either, so what is held stays bounded.
+            let most = replyIDs.isEmpty ? budget : Self.maxMessage
+            if header.textBytes > most || header.zstdBytes > max(most, Self.chunk) {
+                refused = header.textBytes
+                return lose()
+            }
+            let used = ZstdStreamMessage.headerBytes + header.zstdBytes
+            guard pending.count >= used else { return nil }
+            // A frame never holds two messages: bytes past the envelope mean a frame was lost.
+            guard pending.count == used, let zstd else { return lose() }
+            let body = pending.subdata(in: (pending.startIndex + ZstdStreamMessage.headerBytes)..<(pending.startIndex + used))
+            reset()
+            guard let text = zstd.decode(body, textLength: header.textBytes) else { return lose() }
+            lastBytes = text.count
+            start(Self.leadingID(text))
+            let allowed = limit ?? budget
+            limit = nil
+            if text.count > allowed {
+                refused = text.count
+                return nil
+            }
+            return Self.decode(text)
+        }
+
+        private mutating func lose() -> JSONValue? {
+            streamLost = true
+            reset()
+            return nil
+        }
+
         /// The id at the start of an answer's text: `{"id":N` or `{"jsonrpc":"2.0","id":N`, the
         /// two orders acpmux writes (serde_json sorts keys unless `preserve_order` is on); nil for
         /// anything else, a notification included.
@@ -611,8 +702,7 @@ public actor AcpmuxConnection {
 }
 
 /// What a person reads for a refused acpmux call: the reason's copy, the Mac's own
-/// sentence, or a plain fallback. Never the JSON-RPC code or the type. No "again in a
-/// moment": a paced list is asked again on its own (`AcpmuxHub+SessionPages`, AutoRetry).
+/// sentence, or a plain fallback. Never the JSON-RPC code or the type.
 extension AcpmuxConnection.RPCError: LocalizedError {
     public var errorDescription: String? {
         switch reason {
@@ -621,14 +711,58 @@ extension AcpmuxConnection.RPCError: LocalizedError {
         case "trust.pending", "trust.untrusted": return "Trust this folder on your Mac first."
         case "remote.lasting_grant_refused": return "From an iPhone you can allow once or deny. Allow for this chat on the Mac."
         case "remote.full_access_required": return "Full access is off for this iPhone. Turn it on in Settings > Devices on the Mac."
-        case "list.paced": return "Your Mac is busy right now."
+        case "list.paced": return "Your Mac is busy. Try again in a moment."
         default: break
         }
         if message.hasPrefix("no pending permission") { return "Already answered on your Mac." }
         // An agent's raw JSON error (a model the account lacks) reads as a sentence.
         if message.contains("{"), message.contains("}") { return TurnFailureCopy.plain(message) }
         if UserFacingError.isProse(message) { return message.trimmingCharacters(in: .whitespacesAndNewlines) }
-        if retryAfterMs != nil { return "Your Mac is busy right now." }
-        return "Your Mac couldn't do that."
+        if retryAfterMs != nil { return "Your Mac is busy. Try again in a moment." }
+        return "Your Mac couldn't do that. Try again."
     }
 }
+
+/// A `zstd-stream-v1` envelope's header (cmux-mobile-link `zstd_stream.rs`): every acpmux message
+/// from a Mac that reads `compressions`, through one zstd stream kept for the channel's life:
+///
+/// ```text
+/// 0x01 | text length (u32 BE) | zstd length (u32 BE) | the flushed zstd bytes
+/// ```
+///
+/// JSON never starts with 0x01. The Rust decoder (`ZstdStreamDecoder`) does all the decoding.
+struct ZstdStreamMessage {
+    static let marker: UInt8 = 0x01
+    static let headerBytes = 9
+
+    let textBytes: Int
+    let zstdBytes: Int
+
+    init?(header bytes: Data) {
+        guard bytes.count >= Self.headerBytes, bytes.first == Self.marker else { return nil }
+        let start = bytes.startIndex
+        func u32(_ at: Int) -> Int {
+            (1...4).reduce(0) { $0 << 8 | Int(bytes[start + at + $1 - 1]) }
+        }
+        textBytes = u32(1)
+        zstdBytes = u32(5)
+    }
+}
+
+/// The channel's zstd stream decoder: one per channel, fed every envelope in order.
+protocol ZstdStreamReading: AnyObject {
+    /// The text of an envelope's zstd bytes, exactly `textLength` long; nil once the stream is lost.
+    func decode(_ body: Data, textLength: Int) -> Data?
+}
+
+#if canImport(CmuxMobileLinkFFI)
+/// The Rust decoder (cmux-mobile-link-ffi `ZstdStreamDecoder`).
+final class RustZstdStream: ZstdStreamReading {
+    private let decoder = ZstdStreamDecoder()
+
+    func decode(_ body: Data, textLength: Int) -> Data? {
+        guard let length = UInt32(exactly: textLength) else { return nil }
+        return try? decoder.decode(body: body, textLen: length)
+    }
+}
+#endif

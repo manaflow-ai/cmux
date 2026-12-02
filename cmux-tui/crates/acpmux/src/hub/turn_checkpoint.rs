@@ -105,7 +105,7 @@ pub(crate) fn take_blocking(cwd: &Path, session_id: &str, turn_id: &str) -> Take
     // delete them (2665 of a cmux lane checkout's 75484). Its stat data also lets `add -A` skip
     // every file that has not changed: 1.5 s for that checkout. With no index (a fresh
     // repository), the scratch index starts empty.
-    let _ = std::fs::copy(gitdir.join("index"), &index);
+    let _ = crate::home_fs::copy(gitdir.join("index"), &index);
     let tree = git(&top, Some(&index), &["add", "-A", "--", "."])
         .and_then(|_| git(&top, Some(&index), &["write-tree"]));
     let _ = crate::home_fs::remove_file(&index);
@@ -114,14 +114,14 @@ pub(crate) fn take_blocking(cwd: &Path, session_id: &str, turn_id: &str) -> Take
     let last = git(&top, None, &["rev-parse", "--verify", "-q", &format!("{latest}^{{commit}}")]);
     let last_tree =
         git(&top, None, &["rev-parse", "--verify", "-q", &format!("{latest}^{{tree}}")]);
-    if let (Some(commit), Some(last_tree)) = (last, last_tree) {
-        if last_tree == tree {
-            if git(&top, None, &["update-ref", &name, &commit]).is_none() {
-                return Taken::Skipped;
-            }
-            prune(&top, session_id);
-            return Taken::Same { commit };
+    if let (Some(commit), Some(last_tree)) = (last, last_tree)
+        && last_tree == tree
+    {
+        if git(&top, None, &["update-ref", &name, &commit]).is_none() {
+            return Taken::Skipped;
         }
+        prune(&top, session_id);
+        return Taken::Same { commit };
     }
     let head = git(&top, None, &["rev-parse", "--verify", "-q", "HEAD"]);
     let message = format!("cmux turn {turn_id}");
@@ -199,6 +199,6 @@ pub(super) async fn turn_checkpoint(session: &Session, turn_id: &str) -> Map<Str
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "turn_checkpoint_tests.rs"]
 mod tests;

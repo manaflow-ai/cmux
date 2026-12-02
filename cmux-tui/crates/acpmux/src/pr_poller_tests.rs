@@ -16,7 +16,17 @@ struct Fake {
     /// Every REST read fails (a `gh` that takes no `--include`).
     rest_broken: bool,
     remaining: Option<u64>,
+    /// Reads whose path holds this never answer (a `gh` or broker that hangs).
+    hang: Option<&'static str>,
+    /// `gh pr view` never answers.
+    hang_view: bool,
+    /// The pull request is merged (as `MERGE`).
+    merged: bool,
+    /// The paths read, in order.
+    paths: Mutex<Vec<String>>,
 }
+
+const MERGE: &str = "5faae8f6f4655fce9b4840056772b5b528a37273";
 
 impl Fake {
     fn finish(&self) {
@@ -25,6 +35,17 @@ impl Fake {
 
     fn body(&self, path: &str) -> (String, Value) {
         let done = self.done.load(Ordering::SeqCst);
+        if path.ends_with("/pulls/7") && self.merged {
+            return (
+                "p2".into(),
+                json!({
+                    "number": 7, "html_url": "https://github.com/o/r/pull/7", "state": "closed",
+                    "merged": true, "merged_at": "2026-11-29T07:14:38Z", "merge_commit_sha": MERGE,
+                    "head": {"sha": HEAD}, "base": {"ref": "main"}, "mergeable": null,
+                    "labels": [], "body": "text", "comments": 2,
+                }),
+            );
+        }
         if path.ends_with("/pulls/7") {
             return (
                 "p1".into(),
@@ -54,6 +75,10 @@ impl Fetch for Fake {
     fn get<'a>(&'a self, path: &'a str, etag: Option<&'a str>) -> Fut<'a, Result<Reply, String>> {
         Box::pin(async move {
             self.gets.fetch_add(1, Ordering::SeqCst);
+            lock(&self.paths).push(path.to_owned());
+            if self.hang.is_some_and(|h| path.contains(h)) {
+                std::future::pending::<()>().await;
+            }
             if self.rest_broken {
                 return Err("unknown flag: --include".to_owned());
             }
@@ -83,6 +108,9 @@ impl Fetch for Fake {
     fn view<'a>(&'a self, _repo: &'a str, number: u64) -> Fut<'a, Result<Value, String>> {
         Box::pin(async move {
             self.views.fetch_add(1, Ordering::SeqCst);
+            if self.hang_view {
+                std::future::pending::<()>().await;
+            }
             Ok(
                 json!({"number": number, "state": "OPEN", "headRefOid": HEAD, "statusCheckRollup": []}),
             )
@@ -278,6 +306,23 @@ async fn a_lane_vms_reads_go_through_the_broker() {
         "gh api gave no HTTP answer: To get started with GitHub CLI, please run:  gh auth login"
     ));
     assert!(!no_login("gh api gave no HTTP answer: HTTP 502"));
+    // A lane VM's `gh` is the broker's client: it refuses `--include` before sending anything.
+    assert!(no_login(
+        "gh api gave no HTTP answer: gh: not sent: nothing left this VM for this call\ngh: gh api \
+         takes one path here. this VM publishes through the broker (host-gh): git push and gh pr"
+    ));
+    // The real refusal runs past 4 KB with the broker named in its first lines: judged on all of
+    // it, shown as its tail (a 400-char tail alone never matched: gh-read failed on every lane VM).
+    let refusal = format!(
+        "gh: not sent: nothing left this VM for this call\ngh: gh api -H 'If-None-Match: \"x\"': \
+         the broker's read sends its own headers. this VM publishes through the broker (host-gh): \
+         Works here: {}",
+        "gh pr view [N], ".repeat(300)
+    );
+    let (broker, said) = no_answer(&refusal);
+    assert!(broker, "a long broker refusal goes to the broker");
+    assert!(said.len() < 500 && !said.contains("publishes through"), "only its tail is shown");
+    assert!(!no_answer(&"HTTP 502 ".repeat(100)).0);
     let (repo, rest, query) =
         broker_path("repos/o/r/commits/abc/check-runs?per_page=100&page=2").unwrap();
     assert_eq!((repo.as_str(), rest.as_str()), ("o/r", "commits/abc/check-runs"));
@@ -473,4 +518,87 @@ async fn github_s_floor_holds_reads_too() {
     let other = poller.get("repos/o/r/issues/9", Duration::from_secs(30)).await;
     assert!(other.is_err(), "under GitHub's floor nothing new is fetched");
     assert_eq!(poller.fetch.gets.load(Ordering::SeqCst), 1);
+}
+
+/// cmuxterm-hq#37533 (2026-11-29): merged at 07:14:38Z, yet `pr_state` answered only "The
+/// operation timed out." six times in 65 minutes, while `GET pulls/37533` answered at once.
+/// A merged pull request is answered off `pulls/N` alone, however its check runs read.
+#[tokio::test(start_paused = true)]
+async fn a_merged_pr_takes_the_short_path_past_a_hanging_check_runs_read() {
+    let fake = Fake { merged: true, hang: Some("/check-runs"), ..Fake::default() };
+    let poller = Poller::new(fake, Config::default());
+    let start = Instant::now();
+    let a = poller.status(&key(), FRESH).await.expect("merged answers");
+    assert_eq!(Instant::now() - start, Duration::ZERO, "no wait on anything but pulls/N");
+    assert_eq!(a.pr["state"], "MERGED");
+    assert_eq!(a.pr["mergeCommit"]["oid"], MERGE);
+    assert_eq!(*lock(&poller.fetch.paths), ["repos/o/r/pulls/7"], "one read");
+    let (text, s) = crate::acpmux_mcp::pr_state(&a.pr);
+    assert!(text.starts_with("#7 merged as 5faae8f6"), "{text}");
+    assert_eq!(s["status"], "ok");
+    assert!(text.contains("checks: unread (not read: the pull request is merged)"), "{text}");
+    assert!(settled(&a.pr), "a wait on it ends");
+    let c = poller.counters();
+    assert_eq!((c.short_circuits, c.partial, c.failed), (1, 0, 0));
+    // Merged is final: an hour on, the kept answer, no read.
+    tokio::time::advance(Duration::from_secs(3600)).await;
+    assert_eq!(poller.status(&key(), FRESH).await.expect("kept").source, Source::Cache);
+    assert_eq!(poller.fetch.gets.load(Ordering::SeqCst), 1);
+}
+
+/// An open pull request whose check runs read hangs: the call answers at the refresh bound with
+/// what it read (head, mergeability, review) and the checks named unread, with the path that hung
+/// and the bound; never "timed out" alone, never "no checks".
+#[tokio::test(start_paused = true)]
+async fn a_hanging_check_runs_read_still_answers_the_pull_request() {
+    let poller =
+        Poller::new(Fake { hang: Some("/check-runs"), ..Fake::default() }, Config::default());
+    let start = Instant::now();
+    let a = poller.status(&key(), FRESH).await.expect("a partial answer");
+    assert_eq!(Instant::now() - start, REFRESH_BOUND);
+    assert_eq!(a.source, Source::Fetched);
+    assert_eq!(a.pr["headRefOid"], HEAD);
+    let why = a.pr["unread"]["checks"].as_str().expect("checks unread");
+    assert!(why.contains("/check-runs?per_page=100&page=1") && why.contains("20s"), "{why}");
+    let (text, s) = crate::acpmux_mcp::pr_state(&a.pr);
+    let first = text.lines().next().unwrap_or_default();
+    assert!(first.starts_with("#7 open at 4db9066b: mergeable, checks unread ("), "{first}");
+    assert!(first.contains("did not answer within the 20s bound"), "{first}");
+    assert_eq!(s["status"], "unread");
+    assert_eq!(s["unread"]["checks"], why);
+    assert!(!settled(&a.pr), "unread checks are not done");
+    assert_eq!(poller.counters().partial, 1);
+    // A partial answer is not kept as fresh: the next call reads again.
+    assert_eq!(poller.status(&key(), FRESH).await.expect("again").source, Source::Fetched);
+    // A wait on it keeps polling, and ends at its deadline with the partial answer.
+    let (w, timed_out) = poller
+        .wait(&key(), Until::Settled, Instant::now() + Duration::from_secs(95))
+        .await
+        .unwrap();
+    assert!(timed_out && w.pr["unread"]["checks"].is_string());
+}
+
+/// When `pulls/N` itself and the `gh pr view` after it hang, the refusal comes at the bound and
+/// its first words name both reads and their bounds; the failure is counted.
+#[tokio::test(start_paused = true)]
+async fn a_hanging_pull_read_is_refused_at_the_bound_naming_what_hung() {
+    let fake = Fake { hang: Some("/pulls/7"), hang_view: true, ..Fake::default() };
+    let poller = Poller::new(fake, Config::default());
+    let start = Instant::now();
+    let refused = poller.status(&key(), FRESH).await.expect_err("nothing read");
+    assert_eq!(Instant::now() - start, REFRESH_BOUND);
+    assert!(
+        refused.message.starts_with(
+            "GitHub REST read failed (repos/o/r/pulls/7 did not answer in 10s), and gh pr view \
+             failed (it did not answer in the 10s left of the bound)"
+        ),
+        "{}",
+        refused.message
+    );
+    assert_eq!(poller.counters().failed, 1);
+    // A hanging pulls/N with a working gh pr view: its answer, within the bound.
+    let poller = Poller::new(Fake { hang: Some("/pulls/7"), ..Fake::default() }, Config::default());
+    let a = poller.status(&key(), FRESH).await.expect("gh pr view answers");
+    assert_eq!(a.pr["headRefOid"], HEAD);
+    assert_eq!(poller.counters().failed, 0);
 }

@@ -27,6 +27,18 @@ import type { TenantOwnsResource } from "../proofs/tenant-owns-resource.ts";
 
 /** The operation a create refused by the provider create queue fails with (limits/create-admission.ts); nothing was sent. */
 export const CREATE_QUEUE_FULL = "createQueueFull";
+/**
+ * The operation a create refused by the provider create queue for its own deadline fails with (create-admission.ts
+ * `past_deadline`): nothing was sent, and no retry under the same deadline can finish, so the platform stops.
+ */
+export const CREATE_PAST_DEADLINE = "createPastDeadline";
+/** The operation a create fails with when the VM it took over had none of its TLS edge rule and was deleted (live-create.ts). */
+export const CREATE_EDGE_RULE_MISSING = "createVmEdgeRuleMissing";
+/**
+ * The operation a create fails with when the VM it took over has none of its TLS edge rule yet but its create may still
+ * be in progress (live-create.ts TAKEOVER_SETTLE_MS): nothing is deleted, and the same key's retry reads it again.
+ */
+export const CREATE_EDGE_RULE_PENDING = "createVmEdgeRulePending";
 
 export class UpstreamError extends Data.TaggedError("UpstreamError")<{
   readonly operation: string;
@@ -34,6 +46,11 @@ export class UpstreamError extends Data.TaggedError("UpstreamError")<{
   readonly status: number | null;
   /** A bounded, internal classification of a provider response. Never contains provider text. */
   readonly kind?: "capacity_overloaded";
+  /**
+   * A create the provider create queue refused (limits/create-admission.ts): its estimated wait for a slot and how many
+   * creates are ahead of it, for the 503 to carry ("starting, N ahead"). Counts only.
+   */
+  readonly queue?: { readonly retryAfterMs: number; readonly ahead?: number };
 }> {}
 
 /** The fields of the provider's VM record this service reads. Everything else is ignored. */
@@ -43,6 +60,7 @@ export const UpstreamVm = Schema.Struct({
   idleTimeoutSeconds: Schema.optional(Schema.NullOr(Schema.Number)),
   maxRunSeconds: Schema.optional(Schema.NullOr(Schema.Number)),
   autoDeleteSeconds: Schema.optional(Schema.NullOr(Schema.Number)),
+  ttlSeconds: Schema.optional(Schema.NullOr(Schema.Number)),
   maxRunTotalSeconds: Schema.optional(Schema.NullOr(Schema.Number)),
   createdAt: Schema.String,
   updatedAt: Schema.String,
@@ -83,7 +101,18 @@ export interface CreateVmSpec {
     readonly source: string | null;
     /** A resumed creation's retained request digest (its probe's `request`): what its VM carries as `cmux_create`. */
     readonly request: string | null;
+    /**
+     * When an earlier attempt under this key began its provider send (the ledger's dispatch `at`, state `sent`), or null
+     * (none began, or a legacy record without the time). Takeover (live-create.ts) leaves a VM whose create may still be
+     * in progress alone. Absent: unknown, as null.
+     */
+    readonly sentAt?: number | null;
     readonly beforeSend: (context: string, probe: VmCreationProbe) => Effect.Effect<void, UpstreamError>;
+    /**
+     * Fails as beginSend would refuse now (a send under this key still in flight or of unknown outcome, a cancelled or
+     * finished creation), writing nothing. Run before a provider create slot is taken, so such a retry holds none.
+     */
+    readonly checkSend: () => Effect.Effect<void, UpstreamError>;
     readonly beginSend: () => Effect.Effect<string, UpstreamError>;
     readonly rejected: (token: string) => Effect.Effect<void, UpstreamError>;
     readonly active: Effect.Effect<void, UpstreamError>;
@@ -92,6 +121,8 @@ export interface CreateVmSpec {
   readonly idleTimeoutSeconds: number;
   readonly maxRunSeconds?: number;
   readonly autoDeleteSeconds?: number;
+  /** Deletes the VM this many seconds after creation, whatever its state; omitted sends nothing. */
+  readonly ttlSeconds?: number;
   /** Without a source snapshot: the size to boot; picks the base image size. */
   readonly size?: SizeRequest;
   /** Deployment name (staging, production, ...), tagged on the upstream VM. */
@@ -103,6 +134,8 @@ export interface CreateVmSpec {
   readonly withoutReads?: boolean;
   /** A create no one is waiting on (a spare): its provider create slot is taken behind everyone else's. */
   readonly background?: boolean;
+  /** `x-cmux-create-deadline` (epoch ms): the caller's own deadline; the wait for a create slot spans it. */
+  readonly deadlineAt?: number;
   /**
    * Filled as the create runs, for the handler's vm_create line: recoverMs, verifyImageMs, createMs, recoverAfterMs,
    * resizeMs (each only when that provider call was made), `recovered`, `imageVariant` for an approved image, and the
@@ -246,7 +279,7 @@ export interface UpstreamClientService {
     },
     UpstreamError
   >;
-  readonly startVm: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }) => Effect.Effect<UpstreamVm, UpstreamError>;
+  readonly startVm: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }, priority?: { readonly tenant: string; readonly background: boolean }) => Effect.Effect<UpstreamVm, UpstreamError>;
   readonly pauseVm: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }) => Effect.Effect<UpstreamVm, UpstreamError>;
   /** Shuts the guest down from inside (the provider has no stop operation). */
   readonly shutdownVm: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }) => Effect.Effect<void, UpstreamError>;

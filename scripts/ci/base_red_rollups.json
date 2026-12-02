@@ -225,13 +225,10 @@
           "prefixes": []
         },
         "web-tests": {
-          "exact": [
-            "web / Web tests (1/4)",
-            "web / Web tests (2/4)",
-            "web / Web tests (3/4)",
-            "web / Web tests (4/4)"
-          ],
-          "prefixes": []
+          "exact": [],
+          "prefixes": [
+            "web / Web tests ("
+          ]
         },
         "web-typecheck": {
           "exact": [

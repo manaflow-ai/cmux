@@ -75,7 +75,8 @@ impl Hub {
                 let _input = session.input_handoff.lock().await;
                 let child = session.child.lock().await.clone();
                 if ours(&session)
-                    && let (Some(child), Some(sid)) = (child, session.meta().agent_session_id)
+                    && let (Some(child), Some(sid)) =
+                        (child, session.read_meta(|m| m.agent_session_id.clone()))
                 {
                     // Publish the typed failure before the agent can acknowledge cancellation.
                     session.steer_end.send_replace(Some((turn_id.clone(), answer.clone())));
@@ -98,6 +99,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "capacity_retry_tests.rs"]
 mod tests;

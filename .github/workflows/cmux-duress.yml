@@ -39,6 +39,9 @@ on:
       - "scripts/ghostty-zig-version.sh"
       - "scripts/ci/zig-tarballs.sha256"
       - "tests/test_cmux_duress_workflow.py"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - ".github/actions/cargo-build-r2/action.yml"
+      - "scripts/ci/cargo_target_strip.py"
   workflow_dispatch:
 
 permissions: {}
@@ -49,12 +52,17 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # libghostty-vt builds from the ghostty-next gitlink (as cmux-tui.yml).
   CMUX_GHOSTTY_SRC: ""
 
 jobs:
   duress:
     name: cmux-duress tests, bench and scenarios
+    # A feat-cmux-next push saves the cargo build to R2; only next-cache-writer holds the write credentials, and its
+    # deployment branches are feat-cmux-next only (tests/test_ci_pull_request_caches_are_read_only.py).
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # A cold build of cmux-duress with ghostty-vt and cmux-agent-cli-render, debug and release, plus the bench
     # and the scenarios; a warm cache leaves most of this unused.
@@ -64,6 +72,7 @@ jobs:
       # The previous feat-cmux-next push's scenario lines (one run list, one artifact download).
       actions: read
     env:
+      CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       GHOSTTY_ZIG_SOURCE: ghostty-next
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -112,19 +121,19 @@ jobs:
         if: steps.crate.outputs.have == 'true'
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      # The cargo cache setup of cmux-tui.yml's test job, under its own key (this job builds one package, debug
-      # and release, not the workspace). Saved only from a feat-cmux-next push; every run restores it.
-      - name: Cache cargo build
-        if: steps.crate.outputs.have == 'true'
+      # cmux-duress's own target dir (one package, debug and release, not the workspace).
+      # In R2 (.github/actions/cargo-build-r2), not the 10 GB GitHub cache: that store churned ~10 GB/h on 2026-11-28
+      # and kept nothing unread past ~35 min, so this entry was evicted before most runs read it. Keyed on the
+      # toolchain and every Cargo.lock; a miss restores the newest entry, and a failed restore is a cold build.
+      - name: Restore the cargo build from R2
         id: cargo-cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        if: steps.crate.outputs.have == 'true'
+        continue-on-error: true
+        timeout-minutes: 6
+        uses: ./.github/actions/cargo-build-r2
         with:
-          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
-          add-rust-environment-hash-key: false
-          cache-bin: false
-          workspaces: cmux-tui -> target
-          shared-key: cmux-duress-linux-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
+          mode: restore
+          name: cmux-duress-linux
 
       - name: Report cargo cache hit
         if: steps.crate.outputs.have == 'true'
@@ -140,13 +149,16 @@ jobs:
       - name: cargo test -p cmux-duress
         if: steps.crate.outputs.have == 'true'
         working-directory: cmux-tui
-        run: cargo test -p cmux-duress --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test -p cmux-duress --locked
 
       - name: Headless bench (examples/duress_paths.rs)
         if: steps.crate.outputs.have == 'true'
         working-directory: cmux-tui
         run: |
           set -o pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo run --release --locked -p cmux-duress --example duress_paths | tee "$RUNNER_TEMP/duress-bench.md"
           {
             echo "### Headless duress bench"
@@ -154,10 +166,27 @@ jobs:
             cat "$RUNNER_TEMP/duress-bench.md"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Only a feat-cmux-next push writes it; the next-cache-writer environment holds the R2 credentials.
+      - name: Save the cargo build to R2
+        if: ${{ !cancelled() && steps.crate.outputs.have == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: ./.github/actions/cargo-build-r2
+        with:
+          mode: save
+          name: cmux-duress-linux
+          restored: ${{ steps.cargo-cache.outputs.cache-hit }}
+          registry-restored: ${{ steps.cargo-cache.outputs.registry-hit }}
+          access-key-id: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          account-id: ${{ secrets.CI_CACHE_R2_ACCOUNT_ID }}
+
       - name: Build the cmux-duress binary
         if: steps.crate.outputs.have == 'true'
         working-directory: cmux-tui
-        run: cargo build --release --locked -p cmux-duress --bin cmux-duress
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --release --locked -p cmux-duress --bin cmux-duress
 
       # Every scenario `scenario list` names, each replayed by `scenario run NAME` (one JSON line). A failed run
       # or a missing or unparsable line is recorded and fails the delta step below, after every scenario ran.
@@ -329,5 +358,5 @@ jobs:
         with:
           name: duress-scenarios
           path: ${{ runner.temp }}/duress-scenarios/
-          retention-days: 30
+          retention-days: 3  # retention-class: report
           if-no-files-found: ignore

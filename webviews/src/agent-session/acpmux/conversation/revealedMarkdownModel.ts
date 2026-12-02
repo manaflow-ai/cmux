@@ -33,7 +33,10 @@ function freshFadeMs(): number {
   try {
     // Kept per page and theme (motionTokens.ts): read each frame of a fade, the style read recalculated
     // the page's style after every commit that drew new text (a tool's output, 0.074 ms a record).
-    const token = motionToken(document.documentElement, "--agent-motion-in", document);
+    // A look's own streamed-text fade (`--cmux-motion-stream`, cmux.agentPane.style/1) wins; unset it
+    // reads as nothing (desktop.css declares it `initial`), so the host's fade-in times it, as `.cv-fresh` does.
+    const look = motionToken(document.documentElement, "--cmux-motion-stream", document);
+    const token = look.trim() ? look : motionToken(document.documentElement, "--agent-motion-in", document);
     const value = Number.parseFloat(token);
     if (!Number.isFinite(value) || value < 0) return FADE_MS;
     if (token.endsWith("ms")) return value * FRESH_FADE_STEPS;
@@ -144,7 +147,7 @@ function nextShown(
 /// The part of `text` to show, and the steps still fading in. Text shows in the commit that brings it,
 /// which acpmux's snapshots make once per display frame (direct.ts `emitInFrame`): the reply's height
 /// changes only when text arrives, and every streamed chunk draws the reply once. Newly shown text
-/// fades in (`.cv-fresh`), an opacity effect that never changes height. A pacer used to let text
+/// fades in (`.cv-fresh`), an ink (colour) effect that never changes height. A pacer used to let text
 /// through over the frames after it arrived (StreamReveal): each step grew the row again, and the row's
 /// growth fed the follow chase (cmuxterm-hq docs/design/agent-transcript-clean-slate.md, step 3).
 /// A frame loop runs only to show a held last word once text stops arriving and to drop finished fades.

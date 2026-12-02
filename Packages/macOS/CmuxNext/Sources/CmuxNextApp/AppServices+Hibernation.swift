@@ -25,10 +25,10 @@ extension AppServices {
         }
         hibernation.workspaceTabs = { [weak self] workspace, window in self?.windows.controller(for: window)?.shownTabsIfSelected(workspace) ?? [] }
         hibernation.agentPages = AgentPageHibernation(services: self)
-        // Off by default: the bench turns it on to compare (CEFChatRendererRecycle).
-        if CEFChatRendererRecycle.isEnabledHere {
-            hibernation.agentPages?.startRendererRecycle(services: self)
-        }
+        // On by default (#61534); CMUX_NEXT_CHAT_RENDERER_RECYCLE=0 turns it off so the bench can compare.
+        if CEFChatRendererRecycle.isEnabledHere { hibernation.agentPages?.startRendererRecycle(services: self) }
+        // The focused chat's own renderer only while a chat streams (memory-per-chat).
+        cache.cef.followChatStreaming { AgentTurnStateStore.shared.hasWorkingSession }
         hibernation.follow(settings)
         hibernation.start()
     }
@@ -38,6 +38,7 @@ extension AppServices {
         cache.setWarmBudget(budget)
         // Critical keeps only what shows, the parked workspaces too.
         if level == .critical { windows.controllers.forEach { $0.releaseParked() } }
+        windows.controllers.forEach { $0.prewarm.pressureDidChange(level) } // a warning or worse: every warm-up ahead goes
         daemon.store.reservationPaused = level != .normal // the next Cmd-N's reservation goes until normal (views, store, page)
         windows.controllers.forEach { level == .normal ? $0.reservedContent.fill() : $0.reservedContent.drop() }
         if level != .normal { agentTabs.releaseReservedWorkspace(on: daemon.store, .pressure) }

@@ -122,7 +122,7 @@ for arm in base head; do
     depth=()
     [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
     for remote in origin /Users/Shared/cmux-build-fleet/git/cmux.git https://github.com/manaflow-ai/cmux.git; do
-      git fetch --quiet ${depth[@]+"${depth[@]}"} "$remote" "$ref" 2>/dev/null && break
+      git fetch --no-recurse-submodules --quiet ${depth[@]+"${depth[@]}"} "$remote" "$ref" 2>/dev/null && break
     done
   fi
   git worktree add --quiet --detach "$scratch/$arm" "$ref" || { echo "CHAT-TYPING-AB cannot check out $arm $ref" >&2; exit 3; }
@@ -175,9 +175,13 @@ for i in $(seq 1 "$rounds"); do
   for arm in base head; do
     mkdir -p "$out/$arm-$i"
     # The arm's own split-spring.sh, as the perf cron's chat-anim part runs it (its lines stream to the step's log), on
-    # this step's display (or, after a fallback, the arm's own --vdisplay).
-    (cd "$scratch/$arm" && bash scripts/measure/split-spring.sh --app-cache ${arm_display[@]+"${arm_display[@]}"} --suite=budgets --only=acp) 2>&1 |
-      tee "$out/$arm-$i/log" | grep -E "^split-spring:|PERF-BUDGETS|typing|first chat|error" | head -n 80
+    # this step's display (or, after a fallback, the arm's own --vdisplay). Each arm builds into its own DerivedData:
+    # both arms' split-spring.sh use reload.sh --tag split-spring, whose shared ~/Library DerivedData made every round
+    # of both arms fail rc 65 ("cmux_layout_reducer_ffi.h has been modified", "Multiple commands produce"). The filter
+    # keeps reading past its 80 lines: `head` closing the pipe killed the arm with SIGPIPE (rc 141).
+    (cd "$scratch/$arm" && CMUX_DERIVED_DATA="$scratch/$arm/.build/DerivedData/chat-typing-ab-$arm" \
+      bash scripts/measure/split-spring.sh --app-cache ${arm_display[@]+"${arm_display[@]}"} --suite=budgets --only=acp) 2>&1 |
+      tee "$out/$arm-$i/log" | grep -E "^split-spring:|PERF-BUDGETS|typing|first chat|error" | awk 'NR <= 80'
     echo "${PIPESTATUS[0]}" > "$out/$arm-$i/rc"
     for f in report.json acp.json display.txt; do
       [ -f "$scratch/$arm/artifacts/split-spring/$f" ] && cp "$scratch/$arm/artifacts/split-spring/$f" "$out/$arm-$i/$f"
@@ -230,7 +234,7 @@ for arm in ("base", "head"):
             modes = json.load(open(os.path.join(d, "acp.json"))).get("modes") or {}
             for mode, r in modes.items():
                 summ = (r.get("summary", r) if isinstance(r, dict) else {}) or {}
-                for part in ("to_listener", "to_work"):
+                for part in ("to_listener", "to_before_input", "to_edited", "to_work"):
                     p50, p95 = stat(summ.get(f"typing_{part}"))
                     if p95 is not None:
                         rows[f"acp.{mode}.typing.{part}"] = {"p50": p50, "p95": p95}

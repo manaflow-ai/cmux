@@ -101,6 +101,11 @@ export interface MeshConfigService {
   /** CMUX_VM_MESH_EXPERIMENT itself: off means no mesh route reads anything, even before a tenant is known. */
   readonly experiment: boolean;
   readonly budgets: MeshBudgets;
+  /**
+   * CMUX_VM_ADDRESS_RELEASE set (src/upstream/address-release.ts parseAddressRelease): a member VM's start and resume
+   * put it back on its mesh network, at its recorded address, before it boots. Off: start and resume read no member row.
+   */
+  readonly reattachAddresses: boolean;
 }
 
 export class MeshConfig extends Context.Tag("cmux-vm/MeshConfig")<MeshConfig, MeshConfigService>() {}
@@ -111,6 +116,7 @@ export interface MeshConfigInput {
   /** Service key ids (CMUX_VM_MESH_SERVICE_IDS) whose requests have the experiment for any team they act for. */
   readonly serviceIds?: ReadonlyArray<string>;
   readonly budgets?: Partial<MeshBudgets>;
+  readonly reattachAddresses?: boolean;
 }
 
 export const makeMeshConfig = (input: MeshConfigInput): MeshConfigService => {
@@ -121,6 +127,7 @@ export const makeMeshConfig = (input: MeshConfigInput): MeshConfigService => {
     serviceActors: services,
     experiment: input.experiment,
     budgets: { ...DEFAULT_MESH_BUDGETS, ...input.budgets },
+    reattachAddresses: input.reattachAddresses === true,
   };
 };
 

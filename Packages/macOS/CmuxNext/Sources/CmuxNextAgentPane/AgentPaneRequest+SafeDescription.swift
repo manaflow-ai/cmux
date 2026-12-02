@@ -95,6 +95,9 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .cloudRepository: "cloudRepository"
         case .gitHub(let request): request.method
         case .cloudEnvironment: "cloudEnvironment"
+        case .cloudSnapshotList: "cloudSnapshotList"
+        case .cloudSpareWarm: "cloudSpareWarm"
+        case .cloudFolderEnv: "cloudFolderEnv"
         case .tryAnotherApproach: "tryAnotherApproach"
         case .cloudTurnRewind(let request): request.method
         case .cloudFolderAdd: AgentPaneModel.cloudFolderAddMethod
@@ -114,6 +117,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .tabRowToolsSet: "tabRowToolsSet"
         case .tabRowToolsOpenMenu: "tabRowToolsOpenMenu"
         case .customizationsMenu: "customizationsMenu"
+        case .newTabToolbarMenu: "newTabToolbarMenu"
         case .btwInline: "btwInline"
         case .sideChat: "sideChat"
         case .chatTab: "chatTab"
@@ -123,6 +127,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .asksAnswer: "asksAnswer"
         case .subagentPane: "subagentPane"
         case .subagentShown: "subagentShown"
+        case .subagentBack: "subagentBack"
         case .processTerminal: "processTerminal"
         case .newChatHere: "newChatHere"
         case .checkpointAvailability: "checkpointAvailability"
@@ -132,8 +137,8 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .launchSettle: "launchSettle"
         case .inputEchoed: "inputEchoed"
         case .renderFailed: "renderFailed"
-        case .painted(_, _, true, _): "painted(copy)"
-        case .painted(let fromKeptTail, let settled, _, _):
+        case .painted(_, _, true, _, _): "painted(copy)"
+        case .painted(let fromKeptTail, let settled, _, _, _):
             settled ? (fromKeptTail ? "painted(settled,keptTail)" : "painted(settled)") : fromKeptTail ? "painted(keptTail)" : "painted"
         case .dictation: "dictation"
         case .dictationHandoff: "dictationHandoff"

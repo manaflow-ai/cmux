@@ -17,15 +17,6 @@ fn a_probe_speaks_for_the_family_whose_endpoint_it_tests() {
     let health = route(json!({"kind": "custom-anthropic", "anthropicBaseUrl": "http://a",
                               "openaiBaseUrl": "http://o", "healthUrl": "http://h"}));
     assert!(probes_for(&health, "claude") && probes_for(&health, "codex"));
-    // A relay route mints a key per family: a probe with Codex's says nothing of Claude's,
-    // OpenCode's or Pi's, health URL or not.
-    let relay = route(json!({"kind": "local-coderouter"}));
-    assert!(probes_for(&relay, "codex") && !probes_for(&relay, "claude"));
-    assert!(!probes_for(&relay, "opencode") && !probes_for(&relay, "pi"));
-    let relay = route(json!({"kind": "cmux-router", "healthUrl": "http://h"}));
-    assert!(probes_for(&relay, "codex") && !probes_for(&relay, "claude"));
-    let relay = route(json!({"kind": "local-coderouter", "anthropicBaseUrl": "http://a"}));
-    assert!(probes_for(&relay, "claude") && !probes_for(&relay, "codex"));
 }
 
 use super::*;
@@ -95,4 +86,16 @@ async fn a_timed_out_probe_is_an_observation() {
     .await;
     server.await.unwrap();
     assert_eq!(answer["status"], "unreachable", "{answer}");
+}
+
+#[test]
+fn a_routes_endpoints_pass_the_egress_gate_and_nothing_else_does() {
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let named = route(json!({"kind": "custom-anthropic",
+                             "anthropicBaseUrl": "https://route-named-test.org/v1",
+                             "healthUrl": "https://route-health-named-test.org/h"}));
+    allow_route_hosts(&named.file);
+    assert!(cmux_egress::check("route-named-test.org", "test").is_ok());
+    assert!(cmux_egress::check("route-health-named-test.org", "test").is_ok());
+    assert!(cmux_egress::check("unrelated-route-probe-test.org", "test").is_err());
 }

@@ -36,7 +36,7 @@ struct SessionInfoScreen: View {
                 HStack(spacing: 12) {
                     AgentBrandMark(agent: store.summary.harness, size: 22, style: .brand)
                         .frame(width: 40, height: 40)
-                        .cmuxMobileContentSurface(.inset, in: Circle())
+                        .background(Color.cmuxMobileSurfaceRaised, in: .circle)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(store.displayTitle).font(.headline).lineLimit(2)
                         Text("\(store.summary.agentName) · \(store.summary.workspaceTitle)")
@@ -66,7 +66,7 @@ struct SessionInfoScreen: View {
         }
         .navigationTitle("Session Info")
         .navigationBarTitleDisplayMode(.inline)
-        .cmuxMobileSensoryFeedback(.success, trigger: copied)
+        .sensoryFeedback(.success, trigger: copied)
         .task { await reload() }
         .refreshable { await reload() }
         .chatDemoReceiver(store: store, surface: surface)
@@ -244,78 +244,176 @@ struct EventInspectorScreen: View {
     let sessionID: String
     @State private var filter = ""
     @State private var copied = false
+    @State private var memo = EventInspectorRows()
 
     var body: some View {
         Group {
             if let journal {
-                let rows = journal.events.filter { $0.matches(filter) }
-                List {
-                    Section {
-                        ForEach(rows.reversed()) { event in
-                            NavigationLink {
-                                EventInspectorDetail(event: event)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(event.title).font(.subheadline.monospaced()).lineLimit(2)
-                                    Text("\(event.dir) · \(event.kind) · \(event.at.formatted(.dateTime.hour().minute().second()))")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            .accessibilityIdentifier("chat.inspector.row")
-                        }
-                    } header: {
-                        Text(summary(shown: rows.count, total: journal.events.count, dropped: journal.dropped))
-                            .accessibilityIdentifier("chat.inspector.count")
-                    }
-                }
-                .overlay {
-                    if journal.events.isEmpty {
-                        ContentUnavailableView("No events yet", systemImage: "list.bullet.rectangle",
-                                               description: Text("Records from the Mac show here as they arrive."))
-                    }
-                }
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            Button("Copy as JSON Lines", systemImage: "doc.on.doc") {
-                                // Raw tool output: kept on this iPhone (no Universal Clipboard) and
-                                // gone from the pasteboard after ten minutes.
-                                UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: journal.jsonLines(rows)]],
-                                                              options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
-                                copied = true
-                            }
-                            .disabled(rows.isEmpty)
-                            Button("Clear", systemImage: "trash", role: .destructive) { journal.clear() }
-                                .disabled(journal.events.isEmpty)
-                        } label: {
-                            Label("More", systemImage: "ellipsis")
-                        }
-                        .accessibilityIdentifier("chat.inspector.more")
-                    }
-                }
+                // The list is its own view: a keystroke changes this body (the filter text),
+                // not the list, which redraws only when the query's rows land.
+                EventInspectorList(memo: memo, journal: journal, copied: $copied)
+                    .onChange(of: filter, initial: true) { memo.setQuery(filter, journal: journal) }
             } else {
                 ContentUnavailableView("No events for this chat", systemImage: "list.bullet.rectangle",
                                        description: Text("This chat's records don't come from a Mac."))
             }
         }
         .searchable(text: $filter, prompt: "Filter")
-        .cmuxMobileSensoryFeedback(.success, trigger: copied)
+        #if DEBUG
+        // The list rig types the filter (verify/listperf/, `events-filter`).
+        .onChange(of: DemoDirector.shared.serial) {
+            if case .inspectorFilter(let text)? = DemoDirector.shared.command { filter = text }
+        }
+        #endif
+        .sensoryFeedback(.success, trigger: copied)
         .navigationTitle("Event Inspector")
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func summary(shown: Int, total: Int, dropped: Int) -> String {
+}
+
+/// The inspector's list: rows newest first, the count header, the "N new events" pill, More.
+/// It reads only the memo's rows (and the journal's count), so it redraws when a query's rows
+/// land or records come, not on a keystroke.
+struct EventInspectorList: View {
+    let memo: EventInspectorRows
+    let journal: AgentEventJournal
+    @Binding var copied: Bool
+    /// The pill's jump: the newest row, scrolled to once the held records are drawn.
+    @State private var jumpTo: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// How the pill's jump to the newest row moves.
+    static func jumpAnimation(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : .default }
+    #if DEBUG
+    /// Body evaluations (tests: one per keystroke's landing, none for the keystroke itself).
+    static var bodies = 0
+    #endif
+
+    var body: some View {
+        #if DEBUG
+        let _ = Self.bodies += 1
+        #endif
+        // Kept as records arrive (one redraw per frame; a record costs one match, a
+        // drop costs itself), not filtered and reversed over every record per redraw.
+        let rows = memo.rows(journal)
+        let total = journal.count
+        // What the pill counts: every matching record that arrived while away (not lowered as
+        // the journal drops them); what its tap lands is the kept ones.
+        let held = memo.heldCount
+        let pill = NewEventsPill(arrived: memo.arrivedWhileHeld)
+        ScrollViewReader { proxy in
+            List {
+                Section {
+                    ForEach(rows.reversed()) { event in
+                        NavigationLink {
+                            EventInspectorDetail(event: event)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(event.title).font(.subheadline.monospaced()).lineLimit(2)
+                                Text("\(event.dir) · \(event.kind) · \(event.at.formatted(.dateTime.hour().minute().second()))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityIdentifier("chat.inspector.row")
+                    }
+                } header: {
+                    // Its own view: a filter starting redraws the header, not the list.
+                    EventInspectorCount(memo: memo, shown: memo.matchingCount(journal), total: total, dropped: journal.dropped)
+                }
+            }
+            .overlay {
+                if total == 0 {
+                    ContentUnavailableView("No events yet", systemImage: "list.bullet.rectangle",
+                                           description: Text("Records from the Mac show here as they arrive."))
+                }
+            }
+            // Away from the top the list holds still: new records wait behind the pill (a
+            // burst inserted rows above the reader every frame), and land together when the
+            // reader taps it or scrolls back to the top.
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 24 } action: { _, away in
+                memo.setHolding(away, journal: journal)
+            }
+            .overlay(alignment: .top) {
+                if held > 0 || pill.arrived > 0 {
+                    Button {
+                        jumpTo = memo.landHeld(journal: journal)
+                    } label: {
+                        Label(pill.text, systemImage: "arrow.up")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .padding(.top, 8)
+                    .accessibilityLabel(pill.accessibilityText)
+                    .accessibilityIdentifier("chat.inspector.newEvents")
+                }
+            }
+            .onChange(of: jumpTo) {
+                guard let id = jumpTo else { return }
+                jumpTo = nil
+                withAnimation(Self.jumpAnimation(reduceMotion: reduceMotion)) { proxy.scrollTo(id, anchor: .top) }
+            }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button("Copy as JSON Lines", systemImage: "doc.on.doc") {
+                            // Raw tool output: kept on this iPhone (no Universal Clipboard) and
+                            // gone from the pasteboard after ten minutes.
+                            UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: journal.jsonLines(Array(memo.rows(journal)))]],
+                                                          options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
+                            copied = true
+                        }
+                        // While a new filter runs the rows are the last filter's: copy waits for it.
+                        .modifier(DisabledWhileFiltering(memo: memo, empty: rows.isEmpty))
+                        Button("Clear", systemImage: "trash", role: .destructive) { journal.clear() }
+                            .disabled(total == 0)
+                    } label: {
+                        Label("More", systemImage: "ellipsis")
+                    }
+                    .accessibilityIdentifier("chat.inspector.more")
+                }
+            }
+        }
+    }
+}
+
+/// The inspector's count header ("N events", "N of M events", dropped, "Filtering…"). It reads
+/// whether a filter runs itself, so a filter starting redraws only this line.
+private struct EventInspectorCount: View {
+    let memo: EventInspectorRows
+    let shown: Int
+    let total: Int
+    let dropped: Int
+
+    var body: some View {
+        Text(summary).accessibilityIdentifier("chat.inspector.count")
+    }
+
+    private var summary: String {
         var text = shown == total ? String(localized: "\(total) events") : String(localized: "\(shown) of \(total) events")
         if dropped > 0 { text += " · " + String(localized: "\(dropped) older dropped") }
+        if memo.isFiltering { text += " · " + String(localized: "mobile.agentChat.inspector.filtering", defaultValue: "Filtering…", bundle: .module) }
         return text
+    }
+}
+
+/// Copy as JSON Lines waits while a filter runs (its rows are the last query's until it lands).
+private struct DisabledWhileFiltering: ViewModifier {
+    let memo: EventInspectorRows
+    let empty: Bool
+
+    func body(content: Content) -> some View {
+        content.disabled(empty || memo.isFiltering)
     }
 }
 
 struct EventInspectorDetail: View {
     let event: AgentInspectorEvent
+    @State private var memo = EventJSONMemo()
 
     var body: some View {
-        let json = event.json
+        let json = memo.json(for: event)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if let total = json.total {
@@ -345,8 +443,13 @@ struct EventInspectorDetail: View {
 /// Previous and Next tool call. Nothing is sent to the agent.
 struct ReplayConversationScreen: View {
     let store: AgentChatStore
-    @State private var player = ChatReplayPlayer()
-    @State private var autoRetry = AutoRetry()
+    @State private var player: ChatReplayPlayer
+
+    /// `player` is one already loaded (a read-back draws the screen in the state it settled in).
+    init(store: AgentChatStore, player: ChatReplayPlayer = ChatReplayPlayer()) {
+        self.store = store
+        _player = State(initialValue: player)
+    }
 
     var body: some View {
         Group {
@@ -363,32 +466,20 @@ struct ReplayConversationScreen: View {
                     CmuxSpinner(label: Text("Loading this chat's history…")).frame(maxWidth: .infinity, maxHeight: .infinity)
                         .placeholderBound("chat.history.loading", .milliseconds(2000))
                 }
-            case .unavailable(let message):
+            case .failed(let message):
                 ContentUnavailableView {
                     Label("Couldn't load this chat's history.", systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(message)
-                }
-            case .failed(let message):
-                // Read again on its own (AutoRetry): the spinner stays, then one quiet line.
-                if autoRetry.isQuietLineShown {
-                    ContentUnavailableView {
-                        Label("Couldn't load this chat's history.", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(message)
-                    } actions: {
-                        AutoRetryQuietLine(autoRetry)
-                    }
-                } else {
-                    CmuxSpinner(label: Text("Loading this chat's history…")).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .placeholderBound("chat.history.loading", .milliseconds(2000))
+                } actions: {
+                    Button("Try Again") { Task { await player.load(store) } }
                 }
             case .empty:
                 ContentUnavailableView("Nothing to replay yet.", systemImage: "arrow.counterclockwise")
             case .ready:
                 if let replay = player.store {
                     AgentChatTranscript(store: replay, surface: player.surface)
-                        .background { CmuxMobileChatBackdrop() }
+                        .background(Color.cmuxMobileBackground)
                         .overlay(alignment: .bottom) {
                             ChatReplayControls(player: player)
                                 .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
@@ -404,7 +495,6 @@ struct ReplayConversationScreen: View {
         .navigationTitle("Replay")
         .navigationBarTitleDisplayMode(.inline)
         .task { await player.load(store) }
-        .autoRetry(autoRetry, failing: player.state.isFailed) { await player.load(store) }
         .onDisappear { player.pause() }
     }
 }
@@ -413,16 +503,7 @@ struct ReplayConversationScreen: View {
 @MainActor
 @Observable
 final class ChatReplayPlayer {
-    /// `failed`: a transient failure (the link dropped), read again on its own;
-    /// `unavailable`: the chat has no recording (or the Mac said no), said once.
-    enum State: Equatable {
-        case loading, failed(String), unavailable(String), empty, ready
-
-        var isFailed: Bool {
-            if case .failed = self { return true }
-            return false
-        }
-    }
+    enum State: Equatable { case loading, failed(String), empty, ready }
 
     static let speeds: [Double] = [0.5, 1, 2, 4, 8, 16]
 
@@ -476,15 +557,12 @@ final class ChatReplayPlayer {
         if let shown {
             apply(shown)
             play()
-        } else if state != .ready, !state.isFailed { // a retry keeps the failed view (no flash)
+        } else if state != .ready {
             state = .loading
         }
         let read: AgentReplayRecording
         do {
             read = try await chat.source.replayRecording()
-        } catch let error as AgentFeatureUnavailable where !chat.source.isOffline {
-            state = .unavailable(error.message)
-            return
         } catch {
             // The kept recording stays on screen; only a replay with none says it failed.
             if state != .ready { state = .failed(SessionInfoScreen.message(error)) }
@@ -702,7 +780,7 @@ struct ChatReplayControls: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .cmuxMobileFloatingGlass(in: .rect(cornerRadius: 24))
+        .glassEffect(.regular, in: .rect(cornerRadius: 24))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }

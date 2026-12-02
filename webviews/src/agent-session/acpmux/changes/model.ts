@@ -48,11 +48,6 @@ export type GitStatus = {
   detached?: boolean;
 };
 
-export type ChangesLoad =
-  | { state: "loading" }
-  | { state: "error"; message?: string }
-  | { state: "loaded"; changeSet: ChangeSet };
-
 /// Where the view reads a scope from: the session host, or the mock daemon in mock mode.
 /// `status` names the branch the Branch scope compares with its base.
 /// `turn` reads a turn's checkpoint pair (turnCheckpoint.ts), when the host keeps them.
@@ -88,18 +83,6 @@ export function readBranch(value: unknown): { branch: string; base: string } | u
   const base = text(raw.base);
   return raw.detached !== true && branch && base ? { branch, base } : undefined;
 }
-
-/// The scope menu, top to bottom; `null` is a separator.
-export const SCOPE_ORDER: (ChangeScope | null)[] = [
-  "lastTurn",
-  null,
-  "uncommitted",
-  "unstaged",
-  "staged",
-  null,
-  "committed",
-  "branch",
-];
 
 /// Each scope's label key in the pane's string table (render with `t(SCOPE_LABEL[scope])`).
 export const SCOPE_LABEL = {

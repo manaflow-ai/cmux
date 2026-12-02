@@ -13,6 +13,7 @@ import { mockTokensState, runMockTokens } from "./mockTokens";
 import { mockConnectionsState, runMockConnections } from "./mockConnections";
 import { mockModels, runMockModels } from "./mockModels";
 import { mockAllotments, runMockAllotment } from "./mockAllotments";
+import { mockBilling } from "./mockBilling";
 import { createMockPair } from "../../protocol/adapters/mock";
 import { updatable } from "./harnesses";
 import { MockTeams } from "./mockTeams";
@@ -29,8 +30,6 @@ import {
   type AccountsCmux,
   type AccountsRow,
   type AccountsRun,
-  type AllotmentSet,
-  type AllotmentView,
   type AgentsRun,
   type AgentsState,
   type ChannelsProgress,
@@ -41,8 +40,6 @@ import {
   type DevicesRelay,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
-  type LibraryListing,
-  type LibraryRun,
   type SharesState,
   type TailnetState,
   type DevicesRun,
@@ -65,33 +62,37 @@ import {
   type ThemeOverride,
   type WorkspaceBackground,
   type CustomizeTryOn,
-  type KeysState,
-  type ModelsAccessResult,
-  type ModelsRun,
-  type ModelsState,
   type ComputerUseApproval,
+  type LooksGallery,
+  type LooksRun,
+  type KeysState,
   type AgentToolsCardRun,
   type AgentToolsCardState,
   type McpServersRun,
   type McpServersState,
-  type HubRun,
-  type HubState,
-  type AgentSkillsRun,
-  type AgentSkillsState,
+  type LibraryListing,
+  type LibraryRun,
+  type ModelsRun,
+  type ModelsState,
   type AgentMcpRun,
   type AgentMcpState,
+  type AllotmentSet,
+  type AllotmentView,
+  type BillingSummary,
+  type AgentSkillsRun,
+  type AgentSkillsState,
   type AgentHooksRun,
   type AgentHooksState,
   type AgentConfigAgent,
   type AgentConfigRun,
   type AgentConfigState,
   type AccountsRunReply,
+  type AgentSkillRow,
+  type HubRun,
+  type HubState,
   type DoctorReport,
   type DoctorRun,
   type LibraryAnswer,
-  type AgentSkillRow,
-  type LooksGallery,
-  type LooksRun,
   type AutocloudAction,
   type AutocloudState,
   type ConnectionsRun,
@@ -103,6 +104,7 @@ import {
   type HistoryMutationResult,
   type DeveloperTokensRun,
   type DeveloperTokensState,
+  type ModelsAccessResult,
 } from "./ops";
 import { mockLooks, previewLook, runLooks } from "./mockLooks";
 import { rowsByKey, schema, hostRowsByKey } from "./schema";
@@ -250,7 +252,7 @@ const cmuxButton = (id: string, title: string, destructive = false) => ({
 export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", AccountsCmux> = {
   signedIn: {
     title: "cmux Account",
-    detail: "s…@e…",
+    detail: "sam@example.com",
     status: "Signed in",
     statusKind: "success",
     busy: false,
@@ -360,6 +362,9 @@ export class MockSettingsProvider {
   private connected: boolean;
   private museumArt: MuseumArtResult[];
   readonly workspaceBackgrounds = new Map<string, WorkspaceBackground>();
+  /** Whether the person approves this Mac's Delete Account dialog (tests); and whether the account was deleted. */
+  accountDeleteApproves = true;
+  accountDeleted = false;
   /** Holds `cmux.settings.host.lists` until it settles: a test's host that answers after the values. */
   holdHost: Promise<void> | null = null;
 
@@ -837,6 +842,38 @@ export class MockSettingsProvider {
           node: { dnsName: `${vm}.ts.net`, ips: ["100.64.0.7"], tags: ["tag:cmux"], online: true },
         };
       },
+      "cmux.settings.tailnet.connectVM": (params) => {
+        const vm = String((params as { vm?: unknown }).vm ?? "");
+        this.tailnetSteps.push(`connectVM:${vm}`);
+        if (String((params as { key?: unknown }).key ?? "").includes("KEPT")) {
+          return {
+            ok: false,
+            vm,
+            error:
+              "your vault already keeps your node mock-cmux; `cmux vm tailnet adopt " +
+              vm +
+              "` brings it up there (same name and addresses, no key), or `cmux vm tailnet leave` the VM that holds it first",
+          };
+        }
+        const name = String((params as { hostname?: unknown }).hostname ?? "") || "you-cmux";
+        return {
+          ok: true,
+          vm,
+          node: { dnsName: `${name}.tail1234.ts.net`, ips: ["100.64.0.2"], tags: ["tag:cmux"], online: true },
+        };
+      },
+      "cmux.settings.tailnet.acl": (params) => {
+        const tag = String((params as { tag?: unknown }).tag ?? "") || "tag:cmux";
+        return {
+          ok: true,
+          tag,
+          acl: [
+            `"tagOwners": {"${tag}": ["autogroup:admin"]},`,
+            `"grants": [{"src": ["autogroup:member"], "dst": ["${tag}"], "ip": ["*"]}],`,
+            `"ssh": [{"action": "accept", "src": ["autogroup:member"], "dst": ["${tag}"], "users": ["root", "autogroup:nonroot"]}],`,
+          ].join("\n"),
+        };
+      },
       "cmux.settings.tailnet.leaveVM": (params) => {
         const vm = String((params as { vm?: unknown }).vm ?? "");
         this.tailnetSteps.push(`leaveVM:${vm}`);
@@ -854,6 +891,15 @@ export class MockSettingsProvider {
       "cmux.settings.archived.run": (params) => this.runArchived(params as ArchivedRun),
       "cmux.settings.customize.library": (params) => this.runLibrary(params as LibraryRun),
       "cmux.settings.looks": (params) => this.runLooks(params as LooksRun),
+      "cmux.settings.account.delete": (params) => {
+        // The app's own check: only the typed word, then its dialog (the mock answers it with `accountDeleteApproves`).
+        if ((params as { confirmation?: string }).confirmation !== "DELETE") {
+          throw new ProtocolError("cmux.account.delete.unconfirmed", "type DELETE to confirm");
+        }
+        if (!this.accountDeleteApproves) throw new ProtocolError("cmux.page.cancelled", "cancelled");
+        this.accountDeleted = true;
+        return { deleted: true };
+      },
       "cmux.settings.customize.checklist": (params) => ({
         checklist: mockChecklist(this.values, (params as { has?: ChecklistFact[] }).has ?? []),
       }),
@@ -897,10 +943,20 @@ export class MockSettingsProvider {
         this.worktreeReadHold
           ? this.worktreeReadHold.then(() => this.readWorktree(params as { path: string }))
           : this.readWorktree(params as { path: string }),
+      "cmux.settings.billing.summary": () => {
+        if (!this.billing) throw new ProtocolError("cmux.settings.unavailable", "this host has no Billing part");
+        return this.billing;
+      },
       "cmux.settings.cloud.allotment.get": () => {
         if (!this.allotment) throw new ProtocolError("cmux.settings.unavailable", "this host has no Compute part");
         return this.allotment;
       },
+      "cmux.settings.cloud.plan.get": () => ({
+        plan_id: "next_pro",
+        max_cpu: 8,
+        memory_options_mb: [4096, 8192, 16384, 32768],
+        locked_memory_options_mb: [],
+      }),
       "cmux.settings.cloud.allotment.set": (params) => {
         const run = params as AllotmentSet;
         this.allotmentRuns.push(run);
@@ -921,6 +977,9 @@ export class MockSettingsProvider {
         const run = params as ModelsRun;
         if (run.action === "checkClaudeLogin") {
           if (run.machineName) await this.holdNamedClaudeStatus;
+          return {};
+        }
+        if (run.action === "checkGoogleLogin") {
           return {};
         }
         this.modelRuns.push(run);
@@ -951,7 +1010,9 @@ export class MockSettingsProvider {
         }
         if (
           (run.action === "signIn" || run.action === "check" || run.action === "autoUpdate") &&
-          !this.harnesses.harnesses.some((h) => h.id === run.id)
+          !this.harnesses.harnesses.some((h) => h.id === run.id) &&
+          // Like the host: Antigravity's sign-in installs agy first when it isn't here.
+          !(run.action === "signIn" && run.id === "antigravity")
         ) {
           throw new ProtocolError("cmux.settings.invalid", "id must be a listed harness");
         }
@@ -1270,8 +1331,10 @@ export class MockSettingsProvider {
       "cmux.settings.harnesses.run",
       "cmux.settings.models.state",
       "cmux.settings.models.run",
+      "cmux.settings.billing.summary",
       "cmux.settings.cloud.allotment.get",
       "cmux.settings.cloud.allotment.set",
+      "cmux.settings.cloud.plan.get",
       "cmux.settings.devices.state",
       "cmux.settings.devices.run",
       "cmux.settings.environments.state",
@@ -1280,6 +1343,7 @@ export class MockSettingsProvider {
       "cmux.settings.shares.list",
       "cmux.settings.customize.library",
       "cmux.settings.looks",
+      "cmux.settings.account.delete",
       "cmux.settings.customize.checklist",
       "cmux.settings.shares.revoke",
       "cmux.settings.archived.list",
@@ -1293,6 +1357,8 @@ export class MockSettingsProvider {
       "cmux.settings.tailnet.login",
       "cmux.settings.tailnet.logout",
       "cmux.settings.tailnet.joinVM",
+      "cmux.settings.tailnet.connectVM",
+      "cmux.settings.tailnet.acl",
       "cmux.settings.tailnet.leaveVM",
       "cmux.settings.integrations.state",
       "cmux.settings.integrations.run",
@@ -1379,6 +1445,10 @@ export class MockSettingsProvider {
     provide("cmux.settings.channels.machines.changed", (ctx) => this.track(this.machinesChanged, ctx));
     provide("cmux.settings.channels.switch.changed", (ctx) => this.track(this.switchChanged, ctx));
   }
+
+  /** Settings > Accounts > Billing as `cmux billing usage --json` answers it (mockBilling.ts); null is a
+   * host without the part (the switch off, signed out, or a failed read). */
+  billing: BillingSummary | null = structuredClone(mockBilling.midUsage);
 
   /** Settings > Team > Compute as the backend serves it (mockAllotments.ts); null is a host without it. */
   allotment: AllotmentView | null = structuredClone(mockAllotments.proposalUp);
@@ -1758,6 +1828,8 @@ export class MockSettingsProvider {
       },
     ],
   };
+  /** Gallery: the first READS refreshes leave `environments` as it is (the list not read yet); the next serves THEN. */
+  environmentsLate: { reads: number; then: CloudEnvironmentsState } | null = null;
   /** Every Cloud Environments gesture the page sent, in order (tests). */
   environmentRuns: CloudEnvironmentsRun[] = [];
 
@@ -1766,6 +1838,10 @@ export class MockSettingsProvider {
     const rows = this.environments.environments;
     switch (run.action) {
       case "refresh":
+        if (this.environmentsLate && this.environmentsLate.reads-- <= 0) {
+          this.environments = this.environmentsLate.then;
+          this.environmentsLate = null;
+        }
         return {};
       case "save":
         if (run.name !== undefined ? !run.name.trim() : !run.id) return { error: "Name must be 1-80 characters." };
@@ -2583,7 +2659,7 @@ export class MockSettingsProvider {
   accounts: AccountsState = {
     teams: {
       title: "Active Team",
-      help: "Cloud machines, CodeRouter and phone access use this team.",
+      help: "Cloud machines and phone access use this team.",
       options: [
         { id: "team-personal", name: "Personal", active: true },
         { id: "team-acme", name: "Acme", active: false },
@@ -2595,7 +2671,6 @@ export class MockSettingsProvider {
     refresh: "Refresh",
     refreshing: false,
     cmux: mockCmuxAccount.signedIn,
-    removeTitle: "Remove from CodeRouter",
     groups: [
       {
         id: "chatGPT",
@@ -2608,14 +2683,9 @@ export class MockSettingsProvider {
             status: "Signed in",
             statusKind: "success",
             busy: false,
-            buttons: [
-              { id: "reauth", title: "Re-authenticate", disabled: false, help: null, destructive: false },
-              { id: "connect", title: "Connect to CodeRouter", disabled: false, help: null, destructive: false },
-            ],
-            linked: [{ id: "acct-1", label: "s…@e…", state: "healthy", healthy: true, busy: false }],
+            buttons: [{ id: "reauth", title: "Re-authenticate", disabled: false, help: null, destructive: false }],
             note: null,
             outcome: null,
-            confirm: null,
             paste: null,
           },
         ],
@@ -2632,10 +2702,8 @@ export class MockSettingsProvider {
             statusKind: "quiet",
             busy: false,
             buttons: [{ id: "addKey", title: "Add Key…", disabled: false, help: null, destructive: false }],
-            linked: [],
             note: null,
             outcome: null,
-            confirm: null,
             paste: null,
           },
         ],
@@ -2703,8 +2771,6 @@ export class MockSettingsProvider {
       }
     } else if (run.action.startsWith("agentKey") && this.accounts.agentKeys) {
       this.accounts = { ...this.accounts, agentKeys: runMockAgentKeys(this.accounts.agentKeys, run) };
-    } else if (run.action === "remove") {
-      this.accounts = rows((row) => ({ ...row, linked: row.linked.filter((account) => account.id !== run.account) }));
     } else if (run.action === "cmux.signOut" || run.action === "cmux.cancelSignIn") {
       this.accounts = { ...this.accounts, cmux: mockCmuxAccount.signedOut };
     } else if (run.action === "cmux.signIn") {
@@ -3191,6 +3257,7 @@ export function mockDevicesState(): DevicesState {
         body: "This Mac leaves your devices. You can sign in again later.",
         confirm: "Remove",
       },
+      kind: "mac-studio",
     },
     others: [
       {
@@ -3205,6 +3272,7 @@ export function mockDevicesState(): DevicesState {
         sharesText: null,
         access: "full",
         removeConfirm: removeConfirm("Aziz's iPhone"),
+        kind: "iphone",
       },
       {
         id: "dev-macbook",
@@ -3219,6 +3287,7 @@ export function mockDevicesState(): DevicesState {
         access: "ask",
         screenAction: { kind: "view", title: "View screen", disabled: true },
         removeConfirm: removeConfirm("MacBook Pro"),
+        kind: "macbook",
       },
     ],
     sharing: {

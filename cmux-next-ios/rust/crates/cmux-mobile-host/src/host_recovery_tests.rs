@@ -33,6 +33,7 @@ fn rig_config(base_url: String, dir: &std::path::Path) -> HostConfig {
         team_id: "team".into(),
         device_id: "mac".into(),
         device_name: "Test Mac".into(),
+        device_kind: None,
         host_uuid: None,
         machine_id_override: None,
         app_support: dir.into(),
@@ -71,6 +72,9 @@ async fn recovery_sample(wake: bool, abandon_headers: bool) -> Duration {
         let mut first_socket = true;
         'accept: while let Ok((mut stream, _)) = listener.accept().await {
             // Read just the HTTP headers. All requests in this rig are bounded.
+            // A client that closes before its headers end (the host dropping a
+            // dial it no longer needs) is skipped, not a panic that takes the
+            // whole proxy down with it.
             let mut head = Vec::new();
             while !head.ends_with(b"\r\n\r\n") {
                 match stream.read_u8().await {
@@ -208,6 +212,7 @@ async fn a_device_id_another_account_registered_stops_hostd() {
             team_id: "team".into(),
             wg_public_key: None,
             machine_id: None,
+            model_kind: None,
             sibling_device_ids: Vec::new(),
         })
         .await
@@ -236,6 +241,7 @@ async fn the_owner_registering_its_id_again_is_accepted() {
         team_id: "team".into(),
         wg_public_key: None,
         machine_id: None,
+        model_kind: None,
         sibling_device_ids: Vec::new(),
     };
     api.register_device(&registration).await.unwrap();

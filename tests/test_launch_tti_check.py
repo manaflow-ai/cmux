@@ -7,9 +7,11 @@ later key) gives no echo, and the first key the app wrote toward the pty (socket
 """
 from __future__ import annotations
 
+import os
 import plistlib
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -51,8 +53,20 @@ class PlanTests(unittest.TestCase):
             self.assertEqual([(path.name, args) for path, args in plan], [
                 ("cmux", ["--cmux-prewarm-launch"]), ("cmux", ["--version"]), ("cmux-tui", ["--version"]),
                 ("cmux Helper (GPU)", ["--version"]), ("cmux Helper (Renderer)", ["--version"]),
-                ("cmux", ["--cmux-prewarm-chromium"]),
+                ("cmux", ["--cmux-prewarm-chromium"]), ("cmux", ["--cmux-prewarm-launch"]),
             ])
+
+    def test_await_unlinked_returns_once_the_link_count_is_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            main = Path(tmp) / "cmux"
+            main.write_bytes(b"x")
+            os.link(main, Path(tmp) / "clone")
+            threading.Timer(0.3, os.unlink, [Path(tmp) / "clone"]).start()
+            seen = tti.await_unlinked(main, 1, timeout=5)
+            self.assertTrue(seen["unlinked"])
+            self.assertGreaterEqual(seen["waited_ms"], 200)
+            os.link(main, Path(tmp) / "kept")
+            self.assertFalse(tti.await_unlinked(main, 1, timeout=0.2)["unlinked"])
 
 
 class TerminalReadingTests(unittest.TestCase):
@@ -128,6 +142,24 @@ class InAppPathTests(unittest.TestCase):
         [why] = tti.round_failures("chat", "in_app", {"post_access": False, "input_ms": None},
                                    {"agent_pane.painted": 900.0, tti.CHAT_PROBE_NO_KEY_WINDOW: 901.0}, 30)
         self.assertIn("chat.probe_no_key_window", why)
+
+    def test_snapshot_does_not_expire_probe_grace_before_live_page(self):
+        marks = {"agent_pane.painted": 900.0}
+        finished, started = tti.chat_probe_finished(marks, None, 1.0)
+        self.assertFalse(finished)
+        finished, started = tti.chat_probe_finished(marks, started, 10.0)
+        self.assertFalse(finished)  # live page delayed well beyond the three-second grace
+        self.assertIsNone(started)
+        marks["agent_pane.page_painted"] = 10000.0
+        finished, started = tti.chat_probe_finished(marks, started, 10.0)
+        self.assertFalse(finished)
+        self.assertEqual(10.0, started)
+        self.assertFalse(tti.chat_probe_finished(marks, started, 12.0)[0])
+        self.assertTrue(tti.chat_probe_finished(marks, started, 14.0)[0])  # older build with no probe
+        marks[tti.CHAT_PROBE_TYPED] = 10001.0
+        self.assertFalse(tti.chat_probe_finished(marks, started, 14.0)[0])  # still needs the composer echo
+        marks[tti.CHAT_PROBE_NO_KEY_WINDOW] = 10002.0
+        self.assertTrue(tti.chat_probe_finished(marks, started, 14.0)[0])
 
     def test_in_app_chat_round_on_a_build_without_the_chat_probe_fails_nothing(self):
         # No chat.probe_* mark after the paint: an older build, `unmeasured`, measures nothing and fails nothing.
@@ -308,10 +340,33 @@ class KeptMarksTests(unittest.TestCase):
         dropped = [v for k, v in marks.items() if k.startswith("cef.step.") and k not in kept]
         self.assertTrue(all(v >= latest_kept for v in dropped))
 
+    def test_the_chat_path_marks_survive_a_full_line(self):
+        marks = {f"cef.step.s{i:03d}": float(i) for i in range(tti.KEPT_MARKS_MAX + 30)}
+        late = {name: 1600.0 + i for i, name in enumerate(tti.CHAT_PATH_MARKS)}
+        marks.update(late)
+        marks.update({"main_start": 50.0, "agent_pane.painted": 1550.0})
+        kept = tti.kept_marks(marks)
+        self.assertEqual(tti.KEPT_MARKS_MAX, len(kept))
+        for name, value in late.items():
+            self.assertEqual(value, kept[name])
+
     def test_load_reads_a_number_or_nothing(self):
         value = tti.load_1m()
         self.assertTrue(value is None or value >= 0)
 
+
+
+class KeepHelpersTests(unittest.TestCase):
+    def test_every_measured_launch_keeps_the_dev_builds_helpers(self):
+        env = tti.keep_helpers({"HOME": "/h"})
+        self.assertEqual("1", env["CMUX_DEV_KEEP_HELPERS"])
+        launched = tti.launch_env(env, Path("/h/probe.csv"), "in_app")
+        self.assertEqual("1", launched["CMUX_DEV_KEEP_HELPERS"])
+
+    def test_the_variable_is_the_one_the_app_reads(self):
+        swift = (Path(__file__).resolve().parents[1] / "Packages" / "macOS" / "CmuxNext" / "Sources" / "CmuxNextDaemon"
+                 / "Launch" / "DevBuildReaper.swift").read_text()
+        self.assertIn(f'keepHelpersKey = "{tti.KEEP_HELPERS_VARIABLE}"', swift)
 
 if __name__ == "__main__":
     unittest.main()

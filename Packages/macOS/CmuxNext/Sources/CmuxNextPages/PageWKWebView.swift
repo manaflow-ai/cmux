@@ -14,7 +14,7 @@ import WebKit
 @MainActor
 // webview-allow: the page host's WebKit engine; PageEnginePolicy picks it
 final class PageWKWebView: WKWebView {
-    var onUserEvent: (() -> Void)?
+    var onUserEvent: ((_ press: Bool) -> Void)?
     /// Whether the page now shown accepts the first mouse (``PageDescriptor/acceptsFirstMouse``);
     /// read per click, so a pooled view rebound to another page answers for that page.
     var pageAcceptsFirstMouse: (() -> Bool)?
@@ -79,7 +79,8 @@ final class PageWKWebView: WKWebView {
     }
 
     func noteUserEvent(_ event: NSEvent) {
-        noteUserActivation(at: event.timestamp > 0 ? event.timestamp : ProcessInfo.processInfo.systemUptime)
+        noteUserActivation(at: event.timestamp > 0 ? event.timestamp : ProcessInfo.processInfo.systemUptime,
+                           press: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type))
     }
 
     /// A choice in a host-owned native menu is real input even when the menu outlived the opener.
@@ -109,8 +110,9 @@ final class PageWKWebView: WKWebView {
         openedMenu = nil
     }
 
-    private func noteUserActivation(at uptime: TimeInterval) {
-        onUserEvent?()
+    /// `press`: a key down or mouse down the page receives (``PageWebView/noteTouch(press:)``).
+    private func noteUserActivation(at uptime: TimeInterval, press: Bool = false) {
+        onUserEvent?(press)
         lastUserEventUptime = uptime
     }
 

@@ -19,7 +19,7 @@ header a checkout left in .git/config) and then the job's token as one Authoriza
 Authorization headers make GitHub answer 400, so the test counts them. A step that sets its own GIT_CONFIG_COUNT
 (a push with an app token) still sends only its own.
 
-build-nightly-app and nightly-next-one are left out until the warm checkout step's own token header (cmux#57899)
+build-nightly-app, nightly-next-one and its copies nightly-next-hedge and nightly-next-prebuild (#66768; the same warm checkout script) are left out until the warm checkout step's own token header (cmux#57899)
 reads these entries: that step appends a header, and appended to these it would be a second one.
 
 Run: python3 tests/test_nightly_git_token_env.py (a few seconds, git and a local HTTP server, no network).
@@ -39,6 +39,7 @@ import yaml
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -49,7 +50,7 @@ WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 JOBS = yaml.safe_load(WORKFLOW.read_text())["jobs"]
 STEP = "Give git this job's token (self-hosted Macs get 403 on anonymous reads)"
 # Their warm checkout step appends its own header (cmux#57899); see the docstring.
-NOT_YET = {"build-nightly-app", "nightly-next-one"}
+NOT_YET = {"build-nightly-app", "nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild"}
 TOKEN = "ghs_testtokenvalue0123456789"
 OTHER = "ghs_apptokenforapush000000000"
 

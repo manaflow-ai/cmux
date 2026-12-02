@@ -71,6 +71,38 @@ class Verdict(unittest.TestCase):
         self.assertFalse(found["eligible"])
         self.assertIn("needs a build", found["reason"])
 
+    def test_a_swift_change_is_an_app_look(self) -> None:
+        # cmux#61533 (2026-11-27): rust beside two Swift files planned needs_build and got no request for 9 h.
+        plan = {"layers": ["rust"], "needs_build": True,
+                "build": {"Swift": ["Sources/WindowRules+UpdateIdle.swift"],
+                          "Swift, resources or manifests": ["Sources/UpdateIdleGate.swift"]}}
+        found = hv.verdict(json.dumps(plan))
+        self.assertEqual(found["layers"], ["app", "rust"])
+        self.assertTrue(found["eligible"])
+        self.assertTrue(found["needs_build"])
+        self.assertIn("fleet app build", found["reason"])
+        only = hv.verdict(json.dumps({"layers": [], "needs_build": True,
+                                      "build": {"Swift": ["A.swift"], "strings": ["Localizable.xcstrings"]}}))
+        self.assertEqual((only["eligible"], only["layers"]), (True, ["app"]))
+
+    def test_bundled_resources_look_with_an_app_build(self) -> None:
+        # cmux#47278: theme files only, Rust and web beside them; the engine's can_build_swift_app builds it.
+        build = {"Swift, resources or manifests": ["Resources/theme-files/sakura.json"]}
+        found = hv.verdict(json.dumps({"layers": ["web", "rust"], "needs_build": True, "build": build}))
+        self.assertEqual((found["eligible"], found["layers"]), (True, ["app", "rust", "web"]))
+        for path in ("Resources/Info.plist", "Resources/bin/cmux"):
+            with self.subTest(path=path):
+                plan = {"layers": ["web"], "needs_build": True, "build": {"Swift, resources or manifests": [path]}}
+                self.assertFalse(hv.verdict(json.dumps(plan))["eligible"])
+
+    def test_other_builds_stay_build_required(self) -> None:
+        for build in ({"Swift": ["Package.swift"]}, {"Swift": ["A.swift"], "web ABI": ["x"]},
+                      {"strings": ["A.swift"]}, {}, {"Swift": []}):
+            with self.subTest(build=build):
+                found = hv.verdict(json.dumps({"layers": ["web"], "needs_build": True, "build": build}))
+                self.assertFalse(found["eligible"])
+                self.assertNotIn("app", found["layers"])
+
     def test_no_layer_is_not_eligible(self) -> None:
         found = hv.verdict(json.dumps({"layers": [], "needs_build": False}))
         self.assertFalse(found["eligible"])
@@ -246,6 +278,22 @@ class Result(unittest.TestCase):
     def test_needs_build_stages_nothing(self) -> None:
         out = self.unpacked({"out/step.json": json.dumps({"head": HEAD, "needs_build": True}).encode()})
         self.assertEqual(hv.stage(out, 43000, HEAD, self.tmp / "m", self.tmp / "t.txt"),
+                         {"needs_build": True, "staged": [], "withheld": []})
+
+    def test_an_app_look_is_staged(self) -> None:
+        # The look built the head's app: its plan says needs_build, its marker names layer app, and it is published.
+        files = look_files(marker=f"<!-- cmux-hot-verify sha={HEAD} app={APP} layers=app,rust source=pr -->")
+        receipt = json.loads(files["out/receipt.json"])
+        receipt["plan"] = {"needs_build": True, "build": {"Swift": ["A.swift"]}}
+        files["out/receipt.json"] = json.dumps(receipt).encode()
+        plan = hv.stage(self.unpacked(files), 43000, HEAD, self.tmp / "m", self.tmp / "t.txt")
+        self.assertFalse(plan["needs_build"])
+        self.assertTrue(plan["staged"])
+        receipt["marker"] = MARKER
+        files["out/receipt.json"] = json.dumps(receipt).encode()
+        write_tar(self.tmp / "b.tar", files)
+        plain = hv.unpack(self.tmp / "b.tar", self.tmp / "b")
+        self.assertEqual(hv.stage(plain, 43000, HEAD, self.tmp / "m2", self.tmp / "t2.txt"),
                          {"needs_build": True, "staged": [], "withheld": []})
 
     def test_a_look_with_nothing_to_look_at_stages_nothing(self) -> None:
@@ -601,7 +649,9 @@ class Workflow(unittest.TestCase):
         block = self.job_block("publish")
         self.assertIn("inputs.look_result != ''", "\n".join(block))
         step = block.index("      - name: Dispatch one more look")
-        self.assertEqual(block[step + 1].strip(), "if: ${{ steps.check.outputs.ok == 'true' && "
+        # The step's own if: (an id: line may sit between it and the name; the summary reads steps.again).
+        condition = next(line for line in block[step + 1:step + 4] if line.strip().startswith("if:"))
+        self.assertEqual(condition.strip(), "if: ${{ steps.check.outputs.ok == 'true' && "
                                                   "(steps.result.outputs.tar == 'false' || steps.stage.outputs.again == 'true') && "
                                                   "inputs.attempt != '1' }}")
         self.assertIn("attempt:", WORKFLOW.read_text().split("jobs:", 1)[0])
@@ -617,6 +667,15 @@ class Workflow(unittest.TestCase):
                                                         "KIND": "merge"}, again)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("kind=merge", argv)
+
+    def test_a_look_lost_at_the_queue_bound_gets_no_second_look(self) -> None:
+        # Job 139144453097 (2026-11-25): a look cancelled at the controller's 3 h queue bound, then a second look
+        # queued behind the same backlog; 40 of 64 runs of this job that hour were red.
+        again = "Dispatch one more look"
+        env = {"PR": "7", "HEAD_SHA": HEAD, "LAYERS": "web", "EVENT_AT": ""}
+        done, _, argv = self.run_block("publish", "", {**env, "LOST": "queue"}, again)
+        self.assertEqual((done.returncode, argv), (0, []), done.stderr)
+        self.assertIn("no second look", done.stdout)
 
     def test_a_tar_with_no_receipt_marks_the_publish_job_to_look_again_once(self) -> None:
         # Run 44455465520 (#45972): stage exits 3 for an out.tar with no receipt; the stage step turns that into
@@ -759,6 +818,10 @@ class Workflow(unittest.TestCase):
         self.assertIn("after 4620 s in the queue", done["reason"])
         lost = hv.look_result(json.dumps({"pr": 7, "head": HEAD, "state": "cancelled", "error": "no fleet Mac took the look within 3h0m0s"}), 7, HEAD)
         self.assertEqual(lost["url"], "")
+        self.assertEqual(lost["lost"], "queue")
+        self.assertEqual(done["lost"], "")
+        declined = hv.look_result(json.dumps({"pr": 7, "head": HEAD, "state": "failed", "error": "disk declined"}), 7, HEAD)
+        self.assertEqual(declined["lost"], "")
         for bad in ({"pr": 8, "head": HEAD, "state": "done"}, {"pr": 7, "head": OTHER, "state": "done"},
                     {"pr": 7, "head": HEAD, "state": "maybe"}, {"pr": 7, "head": HEAD, "state": "done", "artifact_url": "http://x"}):
             with self.subTest(bad=bad), self.assertRaises(hv.Refused):

@@ -11,10 +11,11 @@ mod build;
 pub mod directory;
 pub mod home;
 pub mod hosted;
+pub mod hosted_copy;
 pub mod migration;
 mod path;
 pub mod records;
-mod time;
+pub(crate) mod time;
 
 use crate::ops::{OpError, parse, reply};
 use serde::Deserialize;
@@ -68,6 +69,16 @@ pub const OPS: &[&str] = &[
     "hosted_memory_step",
     "hosted_brain",
     "hosted_failure",
+    // HostedChiefCopy.swift, HostedChiefCopy+Messages.swift
+    "hosted_copy_import_messages",
+    "hosted_copy_batches",
+    "hosted_copy_sorted",
+    "hosted_copy_encoded_size",
+    "hosted_copy_memory_batches",
+    "hosted_copy_memory_status",
+    "hosted_copy_memory_refusal",
+    "hosted_copy_history_refusal",
+    "hosted_copy_brains",
     // ChiefAdoption.swift
     "adoption_plan",
     "adoption_record",
@@ -90,6 +101,8 @@ pub const OPS: &[&str] = &[
     "migration_cursor",
     "migration_pick_chief",
     "migration_copy_skips",
+    // ChiefConversationOwner+Brains.swift
+    "owner_brains_value",
 ];
 
 #[derive(Deserialize)]

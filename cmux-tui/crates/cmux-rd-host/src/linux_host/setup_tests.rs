@@ -117,18 +117,41 @@ fn a_virtual_display_takes_the_first_free_number() {
 
 #[test]
 fn the_session_unit_puts_a_desktop_on_the_display_and_stops_with_it() {
-    let unit =
-        session_unit(Path::new("/usr/bin/openbox-session"), Some(Path::new("/usr/bin/xterm")), 99);
+    let unit = session_unit(Path::new("/usr/bin/openbox-session"), 99);
     assert!(unit.contains("PartOf=cmux-screen-display.service\n"));
     assert!(unit.contains("WantedBy=cmux-screen-display.service\n"));
     assert!(unit.contains("Environment=DISPLAY=:99\n"));
     assert!(unit.contains("ExecStart=/usr/bin/openbox-session\n"));
-    assert!(unit.contains("/usr/bin/xterm -class CmuxDesktop "));
-    // systemd turns $$ into $; a bare $( or ${VAR:-x} it would expand or refuse.
-    assert!(unit.contains("$$(seq 1 100)") && unit.contains("$${SHELL:-/bin/bash}"));
+    // systemd turns $$ into $; a bare $( it would expand or refuse.
+    assert!(unit.contains("$$(seq 1 100)"));
     assert!(unit.contains("/tmp/.X11-unix/X99"));
-    let bare = session_unit(Path::new("/usr/bin/openbox"), None, 101);
-    assert!(!bare.contains("ExecStartPost"));
+    // The terminal is its own unit, started only on a display with no app window: started with
+    // the session it opened over the agent's browser and took its clicks.
+    assert!(!unit.contains("ExecStartPost") && !unit.contains("xterm"));
+}
+
+#[test]
+fn the_terminal_unit_is_started_on_demand_and_stops_with_the_display() {
+    let unit = terminal_unit(Path::new("/usr/bin/xterm"), 99);
+    assert!(unit.contains("PartOf=cmux-screen-display.service\n"));
+    assert!(unit.contains("After=cmux-screen-session.service\n"));
+    assert!(unit.contains("Environment=DISPLAY=:99\n"));
+    assert!(unit.contains("exec /usr/bin/xterm -class CmuxDesktop "));
+    assert!(unit.contains("$${SHELL:-/bin/bash}"));
+    // Not enabled with the display: the host starts it when the display shows nothing else.
+    assert!(!unit.contains("[Install]") && !unit.contains("WantedBy="));
+}
+
+#[test]
+fn an_old_session_unit_names_its_parts_and_a_current_one_none() {
+    // What `enable` wrote before the terminal had its own unit.
+    let old = "[Service]\nExecStart=/usr/bin/openbox-session\nExecStartPost=/bin/sh -c 'sleep 1; setsid /usr/bin/xterm -class CmuxDesktop -geometry 160x48+40+40 -e \"$${SHELL:-/bin/bash}\" -l >/dev/null 2>&1 &'\n";
+    assert_eq!(
+        old_session_parts(old),
+        Some((PathBuf::from("/usr/bin/openbox-session"), PathBuf::from("/usr/bin/xterm")))
+    );
+    assert_eq!(old_session_parts(&session_unit(Path::new("/usr/bin/openbox"), 99)), None);
+    assert_eq!(old_session_parts("ExecStart=/usr/bin/openbox\nExecStartPost=/bin/true\n"), None);
 }
 
 #[test]
@@ -154,23 +177,44 @@ fn the_display_unit_round_trips_its_number_and_the_host_drop_in_points_at_it() {
         .contains("Environment=DISPLAY=:101 XDG_SESSION_TYPE=x11 CMUX_VIRTUAL_DISPLAY=:101\n"));
 }
 
+/// A scratch Xvfb for one test, stopped when dropped: a failing assert unwinds through it, so
+/// the server never outlives its test (one that did kept `cargo test | grep` waiting on the pipe
+/// it inherited as `-displayfd 1`).
+struct TestXvfb(std::process::Child);
+
+impl TestXvfb {
+    fn start() -> (Self, u32) {
+        use std::io::BufRead as _;
+        let mut child = std::process::Command::new("Xvfb")
+            .args(["-displayfd", "1", "-screen", "0", "640x480x24", "-nolisten", "tcp"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("Xvfb");
+        let mut line = String::new();
+        let read = std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line);
+        let server = Self(child);
+        read.unwrap();
+        let n: u32 = line.trim().parse().expect("Xvfb printed its display");
+        (server, n)
+    }
+}
+
+impl Drop for TestXvfb {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// On a real Xvfb: an empty display is idle, a mapped app window keeps it in use, an
 /// unmapped one does not, and a display nobody serves is never called idle.
 #[test]
 #[ignore = "needs Xvfb; run with --ignored on a Linux host"]
 fn a_mapped_app_window_keeps_the_virtual_display_in_use() {
-    use std::io::BufRead as _;
     use x11rb::connection::Connection as _;
     use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
     use x11rb::wrapper::ConnectionExt as _;
-    let mut xvfb = std::process::Command::new("Xvfb")
-        .args(["-displayfd", "1", "-screen", "0", "640x480x24", "-nolisten", "tcp"])
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .expect("Xvfb");
-    let mut line = String::new();
-    std::io::BufReader::new(xvfb.stdout.take().unwrap()).read_line(&mut line).unwrap();
-    let n: u32 = line.trim().parse().expect("Xvfb printed its display");
+    let (xvfb, n) = TestXvfb::start();
     assert!(!display_in_use(n), "an empty display is idle");
     let (app, screen) = x11rb::connect(Some(&format!(":{n}"))).unwrap();
     let root = app.setup().roots[screen].root;
@@ -195,9 +239,61 @@ fn a_mapped_app_window_keeps_the_virtual_display_in_use() {
     app.sync().unwrap();
     assert!(display_in_use(n), "an app's window is on it");
     drop(app);
-    let _ = xvfb.kill();
-    let _ = xvfb.wait();
+    drop(xvfb);
     assert!(display_in_use(n), "a display that does not answer is never stopped");
+}
+
+/// On a real Xvfb, as a window manager just started there sees it: `_NET_CLIENT_LIST` is set and
+/// still empty while an app's window is already mapped (openbox lists it ~11 ms later). The
+/// display is in use, so the session terminal does not open over the app; the session terminal
+/// alone, framed the same way, leaves it idle (row 2026-11-29T06:28:30Z, the agent's click went
+/// to `cmux@cmux: ~`).
+#[test]
+#[ignore = "needs Xvfb; run with --ignored on a Linux host"]
+fn an_app_the_window_manager_has_not_listed_yet_keeps_the_display_in_use() {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{
+        AtomEnum, ConnectionExt as _, CreateWindowAux, PropMode, WindowClass,
+    };
+    use x11rb::wrapper::ConnectionExt as _;
+    let (xvfb, n) = TestXvfb::start();
+    let (x, screen) = x11rb::connect(Some(&format!(":{n}"))).unwrap();
+    let root = x.setup().roots[screen].root;
+    let list = x.intern_atom(false, b"_NET_CLIENT_LIST").unwrap().reply().unwrap().atom;
+    x.change_property32(PropMode::REPLACE, root, list, AtomEnum::WINDOW, &[]).unwrap();
+    // A frame (no class of its own) holding a client with `class`, both mapped.
+    let framed = |class: &[u8]| {
+        let (frame, client) = (x.generate_id().unwrap(), x.generate_id().unwrap());
+        for (win, parent) in [(frame, root), (client, frame)] {
+            x.create_window(
+                0,
+                win,
+                parent,
+                0,
+                0,
+                100,
+                100,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                0,
+                &CreateWindowAux::new(),
+            )
+            .unwrap();
+        }
+        x.change_property8(PropMode::REPLACE, client, AtomEnum::WM_CLASS, AtomEnum::STRING, class)
+            .unwrap();
+        x.map_window(client).unwrap();
+        x.map_window(frame).unwrap();
+        x.sync().unwrap();
+        frame
+    };
+    let terminal = framed(b"xterm\0CmuxDesktop\0");
+    assert!(!display_in_use(n), "the session terminal alone leaves the display idle");
+    x.unmap_window(terminal).unwrap();
+    framed(b"google-chrome\0cmux-desktop-journey\0");
+    assert!(display_in_use(n), "an app the window manager has not listed yet is on the display");
+    drop(x);
+    drop(xvfb);
 }
 
 #[test]
@@ -213,7 +309,58 @@ fn a_headless_host_unit_needs_no_graphical_session() {
 }
 
 #[test]
+fn the_host_reads_the_config_directory_enable_wrote_to() {
+    let drop_in = host_config_drop_in(Path::new("/tmp/join/home/.config"), None).unwrap();
+    assert!(drop_in.contains("\n[Service]\n"), "{drop_in}");
+    assert!(
+        drop_in.ends_with("\nEnvironment=\"XDG_CONFIG_HOME=/tmp/join/home/.config\"\n"),
+        "{drop_in}"
+    );
+    // systemd's quoting and specifiers: the value it reads back is the path.
+    let odd = host_config_drop_in(Path::new(r#"/home/a b/100%"x\y"#), None).unwrap();
+    assert!(odd.ends_with("Environment=\"XDG_CONFIG_HOME=/home/a b/100%%\\\"x\\\\y\"\n"), "{odd}");
+    assert!(host_config_drop_in(Path::new("relative/.config"), None).is_err());
+    assert!(host_config_drop_in(Path::new("/home/a\nb"), None).is_err());
+}
+
+#[test]
+fn the_host_calls_the_hub_in_the_build_space_enable_ran_in() {
+    let drop_in =
+        host_config_drop_in(Path::new("/tmp/j/.config"), Some("dev:rct-46546421017")).unwrap();
+    assert!(
+        drop_in.ends_with(
+            "Environment=\"XDG_CONFIG_HOME=/tmp/j/.config\"\nEnvironment=\"CMUX_BUILD_SPACE=dev:rct-46546421017\"\n"
+        ),
+        "{drop_in}"
+    );
+    assert!(!host_config_drop_in(Path::new("/tmp/j/.config"), None)
+        .unwrap()
+        .contains("CMUX_BUILD_SPACE"));
+    assert!(host_config_drop_in(Path::new("/tmp/j/.config"), Some("dev:a\"b")).is_err());
+    assert!(host_config_drop_in(Path::new("/tmp/j/.config"), Some("prod")).is_err());
+}
+
+#[test]
 fn the_installed_host_unit_is_the_repositorys() {
     assert!(HOST_UNIT_TEXT.contains("ExecStart=%h/.local/bin/cmux-rd linux-host run"));
     assert!(HOST_UNIT_TEXT.contains("RestartPreventExitStatus=78"));
+}
+
+#[test]
+fn a_host_on_the_cloud_agent_display_takes_its_cookie() {
+    let home = std::env::temp_dir().join(format!("cmux-rd-agent-xauth-{}", std::process::id()));
+    let dir = home.join(".cache/cmux-display");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cookie = dir.join("Xauthority-99");
+    std::fs::write(&cookie, b"cookie").unwrap();
+    assert_eq!(agent_display_xauthority(Some(":99"), None, &home), Some(cookie.clone()));
+    assert_eq!(agent_display_xauthority(Some(":99"), Some(""), &home), Some(cookie.clone()));
+    // The session's or --xauthority's cookie wins.
+    assert_eq!(agent_display_xauthority(Some(":99"), Some("/run/x"), &home), None);
+    // Another display, a remote one, or none: no cookie.
+    assert_eq!(agent_display_xauthority(Some(":100"), None, &home), None);
+    assert_eq!(agent_display_xauthority(Some("remote:99"), None, &home), None);
+    assert_eq!(agent_display_xauthority(None, None, &home), None);
+    std::fs::remove_file(&cookie).unwrap();
+    std::fs::remove_dir_all(&home).unwrap();
 }

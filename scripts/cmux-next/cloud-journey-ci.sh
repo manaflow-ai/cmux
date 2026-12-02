@@ -181,10 +181,22 @@ run() { # label, extra args...
     # Only exit 3 is a proven green-to-red step. Exit 4 is a capacity-only red (no machine available, or rate
     # limited: cloud-journey.ts capacityOnly), the platform's load and never the deploy's; any other nonzero exit
     # is the compare itself failing. Neither rolls the deploy back.
+    # No baseline, no rollback: "regressed" means a step green on the baseline is red now, and with no baseline
+    # nothing was seen green. The verdict is then red (never proven), not regressed. The channel's baseline job
+    # cancels in progress per ref, so under steady pushes it almost never finishes: run 46207725851 (26579025,
+    # 2026-11-29) had none, its reply step went red on "No cmux inference gateway is online for this team" (the
+    # test team's setup, red on any build), and the settle moved the Cloud machine channel back 25 commits for
+    # 8 min (01:28-01:36Z), past the 60 min merge-to-channel bound.
     local rc=0
-    bun "$here/cloud-journey.ts" --compare "$out/baseline-$label/journey.json" "$dir/journey.json" > "$dir/compare.txt" 2>&1 || rc=$?
+    if [ ! -s "$out/baseline-$label/journey.json" ]; then
+      rc=5
+      echo "no baseline journey for $label: a red here is red, not regressed (no rollback)" > "$dir/compare.txt"
+    else
+      bun "$here/cloud-journey.ts" --compare "$out/baseline-$label/journey.json" "$dir/journey.json" > "$dir/compare.txt" 2>&1 || rc=$?
+    fi
     cat "$dir/compare.txt" >> "$summary"
     if [ "$rc" = 3 ]; then regressed=1
+    elif [ "$rc" = 5 ]; then echo "::warning title=Cloud journey::$label has no baseline journey; a red is not a regression, not rolling back"
     elif [ "$rc" = 4 ]; then echo "::warning title=Cloud journey::capacity-only red (no machine available or rate limited); not rolling back"
     elif [ "$rc" != 0 ]; then echo "::warning title=Cloud journey::compare failed (exit $rc); not rolling back"; fi
   fi

@@ -35,8 +35,8 @@ mod env_refs;
 mod sessions;
 use env_refs::is_reference;
 pub use env_refs::{
-    env_ref_names, file_secret, has_env_refs, has_keychain_refs, keychain_lookup,
-    parse_security_password, resolve_env_refs,
+    env_ref_names, file_secret, file_secret_unwrapped, has_env_refs, has_keychain_refs,
+    keychain_lookup, parse_security_password, resolve_env_refs,
 };
 pub use sessions::{
     FieldSelector, SESSION_BUILTIN_ADAPTERS, SESSION_DATA_ADAPTERS, SESSION_FIELDS, SessionsResume,
@@ -977,6 +977,10 @@ pub fn valid_env_key(key: &str) -> bool {
 /// A key whose value is probably a credential.
 pub fn secret_looking(key: &str) -> bool {
     let k = key.to_ascii_uppercase();
+    // Named like a secret, holds none: Claude Code's `apiKeyHelper` refresh interval (ms).
+    if k == "CLAUDE_CODE_API_KEY_HELPER_TTL_MS" {
+        return false;
+    }
     ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "AUTH", "COOKIE"]
         .iter()
         .any(|w| k.contains(w))

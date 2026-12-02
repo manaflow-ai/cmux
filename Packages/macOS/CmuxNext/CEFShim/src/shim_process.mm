@@ -326,6 +326,7 @@ static void BindForkApi(const char* framework_binary) {
   CMUX_BIND(profile_passkeys_list, "cmux_profile_passkeys_list");
   CMUX_BIND(profile_passkey_delete, "cmux_profile_passkey_delete");
   CMUX_BIND(tab_set_webauthn_mode, "cmux_tab_set_webauthn_mode");
+  CMUX_BIND(tab_set_history_actor, "cmux_tab_set_history_actor");
   CMUX_BIND(password_list, "cmux_password_list");
   CMUX_BIND(password_remove, "cmux_password_remove");
   CMUX_BIND(password_exception_remove, "cmux_password_exception_remove");
@@ -351,6 +352,9 @@ static void BindForkApi(const char* framework_binary) {
   CMUX_BIND(set_keychain_item, "cmux_set_keychain_item");
   CMUX_BIND(browser_set_draw_on_input, "cmux_browser_set_draw_on_input");
   CMUX_BIND(draw_on_input_key_frames, "cmux_draw_on_input_key_frames");
+  CMUX_BIND(browser_set_in_tree_hosting, "cmux_browser_set_in_tree_hosting");
+  CMUX_BIND(browser_in_tree_content_view, "cmux_browser_in_tree_content_view");
+  CMUX_BIND(browser_in_tree_widget_drawing, "cmux_browser_in_tree_widget_drawing");
 #undef CMUX_BIND
 }
 

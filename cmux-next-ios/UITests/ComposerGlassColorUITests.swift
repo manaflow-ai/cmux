@@ -2,33 +2,19 @@ import XCTest
 
 /// User report 2026-11-16 (iPhone, video): "it turns pale in the composer
 /// after 3 lines". A composer keeps its colours as its draft grows: the glass
-/// at one line and at five lines reads the same. Samples the card's glass on
-/// its bottom row, 40 % across: right of the draft's "one" at one line, and
-/// the empty glass between + and the trailing controls once the draft wraps
-/// above them. The card's bottom edge stays put as it grows
-/// (ComposerGrowUpUITests), so every sample sits over the same backdrop. Both
-/// composers are the one ComposerCard; the terminal's sets its theme fill,
-/// which keeps the shade (Leo, 2026-11-21: "the composer brightening up when
-/// you have >3 lines").
+/// at one line and at five lines reads the same. The composer's bottom edge
+/// stays put as it grows (ComposerGrowUpUITests), so every sample sits over the
+/// same backdrop. The agent chat's card is sampled on its bottom row, 40 %
+/// across: right of the draft's "one" at one line, and the empty glass between
+/// + and the trailing controls once the draft wraps above them. The terminal's
+/// field is regular glass, which lightens past three lines (#48933's clear
+/// glass is undone), so it has no leg here.
 final class ComposerGlassColorUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
     }
 
     private static let line = "a longer line for the agent"
-
-    @MainActor
-    func testTerminalComposerKeepsItsColorAsItGrows() throws {
-        let app = XCUIApplication()
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
-        app.launch()
-        defer { app.terminate() }
-        let field = app.textViews["terminal.composer.field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20), "composer field\n\(app.debugDescription)")
-        field.tap()
-        try compare(app, field, card: app.descendants(matching: .any)["terminal.composer.card"], "terminal")
-    }
 
     @MainActor
     func testChatComposerKeepsItsColorAsItGrows() throws {
@@ -41,31 +27,34 @@ final class ComposerGlassColorUITests: XCTestCase {
         if !field.waitForExistence(timeout: 30) { app.buttons["agentChat.composer.collapsed"].firstMatch.tap() }
         XCTAssertTrue(field.waitForExistence(timeout: 10), "chat composer field\n\(app.debugDescription)")
         if !app.keyboards.firstMatch.exists { field.tap() }
-        try compare(app, field, card: app.descendants(matching: .any)["chat.composer.card"], "chat")
+        try compare(app, field, card: app.descendants(matching: .any)["chat.composer.card"], "chat") {
+            CGPoint(x: $0.minX + $0.width * 0.4, y: $0.maxY - 24)
+        }
     }
 
     /// The glass colour at one line, then at three and five lines: each is
     /// within a few levels of the first.
     @MainActor
-    private func compare(_ app: XCUIApplication, _ field: XCUIElement, card: XCUIElement, _ name: String) throws {
+    private func compare(_ app: XCUIApplication, _ field: XCUIElement, card: XCUIElement, _ name: String,
+                         at point: (CGRect) -> CGPoint) throws {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the keyboard comes up")
         XCTAssertTrue(card.waitForExistence(timeout: 5), "\(name) composer card\n\(app.debugDescription)")
         field.typeText("one")
-        let one = try sample(app, card, "\(name)-glass-1-line")
+        let one = try sample(app, card, "\(name)-glass-1-line", at: point)
         for count in 2...5 {
             field.typeText("\n\(Self.line) \(count)")
             guard count == 3 || count == 5 else { continue }
-            let grown = try sample(app, card, "\(name)-glass-\(count)-lines")
+            let grown = try sample(app, card, "\(name)-glass-\(count)-lines", at: point)
             print("composer-glass \(name) lines=1 rgb=\(one) lines=\(count) rgb=\(grown)")
             XCTAssertTrue(Self.near(one, grown), "\(name): the glass at \(count) lines \(grown) reads as at one line \(one)")
         }
     }
 
     /// Waits for the glass to settle, attaches a screenshot and returns the
-    /// mean colour of a 5x5 pt patch on the card's bottom row (the 48 pt
-    /// one-line card's middle, 24 pt above its bottom), 40 % across.
+    /// mean colour of a 5x5 pt patch at `point` of the card's frame.
     @MainActor
-    private func sample(_ app: XCUIApplication, _ card: XCUIElement, _ name: String) throws -> RGB {
+    private func sample(_ app: XCUIApplication, _ card: XCUIElement, _ name: String,
+                        at point: (CGRect) -> CGPoint) throws -> RGB {
         _ = XCTWaiter().wait(for: [XCTestExpectation(description: "settle")], timeout: 1.5)
         let frame = card.frame
         let shot = app.screenshot()
@@ -74,8 +63,7 @@ final class ComposerGlassColorUITests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         let window = app.windows.firstMatch.frame
-        let point = CGPoint(x: frame.minX + frame.width * 0.4, y: frame.maxY - 24)
-        return try XCTUnwrap(Self.mean(shot.image, at: point, in: window.size), "the screenshot has pixels")
+        return try XCTUnwrap(Self.mean(shot.image, at: point(frame), in: window.size), "the screenshot has pixels")
     }
 
     struct RGB: CustomStringConvertible {

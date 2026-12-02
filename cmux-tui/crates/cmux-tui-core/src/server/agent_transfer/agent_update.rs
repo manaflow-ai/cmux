@@ -40,30 +40,30 @@
 //! Who: trusted local (Unix) connections only, as `agent-session-attach`.
 //! The remote relay (`remote_relay/gate.rs`, the conversations-only
 //! `cmux link` entry) runs before this handler and does not list these verbs
-//! (default deny); a WebSocket client is refused here. Unknown params are a
-//! bad request; `ids` are only names acpmux matches against its own rows.
+//! (default deny); a WebSocket client is refused here. Unknown params are
+//! ignored for wire compatibility; `ids` are only names acpmux matches
+//! against its own rows. Client-supplied commands are never executed.
 
 use crate::panic_free::JsonFields;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub use crate::agent_transfer_state::AcpmuxHandoff;
 use crate::mux::Mux;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach::agent_session_link::{AcpmuxLink, LinkError};
 use crate::server::agent_session_attach::agent_session_start;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::responses::send_response;
 use crate::server::{MessageWriter, Response};
 
 pub const AGENT_UPDATE_CAPABILITY: &str = "agent-update-v1";
 pub const AGENT_UPDATE_OWNER_CAPABILITY: &str = "agent-update-owner-v1";
-
-/// Replaces this machine's acpmux with the installed binary's build, keeping
-/// its agents running for the new one to adopt (blocking).
-pub type AcpmuxHandoff = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 const PLAN: &str = "agent-update-plan";
 const APPLY: &str = "agent-update-apply";
@@ -83,13 +83,6 @@ const RESTART_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// Programs that raise rights (acpmux `harness_health/auto.rs` ELEVATING).
 const ELEVATING: [&str; 4] = ["sudo", "doas", "su", "pkexec"];
 const THREAD_STACK_BYTES: usize = 256 * 1024;
-
-/// The binary's acpmux handoff, and whether an apply runs.
-#[derive(Default)]
-pub(crate) struct AgentUpdates {
-    handoff: Mutex<Option<AcpmuxHandoff>>,
-    applying: AtomicBool,
-}
 
 /// Holds the one apply slot until dropped (also on a panic).
 struct ApplySlot(Arc<Mux>);
@@ -199,7 +192,7 @@ pub(in crate::server) fn try_handle(
     };
     let id = object.remove("id");
     // Trust first: an untrusted client gets one answer whatever it sent.
-    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return Some(reply(writer, id, Err(Failure::NotTrusted)));
     }
     let expected_machine = object.remove("expected_machine_id");
@@ -228,7 +221,7 @@ pub(in crate::server) fn try_handle(
             return Some(reply(writer, id, Err(Failure::OwnerMismatch)));
         }
     }
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return Some(reply(writer, id, Err(Failure::Unavailable)));
     };
     let slot = match verb {
@@ -381,7 +374,8 @@ fn list_read(link: &AcpmuxLink, socket: &Path) -> Result<Option<ListRead>, Failu
                     || name.starts_with("optchat-")
                     || summary.harness.starts_with("optchat-compact-");
                 if !chief {
-                    count(&v1_status(&summary, &extra), &mut live, &mut running);
+                    let residency = extra.get("residency");
+                    count(&v1_status(&summary, &extra), residency, &mut live, &mut running);
                 }
             }
             ControlFlow::Continue(())
@@ -432,7 +426,14 @@ fn list_failure(error: std::io::Error) -> Failure {
 }
 
 /// One chat of `status` in [`threads`]' counts.
-fn count(status: &str, live: &mut usize, running: &mut usize) {
+/// A chat counts live while its harness is resident and running while it is busy: its versioned
+/// `residency` (acpmux `hub/residency.rs`) when it has one, else its status (an older acpmux).
+fn count(status: &str, residency: Option<&Value>, live: &mut usize, running: &mut usize) {
+    if let Some(r) = acpmux_list_types::residency::Residency::of(residency) {
+        *live += usize::from(r.resident);
+        *running += usize::from(r.resident && r.busy);
+        return;
+    }
     match status {
         "ready" => *live += 1,
         "running" | "waiting" => {
@@ -470,7 +471,12 @@ fn threads(sessions: &Value) -> (usize, usize) {
         if summary.get("peer").is_some_and(|peer| !peer.is_null()) || is_chief(summary) {
             continue;
         }
-        count(summary.field("status").as_str().unwrap_or_default(), &mut live, &mut running);
+        count(
+            summary.field("status").as_str().unwrap_or_default(),
+            summary.get("residency"),
+            &mut live,
+            &mut running,
+        );
     }
     (live, running)
 }
@@ -573,18 +579,24 @@ fn update_timeout(ids: usize) -> Duration {
     UPDATE_PER_ID.saturating_mul(count).saturating_add(UPDATE_MARGIN).min(UPDATE_CAP)
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub trait MuxAgentUpdateExt {
     /// How the machine's acpmux is handed off to the installed binary's
     /// build (`cmux acp daemon shutdown --keep-agents`, then `cmux acp daemon
     /// start`) when it does not know the update method. Without one such an
     /// acpmux is `agent_update.acpmux_unavailable`.
-    pub fn set_acpmux_handoff(&self, handoff: Option<AcpmuxHandoff>) {
+    fn set_acpmux_handoff(&self, handoff: Option<AcpmuxHandoff>);
+    /// True when the daemon serves `agent-update-v1`: as attach, an acpmux
+    /// socket path.
+    fn serves_agent_update(&self) -> bool;
+}
+
+impl MuxAgentUpdateExt for Mux {
+    fn set_acpmux_handoff(&self, handoff: Option<AcpmuxHandoff>) {
         *self.agent_transfers.updates.handoff.lock().unwrap_or_else(|e| e.into_inner()) = handoff;
     }
 
-    /// True when the daemon serves `agent-update-v1`: as attach, an acpmux
-    /// socket path.
-    pub(crate) fn serves_agent_update(&self) -> bool {
+    fn serves_agent_update(&self) -> bool {
         self.serves_agent_session_attach()
     }
 }

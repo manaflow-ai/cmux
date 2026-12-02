@@ -70,6 +70,10 @@ pub struct AutoRecord {
     /// ends it (`runtime/chats.rs`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local_wanted: bool,
+    /// The Cloud machine that holds the chat, as the store last said (`vm:<machine>`'s id); None
+    /// while a laptop holds it or nobody does. `cmux chat pause|resume` pause and resume it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// Where a chat runs, as the person chose it: the record's three states (`auto`,
@@ -114,6 +118,7 @@ impl AutoRecord {
             anchor: None,
             moving: None,
             local_wanted: false,
+            machine: None,
         }
     }
 
@@ -128,10 +133,11 @@ impl AutoRecord {
     }
 
     /// The row's `autoSession` (the design's "Daemon surface"):
-    /// `{auto, mode, state, here, keepInCloud, moving?, blocked?, leftover?: {files}}`. `mode` is
-    /// `local`, `auto` or `cloud`; `moving` is `cloud` or `local` while the chat is on its way
-    /// there. `leftover.files` is how many files the kept changes touch; `leftover show` lists
-    /// them.
+    /// `{auto, mode, state, here, keepInCloud, moving?, machine?, blocked?, leftover?: {files}}`.
+    /// `mode` is `local`, `auto` or `cloud`; `moving` is `cloud` or `local` while the chat is on
+    /// its way there. `machine` is the Cloud machine's id while one holds the chat (what `cmux vm
+    /// pause|resume` and `cmux chat pause|resume` take). `leftover.files` is how many files the
+    /// kept changes touch; `leftover show` lists them.
     ///
     /// A chat with Auto off runs here as any chat does, whatever the record last held.
     pub fn row(&self) -> Value {
@@ -146,6 +152,10 @@ impl AutoRecord {
         let moving = self.moving.filter(|_| self.auto);
         if let (Some(to), Some(object)) = (moving, row.as_object_mut()) {
             object.insert("moving".to_owned(), json!(to.as_str()));
+        }
+        let machine = self.machine.as_ref().filter(|_| self.auto);
+        if let (Some(machine), Some(object)) = (machine, row.as_object_mut()) {
+            object.insert("machine".to_owned(), json!(machine));
         }
         if let (Some(blocked), Some(object)) = (self.blocked, row.as_object_mut()) {
             object.insert("blocked".to_owned(), json!(blocked.as_str()));
@@ -174,81 +184,6 @@ impl AutoRecord {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_row_carries_what_the_pane_decodes() {
-        let mut record = AutoRecord::on();
-        record.here = true;
-        let held = json!({
-            "auto": true, "mode": "auto", "state": "local", "here": true, "keepInCloud": false,
-        });
-        assert_eq!(record.row(), held);
-        record.here = false;
-        record.state = State::ComingBack;
-        record.blocked = Some(Blocked::NoMachine);
-        record.leftover = Some(Leftover {
-            files: vec!["a.rs".into(), "b/c.rs".into()],
-            at: 1,
-            path: "/x/auto-leftover.patch".into(),
-            top: "/x".into(),
-        });
-        assert_eq!(
-            record.row(),
-            json!({
-                "auto": true, "mode": "auto", "state": "coming_back", "here": false,
-                "keepInCloud": false, "blocked": "no_machine", "leftover": { "files": 2 },
-            })
-        );
-    }
-
-    #[test]
-    fn the_row_says_the_mode_and_where_the_chat_is_moving() {
-        let mut record = AutoRecord::on();
-        assert_eq!(record.row()["mode"], "auto");
-        assert_eq!(record.row().get("moving"), None, "absent when the chat is not moving");
-        record.keep_in_cloud = true;
-        record.moving = Some(MoveTo::Cloud);
-        assert_eq!((record.mode(), Mode::parse("cloud")), (Mode::Cloud, Some(Mode::Cloud)));
-        assert_eq!(record.row()["mode"], "cloud");
-        assert_eq!(record.row()["moving"], "cloud");
-        record.moving = Some(MoveTo::Local);
-        assert_eq!(record.row()["moving"], "local");
-        // Auto off: the chat runs here, whatever the record last held.
-        record.auto = false;
-        assert_eq!(record.row()["mode"], "local");
-        assert_eq!(record.row().get("moving"), None);
-        assert_eq!(Mode::parse("hybrid"), None);
-        // Set to this machine only while the Cloud has it: local at once, on its way home.
-        let mut leaving = AutoRecord::on();
-        leaving.local_wanted = true;
-        leaving.moving = Some(MoveTo::Local);
-        assert_eq!(leaving.row()["mode"], "local");
-        assert_eq!(leaving.row()["auto"], true);
-        assert_eq!(leaving.row()["moving"], "local");
-    }
-
-    #[test]
-    fn a_record_from_an_older_build_reads_with_defaults() {
-        let record: AutoRecord = serde_json::from_value(json!({ "auto": true })).unwrap();
-        assert_eq!(record, AutoRecord::on());
-        assert!(!record.spent());
-        let off: AutoRecord = serde_json::from_value(json!({ "auto": false })).unwrap();
-        assert!(off.spent());
-    }
-
-    #[test]
-    fn a_chat_with_auto_off_reads_as_running_here() {
-        let off = json!({
-            "auto": false, "mode": "local", "state": "local", "here": true, "keepInCloud": false,
-        });
-        assert_eq!(AutoRecord::row_of(None), off);
-        let mut was_away = AutoRecord::on();
-        was_away.auto = false;
-        was_away.state = State::Cloud;
-        was_away.keep_in_cloud = true;
-        assert_eq!(AutoRecord::row_of(Some(&was_away)), off);
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "record_tests.rs"]
+mod tests;

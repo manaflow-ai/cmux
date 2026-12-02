@@ -11,14 +11,28 @@ private let placementLog = Logger(subsystem: "dev.cmux.mobile", category: "tabs"
 /// Open on iPhone / Mirror from <Mac>: a linked browser tab shows the Mac's page
 /// (mirrored) or loads it in this iPhone's own web view (`NativeBrowserTabs`).
 extension WorkspaceTabsSource {
+    /// Whether this tab is shown on the iPhone rather than mirrored, without creating a web view.
+    func isNativeBrowser(_ tab: WorkspaceTab) -> Bool {
+        native.isNative(tab: tab.id, macID: store.workspace(id: workspaceID)?.macID)
+    }
+
+    /// The tab's already-instantiated phone page (nil if mirrored or not yet shown).
+    func existingNativeBrowser(_ tab: WorkspaceTab) -> BrowserTabModel? {
+        native.existingModel(tab: tab.id, macID: store.workspace(id: workspaceID)?.macID)
+    }
+
     /// The tab's page on this iPhone, when the person opened it here instead of the mirror.
     func nativeBrowser(_ tab: WorkspaceTab) -> BrowserTabModel? {
-        native.model(tab: tab.id, macID: store.workspace(id: workspaceID)?.macID)
+        let macID = store.workspace(id: workspaceID)?.macID
+        let existed = native.existingModel(tab: tab.id, macID: macID) != nil
+        guard let model = native.model(tab: tab.id, macID: macID) else { return nil }
+        if !existed { scheduleTabRefresh(tab.id) }
+        return model
     }
 
     /// The Mac's page of a mirrored tab (nil: not linked, or the tab is on the iPhone).
     private func mirrored(_ tab: WorkspaceTab) -> StreamedBrowserModel? {
-        guard nativeBrowser(tab) == nil else { return nil }
+        guard !isNativeBrowser(tab) else { return nil }
         return streamed.model(tab: tab.id, url: tab.url, macID: store.workspace(id: workspaceID)?.macID)
     }
 
@@ -36,10 +50,17 @@ extension WorkspaceTabsSource {
             CmuxMobileTheme.standard.haptics.error()
             return
         }
-        native.open(tab: tab.id, macID: workspace?.macID, at: url)
+        let macName = macName
+        native.open(tab: tab.id, macID: workspace?.macID, at: url) { [weak self] handedOver in
+            if handedOver { self?.show("Opened on this iPhone, signed in as on \(macName).") }
+        }
         // The person's tap shows in this turn: the tab's toolbar reads the phone's page now.
         refreshTab(tab.id)
-        show("Opened on this iPhone. Sign-ins on \(macName) don't carry over.")
+        if native.macHandsSiteData(workspace?.macID) {
+            show("Opened on this iPhone.")
+        } else {
+            show("Opened on this iPhone. Sign-ins on \(macName) don't carry over.")
+        }
     }
 
     /// Mirror from the Mac again. When the person browsed on the iPhone, the Mac's

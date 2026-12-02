@@ -122,6 +122,17 @@ fn every_github_token_is_cut_out_whole_or_cut_off() {
     assert_eq!(redact_github_tokens("(ghp_q)…"), "([redacted])…");
 }
 
+/// GitHub's newer installation tokens are about 390 bytes and carry `-` and `.` (cmux#66109):
+/// the whole token goes, not only its part before the first `-` or `.`; a full stop after it stays.
+#[test]
+fn a_newer_installation_token_with_dashes_and_dots_is_cut_out_whole() {
+    let tail = "AbC_12-xy.Z9-".repeat(29) + "end";
+    let text = format!("token=ghs_{tail}. next ghs_a-b.c\nok");
+    let got = redact_github_tokens(&text);
+    assert_eq!(got, "token=[redacted]. next [redacted]\nok");
+    assert!(!got.contains("xy.Z9") && !got.contains("end"), "no piece of the token stays");
+}
+
 /// The review of the lane part at 1ea8bb6: a request held up on a stalled or sleeping link
 /// reached the Mac after the machine stopped waiting, and ran.
 #[test]
@@ -246,8 +257,10 @@ fn a_graphql_read_has_a_rest_form_on_the_core_pool_with_the_same_fields() {
 
 #[test]
 fn only_a_whole_pool_refusal_falls_back() {
-    let pool = RpcError::new(-32044, "x").with_data(json!({"reason": "github.budget.pool"}));
-    assert!(pool_refusal(&pool));
+    for whole in ["github.budget.pool", "github.budget.floor"] {
+        let e = RpcError::new(-32044, "x").with_data(json!({"reason": whole}));
+        assert!(pool_refusal(&e), "{whole}");
+    }
     for other in ["github.budget.caller", "github.budget.pace", "github.command_failed"] {
         let e = RpcError::new(-32044, "x").with_data(json!({"reason": other}));
         assert!(!pool_refusal(&e), "{other}");

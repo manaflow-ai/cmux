@@ -14,8 +14,7 @@ use crate::Res;
 use std::path::{Path, PathBuf};
 
 /// The portal cannot keep a restore token (ScreenCast before version 4). Not fatal.
-pub const CANT_REMEMBER: &str =
-    "this desktop's screen-share portal can't remember a grant; each share will ask once on this machine";
+pub const CANT_REMEMBER: &str = "this desktop's screen-share portal can't remember a grant; each share will ask once on this machine";
 /// No RemoteDesktop portal that can keep a grant (none, or version 1). Not fatal.
 pub const VIEW_ONLY: &str = "view only: this desktop has no remote-input portal";
 
@@ -204,28 +203,28 @@ pub fn display_unit(xvfb: &Path, display: u32) -> String {
     )
 }
 
-/// The user unit of the desktop session on the virtual display: a window manager and a
-/// terminal, so a viewer sees a desktop to work in, never an empty root window that draws
-/// nothing (Leo, 2026-11-18: "i should be able to see into any connected mac or linux machine").
+/// The user unit of the desktop session on the virtual display: a window manager, and (its own
+/// unit, [`TERMINAL_UNIT`]) a terminal when the display shows nothing else, so a viewer sees a
+/// desktop to work in, never an empty root window that draws nothing (Leo, 2026-11-18: "i
+/// should be able to see into any connected mac or linux machine").
 pub const SESSION_UNIT: &str = "cmux-screen-session.service";
+/// The session's terminal, started by [`ensure_virtual_display`] only while no app shows a
+/// window there: started with the session unconditionally it opened over the app already on the
+/// display (an agent's browser) and took the clicks aimed at it (cmuxterm-hq
+/// goals/computer-use-click-lands.md: every take-over click missed, under a `cmux@cmux: ~` xterm).
+pub const TERMINAL_UNIT: &str = "cmux-screen-terminal.service";
 /// The X class of the session's own terminal: [`display_in_use`] does not count it as an app.
 pub const SESSION_TERMINAL_CLASS: &str = "CmuxDesktop";
 
 /// `cmux-screen-session.service` for display `:display`: `wm` (an absolute path, e.g.
-/// openbox-session) and, when there is one, a terminal of class [`SESSION_TERMINAL_CLASS`]. It
-/// starts and stops with the display (`PartOf=`), so an idle display still stops.
-pub fn session_unit(wm: &Path, terminal: Option<&Path>, display: u32) -> String {
-    let terminal = terminal.map_or(String::new(), |t| {
-        format!(
-            "ExecStartPost=/bin/sh -c 'sleep 1; setsid {} -class {SESSION_TERMINAL_CLASS} -geometry 160x48+40+40 -e \"$${{SHELL:-/bin/bash}}\" -l >/dev/null 2>&1 &'\n",
-            t.display()
-        )
-    });
+/// openbox-session). It starts and stops with the display (`PartOf=`), so an idle display still
+/// stops.
+pub fn session_unit(wm: &Path, display: u32) -> String {
     format!(
         "# cmux desktop session: written by `cmux-rd linux-host enable` beside the virtual display,\n\
-         # so a viewer sees a window manager and a terminal (src/linux_host/setup.rs).\n\
+         # so a viewer sees a window manager (src/linux_host/setup.rs).\n\
          [Unit]\n\
-         Description=cmux desktop session on :{display} (window manager and terminal)\n\
+         Description=cmux desktop session on :{display} (window manager)\n\
          PartOf={DISPLAY_UNIT}\n\
          After={DISPLAY_UNIT}\n\
          \n\
@@ -234,13 +233,34 @@ pub fn session_unit(wm: &Path, terminal: Option<&Path>, display: u32) -> String 
          Environment=DISPLAY=:{display}\n\
          ExecStartPre=/bin/sh -c 'for i in $$(seq 1 100); do [ -S /tmp/.X11-unix/X{display} ] && exit 0; sleep 0.1; done; exit 1'\n\
          ExecStart={}\n\
-         {terminal}\
          Restart=on-failure\n\
          RestartSec=2\n\
          \n\
          [Install]\n\
          WantedBy={DISPLAY_UNIT}\n",
         wm.display()
+    )
+}
+
+/// `cmux-screen-terminal.service` for display `:display`: `terminal` with class
+/// [`SESSION_TERMINAL_CLASS`] and a login shell. Not enabled: [`ensure_virtual_display`] starts
+/// it when the display has no app window; it stops with the display, and a closed terminal stays
+/// closed until the display shows nothing again.
+pub fn terminal_unit(terminal: &Path, display: u32) -> String {
+    format!(
+        "# cmux desktop session's terminal: written by `cmux-rd linux-host enable`, started by the\n\
+         # host only while no app shows a window on :{display} (src/linux_host/setup.rs).\n\
+         [Unit]\n\
+         Description=cmux desktop terminal on :{display}\n\
+         PartOf={DISPLAY_UNIT}\n\
+         After={SESSION_UNIT}\n\
+         \n\
+         [Service]\n\
+         Type=simple\n\
+         Environment=DISPLAY=:{display}\n\
+         ExecStartPre=/bin/sleep 1\n\
+         ExecStart=/bin/sh -c 'exec {} -class {SESSION_TERMINAL_CLASS} -geometry 160x48+40+40 -e \"$${{SHELL:-/bin/bash}}\" -l'\n",
+        terminal.display()
     )
 }
 
@@ -285,6 +305,26 @@ pub fn host_virtual_drop_in(display: u32) -> String {
     )
 }
 
+/// The X cookie of display `display` when it is the Cloud image's agent display: its Xvfb runs
+/// with `-auth ~/.cache/cmux-display/Xauthority-N` (web/scripts/cmux-vm-image/agent-tools.ts),
+/// and a headless `enable` that ran before that display was up picked the same number for the
+/// host ([`free_display`] saw no socket yet). The host then found the image's Xvfb on its
+/// display, did not start its own, and connected without a cookie: "Authorization required,
+/// but no authorization protocol specified". `None` with `XAUTHORITY` already set (the session's
+/// or `--xauthority`), a display that is not local, or no such cookie file.
+pub fn agent_display_xauthority(
+    display: Option<&str>,
+    xauthority: Option<&str>,
+    home: &Path,
+) -> Option<PathBuf> {
+    if xauthority.is_some_and(|x| !x.trim().is_empty()) {
+        return None;
+    }
+    let n = display_number(display?)?;
+    let cookie = home.join(".cache/cmux-display").join(format!("Xauthority-{n}"));
+    cookie.is_file().then_some(cookie)
+}
+
 /// Set in the host's environment by [`host_virtual_drop_in`]: the virtual display this host
 /// starts on demand.
 pub const VIRTUAL_DISPLAY_ENV: &str = "CMUX_VIRTUAL_DISPLAY";
@@ -325,12 +365,55 @@ pub fn ensure_virtual_display(display: u32) -> Res<String> {
         }
     }
     // The desktop on it (a display started before the session unit existed has none yet).
-    if user_unit_dir().is_ok_and(|dir| dir.join(SESSION_UNIT).exists()) {
+    let dir = user_unit_dir().ok();
+    // A session unit written by an earlier `enable` still opens its terminal with the session,
+    // over any app: rewrite it to the split units before starting it.
+    if let Some(dir) = dir.as_deref() {
+        if let Err(e) = heal_session_unit(dir, display) {
+            eprintln!("linux-host: the desktop session unit was not rewritten: {e}");
+        }
+    }
+    if dir.as_ref().is_some_and(|dir| dir.join(SESSION_UNIT).exists()) {
         if let Err(e) = systemctl(&["start", SESSION_UNIT]) {
             eprintln!("linux-host: the desktop session did not start: {e}");
         }
     }
+    // Its terminal only on a display that shows nothing else: over an app it would take the
+    // person's and the agent's clicks aimed at that app.
+    if dir.is_some_and(|dir| dir.join(TERMINAL_UNIT).exists()) && !display_in_use(display) {
+        if let Err(e) = systemctl(&["start", TERMINAL_UNIT]) {
+            eprintln!("linux-host: the desktop terminal did not start: {e}");
+        }
+    }
     Ok(format!(":{display}"))
+}
+
+/// The window manager and terminal of a session unit from before [`TERMINAL_UNIT`] (one whose
+/// `ExecStartPost` opens the terminal with the session), else None.
+pub fn old_session_parts(text: &str) -> Option<(PathBuf, PathBuf)> {
+    let post = text.lines().find_map(|l| l.strip_prefix("ExecStartPost="))?;
+    let before_class = post.split(&format!(" -class {SESSION_TERMINAL_CLASS}")).next()?;
+    if before_class.len() == post.len() {
+        return None;
+    }
+    let terminal = before_class.split_whitespace().last()?;
+    let wm = text.lines().find_map(|l| l.strip_prefix("ExecStart="))?.trim();
+    (terminal.starts_with('/') && wm.starts_with('/'))
+        .then(|| (PathBuf::from(wm), PathBuf::from(terminal)))
+}
+
+/// Rewrites an old session unit in `dir` ([`old_session_parts`]) to [`session_unit`] and
+/// [`terminal_unit`]; nothing to do for a current one or none.
+fn heal_session_unit(dir: &Path, display: u32) -> Res<()> {
+    let session = dir.join(SESSION_UNIT);
+    let Some((wm, terminal)) =
+        std::fs::read_to_string(&session).ok().as_deref().and_then(old_session_parts)
+    else {
+        return Ok(());
+    };
+    write_if_changed(&dir.join(TERMINAL_UNIT), &terminal_unit(&terminal, display))?;
+    write_if_changed(&session, &session_unit(&wm, display))?;
+    systemctl(&["daemon-reload"])
 }
 
 /// Stops the virtual display.
@@ -339,24 +422,67 @@ pub fn stop_virtual_display() -> Res<()> {
 }
 
 /// Whether an app shows a window on the virtual display: the session's window manager's client
-/// list less the session's own terminal, else (no window manager) the root's mapped top-level
-/// windows, where an app's window is one. A display that does not answer counts as in use, so it is never stopped by mistake.
+/// list less the session's own terminal, or a mapped top-level window holding an app's client
+/// that the window manager has not listed yet; else (no window manager) the root's mapped
+/// top-level windows, where an app's window is one. A display that does not answer counts as in
+/// use, so it is never stopped by mistake.
+///
+/// The stack is read beside the list because a window manager started on a display that already
+/// shows an app publishes an empty `_NET_CLIENT_LIST` before it adopts that app (openbox: empty
+/// at 51 ms, the app listed at 62 ms). Trusting the list alone read that display as empty and
+/// opened the session terminal over the agent's browser, taking the agent's clicks (cmuxterm-hq
+/// desktop-agent-production row 2026-11-29T06:28:30Z: `cmux@cmux: ~` on top at the click point).
 pub fn display_in_use(display: u32) -> bool {
     use x11rb::connection::Connection as _;
     use x11rb::protocol::xproto::{ConnectionExt as _, MapState};
     let Ok((conn, screen)) = x11rb::connect(Some(&format!(":{display}"))) else { return true };
     let Some(root) = conn.setup().roots.get(screen).map(|s| s.root) else { return true };
+    let clients = net_client_list(&conn, root);
     // With the session's window manager: its client list, less the session's own terminal.
-    if let Some(clients) = net_client_list(&conn, root) {
-        return clients.iter().any(|&window| !is_session_terminal(&conn, window));
+    if clients.as_ref().is_some_and(|c| c.iter().any(|&window| !is_session_terminal(&conn, window)))
+    {
+        return true;
     }
     let Some(tree) = conn.query_tree(root).ok().and_then(|c| c.reply().ok()) else { return true };
-    tree.children.iter().any(|&window| {
-        conn.get_window_attributes(window)
-            .ok()
-            .and_then(|c| c.reply().ok())
-            .is_none_or(|a| a.map_state == MapState::VIEWABLE)
-    })
+    let attributes = |window| conn.get_window_attributes(window).ok().and_then(|c| c.reply().ok());
+    if clients.is_some() {
+        // An app's mapped top-level the list does not have yet: its own `WM_CLASS`, or its
+        // client's inside a window manager's frame. Override-redirect windows (menus, an agent's
+        // cursor overlay) and the session's terminal are not apps.
+        return tree.children.iter().any(|&window| {
+            attributes(window)
+                .is_some_and(|a| a.map_state == MapState::VIEWABLE && !a.override_redirect)
+                && client_class(&conn, window, FRAME_DEPTH)
+                    .is_some_and(|class| !wm_class_is_session(&class))
+        });
+    }
+    tree.children
+        .iter()
+        .any(|&window| attributes(window).is_none_or(|a| a.map_state == MapState::VIEWABLE))
+}
+
+/// How deep a window manager's frame nests its client (openbox: frame, then the client).
+const FRAME_DEPTH: u32 = 3;
+
+/// The `WM_CLASS` of `window`, else of the first client below it within `depth` levels (a
+/// window manager's frame has none of its own); None when nothing there names a class.
+fn client_class(
+    conn: &impl x11rb::connection::Connection,
+    window: u32,
+    depth: u32,
+) -> Option<Vec<u8>> {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
+    let own = conn
+        .get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .filter(|r| !r.value.is_empty())
+        .map(|r| r.value);
+    if own.is_some() || depth == 0 {
+        return own;
+    }
+    let tree = conn.query_tree(window).ok()?.reply().ok()?;
+    tree.children.iter().find_map(|&kid| client_class(conn, kid, depth - 1))
 }
 
 /// The window manager's `_NET_CLIENT_LIST` on `root`: None when no window manager keeps one.
@@ -391,13 +517,64 @@ fn wm_class_is_session(value: &[u8]) -> bool {
     value.split(|&b| b == 0).nth(1) == Some(SESSION_TERMINAL_CLASS.as_bytes())
 }
 
-/// `~/.config/systemd/user` (or under `XDG_CONFIG_HOME`).
-fn user_unit_dir() -> Res<PathBuf> {
-    let base = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+/// `$XDG_CONFIG_HOME`, else `~/.config`: the base of the units and of the host's account
+/// (`cmux_hub_host::identity::config_dir`).
+fn config_base() -> Res<PathBuf> {
+    Ok(match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         Some(dir) => PathBuf::from(dir),
         None => PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?).join(".config"),
-    };
-    Ok(base.join("systemd").join("user"))
+    })
+}
+
+/// `~/.config/systemd/user` (or under `XDG_CONFIG_HOME`).
+fn user_unit_dir() -> Res<PathBuf> {
+    Ok(config_base()?.join("systemd").join("user"))
+}
+
+/// The drop-in [`host_config_drop_in`] is written to.
+const HOST_CONFIG_DROP_IN: &str = "config-dir.conf";
+
+/// The host unit's drop-in that pins its config directory to the one `enable` wrote the account
+/// to. The user manager's environment is not the shell's that ran `enable` (an `XDG_CONFIG_HOME`
+/// set in a shell profile, or one from the machine's global environment), and a host reading
+/// another directory never comes online ("account.json: Permission denied", or no account).
+/// It also pins the hub data space `enable` ran in (`space`, a tagged dev build's `dev:<slug>`
+/// from `CMUX_BUILD_SPACE`): the unit does not inherit enable's environment, and a host in the
+/// default space is a device its dev build's viewers cannot find (404 not_found).
+pub fn host_config_drop_in(base: &Path, space: Option<&str>) -> Res<String> {
+    let path = base.to_str().ok_or("the config directory is not UTF-8")?;
+    if !base.is_absolute() || path.contains(['\n', '\r']) {
+        return Err(format!("the config directory {path:?} cannot be written in a unit").into());
+    }
+    // A quoted assignment: `\` and `"` escaped for systemd's quoting, `%` for its specifiers.
+    let value = path.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
+    let mut text = format!(
+        "# Written by `cmux-rd linux-host enable`: the host reads its account from the config\n\
+         # directory enable wrote it to, and calls the hub in enable's build space, whatever the\n\
+         # user manager's environment says.\n\
+         [Service]\n\
+         Environment=\"XDG_CONFIG_HOME={value}\"\n"
+    );
+    if let Some(space) = space {
+        // `dev:<slug>` is `[a-z0-9:-]` only (cmux_build_space::BuildSpace::parse): nothing to quote.
+        let space = cmux_build_space_value(space)?;
+        text.push_str(&format!("Environment=\"CMUX_BUILD_SPACE={space}\"\n"));
+    }
+    Ok(text)
+}
+
+/// `space` when it is a build space value a unit can carry as is.
+fn cmux_build_space_value(space: &str) -> Res<&str> {
+    let ok = space.starts_with("dev:")
+        && space.len() > 4
+        && space
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b':');
+    if ok {
+        Ok(space)
+    } else {
+        Err(format!("the build space {space:?} is not dev:<slug>").into())
+    }
 }
 
 fn write_if_changed(path: &Path, text: &str) -> Res<()> {
@@ -454,14 +631,23 @@ pub fn set_up_virtual_display() -> Res<u32> {
     };
     write_if_changed(&unit, &display_unit(&xvfb, display))?;
     let session = dir.join(SESSION_UNIT);
+    let terminal_path = dir.join(TERMINAL_UNIT);
     match on_path("openbox-session").or_else(|| on_path("openbox")) {
         Some(wm) => {
-            let terminal = on_path("xterm").or_else(|| on_path("x-terminal-emulator"));
-            write_if_changed(&session, &session_unit(&wm, terminal.as_deref(), display))?;
+            write_if_changed(&session, &session_unit(&wm, display))?;
+            match on_path("xterm").or_else(|| on_path("x-terminal-emulator")) {
+                Some(terminal) => {
+                    write_if_changed(&terminal_path, &terminal_unit(&terminal, display))?
+                }
+                None => {
+                    let _ = std::fs::remove_file(&terminal_path);
+                }
+            }
         }
         None => {
             println!("{NO_DESKTOP}");
             let _ = std::fs::remove_file(&session);
+            let _ = std::fs::remove_file(&terminal_path);
         }
     }
     write_if_changed(
@@ -522,6 +708,10 @@ pub fn install_host(virtual_display: bool) -> Res<()> {
     let dir = user_unit_dir()?;
     let text = host_unit_text(virtual_display);
     write_if_changed(&dir.join(HOST_UNIT), &text)?;
+    write_if_changed(
+        &dir.join(format!("{HOST_UNIT}.d")).join(HOST_CONFIG_DROP_IN),
+        &host_config_drop_in(&config_base()?, cmux_hub_host::hub::process_build_space()?)?,
+    )?;
     systemctl(&["daemon-reload"])?;
     // Drops the links of the other unit's [Install], such as graphical-session.target's.
     let _ = systemctl(&["disable", HOST_UNIT]);

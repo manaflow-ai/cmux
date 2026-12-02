@@ -37,6 +37,9 @@ use crate::server::RenderService;
 #[path = "agent_session_share_relay.rs"]
 mod relay;
 
+#[path = "agent_session_share_fork.rs"]
+mod fork;
+
 type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -211,7 +214,7 @@ impl Bridge {
 }
 
 fn shares(mux: &Mux) -> &LinkShares {
-    &mux.control_clients.agent_sessions.link_shares
+    &mux.control_clients().agent_sessions.link_shares
 }
 
 /// Runs `change` on one share; a `true` answer is written.
@@ -960,6 +963,7 @@ async fn session(
                     guests.retry(&mux, share_id, &guest);
                     continue;
                 }
+                Some(relay::Out::Room(frame)) => vec![frame],
                 None => continue,
             },
         };
@@ -1074,6 +1078,8 @@ impl Guests {
                 }
                 ask
             }
+            // A fork is decided here and built off this task (`agent_session_share_fork.rs`).
+            "guest_fork" => return fork::guest_fork(mux, share_id, frame, &self.out),
             "guest_cancel" => relay::Ask::Cancel,
             "guest_typing" => relay::Ask::Typing(frame.get("on") == Some(&Value::Bool(true))),
             "older" => match frame.get("before_seq").and_then(Value::as_u64) {
@@ -1263,7 +1269,13 @@ fn answer(mux: &Mux, share_id: &str, frame: &Value, ready: &mut bool) -> Vec<Val
                 avatar_url: frame.get("avatar_url").and_then(Value::as_str).map(str::to_owned),
             };
             let directory = mux.session_state_directory();
-            let asked = shares(mux).request_access(directory.as_deref(), ask);
+            let name = ask.name.clone();
+            let asked = shares(mux).ask_access(directory.as_deref(), ask);
+            if let Ok((answer, Some((session, surface)))) = &asked {
+                // The account as recorded (trimmed, lowercased), as the Share dialog lists it.
+                let account = answer["account"].as_str().unwrap_or_default();
+                tell_owner_of_request(mux, session, *surface, &name, account);
+            }
             let request_id = frame.get("request_id").unwrap_or(&Value::Null);
             let attempt_id = frame.get("attempt_id").unwrap_or(&Value::Null);
             match asked {
@@ -1284,6 +1296,30 @@ fn answer(mux: &Mux, share_id: &str, frame: &Value, ready: &mut bool) -> Vec<Val
             Vec::new()
         }
         _ => Vec::new(),
+    }
+}
+
+/// Tells the owner a new access request waits on their chat, the way Google Docs mails an
+/// owner "X is requesting access": a notification (banner, sidebar mark, the ledger) on the
+/// surface showing the chat, which opens it; the Share dialog approves or declines.
+fn tell_owner_of_request(mux: &Mux, session: &str, surface: u64, name: &str, account: &str) {
+    let shown = super::chat_surface(mux, session, surface);
+    let who = if name.trim().is_empty() { account } else { name.trim() };
+    let title = format!("{who} asks to join this chat");
+    let body = if who == account {
+        "Open Share to approve or decline.".to_owned()
+    } else {
+        format!("{account} · Open Share to approve or decline.")
+    };
+    if let Err(error) = mux.post_notification_as(
+        &crate::workspace_registry::Actor::Daemon,
+        title,
+        body,
+        crate::mux::NotificationLevel::Info,
+        shown,
+        crate::mux::NotificationSource::Daemon,
+    ) {
+        eprintln!("cmux-tui: share access request notification failed: {error:#}");
     }
 }
 

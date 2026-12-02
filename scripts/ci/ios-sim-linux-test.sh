@@ -5,14 +5,22 @@
 # `xcodebuild build-for-testing`, with its .xctestrun) and ios-sim-xctest-platform.tar.gz (the simulator platform's
 # Developer frameworks), as zips from actions/upload-artifact or bare.
 # Args: suite=NAME (labels the report), skip=TARGET (repeatable: a test target the run leaves out),
-#       only=ID (repeatable: run just these, Target[/Class[/method]]), timeout=SECONDS (default 1800).
+#       only=ID (repeatable: run just these, Target[/Class[/method]]), timeout=SECONDS (default 1800),
+#       target_timeout=SECONDS (default 1500: one id's own limit when the run is sharded over phones, below).
+#       effects=full|reduced (default full: the phones' motion and transparency, below).
 # Output: artifacts/ios-sim-linux/result.tgz with junit.xml, summary.txt and the run's log; exit 0 only when every
 # test that ran passed.
+# bash32-parse: skip (the build fleet's Linux simulator pool runs it (--os linux); mapfile)
 set -euo pipefail
 
 products="${CMUX_CI_PRODUCTS_DIR:-}"
 suite="kit"
 timeout=1800
+# 1500, not 900: run 46210095237 cut CmuxMobileLiveTests (591 tests done, 902 s) and CmuxMobileTerminalTests (379
+# done, 904 s) at 900 s while still passing tests, so their Swift Testing half never ran. They start first (longest-first
+# queue), so 1500 s keeps the run inside its 1800 s timeout and the step's 2400 s claim.
+target_timeout=1500
+effects="${SIMSDK_EFFECTS:-full}"
 skips=()
 onlys=()
 for arg in "$@"; do
@@ -21,6 +29,8 @@ for arg in "$@"; do
     skip=*) skips+=("${arg#skip=}") ;;
     only=*) onlys+=("${arg#only=}") ;;
     timeout=*) timeout="${arg#timeout=}" ;;
+    target_timeout=*) target_timeout="${arg#target_timeout=}" ;;
+    effects=*) effects="${arg#effects=}" ;;
     *=*) echo "ios-sim-linux-test: unknown argument $arg" >&2; exit 2 ;;
     *) products="$arg" ;;
   esac
@@ -104,20 +114,58 @@ phone="${FLEET_PHONE_CLI:?ios-sim-linux-test: FLEET_PHONE_CLI unset (not a fleet
 command -v "$phone" >/dev/null || { echo "ios-sim-linux-test: FLEET_PHONE_CLI=$phone is not on this host (not a linux-simsdk VM)" >&2; exit 2; }
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
+# A UI test target (Target ending UITests, e.g. CmuxMobileAppUITests) needs the fleet phone tool's UI runner mode.
+ui_args=()
+# A pool phone is baked with Reduce Motion and Reduce Transparency on (cmuxterm-hq build-fleet/images/linux-simsdk:
+# cheaper screens on lavapipe), and a Mac simulator runs with both off. The kit's motion tests read
+# UIAccessibility.isReduceMotionEnabled and take the no-animation path, so they failed only here: run 46210095237's
+# WorkspacesPullToRefreshTests "the slot closed in 1 frames" (ListPullToRefresh.move skips its slide under Reduce
+# Motion), the AgentChat spring and the keyboard dock. So every phone runs with full effects, as the Mac does;
+# effects=reduced keeps the bake's.
+set_effects() {
+  [[ "$effects" == full ]] || return 0
+  local d
+  for d in "$@"; do
+    "$phone" --device "$d" effects full 2>&1 | tee -a "$log" \
+      || echo "ios-sim-linux-test: could not set full effects on $d; its motion tests read Reduce Motion" | tee -a "$log"
+  done
+}
+for id in "${onlys[@]}"; do [[ "${id%%/*}" == *UITests ]] && ui_args=(--ui); done
+
+# Sharded: the runner may supply a shard tool (FLEET_PHONE_SHARD) that runs the ids over all its phones at once, one
+# id at a time per phone, each with its own timeout, and merges their JUnit. Without it the kit's 17 targets ran one
+# after another on one phone and one slow target spent the whole step: the simsdk run cmuxterm-hq 46062995718 took
+# 719 s in CmuxMobileWorkspacesTests and was still in CmuxMobileLiveTests when its 2400 s claim ran out, so no kit run
+# got a Linux verdict to compare with the Mac's. Each target is one id, so a slow target fails alone, with its log.
+shard="${FLEET_PHONE_SHARD:-}"
+phones="${SIMSDK_PHONES:-4}"
+if [[ -n "$shard" && -f "$shard" && ${#onlys[@]} -gt 1 && "$phones" -gt 1 ]] 2>/dev/null; then
+  [[ "$phones" -le ${#onlys[@]} ]] || phones=${#onlys[@]}
+  (( target_timeout <= timeout )) || target_timeout=$timeout
+  start=$(date +%s)
+  "$phone" pool up "$phones" 2>&1 | tee -a "$log"
+  mapfile -t devices < <(seq -f 'pool%g' 1 "$phones")
+  set_effects "${devices[@]}"
+  up=$(( $(date +%s) - start ))
+  rc=0
+  SIMSDK_SHARD_DIR="$out/shard" SIMSDK_HEARTBEAT_S="${SIMSDK_HEARTBEAT_S:-120}" \
+    bash "$shard" --xctestrun "$run" --platform "$work/plat" --junit "$out/junit.xml" --timeout "$target_timeout" \
+    --phones "$phones" "${ui_args[@]}" -- "${onlys[@]}" 2>&1 | tee -a "$log" || rc=${PIPESTATUS[0]}
+  total=$(( $(date +%s) - start ))
+else
 start=$(date +%s)
 "$phone" pool up 1 2>&1 | tee -a "$log"
+set_effects pool1
 up=$(( $(date +%s) - start ))
 
 only_args=()
 for id in "${onlys[@]}"; do only_args+=(--only-testing "$id"); done
-# A UI test target (Target ending UITests, e.g. CmuxMobileAppUITests) needs the fleet phone tool's UI runner mode.
-ui_args=()
-for id in "${onlys[@]}"; do [[ "${id%%/*}" == *UITests ]] && ui_args=(--ui); done
 rc=0
 # pool up 1 makes the phone pool1 and the fleet phone tool's default device is p, so the run names pool1.
 "$phone" -d pool1 test --xctestrun "$run" --platform "$work/plat" "${ui_args[@]}" "${only_args[@]}" \
   --junit "$out/junit.xml" --timeout "$timeout" 2>&1 | tee -a "$log" || rc=${PIPESTATUS[0]}
 total=$(( $(date +%s) - start ))
+fi
 
 python3 -I - "$out/junit.xml" "$suite" "$rc" "$up" "$total" <<'PY' | tee "$out/summary.txt"
 import sys, xml.etree.ElementTree as ET

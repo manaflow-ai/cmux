@@ -217,13 +217,147 @@ fn a_register_code_is_taken_once_and_only_from_its_own_process() {
 
 #[test]
 fn an_automatic_code_says_why_it_came_and_where_replies_go() {
-    let text = code_text("claude-desktop-03214b87", "c0de", &Why::Send("cosmic-gray".into()));
+    let by = "pid 51151 (`acpmux send coordinator hi`)".to_owned();
+    let send = Why::Send { host: "cosmic-gray".into(), by: by.clone() };
+    let text = code_text("claude-desktop-03214b87", "c0de", &send);
     assert!(text.contains("its receiver cannot answer you"), "{text}");
     assert!(text.contains("acpmux register claude-desktop-03214b87 --code c0de"), "{text}");
     assert!(text.contains("replies reach cosmic-gray/claude-desktop-03214b87"), "{text}");
-    let asked = code_text("desktop-zoe", "c0de", &Why::Asked);
-    assert!(asked.contains("acpmux register desktop-zoe --code c0de"), "{asked}");
+    assert!(text.contains(&by), "names the process that sent: {text}");
+    assert!(text.contains("no other code on its own"), "{text}");
+    // A typed `register` a script ran: who asked, what the name does, the one command.
+    let script =
+        "pid 61 (`acpmux register desktop-zoe`), under this chat's process 60 (`python3 setup.py`)";
+    let why = Why::Asked { host: "cosmic-gray".into(), by: script.to_owned() };
+    let asked = code_text("desktop-zoe", "c0de", &why);
+    assert!(asked.contains(script), "names who asked: {asked}");
+    assert!(asked.contains("message it at cosmic-gray/desktop-zoe"), "says what it does: {asked}");
+    assert!(
+        asked.contains(
+            "run this one command in your shell: acpmux register desktop-zoe --code c0de"
+        ),
+        "{asked}"
+    );
+    assert!(asked.contains("ignore it"), "{asked}");
     assert!(!asked.contains("acpmux send"), "{asked}");
+}
+
+/// Leo, 2026-12-01: "tbh maybe we ought to make the ergo wrt the registering better?" The chat's
+/// own `acpmux register NAME` is one step; a script it started, or an older CLI, keeps the code.
+#[test]
+fn only_a_register_the_chat_itself_ran_finishes_in_one_step() {
+    let p = |exe: &str, args: &[&str]| {
+        (1u32, exe.to_owned(), args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>())
+    };
+    let tool = [p("/bin/zsh", &["/bin/zsh", "-c", "acpmux register desktop-zoe"])];
+    assert!(one_step(true, &tool), "the chat's Bash tool");
+    assert!(one_step(true, &[]), "run by Claude Code itself");
+    assert!(!one_step(false, &tool), "a CLI that does not ask keeps the code");
+    let script = [
+        p("/bin/zsh", &["/bin/zsh", "-c", "python3 setup.py"]),
+        p("/usr/bin/python3", &["python3", "setup.py"]),
+    ];
+    assert!(!one_step(true, &script), "a program the chat started is not the chat");
+    let file = [p("/bin/bash", &["bash", "deploy-loop.sh"])];
+    assert!(!one_step(true, &file), "a script file is not a command line");
+    // `direct` is the plain first step only: never with a code, an automatic ask or a renewal.
+    let direct = |extra: Value| {
+        let mut p = json!({"name": "desktop-zoe", "direct": true});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        RegisterRequest::from_params(&p).unwrap().direct
+    };
+    assert!(direct(json!({})));
+    assert!(!direct(json!({"code": "c0de"})));
+    assert!(!direct(json!({"auto": true})));
+    assert!(!direct(json!({"renew": true})));
+    assert!(!RegisterRequest::from_params(&json!({"name": "desktop-zoe"})).unwrap().direct);
+}
+
+#[test]
+fn a_chat_registered_in_one_step_is_told_its_address_and_who_asked() {
+    let by = "pid 51151 (`acpmux register desktop-zoe`)";
+    let text = registered_text("cosmic-gray", "desktop-zoe", by);
+    assert!(text.contains("this session is now cosmic-gray/desktop-zoe"), "{text}");
+    assert!(text.contains(by), "{text}");
+    assert!(text.contains("`acpmux send cosmic-gray/desktop-zoe MESSAGE`"), "{text}");
+    assert!(text.contains("acpmux register --install-hook"), "{text}");
+    assert!(text.contains("no reply is needed"), "{text}");
+    assert!(!text.contains("--code"), "{text}");
+}
+
+#[test]
+fn an_automatic_ask_says_what_asked() {
+    let origin = |o: &str| {
+        let p = json!({"name": "claude-h-ab627c05", "auto": true, "origin": o});
+        RegisterRequest::from_params(&p).unwrap().origin
+    };
+    assert_eq!(origin("hook"), Some(Origin::Hook));
+    assert_eq!(origin("send"), Some(Origin::Send));
+    assert_eq!(origin("other"), None);
+}
+
+/// Repro (Lawrence, 2026-11-28): a chat's background shells (a deploy loop, a merge-check
+/// script) carry its environment for days; a send one of them makes is not the chat's own, so
+/// it gets no code into the chat. A command the chat's Bash tool ran (`zsh -c`, its forks for
+/// a pipeline, acpmux's own launcher) is.
+#[test]
+fn only_a_send_the_chats_own_shell_ran_gets_a_code() {
+    let p = |exe: &str, args: &[&str]| {
+        (1, exe.to_owned(), args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>())
+    };
+    let tool = p("/bin/zsh", &["/bin/zsh", "-c", "source snap && eval 'acpmux send x hi'"]);
+    assert!(chat_ran_it(&[]), "Claude Code ran it itself");
+    assert!(chat_ran_it(std::slice::from_ref(&tool)), "its Bash tool");
+    assert!(chat_ran_it(&[tool.clone(), tool.clone()]), "a pipeline's fork");
+    assert!(chat_ran_it(&[
+        p("/Applications/cmux.app/Contents/Resources/bin/cmux", &["cmux", "acp"]),
+        tool.clone()
+    ]));
+    assert!(chat_ran_it(&[p("/bin/bash", &["bash", "-lc", "acpmux send x hi"])]));
+    let script = p("/bin/bash", &["/bin/bash", "/tmp/row7g/deploy.sh"]);
+    assert!(!chat_ran_it(&[script, tool.clone()]), "a script the chat started");
+    let traced = p("/bin/bash", &["bash", "-x", "deploy.sh"]);
+    assert!(!chat_ran_it(&[traced, tool.clone()]));
+    let python = p("/usr/bin/python3", &["python3", "-c", "import os"]);
+    assert!(!chat_ran_it(&[python, tool.clone()]), "an interpreter");
+    assert!(!chat_ran_it(&[p("/bin/zsh", &["zsh", "--norcs", "loop.sh"]), tool]));
+}
+
+#[test]
+fn a_caller_is_named_by_pid_command_and_the_chats_process_that_runs_it() {
+    let caller = Caller {
+        pid: 51151,
+        command: "acpmux send x hi".into(),
+        between: vec![(
+            54978,
+            "/bin/zsh".into(),
+            vec!["/bin/zsh".into(), "-c".into(), "loop".into()],
+        )],
+    };
+    assert_eq!(
+        caller.named(),
+        "pid 51151 (`acpmux send x hi`), under this chat's process 54978 (`/bin/zsh -c loop`)"
+    );
+    let long: Vec<String> = vec!["x".repeat(300), "a`b\ncd".into()];
+    let short = short_command(&long);
+    assert!(short.chars().count() <= 103 && short.ends_with("..."), "{short}");
+    assert!(!short_command(&["a`b\nc".into()]).contains(['`', '\n']));
+}
+
+/// Repro (Lawrence, 2026-11-28: "who keeps sending this to the claude code TUIs??"): chats that
+/// ran no `acpmux send` (claude-34, claude-lawrences-macbook-pro-2-ab627c05) got a register code
+/// as a prompt, because cmux's prompt hook asked for one at every prompt. A code goes only for
+/// a send the chat's own shell ran: never for the hook, nor for an ask that does not say it is
+/// a send (an older CLI's, which a hook of an older build runs).
+#[test]
+fn only_a_send_from_the_chats_own_shell_gets_an_automatic_code() {
+    let why = |origin| auto_why(origin, &[], "h".into(), "pid 1 (`acpmux send x hi`)".into());
+    assert!(matches!(why(Some(Origin::Send)), Ok(Why::Send { .. })));
+    assert_eq!(why(Some(Origin::Hook)).err(), Some(NO_SEND), "the prompt hook");
+    assert_eq!(why(None).err(), Some(NO_SEND), "an ask that names no send");
+    let script = (9, "/bin/bash".to_owned(), vec!["bash".to_owned(), "deploy.sh".to_owned()]);
+    let from_script = auto_why(Some(Origin::Send), &[script], "h".into(), "pid 9".into());
+    assert_eq!(from_script.err(), Some(NOT_OWN_SEND));
 }
 
 #[test]

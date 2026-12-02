@@ -214,7 +214,7 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--ds-color-accent);
+  color: var(--ds-color-accent-text);
   font: inherit;
   font-size: var(--text-caption);
 }
@@ -284,7 +284,7 @@
 }
 
 .forum-kind[data-kind="question"] {
-  color: var(--ds-color-accent);
+  color: var(--ds-color-accent-text);
 }
 
 .forum-kind[data-kind="finding"] {

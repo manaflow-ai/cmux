@@ -550,6 +550,32 @@ fn a_session_moves_run_says_what_the_tab_opens() {
 }
 
 #[test]
+fn a_seed_pushs_landed_reaches_the_done_toast() {
+    // The seed push's answer as the app reads it (`cloud_move_cli_read`), its `landed` handed
+    // back with the app's done sentence: the toast's words in look C.
+    let read = ok(
+        c"cloud_move_cli_read",
+        json!({"reading": "plain", "stdout": "{\"ok\":true,\"mode\":\"copy\",\"skipped_files\":[{\"path\":\".env\",\"kind\":\"secret\",\"why\":\"a secret\"}]}\n", "stderr": "", "status": 0}),
+    );
+    let landed = read["answer"]["landed"].clone();
+    assert_eq!(landed["how"], "copied");
+    let body = ok(
+        c"cloud_move_landed_toast",
+        json!({"moved": "This chat now runs on dev.", "landed": landed}),
+    );
+    assert_eq!(
+        body["toast"]["message"],
+        "Copied, not cloned. This chat now runs on dev. Left on this Mac: 1 secret."
+    );
+    assert!(body["toast"]["detail"].as_str().unwrap().ends_with("Secrets, kept on this Mac\n.env"));
+    let clean = ok(
+        c"cloud_move_landed_toast",
+        json!({"moved": "This chat now runs on dev.", "landed": null}),
+    );
+    assert_eq!(clean["toast"], Value::Null, "a clean clone keeps its toast");
+}
+
+#[test]
 fn a_machine_update_outcome_names_its_kind() {
     let body = ok(
         c"cloud_move_machine_update_outcome",
@@ -775,4 +801,28 @@ fn transfer_and_hand_off_rules_answer_in_rust() {
         json!({"refusal": "not_signed_in", "storeCode": "rate_limited"})
     );
     assert_eq!(call(c"cloud_move_transfer_folder", &json!({"path": "x"})).0, ERR_INVALID);
+}
+
+#[test]
+fn the_bridging_steps_of_a_moved_chat_answer_over_the_channel() {
+    let names = json!({"device": "Leo's MacBook Pro", "machine": "Cloud"});
+    let before = ok(c"cloud_move_bridge", json!({"names": names}));
+    assert_eq!(
+        (before["phase"].as_str(), before["active"].as_bool()),
+        (Some("unknown"), Some(false))
+    );
+    let line = json!({"chat": "c1", "unknown": [], "status": {
+        "state": "syncing",
+        "working_set": {"files": 12, "bytes": 1200, "held_files": 3, "held_bytes": 300},
+        "full": {"files": 900, "bytes": 90000, "held_files": 30, "held_bytes": 3000, "paused": "away"},
+    }});
+    let waiting = ok(c"cloud_move_bridge", json!({"line": line.to_string(), "names": names}));
+    assert_eq!(waiting["phase"], "waiting");
+    assert_eq!(waiting["waitingFor"], "Leo's MacBook Pro");
+    assert_eq!(
+        (waiting["filesDone"].as_u64(), waiting["filesTotal"].as_u64()),
+        (Some(3), Some(12))
+    );
+    assert_eq!(waiting["steps"][1]["step"], "workingSet");
+    assert_eq!(waiting["steps"][1]["progress"], "waiting");
 }

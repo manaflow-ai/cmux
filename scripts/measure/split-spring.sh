@@ -61,6 +61,17 @@ for arg in "$@"; do
     *) args+=("$arg") ;;
   esac
 done
+# CMUX_MEASURE_PHASE (set by the fleet controller for a build_first measurement, measure-queue-wait 2026-11-28):
+# `build` runs at light class, with no Mac held: build (or find) the app, keep and pin it in the app cache, exit 80
+# ("built, ready to measure"); the controller then queues the same job exclusive on this Mac. `measure` is that
+# second run: it takes the app from the cache. Unset: one run that builds and measures, as before.
+measure_phase="${CMUX_MEASURE_PHASE:-}"
+case "$measure_phase" in
+  build) build_only=1 app_cache=1 ;;
+  measure) app_cache=1 ;;
+  "") ;;
+  *) echo "split-spring: unknown CMUX_MEASURE_PHASE=$measure_phase (build or measure)" >&2; exit 2 ;;
+esac
 tag="split-spring"
 out="$(pwd)/artifacts/split-spring"
 mkdir -p "$out"
@@ -161,13 +172,13 @@ if [[ -z "$app" ]]; then
   # Streamed, not `| tail -n 40`: the tail held back reload.sh's pre-build lines (the pin-cmux-tui.sh wait, the
   # cargo and web-bundle builds) until it exited, which read as a hang (cmux20-bench step 0b17cb3f). The
   # xcodebuild compile itself still prints nothing until reload.sh exits (it keeps that in its own log).
-  # reload.sh keeps its own log in /tmp/cmux-reload-<tag>.log and prints nothing while xcodebuild runs: follow that
+  # reload.sh keeps its own log (scripts/lib/reload-log-path.sh names it) and prints nothing while xcodebuild runs: follow that
   # log into this step's output, so a hang or a long build names its step (FC-1: cmux-austin-mini-1 step 9e972777
   # stopped after 45 min with no output after "reload starting").
   # Only an EXIT trap while reload.sh runs: bash runs a TERM/INT/HUP trap only after the foreground pipeline ends (a
   # hung reload never does), while an EXIT trap alone runs at once when such a signal ends the script.
   echo "split-spring: building the app (reload.sh --tag $tag)"
-  follow_log "/tmp/cmux-reload-$tag.log"
+  follow_log "$(./scripts/lib/reload-log-path.sh "$tag")"
   trap 'unfollow_log; heartbeat_stop' EXIT
   CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log"
   unfollow_log
@@ -223,6 +234,7 @@ macos="$(sw_vers -productVersion 2>/dev/null | tr -cd '0-9.' | head -c 16 || tru
 if [[ "$build_only" == 1 ]]; then
   printf '{"build": {"sha": "%s", "seconds": %d, "cached": %s}, "macos": "%s"}\n' "$sha" "$build_seconds" "$cached" "$macos" > "$out/report.json"
   cat "$out/report.json"
+  [[ "$measure_phase" == build ]] && exit 80
   exit 0
 fi
 
@@ -386,11 +398,12 @@ import json, sys
 sys.path.insert(0, "scripts/cmux-next")
 try:
     import split_scale_metrics as ssm
-    rows = json.load(open(sys.argv[1])).get("row_table")
+    report = json.load(open(sys.argv[1]))
+    rows, base_sha = report.get("row_table"), report.get("baseline_sha")
 except Exception:
-    rows = None
+    rows = base_sha = None
 if rows:
     print("\n## Split table (report-only)\n")
-    print(ssm.row_table_markdown(rows))
+    print(ssm.row_table_markdown(rows, base_sha=base_sha))
 PY
 exit "$status"

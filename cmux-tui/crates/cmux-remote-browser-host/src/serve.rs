@@ -52,6 +52,7 @@ use crate::ffi::{
 use crate::meter::Meter;
 use crate::pump::{FrameEncoder, Pump, PumpOut};
 use crate::shim_ui;
+use crate::slot_index::SlotIndex;
 use crate::tab::{DEFAULT_SCREEN, HostTab, PageChange, SurfaceOut, fork_surface_kind};
 
 const FPS: u32 = 60;
@@ -184,6 +185,10 @@ struct Slot {
 struct Host {
     opts: Options,
     slots: BTreeMap<u32, Slot>,
+    /// The slot of each browser and popup surface a callback named (a
+    /// checked cache over `slots`: one lookup per callback, not a scan).
+    by_browser: SlotIndex<c_int>,
+    by_surface: SlotIndex<u32>,
     next_key: u32,
     /// Browsers of closed tabs, until CEF closed them (then the supervisor
     /// may remove the tab's directory).
@@ -526,11 +531,13 @@ impl Host {
     }
 
     fn slot_of_browser(&mut self, browser: c_int) -> Option<&mut Slot> {
-        self.slots.values_mut().find(|s| s.tab.browser == Some(browser))
+        let key = self.by_browser.find(&self.slots, browser, |s, b| s.tab.browser == Some(b))?;
+        self.slots.get_mut(&key)
     }
 
     fn slot_of_surface(&mut self, surface: u32) -> Option<&mut Slot> {
-        self.slots.values_mut().find(|s| s.tab.has_surface(surface))
+        let key = self.by_surface.find(&self.slots, surface, |s, id| s.tab.has_surface(id))?;
+        self.slots.get_mut(&key)
     }
 
     /// Posts a tick for the earliest viewer deadline (none while idle).
@@ -587,6 +594,8 @@ impl Host {
                 };
                 TOKENS.lock().unwrap_or_else(PoisonError::into_inner).retain(|(_, k)| *k != key);
                 let Some(mut slot) = self.slots.remove(&key) else { return };
+                self.by_browser.forget_slot(key);
+                self.by_surface.forget_slot(key);
                 slot.left(None);
                 match slot.tab.browser {
                     Some(browser) => {
@@ -1250,6 +1259,8 @@ pub fn run(argv: &mut [*mut c_char], opts: Options) -> i32 {
         *guard = Some(Host {
             opts,
             slots,
+            by_browser: SlotIndex::default(),
+            by_surface: SlotIndex::default(),
             next_key: ONE_TAB + 1,
             closing: BTreeMap::new(),
             closing_requests: BTreeMap::new(),

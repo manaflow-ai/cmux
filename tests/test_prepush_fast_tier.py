@@ -24,6 +24,15 @@ SOURCE = "webviews/src/agent-session/acpmux/goal.ts"
 TEST = "webviews/src/agent-session/acpmux/goal.test.ts"
 
 
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _process_gone_importlib  # noqa: E402
+from os import path as _process_gone_path  # noqa: E402
+_process_gone_spec = _process_gone_importlib.spec_from_file_location(
+    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
+process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
+
+
 class TierTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -133,14 +142,7 @@ class TierTest(unittest.TestCase):
         worker = int(worker_pid.read_text())
         supervisor.send_signal(signal.SIGTERM)
         supervisor.communicate(timeout=5)
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            try:
-                os.kill(worker, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.05)
-        else:
+        if not process_gone.died(worker, within=5):
             os.kill(worker, signal.SIGKILL)
             self.fail("the worker outlived its stopped supervisor")
         self.assertNotEqual(supervisor.returncode, 0)

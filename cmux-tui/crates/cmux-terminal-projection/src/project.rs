@@ -4,8 +4,8 @@
 //! row that changed.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
 
+use crate::line_runs::LineRuns;
 use crate::relayout;
 use crate::style::{Color, FAINT, Style};
 use crate::terminal::{Cell, Row, SPACER_HEAD, Terminal, WIDE, WIDE_TAIL};
@@ -866,11 +866,16 @@ pub struct View {
     window_from: u64,
     /// Settled lines as a reset writes them at this view's width, by the
     /// host row they start at: a reset from older rows (the reader scrolling
-    /// up) re-wraps only the rows it has not written before.
-    line_cache: HashMap<u64, (Vec<u8>, u64)>,
+    /// up) re-wraps only the rows it has not written before, and copies the
+    /// rest a run at a time.
+    line_cache: LineRuns,
     /// Bytes painted since creation (for benches).
     pub bytes_out: u64,
     pub resets: u64,
+    /// Steps the last reset's walk over settled lines took: a line encoded
+    /// or a cached run copied. Constant per scroll-up step at any history
+    /// length (the CI gate on `load_older`'s cost, counted, not timed).
+    pub reset_walk: u64,
     /// Right-anchored rows wider than the phone are laid out at its width
     /// ([`compact_anchored`]). Set before the first paint.
     pub compact: bool,
@@ -903,9 +908,10 @@ impl View {
             keep_from: None,
             pushed_at_paint: None,
             window_from: 0,
-            line_cache: HashMap::new(),
+            line_cache: LineRuns::default(),
             bytes_out: 0,
             resets: 0,
+            reset_walk: 0,
             compact: true,
             rows_below: 0,
             grid_below: None,
@@ -1034,20 +1040,31 @@ impl View {
         let mut newly: Vec<ProjectedRow> = Vec::new();
         if reset {
             // Settled lines, each as it was written before at this width.
-            self.line_cache.retain(|start, _| *start >= base);
+            self.line_cache.drop_before(base);
             self.phone_style = Some(Style::default());
             let cols = self.cols;
             let compact = self.compact;
+            out.reserve(self.line_cache.bytes_from(base + first as u64));
             let mut count = 0;
-            while let Some(last) = settled_end(term, first, compact) {
-                let (bytes, rows) =
-                    self.line_cache.entry(base + first as u64).or_insert_with(|| {
-                        let rows: Vec<&Row> =
-                            term.history.iter().take(last + 1).skip(first).collect();
-                        encode_line(term, &rows, cols, compact)
-                    });
-                out.extend_from_slice(bytes);
-                count += *rows;
+            self.reset_walk = 0;
+            loop {
+                self.reset_walk += 1;
+                let at = base + first as u64;
+                if let Some(cached) = self.line_cache.find(at)
+                    && cached.to - base <= history_len as u64
+                {
+                    // Lines written before, to the end of their run, in one copy.
+                    out.extend_from_slice(cached.bytes);
+                    count += cached.rows;
+                    first = (cached.to - base) as usize;
+                    continue;
+                }
+                let Some(last) = settled_end(term, first, compact) else { break };
+                let rows: Vec<&Row> = term.history.iter().take(last + 1).skip(first).collect();
+                let (bytes, rows) = encode_line(term, &rows, cols, compact);
+                self.line_cache.push(at, base + last as u64 + 1, &bytes, rows);
+                out.extend_from_slice(&bytes);
+                count += rows;
                 first = last + 1;
             }
             self.settled_end = count;
