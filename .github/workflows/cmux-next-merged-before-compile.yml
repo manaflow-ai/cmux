@@ -34,6 +34,7 @@ jobs:
     permissions:
       checks: read
       contents: read
+      statuses: read
     outputs:
       need: ${{ steps.gate.outputs.need }}
     steps:
@@ -62,10 +63,11 @@ jobs:
     permissions:
       checks: read
       contents: write
+      statuses: read
       pull-requests: write
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted pull-request-write token
     # Up to 45 min for a compile still running at the merge, 15 min for an ack, then the revert.
-    timeout-minutes: 70
+    timeout-minutes: 100
     steps:
       # The revert pull request must start CI: one opened with GITHUB_TOKEN starts no workflow, so it is pushed and
       # opened with the cmux-bot App's token (the job token when the App is not configured).
@@ -93,6 +95,6 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           MERGED_COMPILE_BOT: ${{ steps.app-token.outputs.token != '' && format('{0}[bot]', steps.app-token.outputs.app-slug) || 'github-actions[bot]' }}
-          MERGED_COMPILE_WAIT_S: '2700'
+          MERGED_COMPILE_WAIT_S: '4800' # the test-target compile status: cmux#71827's came 60 min after its merge
           MERGED_COMPILE_ACK_WAIT_S: '900'
         run: python3 scripts/ci/merged_before_compile.py --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY" --base-dir .

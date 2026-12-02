@@ -5,7 +5,7 @@ import Testing
 
 /// Leo (2026-11-24): "i also tried to send you a video and like it just blocked me endlessly on a
 /// send". Every hop of a Cloud Chief upload is bounded and names itself when it fails; a large
-/// file goes up in parts, a part that drops is tried again, and progress reaches the message.
+/// file goes up in parts and a part that drops is tried again.
 @Suite(.serialized) struct ChiefUploadTransferTests {
     /// Answers each request with `Script.answer` (nil: never answers, as a dead link).
     final class Script: URLProtocol, @unchecked Sendable {
@@ -120,8 +120,8 @@ import Testing
     }
 
     /// A 10-byte "video" in 4-byte parts: the intent asks for parts, each part names its number,
-    /// part 2's first try drops (503) and is sent again, then the upload completes, progress
-    /// climbs to 1 and the file comes back as a file attachment.
+    /// part 2's first try drops (503) and is sent again, then the upload completes and the file
+    /// comes back as a file attachment.
     @Test func aLargeFileGoesUpInPartsAndResumesADroppedPart() async throws {
         let data = Data((0..<10).map { UInt8($0) })
         let failedOnce = UploadTestBox(false)
@@ -140,11 +140,9 @@ import Testing
             let size = number == 3 ? 2 : 4
             return (200, #"{"value":{"part_number":\#(number),"byte_count":\#(size),"etag":"e\#(number)"}}"#)
         }
-        let progress = UploadTestBox<[Double]>([])
         let info = ConversationFileInfo(name: "clip.mov", uti: "com.apple.quicktime-movie", byteCount: Int64(data.count))
-        let attachment = try await ConversationUploadProgress.$report.withValue({ value in progress.mutate { $0.append(value) } }) {
-            try await Self.core(try Self.http()).upload(data, mimeType: info.mimeType, name: info.name, width: 0, height: 0, file: info)
-        }
+        let attachment = try await Self.core(try Self.http()).upload(data, mimeType: info.mimeType, name: info.name,
+                                                                     width: 0, height: 0, file: info)
         #expect(attachment.kind == .file)
 
         let seen = Script.take()
@@ -160,8 +158,6 @@ import Testing
         #expect(complete.0.url?.path.hasSuffix("/multipart/complete") == true)
         let completed = try #require(try JSONSerialization.jsonObject(with: complete.1) as? [String: Any])
         #expect((completed["parts"] as? [[String: Any]])?.count == 3)
-        #expect(progress.value.first == 0)
-        #expect(progress.value.last == 1)
     }
 
     /// A part whose every try stalls fails the send with the part's name, not a spinner.

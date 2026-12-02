@@ -104,6 +104,7 @@ mod codex_cloud_auth;
 pub mod codex_cmux_entry;
 pub mod codex_dedupe;
 pub mod codex_desktop;
+mod codex_device_sign_in;
 pub mod codex_repo_gate;
 mod codex_signed_out;
 pub mod complete;
