@@ -174,10 +174,12 @@ def test_spans(path: str, code: str) -> list[tuple[int, int]]:
 
 
 def findings(path: str, text: str, index: dict[str, tuple[bool, int, set[str]]],
-             lines: set[int] | None) -> list[tuple[int, str, bool]]:
+             lines: set[int] | None, removed: str = "") -> list[tuple[int, str, bool]]:
     """(line, name, has Default) for each literal or pattern in PATH's test code that names every field of a
     product struct defined in another file, with MIN_FIELDS or more fields; LINES limits the opening lines
-    considered (None: every line). A line carrying OPT_OUT in a comment is left alone."""
+    considered (None: every line). A line carrying OPT_OUT in a comment is left alone, and so is a literal whose
+    whole text, squeezed, is in REMOVED (the diff's deleted lines, squeezed): a moved literal, such as an inline
+    `mod tests` moved to its own file and rewrapped by rustfmt one indent shallower, is not a new one."""
     code = strip_code(text)
     spans = test_spans(path, code)
     if not spans:
@@ -212,10 +214,25 @@ def findings(path: str, text: str, index: dict[str, tuple[bool, int, set[str]]],
         if re.search(r"\b(if|while|match|in)\b[^;{}]*$", code[line_start:at]) and not re.search(r"[=(,]\s*$", code[line_start:at]):
             continue
         line_text = text.splitlines()[lineno - 1] if lineno <= text.count("\n") + 1 else ""
-        if OPT_OUT in line_text:
+        next_text = (text.splitlines()[lineno:lineno + 1] or [""])[0]
+        if OPT_OUT in line_text or next_text.lstrip().startswith("//") and OPT_OUT in next_text:
+            continue  # rustfmt moves `Name { // struct-literal-ok: why` to the first line inside
+        if removed and squeeze(text[at:close + 1]) in removed:
             continue
         found.append((lineno, name, known[0]))
     return found
+
+
+def squeeze(text: str) -> str:
+    """TEXT without whitespace or a trailing comma before a closing bracket: what rustfmt's rewrapping keeps."""
+    return re.sub(r",(?=[}\])])", "", re.sub(r"\s+", "", text))
+
+
+def removed_lines(repo: Path, base: str, head: str) -> str:
+    """Every Rust line BASE..HEAD deletes, squeezed into one string: a literal found here whole was moved, not
+    written."""
+    out = git(repo, "diff", "--unified=0", "--no-color", "-M", base, head, "--", "*.rs")
+    return squeeze("".join(l[1:] for l in out.splitlines() if l.startswith("-") and not l.startswith("--- ")))
 
 
 def rust_files(repo: Path) -> list[str]:
@@ -298,8 +315,9 @@ def main(argv: list[str] | None = None) -> int:
             if lineno in lines:
                 names.update(m.group(2) for m in LITERAL.finditer(line))
     index = struct_index(repo, defining_files(repo, head, names), head) if names else {}
+    removed = removed_lines(repo, args.base, args.head) if texts else ""
     for path, (text, lines) in texts.items():
-        rows += [(path, line, name, dflt) for line, name, dflt in findings(path, text, index, lines)]
+        rows += [(path, line, name, dflt) for line, name, dflt in findings(path, text, index, lines, removed)]
     for path, line, name, dflt in rows:
         how = HOW if dflt else HOW_NO_DEFAULT.format(name=name)
         print(f"::error file={path},line={line}::{path}:{line}: this test builds `{name}` (defined in another file) "
