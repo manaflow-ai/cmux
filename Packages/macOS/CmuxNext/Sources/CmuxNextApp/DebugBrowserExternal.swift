@@ -67,7 +67,10 @@ extension DebugBrowserExternal {
         guard let chrome = entry(params, services: services)?.chrome else { return .object(["error": .string("no browser tab")]) }
         var fields = chrome.debugToolbarReport.mapValues(JSONValue.string)
         let store = services.daemon.store
-        fields["tabs"] = .number(Double(store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).count))
+        let tabs = store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
+        fields["tabs"] = .number(Double(tabs.count))
+        // Every tab's address, so a check sees a page a click opened in a new tab.
+        fields["tab_urls"] = .string(tabs.compactMap(\.url).joined(separator: " "))
         if let name = params["click"]?.stringValue {
             guard let center = chrome.debugToolbarButtonCenter(name),
                   let controller = services.windows.controllers.first(where: { $0.window === chrome.window }) else {

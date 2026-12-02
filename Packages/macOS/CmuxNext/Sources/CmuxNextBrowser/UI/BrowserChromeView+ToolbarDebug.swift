@@ -23,22 +23,22 @@ extension BrowserChromeView {
         return CGPoint(x: center.x, y: (window.contentView?.bounds.height ?? window.frame.height) - center.y)
     }
 
-    /// `<button>.enabled|tooltip|label|menu|center`, `reload.mode`, `devtools` and `url`. A menu is the titles of the
+    /// `<button>_enabled|tooltip|label|menu|center`, `reload_mode`, `devtools` and `url`. A menu is the titles of the
     /// rows it would show (separators as `-`), joined by `|`; empty when the button has none now.
     public var debugToolbarReport: [String: String] {
         var fields: [String: String] = [
-            "reload.mode": reloadMode.visible == .stop ? "stop" : "reload",
+            "reload_mode": reloadMode.visible == .stop ? "stop" : "reload",
             "devtools": isDevToolsAttached ? "1" : "0",
             "url": tab.state.url?.absoluteString ?? "",
         ]
         for name in ["back", "forward", "reload"] {
             guard let button = debugToolbarButton(name) else { continue }
-            fields["\(name).enabled"] = button.isEnabled ? "1" : "0"
-            fields["\(name).tooltip"] = button.themedToolTip ?? ""
-            fields["\(name).label"] = button.accessibilityLabel() ?? ""
+            fields["\(name)_enabled"] = button.isEnabled ? "1" : "0"
+            fields["\(name)_tooltip"] = button.themedToolTip ?? ""
+            fields["\(name)_label"] = button.accessibilityLabel() ?? ""
             let rows = button.menuProvider?()?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? []
-            fields["\(name).menu"] = rows.joined(separator: "|")
-            if let center = debugToolbarButtonCenter(name) { fields["\(name).center"] = "\(Int(center.x)),\(Int(center.y))" }
+            fields["\(name)_menu"] = rows.joined(separator: "|")
+            if let center = debugToolbarButtonCenter(name) { fields["\(name)_center"] = "\(Int(center.x)),\(Int(center.y))" }
         }
         return fields
     }
