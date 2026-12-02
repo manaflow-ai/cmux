@@ -694,7 +694,6 @@ public final class AgentChatStore {
         }
         resendable = nil
         let promptID = resend ?? UUID().uuidString.lowercased()
-        justSent = (promptID, ProcessInfo.processInfo.systemUptime)
         keepSent(attachments, promptID: promptID)
         if !attachments.isEmpty, !outgoing.contains(where: { $0.id == promptID }) {
             outgoing.append(OutgoingMessage(id: promptID, text: text, attachments: attachments))
@@ -708,21 +707,15 @@ public final class AgentChatStore {
                             promptID: promptID, resend: resend != nil))
     }
 
-    /// The prompt id of the last send and when it was sent: the turn the Mac opens for it
-    /// settles in on the send's motion instead of fading in (cmux#69229), in every transcript
-    /// that shows it first within a moment.
-    @ObservationIgnored private var justSent: (promptID: String, at: TimeInterval)?
+    /// The row key of the turn the last send drew and when: its rows settle in on the send's
+    /// motion instead of fading in, in every transcript that shows them first within a moment.
+    @ObservationIgnored private var justSent: (key: String, at: TimeInterval)?
 
-    /// How long after a send its turn still glides in: a Mac's echo over a slow link.
-    static let justSentWindow: TimeInterval = 3
-
-    /// The row key of the turn opened for the prompt sent within ``justSentWindow`` (nil when
-    /// there is none, or the Mac has not shown it yet). Every transcript showing this store reads
-    /// it; each shows a row as new only once.
+    /// The row key of the turn drawn as sent within the last second (nil when there is none).
+    /// Every transcript showing this store reads it; each shows a row as new only once.
     func justSentRowKey(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
-        guard let justSent, now - justSent.at < Self.justSentWindow,
-              let turn = turns.last, turn.promptID == justSent.promptID else { return nil }
-        return turn.rowKey
+        guard let justSent, now - justSent.at < 1 else { return nil }
+        return justSent.key
     }
 
     #if DEBUG && os(iOS)

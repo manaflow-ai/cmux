@@ -18,15 +18,10 @@
 //               --motion the scene is then a function of the counter (bars at 8 pt per count,
 //               the panel's first line is row COUNTER), drawn in the same refresh as the marker,
 //               so one decoded frame says which source frame it should match.
-//     --metal:  present the cells from a CAMetalLayer at once (display sync off, two drawables)
-//               instead of committing an AppKit layer tree, which the window server holds for a
-//               composite and a refresh. It logs `present metal` (else `present appkit`).
 //
 // Test hosts only: it covers the menu bar corner and takes key focus on the host Mac.
 
 import AppKit
-import Metal
-import QuartzCore
 
 let cells = 20
 /// Cells of gray click pad after the read cells.
@@ -40,65 +35,8 @@ func log(_ line: String) {
     FileHandle.standardError.write(Data((line + "\n").utf8))
 }
 
-/// `--metal`: the marker's row drawn into a CAMetalLayer and presented as soon as it is committed.
-/// A present-time probe (Metal commit to on-glass) puts an AppKit layer commit (display() +
-/// CATransaction.flush()) with a display-synced Metal present, a refresh behind the glass, while
-/// display sync off with two drawables reaches it in the same refresh. Three drawables at a
-/// steady pace queue a frame again, so two: a present never waits behind one not yet shown.
-final class MetalCells {
-    let layer = CAMetalLayer()
-    private let queue: MTLCommandQueue
-
-    init?() {
-        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
-        self.queue = queue
-        layer.device = device
-        layer.pixelFormat = .bgra8Unorm
-        // The row is copied into the drawable's texture (a blit), which a framebuffer-only texture refuses.
-        layer.framebufferOnly = false
-        layer.displaySyncEnabled = false
-        layer.maximumDrawableCount = 2
-        layer.presentsWithTransaction = false
-        layer.isOpaque = true
-        layer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "drawableSize": NSNull()]
-    }
-
-    /// Draws the counter, guard and pad cells (cellPixels wide each) and presents them. False when
-    /// no drawable or command buffer was available, so nothing was committed.
-    func present(counter: UInt16, cellPixels: CGFloat) -> Bool {
-        guard cellPixels > 0, let drawable = layer.nextDrawable(), let commands = queue.makeCommandBuffer(),
-              let blit = commands.makeBlitCommandEncoder() else { return false }
-        let texture = drawable.texture
-        let (width, height) = (texture.width, texture.height)
-        var row = [UInt8](repeating: 255, count: width * 4)
-        for x in 0 ..< width {
-            let i = Int(CGFloat(x) / cellPixels)
-            let on = i < 16 ? (counter >> UInt16(i)) & 1 == 1 : (i < cells ? guardBits[i - 16] : false)
-            // NSColor.gray (white 0.5) for the pad, as the AppKit path draws it.
-            let value: UInt8 = i >= cells ? 128 : (on ? 255 : 0)
-            row[x * 4] = value
-            row[x * 4 + 1] = value
-            row[x * 4 + 2] = value
-        }
-        let bytes = Array([[UInt8]](repeating: row, count: height).joined())
-        guard let buffer = layer.device?.makeBuffer(bytes: bytes, length: bytes.count, options: .storageModeShared) else {
-            blit.endEncoding()
-            return false
-        }
-        blit.copy(from: buffer, sourceOffset: 0, sourceBytesPerRow: width * 4, sourceBytesPerImage: bytes.count,
-                  sourceSize: MTLSize(width: width, height: height, depth: 1), to: texture,
-                  destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
-        blit.endEncoding()
-        commands.present(drawable)
-        commands.commit()
-        return true
-    }
-}
-
 final class MarkerView: NSView {
     var counter: UInt16 = 0
-    /// `--metal`: the layer the cells are presented from; nil draws through AppKit.
-    var metalCells: MetalCells?
     /// `--tick --motion`: the scene this marker's refresh redraws.
     var motion: MotionView?
     /// One cell in points: 32 stream pixels.
@@ -118,35 +56,13 @@ final class MarkerView: NSView {
         NSRect(x: CGFloat(cells) * cell, y: 0, width: CGFloat(padCells) * cell, height: cell).fill()
     }
 
-    override func makeBackingLayer() -> CALayer { metalCells?.layer ?? super.makeBackingLayer() }
-    override var wantsUpdateLayer: Bool { metalCells != nil }
-    override func updateLayer() { presentCells() }
-
-    /// `--metal`: draws and presents the cells at the view's backing size.
-    func presentCells() {
-        guard let metalCells else { return }
-        let scale = window?.backingScaleFactor ?? 1
-        metalCells.layer.contentsScale = scale
-        metalCells.layer.drawableSize = convertToBacking(bounds).size
-        if !metalCells.present(counter: counter, cellPixels: cell * scale) { log("marker: --metal: no drawable for \(counter)") }
-    }
-
-    /// Draws the counter now and hands it to the window server now, not at the next run-loop pass.
-    func redraw() {
-        if metalCells != nil {
-            presentCells()
-        } else {
-            display()
-            CATransaction.flush()
-        }
-    }
-
     func bump(_ what: String) {
         counter &+= 1
         if verbose { log("\(what) -> \(counter)") }
-        // Draw now, not at the next run-loop pass, and hand the frame to the window server now
-        // too, so the change reaches the screen first.
-        redraw()
+        // Draw now, not at the next run-loop pass, and hand the layer tree to the window server
+        // now too, so the change reaches the screen first.
+        display()
+        CATransaction.flush()
         // When the draw was committed, on the protocol clock (CLOCK_MONOTONIC, µs): the eval's rd
         // split measures input to commit and commit to the display time from it.
         if verbose { log("commit \(counter) \(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1000)") }
@@ -293,17 +209,6 @@ log("marker: stream width \(streamed) px, cell \(marker.cell) pt, display \(fram
 let modeHz = CGDisplayCopyDisplayMode(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? CGMainDisplayID())?.refreshRate ?? 0
 log("refresh-hz \(screen.maximumFramesPerSecond) mode-hz \(Int(modeHz.rounded()))")
 marker.frame = NSRect(origin: .zero, size: window.frame.size)
-if CommandLine.arguments.contains("--metal") {
-    guard let metalCells = MetalCells() else {
-        log("marker: --metal: no Metal device or command queue")
-        exit(3)
-    }
-    marker.metalCells = metalCells
-    marker.wantsLayer = true
-    log("present metal")
-} else {
-    log("present appkit")
-}
 window.contentView = marker
 // Above every app window, so test clicks land only on the marker.
 window.level = .screenSaver
@@ -337,7 +242,7 @@ extension MarkerView {
             motion.count = Int(counter)
             motion.display()
         }
-        redraw()
+        display()
     }
 }
 

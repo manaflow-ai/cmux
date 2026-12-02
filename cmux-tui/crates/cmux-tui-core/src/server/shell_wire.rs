@@ -21,9 +21,6 @@
 //! Refusals are answers, not errors: a remote connection's errors reach the app as one opaque
 //! code, and the app shows each refusal as its own message.
 
-#[cfg(unix)]
-use crate::server::native_owner::MuxNativeOwnerExt;
-use crate::server::remote_relay::MuxRemoteRelayExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 

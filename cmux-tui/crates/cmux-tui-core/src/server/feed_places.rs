@@ -81,20 +81,14 @@ fn tab_title(surface: &Surface) -> String {
     surface.name().filter(|name| !name.is_empty()).unwrap_or_else(|| surface.title())
 }
 
-/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
-pub(crate) trait MuxFeedPlacesExt {
+impl Mux {
     /// The feed client's per-read place lookup (module docs).
-    fn feed_places(&self) -> Places;
-    fn place_index(&self) -> PlaceIndex;
-}
-
-impl MuxFeedPlacesExt for Mux {
-    fn feed_places(&self) -> Places {
+    pub(super) fn feed_places(&self) -> Places {
         let index = self.place_index();
         Box::new(move |item| index.place(item))
     }
 
-    fn place_index(&self) -> PlaceIndex {
+    pub(crate) fn place_index(&self) -> PlaceIndex {
         let presentation = self.presentation_snapshot();
         let mut index = PlaceIndex::default();
         // Ids only under `state`; surface names and titles take their own

@@ -23,10 +23,8 @@ import Foundation
 ///
 /// The methods are `perf.*`, not `debug.*`: a Release router drops every `debug.*` registration
 /// (``ControlRouter/Configuration/allowsDebugMethods``). Debug builds keep their `debug.*` methods,
-/// ungated. Replies are timing numbers and counts: `perf.hangs` has the watchdog's counters, never its
-/// stack records (those stay in `debug.hangs`, Debug builds). The one exception is `perf.record`
-/// (``PerfRecord``), which a person starts for one window: it lists that window's stalls over 100 ms with
-/// their stacks symbolicated in-process (function names, never user content).
+/// ungated. Replies are timing numbers and counts only: `perf.hangs` has the watchdog's counters,
+/// never its stack records (those stay in `debug.hangs`, Debug builds).
 @MainActor
 public final class PerfProbes {
     /// One probe the App owns: answers a request (`action`: start, stop, else a read); `{"action": "stop"}` ends its recording.
@@ -35,8 +33,7 @@ public final class PerfProbes {
     nonisolated public static let enableMethod = "perf.probes.enable"
     /// The methods the gate holds, in registration order after ``enableMethod``.
     nonisolated public static let gatedMethods = ["perf.frames", "perf.hangs", "perf.layout_counters", "perf.tab_switch", "perf.workspace_switch",
-                                                  "perf.input_latency", "perf.drive.scroll", "perf.drive.keys",
-                                                  PerfRecord.method]
+                                                  "perf.input_latency", "perf.drive.scroll", "perf.drive.keys"]
     nonisolated public static let disabledCode = "perf.probes_disabled"
     nonisolated static let defaultTTL = 600
     nonisolated static let maximumTTL = 3_600
@@ -46,8 +43,6 @@ public final class PerfProbes {
     /// `perf.frames`, `perf.tab_switch`, `perf.workspace_switch`, `perf.input_latency`, `perf.drive.scroll`, `perf.drive.keys`.
     private let recorders: [String: Probe]
     private let layoutCounters: Probe
-    /// `perf.record`: the signpost sums and the stalls with stacks over one window.
-    private let record: PerfRecord
     /// The recorders a `start` reached through this gate: turning it off stops those only, never a `debug.*` bench's.
     private var started: Set<String> = []
     private let expiry = DemandTimer(owner: "perf.probes.expiry")
@@ -59,7 +54,6 @@ public final class PerfProbes {
                 driveKeys: @escaping Probe = PerfProbes.unbuilt) {
         self.watchdog = watchdog
         self.layoutCounters = layoutCounters
-        record = PerfRecord(log: watchdog.log)
         recorders = ["perf.frames": frames, "perf.tab_switch": tabSwitch, "perf.workspace_switch": workspaceSwitch,
                      "perf.input_latency": inputLatency, "perf.drive.scroll": driveScroll, "perf.drive.keys": driveKeys]
     }
@@ -82,12 +76,6 @@ public final class PerfProbes {
             if name == "perf.hangs" {
                 // Off the main actor, as `debug.hangs`: it reads the watchdog's atomics, so it answers while the main thread stalls.
                 methods.append(.snapshot(name) { [gate, watchdog] _ in try Self.hangs(gate: gate, watchdog: watchdog) })
-            } else if name == PerfRecord.method {
-                // Off the main actor too: it answers mid-stall, and symbolicating its stacks stays off the main thread.
-                methods.append(.snapshot(name) { [gate, record] call in
-                    try gate.requireEnabled(for: name)
-                    return try record.handle(call.params)
-                })
             } else {
                 methods.append(.mainActor(name) { [self] call in .value(try handle(name, call.params)) })
             }
@@ -119,16 +107,13 @@ public final class PerfProbes {
         gate.set(false)
         expiry.cancel()
         expiresAt = nil
-        record.stop()
         for name in started.sorted() { _ = recorders[name]?(["action": "stop"]) }
         started.removeAll()
     }
 
-    /// A gated method other than `perf.hangs`: refused while off, else its probe's answer. The router answers
-    /// `perf.record` off the main actor (``methods()``); this path is for direct callers.
+    /// A gated method other than `perf.hangs`: refused while off, else its probe's answer.
     public func handle(_ name: String, _ params: [String: JSONValue]) throws -> JSONValue {
         try gate.requireEnabled(for: name)
-        if name == PerfRecord.method { return try record.handle(params) }
         // The counters as counted, call sites (`sources`: `kind file:line` and count) included: the reader decides what
         // to show (`cmux app perf doctor`'s top callers, Rust), so no reply policy lives here.
         if name == "perf.layout_counters" { return layoutCounters(params) }

@@ -80,6 +80,7 @@
 .github/workflows/chief-evals.yml
 .github/workflows/ci-cloud-overflow-probe.yml
 .github/workflows/ci-compile-attribution.yml
+.github/workflows/ci-dead-label-reaper.yml
 .github/workflows/ci-guards.yml
 .github/workflows/ci-health-report.yml
 .github/workflows/ci-macos.yml
@@ -99,7 +100,6 @@
 .github/workflows/cloud-harness-matrix.yml
 .github/workflows/cloud-journey-pr.yml
 .github/workflows/cloud-journey-prod.yml
-.github/workflows/cloud-ops-served-by-platform.yml
 .github/workflows/cloud-resume-matrix.yml
 .github/workflows/cloud-vm-dogfood.yml
 .github/workflows/cloud-vm-image-bake.yml
@@ -238,7 +238,6 @@
 .github/workflows/risk-tier-tests.yml
 .github/workflows/rust-workspaces.yml
 .github/workflows/screen-share-drop-gate.yml
-.github/workflows/screen-share-remote-commands-timing.yml
 .github/workflows/sdk-publish-crates.yml
 .github/workflows/sdk-publish-go.yml
 .github/workflows/sdk-publish-java.yml
@@ -265,7 +264,6 @@
 .github/workflows/whats-new-gallery.yml
 .greptile/rules.md
 App/main.swift
-AppIcon.icon/icon.json
 Assets.xcassets/AppIcon-Nightly.appiconset/**
 Native/DiffSidecar/Cargo.lock
 Native/DiffSidecar/src/server.rs
@@ -284,7 +282,6 @@ Packages/Shared/CMUXAuthCore/Package.swift
 Packages/Shared/CMUXMobileCore/Sources/CMUXMobileCore/TerminalWorkInterval.swift
 Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/cancelled.json
 Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/TokenStores/FileStackTokenStore.swift
-Packages/Shared/CmuxDeviceHub/**
 Packages/Shared/CmuxEgress/**
 Packages/Shared/CmuxEgress/Package.swift
 Packages/Shared/CmuxEgress/Sources/CmuxEgress/EgressHosts.swift
@@ -299,11 +296,8 @@ Packages/Shared/CmuxMessagesLab/Sources/MessagesLabHome/Vendor/catalyst/Fixture.
 Packages/Shared/CmuxMessagesLab/Sources/MessagesLabSidebar/Vendor/appkit-native/SidebarView.swift
 Packages/Shared/CmuxMobileFFI/**
 Packages/Shared/CmuxMobileFFI/mobile-ffi-pin.json
-Packages/Shared/CmuxTheme/**
 Packages/Shared/CmuxTheme/Package.swift
 Packages/iOS/AGENTS.md
-Packages/iOS/CmuxConversation/**
-Packages/iOS/CmuxConversation/Package.swift
 Packages/iOS/CmuxConversation/Sources/**
 Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift
 Packages/iOS/CmuxMobileBilling/Sources/**
@@ -386,7 +380,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDesign/DesignSettings.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogActionButton.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogButtonLook.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogButtonView.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Toast/CmuxToastOverlayHost.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextFiles/**
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/**
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/McpConnect/McpConnectCardFixture.swift
@@ -469,7 +462,6 @@ art/manifest.json
 backend/apps/api/src/chief-brain-cc/attachments.ts
 backend/apps/api/src/index.ts
 backend/catalog/**
-backend/catalog/cloud-operations.json
 backend/catalog/cloud-relay-operations.json
 backend/chief-opencode/image/Dockerfile
 backend/db/migrations/0001_init.sql
@@ -516,11 +508,9 @@ cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/WorkspaceGroupTests.swift
 cmux-next-ios/FlowSuite/flows.json
 cmux-next-ios/NotificationContent/PrivacyInfo.xcprivacy
 cmux-next-ios/NotificationService/NotificationService.swift
-cmux-next-ios/PLAN.md
 cmux-next-ios/SECURITY.md
 cmux-next-ios/UITests/AppReviewGateUITests.swift
 cmux-next-ios/backend/src/ice.ts
-cmux-next-ios/backend/src/link-relay.ts
 cmux-next-ios/backend/src/placement.ts
 cmux-next-ios/backend/src/push.ts
 cmux-next-ios/design/SPEC.md
@@ -532,10 +522,6 @@ cmux-next-ios/rust/.gitignore
 cmux-next-ios/rust/Cargo.lock
 cmux-next-ios/rust/Cargo.toml
 cmux-next-ios/rust/crates/**
-cmux-next-ios/rust/crates/cmux-mobile-host/Cargo.toml
-cmux-next-ios/rust/crates/cmux-mobile-host/src/host.rs
-cmux-next-ios/rust/crates/cmux-mobile-host/tests/host.rs
-cmux-next-ios/rust/crates/cmux-mobile-link-ffi/**
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/lib.rs
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json
@@ -543,8 +529,6 @@ cmux-next-ios/rust/crates/cmux-mobile-link/**
 cmux-next-ios/rust/crates/cmux-mobile-link/Cargo.toml
 cmux-next-ios/rust/crates/cmux-mobile-link/src/dial/mod.rs
 cmux-next-ios/rust/crates/cmux-mobile-link/src/lib.rs
-cmux-next-ios/rust/crates/cmux-mobile-link/src/link.rs
-cmux-next-ios/rust/crates/cmux-mobile-link/tests/https_relay.rs
 cmux-next-ios/rust/crates/cmux-mobile-link/tests/roaming.rs
 cmux-next-ios/rust/scripts/build-xcframework.sh
 cmux-next-ios/rust/scripts/restore-ios-patch-lock.sh
@@ -667,7 +651,6 @@ cmux-tui/crates/cmux-conversation/src/attachments.rs
 cmux-tui/crates/cmux-cookie-sync/Cargo.toml
 cmux-tui/crates/cmux-cookie-sync/src/lib.rs
 cmux-tui/crates/cmux-customize/src/lib.rs
-cmux-tui/crates/cmux-design-core/tests/toast.rs
 cmux-tui/crates/cmux-egress/src/tests.rs
 cmux-tui/crates/cmux-git-cache/src/auth.rs
 cmux-tui/crates/cmux-git/src/lib.rs
@@ -701,8 +684,6 @@ cmux-tui/crates/cmux-rd-host/src/hybrid.rs
 cmux-tui/crates/cmux-rd-host/src/linux_host/mod.rs
 cmux-tui/crates/cmux-rd-host/src/mac/cpu.rs
 cmux-tui/crates/cmux-rd-host/src/main.rs
-cmux-tui/crates/cmux-rd-proto/src/rd_doc_tests.rs
-cmux-tui/crates/cmux-rd-screen/src/stream/paste_tests.rs
 cmux-tui/crates/cmux-remote-browser/src/lib.rs
 cmux-tui/crates/cmux-remote-protocol/src/frame.rs
 cmux-tui/crates/cmux-remote-web/Cargo.toml
@@ -715,7 +696,6 @@ cmux-tui/crates/cmux-tailnet/**
 cmux-tui/crates/cmux-tailnet/go-version
 cmux-tui/crates/cmux-terminal-prediction/examples/echo_traces/capture_echo.py
 cmux-tui/crates/cmux-terminal-projection/src/lib.rs
-cmux-tui/crates/cmux-transport/**
 cmux-tui/crates/cmux-transport/Cargo.toml
 cmux-tui/crates/cmux-tui-core/Cargo.toml
 cmux-tui/crates/cmux-tui-core/src/browser.rs
@@ -799,7 +779,6 @@ cmux-tui/vendor/**
 cmux-tui/vendor/smoltcp/src/lib.rs
 cmux.xcodeproj/project.pbxproj
 cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-cmux.xcworkspace/contents.xcworkspacedata
 config/IrohRelayPolicyProduction.xcconfig
 config/iroh/managed-relay-catalog.json
 config/network/allowlist.json
@@ -833,7 +812,6 @@ docs/remote-tmux-reconnect-auth-acceptance.md
 docs/triage.md
 examples/extensions/widget-clock/**
 examples/gallery/gallery.json
-first-party-apps/cloud/cmux-app.v2.json
 first-party-apps/cloud/server/Cargo.lock
 images/cmux-vm/image-roll-record.sh
 images/cmux-vm/inputs.lock.json
@@ -1074,7 +1052,6 @@ webviews/src/agent-session/acpmux/Composer.tsx
 webviews/src/agent-session/acpmux/ComposerBox.tsx
 webviews/src/agent-session/acpmux/ComposerPickers.gallery.tsx
 webviews/src/agent-session/acpmux/ComposerQueue.test.tsx
-webviews/src/agent-session/acpmux/Localizable.xcstrings.d/turn.timeline.total.xcstrings
 webviews/src/agent-session/acpmux/ManagedBannerDesigns.gallery.tsx
 webviews/src/agent-session/acpmux/ManagedBannerDesigns.tsx
 webviews/src/agent-session/acpmux/ModelPicker.tsx

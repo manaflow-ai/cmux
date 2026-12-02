@@ -27,9 +27,6 @@ public final class FakeChromiumPage: PageChromiumPage {
     public var occlusionRects: [CGRect] = []
     /// Whether the page reports its pixels in the host window's layer tree (layer hosting); off: Chromium's child window.
     public var drawsInHostLayer = false
-    /// Whether the page's frames reach its window (``PageChromiumPage/drawsInWindow``); a test sets it off for a page
-    /// Chromium holds out of its window.
-    public var drawsInWindow = true
     /// Every DevTools call, in order.
     public private(set) var calls: [(method: String, params: [String: any Sendable])] = []
     /// Deadlines requested by long-lived DevTools calls.

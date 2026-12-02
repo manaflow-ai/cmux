@@ -37,7 +37,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { Browser, BrowserContext, CDPSession, Page } from "playwright";
+import type { Browser, CDPSession, Page } from "playwright";
 import { chromium } from "./browsers";
 import type { ServerWebSocket } from "bun";
 import type { EventRecord } from "../src/agent-session/acpmux/direct";
@@ -66,11 +66,6 @@ const LOG_FILES = argv.flatMap((arg, index) => (argv[index - 1] === "--log" ? [a
 const TPS = (flag("--tps") ?? "50,500").split(",").map(Number);
 if (TPS.some((tps) => !Number.isFinite(tps) || tps <= 0)) throw new Error("--tps is a list of positive rates");
 const CHATS = Math.floor(num("--chats", 1));
-// Renderer sharing: DEGENERATE_PEERS=N opens N more pages of the stream phase's chat in the same browser context,
-// each streamed the same records, so N+1 big chat pages draw at once. DEGENERATE_CHROME_ARGS adds launch switches:
-// `--process-per-site` puts every page of the site in one renderer (cmux's page cap), without it each page gets its own.
-const PEERS = Math.max(0, Math.floor(Number(process.env.DEGENERATE_PEERS ?? 0)));
-const CHROME_ARGS = (process.env.DEGENERATE_CHROME_ARGS ?? "").split(" ").filter(Boolean);
 const STEPS = Math.floor(num("--steps", 300));
 const WHEEL_PX = num("--wheel", 120);
 const FLING_S = num("--fling", 3);
@@ -90,15 +85,7 @@ const TRACE_CATEGORIES = [
 // ---------- the stand-in acpmux ----------
 type Fixture = { name: string; log: ReplayLog; latest?: string };
 /// The chat the stand-in serves: the fixture's records and whatever this page's turns streamed after them.
-type Served = {
-  fixture: Fixture;
-  events: EventRecord[];
-  status: string;
-  turnCount: number;
-  attached?: Socket;
-  /// Every page that attached the served chat: the stream page and its DEGENERATE_PEERS copies.
-  peers?: Set<Socket>;
-};
+type Served = { fixture: Fixture; events: EventRecord[]; status: string; turnCount: number; attached?: Socket };
 type Socket = ServerWebSocket<undefined>;
 let served: Served | undefined;
 const sockets = new Set<Socket>();
@@ -175,8 +162,7 @@ function emit(step: Parameters<typeof toRecord>[3], at: number) {
   const s = served!;
   const record = toRecord(s.fixture.log.sessionId, (s.events.at(-1)?.seq ?? 0) + 1, at, step);
   s.events.push(record);
-  if (s.peers?.size) for (const socket of s.peers) notify(socket, "_acpmux/event", record);
-  else notify(s.attached, "_acpmux/event", record);
+  notify(s.attached, "_acpmux/event", record);
 }
 const statusChanged = (status: string) => {
   const s = served!;
@@ -272,24 +258,18 @@ type Ctx = {
   browser: Browser;
   url: (sessionId: string) => string;
   trace?: (name: string) => Promise<() => Promise<void>>;
-  /// The one browser context every page shares when DEGENERATE_PEERS is set.
-  shared?: BrowserContext;
 };
 
-async function openChat(ctx: Ctx, fixture: Fixture, status: string, peer = false) {
-  if (!peer) {
-    const events = [...fixture.log.events];
-    served = {
-      fixture,
-      events,
-      status,
-      turnCount: events.filter((event) => event.kind === "user_message").length,
-    };
-  }
-  const start = (served!.fixture.log.events.at(-1)?.at ?? Date.now()) + 60_000;
-  const page = await (PEERS > 0
-    ? (ctx.shared ??= await ctx.browser.newContext({ viewport: { width: 900, height: 900 } })).newPage()
-    : ctx.browser.newPage({ viewport: { width: 900, height: 900 } }));
+async function openChat(ctx: Ctx, fixture: Fixture, status: string) {
+  const events = [...fixture.log.events];
+  served = {
+    fixture,
+    events,
+    status,
+    turnCount: events.filter((event) => event.kind === "user_message").length,
+  };
+  const start = (events.at(-1)?.at ?? Date.now()) + 60_000;
+  const page = await ctx.browser.newPage({ viewport: { width: 900, height: 900 } });
   page.on("pageerror", (error) => console.log(`degenerate: ${fixture.name} page error: ${error.message}`));
   await page.addInitScript(instrument, start);
   await page.addInitScript(clockFollows, start);
@@ -384,7 +364,6 @@ async function openScrollFling(ctx: Ctx, fixture: Fixture): Promise<Phase[]> {
 async function streams(ctx: Ctx, fixture: Fixture): Promise<Phase[]> {
   const phases: Phase[] = [];
   const { page, start } = await openChat(ctx, fixture, "idle");
-  const peerPages: Page[] = [];
   const wallStart = Date.now();
   const clock = () => start + (Date.now() - wallStart);
   try {
@@ -392,16 +371,6 @@ async function streams(ctx: Ctx, fixture: Fixture): Promise<Phase[]> {
     await contentShown(page, fixture);
     for (let tries = 0; !served!.attached && tries < 600; tries++) await page.evaluate(() => window.cmuxPaintFrame());
     if (!served!.attached) throw new Error(`${fixture.name}: the pane never attached`);
-    for (let peer = 0; peer < PEERS; peer++) {
-      const { page: other } = await openChat(ctx, fixture, "idle", true);
-      await other.goto(ctx.url(fixture.log.sessionId));
-      await contentShown(other, fixture);
-      peerPages.push(other);
-    }
-    if (PEERS) {
-      for (let tries = 0; (served!.peers?.size ?? 0) < PEERS + 1 && tries < 600; tries++) await page.waitForTimeout(50);
-      console.log(`degenerate: ${PEERS + 1} pages attached ${served!.peers?.size}; renderers ${rendererPids().length}`);
-    }
     await rest(page);
     for (const [turn, tps] of TPS.entries()) {
       const name = `stream_${tps}tps${CHATS > 1 ? `_${CHATS}chats` : ""}`;
@@ -419,7 +388,6 @@ async function streams(ctx: Ctx, fixture: Fixture): Promise<Phase[]> {
       await rest(page);
       const words = tokens(9000 + turn, Math.ceil(tps * STREAM_S));
       const stop = await ctx.trace?.(`${fixture.name}-${name}`);
-      const cpuFrom = rendererCpu();
       const from = await pageNow(page);
       const capture = process.env.DEGENERATE_CAPTURE
         ? page.evaluate(
@@ -456,7 +424,6 @@ async function streams(ctx: Ctx, fixture: Fixture): Promise<Phase[]> {
       const seconds = (performance.now() - began) / 1000;
       const to = await pageNow(page);
       if (capture) console.log(`CAPTURE ${fixture.name} ${name} ${JSON.stringify(await capture)}`);
-      const cpu = cpuShare(cpuFrom, rendererCpu(), seconds);
       await stop?.();
       emit({ mux: "turn_result", msg: { status: "completed" } }, clock());
       statusChanged("idle");
@@ -465,46 +432,14 @@ async function streams(ctx: Ctx, fixture: Fixture): Promise<Phase[]> {
         fixture: fixture.name,
         phase: name,
         ...phaseStats(buffers.frames, buffers.long, from, to),
-        note: `${words.length} tokens in ${seconds.toFixed(1)} s (${Math.round(words.length / seconds)} tok/s); renderers ${cpu}`,
+        note: `${words.length} tokens in ${seconds.toFixed(1)} s (${Math.round(words.length / seconds)} tok/s)`,
       });
       await rest(page);
     }
   } finally {
     await page.close();
-    for (const other of peerPages) await other.close();
   }
   return phases;
-}
-
-// ---------- renderer processes (Linux /proc; elsewhere nothing) ----------
-function rendererPids(): number[] {
-  if (process.platform !== "linux") return [];
-  return fs.readdirSync("/proc").flatMap((entry) => {
-    if (!/^\d+$/.test(entry)) return [];
-    try {
-      const cmd = fs.readFileSync(`/proc/${entry}/cmdline`, "utf8");
-      return cmd.includes("--type=renderer") && !cmd.includes("--extension-process") ? [Number(entry)] : [];
-    } catch {
-      return [];
-    }
-  });
-}
-/// CPU seconds (user + system) each renderer has used so far.
-function rendererCpu(): Map<number, number> {
-  const out = new Map<number, number>();
-  for (const pid of rendererPids()) {
-    try {
-      const fields = fs.readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]!.split(" ");
-      out.set(pid, (Number(fields[11]) + Number(fields[12])) / 100);
-    } catch {}
-  }
-  return out;
-}
-/// "n=N busy=B total X% max Y%": renderers alive at the end, their summed and largest CPU share over the phase.
-function cpuShare(from: Map<number, number>, to: Map<number, number>, seconds: number) {
-  const used = [...to].map(([pid, cpu]) => cpu - (from.get(pid) ?? 0)).filter((cpu) => cpu > 0.01);
-  const pct = (cpu: number) => Math.round((cpu / seconds) * 100);
-  return `n=${to.size} busy=${used.length} total ${pct(used.reduce((a, b) => a + b, 0))}% max ${pct(Math.max(0, ...used))}%`;
 }
 
 // ---------- the trace ----------
@@ -680,14 +615,10 @@ if (import.meta.main) {
         close(ws) {
           sockets.delete(ws);
           if (served?.attached === ws) served.attached = undefined;
-          served?.peers?.delete(ws);
         },
         message(ws, raw) {
           const message = JSON.parse(String(raw)) as { id?: number; method: string; params?: Record<string, unknown> };
-          if (message.method === "_acpmux/attach" && served) {
-            served.attached ??= ws;
-            (served.peers ??= new Set()).add(ws);
-          }
+          if (message.method === "_acpmux/attach" && served) served.attached = ws;
           if (message.id !== undefined)
             ws.send(
               JSON.stringify({ jsonrpc: "2.0", id: message.id, result: answer(message.method, message.params ?? {}) }),
@@ -696,26 +627,22 @@ if (import.meta.main) {
       },
     });
     releases.push(() => daemon.stop(true));
-    // DEGENERATE_OUT=DIR keeps the pane build there and reuses it when it holds one, so a run that only measures
-    // holds no build in memory (a run with several big pages fits a smaller memory bound).
-    const kept = process.env.DEGENERATE_OUT;
-    const out = kept ?? fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "degenerate-chat-frames-"));
-    if (!kept) releases.push(() => fs.rmSync(out, { recursive: true, force: true }));
+    const out = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "degenerate-chat-frames-"));
+    releases.push(() => fs.rmSync(out, { recursive: true, force: true }));
     const builtAt = performance.now();
     const { build } = await import("vite");
-    if (!(kept && fs.existsSync(path.join(out, "index.html"))))
-      await build({
-        configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
-        // A source map (no change to the code that runs) so a trace maps back to webviews/src; one build for every
-        // fixture, so god and small run the same code.
-        build: {
-          outDir: out,
-          emptyOutDir: true,
-          sourcemap: true,
-          ...(process.env.DEGENERATE_MINIFY === "0" ? { minify: false } : {}),
-        },
-        logLevel: "error",
-      });
+    await build({
+      configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
+      // A source map (no change to the code that runs) so a trace maps back to webviews/src; one build for every
+      // fixture, so god and small run the same code.
+      build: {
+        outDir: out,
+        emptyOutDir: true,
+        sourcemap: true,
+        ...(process.env.DEGENERATE_MINIFY === "0" ? { minify: false } : {}),
+      },
+      logLevel: "error",
+    });
     console.log(`degenerate: pane built in ${((performance.now() - builtAt) / 1000).toFixed(0)} s`);
     const statics = Bun.serve({
       port: 0,
@@ -727,7 +654,7 @@ if (import.meta.main) {
       },
     });
     releases.push(() => statics.stop(true));
-    const browser = await chromium.launch({ headless: true, args: CHROME_ARGS });
+    const browser = await chromium.launch({ headless: true });
     releases.push(() => browser.close());
     const browserCdp = TRACE_DIR ? await browser.newBrowserCDPSession() : undefined;
     if (TRACE_DIR) fs.mkdirSync(TRACE_DIR, { recursive: true });

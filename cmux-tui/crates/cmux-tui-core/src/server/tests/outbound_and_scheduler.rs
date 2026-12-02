@@ -1,7 +1,6 @@
 //! Bounded outbound queues, the message writer, WebSocket framing, and the per-connection surface scheduler.
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 #[test]
 fn bounded_writer_reserves_a_control_lane_for_responses_and_overflow() {

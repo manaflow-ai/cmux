@@ -5,9 +5,6 @@ use super::*;
 #[path = "meta_cell.rs"]
 mod meta_cell;
 pub(super) use meta_cell::MetaCell;
-#[path = "short_text.rs"]
-mod short_text;
-pub(crate) use short_text::short_text;
 
 /// The steers of a session's running turn that Send now can hurry (`Session::steer_now`).
 #[derive(Default)]
@@ -84,8 +81,6 @@ pub struct Session {
     pub(super) append_lock: crate::worker_lock::Mutex<()>,
     /// Incremental per-chat wall-time and token attribution, seeded lazily from the journal.
     pub(super) time_breakdown: StdMutex<super::time_breakdown::State>,
-    /// The running turn's timing, for its `turn_result`'s receipt (`history_timing.rs`).
-    pub(super) turn_clock: StdMutex<super::history_timing::TurnClock>,
     /// The one writer of its metadata (`meta_save.rs`): versioned changes, committed to
     /// `session.json` in version order (fuzz row g finding g2).
     pub(super) meta_writer: super::meta_save::MetaWriter,
@@ -1256,6 +1251,32 @@ fn preview_head(s: &str, max: usize) -> &str {
         return s;
     }
     head
+}
+
+/// `s` with its whitespace runs folded to one space, cut to `max` characters (and "…"). It reads
+/// only as far as it keeps, so a long text costs no more than a short one.
+pub(crate) fn short_text(s: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut count = 0usize;
+    for (i, word) in s.split_whitespace().enumerate() {
+        if i > 0 {
+            if count == max {
+                out.push('…');
+                return out;
+            }
+            out.push(' ');
+            count += 1;
+        }
+        for c in word.chars() {
+            if count == max {
+                out.push('…');
+                return out;
+            }
+            out.push(c);
+            count += 1;
+        }
+    }
+    out
 }
 
 /// The person's text of a prompt: its text blocks, without the hidden context acpmux added
