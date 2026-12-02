@@ -24,17 +24,14 @@ enum ControlSessions {
         machines.forEachDaemon { daemon in
             let id = key(daemon)
             let name = machineName(daemon, machines: machines)
-            candidates.append(.init(id: id, name: qualifierName(machine: name, session: sessionLabel(daemon))))
+            candidates.append(.init(id: id, name: ControlSessionNaming.shared.qualifierName(
+                machine: name, session: sessionLabel(daemon), defaultSessionNames: defaultSessionNames)))
             sessions.append(.init(
                 id: id, qualifier: id, machineID: daemon.machineID, machineName: name,
-                sessionName: daemon.identity?.session, isHome: daemon.isLocal, state: state(daemon.store.connectionState),
+                sessionName: daemon.identity?.session, isHome: daemon.isLocal, state: daemon.store.connectionState.controlSessionState,
                 transport: transport(daemon, machines: machines)))
         }
-        let qualifiers = ControlSessionNaming.shared.qualifiers(candidates)
-        for index in sessions.indices {
-            let id = sessions[index].id
-            sessions[index].qualifier = qualifiers[id] ?? id
-        }
+        ControlSessionNaming.shared.assignQualifiers(to: &sessions, candidates: candidates)
         return sessions
     }
 
@@ -66,26 +63,6 @@ enum ControlSessions {
         return machines.server(daemon.machineID) != nil ? "server" : "cloud"
     }
 
-    /// `build-box`, or `build-box-ci` for session `ci` on it: the machine
-    /// name plus the session name when that is not a default one
-    /// (plans/cmux-next/data-model.md 1.1).
-    static func qualifierName(machine rawMachine: String?, session: String?) -> String? {
-        let machine = rawMachine.map(shortHost)
-        guard let session, !session.isEmpty, !defaultSessionNames.contains(session) else { return machine ?? session }
-        guard let machine else { return session }
-        // An SSH label already names its session (`host/session`).
-        return machine.hasSuffix("/" + session) ? machine : "\(machine)-\(session)"
-    }
-
-    /// A host name's first DNS label (`dev-backend` for
-    /// `dev-backend.us-central1-b.c.example.internal`); an IP address
-    /// or an SSH label (`host/session`) stays whole.
-    /// Standard-library scans only: it runs in every control snapshot publish (per tab switch).
-    static func shortHost(_ name: String) -> String {
-        if name.utf8.contains(UInt8(ascii: "/")) || name.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 || $0 == 58 }) { return name }
-        return name.split(separator: ".").first.map(String.init) ?? name
-    }
-
     /// Session names that add nothing to a machine's name.
     static let defaultSessionNames: Set<String> = Set([RemoteSessionName.defaultName, "cmux-app"]
         + DaemonLauncher.channelBundleIDs.compactMap { try? DaemonLauncher.sessionName(tag: $0.1) })
@@ -94,14 +71,5 @@ enum ControlSessions {
     /// machine (SSH label, Cloud title).
     static func machineName(_ daemon: DaemonService, machines: MachineRegistry) -> String? {
         daemon.identity?.machineName ?? machines.machineName(daemon.machineID)
-    }
-
-    static func state(_ state: DaemonConnectionState) -> String {
-        switch state {
-        case .connecting: "connecting"
-        case .connected: "connected"
-        case .disconnected: "disconnected"
-        case .failed: "failed"
-        }
     }
 }
