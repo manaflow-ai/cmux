@@ -4553,14 +4553,17 @@ bash scripts/ci/app-store-shelf-check.sh
 # job's filter, plus cmux-rd's release license gate.
 # cmux-rd's license gate (cmux-tui/crates/cmux-rd-host/scripts/release.py license-gate, `cargo metadata` only, no
 # compile) runs here too, for both Linux targets: it stops a cmux-rd whose linked crates include a GPL-only or
-# unlicensed crate that OWN_CRATES does not name. Before, only the advisory rd-host macOS check, the channel build
-# (build-channel.sh, where a stop only leaves cmux-rd out of the published tree) and cmux-rd-release.yml ran it, all
-# after the merge: #70993 linked cmux-build-space, cmux-agent-pane-policy and cmux-unix-socket into cmux-rd through
-# cmux-hub-host's Cargo.toml, and the cmux-tui trees published after it carried no cmux-rd (fixed by #73009).
+# unlicensed crate that OWN_CRATES does not name. Before, a pull request ran it only when cmux-rd-host's own files
+# changed (its release_features tests); a change elsewhere met it only after the merge (those tests in the post-merge
+# batch, the advisory rd-host macOS check, the channel build, where a stop only leaves cmux-rd out of the published
+# tree, and cmux-rd-release.yml): #70993 linked cmux-build-space, cmux-agent-pane-policy and cmux-unix-socket into
+# cmux-rd through cmux-hub-host's Cargo.toml, and the cmux-tui trees published after it carried no cmux-rd (fixed by
+# #73009).
 [step.rust-notices]
 job = "linux"
 tier = "push"
-# cmux-next-guards.yml's rust-notices-tree bound (25 min) less its checkout; cargo metadata over every workspace.
+# cmux-next-guards.yml's rust-notices-tree bound (25 min) less its checkout; cargo metadata over every workspace,
+# and cmux-rd-host's own lock for its license gate (seconds once its crates are fetched).
 alone = true
 timeout = 1200
 title = "Rust third-party notices (as the nightly generates them)"

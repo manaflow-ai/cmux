@@ -543,6 +543,11 @@ class NightlyGateTest(unittest.TestCase):
                 # the steps with a nightly twin are the nightly's causes.
                 self.assertEqual([n for n in ci_steps.nightly_gate_steps(ci_steps.load(), paths)
                                   if steps[n].nightly], name)
+        # The step those paths route runs cmux-rd's license gate for both Linux targets.
+        run = steps["rust-notices"].run
+        self.assertIn("crates/cmux-rd-host/scripts/release.py license-gate", run)
+        for target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"):
+            self.assertIn(target, run)
 
     def test_a_storage_key_change_runs_the_persisted_formats_registry_on_the_pr_and_the_landing_head(self) -> None:
         # cmux#57474 (cmux.acpmux.modelPickerOrder), #62806 (two newTab keys) and #54956 added a webviews storage key

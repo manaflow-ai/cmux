@@ -678,6 +678,7 @@ cmux-tui/crates/cmux-git/src/lib.rs
 cmux-tui/crates/cmux-history/src/lib.rs
 cmux-tui/crates/cmux-host/src/linux/mod.rs
 cmux-tui/crates/cmux-host/src/updater/channel.rs
+cmux-tui/crates/cmux-hub-host/Cargo.toml
 cmux-tui/crates/cmux-json/src/lib.rs
 cmux-tui/crates/cmux-layout-reducer-ffi/src/lib.rs
 cmux-tui/crates/cmux-layout-reducer-ffi/tests/drag_handle.rs
@@ -701,6 +702,7 @@ cmux-tui/crates/cmux-rd-ffi/**
 cmux-tui/crates/cmux-rd-ffi/src/lib.rs
 cmux-tui/crates/cmux-rd-host/Cargo.lock
 cmux-tui/crates/cmux-rd-host/Cargo.toml
+cmux-tui/crates/cmux-rd-host/scripts/release.py
 cmux-tui/crates/cmux-rd-host/src/hybrid.rs
 cmux-tui/crates/cmux-rd-host/src/linux_host/mod.rs
 cmux-tui/crates/cmux-rd-host/src/mac/cpu.rs
