@@ -51,7 +51,13 @@ final class PageInfoCardView: NSView {
     /// The glass tint of the bubble's theme scope (the panel adopts the omnibar's scope when it
     /// opens).
     private func applyColors() {
-        performWithTheme { glass.applyTheme() }
+        performWithTheme {
+            glass.applyTheme()
+            // Chrome's bubble is opaque (`kColorBubbleBackground`): its surface over the glass, in the card's corner.
+            body.layer?.backgroundColor = PageInfoStyle.chromeSurface?.cgColor
+            body.layer?.cornerRadius = PageInfoStyle.cornerRadius
+            body.layer?.cornerCurve = .continuous
+        }
     }
 
     @available(*, unavailable)

@@ -653,6 +653,10 @@ path = "tests/test_ci_kit_sim_fleet.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_kit_test_width.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_label_events_skip_full_ci.py"
 lane = "linux-guard"
 
@@ -1468,6 +1472,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_standalone_files.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_stable_next_ui_journey_viewers.py"
 lane = "linux-guard"
 
 [[test]]

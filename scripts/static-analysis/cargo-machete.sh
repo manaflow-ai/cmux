@@ -5,6 +5,7 @@
 # cargo-machete reads source text (no build), so it can miss macro/build.rs use: verify
 # each finding by hand before deleting. Silence a verified false positive in that crate's
 # Cargo.toml with [package.metadata.cargo-machete] ignored = ["dep"].
+# bash32-parse: skip (static-analysis-daily.yml runs it on Linux, never on a person's Mac (run-all.sh); mapfile, declare -A)
 set -uo pipefail
 
 VERSION="0.10.1"
