@@ -130,4 +130,3 @@ impl DeviceReads {
         true
     }
 }
-

@@ -1545,8 +1545,7 @@ fn share_prints_a_pinned_link_only_for_a_pushed_commit_with_its_script() {
     assert!(check.notes.iter().any(|n| n.contains("uncommitted")), "{check:?}");
 
     // Another host's link is URL@COMMIT#PATH, which `ext add` reads back.
-    let gitlab =
-        super::repo_spec::parse("https://gitlab.example.com/g/widgets").unwrap();
+    let gitlab = super::repo_spec::parse("https://gitlab.example.com/g/widgets").unwrap();
     let link = share::share_link(&gitlab, "abc123", Some("clock"));
     assert_eq!(link, "https://gitlab.example.com/g/widgets@abc123#clock");
     match source::parse(&link, root.path()) {

@@ -114,8 +114,13 @@ fn a_launch_in_doubt_gets_no_setting_at_all() {
             }
         }
     }
-    assert!(crate::agent_tools::codex_cmux_entry::launch_doubt(&os(&["-p", "resume", "hi"])).is_none());
-    assert!(crate::agent_tools::codex_cmux_entry::launch_doubt(&os(&["exec", "--", "resume"])).is_none());
+    assert!(
+        crate::agent_tools::codex_cmux_entry::launch_doubt(&os(&["-p", "resume", "hi"])).is_none()
+    );
+    assert!(
+        crate::agent_tools::codex_cmux_entry::launch_doubt(&os(&["exec", "--", "resume"]))
+            .is_none()
+    );
 }
 
 /// Codex 0.160.1 keeps only the deepest list of a clap global (`-c`,

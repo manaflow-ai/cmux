@@ -222,8 +222,7 @@ impl SecretStore for OsStore {
         let text = Zeroizing::new(String::from_utf8_lossy(&raw).into_owned());
         let encoded = if macos {
             Zeroizing::new(
-                crate::parse_security_password(&text)
-                    .ok_or("vault.secret_store_read_failed")?,
+                crate::parse_security_password(&text).ok_or("vault.secret_store_read_failed")?,
             )
         } else {
             Zeroizing::new(text.trim_end_matches(['\n', '\r']).to_owned())
@@ -353,14 +352,8 @@ pub fn put_command(
     name: &str,
     value: &str,
 ) -> Result<crate::StoreCommand, &'static str> {
-    crate::store_item(
-        os,
-        SERVICE,
-        account,
-        &format!("cmux vault {name}"),
-        &encode(value),
-    )
-    .map_err(|_| "vault.env_value_refused")
+    crate::store_item(os, SERVICE, account, &format!("cmux vault {name}"), &encode(value))
+        .map_err(|_| "vault.env_value_refused")
 }
 
 /// The value of an item text [`encode`] made.

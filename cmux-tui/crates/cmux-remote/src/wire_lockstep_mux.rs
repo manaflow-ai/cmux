@@ -4,8 +4,8 @@
 
 use super::wire_lockstep::{manifests, pair};
 use super::*;
-use crate::test_support::within;
 use crate::bridge::OpenedMuxControl;
+use crate::test_support::within;
 use cmux_wire_lockstep::{Dir, OldPeer};
 
 /// Exercise the base as shipped and a peer that omits the optional features

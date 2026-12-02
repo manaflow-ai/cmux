@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use cmux_projection::reap::{Chat, Chats};
 
-use super::agent_session_attach::agent_session_link::list_source::{self, ListFilter, ListView, Opened};
+use super::agent_session_attach::agent_session_link::list_source::{
+    self, ListFilter, ListView, Opened,
+};
 
 /// The chats of the acpmux at `socket`, read whole within `within`, or [`Chats::unread`].
 #[must_use]

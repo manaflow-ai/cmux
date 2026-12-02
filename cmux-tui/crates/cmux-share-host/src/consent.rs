@@ -17,7 +17,9 @@ pub(crate) fn grant_signed_in_machines_for(account: &str) -> std::result::Result
             Err("this Mac is joined as another account than the one that allowed it".into())
         }
         Some(joined) => authority()
-            .and_then(|authority| authority.set_as(SIGNED_IN_MACHINES, true, Some(joined.to_owned())))
+            .and_then(|authority| {
+                authority.set_as(SIGNED_IN_MACHINES, true, Some(joined.to_owned()))
+            })
             .map(|_| ())
             .map_err(|e| e.to_string()),
     }
@@ -35,7 +37,8 @@ pub fn signed_in_machines_granted_here() -> (bool, Option<String>) {
 
 /// The consent status the gates read, as it holds for the account this machine is joined as.
 pub(crate) fn consent_status_for(_params: &Value) -> Value {
-    let status = authority().map(|authority| authority.status()).unwrap_or_else(|_| consent_status());
+    let status =
+        authority().map(|authority| authority.status()).unwrap_or_else(|_| consent_status());
     crate::machine_consent::for_account(status, machine_user_id().as_deref())
 }
 

@@ -89,9 +89,10 @@ fn notice_offers_turn_off_only_when_shared_with_a_turn_off() {
 
 #[test]
 fn approval_matches_the_shared_vectors() {
-    let vectors: Value =
-        serde_json::from_str(include_str!("../../../cmux-share-approval/src/share_approval_vectors.json"))
-            .expect("vectors");
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../cmux-share-approval/src/share_approval_vectors.json"
+    ))
+    .expect("vectors");
     for vector in vectors.as_array().expect("array") {
         let a = &vector["approval"];
         let s = |k: &str| a[k].clone();

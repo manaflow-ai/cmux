@@ -92,7 +92,8 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
     });
     // The subagent limits lifted, and the in-place 529 wait a terminal needs
     // (`agent_tools::harness_limits::terminal_claude_env`). The person's own env wins.
-    let lifted = crate::agent_tools::harness_limits::terminal_claude_env(|name| std::env::var(name).ok());
+    let lifted =
+        crate::agent_tools::harness_limits::terminal_claude_env(|name| std::env::var(name).ok());
     for (key, value) in lifted {
         command.env(key, value);
     }
@@ -101,7 +102,8 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
     // (claude_autocompact.rs).
     let text: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     let cwd = std::env::current_dir().unwrap_or_default();
-    let (edit, window) = crate::claude_autocompact::plan(&text, &cwd, |name| std::env::var(name).ok());
+    let (edit, window) =
+        crate::claude_autocompact::plan(&text, &cwd, |name| std::env::var(name).ok());
     if let Some((key, value)) = window {
         command.env(key, value);
     }

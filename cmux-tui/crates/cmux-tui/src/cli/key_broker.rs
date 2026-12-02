@@ -423,8 +423,7 @@ impl Sinks for LiveSinks {
     }
 
     fn read_bootstrap(&self) -> Result<Zeroizing<String>, String> {
-        cmux_secret_store::read_value("Cloudflare bootstrap token")
-            .map_err(|e| e.to_string())
+        cmux_secret_store::read_value("Cloudflare bootstrap token").map_err(|e| e.to_string())
     }
 
     fn put(&self, store: &Store, name: &str, value: &str) -> Result<(), String> {

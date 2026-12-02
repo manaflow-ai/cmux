@@ -25,8 +25,6 @@ pub const CLAUDE_ENV: &[(&str, &str)] = &[
     ("BASH_MAX_TIMEOUT_MS", "2147483647"),
 ];
 
-
-
 /// What a `claude` started in a cmux terminal gets on top of [`CLAUDE_ENV`] (agent chats get
 /// [`CLAUDE_CHAT_RETRY_ENV`]; Leo 2026-11-24:
 /// "in terminals and guis alike perhaps terminal simply needs to also have the fixes and
@@ -63,9 +61,7 @@ pub const CLAUDE_RETRY_CHOICES: &[&str] = &[
 
 /// The environment a terminal's `claude` starts with beyond its own (the cmux-tui Claude
 /// wrapper): every [`CLAUDE_ENV`] and [`CLAUDE_TERMINAL_ENV`] knob `getenv` leaves unset.
-pub fn terminal_claude_env(
-    getenv: impl Fn(&str) -> Option<String>,
-) -> Vec<(&'static str, String)> {
+pub fn terminal_claude_env(getenv: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, String)> {
     let retry_chosen = CLAUDE_RETRY_CHOICES.iter().any(|name| getenv(name).is_some());
     let terminal = if retry_chosen { &[][..] } else { CLAUDE_TERMINAL_ENV };
     CLAUDE_ENV

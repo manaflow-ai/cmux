@@ -97,7 +97,10 @@ pub(crate) fn private_state_file(path: &Path) -> Result<std::fs::File> {
 
 /// A state file (made owner-only) for reading and writing.
 pub(crate) fn private_state_rw(path: &Path) -> Result<std::fs::File> {
-    open_state(path, std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false))
+    open_state(
+        path,
+        std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false),
+    )
 }
 
 /// A state file (made owner-only) to append to.

@@ -595,4 +595,3 @@ fn end_later(hub: Arc<Hub>, id: &str, reason: &'static str) {
         }
     });
 }
-

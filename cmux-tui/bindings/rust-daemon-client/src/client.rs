@@ -14,8 +14,8 @@ use crate::install_key::InstallKey;
 use crate::launcher::{self, Launcher};
 use crate::mirror::{Applied, Mirror, MirrorChange};
 use crate::resume_class::{ResumeErrorClass, SessionEnd};
-use crate::spaces::PROFILES_CAPABILITY;
 use crate::resume_policy::{Decision, NextStep, ResumeBudget};
+use crate::spaces::PROFILES_CAPABILITY;
 use cmux::{
     ClientMetadataOptions, Config, ConnectedClientId, EventStreamOptions, Selector,
     StreamCancellation, Update,

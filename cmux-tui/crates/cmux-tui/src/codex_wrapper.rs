@@ -139,8 +139,9 @@ fn prepare_hooks(
         .chain([(OsString::from("PATH"), child_path.to_owned())])
         .collect();
     let started = std::time::Instant::now();
-    let entry =
-        launch_entry(args, || crate::agent_tools::codex_cmux_entry::resolve(codex, args, &cwd, &child_env).0);
+    let entry = launch_entry(args, || {
+        crate::agent_tools::codex_cmux_entry::resolve(codex, args, &cwd, &child_env).0
+    });
     if std::env::var_os("CMUX_TUI_MCP_RESOLVE_TRACE").is_some() {
         eprintln!("cmux-tui: codex mcp get cmux: {} ms ({entry:?})", started.elapsed().as_millis());
     }

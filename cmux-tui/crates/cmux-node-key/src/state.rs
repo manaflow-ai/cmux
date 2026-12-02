@@ -8,7 +8,9 @@ use anyhow::{Context as _, Result};
 /// Make `dir` (and its parents) an owner-only folder of this user, or refuse it.
 #[cfg(unix)]
 pub(crate) fn private_state_dir(dir: &Path) -> Result<()> {
-    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
+    use std::os::unix::fs::{
+        DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
+    };
 
     std::fs::DirBuilder::new()
         .recursive(true)

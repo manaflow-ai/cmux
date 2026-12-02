@@ -14,15 +14,15 @@ mod inbound;
 mod key_adoption;
 mod key_lock;
 // Also in tests elsewhere: its plist rewrite needs no launchd.
+mod computer_use_service;
 #[cfg(any(test, target_os = "macos"))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod launchd;
 mod lines;
 pub(crate) mod machine_gate;
 pub(crate) mod machines;
-mod owner_services;
-mod computer_use_service;
 mod mesh;
+mod owner_services;
 mod paired_streams;
 mod process_exit;
 

@@ -49,8 +49,8 @@ pub(super) fn take(
     // A lock in the acpmux home this link adopts from may be held by acpmux's WireGuard
     // transport, started before this link was set up: it hands the lock over once it sees the
     // link (`Transport::yield_to_link`, every 2 s). Wait that long, never more.
-    let hands_over = cmux_node_key::recorded_home(state.dir())
-        .is_some_and(|home| same_dir(&home, &dir));
+    let hands_over =
+        cmux_node_key::recorded_home(state.dir()).is_some_and(|home| same_dir(&home, &dir));
     let deadline = std::time::Instant::now() + HANDOFF_WAIT;
     let mut acquired = KeyHolder::acquire(&dir);
     while hands_over

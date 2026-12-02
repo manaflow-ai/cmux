@@ -603,8 +603,7 @@ fn the_daemon_script_installs_the_share_hosts_launch_agent_and_reads_it_back() {
     assert!(DAEMON.contains("launchctl bootout \"gui/$uid/$old\""));
     assert!(DAEMON.contains("rm -f -- \"$oldf\""));
     // Nothing else is booted out than these two jobs, and nothing is killed or run as root.
-    let bootouts: Vec<&str> =
-        DAEMON.lines().filter(|line| line.contains("bootout")).collect();
+    let bootouts: Vec<&str> = DAEMON.lines().filter(|line| line.contains("bootout")).collect();
     assert!(
         bootouts.iter().all(|line| line.contains("/$old\"") || line.contains("/$label\"")),
         "{bootouts:?}"
@@ -653,11 +652,8 @@ fn a_dry_run_reports_a_loaded_daemon_and_installs_nothing() {
     let none = FakeMac::new(Mac::default());
     let run = run_device("studio-mac", &none, &Asker::default(), Mode::Setup, true, &mut |_| {});
     assert_eq!(state(&run, "daemon"), StepState::Skip);
-    let old = FakeMac::new(Mac {
-        daemon: Some(NIGHTLY_CMUX.into()),
-        old_daemon: true,
-        ..Mac::default()
-    });
+    let old =
+        FakeMac::new(Mac { daemon: Some(NIGHTLY_CMUX.into()), old_daemon: true, ..Mac::default() });
     let run = run_device("studio-mac", &old, &Asker::default(), Mode::Setup, true, &mut |_| {});
     assert_eq!(state(&run, "daemon"), StepState::Skip);
     assert!(detail(&run, "daemon").contains("old agent daemon"));

@@ -13,12 +13,12 @@ use cmux_json::JsonSet as _;
 mod agent_browser_provider;
 #[cfg(unix)]
 mod agent_computer_use;
-mod agent_tools;
-#[cfg(unix)]
-mod computer_use_bridge;
 #[cfg(unix)]
 mod agent_mcp_choice;
+mod agent_tools;
 pub mod build_identity;
+#[cfg(unix)]
+mod computer_use_bridge;
 use cmux_tui_hooks as agent_hook_install;
 mod agent_plugin_config;
 #[cfg(unix)]
@@ -30,22 +30,17 @@ mod agent_terminal_identity;
 mod app;
 #[cfg(unix)]
 mod app_identity;
-#[cfg(unix)]
-mod node_home;
-mod nested_env;
-#[cfg(unix)]
-mod share_host_cli;
 mod attention;
 mod browser_input;
 #[cfg(unix)]
 mod build_adopt;
 mod classic_hooks;
 #[cfg(unix)]
+mod claude_autocompact;
+#[cfg(unix)]
 mod claude_plugin;
 #[cfg(unix)]
 mod claude_wrapper;
-#[cfg(unix)]
-mod claude_autocompact;
 mod cli;
 mod client_log;
 #[cfg(unix)]
@@ -73,6 +68,9 @@ mod machine_identity;
 #[cfg(unix)]
 mod machine_secrets;
 mod measure_clock;
+mod nested_env;
+#[cfg(unix)]
+mod node_home;
 #[cfg(unix)]
 mod own_build_helpers;
 mod page_listener;
@@ -82,6 +80,8 @@ mod screen_detection_status;
 mod scroll_probe;
 #[cfg(unix)]
 mod seed_deps_warm;
+#[cfg(unix)]
+mod share_host_cli;
 #[cfg(unix)]
 mod share_room;
 #[cfg(unix)]
@@ -115,8 +115,6 @@ mod machine_provider_client;
 #[cfg(unix)]
 mod machine_provider_runtime;
 mod machine_runtime;
-mod ssh_config_hosts;
-mod tailnet_cli;
 mod plugin_manager;
 mod process_diagnostics;
 #[cfg(target_os = "linux")]
@@ -126,6 +124,8 @@ mod provider_notice_identity;
 mod pty_input;
 #[cfg(unix)]
 mod remote_cli;
+mod ssh_config_hosts;
+mod tailnet_cli;
 #[cfg(not(unix))]
 mod remote_cli {
     pub fn is_remote_invocation(args: &[String]) -> bool {

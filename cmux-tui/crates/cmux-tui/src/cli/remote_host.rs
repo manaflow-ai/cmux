@@ -183,9 +183,7 @@ fn share_off(global: &GlobalArgs) -> i32 {
 }
 
 /// What `share off` prints for the share host's answer; None keeps the old path.
-pub(super) fn share_off_result(
-    outcome: cmux_share_host::OffHere,
-) -> Option<Result<Value, Value>> {
+pub(super) fn share_off_result(outcome: cmux_share_host::OffHere) -> Option<Result<Value, Value>> {
     use cmux_share_host::OffHere;
     match outcome {
         OffHere::NoHost => None,

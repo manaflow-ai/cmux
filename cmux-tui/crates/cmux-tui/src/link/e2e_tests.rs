@@ -89,8 +89,7 @@ async fn exchange(a: Node, b: Node) {
     let entry = tokio::net::UnixListener::bind(&entry_path).unwrap();
     let listener = overlay_a.listen(cmux_link::LINK_PORT).await.unwrap();
     let peers = Arc::new(Peers::load(peers_path).unwrap());
-    let server =
-        tokio::spawn(serve_overlay(listener, peers, Some(session), None));
+    let server = tokio::spawn(serve_overlay(listener, peers, Some(session), None));
 
     let (mut caller, link_side) = tokio::io::duplex(64 * 1024);
     let dial = tokio::spawn(async move { serve_dial(link_side, &overlay_b, &pairings_b).await });
@@ -258,12 +257,8 @@ async fn a_revoke_closes_the_owner_session_on_the_dialing_side() {
     let session = directory.path().join("s.sock");
     let listener = overlay_a.listen(cmux_link::LINK_PORT).await.unwrap();
     let peers = Arc::new(Peers::load(peers_path.clone()).unwrap());
-    let server = tokio::spawn(serve_overlay(
-        listener,
-        peers.clone(),
-        Some(session),
-        Some(Arc::new(owner)),
-    ));
+    let server =
+        tokio::spawn(serve_overlay(listener, peers.clone(), Some(session), Some(Arc::new(owner))));
 
     let (mut caller, link_side) = tokio::io::duplex(64 * 1024);
     let dial = tokio::spawn(async move { serve_dial(link_side, &overlay_b, &pairings_b).await });
@@ -340,12 +335,7 @@ async fn a_revoke_closes_the_daemon_stream_before_removing_its_wireguard_peer() 
     });
     let listener = overlay_a.listen(cmux_link::LINK_PORT).await.unwrap();
     let peers = Arc::new(Peers::load(path.clone()).unwrap());
-    let server = tokio::spawn(serve_overlay(
-        listener,
-        peers.clone(),
-        Some(session),
-        None,
-    ));
+    let server = tokio::spawn(serve_overlay(listener, peers.clone(), Some(session), None));
     let (mut caller, link_side) = tokio::io::duplex(64 * 1024);
     let dial = tokio::spawn(async move { serve_dial(link_side, &overlay_b, &pairings_b).await });
     caller

@@ -22,7 +22,9 @@ fn chat_multiplayer() -> bool {
         .and_then(|text| cmux_config::jsonc::strip(&text).ok())
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|doc| {
-            doc.get("labs.chatMultiplayer").or_else(|| doc.pointer("/labs/chatMultiplayer")).cloned()
+            doc.get("labs.chatMultiplayer")
+                .or_else(|| doc.pointer("/labs/chatMultiplayer"))
+                .cloned()
         })
         == Some(Value::Bool(true))
 }

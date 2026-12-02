@@ -78,8 +78,11 @@ fn relay_blocking(input: &[u8]) -> Value {
     }
 }
 
+/// An artifacts route and its query pairs.
+type RouteQuery = (&'static str, Vec<(&'static str, String)>);
+
 /// The route and query `args` name, or the refusal of a param that is not one.
-fn query(args: &Map<String, Value>) -> Result<(&'static str, Vec<(&'static str, String)>), Value> {
+fn query(args: &Map<String, Value>) -> Result<RouteQuery, Value> {
     let invalid = |message: String| refusal("artifacts.invalid_params", &message);
     let text = |name: &'static str, max: usize| -> Result<Option<&str>, Value> {
         match args.get(name) {
@@ -174,9 +177,8 @@ async fn relay(input: &[u8]) -> Value {
         Err(error) => return refusal("transport", &error.without_url().to_string()),
     };
     let status = response.status().as_u16();
-    let header = |name: &str| {
-        response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned)
-    };
+    let header =
+        |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let content_type = header("content-type");
     let commit = header("x-artifacts-commit");
     let limit = if route == "file" { FILE_BODY_LIMIT } else { BODY_LIMIT };

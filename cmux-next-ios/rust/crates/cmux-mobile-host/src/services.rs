@@ -183,7 +183,9 @@ pub async fn serve_with_upload_timeout(
         Some(HostService::Acpmux) => Err(Refusal::new("unavailable", ENGINE_PORT_PENDING)),
         Some(HostService::CloudDirectory) => cloud_directory(&sender, &args).await,
         Some(HostService::CatchUp) => crate::catch_up::serve(&config, &peer, &args, &sender).await,
-        Some(HostService::CloudAcpmux) => Err(Refusal::new("unavailable", "Cloud machines are not available in this build")),
+        Some(HostService::CloudAcpmux) => {
+            Err(Refusal::new("unavailable", "Cloud machines are not available in this build"))
+        }
         Some(HostService::File) => file(&config, &args, &sender, false).await,
         Some(HostService::FilePreview) => file(&config, &args, &sender, true).await,
         Some(HostService::Upload) => upload(&config, &peer, &args, &sender, receiver, upload_timeout).await,
@@ -3758,9 +3760,6 @@ mod tests {
         assert_eq!(assembler.push(br#"{"b":1}"#).unwrap().as_deref(), Some(r#"{"b":1}"#));
         assert_eq!(assembler.push(b"not json").unwrap_err().code, "bad_request");
     }
-
-
-
 
     #[test]
     fn session_names() {

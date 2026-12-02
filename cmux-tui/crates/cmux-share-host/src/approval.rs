@@ -276,4 +276,3 @@ pub(crate) fn append_audit(dir: &std::path::Path, entry: &Value) {
 pub(crate) fn now_secs() -> u64 {
     cmux_hub_host::hub::now_ms() / 1000
 }
-

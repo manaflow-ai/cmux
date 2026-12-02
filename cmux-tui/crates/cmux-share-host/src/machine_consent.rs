@@ -29,7 +29,11 @@ impl Authority {
         let root = root_in(&home);
         let old = crate::consent::resolve_supervised_home(&home).join("machine-consent");
         if let Err(why) = migrate_once(&old, &root) {
-            tracing::warn!("{}: the consent record was not moved from {}: {why}", crate::LOG, old.display());
+            tracing::warn!(
+                "{}: the consent record was not moved from {}: {why}",
+                crate::LOG,
+                old.display()
+            );
         }
         Ok(Self { root, legacy })
     }
@@ -361,8 +365,11 @@ pub(crate) fn migrate_once(old: &Path, new: &Path) -> Result<()> {
     }
     let parent = new.parent().ok_or_else(|| anyhow::anyhow!("{} has no parent", new.display()))?;
     crate::fsutil::private_state_dir(parent)?;
-    let staging =
-        parent.join(format!(".machine-consent.moving-{}-{}", std::process::id(), crate::fsutil::now_ms()));
+    let staging = parent.join(format!(
+        ".machine-consent.moving-{}-{}",
+        std::process::id(),
+        crate::fsutil::now_ms()
+    ));
     crate::fsutil::private_state_dir(&staging)?;
     let copied = (|| -> Result<()> {
         for entry in std::fs::read_dir(old)? {

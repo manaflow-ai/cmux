@@ -310,4 +310,3 @@ pub enum SplitDir {
     /// Split into top/bottom rows.
     Down,
 }
-

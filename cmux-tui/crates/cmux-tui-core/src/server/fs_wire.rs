@@ -588,4 +588,3 @@ mod tests;
 #[cfg(test)]
 #[path = "fs_stream_tests.rs"]
 mod stream_tests;
-

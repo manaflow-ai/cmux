@@ -255,7 +255,10 @@ pub(crate) fn status_blocking() -> Value {
         let mut status = not_serving();
         if let Some(fields) = status.as_object_mut() {
             if let Err(why) = super::joined() {
-                fields.insert("join".into(), serde_json::json!({"state": why.code, "detail": why.detail}));
+                fields.insert(
+                    "join".into(),
+                    serde_json::json!({"state": why.code, "detail": why.detail}),
+                );
             }
             fields.insert("helper".into(), super::helper::status_json(&crate::home::get()));
         }
@@ -310,9 +313,7 @@ fn left_by_serve(file: &std::path::Path) -> Option<Value> {
     // The serve runs (its pid is alive), whatever its host does.
     let mut status = super::channel::serving_status(status);
     if let Some(fields) = status.as_object_mut() {
-        fields
-            .entry("helper")
-            .or_insert_with(|| super::helper::status_json(&crate::home::get()));
+        fields.entry("helper").or_insert_with(|| super::helper::status_json(&crate::home::get()));
     }
     Some(status)
 }
@@ -467,4 +468,3 @@ async fn session() -> Result<()> {
 async fn session() -> Result<()> {
     anyhow::bail!("the share host runs on macOS")
 }
-

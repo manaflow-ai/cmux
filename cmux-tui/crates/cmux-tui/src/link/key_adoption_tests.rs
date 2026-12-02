@@ -322,8 +322,7 @@ async fn run_dropping(
     peers.drop_replies.store(drop_replies, std::sync::atomic::Ordering::SeqCst);
     overlay.sync_peers(&peers.snapshot()).await.unwrap();
     let listener = overlay.listen(LINK_PORT).await.unwrap();
-    let mut tasks =
-        vec![tokio::spawn(serve_overlay(listener, peers.clone(), None, None))];
+    let mut tasks = vec![tokio::spawn(serve_overlay(listener, peers.clone(), None, None))];
     tasks.push(tokio::spawn({
         let (peers, overlay) = (peers.clone(), overlay.clone());
         async move { super::super::reload_on_rekey(&peers, &overlay).await }
@@ -1079,8 +1078,7 @@ async fn a_rejoin_after_settling_then_a_restart_keeps_the_new_key() {
             "the adoption names its key"
         );
         if !named {
-            std::fs::remove_file(copy.link.join(cmux_node_key::LINK_ADOPTED_KEY))
-                .unwrap();
+            std::fs::remove_file(copy.link.join(cmux_node_key::LINK_ADOPTED_KEY)).unwrap();
         }
         // The link's state directory came from another box.
         std::fs::write(copy.link.join(STAMP), r#"{"fingerprint":"another-box"}"#).unwrap();

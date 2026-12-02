@@ -176,8 +176,7 @@ pub fn refuse_adopted_held(home: &Path, held: &KeyHolder) -> Result<()> {
 /// by this process's environment (a test's is beside its home).
 pub fn link_dirs_for(home: &Path) -> Vec<std::path::PathBuf> {
     let mut dirs = recorded_link_dirs(home);
-    let by_env =
-        if cfg!(test) { Some(home.join("link")) } else { env_link_state_dir() };
+    let by_env = if cfg!(test) { Some(home.join("link")) } else { env_link_state_dir() };
     dirs.extend(by_env.filter(|dir| !dirs.contains(dir)));
     dirs
 }

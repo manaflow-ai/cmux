@@ -78,8 +78,7 @@ fn read_value(name: &str, file: Option<&PathBuf>) -> Result<Zeroizing<String>, F
             cmux_secret_store::read_secret_from(&mut f)
                 .map_err(|e| Failure::Usage(e.to_string()))?
         }
-        None => cmux_secret_store::read_value(name)
-            .map_err(|e| Failure::Usage(e.to_string()))?,
+        None => cmux_secret_store::read_value(name).map_err(|e| Failure::Usage(e.to_string()))?,
     };
     if value.is_empty() {
         return usage("the value is empty");

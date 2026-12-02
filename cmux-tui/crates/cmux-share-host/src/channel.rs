@@ -133,7 +133,8 @@ fn consent_result(method: &str, params: &Value, person: bool) -> Result<Value, R
             let mut status = crate::consent::consent_status_for(params);
             if let Some(fields) = status.as_object_mut() {
                 fields.insert("account".into(), json!(account));
-                let folder = crate::machine_record::authority().ok().map(|a| a.root().to_path_buf());
+                let folder =
+                    crate::machine_record::authority().ok().map(|a| a.root().to_path_buf());
                 fields.insert("folder".into(), json!(folder));
             }
             Ok(status)
@@ -150,7 +151,9 @@ fn consent_result(method: &str, params: &Value, person: bool) -> Result<Value, R
                 Some(Value::Bool(granted)) => *granted,
                 Some(Value::Null) if matches!(surface, "screen" | "control") => true,
                 _ => {
-                    return Err("granted must be true or false (or null for screen or control)".into());
+                    return Err(
+                        "granted must be true or false (or null for screen or control)".into()
+                    );
                 }
             };
             if widens && !person {
@@ -187,11 +190,7 @@ pub(crate) fn serving_status(mut status: Value) -> Value {
     status
 }
 
-fn method_result(
-    conn: &mut Conn,
-    method: &str,
-    params: &Value,
-) -> Result<(Value, After), Refusal> {
+fn method_result(conn: &mut Conn, method: &str, params: &Value) -> Result<(Value, After), Refusal> {
     let text = |key: &str| params.get(key).and_then(Value::as_str);
     let done = |result: Value| Ok((result, After::Nothing));
     match method {

@@ -448,7 +448,8 @@ async fn only_the_owner_reaches_the_named_loopback_remote_daemon() {
     assert!(answer.contains("\"reason\":\"service.port\""), "{answer}");
     task.await.unwrap().unwrap();
 
-    let (answer, _peer, task) = serve(Some(with_daemon("someone_else")), port(address.port())).await;
+    let (answer, _peer, task) =
+        serve(Some(with_daemon("someone_else")), port(address.port())).await;
     assert!(answer.contains("\"reason\":\"not_owner\""), "{answer}");
     assert_eq!(task.await.unwrap(), Err(InboundRefused::Owner(OwnerRefused::NotOwner)));
 
@@ -510,7 +511,8 @@ async fn only_the_owner_gets_computer_use_and_a_call_never_hops_on() {
             "computer_use_remote_denied",
         ),
     ] {
-        let request = format!("{{\"id\":9,\"method\":\"computer_use_call\",\"params\":{params}}}\n");
+        let request =
+            format!("{{\"id\":9,\"method\":\"computer_use_call\",\"params\":{params}}}\n");
         peer.get_mut().write_all(request.as_bytes()).await.unwrap();
         let mut reply = String::new();
         tokio::time::timeout(super::lines::HANDSHAKE_TIMEOUT, peer.read_line(&mut reply))

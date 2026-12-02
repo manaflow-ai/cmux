@@ -45,7 +45,7 @@ mod person;
 pub mod share_approval;
 mod user_settings;
 
-pub use cli::{OffHere, ShareHostCmd, ScreenLink};
+pub use cli::{OffHere, ScreenLink, ShareHostCmd};
 pub use consent::signed_in_machines_granted_here;
 pub use share_approval::{
     Asker, AskerKeys, Refused, SameAccountGrant, ShareApproval, Target, VERSION, admit,
@@ -77,7 +77,6 @@ mod state;
 #[cfg(unix)]
 mod verbs;
 
-
 /// The pids the session records of `home` name, read only: a daemon that came through a restart's
 /// exec in place reaps those that are its children (`daemon/handoff.rs`).
 #[cfg(unix)]
@@ -103,7 +102,10 @@ pub async fn serve(home: PathBuf, person_key_fd: Option<i32>) -> anyhow::Result<
         eprintln!("cmux share-host: the person key was not taken: {why}");
     }
     let scope = cmux_scope::Scope::new("share-host");
-    scope.spawn_until_cancelled("share-host-device-channel", channel::serve(dir(&home).join(SOCKET)));
+    scope.spawn_until_cancelled(
+        "share-host-device-channel",
+        channel::serve(dir(&home).join(SOCKET)),
+    );
     #[cfg(target_os = "macos")]
     start(&scope);
     #[cfg(target_os = "linux")]
@@ -278,8 +280,7 @@ pub(crate) fn join() -> Join {
 /// This machine's credential and the device hub of its deployment, when it is joined here (not
 /// copied from another box, not revoked).
 #[cfg(unix)]
-pub(crate) fn joined() -> Result<(Box<machine_record::MachineCredential>, String), NotRunning>
-{
+pub(crate) fn joined() -> Result<(Box<machine_record::MachineCredential>, String), NotRunning> {
     let credential = match join() {
         Join::Joined(credential) => credential,
         Join::NotJoined => return Err(NotRunning::new("not_joined", "this machine is not joined")),

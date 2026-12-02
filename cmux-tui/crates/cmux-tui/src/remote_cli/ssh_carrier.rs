@@ -128,7 +128,10 @@ pub(super) fn reach(
 /// Attach to `host`'s cmux-tui session over this machine's link (its owner session).
 fn open(host: &str) -> Result<Arc<RemoteSession>, Refusal> {
     let record = crate::link::machines::find(host).ok_or_else(|| {
-        Refusal::new("machine.unlisted", format!("this machine's cmux link pairs no machine named {host}"))
+        Refusal::new(
+            "machine.unlisted",
+            format!("this machine's cmux link pairs no machine named {host}"),
+        )
     })?;
     let socket = crate::link::machines::link_socket();
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -178,18 +181,20 @@ fn refusal_of(host: &str, error: &OverlayDialError) -> Refusal {
     match error {
         OverlayDialError::LinkUnavailable(_) | OverlayDialError::Protocol => Refusal::new(
             "link.unavailable",
-            format!("this machine's cmux link is not running ({error}); `cmux link ensure` starts it"),
+            format!(
+                "this machine's cmux link is not running ({error}); `cmux link ensure` starts it"
+            ),
         ),
         OverlayDialError::Refused { error: Some(DialError::UnknownHost), .. } => Refusal::new(
             "link.stale",
-            format!("the running cmux link does not pair {host} yet (`cmux link peer add` reloads it)"),
+            format!(
+                "the running cmux link does not pair {host} yet (`cmux link peer add` reloads it)"
+            ),
         ),
         OverlayDialError::Refused { error: Some(DialError::NotAuthorized), .. } => {
             Refusal::new("owner_session.refused", format!("{error}"))
         }
-        OverlayDialError::Refused { .. } => {
-            Refusal::new("machine.unreachable", format!("{error}"))
-        }
+        OverlayDialError::Refused { .. } => Refusal::new("machine.unreachable", format!("{error}")),
     }
 }
 

@@ -270,7 +270,6 @@ pub(super) type ResourceJob =
 pub(super) type AgentWaitJob =
     Box<dyn FnOnce(Map<String, Value>, Option<wait_progress::Progress>) -> Value + Send>;
 
-
 /// The CLI's transport, with the CLI's global options.
 struct LiveBackend {
     global: GlobalArgs,
@@ -1342,7 +1341,10 @@ impl<B: Backend> Server<B> {
             return crate::agent_tools::mcp_hint::unknown_tool(name, [code_mode::EXEC]);
         }
         let listed = self.listed();
-        crate::agent_tools::mcp_hint::unknown_tool(name, listed.iter().filter_map(|tool| tool["name"].as_str()))
+        crate::agent_tools::mcp_hint::unknown_tool(
+            name,
+            listed.iter().filter_map(|tool| tool["name"].as_str()),
+        )
     }
 
     /// A terminal tool called with a `tab` and no `terminal`, or a tab or pane given as

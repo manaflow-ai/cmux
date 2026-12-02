@@ -283,7 +283,10 @@ fn join_cli(args: &[String]) -> anyhow::Result<i32> {
 #[cfg(unix)]
 fn join_failed(error: &cmux_share_host::join::JoinError, json_out: bool) -> i32 {
     if json_out {
-        println!("{}", json!({"ok": false, "error": {"code": error.code, "message": error.message}}));
+        println!(
+            "{}",
+            json!({"ok": false, "error": {"code": error.code, "message": error.message}})
+        );
     }
     eprintln!("cmux host join: {}", error.message);
     error.exit
@@ -328,7 +331,9 @@ fn serve_before_join() {
     #[cfg(target_os = "macos")]
     match crate::devices::setup::install_share_host_here() {
         Ok(line) => eprintln!("cmux host join: {line}"),
-        Err(why) => eprintln!("cmux host join: the share host is not set up ({why}); joining anyway"),
+        Err(why) => {
+            eprintln!("cmux host join: the share host is not set up ({why}); joining anyway")
+        }
     }
 }
 

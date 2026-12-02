@@ -158,7 +158,8 @@ pub fn parse_token_text(text: &str) -> Result<String, JoinError> {
 pub fn hub_origin(value: Option<String>) -> Result<String> {
     let named = value.or_else(cmux_cloud_client::backend::platform_origin_env);
     let value = named.clone().unwrap_or_else(|| DEFAULT_HUB.to_owned());
-    let parsed = url::Url::parse(value.trim()).map_err(|_| anyhow::anyhow!("hub origin is malformed"))?;
+    let parsed =
+        url::Url::parse(value.trim()).map_err(|_| anyhow::anyhow!("hub origin is malformed"))?;
     let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     anyhow::ensure!(
         parsed.scheme() == "https" || (parsed.scheme() == "http" && loopback),
@@ -470,8 +471,10 @@ async fn replacement_proof(
     mut old: MachineCredential,
 ) -> Result<Option<MachineCredential>, JoinError> {
     let hub = hub_origin(Some(old.hub_origin.clone())).map_err(store_error)?;
-    let answer =
-        hub_client(&hub, Some(&old.credential)).map_err(|_| hub_error())?.machine_redeem_self().await;
+    let answer = hub_client(&hub, Some(&old.credential))
+        .map_err(|_| hub_error())?
+        .machine_redeem_self()
+        .await;
     let body = match answer {
         Ok(body) => body.into_inner(),
         Err(error) => {
@@ -523,7 +526,9 @@ fn new_pending(
         name,
         hostname: host_label(),
         platform: this_platform().to_owned(),
-        wg_public_key: cmux_node_key::load_or_create_at(home).map_err(store_error)?.public_key_b64(),
+        wg_public_key: cmux_node_key::load_or_create_at(home)
+            .map_err(store_error)?
+            .public_key_b64(),
         prior,
         host_fingerprint: host_fingerprint::current(),
         joined_by,
@@ -613,8 +618,8 @@ pub async fn join(home: &Path, request: JoinRequest) -> Result<Joined, JoinError
         new_pending(home, hub, name, named, prior, false, joined_by, owner)?
     };
     pending.capabilities.get_or_insert_with(Vec::new);
-    let token =
-        token.ok_or_else(|| incomplete(2, "join incomplete; original join token required on stdin"))?;
+    let token = token
+        .ok_or_else(|| incomplete(2, "join incomplete; original join token required on stdin"))?;
     authority().and_then(|a| a.enroll_as(pending.by_sign_in())).map_err(store_error)?;
     let mut body = json!({"token": token.as_str(), "proposedCredential": pending.credential,
         "name": pending.name, "hostname": pending.hostname, "platform": pending.platform,
@@ -698,4 +703,3 @@ pub async fn status(home: &Path, hub: Option<String>) -> Result<Value> {
     }
     Ok(out)
 }
-

@@ -718,9 +718,7 @@ fn signed_in(global: &GlobalArgs, flag: Option<&str>) -> Result<(Platform, Strin
         .map_err(Unconnected::Origin)?;
     let credential = match crate::cli::joined_machine_credential(None, false) {
         Ok(Some(credential)) => credential,
-        Ok(None) => {
-            crate::cli::app_token_for(global).map_err(Unconnected::SignedOut)?
-        }
+        Ok(None) => crate::cli::app_token_for(global).map_err(Unconnected::SignedOut)?,
         Err(reason) => return Err(Unconnected::SignedOut(reason)),
     };
     let platform =

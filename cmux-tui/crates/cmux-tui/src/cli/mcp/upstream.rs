@@ -489,10 +489,12 @@ impl Upstream {
             self.instructions = rules(&self.spec, stored.instructions.as_deref());
             self.tools = Some(stored.tools);
         }
-        if self.tools.is_none() && self.spec.name == crate::computer_use_bridge::tools::SERVER_NAME {
+        if self.tools.is_none() && self.spec.name == crate::computer_use_bridge::tools::SERVER_NAME
+        {
             let catalog = crate::computer_use_bridge::tools::mcp_list();
             self.tools = catalog.get("tools").and_then(Value::as_array).cloned();
-            self.instructions = rules(&self.spec, Some(crate::computer_use_bridge::tools::INSTRUCTIONS));
+            self.instructions =
+                rules(&self.spec, Some(crate::computer_use_bridge::tools::INSTRUCTIONS));
         }
         if self.tools.is_none() {
             if self.failed.as_ref().is_some_and(|(_, at)| at.elapsed() < START_BACKOFF) {
@@ -517,7 +519,8 @@ impl Upstream {
             });
         }
         let server = self.spec.name.clone();
-        let defer_prefix = if self.defer { crate::computer_use_bridge::mcp::DEFER_PREFIX } else { "" };
+        let defer_prefix =
+            if self.defer { crate::computer_use_bridge::mcp::DEFER_PREFIX } else { "" };
         self.tools
             .iter()
             .flatten()

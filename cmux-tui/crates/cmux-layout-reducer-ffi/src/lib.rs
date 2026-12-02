@@ -674,9 +674,7 @@ mod op_module_tests {
     #[test]
     fn op_modules_are_listed() {
         let modules: Vec<&str> = OP_MODULES.iter().map(|(module, _)| *module).collect();
-        for module in
-            ["cloud_config", "pane_focus", "tab_strip", "window_rules"]
-        {
+        for module in ["cloud_config", "pane_focus", "tab_strip", "window_rules"] {
             assert!(modules.contains(&module), "{module} missing from {modules:?}");
         }
         assert!(

@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::agent_session_attach::agent_session_link::list_source::{self, ListFilter, ListView, Opened};
+use super::agent_session_attach::agent_session_link::list_source::{
+    self, ListFilter, ListView, Opened,
+};
 use crate::mux::Mux;
 use crate::mux::agent_message_pump::Handover;
 

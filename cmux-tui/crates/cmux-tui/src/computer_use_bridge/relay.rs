@@ -100,7 +100,14 @@ fn parse(params: &Value) -> Result<CallParams, (String, String)> {
     if session.is_empty() || call_id.is_empty() {
         return Err(refused("invalid_arguments", "session and call_id are required"));
     }
-    Ok(CallParams { name, arguments, session, label: text("label", 120)?, call_id, tag: text("tag", 240)? })
+    Ok(CallParams {
+        name,
+        arguments,
+        session,
+        label: text("label", 120)?,
+        call_id,
+        tag: text("tag", 240)?,
+    })
 }
 
 /// This machine's daemon: the session socket the link serves, else the usual lookup.
@@ -157,7 +164,9 @@ fn dial_refusal(machine: &str, error: OwnerServiceError) -> DaemonError {
     let (code, message) = match error {
         OwnerServiceError::Dial(OverlayDialError::LinkUnavailable(why)) => (
             "link_unavailable",
-            format!("this machine's cmux link is not running ({why}); `cmux link ensure` starts it"),
+            format!(
+                "this machine's cmux link is not running ({why}); `cmux link ensure` starts it"
+            ),
         ),
         OwnerServiceError::Dial(OverlayDialError::Refused {
             error: Some(cmux_link::dial::DialError::UnknownHost),
@@ -173,7 +182,12 @@ fn dial_refusal(machine: &str, error: OwnerServiceError) -> DaemonError {
 }
 
 /// One request to `install`'s link and its answer line.
-async fn request(install: &str, method: &str, params: Value, wait: Duration) -> Result<Value, DaemonError> {
+async fn request(
+    install: &str,
+    method: &str,
+    params: Value,
+    wait: Duration,
+) -> Result<Value, DaemonError> {
     let socket = crate::link::machines::link_socket();
     let stream = dial_owner_service(&socket, install, Service::ComputerUse, None)
         .await

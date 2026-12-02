@@ -212,14 +212,8 @@ fn asks_help(args: &[String]) -> bool {
 
 pub(super) enum AgentCommand {
     Snapshot,
-    Resource {
-        action: String,
-        args: Vec<String>,
-    },
-    App {
-        action: String,
-        args: Vec<String>,
-    },
+    Resource { action: String, args: Vec<String> },
+    App { action: String, args: Vec<String> },
     Wait(wait::WaitRequest),
     Events(Box<events::EventsRequest>),
 }
@@ -292,9 +286,9 @@ fn command_capped(args: &[String], wait_max: u64) -> Result<AgentCommand, UsageE
             action: "dialog.list".into(),
             args: words[2..].iter().map(|value| (*value).into()).collect(),
         }),
-        ["chat", ..] => Err(UsageError::new(
-            "cmux agents chat: agent chats are not available in this build",
-        )),
+        ["chat", ..] => {
+            Err(UsageError::new("cmux agents chat: agent chats are not available in this build"))
+        }
         ["dialog", "answer", request_id, rest @ ..] => Ok(AgentCommand::App {
             action: "dialog.answer".into(),
             args: std::iter::once((*request_id).into())

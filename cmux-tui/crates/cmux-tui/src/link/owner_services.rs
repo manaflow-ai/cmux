@@ -69,7 +69,8 @@ pub(super) async fn serve_remote_daemon<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let text = read_line(&mut stream, MAX_LINE_BYTES).await.map_err(|_| InboundRefused::BadHello)?;
+    let text =
+        read_line(&mut stream, MAX_LINE_BYTES).await.map_err(|_| InboundRefused::BadHello)?;
     let request = parse_line::<RemoteDaemonRequest>(&text).ok_or(InboundRefused::BadHello)?;
     let owner = authorize(&mut stream, peer, owner).await?;
     let refusal = match owner.remote_daemon {
@@ -83,12 +84,10 @@ where
             REMOTE_DAEMON_UNSET,
             "that machine's remote_daemon is not a loopback address",
         )),
-        Some(address) if address.port() != request.port => {
-            Some(OwnerServiceAnswer::refused(
-                SERVICE_PORT,
-                format!("that machine serves its remote daemon on port {}", address.port()),
-            ))
-        }
+        Some(address) if address.port() != request.port => Some(OwnerServiceAnswer::refused(
+            SERVICE_PORT,
+            format!("that machine serves its remote daemon on port {}", address.port()),
+        )),
         Some(_) => None,
     };
     if let Some(refusal) = refusal {

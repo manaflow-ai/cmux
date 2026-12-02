@@ -179,8 +179,11 @@ pub(super) fn resolve(
     command: &Command,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<Target, String> {
-    let resolved =
-        super::cloud_origin::resolve(command.api.as_deref(), command.credential_file.as_ref(), &env)?;
+    let resolved = super::cloud_origin::resolve(
+        command.api.as_deref(),
+        command.credential_file.as_ref(),
+        &env,
+    )?;
     let team = command
         .team
         .clone()
@@ -214,8 +217,7 @@ fn read_key(agent: &str, file: Option<&PathBuf>) -> Result<Zeroizing<String>, Ap
                 .map_err(|e| {
                     local(format!("the --secret-file could not be read ({:?})", e.kind()))
                 })?;
-            cmux_secret_store::read_secret_from(&mut file)
-                .map_err(|e| local(e.to_string()))?
+            cmux_secret_store::read_secret_from(&mut file).map_err(|e| local(e.to_string()))?
         }
         None => cmux_secret_store::read_value(&format!("the team's {agent} key"))
             .map_err(|e| local(e.to_string()))?,

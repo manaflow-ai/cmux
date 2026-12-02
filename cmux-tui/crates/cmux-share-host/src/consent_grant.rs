@@ -495,4 +495,3 @@ pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
         })
         .collect()
 }
-

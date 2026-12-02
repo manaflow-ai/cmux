@@ -360,4 +360,3 @@ async fn wire_lockstep_unknown_request_resets_only_its_stream() {
     client.shutdown().await;
     daemon.shutdown().await;
 }
-

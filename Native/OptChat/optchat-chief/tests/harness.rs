@@ -1264,4 +1264,3 @@ fn a_failed_turn_closes_its_messages_so_the_next_turn_answers_only_the_new_one()
         .unwrap_or_else(|| panic!("{input}"));
     assert!(closed < hi, "{input}");
 }
-

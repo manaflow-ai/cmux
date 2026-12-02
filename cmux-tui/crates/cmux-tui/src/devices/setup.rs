@@ -566,7 +566,9 @@ fn daemon_step(name: &str, remote: &dyn Remote, dry_run: bool, run: &mut Run) ->
     }
     (
         state,
-        format!("launchd keeps the share host running{from}, with or without the app{older}{moved}"),
+        format!(
+            "launchd keeps the share host running{from}, with or without the app{older}{moved}"
+        ),
         String::new(),
     )
 }

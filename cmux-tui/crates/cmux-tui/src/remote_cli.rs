@@ -28,9 +28,9 @@ use cmux_remote::identity::{
     KnownDaemonAuth, MAX_INVITATION_URI_BYTES, credential_free_route_hint, default_state_dir,
 };
 use cmux_remote::provider::{
-    Dialer, IrohPathMode, ProviderError, ROUTING_DIRECT_ADDRS, ROUTING_NODE_ID,
-    ROUTING_RELAY_URL, RelayCredentialSource, SocksDialer, SshProvider, SshProviderConfig,
-    SupportedClientAuthModes, TailnetCarrierMode, WireGuardDialer, sanitized_route,
+    Dialer, IrohPathMode, ProviderError, ROUTING_DIRECT_ADDRS, ROUTING_NODE_ID, ROUTING_RELAY_URL,
+    RelayCredentialSource, SocksDialer, SshProvider, SshProviderConfig, SupportedClientAuthModes,
+    TailnetCarrierMode, WireGuardDialer, sanitized_route,
 };
 use cmux_remote::secure_directory::{DirectoryAccess, ensure_secure_directory};
 use cmux_remote::ssh_control::SshConnectionShare;
@@ -864,7 +864,9 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
             }
             (None, None) => match flags.via_machine.take() {
                 // M's loopback daemon through this machine's link (`link/machines.rs`).
-                Some(machine) => Some(Arc::new(crate::link::machines::remote_daemon_dialer(&machine)?)),
+                Some(machine) => {
+                    Some(Arc::new(crate::link::machines::remote_daemon_dialer(&machine)?))
+                }
                 None => None,
             },
         };

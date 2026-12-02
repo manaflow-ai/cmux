@@ -21,7 +21,6 @@ pub(crate) fn current() -> Option<String> {
     os_machine_identity().map(|raw| of(&raw))
 }
 
-
 /// The fingerprint of the OS machine id alone, without the cmux Cloud instance id. cmux-host
 /// writes `/etc/cmux/daemon-instance-id` when it binds an instance (`cmux-host`
 /// `linux/identity.rs`), so a `host join` that ran before that bind recorded this one; the

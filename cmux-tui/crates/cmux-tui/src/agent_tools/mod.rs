@@ -74,13 +74,18 @@ pub(crate) const CODE_MODE_INSTRUCTIONS: &str = "cmux tools run through cmux_exe
 /// The newest MCP protocol version cmux's stdio servers speak.
 pub(crate) const NEWEST_PROTOCOL_VERSION: &str = "2025-06-18";
 /// The MCP protocol versions cmux's stdio servers speak, newest first.
-pub(crate) const PROTOCOL_VERSIONS: &[&str] = &[NEWEST_PROTOCOL_VERSION, "2025-03-26", "2024-11-05"];
+pub(crate) const PROTOCOL_VERSIONS: &[&str] =
+    &[NEWEST_PROTOCOL_VERSION, "2025-03-26", "2024-11-05"];
 
 /// The version an MCP `initialize` answers: the client's when we speak it, else our newest (the
 /// client then decides whether to go on).
 pub(crate) fn protocol_version(params: &Value) -> &'static str {
     let requested = params["protocolVersion"].as_str();
-    PROTOCOL_VERSIONS.iter().copied().find(|v| Some(*v) == requested).unwrap_or(NEWEST_PROTOCOL_VERSION)
+    PROTOCOL_VERSIONS
+        .iter()
+        .copied()
+        .find(|v| Some(*v) == requested)
+        .unwrap_or(NEWEST_PROTOCOL_VERSION)
 }
 
 /// An MCP tool result that is an error with `text`.

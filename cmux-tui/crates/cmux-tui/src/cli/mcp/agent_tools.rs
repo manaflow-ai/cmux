@@ -130,10 +130,8 @@ impl AgentTool {
     }
 
     pub(super) fn descriptor_json(&self) -> Value {
-        let idempotent = !matches!(
-            self.verb,
-            Verb::WorkspaceCreate | Verb::TerminalSplit | Verb::DialogAnswer
-        );
+        let idempotent =
+            !matches!(self.verb, Verb::WorkspaceCreate | Verb::TerminalSplit | Verb::DialogAnswer);
         let description = format!("{}{RECEIPT}", self.description);
         json!({
             "name": self.name,

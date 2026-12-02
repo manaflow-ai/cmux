@@ -243,8 +243,9 @@ fn the_thresholds_are_wcag_aa() {
 fn the_chat_shares_match_the_webviews_stylesheets() {
     let base = repo().join("webviews/src/chat");
     let styles = std::fs::read_to_string(base.join("shared/styles.css")).expect("styles.css");
-    let conversation = std::fs::read_to_string(base.join("transcript/conversation/conversation.css"))
-        .expect("conversation.css");
+    let conversation =
+        std::fs::read_to_string(base.join("transcript/conversation/conversation.css"))
+            .expect("conversation.css");
     let desktop = std::fs::read_to_string(repo().join("webviews/src/pages/shared/desktop.css"))
         .expect("desktop.css");
     let percent = |share: f64| format!("{}%", (share * 1000.0).round() / 10.0);

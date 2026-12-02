@@ -43,10 +43,10 @@ pub mod backend;
 #[cfg(feature = "http")]
 pub mod connect_retry;
 mod error;
-/// Every Cloud refusal code and what a client does with it.
-pub mod refusals;
 #[cfg(feature = "http")]
 pub mod ops;
+/// Every Cloud refusal code and what a client does with it.
+pub mod refusals;
 #[cfg(feature = "http")]
 pub mod transcript;
 

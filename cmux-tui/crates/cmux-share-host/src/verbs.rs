@@ -260,4 +260,3 @@ pub(crate) fn print_record(verb: &str, share: &Value) {
         ),
     }
 }
-

@@ -263,4 +263,3 @@ fn rfc3339(secs: u64) -> String {
         .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
         .unwrap_or_default()
 }
-

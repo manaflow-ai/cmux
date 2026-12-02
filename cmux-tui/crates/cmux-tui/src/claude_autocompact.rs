@@ -89,8 +89,7 @@ fn launcher_draw(args: &[String], getenv: impl Fn(&str) -> Option<String>) -> Op
 
 /// Whether a `claude` started with `args` in `cwd` leaves its autocompact unchosen.
 fn choice_unset(args: &[String], cwd: &Path, getenv: impl Fn(&str) -> Option<String>) -> bool {
-    let typed =
-        args.iter().any(|arg| arg == "--autocompact" || arg.starts_with("--autocompact="));
+    let typed = args.iter().any(|arg| arg == "--autocompact" || arg.starts_with("--autocompact="));
     if typed || getenv(WINDOW_ENV).is_some() || getenv(PCT_ENV).is_some() {
         return false;
     }

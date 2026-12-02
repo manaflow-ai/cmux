@@ -12,8 +12,8 @@ use tokio::net::UnixListener;
 
 use super::tests::endpoint_pair;
 use super::*;
-use crate::test_support::{grant, within};
 use crate::service::{EndpointRole, ServiceMultiplexer};
+use crate::test_support::{grant, within};
 
 /// Open `mux-control` for a session held by `authority` against a fake session daemon that answers
 /// its first line with `reply`. Returns the service's answer to the open and

@@ -13,9 +13,7 @@
 use std::path::PathBuf;
 
 use async_trait::async_trait;
-use cmux_link::dial::{
-    DialError, RemoteDaemonRequest, SERVICE_UNREACHABLE, Service, line,
-};
+use cmux_link::dial::{DialError, RemoteDaemonRequest, SERVICE_UNREACHABLE, Service, line};
 
 use super::dial::{DialedStream, Dialer};
 use super::overlay::{OverlayDialError, OwnerServiceError, dial_owner_service};
@@ -52,7 +50,9 @@ pub(crate) fn link_error(machine: &str, error: OwnerServiceError) -> LinkError {
     match error {
         OwnerServiceError::Dial(OverlayDialError::LinkUnavailable(why)) => refused(
             "link.off",
-            format!("this machine's cmux link is not running ({why}); `cmux link ensure` starts it"),
+            format!(
+                "this machine's cmux link is not running ({why}); `cmux link ensure` starts it"
+            ),
         ),
         OwnerServiceError::Dial(OverlayDialError::Refused {
             error: Some(DialError::UnknownHost),

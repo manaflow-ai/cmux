@@ -60,13 +60,13 @@ mod chat_send;
 mod cloud_help;
 mod cloud_host_call;
 mod cloud_origin;
-mod token_source;
 #[cfg(unix)]
 mod device_login;
 #[cfg(unix)]
 mod fs_stranded;
 #[cfg(unix)]
 mod share_requests;
+mod token_source;
 // `cmux settings change-background [VALUE]`: a YouTube address, file or id as the picker sets it.
 #[cfg(unix)]
 mod change_background;
@@ -177,7 +177,11 @@ pub(crate) fn app_token_for(global: &GlobalArgs) -> Result<String, String> {
         .map_err(|_| "not signed in: no CMUX_CLOUD_ACCESS_TOKEN and no cmux app".to_owned())?;
     let params = serde_json::Value::Object(auth_token::request(None));
     let answer = app::request(&mut stream, "auth.token", params, TIMEOUT)?.map_err(|error| {
-        error.get("message").and_then(serde_json::Value::as_str).unwrap_or("not signed in").to_owned()
+        error
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("not signed in")
+            .to_owned()
     })?;
     auth_token::token_line(&answer)
         .map(|line| line.trim().to_owned())
@@ -684,7 +688,6 @@ pub(crate) fn early_usage_error(args: &[String], message: &str) -> i32 {
 /// `--json` after the scope, and its app verbs (`agent list`, `agent open`) read the cmux global one where it is.
 const JSON_AFTER_SCOPE: &[&str] = &[];
 
-
 /// `cmux --json <scope> …` for a scope `main` routes by its first word: the
 /// leading `--json` moves to just after the scope word (to the end for `host`
 /// and `harness run`), where that scope's own parser reads it, so `cmux --json
@@ -724,10 +727,7 @@ pub(crate) fn hoist_leading_json(args: &mut Vec<String>) {
         args.drain(..lead);
         let end = args.iter().position(|w| w == "--").unwrap_or(args.len());
         args.insert(end, "--json".to_owned());
-    } else if only_json
-        && (JSON_AFTER_SCOPE.contains(&scope.as_str())
-)
-    {
+    } else if only_json && (JSON_AFTER_SCOPE.contains(&scope.as_str())) {
         // acpmux's global `--json`, right after the scope word: never after a verb whose
         // trailing words are another program's (`acp gh pr list`).
         args.drain(..lead);
