@@ -28,6 +28,7 @@ enum TabHandlers {
 
     private static func bindLifecycle(_ registry: ActionRegistry, _ ctx: AppActionContext) {
         registry.bind("newSurface", invoke: { TabLifecycle.newTerminal(ctx, $0, slot: TabLifecycle.keySlot(ctx, $0)) })
+        registry.bindEffect("newLocalTerminal", effect: { TabLifecycle.newTerminal(ctx, $0, onThisMac: true); return .done }); ActionTargetVisibility.gate("newLocalTerminal", in: registry) { TabLifecycle.newLocalTerminalUnavailable(ctx, $0) }
         registry.bind("newTab.default", invoke: { TabLifecycle.newTabOfPaneKind(ctx, $0) })
         registry.bind("newTab.ofKind", invoke: { TabLifecycle.newTabOfPaneKind(ctx, $0, followsSetting: false) })
         registry.bind("newTab.toRight", invoke: { TabLifecycle.newTabOfPaneKind(ctx, $0, position: .afterCurrent) })

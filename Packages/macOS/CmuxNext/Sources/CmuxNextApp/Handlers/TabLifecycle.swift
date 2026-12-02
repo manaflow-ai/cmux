@@ -19,11 +19,14 @@ import enum CmuxNextLayout.NewChatPlacement
 /// workspace no window shows. Every daemon command is tracked
 /// (`ActionRegistry.track`) for callers that await the effect.
 enum TabLifecycle {
-    static func newTerminal(_ ctx: AppActionContext, _ invocation: ActionInvocation, slot: NewTabSlot.Target? = nil) {
+    /// New Terminal on This Mac shows only where New Terminal opens on another machine (beside a Cloud chat or tab, another machine's terminal); `onThisMac` runs it.
+    static func newLocalTerminalUnavailable(_ ctx: AppActionContext, _ invocation: ActionInvocation) -> String? { guard let pane = ctx.daemonPane(invocation), case let daemon = ctx.services.daemon(for: pane), daemon.isLocal, case let shown = CloudFrontedChats.shownTab(of: pane, services: ctx.services),
+        CloudFrontedChats.cloudChat(shownBy: shown, services: ctx.services) != nil || ctx.services.remoteTerminals.machine(of: shown, home: daemon) != nil else { return RemoteStrings.newLocalTerminalNotHere }; return nil }
+    static func newTerminal(_ ctx: AppActionContext, _ invocation: ActionInvocation, slot: NewTabSlot.Target? = nil, onThisMac: Bool = false) {
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed { NewTerminalTrace.shared.markAction() } // `debug.new_terminal_trace`
         #endif
-        let cwd = invocation["cwd"]?.stringValue; guard let focused = ctx.daemonPane(invocation), !CloudFrontedChats.openOnCloud(.terminal, pane: focused, invocation: invocation, cwd: cwd, services: ctx.services) else { return }
+        let cwd = invocation["cwd"]?.stringValue; guard let focused = ctx.daemonPane(invocation), onThisMac || !CloudFrontedChats.openOnCloud(.terminal, pane: focused, invocation: invocation, cwd: cwd, services: ctx.services) else { return }
         // `--keep`: the terminal outlives its tab (a background terminal made on purpose).
         let keep = invocation["keep"]?.boolValue == true ? true : nil
         let opensWorkspace = NewTerminalWorkspaceSetting.resolves(
@@ -67,7 +70,7 @@ enum TabLifecycle {
             let homePlacement = target.map { HomeDockOpens.opensBeside($0.pane, services: ctx.services) } ?? false
             let placed = target.flatMap { HomeDockOpens.placing($0.pane, services: ctx.services, focus: true,
                                                                 then: NewTabSlot.placing(target === controller ? slot : nil, services: ctx.services, then: nil)) }
-            target?.newTerminalTab(cwd: target === controller ? tabCwd : chatStart, keep: keep, fromSelectedTab: true, daemonResolvesCwd: target !== controller,
+            target?.newTerminalTab(cwd: target === controller ? tabCwd : chatStart, keep: keep, fromSelectedTab: !onThisMac, daemonResolvesCwd: target !== controller,
                                    placementOwner: homePlacement, then: placed)
             return
         }
@@ -220,20 +223,14 @@ enum TabLifecycle {
         case .refuse(let message): return ctx.refuse(message)
         case .open(let opened): plan = opened
         case .browserSettings:
-            do { try ctx.services.settingsWindow.show(section: .browser, focus: invocation.allowsViewChange) } catch { ctx.refuse(String(describing: error)) }
-            return
+            do { try ctx.services.settingsWindow.show(section: .browser, focus: invocation.allowsViewChange) } catch { ctx.refuse(String(describing: error)) }; return
         case .passwordsPage:
-            do { try ChromiumPageRouter.showPasswords(ctx.services, focus: invocation.allowsViewChange) } catch { ctx.refuse(String(describing: error)) }
-            return
+            do { try ChromiumPageRouter.showPasswords(ctx.services, focus: invocation.allowsViewChange) } catch { ctx.refuse(String(describing: error)) }; return
         }
         let url = plan.url
         let rawProfile = invocation["profile"]?.stringValue
-        guard let profileRequest = AgentBrowserProfile.request(rawProfile) else {
-            return ctx.refuse(MiscHandlerStrings.unknownBrowserProfile(rawProfile ?? ""))
-        }
-        if case .explicit(let id) = profileRequest, !ctx.services.browserProfiles.isKnown(id) {
-            return ctx.refuse(MiscHandlerStrings.unknownBrowserProfile(id))
-        }
+        guard let profileRequest = AgentBrowserProfile.request(rawProfile) else { return ctx.refuse(MiscHandlerStrings.unknownBrowserProfile(rawProfile ?? "")) }
+        if case .explicit(let id) = profileRequest, !ctx.services.browserProfiles.isKnown(id) { return ctx.refuse(MiscHandlerStrings.unknownBrowserProfile(id)) }
         guard let invoked = ctx.daemonPane(invocation), !CloudFrontedChats.openOnCloud(.browser, pane: invoked, invocation: invocation, namesPlace: plan.engine == BrowserEngineTag.webkit.rawValue, url: url, services: ctx.services) else { return }
         let engine = plan.engine
         if openBrowserFromDock(ctx, invocation, pane: invoked, url: url, engine: engine, profile: profileRequest) { return }
