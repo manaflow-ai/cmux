@@ -647,8 +647,10 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
     child_start = {}
     io_start = {}
     gpu = None
+    owned_before = {}
     if measure > 0:
-        for pid in owned(app_pid, bundle):
+        owned_before = owned(app_pid, bundle)
+        for pid in owned_before:
             got = usage(pid)
             if got is not None:
                 start[pid] = got
@@ -665,7 +667,8 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
         tracer = FsUsage.start(list(start)) if os.environ.get("CMUX_BENCH_FS_USAGE") == "1" else None
         time.sleep(measure)  # sleep-ok: the measured idle CPU/wakeup window (`measure` s between the two rusage reads)
     rows = []
-    for pid, (kind, cmd) in owned(app_pid, bundle).items():
+    owned_after = owned(app_pid, bundle)
+    for pid, (kind, cmd) in owned_after.items():
         got = usage(pid)
         if got is None:
             continue
@@ -683,7 +686,8 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
                 # MB per hour of the window: a process that writes 1 MB a minute reads 60.
                 per_hour = 3600 / measure / MB
                 row["disk_read_mb_per_h"] = round((io_end[0] - io_start[pid][0]) * per_hour, 2)
-                row["disk_write_mb_per_h"] = round((io_end[1] - io_start[pid][1]) * per_hour, 2)
+                row["disk_write_bytes"] = io_end[1] - io_start[pid][1]
+                row["disk_write_mb_per_h"] = round(row["disk_write_bytes"] * per_hour, 2)
                 row["logical_write_mb_per_h"] = round((io_end[2] - io_start[pid][2]) * per_hour, 2)
         if kind == "cef-renderer":
             row["priority"] = task_priority(pid)
@@ -713,6 +717,9 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
               "total_footprint_mb": round(sum(r["footprint_mb"] for r in rows), 1),
               "kinds": dict(sorted(kinds.items(), key=lambda item: -item[1]["footprint_mb"])),
               "processes": rows}
+    if measure > 0:
+        measured_pids = {r["pid"] for r in rows if "disk_write_bytes" in r}
+        result["disk_write_unmeasured_pids"] = sorted((owned_before.keys() | owned_after.keys()) - measured_pids)
     if gpu is not None:
         result["gpu"] = gpu.finish()
         result["files_written"] = files_written(files_before, store_files(bundle))
