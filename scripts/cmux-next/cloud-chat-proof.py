@@ -680,6 +680,71 @@ def kill_run_machines() -> str:
     return "killed" if all(killed) else "failed"
 
 
+# Every name a Cloud chat proof job gives a machine: this script's --tag (ccp-RUN), the matrix's cells
+# (cwm-RUN-staging-..., cwm-RUN-prod-...) and the share-two-accounts flow's (share-RUN-ATTEMPT...).
+PROOF_TITLE = re.compile(r"(?:ccp-\d+|cwm-\d+-(?:staging|prod)|share-\d+-\d+)(?:-[A-Za-z0-9-]*)?")
+# Past every proof job's timeout (120 min): a machine with a proof name this old belongs to no live job.
+STALE_PROOF_SECONDS = 3 * 3600
+PLACEMENT_TITLE = re.compile(r"cmux-[0-9a-f]{40}")
+
+
+def created_ms(row: dict) -> float:
+    """ROW's creation time in epoch ms (the list gives seconds, ms or ISO text); inf when it gives none."""
+    value = row.get("createdAt", row.get("created_at"))
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value * 1000 if value < 1e11 else value
+    if isinstance(value, str):
+        try:
+            return datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1000
+        except ValueError:
+            pass
+    return float("inf")
+
+
+def title_family(title: str) -> str:
+    """A machine name with its run-specific parts folded, so the account's holders read as a few families."""
+    if PLACEMENT_TITLE.fullmatch(title):
+        return "cmux-<placement>"
+    return re.sub(r"\d+", "N", title)[:60] or "(untitled)"
+
+
+def account_holders(rows: list) -> dict:
+    """What holds the account's machine allowance: counts by status and by name family, no ids."""
+    rows = [row for row in rows if isinstance(row, dict)]
+    return {"count": len(rows),
+            "by_status": dict(collections.Counter(str(row.get("status") or "unknown") for row in rows).most_common()),
+            "by_family": dict(collections.Counter(title_family(str(row.get("title") or "")) for row in rows).most_common(12))}
+
+
+def sweep_stale_proof_machines(now: float | None = None) -> list[str]:
+    """Kill the machines earlier proof jobs left: a proof name (PROOF_TITLE) that is not this run's, made
+    more than STALE_PROOF_SECONDS ago. A job its runner stopped before any cleanup step ran, or a kill the
+    server refused (a resuming machine), left them, and paused ones count toward the plan's machine cap
+    until a later proof's new-machine is refused (run 46680355774). Never another name; a failed sweep
+    does not fail the proof. The ids it killed."""
+    now = time.time() if now is None else now
+    list_code, list_out, list_err, machines = listed()
+    rows = machines.get("machines") or []
+    stale = [row for row in rows if isinstance(row, dict) and row.get("machine_id")
+             and PROOF_TITLE.fullmatch(str(row.get("title") or ""))
+             and row.get("title") != args.tag and not str(row.get("title")).startswith(args.tag + "-")
+             and row.get("status") not in ("deleting", "deleted")
+             and created_ms(row) <= (now - STALE_PROOF_SECONDS) * 1000]
+    killed = [row["machine_id"] for row in stale
+              if kill_machine(row["machine_id"], inspect_status=False, cleanup=True)]
+    record("sweep earlier proof runs' machines", list_code if list_code != 0 else (0 if len(killed) == len(stale) else 1),
+           "", failure_text(list_err, list_out) if list_code != 0 else "",
+           stale=len(stale), killed=[clean(machine, 64) for machine in killed], holders=account_holders(rows))
+    return killed
+
+
+def machine_cap_refusal(err: str, out: str = "") -> bool:
+    """A new-machine the plan's machine cap refused (`this plan allows 20 machines in all, ...`): no
+    machine is coming, so waiting for one by name only spends ten minutes."""
+    text = f"{err}\n{out}"
+    return "machines in all" in text
+
+
 def guest_events(machine: str, session: str) -> tuple[int, list[dict], str]:
     """Read raw ACP events from the guest, without putting the raw log in evidence."""
     prelude = 'export HOME="${HOME:-/home/cmux}"; c=cmux-tui; [ -x "$HOME/.cmux/bin/cmux-tui" ] && c="$HOME/.cmux/bin/cmux-tui"; '
@@ -1096,18 +1161,8 @@ def titled_rows(machines: list, title: str) -> list[dict]:
     A chat's work machine (cmux-platform CloudDO.startWorkMachine) is made after its agent machine with
     the same create params, so it has the same title; only the agent machine's delete takes the other
     with it (CloudDO.afterOp). Rows with no creation time keep their order, after the dated ones."""
-    def made(row: dict) -> float:
-        value = row.get("createdAt", row.get("created_at"))
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return value * 1000 if value < 1e11 else value
-        if isinstance(value, str):
-            try:
-                return datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1000
-            except ValueError:
-                pass
-        return float("inf")
     rows = [row for row in machines or [] if isinstance(row, dict) and row.get("title") == title and row.get("machine_id")]
-    return sorted(rows, key=made)
+    return sorted(rows, key=created_ms)
 
 
 def machine_by_title(title: str) -> dict:
@@ -1273,6 +1328,9 @@ def cut_off(signum, _frame) -> None:
 for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(each, cut_off)
 
+# Before this run makes any machine: the ones earlier proof runs left would otherwise hold the plan's cap.
+sweep_stale_proof_machines()
+
 if args.paused_capture:
     paused_capture(args.paused_capture)
 
@@ -1339,14 +1397,17 @@ STUB_NONCE = secrets.token_hex(8)
 if args.model_stub:
     stub_started = time.monotonic()
     code, out_text, err = cmux("cloud", "new-machine", "--name", args.tag, "--json", timeout=180)
+    capped = code != 0 and machine_cap_refusal(err, out_text)
     stub_machine = (parsed(out_text) if code == 0 else {}).get("machine_id") \
         or (error_object(err, out_text).get("details") or {}).get("machine_id") \
-        or poll(600, 10, lambda: machine_by_title(args.tag).get("machine_id"))
+        or (None if capped else poll(600, 10, lambda: machine_by_title(args.tag).get("machine_id")))
     record("cloud new-machine (for the model stub)", 0 if stub_machine else (code or 1), "",
            "" if stub_machine else failure_text(err, out_text), machine_id=clean(stub_machine or "") or None,
-           elapsed_ms=round((time.monotonic() - stub_started) * 1000))
+           elapsed_ms=round((time.monotonic() - stub_started) * 1000),
+           **({"holders": account_holders(listed()[3].get("machines") or [])} if capped else {}))
     if not stub_machine:
-        finish("fail: cloud new-machine made no machine for the model stub")
+        finish("fail: infra: the account is at its plan's machine cap (see holders)" if capped
+               else "fail: cloud new-machine made no machine for the model stub")
     running = poll(900, 10, lambda: (lambda s: s if s == "running" else "")(str(machine_status(stub_machine)[1].get("status") or "")))
     record("machine running (model stub)", 0 if running else 1, "", "" if running else "the machine never reached running")
     if not running:

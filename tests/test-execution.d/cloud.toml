@@ -20,6 +20,10 @@ path = "tests/test_cloud_chat_proof_failure_evidence.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cloud_chat_proof_machine_cap.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cloud_composer_journey.py"
 lane = "linux-guard"
 

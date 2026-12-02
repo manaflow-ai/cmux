@@ -792,6 +792,15 @@ jobs:
           echo "CMUX_TUI_CLIENT_LOCAL=$client" >> "$GITHUB_ENV"
 
 
+      # Two runner slots on one Mac run as one user and share its app session, owner socket, ~/.secrets and dev
+      # auth profile: a second proof job there stops the first one's app and deletes its sign-in. Run 46680357562's
+      # Claude prod leg (cmuxs-mac-mini-6 glaeda-9) launched beside the Codex staging leg's app (glaeda-12, same
+      # user): its app never answered `app identify` in 240 s. The staging job holds the user's GUI session from here
+      # to its end (gui_session_lock.py; the runner's end-of-job cleanup frees it if the release never runs).
+      - name: Hold this Mac user's GUI session
+        timeout-minutes: 50
+        run: python3 -I scripts/cmux-next/gui_session_lock.py acquire --wait 2700
+
       - name: Materialize the staging agent profile
         env:
           # flow github-pr-app (runs in cmux-next-cloud-journey): that environment's staging pair
@@ -1079,6 +1088,10 @@ jobs:
           rm -f "$RUNNER_TEMP/cloud-chat-proof"/*.env
           rm -f "$HOME/Library/Application Support/cmux/com.cmuxterm.app.debug.next/454ecd03-1db2-4050-845e-4ce5b0cd9895/credentials.json"
 
+      - name: Release this Mac user's GUI session
+        if: always()
+        run: python3 -I scripts/cmux-next/gui_session_lock.py release
+
   proof-prod:
     if: ${{ !cancelled() && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped') && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && inputs.cleanup_machine == '' && !inputs.paused_capture && (inputs.flow == 'chat' || inputs.flow == '') }}
     # Production half. cmux-next-cloud-journey is limited to feat-cmux-next by GitHub's branch policy and holds the
@@ -1127,6 +1140,15 @@ jobs:
 
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
+
+      # Two runner slots on one Mac run as one user and share its app session, owner socket, ~/.secrets and dev
+      # auth profile: a second proof job there stops the first one's app and deletes its sign-in. Run 46680357562's
+      # Claude prod leg (cmuxs-mac-mini-6 glaeda-9) launched beside the Codex staging leg's app (glaeda-12, same
+      # user): its app never answered `app identify` in 240 s. The prod job holds the user's GUI session from here
+      # to its end (gui_session_lock.py; the runner's end-of-job cleanup frees it if the release never runs).
+      - name: Hold this Mac user's GUI session
+        timeout-minutes: 50
+        run: python3 -I scripts/cmux-next/gui_session_lock.py acquire --wait 2700
 
       - name: Materialize the production agent profile
         env:
@@ -1325,6 +1347,10 @@ jobs:
           rmdir "$HOME/.secrets" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/cloud-chat-proof"/*.env
           rm -f "$HOME/Library/Application Support/cmux/com.cmuxterm.app.debug.next/454ecd03-1db2-4050-845e-4ce5b0cd9895/credentials.json"
+
+      - name: Release this Mac user's GUI session
+        if: always()
+        run: python3 -I scripts/cmux-next/gui_session_lock.py release
 
   verdict:
     # The proof passes only when both backends did (or, for cleanup_machine, paused_capture and flow github-pr-app, the staging job that does it).
