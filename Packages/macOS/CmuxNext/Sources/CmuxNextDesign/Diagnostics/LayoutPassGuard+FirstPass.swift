@@ -65,9 +65,10 @@ extension LayoutPassGuard {
     public func rearmFirstPassAttributionForTesting() { firstPass.attributed = false }
     #endif
 
-    /// One view's finished `layout()` (`began`..`ended`), timed by class while the first pass is attributed.
-    func attributeLayout(_ view: NSView, began: Double, ended: Double) {
+    /// One view's finished `layout()`, timed by class while the first pass is attributed.
+    func attributeLayout(_ view: NSView, began: Double) {
         guard firstPass.attributing else { return }
+        let ended = CACurrentMediaTime()
         var children = 0.0
         while let last = firstPass.finished.last, last.began >= began { children += last.seconds; firstPass.finished.removeLast() }
         firstPass.finished.append((began, ended - began))
