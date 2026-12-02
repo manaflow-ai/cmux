@@ -23,7 +23,7 @@ public final class DiagnosticsPageView: NSView {
     private var shownState: DiagnosticsPageModel.State?
     /// What the state draws below the buttons: one view, swapped whole on each change.
     private var content: NSView?
-    static let stackFrameCount = 4
+    nonisolated static let stackFrameCount = 4
 
     public init(model: DiagnosticsPageModel) {
         self.model = model
