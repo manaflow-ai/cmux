@@ -386,6 +386,15 @@ def video_round(name, close_after, tab_a, before, pressure_notice):
         key("w", ["command"])
         check(bool(until(lambda: title() == "page-a", 20)), f"{what}Cmd-W closes B and page A shows again")
         until(lambda: None, 3.0)  # a reload would land in this time
+        left = [(t.get("title"), t.get("url"), t.get("id")) for t in tabs() if "/b.html" in str(t.get("url"))]
+        # A tab Cmd-W closed must stay closed: a page B left behind takes A's pane back (the video's second close:
+        # Gmail blank, then the popout's frame in Gmail's place).
+        check(not left, f"{what}the closed tab B is gone (left: {left})")
+        check(title() == "page-a", f"{what}page A still shows 3 s after the close ({title()!r})")
+        with open(os.path.join(opts.out, f"journal-{name}.json"), "w") as f:
+            json.dump(rpc("debug.journal", {"last": 400}), f, indent=1)
+        for _, _, tab in left:  # the next steps need A alone
+            rpc("browser.page.close", {"tab": tab})
         same_document(before, read_a(tab_a), f"{name}: closed while loading")
     rpc("debug.hibernation.pressure", {"level": "normal"})
     safe_print(f"{name}: page A's visibility", js("JSON.stringify(window.__vis)", tab_a), flush=True)
