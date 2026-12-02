@@ -3855,8 +3855,7 @@ async fn dispatch_method(
                     .with_data(json!({"reason": "register.origin_refused"})));
                 }
             };
-            let req = crate::hub::register::RegisterRequest::from_params(&params)?;
-            hub.register_caller(pid, req).await
+            hub.register_request(pid, &params).await
         }
         method::MUX_INBOX_RELAY => {
             // As register: the session served is the one the kernel's pid runs under.

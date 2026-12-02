@@ -5,18 +5,21 @@ The app is the exact DMG stable publishes (Developer ID, or ad hoc in a dry run)
 fresh home by scripts/ci/fresh_home_launch_smoke.py (Home must render, no crash). Then, in the same
 launch, this runs the session a new user has, through the app's release control socket (the methods
 every release build serves: action.run, snapshot.get, browser.page.state, settings.open,
-palette.query, system.ping) and the CLI the app bundles (Contents/Resources/bin/cmux), and checks each
-step's result in the app's own state, not only that a call returned:
+palette.query, system.ping, renderers.list, renderers.profile) and the CLI the app bundles
+(Contents/Resources/bin/cmux), and checks each step's result in the app's own state, not only that a
+call returned:
 
   terminal   New Tab opens a terminal tab in the shown workspace
   echo       a command typed into that terminal runs in its shell and its output is on screen
   split      Split Right adds a pane beside it
   chromium   a page served on 127.0.0.1 loads in a Chromium tab (title and URL)
   webkit     the same page loads in a WebKit tab
+  markdown   a Markdown file opened in the shown pane (file.open) renders its content (its page's DOM holds it)
+  diff       the diff viewer opened there on a git repo (openDiffViewer) renders its change (the same)
   palette    the command palette finds Settings
   settings   Settings opens
   sidebar    the sidebar hides and shows again
-  close      Close Tab removes the WebKit tab
+  close      Close Tab removes the selected tab (the diff viewer)
   home       Home shows again
   alive      the app answers a ping in under 2 s after all of it
   quit       Quit ends the app with status 0 within 30 s
@@ -24,6 +27,11 @@ step's result in the app's own state, not only that a call returned:
 A screenshot after each step (shot-<n>-<step>.png) and a screen recording of the whole session
 (session.mov) are evidence, never the verdict (screencapture may lack the Screen Recording grant).
 The report (report.json "journey") lists every step with its detail.
+
+markdown and diff read the viewer page's DOM node count with renderers.profile, which a release build
+serves only with the hidden CMUXPageProfiler default: the app is launched with -CMUXPageProfiler YES (the
+argument domain; nothing is written). A viewer that only draws its frame, the blank-page class of bug
+(the page's config call fails, its script throws, a chunk is missing), stays far under the bound.
 
 Usage: stable_next_ui_journey.py --dmg DMG|--app APP --out DIR [--seconds S] [--startup-timeout S]
 Exit 0: every step passed and the app never crashed. 1: a step failed or the app crashed.
@@ -43,6 +51,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("fresh_home_launch_smoke", HERE / "fresh_home_launch_smoke.py")
@@ -54,6 +63,16 @@ ECHO_OUTPUT = "cmux-stable-42"
 # The typed command holds $((6*7)), never "-42": only the shell's output matches.
 ECHO_COMMAND = "echo cmux-stable-$((6*7))"
 STEP_TIMEOUT = 45.0
+# The viewer fixtures and the DOM node counts they must reach. Measured on 1.0.0-nightly.4680110030101
+# (cmux-lawrence-2, renderers.profile Nodes): the markdown page holds 67 nodes for an empty file and 868 to 935
+# for these 200 items; the diff page 131 for a clean repo, 1294 for a 1-line change and 1397 to 2819 for this
+# 120-line one (it draws only the rows its pane shows). A page whose script never ran holds fewer still.
+MARKDOWN_ITEMS = 200
+MARKDOWN_MIN_NODES = 400
+DIFF_LINES = 120
+DIFF_MIN_NODES = 600
+VIEWER_TIMEOUT = 60.0
+PROFILER_ARGS = ["-CMUXPageProfiler", "YES"]
 RECORD_SECONDS = 600
 
 
@@ -189,6 +208,72 @@ class Journey:
         state = self.call("browser.page.state")
         return state if state.get("title") == TITLE and str(state.get("url", "")).startswith(url) else None
 
+    def viewer_nodes(self, host: str) -> dict | None:
+        """The newest shown cmux-page://HOST/ page and its DOM node count, once one is shown."""
+        listed = self.call("renderers.list", {"interval_ms": 0})
+        pages = [p for p in listed.get("pages") or [] if isinstance(p, dict)
+                 and str(p.get("url", "")).startswith(f"cmux-page://{host}/") and not p.get("hidden")]
+        if not pages:
+            return None
+        page = max(pages, key=lambda p: int(p.get("browser") or 0))
+        profile = self.call("renderers.profile", {"browser": page.get("browser")}, timeout=50)
+        nodes = (profile.get("metrics") or {}).get("Nodes")
+        return {"browser": page.get("browser"), "url": page.get("url"), "nodes": nodes,
+                "error": profile.get("error")}
+
+    def open_in_shown_pane(self, action: str, args: dict) -> dict:
+        """Runs ACTION in the pane the shown workspace selects last (the File menu's and the pane toolbar's path).
+
+        An explicit pane, because the launched app need not hold a focused pane (no key window): `cmux open` with
+        no pane then answers \"opened\" and opens nothing (seen on cmux-lawrence-2, 1.0.0-nightly.4680110030101)."""
+        panes = self.shown_panes()
+        if not panes:
+            return {"error": "no shown pane"}
+        params = {"action": action, "args": args, "focus": True, "wait": True, "target": "pane:" + str(panes[-1].get("id"))}
+        return self.call("action.run", params, timeout=STEP_TIMEOUT)
+
+    def viewer_step(self, name: str, host: str, opened: dict, minimum: int) -> None:
+        """Passes once the viewer's DOM holds at least MINIMUM nodes; the last reading is the detail."""
+        last: dict = {}
+
+        def rendered():
+            reading = self.viewer_nodes(host)
+            if reading is not None:
+                last.clear()
+                last.update(reading)
+            return reading if reading and isinstance(reading.get("nodes"), (int, float)) and reading["nodes"] >= minimum else None
+
+        done = self.wait(rendered, VIEWER_TIMEOUT, every=1.0) if "error" not in opened else None
+        detail = {"open": opened, "min_nodes": minimum, "page": last or None}
+        if not done:  # what was there instead: every renderer page, and the selected tabs
+            listed = self.call("renderers.list", {"interval_ms": 0})
+            detail["pages"] = [{k: p.get(k) for k in ("browser", "url", "hidden")} for p in listed.get("pages") or []
+                               if isinstance(p, dict)] or listed.get("error")
+            detail["selected"] = [{k: t.get(k) for k in ("id", "kind", "page", "title", "url")} for t in self.selected_tabs()]
+        self.step(name, bool(done), detail)
+
+    def viewer_fixtures(self) -> tuple[Path, Path]:
+        """A Markdown file of MARKDOWN_ITEMS items and a git repo with DIFF_LINES changed lines."""
+        root = Path(self.env["TMPDIR"]) / "viewers"
+        repo = root / "repo"
+        repo.mkdir(parents=True, exist_ok=True)
+        doc = root / "stable-journey.md"
+        doc.write_text("# cmux stable journey\n\n" + "".join(f"- item {i}\n" for i in range(MARKDOWN_ITEMS)), encoding="utf-8")
+        git = ["git", "-C", str(repo), "-c", "user.email=journey@cmux.invalid", "-c", "user.name=journey",
+               "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"]
+        (repo / "a.txt").write_text("".join(f"line {i}\n" for i in range(DIFF_LINES)), encoding="utf-8")
+        for argv in (["init", "-q"], ["add", "a.txt"], ["commit", "-qm", "init"]):
+            # Its own session, so a timeout stops git and anything it started (tests/test_ci_timeout_kills_tree.py).
+            process = subprocess.Popen(git + argv, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       start_new_session=True)
+            try:
+                process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        (repo / "a.txt").write_text("".join(f"changed line {i}\n" for i in range(DIFF_LINES)), encoding="utf-8")
+        return doc, repo
+
     def terminal_id(self, before: set[str]) -> str | None:
         code, text = self.cmux("terminal", "list", "--json")
         if code != 0:
@@ -250,6 +335,10 @@ class Journey:
         finally:
             server.shutdown()
 
+        doc, repo = self.viewer_fixtures()
+        self.viewer_step("markdown", "cmux.markdown", self.open_in_shown_pane("file.open", {"path": str(doc)}), MARKDOWN_MIN_NODES)
+        self.viewer_step("diff", "cmux.diff", self.open_in_shown_pane("openDiffViewer", {"path": str(repo)}), DIFF_MIN_NODES)
+
         # palette.query needs a scope; a ranked row's own title must name Settings (the reply echoes the
         # query, so matching the whole reply would pass with no row at all).
         found = self.call("palette.query", {"scope": "root", "query": "Settings", "limit": 8})
@@ -306,4 +395,5 @@ login_keychain = smoke.login_keychain
 if __name__ == "__main__":
     smoke.AFTER_RENDER = journey
     smoke.PREPARE_HOME = login_keychain
+    smoke.LAUNCH_ARGS = PROFILER_ARGS
     sys.exit(smoke.main())
