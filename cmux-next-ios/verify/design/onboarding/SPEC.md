@@ -366,6 +366,9 @@ from your Macs. The TestFlight build can."); setup does not.
 
 - Plan the step only if `BuildCapabilities.current.push` is true **and**
   `UNUserNotificationCenter` reports `.notDetermined`. Otherwise skip it.
+  DEBUG builds plan it without `push` too (Aziz 2026-12-01: keep this page), so
+  dev builds walk the same setup as TestFlight; they still never register for a
+  push token.
 - Gate `registerForRemoteNotifications()` on `push`, as Settings does.
 - Copy is fine. Use the setup page style (see 8).
 

@@ -111,5 +111,21 @@ import Testing
             #expect(page.hasImage, "missing \(page.image)")
         }
     }
+
+    /// Continue moves page by page and leaves from the last one, where Skip hides (Aziz 2026-12-01).
+    @Test func continueMovesToTheNextPageUntilTheLast() {
+        #expect(IntroTourPage.page(after: "terminal")?.id == "agent")
+        #expect(IntroTourPage.page(after: "agent")?.id == "chief")
+        #expect(IntroTourPage.page(after: "chief")?.id == "browser")
+        #expect(IntroTourPage.page(after: "browser") == nil)
+        #expect(IntroTourPage.page(after: nil) == nil)
+        #expect(IntroTourPage.page(after: "unknown") == nil)
+    }
+
+    /// One line shows under each screenshot; VoiceOver hears the page's name before it.
+    @Test func voiceOverHearsThePageNameWithItsLine() {
+        let terminal = IntroTourPage.all[0]
+        #expect(terminal.spoken == "Your terminals. Type, scroll back, stop a process.")
+    }
 }
 #endif

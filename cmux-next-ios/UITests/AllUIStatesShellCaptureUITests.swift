@@ -44,19 +44,19 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
                            ("onboarding-shell", 20)]),
             Scene(group: g, id: "setup-teams-loading", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"],
                   env: ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_MOCK_TEAMS_DELAY": "60"], signedIn: false, settle: 3) { app in
-                C.tap(app.buttons["setup.intro.continue"], "intro Continue")
+                C.tap(app.buttons["setup.intro.skip"], "intro Skip")
             },
             Scene(group: g, id: "setup-teams-choose", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"],
                   env: ["CMUX_MOBILE_MOCK_AUTH": "1"], signedIn: false, settle: 3) { app in
                 C.steps([
-                    { C.tap(app.buttons["setup.intro.continue"], "intro Continue") },
+                    { C.tap(app.buttons["setup.intro.skip"], "intro Skip") },
                     { C.wait(app.scrollViews["setup.teams.choose"], "team chooser") },
                 ])
             },
             Scene(group: g, id: "setup-create-team", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"],
                   env: ["CMUX_MOBILE_MOCK_AUTH": "1"], signedIn: false, settle: 3) { app in
                 C.steps([
-                    { C.tap(app.buttons["setup.intro.continue"], "intro Continue") },
+                    { C.tap(app.buttons["setup.intro.skip"], "intro Skip") },
                     { C.tap(C.any(app, "setup.teams.create"), "Create team row") },
                 ])
             },

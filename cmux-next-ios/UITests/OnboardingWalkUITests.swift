@@ -1,7 +1,7 @@
 import XCTest
 
 /// The whole first run in one launch, paced for a recording (`simctl io recordVideo`):
-/// Welcome, sign-in, the intro's strip swiped page by page, the space choice, Connect your
+/// Welcome, sign-in, the intro's strip (a swipe, then Continue page by page), the space choice, Connect your
 /// Mac (the Mac asks, then allows this iPhone), notifications, then Home. Dark, then light.
 /// Each stop is attached as `walk~~<look>~~<step>`.
 final class OnboardingWalkUITests: XCTestCase {
@@ -41,13 +41,17 @@ final class OnboardingWalkUITests: XCTestCase {
         XCTAssertTrue(tour.waitForExistence(timeout: 20), "intro\n\(app.debugDescription)")
         pause(1.8)
         shot("02-intro-terminal")
+        // A swipe to the second page, then Continue page by page; Continue on the last page
+        // (where Skip hides) leaves the strip.
+        let continueButton = app.buttons["setup.intro.continue"]
         for (index, page) in ["agent", "chief", "browser"].enumerated() {
-            tour.swipeLeft()
-            XCTAssertTrue(isCurrent(app.buttons["setup.intro.dot.\(page)"]), "a swipe shows \(page)")
+            if index == 0 { tour.swipeLeft() } else { continueButton.tap() }
+            XCTAssertTrue(isCurrent(app.buttons["setup.intro.dot.\(page)"]), "\(index == 0 ? "a swipe" : "Continue") shows \(page)")
             pause(1.6)
             shot(String(format: "%02d-intro-%@", index + 3, page))
         }
-        app.buttons["setup.intro.continue"].tap()
+        XCTAssertFalse(app.buttons["setup.intro.skip"].exists, "no Skip on the last page")
+        continueButton.tap()
 
         let manaflow = app.buttons["Manaflow"]
         XCTAssertTrue(manaflow.waitForExistence(timeout: 15), "space choice\n\(app.debugDescription)")

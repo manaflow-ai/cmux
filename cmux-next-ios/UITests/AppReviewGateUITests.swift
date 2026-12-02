@@ -104,7 +104,7 @@ final class AppReviewGateUITests: XCTestCase {
             if app.buttons["setup.intro.continue"].exists {
                 seen.append("intro")
                 capture("onboarding-\(step)-intro", app)
-                app.buttons["setup.intro.continue"].tap()
+                app.leaveIntro()
                 _ = app.buttons["setup.intro.continue"].waitForNonExistence(timeout: 5)
             } else if app.scrollViews["setup.teams.choose"].exists, app.buttons["Manaflow"].exists {
                 seen.append("team")

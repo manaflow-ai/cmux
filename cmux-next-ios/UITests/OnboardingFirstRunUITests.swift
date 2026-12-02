@@ -48,7 +48,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             // leave before looking again, so a second tap never lands mid-push.
             if app.buttons["setup.intro.continue"].exists {
                 seen.append("intro")
-                app.buttons["setup.intro.continue"].tap()
+                app.leaveIntro()
                 _ = app.buttons["setup.intro.continue"].waitForNonExistence(timeout: 5)
             } else if app.scrollViews["setup.teams.choose"].exists, app.buttons["Manaflow"].exists {
                 seen.append("team")
@@ -72,7 +72,8 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         attachShot(group: "flow", id: "home-after-setup", look: .dark, miss: nil)
     }
 
-    /// The intro is a strip of pages: a swipe moves to the next screenshot, and a dot moves to its page.
+    /// The intro is a strip of pages: a swipe moves to the next screenshot, Continue moves to the
+    /// next page, and a dot moves to its page. Continue leaves from the last page, where Skip hides.
     @MainActor
     func testFlowIntroStripPages() {
         let app = launch(Self.firstRun)
@@ -81,13 +82,42 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         XCTAssertTrue(tour.waitForExistence(timeout: 20), "intro strip\n\(app.debugDescription)")
         let first = app.buttons["setup.intro.dot.terminal"]
         XCTAssertTrue((first.value as? String)?.hasPrefix("Current page") == true, "the strip opens on its first page: \(String(describing: first.value))")
+        XCTAssertTrue(app.buttons["setup.intro.skip"].waitForExistence(timeout: 5), "Skip shows on the first page")
         tour.swipeLeft()
         let agent = app.buttons["setup.intro.dot.agent"]
         XCTAssertTrue(waitForValue(agent, prefix: "Current page"), "a swipe moves to the second page: \(String(describing: agent.value))")
         attachShot(group: "flow", id: "intro-after-swipe", look: .dark, miss: nil)
+        let continueButton = app.buttons["setup.intro.continue"]
+        continueButton.tap()
+        XCTAssertTrue(waitForValue(app.buttons["setup.intro.dot.chief"], prefix: "Current page"), "Continue moves to the next page")
+        XCTAssertFalse(app.scrollViews["setup.teams.choose"].exists, "Continue stays on the strip before its last page")
+        attachShot(group: "flow", id: "intro-after-continue", look: .dark, miss: nil)
         app.buttons["setup.intro.dot.browser"].tap()
         XCTAssertTrue(waitForValue(app.buttons["setup.intro.dot.browser"], prefix: "Current page"), "a dot moves to its page")
-        XCTAssertTrue(app.buttons["setup.intro.continue"].isHittable, "Continue stays on every page")
+        XCTAssertTrue(app.buttons["setup.intro.skip"].waitForNonExistence(timeout: 5), "Skip hides on the last page")
+        attachShot(group: "flow", id: "intro-last-page", look: .dark, miss: nil)
+        continueButton.tap()
+        XCTAssertTrue(app.scrollViews["setup.teams.choose"].waitForExistence(timeout: 10),
+                      "Continue on the last page leaves the strip for the next step\n\(app.debugDescription)")
+    }
+
+    /// Skip leaves the strip from its first page for the next planned step (Aziz 2026-12-01).
+    @MainActor
+    func testFlowIntroSkip() {
+        let app = launch(Self.firstRun)
+        defer { app.terminate() }
+        let skip = app.buttons["setup.intro.skip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 20), "Skip on the intro\n\(app.debugDescription)")
+        XCTAssertTrue((app.buttons["setup.intro.dot.terminal"].value as? String)?.hasPrefix("Current page") == true,
+                      "Skip from the first page")
+        skip.tap()
+        XCTAssertTrue(app.scrollViews["setup.teams.choose"].waitForExistence(timeout: 10),
+                      "Skip opens the next planned step\n\(app.debugDescription)")
+        // The intro's controls stay in the tree while it slides out.
+        XCTAssertTrue(app.buttons["setup.intro.continue"].waitForNonExistence(timeout: 5), "the strip left")
+        attachShot(group: "flow", id: "intro-after-skip", look: .dark, miss: nil)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["setup.intro.continue"].waitForExistence(timeout: 10), "Back returns to the strip")
     }
 
     /// Connect your Mac offers Continue only once a Mac in the space allows this iPhone; while the
@@ -245,9 +275,22 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             Scene(group: g, id: "intro-ax-text", args: Self.firstRun + Self.axText, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.wait(app.buttons["setup.intro.continue"], "intro")
             },
-            Scene(group: g, id: "team-after-continue", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "intro-after-continue", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(app.buttons["setup.intro.continue"], "intro Continue") },
+                    { self.waitForValue(app.buttons["setup.intro.dot.agent"], prefix: "Current page") ? nil : "Continue did not move to the second page" },
+                ])
+            },
+            Scene(group: g, id: "team-after-skip", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
+                C.steps([
+                    { C.tap(app.buttons["setup.intro.skip"], "intro Skip") },
+                    { C.wait(app.scrollViews["setup.teams.choose"], "team chooser") },
+                ])
+            },
+            Scene(group: g, id: "team-after-last-continue", args: Self.firstRun + ["-cmux-mobile-intro-page", "browser"], env: Self.mock,
+                  signedIn: false, settle: 3) { app in
+                C.steps([
+                    { C.tap(app.buttons["setup.intro.continue"], "intro Continue on the last page") },
                     { C.wait(app.scrollViews["setup.teams.choose"], "team chooser") },
                 ])
             },

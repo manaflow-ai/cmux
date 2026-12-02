@@ -104,8 +104,14 @@ public struct SetupFlow: View {
     /// Whether setup should ask for notifications: only a build that can
     /// receive pushes from the Macs, and only while the system has not asked.
     /// (Chief's local alerts ask in context, on the first message to Chief.)
+    /// A DEBUG build (a dev build on a phone, a simulator) asks without pushes
+    /// too, so it walks the same setup as the TestFlight and App Store builds,
+    /// which have them (Aziz 2026-12-01: keep this page); it gets Chief's local
+    /// alerts and never asks for a push token.
     public static func asksForNotifications() async -> Bool {
+        #if !DEBUG
         guard BuildCapabilities.current.push else { return false }
+        #endif
         return await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .notDetermined
     }
 
@@ -730,8 +736,8 @@ private struct PairMacCTAStyle: ButtonStyle {
 }
 
 /// Notification priming before the system prompt: real cmux notifications
-/// (`NotificationsShot`), what they are for, and the ask. Planned only for builds
-/// that can receive pushes, while the system has not asked yet.
+/// (`NotificationsShot`), what they are for, and the ask. Planned for builds
+/// that can receive pushes (and DEBUG builds), while the system has not asked yet.
 private struct NotificationsStep: View {
     let next: () -> Void
 

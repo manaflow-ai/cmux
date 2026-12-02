@@ -709,13 +709,15 @@ Each step is a full-screen page in a `NavigationStack` with a back circle; progr
 1. Intro, with no page title: a horizontally paged strip of real cmux screenshots (light
    and dark, from `OnboardingTourShotsUITests` on mock data; never a drawing), one per thing the
    phone does on the Mac: its terminals, its agent sessions, Chief and its browser. Each page is
-   the screenshot (radius 26 continuous, hairline `separator` stroke) over a semibold title and
-   one short line ("Your terminals" / "Type, scroll back, stop a process."). The next page peeks
-   in at the edge; dots under the strip mark the page and move to it on a tap. The current page's
-   title is the page's heading for VoiceOver (Aziz 2026-11-30: a title over the strip was
-   redundant). Primary
-   "Continue" on every page. At accessibility sizes the page scrolls and the screenshots keep a
-   readable height.
+   the screenshot (radius 26 continuous, hairline `separator` stroke) over one short line in
+   `rowTitle`, `label` ("Type, scroll back, stop a process."; Aziz 2026-12-01: a title and a
+   line were excessive). The next page peeks in at the edge; dots under the strip mark the page
+   and move to it on a tap. The current page's line is the page's heading for VoiceOver, said
+   with the page's name ("Your terminals. Type, scroll back, stop a process."; Aziz 2026-11-30:
+   a title over the strip was redundant). Primary "Continue" moves to the next page (VoiceOver
+   hears its line) and leaves the strip from the last one; "Skip" in the navigation bar
+   (trailing) leaves it from any other page for the next planned step (Aziz 2026-12-01). At
+   accessibility sizes the page scrolls and the screenshots keep a readable height.
 2. Team (only if the user has 2+ teams and none chosen): list of `SidebarTeamRow`s, tap to pick.
    Zero teams: "Create your team" with a name field and the color/emoji editor inline.
 3. "Connect your Mac" (until a Mac in the chosen space has allowed this iPhone): the welcome
@@ -731,9 +733,11 @@ Each step is a full-screen page in a `NavigationStack` with a back circle; progr
    (text) until a Mac allows the phone, then "Continue" (primary), so the app is ready to use when
    setup ends; Continue focuses a Mac that allowed the phone (the focused one when it did), and
    VoiceOver hears "<Mac> is ready" when the first one does.
-4. Notifications priming: a real screenshot of three cmux notifications in Notification Center
-   (`OnboardingPushes`, from `OnboardingPushShotUITests` on a simulator; never a drawing), radius
-   28 continuous, clipped, hairline `separator` stroke. Title "See what needs you, as it happens",
+4. Notifications priming (while the system has not asked; on a build with pushes, and on every
+   DEBUG build so dev builds walk the shipping setup, Aziz 2026-12-01): a real screenshot of
+   three cmux notifications in Notification Center (`OnboardingPushes`, from
+   `OnboardingPushShotUITests` on a simulator; never a drawing), radius 28 continuous, clipped,
+   hairline `separator` stroke. Title "See what needs you, as it happens",
    one line under it. Primary "Turn on notifications" (system prompt), "Not now".
 5. Plans (only on a build that sells plans, for an account on Free that can buy in the app):
    title "Keep agents running with your Mac closed" and one line, then a segmented Pro / Max

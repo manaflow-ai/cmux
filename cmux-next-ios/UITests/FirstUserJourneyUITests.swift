@@ -102,7 +102,7 @@ final class FirstUserJourneyUITests: XCTestCase {
             if app.buttons["setup.intro.continue"].exists {
                 seen.append("intro")
                 judge(cell, where: "onboarding/intro", step: "how cmux works page", app: app)
-                app.buttons["setup.intro.continue"].tap()
+                app.leaveIntro()
                 // The tapped page's controls stay in the tree while it slides out: wait for them
                 // to leave, so the next pass never taps the same page again mid-push.
                 _ = app.buttons["setup.intro.continue"].waitForNonExistence(timeout: 5)
