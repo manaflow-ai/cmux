@@ -32918,127 +32918,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ can’t use your camera and microphone: Camera and Microphone access are off for %2$@. Turn on %3$@ under Camera and under Microphone in System Settings › Privacy & Security."
+            "value": "%1$@ can’t use your camera and microphone: both are off for %2$@. Turn on %3$@ under Camera and Microphone in System Settings › Privacy & Security."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يمكن لـ %1$@ استخدام الكاميرا والميكروفون: الوصول إلى الكاميرا والميكروفون متوقف لـ %2$@. شغّل %3$@ ضمن الكاميرا وضمن الميكروفون في إعدادات النظام › الخصوصية والأمن."
+            "value": "لا يمكن لـ %1$@ استخدام الكاميرا والميكروفون: كلاهما متوقف لـ %2$@. شغّل %3$@ ضمن الكاميرا والميكروفون في إعدادات النظام › الخصوصية والأمن."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ ne može koristiti vašu kameru i mikrofon: pristup kameri i mikrofonu je isključen za %2$@. Uključite %3$@ pod Kamera i pod Mikrofon u Postavke sistema › Privatnost i sigurnost."
+            "value": "%1$@ ne može koristiti vašu kameru i mikrofon: oboje je isključeno za %2$@. Uključite %3$@ pod Kamera i Mikrofon u Postavke sistema › Privatnost i sigurnost."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ kan ikke bruge dit kamera og din mikrofon: Kamera- og mikrofonadgang er slået fra for %2$@. Slå %3$@ til under Kamera og under Mikrofon i Systemindstillinger › Anonymitet og sikkerhed."
+            "value": "%1$@ kan ikke bruge dit kamera og din mikrofon: Begge er slået fra for %2$@. Slå %3$@ til under Kamera og Mikrofon i Systemindstillinger › Anonymitet og sikkerhed."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ kann deine Kamera und dein Mikrofon nicht verwenden: Der Kamera- und Mikrofonzugriff ist für %2$@ deaktiviert. Aktiviere %3$@ unter „Kamera“ und unter „Mikrofon“ in Systemeinstellungen › Datenschutz & Sicherheit."
+            "value": "%1$@ kann deine Kamera und dein Mikrofon nicht verwenden: Beides ist für %2$@ deaktiviert. Aktiviere %3$@ unter „Kamera“ und „Mikrofon“ in Systemeinstellungen › Datenschutz & Sicherheit."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ no puede usar tu cámara ni tu micrófono: el acceso a la cámara y al micrófono está desactivado para %2$@. Activa %3$@ en Cámara y en Micrófono, en Ajustes del Sistema › Privacidad y seguridad."
+            "value": "%1$@ no puede usar tu cámara ni tu micrófono: ambos están desactivados para %2$@. Activa %3$@ en Cámara y Micrófono, en Ajustes del Sistema › Privacidad y seguridad."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ ne peut pas utiliser votre caméra et votre micro : l’accès à la caméra et au micro est désactivé pour %2$@. Activez %3$@ sous Caméra et sous Micro, dans Réglages Système › Confidentialité et sécurité."
+            "value": "%1$@ ne peut pas utiliser votre caméra et votre micro : les deux sont désactivés pour %2$@. Activez %3$@ sous Caméra et Micro, dans Réglages Système › Confidentialité et sécurité."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ non può usare la fotocamera e il microfono: l’accesso alla fotocamera e al microfono è disattivato per %2$@. Attiva %3$@ in Fotocamera e in Microfono, in Impostazioni di Sistema › Privacy e sicurezza."
+            "value": "%1$@ non può usare la fotocamera e il microfono: entrambi sono disattivati per %2$@. Attiva %3$@ in Fotocamera e Microfono, in Impostazioni di Sistema › Privacy e sicurezza."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ はカメラとマイクを使用できません: %2$@ のカメラとマイクへのアクセスがオフになっています。システム設定 › プライバシーとセキュリティ の「カメラ」と「マイク」で %3$@ をオンにしてください。"
+            "value": "%1$@ はカメラとマイクを使用できません: %2$@ ではどちらもオフになっています。システム設定 › プライバシーとセキュリティ の「カメラ」と「マイク」で %3$@ をオンにしてください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ មិនអាចប្រើកាមេរ៉ា និងមីក្រូហ្វូនរបស់អ្នកបានទេ៖ ការចូលប្រើកាមេរ៉ា និងមីក្រូហ្វូនត្រូវបានបិទសម្រាប់ %2$@។ បើក %3$@ នៅក្រោម កាមេរ៉ា និងនៅក្រោម មីក្រូហ្វូន ក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព។"
+            "value": "%1$@ មិនអាចប្រើកាមេរ៉ា និងមីក្រូហ្វូនរបស់អ្នកបានទេ៖ ទាំងពីរត្រូវបានបិទសម្រាប់ %2$@។ បើក %3$@ នៅក្រោម កាមេរ៉ា និង មីក្រូហ្វូន ក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@에서 카메라와 마이크를 사용할 수 없습니다: %2$@의 카메라 및 마이크 접근이 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안의 카메라와 마이크에서 %3$@을(를) 켜세요."
+            "value": "%1$@에서 카메라와 마이크를 사용할 수 없습니다: %2$@에 대해 둘 다 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안의 카메라와 마이크에서 %3$@을(를) 켜세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ kan ikke bruke kameraet og mikrofonen din: Kamera- og mikrofontilgang er slått av for %2$@. Slå på %3$@ under Kamera og under Mikrofon i Systeminnstillinger › Personvern og sikkerhet."
+            "value": "%1$@ kan ikke bruke kameraet og mikrofonen din: Begge er slått av for %2$@. Slå på %3$@ under Kamera og Mikrofon i Systeminnstillinger › Personvern og sikkerhet."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ nie może użyć kamery ani mikrofonu: dostęp do kamery i mikrofonu jest wyłączony dla %2$@. Włącz %3$@ w sekcjach Kamera i Mikrofon w Ustawieniach systemowych › Prywatność i ochrona."
+            "value": "%1$@ nie może użyć kamery ani mikrofonu: dostęp do obu jest wyłączony dla %2$@. Włącz %3$@ w sekcjach Kamera i Mikrofon w Ustawieniach systemowych › Prywatność i ochrona."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ não pode usar sua câmera e seu microfone: o acesso à câmera e ao microfone está desativado para %2$@. Ative %3$@ em Câmera e em Microfone, em Ajustes do Sistema › Privacidade e Segurança."
+            "value": "%1$@ não pode usar sua câmera e seu microfone: ambos estão desativados para %2$@. Ative %3$@ em Câmera e Microfone, em Ajustes do Sistema › Privacidade e Segurança."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ не может использовать камеру и микрофон: доступ к камере и микрофону для %2$@ выключен. Включите %3$@ в разделах «Камера» и «Микрофон» в Системных настройках › Конфиденциальность и безопасность."
+            "value": "%1$@ не может использовать камеру и микрофон: для %2$@ они выключены. Включите %3$@ в разделах «Камера» и «Микрофон» в Системных настройках › Конфиденциальность и безопасность."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ ใช้กล้องและไมโครโฟนของคุณไม่ได้: การเข้าถึงกล้องและไมโครโฟนปิดอยู่สำหรับ %2$@ เปิด %3$@ ในส่วนกล้องและส่วนไมโครโฟนของการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย"
+            "value": "%1$@ ใช้กล้องและไมโครโฟนของคุณไม่ได้: ทั้งสองปิดอยู่สำหรับ %2$@ เปิด %3$@ ในส่วนกล้องและไมโครโฟนของการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ kameranızı ve mikrofonunuzu kullanamıyor: %2$@ için kamera ve mikrofon erişimi kapalı. Sistem Ayarları › Gizlilik ve Güvenlik altındaki Kamera ve Mikrofon bölümlerinde %3$@ seçeneğini açın."
+            "value": "%1$@ kameranızı ve mikrofonunuzu kullanamıyor: %2$@ için ikisi de kapalı. Sistem Ayarları › Gizlilik ve Güvenlik altındaki Kamera ve Mikrofon bölümlerinde %3$@ seçeneğini açın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ не може використовувати камеру й мікрофон: доступ до камери й мікрофона для %2$@ вимкнено. Увімкніть %3$@ у розділах «Камера» і «Мікрофон» у Системних параметрах › Приватність і безпека."
+            "value": "%1$@ не може використовувати камеру й мікрофон: для %2$@ їх вимкнено. Увімкніть %3$@ у розділах «Камера» і «Мікрофон» у Системних параметрах › Приватність і безпека."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ không thể dùng camera và micrô của bạn: Quyền truy cập camera và micrô đang tắt cho %2$@. Bật %3$@ trong mục Camera và mục Micrô của Cài đặt hệ thống › Quyền riêng tư & Bảo mật."
+            "value": "%1$@ không thể dùng camera và micrô của bạn: Cả hai đang tắt cho %2$@. Bật %3$@ trong mục Camera và Micrô của Cài đặt hệ thống › Quyền riêng tư & Bảo mật."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 无法使用你的摄像头和麦克风：%2$@ 的摄像头和麦克风访问权限已关闭。请在“系统设置 › 隐私与安全性”的“摄像头”和“麦克风”中打开 %3$@。"
+            "value": "%1$@ 无法使用你的摄像头和麦克风：%2$@ 的这两项权限均已关闭。请在“系统设置 › 隐私与安全性”的“摄像头”和“麦克风”中打开 %3$@。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 無法使用你的相機和麥克風：%2$@ 的相機和麥克風取用權限已關閉。請在「系統設定 › 隱私權與安全性」的「相機」和「麥克風」中開啟 %3$@。"
+            "value": "%1$@ 無法使用你的相機和麥克風：%2$@ 的這兩項權限皆已關閉。請在「系統設定 › 隱私權與安全性」的「相機」和「麥克風」中開啟 %3$@。"
           }
         }
       }

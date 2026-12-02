@@ -23,7 +23,7 @@ extension Strings {
                    bundle: .localizedModule)
         case .cameraAndMicrophone:
             String(localized: "browser.devices.helperCameraAndMicrophoneDenied",
-                   defaultValue: "\(origin) can’t use your camera and microphone: Camera and Microphone access are off for \(helper). Turn on \(helper) under Camera and under Microphone in System Settings › Privacy & Security.",
+                   defaultValue: "\(origin) can’t use your camera and microphone: both are off for \(helper). Turn on \(helper) under Camera and Microphone in System Settings › Privacy & Security.",
                    bundle: .localizedModule)
         }
     }
