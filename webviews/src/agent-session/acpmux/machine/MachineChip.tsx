@@ -118,6 +118,7 @@ function machineName(where: MachineChipWhere, t: Translate): string {
 }
 
 function StateDot({ state }: { state: MachineChipState }) {
+  if (state === "ready") return null;
   return <span className="acpmux-machine-chip-dot" data-dot={machineChipDot(state)} aria-hidden="true" />;
 }
 
@@ -237,8 +238,7 @@ export function MachineChipView({
           aria-haspopup="menu"
         >
           <span className="acpmux-machine-chip-icon">
-            <EnvironmentIcon kind={where.kind} name={name} />
-            <StateDot state={state} />
+            {state === "ready" ? <EnvironmentIcon kind={where.kind} name={name} /> : <StateDot state={state} />}
           </span>
           <span className="acpmux-session-info-row__name">{name}</span>
           <span className="acpmux-session-info-row__end" data-machine-kind={where.kind}>
@@ -256,8 +256,7 @@ export function MachineChipView({
           aria-haspopup="menu"
         >
           <span className="acpmux-machine-chip-icon">
-            <EnvironmentIcon kind={where.kind} name={name} />
-            <StateDot state={state} />
+            {state === "ready" ? <EnvironmentIcon kind={where.kind} name={name} /> : <StateDot state={state} />}
           </span>
           <span className="acpmux-machine-chip-name">{name}</span>
           {word && <span className="acpmux-machine-chip-state">{word}</span>}

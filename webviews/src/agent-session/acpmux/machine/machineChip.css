@@ -88,18 +88,14 @@
 .acpmux-machine-chip-icon {
   position: relative;
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
 }
 /* Only the name gives way when the chip is short of room: the icon, the state word and the chevron
    keep their size, so a long name never squeezes them. */
 .acpmux-machine-chip > :is(.acpmux-machine-chip-state, svg) {
   flex: none;
-}
-.acpmux-machine-chip-icon > .acpmux-machine-chip-dot {
-  position: absolute;
-  inset-inline-end: calc(-1 * var(--grid-half-step));
-  bottom: calc(var(--grid-half-step) / -2);
-  box-shadow: 0 0 0 1.5px var(--agent-bg, transparent);
 }
 .acpmux-machine-chip-name {
   min-width: 0;
