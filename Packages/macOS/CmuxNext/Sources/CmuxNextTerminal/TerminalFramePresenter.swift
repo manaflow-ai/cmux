@@ -109,7 +109,7 @@ final class TerminalFramePresenter {
         func holdsForProgram(_ state: ghostty_host_frame_e, of view: TerminalSurfaceView, at epoch: UInt64) -> Bool {
             guard state == GHOSTTY_HOST_FRAME_READY else { return false }
             // A split's, close's, zoom's or unzoom's move: to its end, however long the program takes.
-            if TerminalFramePresenter.ridesCommitMotion(view) { return true }
+            if TerminalFramePresenter.holdsForCommitMotion(view, requested: self.epoch, at: epoch) { return true }
             guard holdTicks > 0 else { return false }
             if view.gridReports.isWaiting { return true }
             let sent = max(sentEpoch, view.frameOwnership.gridSentEpoch ?? sentEpoch)

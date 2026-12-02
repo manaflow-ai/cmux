@@ -61,7 +61,13 @@ struct TerminalCommitMotionRepaintHoldTests {
         var ink: [Double] = []
     }
 
-    /// Applies `screens` with the commit motion on and steps it to its end, recording p2's presents and on-screen frames.
+    /// Whether `screen`'s split, close, zoom or unzoom motion runs: its own clock, which ends it (``PaneCommitMotion``
+    /// `finish()`). Core Animation drops the layers' moves on wall-clock time, so a stepped motion can have none left
+    /// while its time still runs.
+    static func moves(_ screen: ScreenContentView) -> Bool { screen.zoomDim.motion.inFlight }
+
+    /// Applies `screens` with the commit motion on and steps it to its end, recording p2's presents and on-screen frames,
+    /// then waits for p2's new size to show.
     static func run(_ rig: Frames.PaneScreen, to screens: [LayoutScreen]) async throws -> Motion {
         let screen = try #require(rig.root.screenViews.values.first, "SETUP: the rig's screen has no view")
         let p2 = rig.sessions[1].surfaceView
@@ -72,7 +78,7 @@ struct TerminalCommitMotionRepaintHoldTests {
         presenter.presentingHook = { [unowned screen] view, state in
             guard view === p2, let asked = view.frameOwnership.inFlight, asked != before else { return }
             if motion.gridAtFirstPresent == nil { motion.gridAtFirstPresent = .some(owner.reports.withLock { $0.last?.grid }) }
-            guard state == GHOSTTY_HOST_FRAME_READY, PaneCommitMotionTests.inFlight(screen) else { return }
+            guard state == GHOSTTY_HOST_FRAME_READY, Self.moves(screen) else { return }
             motion.sizeOnly.append("\(Frames.text(view.bounds.size)) -> \(Frames.text(asked))")
         }
         defer { presenter.presentingHook = nil }
@@ -80,16 +86,19 @@ struct TerminalCommitMotionRepaintHoldTests {
         rig.model.apply(screens: screens)
         rig.root.syncWithModel()
         _ = await Frames.stepFrame(rig)
-        try #require(PaneCommitMotionTests.inFlight(screen), "SETUP: the change showed in one frame (no motion)")
+        try #require(Self.moves(screen), "SETUP: the change showed in one frame (no motion)")
         var frames = 1
-        while PaneCommitMotionTests.inFlight(screen), frames < 240 {
+        while Self.moves(screen), frames < 240 {
             if p2.frameOwnership.inFlight != nil, p2.hostFrame(present: false) == GHOSTTY_HOST_FRAME_READY { motion.drewSizeOnly = true }
             if let ink = ink(p2.presentedFrame) { motion.ink.append(ink) }
             _ = await Frames.stepFrame(rig)
             await Frames.refreshOfTime()
             frames += 1
         }
-        try #require(!PaneCommitMotionTests.inFlight(screen), "SETUP: the motion ran \(frames) frames and did not end")
+        try #require(!Self.moves(screen), "SETUP: the motion ran \(frames) frames and did not end")
+        // The hold ends with the motion: the new size shows at the next refreshes, repaint or not.
+        let shown = await Frames.commits(rig, seconds: 2) { _ in p2.bounds.size != before && Frames.showsItsOwnFrame(rig.sessions[1]) }
+        try #require(shown, "p2 kept its size before the change, \(Frames.text(p2.bounds.size)), after the motion ended")
         return motion
     }
 
@@ -150,7 +159,7 @@ struct TerminalCommitMotionRepaintHoldTests {
 
     /// A program that erases its screen at each new grid and has not repainted (Claude Code on the primary screen, or a
     /// full-screen program on the alternate one) keeps its last whole picture on screen to the zoom's end, and the new size
-    /// shows then, repaint or not.
+    /// shows then, repaint or not (``run(_:to:)``).
     @Test(arguments: [false, true])
     func aZoomedTerminalWhoseProgramErasesItsScreenStaysOnScreenToTheMotionsEnd(alternate: Bool) async throws {
         let program = Eraser()
@@ -168,9 +177,6 @@ struct TerminalCommitMotionRepaintHoldTests {
         program.arm()
         let inkBefore = try #require(Self.ink(p2.presentedFrame), "SETUP: p2 shows no frame")
         try #require(inkBefore > 0.005, "SETUP: p2's picture has no text (\(inkBefore))")
-        let before = p2.bounds.size
-        let presenter = TerminalFramePresenter.forWindow(rig.window)
-        let holdsBefore = presenter.stats.motionHolds
 
         let motion = try await Self.run(rig, to: Self.zoomed("p2"))
         try #require(motion.drewSizeOnly, "SETUP: Ghostty drew no frame of p2's new size only in the motion")
@@ -179,9 +185,5 @@ struct TerminalCommitMotionRepaintHoldTests {
                 "p2 showed an empty terminal in \(blank.count) of the zoom's \(motion.ink.count) frames (text \(blank.prefix(6).map { "frame \($0.offset + 1): \($0.element)" }), \(inkBefore) before the zoom)")
         #expect(motion.sizeOnly.isEmpty,
                 "the zoom showed p2's erased screen (a frame of its new size only) in its motion \(motion.sizeOnly.count) times: \(motion.sizeOnly.prefix(6))")
-        #expect(presenter.stats.motionHolds > holdsBefore, "no frame of p2's new size waited in the motion")
-        // The hold never outlives the motion.
-        let shown = await Frames.commits(rig, seconds: 2) { _ in p2.bounds.width > before.width + 1 }
-        #expect(shown, "p2 kept its size before the zoom, \(Frames.text(p2.bounds.size)), after the motion ended")
     }
 }

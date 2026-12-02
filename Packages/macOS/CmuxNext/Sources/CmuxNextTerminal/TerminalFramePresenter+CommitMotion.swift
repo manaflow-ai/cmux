@@ -18,4 +18,14 @@ extension TerminalFramePresenter {
     static func ridesCommitMotion(_ view: TerminalSurfaceView) -> Bool {
         (view.superview as? TerminalHostView)?.ridesCommitMotion == true
     }
+
+    /// Refreshes from its request a riding terminal's frame of its new size only waits at most: well past a zoom's
+    /// motion (about a third of a second), so the motion's end shows it. A motion whose end never came (its frame ticks
+    /// stopped) never keeps the terminal at its old size: a program that does not redraw never stops a resize.
+    static let commitMotionHoldTicks: UInt64 = 90
+
+    /// Whether `view`'s frame of its new size only, requested in refresh `requested`, waits in refresh `epoch`.
+    static func holdsForCommitMotion(_ view: TerminalSurfaceView, requested: UInt64, at epoch: UInt64) -> Bool {
+        ridesCommitMotion(view) && epoch &- requested < commitMotionHoldTicks
+    }
 }
