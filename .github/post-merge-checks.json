@@ -364,6 +364,10 @@
       "kind": "publish",
       "why": "a push only registers this dispatch-only log reader; its job skips"
     },
+    "cmux-next-degenerate-lab-seed.yml": {
+      "kind": "publish",
+      "why": "publishes the degenerate lab's release cargo build to R2 (next-cache-writer) on a base push, at most once per 12 h window; a cache seed, not a verdict"
+    },
     "rivals-nightly.yml": {
       "kind": "publish",
       "why": "benches shipped rival apps on a fleet Mac, a probe of live systems"
