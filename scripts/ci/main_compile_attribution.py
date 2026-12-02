@@ -60,10 +60,8 @@ from pathlib import Path
 from typing import Iterable, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import glaeda_log  # noqa: E402
 from guard_attribution import (  # noqa: E402
     GitHub,
-    RateLimited,
     Writer,
     code,
     fence,
@@ -206,9 +204,7 @@ class Source:
         return self.gh.get(f"repos/{self.gh.repo}/actions/jobs/{job_id}")  # type: ignore[return-value]
 
     def log(self, job_id: int) -> str:
-        kept = glaeda_log.cached_job_log(self.gh.repo, job_id)  # this host's glaeda-gh kept it: no API call
-        return kept if kept is not None else str(
-            self.gh.request("GET", f"repos/{self.gh.repo}/actions/jobs/{job_id}/logs", text=True))
+        return str(self.gh.request("GET", f"repos/{self.gh.repo}/actions/jobs/{job_id}/logs", text=True))
 
 
 def wait_for_log(source: Source, job: Mapping, wait_seconds: float) -> str:
@@ -541,8 +537,6 @@ def render_culprit_comment(report: Mapping, brk: Mapping, culprit: Mapping, link
 
 def summary(report: Mapping) -> str:
     out = [f"## Main compile attribution: {report['state']} at `{short(report.get('newest_known'))}`", ""]
-    if report.get("deferred"):
-        out.append(f"Deferred: GitHub's quota is spent; the next run re-reads main. {report['deferred']}")
     if report.get("newest_run"):
         out.append(f"Newest known compile: {report['newest_run']}")
     for brk in report.get("breaks") or []:
@@ -595,20 +589,37 @@ def already_fixing(prs: Iterable[Mapping], culprit_pr: int, merged_at: str | Non
     return None
 
 
+def rate_limited(error: BaseException) -> bool:
+    """A read refused for the token's hourly budget (403 or 429 naming the rate limit)."""
+    text = str(error)
+    return bool(re.search(r": HTTP (403|429) ", text + " ")) and "rate limit" in text.lower()
+
+
+def skipped_report(head: str, error: BaseException) -> dict:
+    """No verdict: the read token's installation was out of calls (2026-11-30 22:48Z, cmux-bot at
+    12500 of 12500, run 46530261253 failed Analyze on main). The pass is skipped and keeps its last
+    state, as app_spend_mark.py's floor promises; the next run after the reset decides."""
+    print(f"::warning::compile attribution skipped: the read token is out of calls ({str(error)[:200]}); "
+          "the last state stands until the next run", file=sys.stderr)
+    report: dict = {"head": head, "state": "skipped", "newest_known": None, "newest_run": None,
+                    "breaks": [], "probes": [], "skipped": str(error)[:300]}
+    report["headline"] = headline(report)
+    return report
+
+
 def command_analyze(args: argparse.Namespace) -> int:
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-    gh = GitHub(os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"), token)
+    # READ_TOKEN: an App's, with its own budget; the analysis only reads.
+    gh = GitHub(os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"), token,
+                read_token=os.environ.get("READ_TOKEN") or "")
     head = args.head or git("rev-parse", "HEAD")
     try:
         report = analyze(Source(gh), gh, head, args.log_wait)
-    except RateLimited as error:
-        # The App's hour is spent (2026-11-30 23:43Z: 12500 of 12500). This job only reads, and the
-        # next Seed or probe completion re-derives main's state, so defer instead of turning main red.
-        report = {"state": "deferred", "headline": "report", "probes": [], "breaks": [],
-                  "newest_known": head, "deferred": str(error)[:300]}
-        print(f"::notice title=Compile attribution deferred::GitHub quota spent; the next run re-reads "
-              f"main. {str(error)[:200]}")
-    target = fix_target(report) if report["state"] != "deferred" else None
+    except RuntimeError as error:
+        if not rate_limited(error):
+            raise
+        report = skipped_report(head, error)
+    target = fix_target(report) if report["state"] != "skipped" else None
     if target:
         pull = gh.pull(int(target["culprit"]["pr"]))
         target["culprit"]["merged_at"] = pull.get("merged_at")
@@ -642,7 +653,7 @@ def command_analyze(args: argparse.Namespace) -> int:
             handle.write(f"probes={' '.join(report['probes'])}\n")
             handle.write(f"fix={'true' if fix and not fix.get('skip') else 'false'}\n")
     print(summary(report))
-    print(f"GitHub API calls: {gh.calls}")
+    print(f"GitHub API calls: {gh.calls} (read token: {gh.read_calls})")
     return 0
 
 

@@ -7,16 +7,17 @@
 # together and the Python line's X-RateLimit-Reset names that token's installation pool. It
 # never logs a header value besides those, a body, a flag value or a token.
 #
-# It stays on. Five windows (2026-11-05, 11-19, 11-22, 11-23, 11-28 12:00-20:00 UTC) each needed a PR to re-arm it
-# after a pool ran dry, and each switched off before the next spender showed up; jobs whose checkout lacked this
-# file read a copy pinned to 2026-11-21 that had expired, so they logged nothing in the 11-28 window (Leo,
-# 2026-11-29: "there's prob a lot more"). Every workflow now sets BASH_ENV (tests/test_ci_api_call_log_bootstrap.py
-# checks that). To switch it off without a PR, set the repository variable API_CALL_LOG to `off`: each workflow's
-# BASH_ENV reads it and loads nothing. Earlier windows: cmux-bot's pool (hq
+# It stays on. Six windows (2026-11-05, 11-19, 11-22, 11-23, 11-28 12:00-20:00, 11-29 06:00-14:00 UTC) each needed a
+# PR to re-arm it after a pool ran dry, and each switched off before the next spender showed up; jobs whose checkout
+# lacked this file read a copy pinned to 2026-11-21 that had expired, so they logged nothing in the 11-28 window
+# (Leo, 2026-11-29: "there's prob a lot more"). Every workflow now sets BASH_ENV
+# (tests/test_ci_api_call_log_bootstrap.py checks that). To switch it off without a PR, set the repository variable
+# API_CALL_LOG to `off`: each workflow's BASH_ENV reads it and loads nothing. Earlier windows: cmux-bot's pool (hq
 # docs/handbook/app-installation-spend-per-caller.md), the routing App installation 164690637, the repository's
 # GITHUB_TOKEN hour (about 8,000 calls an hour on 2026-11-21, ci-token-budget-sampler.yml).
 #
-# This file must never fail, never print, and never change what a step does. It does these things:
+# This file must never fail, never print, and never change what a step does (the gh shim may delay a call to keep
+# the GITHUB_TOKEN hour on pace; see the shim). It does these things:
 #   - puts scripts/ci/api_call_log/gh first on PATH, a shim that logs one line and execs the real gh with the same
 #     argv; the first call on each token also logs that token's hour (GET /rate_limit, which costs no quota);
 #   - puts sitecustomize.py on PYTHONPATH, which wraps http.client to log requests to api.github.com;

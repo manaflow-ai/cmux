@@ -115,9 +115,23 @@ def judge(current, previous):
             "verdict": "fail" if "fail" in verdicts else "unavailable" if "unavailable" in verdicts else "pass"}
 
 
-def report(args):
-    from nightly_next_artifact_check import fetch_url  # same 404 handling as the static canary
+def passing_verdict(builds, fetch, verdicts_url=train.VERDICTS):
+    """The newest candidate whose durable verdict passed and names a full commit."""
+    for build in builds:
+        body = fetch(f"{verdicts_url}/{build}.json")
+        if body is None:
+            continue
+        try:
+            doc = json.loads(body)
+        except ValueError:
+            continue
+        if (isinstance(doc, dict) and doc.get("build") == build and doc.get("verdict") == "pass"
+                and train.SHA_RE.match(str(doc.get("commit", "")))):
+            return doc
+    return None
 
+
+def report(args):
     try:
         tti = json.loads(args.tti.read_text())
         smoke = json.loads(args.tti.with_name("report.json").read_text()) if args.harness_outcome == "failure" else {}
@@ -130,8 +144,8 @@ def report(args):
         current["measurement_error"] = error
     candidates = sorted({b for b in args.earlier.split() if b.isdigit() and int(b) < int(args.build)}, key=int, reverse=True)
     try:
-        previous = train.passing_verdict(candidates, fetch_url)
-    except OSError as error:
+        previous = passing_verdict(candidates, train.http_get)  # None on 403/404
+    except (OSError, ValueError) as error:
         print(f"::warning::Could not read the previous passing canary verdict: {error}", file=sys.stderr)
         previous = None
     result = judge(current, previous)
