@@ -21,7 +21,6 @@ struct PNGEncodeCallSiteTests {
         "CmuxNextAgentPane/AttachmentSourceIcons.swift": "small source icon, encoded once and cached",
         "CmuxNextAgentPane/AgentPaneReplyLinks.swift": "favicon, cached per NSImage by AgentPaneFaviconPNGs (sync reply build)",
         "CmuxNextAgentPane/HarnessSymbolImages.swift": "SF Symbol, encoded once and cached",
-        "CmuxNextBrowser/UI/BrowserCookieImportCard.swift": "64 px app icon for a one-shot card",
         "CmuxNextMobileHost/PairingQRCode.swift": "one QR code when pairing opens",
         "CmuxNextNotifications/StatusNotificationImage.swift": "small status glyph, cached by key",
         "CmuxNextSidebar/Views/GroupEditor/GroupEditorSession.swift": "32 pt icon on an explicit user pick",
