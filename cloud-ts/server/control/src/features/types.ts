@@ -18,7 +18,12 @@ import type { SqlDb } from "../sql.ts";
 // server.ts or another feature; it uses only this interface.
 
 export type RouteRequest = Request & { params: Record<string, string> };
-export type RequestCtx = { principal: Principal | null; url: URL };
+export type RequestCtx = {
+  principal: Principal | null;
+  url: URL;
+  /** Set this request's idle timeout in seconds (0: none), for a long or streamed answer. Absent when the server has none. */
+  setIdleTimeout?(seconds: number): void;
+};
 export type RouteHandler = (req: RouteRequest, rc: RequestCtx) => Response | Promise<Response>;
 /** Key: "METHOD /path/:param". Plain handlers need a principal (401 without one). */
 export type Routes = Record<string, RouteHandler | { public: true; handler: RouteHandler }>;
