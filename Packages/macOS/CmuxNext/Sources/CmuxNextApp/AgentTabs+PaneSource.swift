@@ -40,9 +40,14 @@ import Foundation
     /// build can start a Chief host, the engine starts now, even with no agent pane open, and its
     /// address and a bearer stay current in the Chief home's endpoint file
     /// (``ChiefHome/engineEndpointFile``, the home the app passes as `CMUX_CHIEF_HOME`).
+    /// The home is the one the Chief host runs in (`HomeService`, `CMUX_CHIEF_HOME`), which
+    /// `LaunchIdentity.tag` names: the bundle id's tag first, then the shipped one. `build.tag` puts
+    /// the shipped tag first, so a copy whose bundle id carries another tag (a capture slot's
+    /// `<tag>.capslotN`) wrote the file into a home no host reads, and the Chief exited at once.
     private static func keepChiefEndpoint(_ host: EngineHost, build: BuildIdentity?, environment: [String: String]) {
         guard let engine = host.engine else { return }
-        let file = ChiefHome.resolve(tag: build?.tag, environment: environment).engineEndpointFile
+        let tag = ControlSocketPath.shared.bundleTag(build?.bundleID) ?? build?.tag
+        let file = ChiefHome.resolve(tag: tag, environment: environment).engineEndpointFile
         removeChiefEndpoint = engine.keepChiefEndpoint(file: file) {
             HomeBrainHost.canStart(environment: environment)
         }
