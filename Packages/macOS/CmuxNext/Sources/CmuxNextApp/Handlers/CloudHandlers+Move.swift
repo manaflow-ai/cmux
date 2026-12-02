@@ -6,7 +6,6 @@ import CmuxNextCloudPlace
 import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDesign
-import CmuxNextSettings
 import Foundation
 
 extension CloudHandlers {
@@ -48,19 +47,19 @@ extension CloudHandlers {
                 && services.agentTabs.gitLink?(tab)?.isLocal == true
         }
         bind(CloudMove.action, registry, reason: reason) { invocation in
-            if CloudMoveAsks.isAgent(invocation) { return try services.cloud.moveAsks.ask(invocation, services: services) }
+            if invocation.isAgentRun { return try services.cloud.moveAsks.ask(invocation, services: services) }
             try CloudMove(services: services).start(invocation, context: context)
         }
         bind(CloudBringBack.action, registry, reason: reason) { invocation in
-            guard !CloudMoveAsks.isAgent(invocation) else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
+            guard !invocation.isAgentRun else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
             try CloudBringBack(services: services).start(invocation, context: context)
         }
         bind(CloudTransferLocal.action, registry, reason: reason) { invocation in
-            guard !CloudMoveAsks.isAgent(invocation) else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
+            guard !invocation.isAgentRun else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
             try CloudTransferLocal(services: services).start(invocation, context: context)
         }
         bind(CloudBringBack.toMachine, registry, reason: reason) { invocation in
-            guard !CloudMoveAsks.isAgent(invocation) else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
+            guard !invocation.isAgentRun else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
             try CloudBringBack(services: services).start(invocation, context: context, toMachine: true)
         }
         bindSSHMove(into: registry, context: context)
@@ -76,7 +75,7 @@ extension CloudHandlers {
             // A cancel is never refused.
             let allowed: @MainActor () -> String? = { nil }, gated: @MainActor () -> String? = { reason() ?? CloudMoveStrings.placeOff(services.settings?.snapshot.experimentSwitches) }, modes = { services.settings?.snapshot.placeModes ?? [] }, perChat: @MainActor () -> String? = { reason() ?? (modes().isEmpty ? CloudMoveStrings.placeExperimentOff : nil) } // perChat: AutoCloud alone offers a chat's pick, Retry
             bind(id, registry, reason: cancels ? allowed : [AppServices.placeSet, AppServices.placeRetry].contains(id) ? perChat : gated) { invocation in
-                guard !CloudMoveAsks.isAgent(invocation), !invocation.viaControlSocket else { throw ActionFailure(message: CloudMoveStrings.placeIsPersons) }
+                guard !invocation.isAgentRun, !invocation.viaControlSocket else { throw ActionFailure(message: CloudMoveStrings.placeIsPersons) }
                 let tab = context.daemonTab(invocation)?.0.id, named = CloudPlaceDriver.named(invocation["sessions"]?.stringValue), row = CloudPlaceDriver.row(named)
                 switch id {
                 case AppServices.placeSet:
@@ -93,21 +92,7 @@ extension CloudHandlers {
                 }
             }
         }
-        // Session Info's AutoCloud slider (RFD 0072): the share of this computer Auto keeps free, a setting the daemon's
-        // reserve rule and Auto read. Person-only like the place controls: it decides when chats leave this Mac.
-        bind(AppServices.reserveSet, registry, reason: { nil }) { [weak registry] invocation in
-            guard !CloudMoveAsks.isAgent(invocation), !invocation.viaControlSocket else { throw ActionFailure(message: CloudMoveStrings.placeIsPersons) }
-            guard let settings = services.settings, let percent = invocation["percent"].flatMap({ $0.intValue ?? $0.stringValue.flatMap(Int.init) }),
-                  (0...100).contains(percent) else {
-                throw ActionFailure(message: CloudMoveStrings.placeModeRefused(invocation["percent"].map { "\($0)" }))
-            }
-            // A capturing caller (`action.run`) answers once the write applied; the daemon and the row read it from the file.
-            // task-owner: one settings write; ends with it.
-            registry?.trackOrReport(Task { @MainActor in
-                do { try await settings.set(.number(Double(percent)), at: CmuxConfigSnapshot.autoReservePath) } catch { return "\(error)" }
-                return nil
-            }, as: AppServices.reserveSet)
-        }
+        CloudReserveAction(settings: { services.settings }).bind(into: registry)
         // A chat that cannot move now (no first message yet) shows its rows disabled with why, and every run refuses with it.
         let refusal: @MainActor (ActionInvocation) -> String? = { CloudMove(services: services).refusal($0, context: context) }
         context.setTargetReason(CloudMove.action, refusal)
@@ -126,7 +111,7 @@ extension CloudHandlers {
             source == "chatMoveTargets" ? moveChoices : (previousSuggestions?(source) ?? [])
         }
         registry.bindEffect("agent.moveToMachine") { invocation in
-            guard !CloudMoveAsks.isAgent(invocation) else { return .refused(SSHChatMoveStrings.personOnly) }
+            guard !invocation.isAgentRun else { return .refused(SSHChatMoveStrings.personOnly) }
             guard let (tab, _) = context.daemonTab(invocation) else { return .done }
             let key = services.agentTabs.tabKey(of: tab)
             guard let acpmux = QuitAgents.environment(services), var record = services.agentTabs.record(for: key)?.record else { return .refused(SSHChatMoveStrings.failed) }
@@ -232,7 +217,6 @@ extension CloudPlaceFlows.Cargo {
 extension AppServices: CloudPlaceHost {
     static let placeSet: ActionID = "chatPlace.set"
     static let prioritySet: ActionID = "chatPriority.set"
-    static let reserveSet: ActionID = "cloudReserve.set"
     static let placeCancel: ActionID = "chatMove.cancel"
     static let placeRetry: ActionID = "chatMove.retry"
     static let placeEvacuate: ActionID = "cloudEvacuate"

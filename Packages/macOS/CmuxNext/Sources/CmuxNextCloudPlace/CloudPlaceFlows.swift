@@ -396,8 +396,7 @@ public final class CloudPlaceFlows {
     /// `machine`: the chat's machine id, whose AutoSize rows (RFD 0080 piece 4) `place.autosize` carries with
     /// `cmux.cloud.autosizeRows` on (default off); nil carries none.
     /// `modes`: the choices its control offers (`CmuxConfigSnapshot.placeModes`); nil leaves them out.
-    /// `reserveKeep`: the person's `cloud.autoReservePercent` (nil unset): with AutoCloud offered, `place.reserve` carries
-    /// Session Info's AutoCloud slider row, Rust's answer (`cloud_hybrid_reserve_row`) to it and Auto's last verdict.
+    /// `reserveKeep`: `cloud.autoReservePercent` (nil unset); with AutoCloud offered, `place.reserve` is ``reserveRow(session:keep:)``.
     public func placeJSON(session: String?, onCloud: Bool, cloudName: String?, control: ControlFacts? = nil, starts state: URL? = nil,
                           machine: String? = nil, modes offered: [String]? = nil, reserveKeep: Double? = nil) -> Data? {
         if let state { watchStarts(state: state) }
@@ -421,29 +420,8 @@ public final class CloudPlaceFlows {
         return try? JSONSerialization.data(withJSONObject: place, options: [.sortedKeys])
     }
 
-    /// The daemon's last `host_pressure` as Auto read it (``CloudPlaceDriver/evaluate()``): Session Info's AutoCloud row reads
-    /// the agents' live share from its `reserve`. Nil before Auto's first read.
+    /// Auto's last `host_pressure` (``CloudPlaceDriver/evaluate()``), for Session Info's AutoCloud row; nil before its first read.
     public var lastVerdict: Data?
-
-    /// Session Info's AutoCloud slider row (RFD 0072): Rust's stop for `keep` and the agents' share in ``lastVerdict``
-    /// (`cloud_hybrid_reserve_row`); nil when Rust answers nothing (an FFI without the op).
-    func reserveRow(session: String, keep: Double?) -> Any? {
-        guard let request = Self.reserveRowRequest(session: session, keep: keep, verdict: lastVerdict),
-              let reply = core("cloud_hybrid_reserve_row", request) else { return nil }
-        return Self.reserveRowAnswer(reply)
-    }
-
-    /// `{session, keep?, verdict?}` for `cloud_hybrid_reserve_row`, off the main actor.
-    nonisolated static func reserveRowRequest(session: String, keep: Double?, verdict: Data?) -> Data? {
-        var facts: [String: Any] = ["session": session]
-        if let keep { facts["keep"] = keep }
-        if let verdict, let object = try? JSONSerialization.jsonObject(with: verdict) { facts["verdict"] = object }
-        guard JSONSerialization.isValidJSONObject(facts) else { return nil }
-        return try? JSONSerialization.data(withJSONObject: facts)
-    }
-
-    /// Rust's reserve row (seven small fields), off the main actor.
-    nonisolated static func reserveRowAnswer(_ reply: Data) -> Any? { try? JSONSerialization.jsonObject(with: reply) }
 
     /// The chat's one `ComputerStatus` (RFD 0080's status line and popover rows), as Rust folds `place`'s `at`, `move` and
     /// `start` (`cloud_computer_status_live`), with the app's two clocks while a move is in it; nil when Rust answers nothing.
