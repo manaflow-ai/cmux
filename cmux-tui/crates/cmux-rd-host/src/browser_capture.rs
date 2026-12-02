@@ -14,9 +14,11 @@
 //!   (`LOCAL_PEERTOKEN`): it must be the process that started this one (the parent), and when
 //!   this helper is signed by a team, that process's running code must satisfy `anchor apple
 //!   generic` with this helper's own Team ID and a `com.cmuxterm.app*` signing identifier (as
-//!   `webrtc_child.rs` checks its child). Every later line must come from that same process (pid
-//!   and pid version). An ad hoc (DEV) helper has no team to compare: its grants are keyed to its
-//!   own code hash, so they are that dev build's alone, as with `__webrtc-host`.
+//!   `webrtc_child.rs` checks its child). The kernel fixes a socket pair's peer when the pair is
+//!   made, so this says the app made the pair; that only the app writes on it holds because the
+//!   app's end is close-on-exec and the worker's ends reach no process but this one. An ad hoc
+//!   (DEV) helper has no team to compare: its grants are keyed to its own code hash, so they are
+//!   that dev build's alone, as with `__webrtc-host`.
 //! - Every capture carries the app's consent. The first line (`hello`) gives a 32-byte key;
 //!   each `start` carries `token = HMAC-SHA256(key, "cmux-capture-v1\n{kind}\n{source}\n{grant}\n
 //!   {browser}\n{origin}\n{not_after_ms}")`, minted by the app only when the person allowed that
@@ -86,15 +88,12 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     }
     let out = Arc::new(Out);
-    let peer = match peer::verify(libc::STDIN_FILENO) {
-        Ok(peer) => peer,
-        Err(e) => {
-            eprintln!("cmux-screen-sharing {MODE}: refused: {e}");
-            out.error(None, "peer_refused", &e);
-            return EXIT_REFUSED;
-        }
-    };
-    let mut worker = Worker { out, peer, consent: None, frames: None, streams: HashMap::new() };
+    if let Err(e) = peer::verify(libc::STDIN_FILENO) {
+        eprintln!("cmux-screen-sharing {MODE}: refused: {e}");
+        out.error(None, "peer_refused", &e);
+        return EXIT_REFUSED;
+    }
+    let mut worker = Worker { out, consent: None, frames: None, streams: HashMap::new() };
     let code = worker.serve();
     worker.stop_all();
     code
@@ -286,7 +285,6 @@ impl Stream {
 
 struct Worker {
     out: Arc<Out>,
-    peer: peer::Peer,
     consent: Option<Consent>,
     frames: Option<Arc<FramePort>>,
     streams: HashMap<u64, Stream>,
@@ -313,12 +311,6 @@ impl Worker {
                     eprintln!("cmux-screen-sharing {MODE}: the control channel failed: {e}");
                     return 1;
                 }
-            }
-            // Every line comes from the process the start-up check accepted.
-            if let Err(e) = self.peer.same(libc::STDIN_FILENO) {
-                eprintln!("cmux-screen-sharing {MODE}: refused: {e}");
-                self.out.error(None, "peer_refused", &e);
-                return EXIT_REFUSED;
             }
             if let Some(code) = self.handle(line.trim_end()) {
                 return code;
@@ -592,8 +584,9 @@ impl Job {
     fn run(self, stop: &OwnedFd) {
         let ended = match self.source {
             Source::Display(display) => self.capture(
+                // `only:`: the consented display or none, never the main one in its place.
                 crate::mac::capture::Capture::start_for_session(
-                    &format!("id:{display}"),
+                    &format!("only:{display}"),
                     self.fps,
                     self.max_width,
                     true,
@@ -764,19 +757,14 @@ fn protocol_to_uptime_us(protocol_us: u64) -> i64 {
     i64::try_from(then).unwrap_or(0)
 }
 
-/// The control socket's peer, checked at start and on every line.
+/// The control socket's peer, checked at start: the kernel fixes a socket pair's peer when the
+/// pair is made, so a later line has no other peer to check (module doc, SECURITY).
 mod peer {
     use std::os::fd::RawFd;
 
     /// `SOL_LOCAL` and `LOCAL_PEERTOKEN` from `<sys/un.h>`.
     const SOL_LOCAL: libc::c_int = 0;
     const LOCAL_PEERTOKEN: libc::c_int = 0x006;
-
-    /// The accepted process: its pid and pid version (audit token words 5 and 7).
-    pub(super) struct Peer {
-        pid: u32,
-        version: u32,
-    }
 
     fn audit_token(fd: RawFd) -> Result<[u32; 8], String> {
         let mut token = [0u32; 8];
@@ -800,15 +788,11 @@ mod peer {
         Ok(token)
     }
 
-    fn identity(token: &[u32; 8]) -> (u32, u32) {
-        let [_, _, _, _, _, pid, _, version] = *token;
-        (pid, version)
-    }
-
     /// The peer is the parent and, for a team-signed helper, a cmux app of this helper's team.
-    pub(super) fn verify(fd: RawFd) -> Result<Peer, String> {
+    pub(super) fn verify(fd: RawFd) -> Result<(), String> {
         let token = audit_token(fd)?;
-        let (pid, version) = identity(&token);
+        // The pid: audit token word 5.
+        let [_, _, _, _, _, pid, _, _] = token;
         // SAFETY: no preconditions.
         let parent = unsafe { libc::getppid() };
         if parent <= 1 || u32::try_from(parent).ok() != Some(pid) {
@@ -816,19 +800,6 @@ mod peer {
                 "the channel's peer (pid {pid}) is not the process that started this one"
             ));
         }
-        crate::webrtc_child::check_audit_token_peer(&token)?;
-        Ok(Peer { pid, version })
-    }
-
-    impl Peer {
-        /// The line just read came from the accepted process.
-        pub(super) fn same(&self, fd: RawFd) -> Result<(), String> {
-            let (pid, version) = identity(&audit_token(fd)?);
-            if (pid, version) == (self.pid, self.version) {
-                Ok(())
-            } else {
-                Err(format!("a line came from pid {pid}, not the app (pid {})", self.pid))
-            }
-        }
+        crate::webrtc_child::check_audit_token_peer(&token)
     }
 }
