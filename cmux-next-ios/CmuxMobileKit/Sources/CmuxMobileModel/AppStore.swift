@@ -131,8 +131,6 @@ public final class AppStore {
     public var macConnection: [String: MacConnection] = [:] { didSet { markLinkedMacs() } }
     /// Live mode: why this phone's last try at each Mac failed (``MacReachability``); nil once it works.
     public var macFailure: [String: MacLinkFailure] = [:]
-    /// Live mode: a Retry from a Mac's view, step by step (``MacRecoveryAttempt``).
-    public var macRecovery: [String: MacRecoveryAttempt] = [:]
     /// What each Mac's host said it does (`version` service `capabilities`), for
     /// Macs this phone has linked to. Absent: unknown (older host, or never linked).
     public var macCapabilities: [String: Set<String>] = [:]
@@ -615,13 +613,6 @@ public final class AppStore {
         let tab = workspaces[index].tabs.remove(at: from)
         workspaces[index].tabs.insert(tab, at: max(0, min(position, workspaces[index].tabs.count)))
         return from
-    }
-
-    /// Sets a workspace's pane layout (a drag on the Panes page, before the Mac lists it, or its rollback).
-    public func setLayout(_ layout: WorkspaceLayout?, in workspaceID: String) {
-        let workspaceID = resolvedWorkspaceID(workspaceID)
-        guard let index = workspaces.firstIndex(where: { $0.id == workspaceID }) else { return }
-        workspaces[index].layout = layout
     }
 
     /// Puts back a tab whose close the Mac refused, at its old position.
