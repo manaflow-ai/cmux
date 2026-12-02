@@ -244,17 +244,6 @@ impl Pop {
             let got = self.control.recv_from(&mut buf).await?;
             let (n, from) = got;
             let Some(datagram) = buf.get(..n) else { continue };
-            // A STUN binding request gets its sender's public address back
-            // (RFD 0223's regional broker: each PoP is the reflexive-address
-            // server for its region, so a direct race needs no third-party
-            // STUN). No ticket: the answer is what the sender's own packet
-            // shows, and at 32 or 44 bytes against a request of at least 20
-            // it is no amplifier worth having.
-            if let Some(transaction) = cmux_transport::stun::parse_binding_request(datagram) {
-                let reply = cmux_transport::stun::binding_success(transaction, from);
-                let _ = self.control.send_to(&reply, from).await;
-                continue;
-            }
             if let Some(ticket) = wire::decode_bind(datagram) {
                 let reply = self.bind_allocation(ticket, from).await;
                 let _ = self.control.send_to(&reply, from).await;
