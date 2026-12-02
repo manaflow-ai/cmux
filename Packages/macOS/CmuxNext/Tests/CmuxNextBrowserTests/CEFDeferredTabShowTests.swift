@@ -46,6 +46,35 @@ import Testing
         _ = first
     }
 
+    /// A page a pane shows in this turn, which an agent's command reaches in the same turn (a page `rebuildStale` put in
+    /// place of a stale one, driven again at once): the command makes the browser there (`AppBrowserPage.ensureBrowser`,
+    /// `CEFAgentRelay.createBrowser`), before the creation after the frame. The page is shown as one made after the
+    /// frame is: Chromium's active tab in the one `tab_add`, layer hosting showing it, its page window placed over the
+    /// pane's view. The creation after the frame found the browser made and skipped the show, so the rebuilt page kept
+    /// no keyboard (in-tree-pages first-load-focus, ofe-before3-side page 3 and the cmux17 run's page 3).
+    @Test func aPageAnAgentMakesInTheTurnItShowsIsShownAndPlacedAsOneMadeAfterTheFrame() throws {
+        let (runtime, root) = try Self.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (host, first, container) = try Self.liveHost(runtime)
+        let tracker = PageTracker(host.hostView)
+
+        let page = CEFTab(id: .random(), profile: .default, host: host, runtime: runtime)
+        host.add(page)
+        host.present(page, in: container)
+        TabSpyShim.activated = []
+        tracker.reads = []
+        page.agentRelay.createBrowser()
+        host.createDeferred()
+
+        #expect(TabSpyShim.added.map(\.anchor) == [10], "the agent's command joined the pane's window")
+        #expect(TabSpyShim.added.map(\.activate) == [1], "Chromium shows the new tab")
+        #expect(page.browserID == TabSpyShim.addedBrowser)
+        #expect(TabSpyShim.activated.isEmpty, "one activation source: tab_add's")
+        #expect(host.hostView.layerHosting.browser == TabSpyShim.addedBrowser, "layer hosting still shows the pane's old page")
+        #expect(tracker.reads.last == CEFHostGeometry(of: host.hostView), "the page window was never placed over the pane's view")
+        _ = first
+    }
+
     /// A tab the pane switched away from before its frame committed joins in the background:
     /// nothing activates it over the tab now shown.
     @Test func aTabNoLongerShownWhenItJoinsIsNotActivated() throws {
