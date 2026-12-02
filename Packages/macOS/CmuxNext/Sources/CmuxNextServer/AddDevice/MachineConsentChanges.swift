@@ -1,10 +1,10 @@
 public import Foundation
 import CmuxNextWakeups
 
-/// acpmux's machine consent, one per OS user and shared by every app build:
-/// `<the user's home>/.acpmux/machine-consent/{enrolled.json,consent.json,refusal.json}`. A change there
+/// The share host's machine consent, one per OS user and shared by every app build:
+/// `<the user's home>/.cmux/share-host/machine-consent/{enrolled.json,consent.json,refusal.json}`. A change there
 /// (the folder made at the first join, a file made, replaced, rewritten or removed) is one element, so the
-/// app asks acpmux again (`machine_consent_get`); the files are never read for a decision. Event-driven:
+/// app asks the share host again (`consent.get`); the files are never read for a decision. Event-driven:
 /// the folder through ``FolderChanges`` (through a parent until it exists) and each file through its own
 /// vnode watch, armed again after each folder change. Both are armed in ``events(armed:)`` itself, before
 /// it returns and before its watch loop starts (``FolderChanges/events()`` returns once it is registered, on the folder or

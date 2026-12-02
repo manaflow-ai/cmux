@@ -13,11 +13,9 @@ import LocalAuthentication
 
 /// This Mac's join consent in the app (contract §5): the join status from the bundled cmux CLI
 /// (`cmux host join --status --json`; its `daemonRunning` is whether `cmux share-host serve` answers),
-/// and whether the share host runs (`cmux share-host status --json`, the launchd job
-/// `com.cmuxterm.share-host`). The consent record itself has no person-proof line yet: the share host
-/// keeps it (`~/.acpmux/machine-consent`) but answers no read or change from the app, so a running share
-/// host reads as ``JoinConsentUnread/unsupported`` (the page says this Mac's cmux needs an update) and a
-/// stopped one as ``JoinConsentUnread/notRunning(path:)``.
+/// and the consent record from the share host's device channel (``ShareHostConsentLine``:
+/// `consent.get`, `consent.set`, the person proof). When the channel does not answer,
+/// `cmux share-host status --json` says why (``ShareHostConsentState``).
 extension JoinConsentServices {
     static let askShownKey = "cmux.join.consentAskShown"
 
@@ -48,6 +46,11 @@ extension JoinConsentServices {
                 #if DEBUG
                 if fixtures.joinStatus != nil { return .line(fixtures.joinLine) }
                 #endif
+                // SECURITY: the person key goes only to the app's own bundled binary, never an environment override.
+                let binary = ["bin/cmux", "bin/cmux-tui"].lazy.compactMap { Bundle.main.resourceURL?.appendingPathComponent($0) }
+                    .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+                let opened = await ShareHostConsentLine.open(cli: binary)
+                guard case .failed(.notRunning) = opened else { return opened }
                 let status = await cli?.json(["share-host", "status", "--json"], deadline: .seconds(10), label: "share host status")
                 return .failed(ShareHostConsentState.unread(status: status))
             })
@@ -146,8 +149,9 @@ extension JoinConsentModel {
     }
 }
 
-/// What `cmux share-host status --json` says about the consent line: running, but with no consent
-/// calls for the app (``JoinConsentUnread/unsupported``), or not running, with its state and detail.
+/// What `cmux share-host status --json` says when the device channel did not answer: a share host
+/// that runs without the channel's consent calls (an older one, ``JoinConsentUnread/unsupported``), or
+/// one that does not run, with its state and detail.
 nonisolated enum ShareHostConsentState {
     static func unread(status: Data?) -> JoinConsentUnread {
         guard let status, let object = try? JSONSerialization.jsonObject(with: status) as? [String: Any] else {
@@ -165,10 +169,12 @@ private extension String {
 }
 
 extension MachineConsentChanges {
-    /// The share host's consent folder (the path acpmux used, which `cmux share-host` keeps), from the
-    /// user's password entry (`getpwuid`), never `HOME` or `ACPMUX_HOME`.
+    /// The share host's consent folder (`~/.cmux/share-host/machine-consent`; the share host copies the
+    /// old `~/.acpmux/machine-consent` there once), from the user's password entry (`getpwuid`), never
+    /// `HOME`, as the share host resolves it.
     static var folder: URL? {
         guard let home = getpwuid(geteuid())?.pointee.pw_dir else { return nil }
-        return URL(fileURLWithPath: String(cString: home), isDirectory: true).appending(path: ".acpmux/machine-consent", directoryHint: .isDirectory)
+        return URL(fileURLWithPath: String(cString: home), isDirectory: true)
+            .appending(path: ".cmux/share-host/machine-consent", directoryHint: .isDirectory)
     }
 }

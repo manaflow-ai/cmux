@@ -55,20 +55,21 @@ public enum JoinConsentOpen {
     case failed(JoinConsentUnread)
 }
 
-/// One connection to this Mac's acpmux for the consent record (the app's ``AcpmuxPersonLine``). acpmux
-/// changes it only for a connection proven as the person, as `_acpmux/pair_set`'s Full access does.
+/// One connection to this Mac's share host for the consent record (the app's `ShareHostConsentLine`, on the
+/// share host's device channel). The share host grants only for a connection proven as the person; a revoke
+/// needs no proof.
 @MainActor
 public protocol JoinConsentLine: AnyObject {
     var isPerson: Bool { get }
     /// Why ``isPerson`` is false (a ``JoinConsentUnread/notProven(foreignPath:why:)``); nil when it is not.
     var notProven: JoinConsentUnread? { get }
-    /// acpmux's words for the last failed ``read()``, when it gave any.
+    /// The share host's words for the last failed ``read()``, when it gave any.
     var readError: String? { get }
-    /// acpmux announced `machine-consent-v1`: it keeps the record and answers the two calls below.
+    /// The share host lists `machine-consent-v1`: it keeps the record and answers the two calls below.
     var supportsConsent: Bool { get }
-    /// `_acpmux/machine_consent_get`; nil when it failed.
+    /// `consent.get`; nil when it failed.
     func read() async -> JoinConsentRecord?
-    /// `_acpmux/machine_consent_set`: the record acpmux holds after it, nil when it did not take it.
+    /// `consent.set`: the record the share host holds after it, nil when it did not take it.
     /// SECURITY: a grant comes with its `ticket`, and the line writes its bytes only through
     /// ``JoinConsentGrantTicket/write(_:)``, on the queue that writes the socket; a stale ticket sends
     /// nothing and answers nil. A revoke has none.

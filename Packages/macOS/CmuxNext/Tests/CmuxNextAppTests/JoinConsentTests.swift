@@ -1541,7 +1541,7 @@ import Testing
     @Test func theMachineConsentWatchFollowsTheUsersFolderAndItsFiles() async throws {
         let entry = try #require(getpwuid(geteuid()))
         let home = String(cString: try #require(entry.pointee.pw_dir))
-        #expect(MachineConsentChanges.folder?.path == home + "/.acpmux/machine-consent")
+        #expect(MachineConsentChanges.folder?.path == home + "/.cmux/share-host/machine-consent")
         let root = FileManager.default.temporaryDirectory.appending(path: "cn-machine-consent-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
