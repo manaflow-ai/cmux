@@ -268,13 +268,22 @@ def crash_retried(webviews: Path, check: str, code: int, output: str, fixit: boo
 
 def run_check_now(webviews: Path, check: str, fixit: bool = False) -> tuple[int, str]:
     argv = niced(["bun", "run", check], check)
+    env = None
+    if check == "typecheck":
+        lint = lint_module()
+        cap = lint.memory_cap()
+        if cap and cap[1] <= lint.HEAVY_PEAK_GIB * 1024 ** 3:
+            # A single uncapped tsgolint can exhaust an 8 GiB runner even with the heavy-pool lock.
+            env = dict(os.environ)
+            env.setdefault("GOMAXPROCS", str(max(1, min(4, lint.usable_cores() // 2))))
+            env = lint.capped_env(env)
     if not (fixit and check == "typecheck" and FIXIT_COMPILE.is_file()):
-        result = subprocess.run(argv, cwd=webviews, capture_output=True, text=True)
+        result = subprocess.run(argv, cwd=webviews, capture_output=True, text=True, env=env)
         return result.returncode, result.stdout + result.stderr
     # Its own lines go to a report printed apart, so the findings compared with the base are the check's alone.
     with tempfile.NamedTemporaryFile("r", suffix=".log") as report:
         result = subprocess.run([sys.executable, "-I", str(FIXIT_COMPILE), "run", "--kind", "tsc", "--report",
-                                 report.name, "--", *argv], cwd=webviews, capture_output=True, text=True)
+                                 report.name, "--", *argv], cwd=webviews, capture_output=True, text=True, env=env)
         print(report.read(), end="", flush=True)
     return result.returncode, result.stdout + result.stderr
 

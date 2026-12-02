@@ -2425,6 +2425,20 @@ class WebviewsChecksGate(unittest.TestCase):
         import fast_gate_webviews_checks
         self.module = fast_gate_webviews_checks
 
+    def test_typecheck_caps_tools_on_a_small_runner(self):
+        lint = self.module.lint_module()
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(lint, "memory_cap", return_value=("ci", 8 * 1024 ** 3)), \
+                mock.patch.object(lint, "usable_cores", return_value=32), \
+                mock.patch.object(self.module.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "", "")
+            for fixit in (False, True):
+                self.module.run_check_now(self.repo / "webviews", "typecheck", fixit)
+                env = run.call_args.kwargs["env"]
+                self.assertEqual(env["GOMAXPROCS"], "4")
+                self.assertEqual(env["GOMEMLIMIT"], "6GiB")
+                self.assertEqual(env["NODE_OPTIONS"], "--max-old-space-size=4096")
+
     def findings(self, by_check: dict[str, str], message: str) -> str:
         files = {"webviews/package.json": "{}\n", "webviews/marker.txt": message + "\n"}
         for check in self.module.CHECKS:
