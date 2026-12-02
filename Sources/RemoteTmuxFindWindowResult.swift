@@ -32,10 +32,15 @@ struct RemoteTmuxFindWindowContentHit: Equatable, Sendable {
     /// The most terminal rows between this line's first row and the pane's bottom row,
     /// counting the rows long lines wrap onto; 0 is the bottom row.
     let rowsFromBottom: Int
+    /// The most terminal rows the pane's screen lines take, counted the same way. Rows
+    /// above them are history.
+    var screenRows = 0
 
     /// Whether the match may be older than the rows the attach seed put on the surface,
-    /// so the surface's own find needs the full history loaded first.
+    /// so the surface's own find needs the full history loaded first. The seed holds the
+    /// screen and ``RemoteTmuxControlConnection/attachSeedHistoryRows`` history rows above
+    /// it, so this shares that constant: a bigger seed moves this line with it.
     var isBeyondAttachSeed: Bool {
-        rowsFromBottom >= RemoteTmuxControlConnection.attachSeedHistoryRows
+        rowsFromBottom - screenRows >= RemoteTmuxControlConnection.attachSeedHistoryRows
     }
 }

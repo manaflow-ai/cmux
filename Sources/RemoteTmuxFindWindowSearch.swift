@@ -105,6 +105,7 @@ struct RemoteTmuxFindWindowSearch: Sendable {
     ) -> [RemoteTmuxFindWindowResult] {
         guard options.matchesContents, let matcher else { return [] }
         var results: [RemoteTmuxFindWindowResult] = []
+        let screenRows = text.lines.suffix(text.screenLineCount).reduce(0) { $0 + text.maximumRows(of: $1) }
         var index = text.lines.endIndex
         // Rows taken by the lines below the one being scanned.
         var rowsBelow = 0
@@ -123,7 +124,8 @@ struct RemoteTmuxFindWindowSearch: Sendable {
                     line: line,
                     match: range,
                     linesFromBottom: linesFromBottom,
-                    rowsFromBottom: rowsBelow + rows - 1
+                    rowsFromBottom: rowsBelow + rows - 1,
+                    screenRows: screenRows
                 )),
                 score: 0
             ))
@@ -171,7 +173,8 @@ struct RemoteTmuxFindWindowSearch: Sendable {
         line: String,
         match: Range<String.Index>,
         linesFromBottom: Int,
-        rowsFromBottom: Int
+        rowsFromBottom: Int,
+        screenRows: Int = 0
     ) -> RemoteTmuxFindWindowContentHit {
         let characters = Array(line)
         let (lower, upper) = characterOffsets(of: match, in: line)
@@ -195,7 +198,8 @@ struct RemoteTmuxFindWindowSearch: Sendable {
             highlights: highlightUpper > highlightLower ? [highlightLower..<highlightUpper] : [],
             matchedText: String(line[match]),
             linesFromBottom: linesFromBottom,
-            rowsFromBottom: rowsFromBottom
+            rowsFromBottom: rowsFromBottom,
+            screenRows: screenRows
         )
     }
 
