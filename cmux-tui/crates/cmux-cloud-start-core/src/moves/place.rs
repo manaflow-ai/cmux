@@ -786,22 +786,32 @@ pub struct VmError {
 /// not start" first: each chat has its own VM, so it never names a shared pool.
 pub fn vm_failure_cause(error: &VmError) -> Option<&'static str> {
     let code = error.code.as_deref().unwrap_or("");
-    if error.signed_out || error.status == Some(401) {
+    if error.signed_out
+        || error.status == Some(401)
+        || matches!(code, "cmux.cloud.auth_required" | "auth.unauthenticated")
+    {
         Some("signIn")
+    } else if (error.status.is_none() && code == "offline")
+        || code == "cmux.cloud.relay_unavailable"
+    {
+        Some("offline")
+    } else if matches!(error.status, Some(429 | 503 | 507))
+        || matches!(code, "cmux.cloud.provider_unavailable" | "cmux.cloud.surge_unavailable")
+        || code.contains("rate_limit")
+        || code.contains("capacity")
+        || (code.contains("unavailable") && !code.starts_with("cmux.cloud."))
+    {
+        Some("capacity")
     } else if error.plan_required
         || error.status == Some(402)
         || code.contains("limit")
         || code.contains("quota")
         || code.contains("plan")
+        || code.contains("spend_cap")
+        || code.contains("budget")
+        || code.contains("size_locked")
     {
         Some("planLimit")
-    } else if matches!(error.status, Some(429 | 503 | 507))
-        || code.contains("capacity")
-        || code.contains("unavailable")
-    {
-        Some("capacity")
-    } else if error.status.is_none() && code == "offline" {
-        Some("offline")
     } else {
         None
     }
