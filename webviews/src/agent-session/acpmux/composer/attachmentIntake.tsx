@@ -569,7 +569,14 @@ function AttachmentChipPreview({
       : undefined;
   const ratio = useDraftRatio(attachment[localDraftShape]);
   if (ratio === 0) return null;
-  const localShape = ratio ? { width: `clamp(48px, var(--acpmux-attach-height) * ${ratio}, 128px)` } : undefined;
+  // The strip's width for the draft's shape; a thumbnail in the text sets --acpmux-thumb-width to its
+  // own (markdownField.css), and its picture keeps the shape so it is its size before it decodes.
+  const localShape = ratio
+    ? { width: `var(--acpmux-thumb-width, clamp(48px, var(--acpmux-attach-height) * ${ratio}, 128px))` }
+    : undefined;
+  const localImageShape = ratio
+    ? { ...localShape, aspectRatio: String(ratio), "--acpmux-thumb-ratio": String(ratio) }
+    : undefined;
   if (path && !pathPreview && (!drawn || fresh)) {
     return menu(
       open,
@@ -601,7 +608,7 @@ function AttachmentChipPreview({
         // A drag moves the chip along the strip (stripReorder.ts), never the picture out as a file.
         draggable={false}
         // Its thumbnail's shape before it decodes, so the chip is its final width from its first frame.
-        style={localShape ?? imageShape(displayedThumb)}
+        style={localImageShape ?? imageShape(displayedThumb)}
         src={displayedThumb?.url ?? source}
         // A kept thumbnail that no longer draws (its blob URL gone) falls back to the image's own
         // bytes at once; only those failing too is a broken image.
