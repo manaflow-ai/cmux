@@ -786,6 +786,10 @@ public final class WebMarkdownUIView: UIView {
     #if DEBUG
     /// The height its web view drew the current body at (tests: a drawing taller than its row stays hidden).
     var drawnBodyHeight: CGFloat? { drawnHeight }
+    /// A drawn height waiting for its scroll view to rest (tests: none goes in while the list moves).
+    var waitingHeight: CGFloat? { heldHeight }
+    /// The web view it holds now (tests: its page's height message, injected).
+    var heldWebView: PooledWebView? { web }
     #endif
 
     /// Takes, keeps or gives back a web view as `demand` says, and renders the body into the one it holds.
