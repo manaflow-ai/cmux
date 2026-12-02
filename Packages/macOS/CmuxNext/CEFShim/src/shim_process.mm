@@ -248,6 +248,14 @@ CefRefPtr<CefRequestContext> ExistingRequestContext(const std::string& cache_pat
 }
 
 static void ForkObserver(void*, int event, int window_id, int browser_id, int a) {
+  // A Command-click's tab, inserted: who opened it and how (CMUX_SHIM_POPUP with request -1), before the
+  // insertion that places it (CEFOrphanTabs.placeUnplaced).
+  if (event == 0) {
+    std::string url;
+    if (const int64_t created = TakeInsertedLinkOpen(browser_id, &url)) {
+      Emit(CMUX_SHIM_POPUP, browser_id, -1, window_id, created, url);
+    }
+  }
   Emit(CMUX_SHIM_TAB_EVENT, browser_id, event, window_id, a);
 }
 

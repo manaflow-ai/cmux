@@ -296,6 +296,13 @@ void RememberLinkOpen(int opener, const std::string& url, int disposition, bool 
 // oldest live popup.
 int64_t TakePopup(CefRefPtr<CefBrowser> browser, std::string* features, std::string* url);
 void ForgetPopups(int opener);
+// A tab that took no popup at AFTER_CREATED and had no opener: matched to a
+// link open when Chromium inserts it into a window (TakeInsertedLinkOpen).
+void NoteUnmatchedTab(int browser);
+// At the fork's tab insertion: AFTER_CREATED's packing for the link open the
+// noted tab `browser_id` belongs to, by its URL now, with that URL; 0 when it
+// was not noted or none matches.
+int64_t TakeInsertedLinkOpen(int browser_id, std::string* url);
 // Chromium commands that would open a window of Chromium's own.
 bool IsWindowCommand(int command_id);
 // Binds the host's window request handler to the fork (API 8).

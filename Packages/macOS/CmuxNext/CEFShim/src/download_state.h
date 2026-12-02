@@ -271,12 +271,16 @@ class PendingPopups {
 // tab) gets its link open when Chromium inserts it into a window, where its
 // URL is known: AFTER_CREATED's packing for the link open whose URL is
 // `visible`, else 0 (nothing to change). Only a tab noted at its creation
-// (`unmatched`, which it leaves) is matched, and only once. Not yet: no tab
-// takes its link open at its insertion.
-inline int64_t TakeInsertedLinkOpen(PendingPopups&, std::set<int>& unmatched, int browser, const std::string&,
-                                    int64_t, std::string*) {
-  unmatched.erase(browser);
-  return 0;
+// (`unmatched`, which it leaves) is matched, and only once.
+inline int64_t TakeInsertedLinkOpen(PendingPopups& popups, std::set<int>& unmatched, int browser,
+                                    const std::string& visible, int64_t now_ms, std::string* url) {
+  if (unmatched.erase(browser) == 0) return 0;
+  int opener = 0;
+  PendingPopup popup;
+  if (!popups.TakeLinkOpen(visible, now_ms, &opener, &popup)) return 0;
+  *url = popup.url;
+  const int disposition = (popup.disposition & 0xffff) | (popup.user_gesture ? 1 << 16 : 0);
+  return (static_cast<int64_t>(opener) << 32) | static_cast<uint32_t>(disposition);
 }
 
 // What a tab Chromium created itself says at its AFTER_CREATED: b's packing,

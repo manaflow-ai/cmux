@@ -44,6 +44,13 @@ PendingPopups& pending_popups() {
   return popups;
 }
 
+// Tabs Chromium made with no opener and no URL at AFTER_CREATED, until their
+// insertion (TakeInsertedLinkOpen) or close.
+std::set<int>& unmatched_tabs() {
+  static std::set<int> tabs;
+  return tabs;
+}
+
 int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -95,6 +102,23 @@ int64_t TakePopup(CefRefPtr<CefBrowser> browser, std::string* features, std::str
 
 void ForgetPopups(int opener) {
   pending_popups().Forget(opener);
+  unmatched_tabs().erase(opener);
+}
+
+void NoteUnmatchedTab(int browser) {
+  unmatched_tabs().insert(browser);
+}
+
+int64_t TakeInsertedLinkOpen(int browser_id, std::string* url) {
+  if (!unmatched_tabs().count(browser_id)) return 0;
+  std::string visible;
+  auto it = browsers().find(browser_id);
+  if (it != browsers().end() && it->second) {
+    if (CefRefPtr<CefNavigationEntry> entry = it->second->GetHost()->GetVisibleNavigationEntry()) {
+      visible = entry->GetURL().ToString();
+    }
+  }
+  return TakeInsertedLinkOpen(pending_popups(), unmatched_tabs(), browser_id, visible, NowMs(), url);
 }
 
 bool IsWindowCommand(int command_id) {

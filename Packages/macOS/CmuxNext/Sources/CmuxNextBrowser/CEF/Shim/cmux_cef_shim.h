@@ -55,7 +55,8 @@ typedef enum {
   CMUX_SHIM_FIND_RESULT = 14,     // request = find id, a = count, b = active | final << 32
   CMUX_SHIM_CLOSE_REQUESTED = 15, // the page asked to close (window.close)
   CMUX_SHIM_TAB_EVENT = 16,       // request = cmux_tab_event_t, a = window id, b = value
-  CMUX_SHIM_POPUP = 17,           // s1 = url, a = WindowOpenDisposition, b = 1 with a user gesture
+  CMUX_SHIM_POPUP = 17,           // s1 = url, a = WindowOpenDisposition, b = 1 with a user gesture; request -1:
+                                  // a link's tab, inserted: a = window, b = AFTER_CREATED's opener packing
   // Reply to an async site call (ABI 3): request = the caller's reply id,
   // a = result (1 success, or the deleted cookie count), s1 = JSON.
   CMUX_SHIM_REPLY = 18,
