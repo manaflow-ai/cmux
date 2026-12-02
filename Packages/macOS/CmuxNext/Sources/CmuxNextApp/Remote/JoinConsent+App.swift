@@ -11,11 +11,13 @@ import CmuxNextWakeups
 import Foundation
 import LocalAuthentication
 
-/// This Mac's join consent in the app (contract §5): the join status from the bundled cmux-tui's acpmux
-/// (`acp host join --status --json`), and the consent record over a person-proof acpmux line
-/// (`_acpmux/machine_consent_get` and `_set`, under `machine-consent-v1`). acpmux changes the record only
-/// for a connection proven as the person on its local socket (the Full access pattern); no command line
-/// can, so the app calls it directly.
+/// This Mac's join consent in the app (contract §5): the join status from the bundled cmux CLI
+/// (`cmux host join --status --json`; its `daemonRunning` is whether `cmux share-host serve` answers),
+/// and whether the share host runs (`cmux share-host status --json`, the launchd job
+/// `com.cmuxterm.share-host`). The consent record itself has no person-proof line yet: the share host
+/// keeps it (`~/.acpmux/machine-consent`) but answers no read or change from the app, so a running share
+/// host reads as ``JoinConsentUnread/unsupported`` (the page says this Mac's cmux needs an update) and a
+/// stopped one as ``JoinConsentUnread/notRunning(path:)``.
 extension JoinConsentServices {
     static let askShownKey = "cmux.join.consentAskShown"
 
@@ -29,7 +31,7 @@ extension JoinConsentServices {
                 #if DEBUG
                 if let fixture = fixtures.joinStatus { return fixture }
                 #endif
-                return (await cli?.json(["acp", "host", "join", "--status", "--json"], deadline: .seconds(10), label: "join status")).flatMap(JoinStatus.parse)
+                return (await cli?.json(["host", "join", "--status", "--json"], deadline: .seconds(10), label: "join status")).flatMap(JoinStatus.parse)
             },
             enabled: { [weak services] in services?.settings?.snapshot.machineJoin == true },
             settingsEpoch: { [weak services] in services?.settings?.loadCount ?? -1 },
@@ -46,7 +48,8 @@ extension JoinConsentServices {
                 #if DEBUG
                 if fixtures.joinStatus != nil { return .line(fixtures.joinLine) }
                 #endif
-                return .failed(.notRunning(path: nil)) // the person line was acpmux's: it waits for the agent engine port
+                let status = await cli?.json(["share-host", "status", "--json"], deadline: .seconds(10), label: "share host status")
+                return .failed(ShareHostConsentState.unread(status: status))
             })
     }
 }
@@ -143,8 +146,27 @@ extension JoinConsentModel {
     }
 }
 
+/// What `cmux share-host status --json` says about the consent line: running, but with no consent
+/// calls for the app (``JoinConsentUnread/unsupported``), or not running, with its state and detail.
+nonisolated enum ShareHostConsentState {
+    static func unread(status: Data?) -> JoinConsentUnread {
+        guard let status, let object = try? JSONSerialization.jsonObject(with: status) as? [String: Any] else {
+            return .notRunning(path: nil)
+        }
+        if object["running"] as? Bool == true { return .unsupported }
+        let state = object["state"] as? String
+        let detail = object["detail"] as? String
+        return .notRunning(path: [state, detail].compactMap { $0 }.joined(separator: ": ").nilIfEmpty)
+    }
+}
+
+private extension String {
+    nonisolated var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
 extension MachineConsentChanges {
-    /// acpmux's consent folder, from the user's password entry (`getpwuid`), never `HOME` or `ACPMUX_HOME`.
+    /// The share host's consent folder (the path acpmux used, which `cmux share-host` keeps), from the
+    /// user's password entry (`getpwuid`), never `HOME` or `ACPMUX_HOME`.
     static var folder: URL? {
         guard let home = getpwuid(geteuid())?.pointee.pw_dir else { return nil }
         return URL(fileURLWithPath: String(cString: home), isDirectory: true).appending(path: ".acpmux/machine-consent", directoryHint: .isDirectory)

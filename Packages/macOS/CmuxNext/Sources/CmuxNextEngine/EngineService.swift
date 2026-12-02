@@ -13,13 +13,16 @@ public nonisolated protocol EngineConnectionSource: Sendable {
 ///
 /// The bearer is kept in memory per engine run: a restarted engine (a new launch secret) gets a
 /// new exchange, and so does an HTTP 401 (``bearer(refresh:)``). Concurrent callers share one
-/// exchange.
+/// exchange. This is the app's only token exchange: the agent pane and the Chief's endpoint file
+/// (``EngineChiefEndpoint``) use the same bearer, so one of them can never make the engine drop the
+/// other's token. Each new bearer is announced to ``onNewBearer(_:)``'s observers.
 public actor EngineService: EngineConnectionSource {
     public nonisolated let sidecar: EngineSidecar
     private let session: URLSession
 
     private var kept: (value: EngineAuth.Bearer, generation: Int)?
     private var exchanging: Task<(EngineAuth.Bearer, Int), any Error>?
+    private var observers: [@Sendable () -> Void] = []
 
     /// - Parameters:
     ///   - sidecar: The engine process.
@@ -47,14 +50,20 @@ public actor EngineService: EngineConnectionSource {
     }
 
     public func bearer(refresh: Bool) async throws -> String {
+        try await current(refresh: refresh).token
+    }
+
+    /// The kept bearer with its renewal time, exchanged first when there is none for the ready run
+    /// or it is due (the same rules as ``bearer(refresh:)``).
+    func current(refresh: Bool = false) async throws -> EngineAuth.Bearer {
         let generation = await sidecar.readyGeneration
         if refresh {
             kept = nil
         } else if let kept, kept.generation == generation,
                   kept.value.refreshAfter.map({ $0 > Date() }) ?? true {
-            return kept.value.token
+            return kept.value
         }
-        if let exchanging { return try await exchanging.value.0.token }
+        if let exchanging { return try await exchanging.value.0 }
         let sidecar = sidecar, session = session
         let task = Task {
             let (endpoint, token, generation) = try await sidecar.credentials()
@@ -65,7 +74,14 @@ public actor EngineService: EngineConnectionSource {
         defer { exchanging = nil }
         let (value, runGeneration) = try await task.value
         kept = (value, runGeneration)
-        return value.token
+        for observer in observers { observer() }
+        return value
+    }
+
+    /// Calls `observer` after each new bearer (a renewal, an exchange after an HTTP 401, a new
+    /// engine run). It runs on this actor and must not block; it reads the bearer itself.
+    func onNewBearer(_ observer: @escaping @Sendable () -> Void) {
+        observers.append(observer)
     }
 
     /// Stops the engine and forgets the bearer.

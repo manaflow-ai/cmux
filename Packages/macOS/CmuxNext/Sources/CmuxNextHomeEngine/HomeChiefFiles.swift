@@ -13,7 +13,8 @@ public nonisolated struct HomeChiefSnapshot: Sendable {
     /// engine.json's `speed` (`fast`), nil: the harness's own.
     var speed: String?
     var avatar: String?
-    /// This Chief's acpmux has a CodeRouter Claude route (`claude-cr`).
+    /// The Chief has a CodeRouter Claude route (`claude-cr`). Always false now: the route was an
+    /// option of the old agent daemon's config, and the engine has none.
     var routeConfigured = false
     /// The trace's last `turn.end`s, newest first.
     var turns: [HomeEngineTurn]
@@ -81,8 +82,6 @@ public nonisolated struct HomeChiefFiles: Sendable {
     var engineFile: URL { muxHome.appendingPathComponent("optchat/engine.json") }
     var profileFile: URL { muxHome.appendingPathComponent("optchat/profile.json") }
     var traceDirectory: URL { muxHome.appendingPathComponent("optchat/traces", isDirectory: true) }
-    /// The Chief home's old agent daemon config (`<home>/acpmux/config.json`), read only.
-    var acpmuxConfigFile: URL { muxHome.appendingPathComponent("acpmux/config.json") }
 
     private func object(_ file: URL) -> [String: Any] {
         // concurrency-allow: HomeChiefFiles runs only inside Task.detached, never on the main actor
@@ -94,8 +93,7 @@ public nonisolated struct HomeChiefFiles: Sendable {
     /// engine.json and profile.json as the card shows them (Rust's `chief_settings.engineChoice`), with
     /// the trace's last turns.
     func snapshot() -> HomeChiefSnapshot {
-        let request = ChoiceRequest(choice: json(engineFile), profile: json(profileFile),
-                                    routeConfigured: coderouterRouteConfigured(environment: ProcessInfo.processInfo.environment))
+        let request = ChoiceRequest(choice: json(engineFile), profile: json(profileFile), routeConfigured: false)
         let wire: HomeChiefSnapshotWire? = try? HomeRules.call("chief_settings.engineChoice", request)
         let turns = recentTurns(limit: 5)
         return wire?.snapshot(turns: turns)
@@ -113,16 +111,6 @@ public nonisolated struct HomeChiefFiles: Sendable {
         var choice: JSONValue
         var profile: JSONValue
         var routeConfigured: Bool
-    }
-
-    /// Whether this Chief's acpmux has a CodeRouter Claude route configured:
-    /// `ACPMUX_CODEROUTER_CLAUDE_ROUTE` in the environment the Chief's acpmux
-    /// inherits, else `coderouterClaudeRoute` in its config.json (acpmux
-    /// `coderouter_claude_route`). Blank values do not count.
-    func coderouterRouteConfigured(environment: [String: String]) -> Bool {
-        let configured = { (value: String?) in !(value ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
-        if let value = environment["ACPMUX_CODEROUTER_CLAUDE_ROUTE"] { return configured(value) }
-        return configured(object(acpmuxConfigFile)["coderouterClaudeRoute"] as? String)
     }
 
     /// The avatar value alone (text or a picture's file name).

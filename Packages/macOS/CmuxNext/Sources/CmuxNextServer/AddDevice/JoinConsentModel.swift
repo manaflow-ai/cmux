@@ -276,7 +276,7 @@ public final class JoinConsentModel {
         let line: any JoinConsentLine
         switch await services.open() {
         case .line(let opened): line = opened
-        case .failed(let why): return refuse(why.pageText, "no line to acpmux: \(why.description)")
+        case .failed(let why): return refuse(why.pageText, "no consent line: \(why.description)")
         }
         defer { line.close() }
         // SECURITY: only the person at this Mac turns a surface on (acpmux also takes a revoke only from

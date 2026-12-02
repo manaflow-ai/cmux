@@ -11,9 +11,9 @@ public enum JoinConsentConfirm: Sendable {
 
 /// What the consent gate asks of the app, so tests run it with fakes. Every call runs on the main actor.
 public struct JoinConsentServices {
-    /// `acpmux host join --status --json`; nil when this Mac is not joined or the run failed.
+    /// `cmux host join --status --json`; nil when this Mac is not joined or the run failed.
     public var status: @MainActor () async -> JoinStatus?
-    /// A person-proof line to this Mac's acpmux; nil when no acpmux answers.
+    /// A person-proof line to this Mac's consent service; nil when none answers.
     public var openLine: @MainActor () async -> (any JoinConsentLine)?
     /// ``openLine`` that says why it got no line; what the model reads with. Without one given, a nil
     /// ``openLine`` is ``JoinConsentUnread/noAnswer``.
