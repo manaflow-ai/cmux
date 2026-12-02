@@ -1689,7 +1689,7 @@ def swiftlint_developer_dir() -> tuple[str | None, str | None]:
     if platform.system() != "Darwin" or os.environ.get("DEVELOPER_DIR"):
         return None, None
     try:
-        active = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True, timeout=10,
+        active = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, text=True, timeout=10,
                                 stdin=subprocess.DEVNULL).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         active = ""
@@ -1699,9 +1699,9 @@ def swiftlint_developer_dir() -> tuple[str | None, str | None]:
     for app in [apps / "Xcode.app", *sorted(p for p in apps.glob("Xcode*.app") if p.name != "Xcode.app")]:
         if (app / "Contents" / "Developer" / SOURCEKITD).is_file():
             return str(app / "Contents" / "Developer"), None
-    return None, (f"SwiftLint loads sourcekitd from a full Xcode, and the active developer dir ({active or 'unknown'}) "
-                  "has none and no /Applications/Xcode*.app does: install Xcode, or set DEVELOPER_DIR to an Xcode's "
-                  "Contents/Developer")
+    return None, (f"no full Xcode: SwiftLint loads sourcekitd from one, and the active developer dir "
+                  f"({active or 'unknown'}) and /Applications/Xcode*.app have none; install Xcode, or set DEVELOPER_DIR "
+                  "to an Xcode's Contents/Developer")
 
 
 def swiftlint(binary: Path, config: Path, tree: Path, swift: list[str]) -> str:
@@ -1715,8 +1715,11 @@ def swiftlint(binary: Path, config: Path, tree: Path, swift: list[str]) -> str:
     # Its verdicts exit 0, 2 (serious violations) or 3 (strict warnings). A config it cannot read or a crash exits 1
     # or a signal, and keeping only the located lines of that run passed a push it never read.
     if code not in (0, 2, 3):
-        said = f"SwiftLint gave no verdict: exit {code}: {' '.join(out.strip().splitlines()[-2:])[:300]}"
-        return f"{said} (hint: {hint})" if hint and "sourcekitd" in out else said
+        said = " ".join(out.strip().splitlines()[-2:])[:300]
+        # The hint goes first: the gate prints only this line's first 300 characters (the NoVerdict at the head).
+        if hint and "sourcekitd" in out:
+            said = f"{hint}. SwiftLint said: {said}"
+        return f"SwiftLint gave no verdict: exit {code}: {said}"
     found = "\n".join(l for l in out.splitlines() if LOCATION.search(l))
     # Exit 2 or 3 says it found violations: with no located line the gate reads, that is no verdict, never "clean".
     if code in (2, 3) and not found:
