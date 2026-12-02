@@ -80,12 +80,8 @@ final class ChromiumPageHost: PageChromiumHosting {
         tab.delegate = chromiumPage
         tab.agentRelay.createBrowser()
         guard await tab.agentRelay.browserCreated() else { tab.close(); throw Failure.browserNotCreated }
-        let createdAt = Date()
-        DebugTimings.markLaunch("chromium_page.browser_created", at: createdAt)
-        let adoptedAt = tab.pageSpareAdoptedAt
-        let origin = adoptedAt == nil ? "created" : "adopted"
-        DebugTimings.markLaunch("chromium_page.browser_origin.\(origin).\(page.id)", at: adoptedAt ?? createdAt)
-        for mark in cef.launchMarks(now: DebugTimings.millisecondsSinceProcessStart() / 1_000) { DebugTimings.markLaunch(mark.name, at: Date(timeIntervalSinceNow: mark.offset)) }
+        DebugTimings.markLaunch("chromium_page.browser_created")
+        for mark in cef.launchMarks(now: DebugTimings.millisecondsSinceProcessStart() / 1_000, page: PageID.isReserved(page.id) ? (page.id, tab.agentRelay) : nil) { DebugTimings.markLaunch(mark.name, at: Date(timeIntervalSinceNow: mark.offset)) }
         return chromiumPage
     }
 }

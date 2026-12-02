@@ -21,6 +21,8 @@ public final class CEFAgentRelay {
     private var sink: ((String) -> Void)?
     private var onEnd: (() -> Void)?
     private var waiters: [OneShot<Bool>] = []
+    /// When this tab took ownership of a spare page's placeholder browser.
+    var pageSpareAdoptedUptimeNanos: UInt64?
     /// The media hub's binding reports arrive as protocol events too: the
     /// bridge takes its own, and the browser's events stay on while it
     /// listens, relay or not.
