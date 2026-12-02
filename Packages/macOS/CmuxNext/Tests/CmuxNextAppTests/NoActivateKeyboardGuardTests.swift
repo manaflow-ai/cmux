@@ -297,19 +297,19 @@ struct NoActivateKeyboardGuardTests {
     /// frontmost app that has a window, else Finder; an app that has a window keeps getting it back.
     @Test func aWindowlessPreviousAppGivesWayToTheFrontmostAppWithAWindowElseFinder() {
         let me: pid_t = 100, finder: pid_t = 3, universalControl: pid_t = 1448
+        let target = NoActivateGiveBackTarget(me: me)
         // Owners of the on-screen normal windows, front to back: cmux, Safari (9), Terminal (7).
         let windows: [pid_t] = [me, 9, 7]
-        #expect(NoActivateGiveBackTarget.choose(previous: 7, windowOwners: windows, me: me, finder: finder) == 7,
+        #expect(target.choose(previous: 7, windowOwners: windows, finder: finder) == 7,
                 "an app with a window gets the keyboard back")
-        #expect(NoActivateGiveBackTarget.choose(previous: universalControl, windowOwners: windows, me: me, finder: finder) == 9,
+        #expect(target.choose(previous: universalControl, windowOwners: windows, finder: finder) == 9,
                 "a windowless app gives way to the frontmost app with a window that is not cmux")
-        #expect(NoActivateGiveBackTarget.choose(previous: universalControl, windowOwners: [me], me: me, finder: finder) == finder,
+        #expect(target.choose(previous: universalControl, windowOwners: [me], finder: finder) == finder,
                 "only cmux has a window: Finder")
-        #expect(NoActivateGiveBackTarget.choose(previous: universalControl, windowOwners: [], me: me, finder: finder) == finder)
+        #expect(target.choose(previous: universalControl, windowOwners: [], finder: finder) == finder)
         // Review at f061534e: an app whose window is on another Space (or in full screen) has none on cmux's
         // Space, and still gets the keyboard back; activating it takes the person back to its Space.
-        let elsewhere = NoActivateGiveBackTarget.choose(previous: 7, windowOwners: [me, 9], elsewhere: [7], me: me,
-                                                        finder: finder)
+        let elsewhere = target.choose(previous: 7, windowOwners: [me, 9], elsewhere: [7], finder: finder)
         #expect(elsewhere == 7, "an app with its window on another Space gave the keyboard to the app in front here")
     }
 

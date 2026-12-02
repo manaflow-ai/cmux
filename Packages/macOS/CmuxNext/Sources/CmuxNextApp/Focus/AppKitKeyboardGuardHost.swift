@@ -32,7 +32,7 @@ final class AppKitKeyboardGuardHost: NoActivateKeyboardGuard.Host {
         // Deactivate synchronously so the guard never retains the keyboard. The handoff is deferred: off the main actor a
         // previous app with no window on screen gives way to one that has one (NoActivateGiveBackTarget), then it activates.
         NSApp.deactivate()
-        NoActivateGiveBackTarget.resolve(app) { target in
+        NoActivateGiveBackTarget().resolve(app) { target in
             MainDelivery().run {
                 guard applies(), !target.isTerminated else { return }
                 NSApp.yieldActivation(to: target)
