@@ -122,6 +122,31 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(seed.name, "formatWidget")
         self.assertEqual(reason, f"hot: {rti.HOT_TEST_FILES + 1} test files")
 
+    def test_a_member_change_also_selects_suites_of_its_specific_owner_type(self) -> None:
+        # A suite that exercises FeedCoordinator through other API never spells
+        # refreshFeed(); the type it tests is what the change can reach.
+        files = fixture(**{
+            "cmuxTests/FeedCoordinatorStateTests.swift": (
+                "final class FeedCoordinatorStateTests: XCTestCase {\n"
+                "    func testState() { _ = FeedCoordinator() }\n"
+                "}\n"
+            ),
+        })
+        selection = rti.select(files, hunk("Sources/Feed/FeedCoordinator.swift", 5))
+        self.assertEqual(selection.suites, {"FeedCoordinatorTests", "FeedCoordinatorStateTests"})
+        self.assertIn(("FeedCoordinator", "owner-type"), {(seed.name, seed.how) for seed in selection.reached})
+
+    def test_a_hot_owner_type_adds_nothing(self) -> None:
+        files = fixture()
+        for index in range(rti.OWNER_TYPE_TEST_FILES + 1):
+            files[f"cmuxTests/Uses{index}Tests.swift"] = (
+                f"final class Uses{index}Tests: XCTestCase {{\n"
+                "    func testUse() { _ = FeedCoordinator() }\n"
+                "}\n"
+            )
+        selection = rti.select(files, hunk("Sources/Feed/FeedCoordinator.swift", 5))
+        self.assertEqual(selection.suites, {"FeedCoordinatorTests"})
+
     def test_a_private_member_traces_to_its_visible_caller(self) -> None:
         # Line 9 is the body of the private computeBadge(), which no test can
         # name; refreshFeed() calls it.
