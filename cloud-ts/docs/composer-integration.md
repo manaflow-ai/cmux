@@ -33,10 +33,35 @@ own agent-daemon home (`<home>/harnesses`); name it with `--dir`, and the profil
 | `--dir DIR` | | Harness folder to write to. |
 | `--state DIR`, `--debug FILE` | | Where the chat-to-thread map is kept (`~/.cmux/cloud-v2`); a log of every ACP message. |
 
-The request asked for a setting (`cloud.backend = "v2"`) and an env switch (`CMUX_CLOUD_V2=1`). Neither exists yet:
-both need app or daemon code, and this work changed neither (see [At merge](#at-merge)). The profile is the switch
-because every part that has to know (the daemon that starts the bridge, the page that routes the send) already reads
-the harness catalog.
+### The setting and the env switch
+
+`cloud.backend` is a cmux setting with the values `v1` (default) and `v2`. It is one row of the settings schema
+(`schemas/settings/source/machines.json`), so the palette's Set Setting, `cmux settings set cloud.backend v2` and the
+MCP settings tools all reach it. The agent daemon reads it at each harness discovery
+(`cmux-tui/crates/acpmux/src/config/discover.rs` `add_cloud_v2`): with `v2` it offers the bridge as a built-in
+`cloud-v2` harness, and the page then routes Cloud sends to it as with a profile file. A profile file named
+`cloud-v2` still wins.
+
+| Environment (of the daemon) | Meaning |
+| --- | --- |
+| `CMUX_CLOUD_V2=1` / `0` | On or off, over the setting. |
+| `CMUX_CLOUD_V2_URL` | Control plane address the bridge uses. |
+| `CMUX_CLOUD_V2_TOKEN` | A bearer token given outright. With none the bridge signs in as the cmux account. |
+| `CMUX_CLOUD_V2_BRIDGE` | The bridge to run: a program, or `…/apps/cmux-bridge/src/main.ts` (run with `bun`). Without it: `cmux-cloud-v2-bridge` beside the daemon binary, then on PATH. No bridge found: nothing is offered. |
+
+Sign-in with no token typed: the built-in profile gives the bridge `CMUX_CLOUD_V2_TOKEN_COMMAND`, the argv
+`[<cmux CLI>, "--json", "auth", "token"]` (the CLI the daemon already mints Cloud v1 tokens with,
+`login_env::cmux_cli`). The bridge runs it when it needs a token (`apps/cmux-bridge/src/auth.ts`): the account JWT
+is kept in memory only, replaced a minute before it runs out and once on a 401, and the live socket reads the
+current one on each connect. The control plane takes it when `CLOUD_TS_JWT_ISSUER`, `CLOUD_TS_JWT_AUDIENCE` and
+`CLOUD_TS_JWT_JWKS_URL` name cmux's identity provider. A signed-out cmux fails the prompt with "Sign in to cmux to
+use Cloud v2".
+
+State on 2026-12-02: the setting row, its strings, the schema export, the daemon code and its unit tests are
+written; the daemon code is **not compiled or run** (this Mac refuses local cargo builds), so the setting and
+`CMUX_CLOUD_V2=1` are unproven in an app. No shipped app carries a compiled bridge yet. What turns v2 on in an app
+today is still the profile (`enable`) or, for one app copy only, an `agents.harnesses.cloud-v2` entry in that copy's
+own settings file.
 
 ## How a composer chat reaches Cloud today
 
@@ -172,8 +197,24 @@ All on this checkout, 2026-12-01, local driver. Nothing here launched or built a
   them. The two failing tests in `cloudRun.test.ts` and `cloudSetup.test.tsx` fail the same way with this change
   removed.
 
-Not verified: the route inside the running app. The harness switch, gesture tickets, and the start card around a
-v2 chat were read, not run; a separate step launches a build for that.
+### In a running app, 2026-12-02
+
+An app copy from `cmux app try .` (the nightly's binary, this checkout's page), with `cloud-v2` defined only in
+that copy's settings file and a local control plane on a non-default port, driven in the background through its
+accessibility tree. Screenshots are in [evidence/](evidence/); [evidence/STATUS.md](evidence/STATUS.md) lists them.
+
+- Picking Cloud in the composer's Where menu: `01-where-menu-cloud.png`, `02-cloud-picked.png`.
+- Found: a Cloud send never reached v2 in the app. The start asked `snapshotRef.current.catalog`, which the
+  client's snapshot never carries, so v2 read as off and the current Cloud's "Connect Claude" card blocked the send
+  (`03-before-fix-v1-gate-blocks-send.png`). Fixed: the start reads the catalog the pane fetched.
+- After the fix: Cloud picked, a prompt typed and sent, a real Claude turn answered through v2 in about 5 s
+  (`04-first-prompt-claude-reply-before-chrome-fix.png`). That shot is from before the chip changes: the machine
+  chip still names this Mac and the model chip shows the raw id.
+- The copy's daemon: `harness doctor cloud-v2` passes with the bridge of this commit (reply "OK").
+
+Not verified in the app: everything after that first reply. The Mac locked during the run, and Computer Use and
+the copy's own window stop answering on a locked Mac. The changes that make a v2 chat draw as a Cloud chat, the
+start card's steps and the terminal button are covered by unit tests only.
 
 ## What works
 
@@ -189,20 +230,19 @@ v2 chat were read, not run; a separate step launches a build for that.
 | Effort, mode pickers, other harness settings | works | The harness's own lists (and its other settings, such as fast mode); a mode the agent changes itself moves the chip. |
 | Machine size picker | works for the start | Sent as the bridge's `cloud_machine_size` option. The local driver ignores sizes. |
 | Mode chip | works | It is the local chat's chip over the bridge's modes. |
-| Startup clock | partial | The start card and its clock show and carry into the chat. Its checklist steps do not advance: nothing feeds it v2's start marks (need 7). |
+| Startup clock and checklist | works in tests; not seen in the app | The bridge sends the thread's start stage on `session_info_update` (`_meta["cmux.cloud"]`); the page pushes it into the start card (machine, folder, agent) and holds the card until the agent runs. |
 | History load on reopen | works | acpmux keeps the chat's journal; the bridge reloads the thread when its process is new. Events of a turn that ran while no bridge was attached show after the next load. |
 | Follow-up after the machine paused | works | The control plane resumes on prompt. No "waking" line is drawn. |
-| Cloud terminals | partial | `cmux-cloud-v2 term --session CHAT` opens the machine's shell in any terminal. The chat's terminal button is not wired to it (At merge). |
+| Cloud terminals | works in tests; not seen in the app | `cmux-cloud-v2 term --thread ID` opens the machine's shell in any terminal. The chat's terminal button opens a terminal tab running the command the bridge names for the thread (no token in it; a bridge given a fixed token names none unless `CMUX_CLOUD_V2_TERM_COMMAND` is set). |
 | Auto (AutoCloud) placement at Send | untested | Auto's Cloud answer goes through the same start call, so it reaches v2. |
 | Move to Cloud, Bring Back, AutoCloud moves | not yet | They run in acpmux's Rust transfer code against the current Cloud (need 9). |
 | GitHub login card | not yet | The existing card signs in on the chat's machine through acpmux, which for a v2 chat is this computer (need 10). |
 | Folder on the machine | partial | A GitHub checkout is named as `repo`; nothing clones it until the repos feature lands. Uncommitted work and non-GitHub folders are not carried (need 8). |
 | Environments, snapshots, variables, hosted tool servers of the Cloud options | not yet | Not passed on (need 8). |
 | Attachments (images, pasted files) | works | Images and embedded files ride in the prompt; a harness that takes no images says so in the chat. A link to a file on this computer stays a mention. |
-| Chat shown as a Cloud chat (machine chip, wake card, Cloud badge) | not yet | The chat is a local acpmux session on the `cloud-v2` harness, so the page draws it as one. |
-
-Also: while on, "Cloud v2" shows as an agent in the model picker, which starts the same kind of chat without the
-Cloud pick.
+| Chat shown as a Cloud chat (machine chip, model name, picker) | works in tests; not seen in the app | The page reads a `cloud-v2` chat's summary as a Cloud chat's (machine chip "Cloud", every "is this chat on this Mac" check), names the model without the bridge's `<agent>/` prefix, and never lists the bridge as an agent: a new chat's picker hides it, a v2 chat's picker shows its own entry under the agent's name. |
+| Wake card, "waking" line after a pause | not yet | The control plane resumes on prompt; nothing is drawn for it. |
+| Mode with no pick | partial | A Cloud send that picked no mode starts in this computer's start mode (`agents.defaultPermissionMode`), not a Cloud default. Seen once in the app: the thread started in `bypassPermissions`. |
 
 ## Needs from v2
 
@@ -217,9 +257,12 @@ covers each against the fake adapters in `test/`). The others are open.
 3. **Thread by client reference.** `CreateThreadRequest.clientRef?: string` (the bridge's chat id), kept on
    `ThreadInfo`, and `GET /v1/threads?clientRef=…`. The chat-to-thread map is a local file until then, so a chat
    opened on a second computer does not find its thread.
-4. **Sign-in.** The bridge sends `Authorization: Bearer <token>` on HTTP and `?token=` on the socket. The accounts
-   feature should accept the cmux account token there. How the token reaches the profile is open: the secret store
-   reference works today (`--token-keychain`); the app handing its own session token to the bridge needs app code.
+4. **Sign-in.** Done at the bridge: with no token it runs the command its profile names
+   (`CMUX_CLOUD_V2_TOKEN_COMMAND`, `cmux --json auth token`) and sends that account JWT as `Authorization: Bearer`
+   and `?token=`. `test/cmux-bridge-auth.test.ts` runs it against a control plane with a test JWKS: the thread is
+   that person's, an expired token is minted again once, a signed-out cmux and an unknown account are said in
+   words. Open: the socket's token rides in the URL, and a socket that reconnects after the token ran out relies on
+   the bridge's refresh timer having replaced it.
 5. **Fidelity of events.** Done, as typed events instead of an `acp` field: `tool` carries the full state of a call,
    `tool_output`, `plan`, `usage`, `commands`, `info`, `config`, `raw` for what has no mapping, `permission` with the
    tool call and option kinds, and `question` (`fields`, and the harness's own schema in `raw`) answered by
@@ -228,9 +271,10 @@ covers each against the fake adapters in `test/`). The others are open.
    forwarded: `queue` (cmux queues before the bridge), `resolved`, `resumed`.
 6. **Prompt shapes.** Done: `prompt` and `CreateThreadRequest` take `content: PromptPart[]` (images, files) beside the
    text, and `steer: true` folds a prompt into the running turn.
-7. **Start progress.** Thread `marks` exist; add a stage to the `status: "starting"` event
-   (`detail: "machine" | "clone" | "setup" | "harness"`). The page needs a small addition to feed its start card from
-   the session's `_meta["cmux.cloud"]` (the bridge already puts `threadId`, `machineId` and `marks` there).
+7. **Start progress.** Done: the `status: "starting"` event's `detail` is the stage, the bridge sends it (with the
+   thread's status, machine and terminal command) as `session_info_update` `_meta["cmux.cloud"]`, and the page feeds
+   its start card from it (`cloudV2.ts` `cloudV2StartPush`). acpmux drops the `_meta` of `session/new` and prompt
+   results, so only the notification reaches the page.
 8. **Repo, folder and start options.** `repo` is sent today. Still to carry: a repository picked with no folder on
    this computer, `environmentId`, `snapshot`, variables, tool servers. These need a channel from the page to the
    bridge that acpmux forwards for an unknown harness; a config option per value works for the enumerable ones
@@ -245,16 +289,16 @@ covers each against the fake adapters in `test/`). The others are open.
 
 ## At merge
 
-- **Setting and env switch.** A `cloud.backend` choice in `schemas/settings/source/machines.json` and
-  `CMUX_CLOUD_V2=1` both need acpmux to offer the harness without a profile file: a built-in beside the other
-  discovered harnesses (`cmux-tui/crates/acpmux/src/config/discover.rs`, as `add_uniichat` does) that appears when
-  the setting or variable is on and runs the bridge with `CMUX_CLOUD_V2_URL` and the token from the environment.
-  The page needs no change for either: it reads the catalog.
-- **Shipping the bridge.** The profile runs `bun <checkout>/apps/cmux-bridge/src/main.ts`. A shipped app needs the
-  bridge compiled (`bun build --compile apps/cmux-bridge/src/main.ts`) and bundled, and the built-in above pointing
-  at it.
-- **Terminal button.** An app action that opens a terminal tab running `cmux-cloud-v2 term --session <chat id>`
-  for a chat whose harness is `cloud-v2`.
+- **Setting and env switch.** Written (see [Turn it on](#the-setting-and-the-env-switch)), not compiled: run
+  `ACPMUX_TEST_SHARD=rest cargo test -p acpmux --lib cloud_v2` in CI, and check in a build that a change of
+  `cloud.backend` reloads the catalog without a daemon restart (discovery runs at config load and on a harness
+  rediscover; whether a settings-file write triggers one was not checked).
+- **Shipping the bridge.** A shipped app needs the bridge compiled
+  (`bun build --compile apps/cmux-bridge/src/main.ts --outfile cmux-cloud-v2-bridge`) and bundled beside the daemon
+  binary, where the built-in looks for it. The terminal command the bridge names runs `cli.ts` with Bun; a compiled
+  bridge needs `CMUX_CLOUD_V2_TERM_COMMAND` or a `term` subcommand of its own.
+- **Settings page.** `cloud.backend` is in the schema and so in the palette, CLI and MCP; the row is kept off the
+  Settings page (`page_hidden` with `palette_shown`) while Cloud v2 is experimental.
 - **Modes and the daemon's rules.** acpmux lets only the person set a mode it has not reviewed for a harness, and
   refuses such a harness to web-origin (paired device) connections. The app's own page is not such a connection.
   If v2 chats should be reachable from a phone, the harness needs a reviewed asking mode in acpmux.

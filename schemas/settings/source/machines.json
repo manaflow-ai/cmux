@@ -819,6 +819,8 @@
             }
           ],
           "default": "v1",
+          "page_hidden": "Experimental: the palette, the CLI and MCP set it; the Cloud settings page does not offer it until Cloud v2 ships.",
+          "palette_shown": true,
           "keywords": [
             "cloud",
             "backend",

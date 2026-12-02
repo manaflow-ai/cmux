@@ -1,25 +1,33 @@
 # Cloud v2 in the composer: status
 
-Updated at each commit. "Works" names its evidence; anything else is not proven yet.
+Updated at each commit. "Works" names its evidence; anything else is not proven.
 
-## Works
+## Seen in the app copy (screenshots here)
 
 - Pick Cloud in the composer's Where menu: `01-where-menu-cloud.png`, `02-cloud-picked.png`.
-- First prompt starts a v2 thread and a real Claude turn answers: `04-first-prompt-claude-reply-before-chrome-fix.png`
-  (taken before the chip fix: the machine chip and the model chip are still wrong in it).
+- Before the fix, the current Cloud's gate card blocked a v2 send: `03-before-fix-v1-gate-blocks-send.png`.
+- First prompt starts a v2 thread and a real Claude turn answers: `04-first-prompt-claude-reply-before-chrome-fix.png`.
+  Taken before the chip changes: the machine chip and the model chip are still wrong in it.
 
-## Fixed, not yet re-checked in the app
+The Mac locked after that. Computer Use and the copy's window do not answer on a locked Mac, so nothing below was
+seen in the app.
 
-- A Cloud send never reached v2 in the app: the start read an always-empty catalog, so the v1 "Connect Claude"
-  card blocked it (`03-before-fix-v1-gate-blocks-send.png`). Fixed in `App.tsx` (the start reads the fetched catalog).
-- A v2 chat drew as a local chat on an agent called "Cloud v2": machine chip, model chip name, model picker entries,
-  start card steps and the terminal button now read the v2 thread (`cloudV2.ts`). Web edits only, no tests yet,
-  and the bridge does not send the thread's stage, status or terminal command yet.
+## Proven by tests only
 
-## Not yet
+- A Cloud send reaches v2 (the start reads the fetched catalog), and with v2 off the host's start is untouched:
+  `webviews/src/agent-session/acpmux/cloudV2.test.ts`, `cloudV2Chat.test.ts`.
+- A v2 chat draws as a Cloud chat: machine chip, model name, picker entries, start card steps, terminal button:
+  `cloudV2Chat.test.ts`.
+- Streaming, thinking, tool calls with diffs and terminal output, permission and question cards, queue, steer,
+  cancel, pickers at start and mid-chat, machine size, history reload, images: `cloud-ts/test/cmux-bridge.test.ts`.
+- Sign-in as the cmux account against a control plane with a test JWKS; stage, status and terminal command sent to
+  cmux: `cloud-ts/test/cmux-bridge-auth.test.ts`.
 
-- Tests for the web edits.
-- Bridge: stage/status/terminal in `session_info_update`, token from the cmux account.
-- `cloud.backend` setting, `CMUX_CLOUD_V2*` overrides, the `discover.rs` shim.
-- Walkthrough of streaming, cards, queue/steer/cancel, pickers mid-chat, machine size, history after restart,
-  follow-up after pause, terminal button, images.
+## Written, not run
+
+- `cloud.backend` setting and the daemon's built-in bridge harness (`discover.rs`, `discover_cloud_v2_tests.rs`):
+  this Mac refuses local cargo builds.
+
+## Not done
+
+- Wake card after a pause; a Cloud default mode when the person picked none; a compiled bridge in an app.

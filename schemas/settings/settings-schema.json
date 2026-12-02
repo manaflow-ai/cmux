@@ -1921,7 +1921,6 @@
               "cloud.useMyGitHubLogin",
               "cloud.defaultImage",
               "cloud.defaultMachineSize",
-              "cloud.backend",
               "cloud.agentsStartWithoutAsking",
               "cloud.turnCheckpoints",
               "cloud.addFolderLive",
@@ -19343,7 +19342,7 @@
         "control plane"
       ],
       "kind" : "choice",
-      "page_hidden" : false,
+      "page_hidden" : true,
       "path" : [
         "cloud",
         "backend"
