@@ -42,12 +42,28 @@ struct BrowserBackgroundTabLoadTests {
         }
     }
 
+    /// Past Chrome (Lawrence 2026-12-02: "even improve on top of how chrome does it"): Chrome titles a loading
+    /// background tab with its bare address; cmux shows the text of the link it came from until its page names
+    /// itself.
+    @Test func aCommandClickedLinksTextIsItsTabsTitleWhileItLoads() async throws {
+        let server = try await SlowPageServer.start()
+        defer { server.stop() }
+        try await PinnedPageTests.withApp { services, connection in
+            let (pane, id, page, before) = try await Self.openerPage(services, connection, url: server.url("/inbox").absoluteString)
+            try await PinnedPageTests.until({ page.state.title == "Inbox" && !page.state.isLoading }, report: { "the inbox did not load" })
+            services.cache.pageRequests.browserTab(page, didRequest: .openURL(server.url("/slow"), .backgroundTab))
+            _ = try await Self.expectLoadsInTheBackground(services, pane: pane, page: id, before: before, server: server,
+                                                          linkText: "Read the slow mail")
+        }
+    }
+
     /// The focused pane's selected WebKit page, shown, with the pane's tab ids before the click.
-    private static func openerPage(_ services: AppServices, _ connection: DaemonConnection) async throws
+    private static func openerPage(_ services: AppServices, _ connection: DaemonConnection,
+                                   url: String = "https://example.com/inbox") async throws
         -> (PaneController, String, any BrowserTab, Set<String>) {
         let store = services.daemon.store
         let pane = try #require(services.windows.active?.focusedPane)
-        let opener = try await connection.newFrontendBrowserTab(url: "https://example.com/inbox", engine: .webkit, in: pane.pane.handle, activate: true)
+        let opener = try await connection.newFrontendBrowserTab(url: url, engine: .webkit, in: pane.pane.handle, activate: true)
         try await PinnedPageTests.until({ store.tab(surface: opener.surface).map { pane.orderedIDs.map(\.rawValue).contains($0.id) } == true })
         let id = try #require(store.tab(surface: opener.surface)).id
         pane.select(StripTabID(id))
@@ -57,17 +73,21 @@ struct BrowserBackgroundTabLoadTests {
     }
 
     /// Samples the new tab's strip item each 5 ms until its page's title shows, and checks Chrome's rule: a spinner
-    /// while it loads, then the page's title, never "New Tab", one load, the page and its pane keep the selection and
-    /// the focus. Returns the new tab's id.
+    /// while it loads, then the page's title, never "New Tab", no unread dot for its first title, one load, the page
+    /// and its pane keep the selection and the focus. `linkText`: the title it shows while it loads. Returns the new
+    /// tab's id.
     private static func expectLoadsInTheBackground(_ services: AppServices, pane: PaneController, page id: String,
-                                                   before: Set<String>, server: SlowPageServer) async throws -> String {
+                                                   before: Set<String>, server: SlowPageServer,
+                                                   linkText: String? = nil) async throws -> String {
         var seen: [(title: String, busy: Bool)] = []
+        var unread = false
         var newID: String?
         let deadline = ContinuousClock.now + .seconds(15)
         while ContinuousClock.now < deadline {
             if newID == nil { newID = pane.orderedIDs.map(\.rawValue).first { !before.contains($0) } }
             if let newID, let item = pane.stripModel.tabs.first(where: { $0.id.rawValue == newID }) {
                 if seen.last.map({ $0.title != item.title || $0.busy != item.isBusy }) ?? true { seen.append((item.title, item.isBusy)) }
+                unread = unread || item.isUnread
                 if item.title == "Slow mail", !item.isBusy { break }
             }
             try await Task.sleep(for: .milliseconds(5))
@@ -77,6 +97,10 @@ struct BrowserBackgroundTabLoadTests {
         #expect(seen.last?.title == "Slow mail", "the background tab never showed its page's title before it was selected: \(shown)")
         #expect(seen.contains { $0.busy }, "the background tab showed no spinner while it loaded: \(shown)")
         #expect(!seen.contains { $0.title == Strings.untitledBrowser }, "the background tab read \"New Tab\": \(shown)")
+        #expect(!unread, "the background tab's first title set the unread dot: \(shown)")
+        if let linkText {
+            #expect(seen.contains { $0.title == linkText && $0.busy }, "the tab did not show its link's text while it loaded: \(shown)")
+        }
         #expect(services.daemon.store.tab(id: tab)?.titleText == "Slow mail", "the tab's record did not take its page's title")
         #expect(pane.stripModel.selectedID?.rawValue == id, "the background tab took the selection")
         #expect(services.windows.active?.focusedPane === pane, "the background tab moved the focus to another pane")
@@ -141,7 +165,8 @@ nonisolated final class SlowPageServer: @unchecked Sendable {
             lock.lock()
             counts[path, default: 0] += 1
             lock.unlock()
-            let page = path == "/slow" ? "<!doctype html><title>Slow mail</title><p>Mail" : ""
+            let page = path == "/slow" ? "<!doctype html><title>Slow mail</title><p>Mail"
+                : path == "/inbox" ? "<!doctype html><title>Inbox</title><a href='/slow'>  Read the\n slow mail </a>" : ""
             let status = page.isEmpty ? "404 Not Found" : "200 OK"
             let response = "HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nCache-Control: no-store\r\n"
                 + "Content-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n\(page)"
