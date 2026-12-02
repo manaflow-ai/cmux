@@ -2006,7 +2006,7 @@ public final class DaemonTerminalSession: TerminalSession {
             // An attach's first event for the screen: its reset goes first.
             showAttachReset()
         case .stamped, .columns, .rows, .historyRowsOmitted, .historyRowsSkipped, .hybridFrame, .streamPosition,
-             .replayBytes, .hybridFallback, .sameGridResize, .sizeState, .openLink:
+             .replayBytes, .hybridFallback, .sameGridResize, .sizeState:
             break
         }
         switch event {
