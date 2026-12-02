@@ -278,6 +278,12 @@ new UI, and a new indicator design gets two variants for review before it ships.
   step 2b), and the notices entry stays `rust-cmux-cli`.
 - **A build with no helper** (a local build with no cached helper binary) or **a fork below API 42** keeps today's
   path: capture in cmux, `BrowserSystemCaptureGate`, cmux's own grants and its restart text.
+- **The helper's `browser-capture` feature is turned on with the engine.** Slice 1 lands the worker, the shim and
+  the app with the shipped helper built as before (`build-screen-sharing-helper.sh` and `nightly_pr_build.py` keep
+  `link computer-use`), so a NIGHTLY on an engine below API 42 carries no new helper code. The change that moves the
+  engine pin to an API 42 build also adds `browser-capture` to those two lists (one PR, so neither lands alone). An
+  API 42 engine with a helper that lacks the mode refuses the page's share with the "helper didn't start" notice;
+  nothing crashes, and nothing falls back to capture in cmux.
 - **cmux Remote in Release** needs, before `CMUX_NEXT_EMBED_CMUX_REMOTE_IN_RELEASE=1` can be set: its third-party
   notices section (WebRTC, the Computer Use engine), the load-command check (`verify-bundle-load-commands.sh`) run
   on the embedded bundle, Developer ID signing and notarization in the release signer, and Computer Use moved

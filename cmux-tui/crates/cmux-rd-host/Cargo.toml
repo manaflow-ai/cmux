@@ -113,7 +113,8 @@ link = ["dep:cmux-rd-link"]
 computer-use = ["dep:cmux-computer-use"]
 # `cmux-screen-sharing __browser-capture` (src/browser_capture.rs): web pages' screen capture in the
 # Screen Sharing helper, under its grant instead of cmux's
-# (plans/cmux-next/browser-permissions-shared-helper.md). Only the helper turns it on.
+# (plans/cmux-next/browser-permissions-shared-helper.md). The shipped helper's build
+# (build-screen-sharing-helper.sh) turns it on with the engine pin that has fork API 42 (section 11).
 browser-capture = ["dep:hmac", "dep:sha2"]
 default = ["bench", "openh264", "link", "portal", "computer-use", "browser-capture"]
 # Wayland screen sharing through xdg-desktop-portal: `portal-dbus` is the ScreenCast and
