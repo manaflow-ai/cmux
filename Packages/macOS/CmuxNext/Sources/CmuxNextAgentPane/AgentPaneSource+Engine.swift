@@ -24,6 +24,41 @@ extension AgentPaneSource {
     /// embedded mode even before it sees the bridge.
     public nonisolated static let enginePageURL = URL(string: "\(engineOrigin)/?embed=cmux") ?? URL(fileURLWithPath: "/dev/null")
 
+    /// The engine page's URL for a pane that opens on `target`: the page's first location is part
+    /// of its initial state, read once at boot (`engine/apps/web/src/cmux/embed.ts`), so no landing
+    /// of the page runs first and nothing corrects it later. A page of the client (`/usage`,
+    /// `/settings/providers?instanceId=…`) is the URL path, where the router starts; a chat is the
+    /// `thread` query, which the index route opens in place of its landing. No target, or one the
+    /// URL cannot carry, is ``enginePageURL``.
+    public nonisolated static func enginePageURL(for target: EnginePageTarget?) -> URL {
+        let url: URL?
+        switch target {
+        case nil:
+            return enginePageURL
+        case .thread(let id):
+            // The id's characters need no escaping in a query.
+            guard isEngineThreadID(id) else { return enginePageURL }
+            url = URL(string: "\(engineOrigin)/?embed=cmux&thread=\(id)")
+        case .route(let route):
+            // One absolute path on the origin with an optional query, as the page's own `navigate` accepts.
+            let parts = route.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let path = parts.first.map(String.init), path.hasPrefix("/"), !path.hasPrefix("//"), route.utf8.count <= 2048,
+                  !route.contains("\\"), !route.contains("#"), !route.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
+            else { return enginePageURL }
+            let query = parts.count > 1 ? String(parts[1]) : ""
+            url = URL(string: "\(engineOrigin)\(path)?\(query.isEmpty ? "" : query + "&")embed=cmux")
+        }
+        return url.flatMap { isEnginePage($0) ? $0 : nil } ?? enginePageURL
+    }
+
+    private nonisolated static let engineThreadIDCharacters =
+        CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-")
+
+    /// An id the engine makes for a thread (the page accepts no other): letters, digits, `_ . : -`.
+    nonisolated static func isEngineThreadID(_ id: String) -> Bool {
+        (1...200).contains(id.utf8.count) && id.unicodeScalars.allSatisfy(engineThreadIDCharacters.contains)
+    }
+
     /// True when `url` is a document of the engine page: ``engineOrigin`` with no port or user. The
     /// client routes inside its origin, so any path on it is the same page.
     nonisolated static func isEnginePage(_ url: URL?) -> Bool {

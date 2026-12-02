@@ -12,21 +12,35 @@
  *   embed=cmux      embedded mode in a plain browser (dev), without the bridge
  *   sidebar=1       keep the engine's thread sidebar (default in embedded mode: hidden, because
  *                   the cmux sidebar lists the agent sessions)
+ *   thread=<id>     the chat of this computer's engine the pane opens on (a reopened tab, a deep
+ *                   link): the index route opens it in place of any landing (`cmuxBootThread`).
+ *                   A page the pane opens on (`/usage`, `/settings/providers`) is the URL path, so
+ *                   the router starts there and the index never mounts.
  */
 import { isCmuxEngineBridgeAvailable } from "./bridgeTransport";
 
 interface EmbedState {
   readonly embedded: boolean;
   readonly showSidebar: boolean;
+  /** The `thread` the page opens on; null once the page left its first location. */
+  bootThread: string | null;
 }
+
+/** Ids the engine makes and the host passes back: no path separators, no control characters. */
+export const CMUX_THREAD_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 
 let state: EmbedState | null = null;
 
 function readState(): EmbedState {
-  if (typeof window === "undefined") return { embedded: false, showSidebar: true };
+  if (typeof window === "undefined") return { embedded: false, showSidebar: true, bootThread: null };
   const params = new URLSearchParams(window.location.search);
   const embedded = params.get("embed") === "cmux" || isCmuxEngineBridgeAvailable();
-  return { embedded, showSidebar: !embedded || params.get("sidebar") === "1" };
+  const thread = params.get("thread");
+  return {
+    embedded,
+    showSidebar: !embedded || params.get("sidebar") === "1",
+    bootThread: embedded && thread !== null && CMUX_THREAD_ID.test(thread) ? thread : null,
+  };
 }
 
 function currentState(): EmbedState {
@@ -48,6 +62,20 @@ export function applyCmuxEmbedMode(): boolean {
 /** True when the client runs inside a cmux pane. */
 export function isCmuxEmbedded(): boolean {
   return currentState().embedded;
+}
+
+/**
+ * The chat the page opens on (`?thread=` in the URL the pane loaded), until the page opened it.
+ * The index route reads it to decide the page's first location once: this chat, else the
+ * workspace landing, else the index draft. Null outside cmux and after the first location.
+ */
+export function cmuxBootThread(): string | null {
+  return currentState().bootThread;
+}
+
+/** The page left its first location: a later visit to the index lands as usual. */
+export function finishCmuxBootThread(): void {
+  currentState().bootThread = null;
 }
 
 /** Whether the engine's own thread sidebar shows. Always true outside cmux. */

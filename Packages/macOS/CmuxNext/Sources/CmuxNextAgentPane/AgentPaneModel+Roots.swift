@@ -38,7 +38,9 @@ extension AgentPaneModel {
 
     /// True when the engine page must not open a new chat on its own: the pane belongs to no tab
     /// yet (a prewarmed spare: its folder comes with the workspace that adopts it, as a push), or it
-    /// already holds a chat or a page (``AgentPaneEngineLink`` opens that one when the page boots).
+    /// already holds a chat or a page. The page's URL names that one, so the page opens it and its
+    /// landing never runs (``AgentPaneSource/enginePageURL(for:)``); one the pane got after the load
+    /// is a command to the open page (``AgentPaneEngineLink``), and this keeps the landing out of its way.
     var engineFolderPending: Bool { workspaceRoots == nil || sessionId != nil || seed?.engineRoute != nil }
 
     /// The new tab page's project scan and open folders: roots only when the user picks one.

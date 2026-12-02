@@ -10,25 +10,31 @@
  *     records which chat it shows; a thread of an SSH remote or a linked machine, a draft,
  *     settings or any other page sends null.
  *
- * host -> page, `window.__cmuxEngineHost` (the host calls it with evaluateJavaScript):
- *   openThread(threadId)  shows a thread of this computer's engine (a reopened tab, a deep link)
+ * The pane's first location is not sent here: it is part of the page's initial state, the URL the
+ * host loads (a page's path, or `?thread=` for a chat; embed.ts), read once at boot.
+ *
+ * host -> page, `window.__cmuxEngineHost` (the host calls it with callAsyncJavaScript), commands
+ * to a page that is already open. Each one answers its ack: true once the route resolved, false
+ * when the page refused it (an id or path it does not accept). The host sends a command once.
+ *   openThread(threadId)  shows a thread of this computer's engine
  *   navigate(path)        shows one of the client's own pages (`/usage`, `/settings/providers?...`)
  *
  * Outside cmux (a plain browser in dev mode) nothing is installed.
  */
 import { scopeThreadRef } from "@cmux-engine/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@cmux-engine/contracts";
+import type { AnyRouter } from "@tanstack/react-router";
 
 import type { AppRouter } from "../router";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { buildThreadRouteParams, resolveThreadRouteTarget } from "../threadRoutes";
 import { isCmuxEngineBridgeAvailable } from "./bridgeTransport";
-import { isCmuxEmbedded } from "./embed";
+import { CMUX_THREAD_ID, isCmuxEmbedded } from "./embed";
 
 interface CmuxEngineHost {
-  openThread(threadId: string): void;
-  navigate(path: string): void;
+  openThread(threadId: string): Promise<boolean>;
+  navigate(path: string): Promise<boolean>;
 }
 
 declare global {
@@ -36,9 +42,6 @@ declare global {
     __cmuxEngineHost?: CmuxEngineHost;
   }
 }
-
-/** Ids the engine makes and the host passes back: no path separators, no control characters. */
-const THREAD_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 
 function hasControlCharacter(text: string): boolean {
   for (let i = 0; i < text.length; i++) {
@@ -59,20 +62,38 @@ function isClientPath(path: string): boolean {
   );
 }
 
-/** Runs `use` with this computer's environment id, at once or when the catalog first has it. */
-function withPrimaryEnvironment(use: (environmentId: EnvironmentId) => void): void {
+/** This computer's environment id, at once or when the catalog first has it. */
+function primaryEnvironment(): Promise<EnvironmentId> {
   const now = appAtomRegistry.get(primaryEnvironmentIdAtom);
-  if (now !== null) {
-    use(now);
-    return;
-  }
-  let done = false;
-  const unsubscribe = appAtomRegistry.subscribe(primaryEnvironmentIdAtom, (environmentId) => {
-    if (done || environmentId === null) return;
-    done = true;
-    unsubscribe();
-    use(environmentId);
+  if (now !== null) return Promise.resolve(now);
+  return new Promise((resolve) => {
+    let done = false;
+    const unsubscribe = appAtomRegistry.subscribe(primaryEnvironmentIdAtom, (environmentId) => {
+      if (done || environmentId === null) return;
+      done = true;
+      unsubscribe();
+      resolve(environmentId);
+    });
   });
+}
+
+/**
+ * Shows thread `threadId` of this computer's engine; true once its route resolved, false for an id
+ * the engine never makes. `replace` takes the place of the current entry (the page's first location).
+ */
+export async function openCmuxThread(
+  router: AnyRouter,
+  threadId: string,
+  options: { readonly replace?: boolean } = {},
+): Promise<boolean> {
+  if (!CMUX_THREAD_ID.test(threadId)) return false;
+  const environmentId = await primaryEnvironment();
+  await router.navigate({
+    to: "/$environmentId/$threadId",
+    params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId as ThreadId)),
+    replace: options.replace === true,
+  });
+  return true;
 }
 
 function post(message: Record<string, unknown>): void {
@@ -115,18 +136,11 @@ export function startCmuxHostLink(router: AppRouter): void {
   });
 
   window.__cmuxEngineHost = {
-    openThread(threadId) {
-      if (!THREAD_ID.test(threadId)) return;
-      withPrimaryEnvironment((environmentId) => {
-        void router.navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId as ThreadId)),
-        });
-      });
-    },
-    navigate(path) {
-      if (!isClientPath(path)) return;
-      router.history.push(path);
+    openThread: (threadId) => openCmuxThread(router, threadId),
+    async navigate(path) {
+      if (!isClientPath(path)) return false;
+      await router.navigate({ href: path });
+      return true;
     },
   };
 

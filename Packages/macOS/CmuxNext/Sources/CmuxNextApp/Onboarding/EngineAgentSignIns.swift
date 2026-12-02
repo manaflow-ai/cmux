@@ -72,7 +72,10 @@ final class EngineAgentSignIns: AgentSignInSource {
     private func openProviders(_ id: String) async -> String? {
         guard let services else { return EngineChatStrings.noEngine }
         let path = EnginePageHandlers.providersPage(instance: instances[id] ?? id)
-        return await EnginePageHandlers.openPage(path, context: AppActionContext(services: services), reveal: true)?.message
+        if case .failure(let failure) = await EnginePageHandlers.openPage(path, context: AppActionContext(services: services), reveal: true) {
+            return failure.message
+        }
+        return nil
     }
 
     // MARK: - Wire

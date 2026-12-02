@@ -44,25 +44,29 @@ enum EnginePageHandlers {
             // agent) would only leave a hidden tab and report success.
             guard invocation.allowsViewChange else { return .refused(EngineChatStrings.pageNeedsWindow) }
             let path = route(invocation)
-            // action-wait-allow: the page's tab exists once the daemon created it (an agent tab like New Agent Chat)
-            return .waiting(.daemonEcho) {
+            // The tab shows at once (the store's provisional tab, as New Agent Chat's); the answer
+            // names it (`tab`, `pane`, `workspace`) once the daemon created it.
+            return .applied(result: {
                 if refresh, let chats = EngineChats.shared {
                     _ = try? await chats.call("server.refreshProviders", EngineEmptyPayload())
                 }
                 return await openPage(path, context: context, reveal: true)
-            }
+            })
         }
     }
 
     /// Opens a new agent tab on `path` in the focused pane (a new workspace when none is open),
-    /// shown when `reveal`. Also the first-run Agents step's Sign In (``EngineAgentSignIns``).
-    @MainActor static func openPage(_ path: String, context: AppActionContext, reveal: Bool) async -> ActionWorkFailure? {
+    /// shown when `reveal`, and answers the tab's ids. The page opens on `path` from its first load
+    /// (the seed's route is the page URL, ``AgentPaneSource/enginePageURL(for:)``). Also the
+    /// first-run Agents step's Sign In (``EngineAgentSignIns``).
+    @MainActor static func openPage(_ path: String, context: AppActionContext, reveal: Bool) async
+        -> Result<[String: ActionResultValue], ActionWorkFailure> {
         let services = context.services, daemon = services.machines.local
         if AgentChatPlacement.destination(on: daemon, services: services) == nil {
             _ = await services.windows.createWorkspace(on: daemon, into: context.activeWindow?.state.id)
         }
         guard let placement = AgentChatPlacement.destination(on: daemon, services: services) else {
-            return ActionWorkFailure(RefusalStrings.agentTabCreateFailed)
+            return .failure(ActionWorkFailure(RefusalStrings.agentTabCreateFailed))
         }
         var seed = AgentPaneSeed()
         seed.engineRoute = path
@@ -72,11 +76,19 @@ enum EnginePageHandlers {
             if reveal {
                 ActionRuns.reveal(created.surface, in: placement.pane, workspaceID: placement.workspace.id, context)
             }
-            return nil
+            var result: [String: ActionResultValue] = [
+                "tab": .string(created.key),
+                "pane": .string(placement.pane.resourceID?.rawValue ?? placement.pane.id),
+                "workspace": .string(placement.workspace.resourceID?.rawValue ?? placement.workspace.id),
+                "page": .string(path),
+            ]
+            if let key = placement.workspace.key { result["workspace_key"] = .string(key.rawValue) }
+            return .success(result)
         } catch let refusal as AgentTabRefusal {
-            return ActionWorkFailure(refusal.message)
+            return .failure(ActionWorkFailure(refusal.message))
         } catch {
-            return ActionWorkFailure(RefusalStrings.agentTabCreateFailed)
+            daemon.logger.error("engine page tab failed: \(String(describing: error), privacy: .public)")
+            return .failure(ActionWorkFailure(RefusalStrings.agentTabCreateFailed))
         }
     }
 }

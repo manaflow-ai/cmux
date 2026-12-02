@@ -455,23 +455,32 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
     /// The page showed a route (`location`, after each one): the pane records the chat it shows.
     public var onLocation: ((EnginePageLocation) -> Void)?
 
-    /// Shows thread `id` of this computer's engine in the page (`__cmuxEngineHost.openThread`).
-    public func openThread(_ id: String) {
-        callHost("openThread", id)
+    /// Shows thread `id` of this computer's engine in the open page (`__cmuxEngineHost.openThread`).
+    /// True once the page acked it (the route resolved); false when it refused the id, has no link,
+    /// or is gone. Sent once: the page's first location is its URL, never this command.
+    public func openThread(_ id: String) async -> Bool {
+        await callHost("openThread", id)
     }
 
-    /// Shows one of the engine client's own pages in the page (`__cmuxEngineHost.navigate`), a
-    /// path on its origin such as `/usage` or `/settings/providers`.
-    public func navigate(_ path: String) {
-        callHost("navigate", path)
+    /// Shows one of the engine client's own pages in the open page (`__cmuxEngineHost.navigate`), a
+    /// path on its origin such as `/usage` or `/settings/providers`. True once the page acked it.
+    public func navigate(_ path: String) async -> Bool {
+        await callHost("navigate", path)
     }
 
-    private func callHost(_ method: String, _ argument: String) {
-        guard let webView else { return }
-        webView.callAsyncJavaScript("window.__cmuxEngineHost?.[f](a)", arguments: ["f": method, "a": argument],
-                                    in: nil, in: .page) { result in
-            if case .failure(let error) = result {
-                logger.debug("engine page call \(method, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+    private func callHost(_ method: String, _ argument: String) async -> Bool {
+        guard let webView else { return false }
+        return await withCheckedContinuation { (answered: CheckedContinuation<Bool, Never>) in
+            // The page's answer is its ack: a promise of true once the route resolved.
+            webView.callAsyncJavaScript("return (await window.__cmuxEngineHost?.[f]?.(a)) === true",
+                                        arguments: ["f": method, "a": argument], in: nil, in: .page) { result in
+                switch result {
+                case .success(let value):
+                    answered.resume(returning: (value as? Bool) == true)
+                case .failure(let error):
+                    logger.debug("engine page call \(method, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                    answered.resume(returning: false)
+                }
             }
         }
     }
