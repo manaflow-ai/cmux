@@ -912,7 +912,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let atFirst = (activeIndex ?? 0) == 0
         chrome.swipeOffset = dx > 0 && atFirst ? dx * 0.25 : dx
         // The tab the swipe heads to starts its content now, once per direction.
-        if case .tab(let tab) = swipeNeighborTab(for: dx), chrome.swipeWarmed != tab.id {
+        if case .tab(let tab)? = swipeNeighborTab(for: dx), chrome.swipeWarmed != tab.id {
             chrome.swipeWarmed = tab.id
             source.warmAhead(tab.id)
         }

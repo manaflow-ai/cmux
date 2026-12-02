@@ -528,6 +528,10 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// attach brought, kept for the page's `start`.
     private var ahead: TerminalAheadEvents?
     private var aheadSpoiled: (@MainActor () -> Void)?
+    /// The size claim the page asked for while the session waited for it (a projection asks
+    /// for none before it starts); applied when the page adopts it. A session starts claiming,
+    /// as its page's `TerminalSizeClaimer` expects.
+    private var aheadWantsClaim = true
     /// Waiting for a page (tests).
     var isAhead: Bool { ahead != nil }
 
@@ -536,6 +540,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// the Mac's pane is not resized for a tab nobody opened.
     public func startAhead(spoiled: @escaping @MainActor () -> Void) -> Bool {
         guard handler == nil, !ended else { return false }
+        aheadWantsClaim = claimsSize
         setClaimsSize(false)
         ahead = TerminalAheadEvents()
         aheadSpoiled = spoiled
@@ -560,6 +565,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         ahead = nil
         aheadSpoiled = nil
         self.handler = handler
+        // The page's own claim now (its size, if it claims one, goes once it is attached).
+        setClaimsSize(aheadWantsClaim)
         if kept.spoiled {
             log.notice("surface \(self.surface, privacy: .public): adopted after the attach ahead outgrew its bound: attaching again")
             setStreaming(false)
@@ -978,6 +985,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// the Mac's pane gets its own size back; coming back claims the last
     /// size again.
     public func setClaimsSize(_ claims: Bool) {
+        // Waiting for its page: nothing is claimed; the page's wish applies when it adopts it.
+        if ahead != nil {
+            aheadWantsClaim = claims
+            return
+        }
         guard claims != claimsSize else { return }
         claimsSize = claims
         claimGeneration &+= 1
