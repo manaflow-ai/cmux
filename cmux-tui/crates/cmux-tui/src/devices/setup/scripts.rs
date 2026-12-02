@@ -78,17 +78,24 @@ if launchctl bootstrap "gui/$uid" "$f" >/dev/null 2>&1; then echo load=bootstrap
 /// (`com.cmuxterm.share-host`: `cmux share-host serve`, RunAtLoad, KeepAlive, in `gui/<uid>`),
 /// the thing that serves Share This Mac with no app running. It runs the installed app's bundled
 /// cmux when that has the share host, else the join's `~/.local/bin/cmux` (with its node home
-/// `~/.acpmux` named, since that binary belongs to no app). The old agent daemon's job
-/// (`com.acpmux.daemon`) is migrated: booted out and its plist removed, so two hosts never serve
-/// one Mac. An unchanged, loaded job is left as it runs. Then it reads back what the job runs and
-/// whether launchd has it loaded and running.
+/// `~/.acpmux` named, since that binary belongs to no app). A cmux counts only when its
+/// `share-host status --json` answers the status schema (an older cmux answers exit 0 to any
+/// `--help`). The old agent daemon's job (`com.acpmux.daemon`) is migrated (booted out and its
+/// plist removed, so two hosts never serve one Mac) only when the installed NIGHTLY itself runs
+/// the share host: NIGHTLY then has no agent daemon. With the join's cmux and that job still
+/// there, the NIGHTLY on the Mac still runs its agents in it, so nothing is changed. An
+/// unchanged, loaded job is left as it runs. Then it reads back what the job runs and whether
+/// launchd has it loaded and running.
 pub(super) const DAEMON: &str = r#"set -u
 label=com.cmuxterm.share-host; old=com.acpmux.daemon; uid=$(id -u)
 B='/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux'; L="$HOME/.local/bin/cmux"
 dir="$HOME/Library/LaunchAgents"; f="$dir/$label.plist"; oldf="$dir/$old.plist"
-if [ -x "$B" ] && "$B" share-host --help >/dev/null 2>&1; then bin=$B; echo by=app
-elif [ -x "$L" ] && "$L" share-host --help >/dev/null 2>&1; then bin=$L; echo by=join
+has() { "$@" share-host status --json 2>/dev/null | grep -q '"acpmux.share-host.status/1"'; }
+if [ -x "$B" ] && has "$B"; then bin=$B; echo by=app
+elif [ -x "$L" ] && has env ACPMUX_HOME="$HOME/.acpmux" "$L"; then bin=$L; echo by=join
 else echo 'error=no cmux here runs the share host: cmux NIGHTLY is too old and the Mac has not joined'; exit 1; fi
+if [ "$bin" = "$L" ] && { [ -e "$oldf" ] || launchctl print "gui/$uid/$old" >/dev/null 2>&1; }; then
+  echo 'error=the cmux NIGHTLY agent daemon (com.acpmux.daemon) still serves this Mac: update cmux NIGHTLY, then run this again'; exit 1; fi
 migrated=0
 if launchctl print "gui/$uid/$old" >/dev/null 2>&1; then launchctl bootout "gui/$uid/$old" >/dev/null 2>&1; migrated=1; fi
 if [ -e "$oldf" ] || [ -L "$oldf" ]; then rm -f -- "$oldf" || { echo 'error=cannot remove the old agent daemon LaunchAgent'; exit 1; }; migrated=1; fi

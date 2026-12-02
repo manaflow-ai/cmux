@@ -169,12 +169,15 @@ private extension String {
 }
 
 extension MachineConsentChanges {
-    /// The share host's consent folder (`~/.cmux/share-host/machine-consent`; the share host copies the
-    /// old `~/.acpmux/machine-consent` there once), from the user's password entry (`getpwuid`), never
-    /// `HOME`, as the share host resolves it.
+    /// The share host's consent folder for this build, from the user's password entry (`getpwuid`), never
+    /// `HOME`, as the share host resolves it (cmux-share-host `machine_consent.rs`): NIGHTLY's
+    /// `~/.cmux/share-host/machine-consent` (the share host copies the old `~/.acpmux/machine-consent` there
+    /// once), every other build's `~/.cmux/share-host/builds/<build key>/machine-consent`.
     static var folder: URL? {
         guard let home = getpwuid(geteuid())?.pointee.pw_dir else { return nil }
-        return URL(fileURLWithPath: String(cString: home), isDirectory: true)
-            .appending(path: ".cmux/share-host/machine-consent", directoryHint: .isDirectory)
+        let build = BuildIdentity(bundle: .main)
+        let path = ShareHostConsentLine.usesSharedNodeHome(build)
+            ? ".cmux/share-host/machine-consent" : ".cmux/share-host/builds/\(build.key)/machine-consent"
+        return URL(fileURLWithPath: String(cString: home), isDirectory: true).appending(path: path, directoryHint: .isDirectory)
     }
 }
