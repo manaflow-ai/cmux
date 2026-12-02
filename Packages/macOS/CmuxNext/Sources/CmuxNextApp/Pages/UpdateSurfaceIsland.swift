@@ -4,21 +4,19 @@ import CmuxNextCompat
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextSidebar
-import CmuxNextUpdatedCard
 import CmuxNextUpdater
 
-/// The React update surfaces in the sidebar (cx-urd.61.2): the changelog page's bundle on `#/surface/ready` (the staged update's
-/// highlights), `#/surface/updated` (the "cmux Updated!" card; native under `sidebar.updatedCard.native`, ``NativeUpdatedCard``) or
-/// `#/surface/updated-notes` (its changes in a popover). The page reads ``UpdateHighlights``; its buttons answer through `cmux.changelog.surface.*`.
+/// The React update surfaces in the sidebar (cx-urd.61.2): the changelog page's bundle, opened on
+/// `#/surface/ready` (the staged update's highlights), `#/surface/updated` (the "cmux Updated!"
+/// card) or `#/surface/updated-notes` (its changes in a popover). The page reads
+/// ``UpdateHighlights`` and sends its buttons back through `cmux.changelog.surface.*`.
 @MainActor
 final class UpdateSurfaceIslands: SidebarUpdateSurfaces {
     private weak var services: AppServices?
 
     init(services: AppServices) { self.services = services }
 
-    func island(_ kind: SidebarUpdateSurfaceKind) -> any SidebarSurfaceIsland { NativeUpdatedCard.island(kind, updater: services?.updater,
-        relaunchedBehind: { [weak services] in services?.environment.relaunchBehind != nil },
-        openOtherBuilds: { [weak services] in _ = services.map { HomeChannelsPageTab.open($0) } }) ?? UpdateSurfaceIsland(kind: kind, services: services) }
+    func island(_ kind: SidebarUpdateSurfaceKind) -> any SidebarSurfaceIsland { UpdateSurfaceIsland(kind: kind, services: services) }
 }
 
 @MainActor
@@ -76,7 +74,10 @@ final class UpdateSurfaceProvider: PageProvider {
     /// card-dismiss path; the provider never dismisses on its own.
     var onDismiss: (() -> Void)?
 
-    init(kind: SidebarUpdateSurfaceKind, services: AppServices?) { (self.kind, self.services) = (kind, services) }
+    init(kind: SidebarUpdateSurfaceKind, services: AppServices?) {
+        self.kind = kind
+        self.services = services
+    }
 
     private var highlights: UpdateHighlights? { services?.updater.surfaceHighlights(updated: kind.showsLastUpdate) }
 

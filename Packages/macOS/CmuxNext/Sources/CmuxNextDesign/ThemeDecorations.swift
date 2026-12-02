@@ -59,15 +59,5 @@ public nonisolated struct ThemeDecorations: Equatable, Sendable {
         help: "After an update, the \"cmux Updated!\" card draws a hand-drawn note pointing at What's New, with \"got it\" to dismiss it. Applies to the next card that shows.",
         default: false, code: "ThemeDecorations.updateDoodle")
 
-    /// The Updated card and its notes popover drawn natively (AppKit), not by the changelog page (off by
-    /// default until Leo has tried it: a visible look change, Lawrence 2026-12: "no react in small things like
-    /// popovers, toasts").
-    public static let nativeUpdatedCard = Tunable<Bool>.toggle(
-        "sidebar.updatedCard.native", .sidebar, "Native Updated card",
-        help: "The \"Updated to Nightly\" card and its changes popover are drawn natively instead of by a web page. Applies to the next card that shows.",
-        default: false, code: "ThemeDecorations.nativeUpdatedCard")
-
-    public static var tunables: [TunableDescriptor] {
-        [updateDoodle.descriptor, UpdatedCardPreviewMode.tunable.descriptor, UpdatedNotesLook.tunable.descriptor, nativeUpdatedCard.descriptor]
-    }
+    public static var tunables: [TunableDescriptor] { [updateDoodle.descriptor, UpdatedCardPreviewMode.tunable.descriptor, UpdatedNotesLook.tunable.descriptor] }
 }

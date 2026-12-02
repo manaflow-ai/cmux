@@ -237,8 +237,7 @@ class WorkflowShapeTests(unittest.TestCase):
     def test_pull_request_only_into_feat_cmux_next(self) -> None:
         on = self.workflow.get("on", self.workflow.get(True))
         # workflow_call: docs-only-fallback.yml calls it in a pull request's own context (scripts/ci/docs_only_paths.py).
-        # workflow_dispatch: the run that works, dispatched off the head by pr-router.yml (tests/test_ci_advisory_off_head.py).
-        self.assertEqual(list(on), ["pull_request", "workflow_call", "workflow_dispatch"])
+        self.assertEqual(list(on), ["pull_request", "workflow_call"])
         self.assertEqual(on["pull_request"]["branches"], ["feat-cmux-next"])
         self.assertIn("ready_for_review", on["pull_request"]["types"])
         self.assertNotIn("pull_request_target", self.text)
@@ -270,31 +269,25 @@ class WorkflowShapeTests(unittest.TestCase):
         self.assertIn("steps.checkout.outcome", str(run["env"]))
         # The pick step drops it on a draft and under the hold (tests/test_pr_checks_base_only.py runs it).
         self.assertIn("vars.CI_QUOTA_HOLD", str(self.pick["env"]))
-        self.assertIn("steps.ev.outputs.draft", str(self.pick["env"]))
+        self.assertIn("github.event.pull_request.draft", str(self.pick["env"]))
         self.assertIn("review-link|swift-logic|pr-size|ui-review) [ \"$DRAFT\" != true ] || continue", self.pick["run"])
         self.assertIn("review-link|swift-logic|pr-size|ui-review) [ \"$HOLD\" != 1 ] || continue", self.pick["run"])
         self.assertIn(JOB, HOLD_GATED[WORKFLOW.name])
         self.assertIn(JOB, DRAFT_SKIPPED[WORKFLOW.name])
-        # The edit gates live on pr-router.yml's dispatch step now (tests/test_ci_advisory_off_head.py).
-        router = load(ROOT / ".github/workflows/pr-router.yml")
-        dispatch = next(s for s in router["jobs"]["route"]["steps"]
-                        if s.get("name") == "Hand the advisory report to the base tip")
-        edit_part = str(dispatch["if"]).split("'edited'", 1)[1]
-        self.assertIn(DRAFT, edit_part, "a draft's edit starts no runner")
-        self.assertIn(GATE, edit_part, "a held edit starts no runner")
+        self.assertIn(DRAFT, str(job["if"]).split("'edited'", 1)[1], "a draft's edit starts no runner")
+        self.assertIn(GATE, str(job["if"]).split("'edited'", 1)[1], "a held edit starts no runner")
 
     def test_an_edit_runs_it_only_when_it_moves_a_size_line(self) -> None:
         # The `Size:` line is all it reads from the description. Any other edit starts no runner and takes a
         # concurrency group of its own, so it never cancels a body edit's measuring run
         # (tests/test_ci_edit_events_start_no_runner.py simulates the events).
-        # The router dispatches the report for an edit only when it moved a `Size:` line (or the UI review section),
-        # and says which in the size_edit input; an edit run takes the `edited` group, never a push's.
-        router = (ROOT / ".github/workflows/pr-router.yml").read_text(encoding="utf-8")
-        self.assertIn("contains(github.event.changes.body.from, 'Size:')", router)
-        self.assertEqual(self.pick["env"]["SIZE_EDIT"], "${{ inputs.size_edit }}")
+        condition = str(self.job["if"])
+        self.assertIn("github.event.action == 'edited'", condition)
+        self.assertIn("contains(github.event.changes.body.from, 'Size:')", condition)
+        self.assertIn("contains(github.event.changes.body.from, 'Size:')", self.pick["env"]["SIZE_EDIT"])
         self.assertIn('[ "$SIZE_EDIT" != true ] || picked+=(pr-size)', self.pick["run"])
         group = str(self.workflow["concurrency"]["group"])
-        self.assertIn("inputs.action == 'edited' && 'edited' || 'push'", group)
+        self.assertIn("format('edit-{0}', github.run_id)", group)
 
     def run_step(self, script_exit: int | None, gh_exit: int = 0, checkout: str = "success",
                  live_body: str | None = None, event_body: str = "", lines: int = 10) -> int:
@@ -418,8 +411,7 @@ class WorkflowShapeTests(unittest.TestCase):
 
     def test_script_comes_from_the_base_commit(self) -> None:
         checkout = next(s for s in self.job["steps"] if s.get("id") == "checkout")
-        # The dispatched run reads the pull request's base commit from its event step (steps.ev).
-        self.assertEqual(checkout["with"]["ref"], "${{ steps.ev.outputs.base_sha }}")
+        self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.base.sha }}")
         self.assertIn("scripts/ci/pr_size.py", checkout["with"]["sparse-checkout"])
         self.assertIn("scripts/ci/pr_size_exclusions.json", checkout["with"]["sparse-checkout"])
 
