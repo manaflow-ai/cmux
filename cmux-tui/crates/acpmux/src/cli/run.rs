@@ -34,6 +34,7 @@ mod rebalance;
 mod route_death;
 mod send_async;
 pub(crate) mod session_move;
+mod session_move_worktree;
 pub(crate) use session_move::move_auto;
 mod standard;
 pub(crate) mod transfer;
