@@ -169,12 +169,13 @@ extension AppStore {
             Workspace(id: "ws-bare-2", macID: "mac-studio", title: "notes to self", directory: "",
                       tabs: [WorkspaceTab(id: "t-bare-2", kind: .terminal, title: "zsh")], lastActivityAt: ago(20)),
         ] : []
-        // CMUX_MOBILE_MOCK_GROUPS=1 (or `many`): the Mac Studio's rows in its sidebar order, some
-        // in workspace groups (one folded, one with no workspace), as the group UI tests read them.
+        // CMUX_MOBILE_MOCK_GROUPS=1 (or `many`): the Mac Studio's rows in its sidebar order, its
+        // workspace groups first (one folded, one with no workspace), so the group UI tests find
+        // every group's rows on the first screen.
         let groups = MockWorkspaceGroups.current
         var all = terminalAgents + workspaces + bare
         if !groups.isEmpty {
-            all += MockWorkspaceGroups.members(groups, now: now)
+            all = MockWorkspaceGroups.members(groups, now: now) + all
             for i in all.indices { all[i].sidebarIndex = i }
         }
         return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all.enumerated().map { Self.mockLinkIDs($1, index: $0) }, feed: feed,
