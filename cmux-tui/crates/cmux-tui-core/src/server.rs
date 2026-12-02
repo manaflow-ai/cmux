@@ -1054,7 +1054,7 @@ enum Command {
         /// Whether a replacement daemon follows (`server restart`: true) or
         /// the session stops (`server stop`: false). Repeated as `restart`
         /// on the [`DAEMON_SHUTDOWN_EVENT`] so an attached TUI reconnects or
-        /// exits. Absent from older callers, which leave it unknown.
+        /// exits. Older callers omit it (unknown).
         #[serde(default)]
         restart: Option<bool>,
         /// Stop only while no other client is connected and no terminal is
@@ -1064,6 +1064,7 @@ enum Command {
         if_idle: bool,
     },
     Ping,
+    DescribeApi,
     SetClientInfo {
         #[serde(default)]
         name: Option<String>,

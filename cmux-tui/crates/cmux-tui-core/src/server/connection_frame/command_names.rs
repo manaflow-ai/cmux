@@ -48,6 +48,7 @@ impl Command {
             Self::DeleteTerminalCommands(..) => "delete-terminal-commands",
             Self::ShutdownDaemon { .. } => "shutdown-daemon",
             Self::Ping => "ping",
+            Self::DescribeApi => "describe-api",
             Self::SetClientInfo { .. } => "set-client-info",
             Self::ListClients => "list-clients",
             Self::MachineUsage => "machine-usage",

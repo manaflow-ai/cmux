@@ -396,6 +396,7 @@ MODEL_BY_PATH = {
     'commands/delete-saved-tab-group/result': models.DeleteSavedTabGroupResult,
     'commands/delete-terminal-commands/request': models.DeleteTerminalCommandsRequest,
     'commands/delete-workspace-group/request': models.DeleteWorkspaceGroupRequest,
+    'commands/describe-api/request': models.DescribeApiRequest,
     'commands/detach-attached-view/request': models.DetachAttachedViewRequest,
     'commands/detach-client/request': models.DetachClientRequest,
     'commands/device-setup/request': models.DeviceSetupRequest,

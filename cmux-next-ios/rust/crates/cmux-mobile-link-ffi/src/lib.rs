@@ -1751,6 +1751,20 @@ impl WarmPool {
         self.0.held_turns.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 
+    /// How many of those holds have their allocation in hand, not still
+    /// being made (tests: a dial that comes while it is made waits for it
+    /// and marks `turn_hold_waited`, not `turn_held`).
+    #[doc(hidden)]
+    pub fn held_turns_ready(&self) -> usize {
+        self.0
+            .held_turns
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|held| held.hold.is_ready())
+            .count()
+    }
+
     /// The process's pool, the one the exported functions use.
     pub fn shared() -> &'static WarmPool {
         static WARM: OnceLock<WarmPool> = OnceLock::new();
@@ -2556,6 +2570,20 @@ mod redial_tests {
         request: ConnectRequest,
     }
 
+    /// Wait until `pool` has `want` holds with their allocation in hand.
+    /// The TURN server counts an allocation before the hold has its answer,
+    /// so `held(&rig.turn, 2)` alone races the hold's own bookkeeping.
+    async fn holds_ready(pool: &WarmPool, want: usize) -> bool {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while pool.held_turns_ready() != want {
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        true
+    }
+
     async fn rig() -> Rig {
         let turn = TestTurn::start().await;
         let server = FakeSignaling::start(FakeOptions {
@@ -2598,6 +2626,7 @@ mod redial_tests {
         let first = pool.connect(rig.request.clone(), None).await.expect("first link");
         assert!(held(&rig.turn, 2).await, "{} held: want the link's and one spare", rig.turn.allocations());
         assert!(count_settles(&rig.turn, 2).await);
+        assert!(holds_ready(&pool, 1).await, "the spare allocation never came in hand");
         assert_eq!(pool.held_turns(), 1);
         let second = pool.connect(rig.request.clone(), None).await.expect("second link");
         assert!(marked(&second.timings(), "turn_held"), "the dial did not take the held allocation");
@@ -2631,6 +2660,7 @@ mod redial_tests {
         let link = pool.connect(rig.request.clone(), None).await.expect("link");
         assert!(held(&rig.turn, 2).await);
         assert!(count_settles(&rig.turn, 2).await);
+        assert!(holds_ready(&pool, 1).await, "the spare allocation never came in hand");
         let options = options(&rig.turn);
         let (again, _socket) =
             redial(pool.clone(), rig.request.clone(), options.clone()).await.expect("the redial");
@@ -2684,6 +2714,7 @@ mod redial_tests {
         let link = pool.connect(rig.request.clone(), None).await.expect("link");
         assert!(held(&rig.turn, 2).await);
         assert!(count_settles(&rig.turn, 2).await);
+        assert!(holds_ready(&pool, 1).await, "the spare allocation never came in hand");
         rig.mac.answering.store(false, std::sync::atomic::Ordering::Relaxed);
         let mut options = options(&rig.turn);
         options.timeout = Duration::from_secs(2);

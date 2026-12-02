@@ -573,6 +573,11 @@ public abstract class GeneratedCmuxClient {
         return Wire.immutableJson(result);
     }
 
+    public final Object describeApi() throws CmuxException {
+        Object result = execute(Commands.DESCRIBE_API, Map.of());
+        return Wire.immutableJson(result);
+    }
+
     public final AttachedViewOutcomeResult detachAttachedView(DetachAttachedViewRequest request) throws CmuxException {
         Object result = execute(Commands.DETACH_ATTACHED_VIEW, request.toWire());
         return AttachedViewOutcomeResult.fromWire(result);

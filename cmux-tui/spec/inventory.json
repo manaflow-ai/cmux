@@ -447,6 +447,7 @@
       "delete-saved-screen-group",
       "delete-saved-tab-group",
       "delete-workspace-group",
+      "describe-api",
       "detach-client",
       "export-layout",
       "feed-local-list",

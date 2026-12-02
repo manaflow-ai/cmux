@@ -15555,6 +15555,7 @@
         "required": true
       }
     },
+    "request:describe-api": {},
     "request:detach-attached-view": {
       "/lease": {
         "ty": "string",
@@ -23340,6 +23341,12 @@
       }
     },
     "response:delete-workspace-group": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
+    "response:describe-api": {
       "/data": {
         "ty": "json",
         "required": true

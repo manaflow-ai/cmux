@@ -1819,6 +1819,14 @@ pub struct DeleteWorkspaceGroupRequest {
 pub type DeleteWorkspaceGroupResult = T::JsonValue;
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct DescribeApiRequest {
+}
+
+#[rustfmt::skip]
+pub type DescribeApiResult = T::JsonValue;
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DetachAttachedViewRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -5217,6 +5225,10 @@ impl CmuxClient {
 
     pub fn delete_workspace_group(&mut self, request: DeleteWorkspaceGroupRequest) -> Result<DeleteWorkspaceGroupResult> {
         self.execute(&DELETE_WORKSPACE_GROUP_METADATA, &request)
+    }
+
+    pub fn describe_api(&mut self, request: DescribeApiRequest) -> Result<DescribeApiResult> {
+        self.execute(&DESCRIBE_API_METADATA, &request)
     }
 
     pub fn detach_attached_view(&mut self, request: DetachAttachedViewRequest) -> Result<DetachAttachedViewResult> {

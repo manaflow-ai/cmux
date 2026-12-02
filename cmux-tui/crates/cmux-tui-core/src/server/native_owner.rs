@@ -23,6 +23,7 @@ const COMMANDS: &[&str] = &[
     "detach-attached-view",
     "snapshot-request",
     "identify",
+    "describe-api",
     "subscribe",
     "list-workspaces",
     "create-workspace",

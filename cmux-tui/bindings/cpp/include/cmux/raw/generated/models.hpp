@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a";
+inline constexpr std::string_view kProtocolIrSha256 = "64aa62eb8cf3eb6a5cd287781acaa28718ad6cd64ab0de762b755cfbf657e3ab";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -433,6 +433,7 @@ struct DeleteSavedTabGroupRequest;
 struct DeleteSavedTabGroupResult;
 struct DeleteTerminalCommandsRequest;
 struct DeleteWorkspaceGroupRequest;
+struct DescribeApiRequest;
 struct DetachAttachedViewRequest;
 struct DetachClientRequest;
 struct DeviceSetupRequest;
@@ -3070,6 +3071,10 @@ struct DeleteTerminalCommandsRequest {
 struct DeleteWorkspaceGroupRequest {
     std::string group{};
     friend bool operator==(const DeleteWorkspaceGroupRequest&, const DeleteWorkspaceGroupRequest&) = default;
+};
+
+struct DescribeApiRequest {
+    friend bool operator==(const DescribeApiRequest&, const DescribeApiRequest&) = default;
 };
 
 struct DetachAttachedViewRequest {
@@ -9603,6 +9608,12 @@ template <>
 struct Codec<DeleteWorkspaceGroupRequest> {
     static Result<Json> encode(const DeleteWorkspaceGroupRequest& value);
     static Result<DeleteWorkspaceGroupRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<DescribeApiRequest> {
+    static Result<Json> encode(const DescribeApiRequest& value);
+    static Result<DescribeApiRequest> decode(const Json& value);
 };
 
 template <>
