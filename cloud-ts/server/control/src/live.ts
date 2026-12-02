@@ -19,13 +19,22 @@ export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
       return control.unsubscribe(m.threadId, sub);
     case "prompt":
       if (!mine(m.threadId)) return;
-      return void control.prompt(m.threadId, m.text).catch((e) => sub.send({ op: "error", message: e.message }));
+      return void control.prompt(m.threadId, m.text, { content: m.content, steer: m.steer }).catch((e) => sub.send({ op: "error", message: e.message }));
     case "cancel":
       if (!mine(m.threadId)) return;
       return control.cancel(m.threadId);
     case "permission":
       if (!mine(m.threadId)) return;
       return control.permission(m.threadId, m.requestId, m.optionId);
+    case "config":
+      if (!mine(m.threadId)) return;
+      return void control.configure(m.threadId, m).catch((e) => sub.send({ op: "error", message: e.message }));
+    case "answer":
+      if (!mine(m.threadId)) return;
+      return control.answer(m.threadId, m.requestId, m.action, m.content);
+    case "unqueue":
+      if (!mine(m.threadId)) return;
+      return control.unqueue(m.threadId, m.promptId);
     case "term.open": {
       const mach = control.getMachine(m.machineId);
       if (!mach || !visibleTo(sub.principal, mach.teamId)) return sub.send({ op: "error", message: "no machine" });

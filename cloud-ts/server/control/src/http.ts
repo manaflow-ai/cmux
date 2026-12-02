@@ -1,4 +1,4 @@
-import type { CreateThreadRequest, MachineSize, Principal } from "@cloud-ts/protocol";
+import type { CreateThreadRequest, MachineSize, Principal, PromptPart } from "@cloud-ts/protocol";
 import type { Control } from "./control.ts";
 import { visibleTo } from "./control.ts";
 import type { FeatureCtx, RouteHandler, RouteRequest, Routes } from "./features/types.ts";
@@ -96,10 +96,10 @@ export function coreRoutes(control: Control): Routes {
     "POST /v1/threads/:id/prompt": async (req, rc) => {
       const t = control.getThread(req.params.id!);
       if (!t || !visibleTo(rc.principal, t.teamId)) return json({ error: "not found" }, 404);
-      const b = (await req.json()) as { text: string };
+      const b = (await req.json()) as { text?: string; content?: PromptPart[]; steer?: boolean };
       try {
-        await control.prompt(t.id, b.text);
-        return json({ ok: true });
+        const promptId = await control.prompt(t.id, b.text ?? "", { content: b.content, steer: b.steer });
+        return json({ ok: true, promptId });
       } catch (e) {
         return json({ error: (e as Error).message }, 400);
       }

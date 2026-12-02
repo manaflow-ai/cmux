@@ -29,7 +29,7 @@ own agent-daemon home (`<home>/harnesses`); name it with `--dir`, and the profil
 | `--token-keychain` | | The profile reads the token from the system secret store; `cmux harness secret set cloud-v2 CMUX_CLOUD_V2_TOKEN` stores it. |
 | `--agent claude` | | Agent a chat runs when the Cloud pick names none Cloud v2 has. |
 | `--size sm` | | Machine size when the Cloud options name none. |
-| `--models a,b` | | Model ids to offer until the control plane serves its options. |
+| `--models a,b` | | Model ids to offer while the control plane reports no harness (no machine is linked yet). |
 | `--dir DIR` | | Harness folder to write to. |
 | `--state DIR`, `--debug FILE` | | Where the chat-to-thread map is kept (`~/.cmux/cloud-v2`); a log of every ACP message. |
 
@@ -124,15 +124,20 @@ How the bridge maps the two protocols (`apps/cmux-bridge/src/bridge.ts`):
 | ACP (from acpmux) | Cloud v2 |
 | --- | --- |
 | `session/new` | Nothing yet. The chat gets an id; the thread is made with the first prompt, so an opened, unsent chat costs no machine. |
+| `session/new`, `session/load` answers | The pickers: `GET /v1/harnesses` before the thread exists (every installed harness's models as `<agent>/<model>`, the chat's harness's modes, efforts and other settings; a harness no machine has started is probed), the thread's `options` after. |
 | `session/set_model` `<agent>/<model>` | The agent and model of the start. `<agent>/default` is the agent's own default model. After the start, the model only. |
-| `session/set_mode`, `session/set_config_option` `effort`, `cloud_machine_size` | Mode, effort and size of the start. |
-| first `session/prompt` | `POST /v1/threads` with the prompt pipelined, then `sub` on the live socket. |
-| later `session/prompt` | `POST /v1/threads/:id/prompt`. The control plane resumes a paused machine. |
+| `session/set_mode`, `session/set_config_option` `effort`, `cloud_machine_size`, a harness's own setting id | Mode, effort, size and other settings of the start. Mode `default` is the harness's own default and is not sent. |
+| any of those on a running thread | `POST /v1/threads/:id/config`. The call answers once the machine's `config` event says what is in effect; a pick the harness refuses fails with its reason and the picker stays. |
+| first `session/prompt` | `POST /v1/threads` with the prompt pipelined (`prompt`, and images and embedded files as `content`), then `sub` on the live socket. |
+| later `session/prompt` | `POST /v1/threads/:id/prompt` (`text`, `content`). The control plane resumes a paused machine. |
+| `_session/steering`, or `session/prompt` marked `_meta.steer` while a turn runs (cmux's shape) | `POST /v1/threads/:id/prompt` with `steer`. The harness takes it into the turn, or the machine interrupts the turn and runs it next; the chat's prompt ends when the steered work does. |
 | `session/cancel` | `POST /v1/threads/:id/cancel`; the turn ends `cancelled` (after 5 s if the machine never answers). |
 | `session/load`, `session/resume` | `sub` from 0; the log is replayed as `session/update` (load) or skipped (resume). |
-| `session/update` out | `text`, `thinking`, `tool` events. |
-| `session/request_permission` out | A `permission` event; the answer goes back as `permission` on the socket. |
-| prompt result | `turn_end` (`stopReason`), or an error when the thread's start or turn failed. |
+| `session/update` out | `text`, `thinking`, `tool` (kind, diffs, locations, input, output, terminal and exit in `_meta`), `tool_output` (`_meta.terminal_output`), `plan`, `commands`, `usage`, `info`, `config` (`current_mode_update`, `config_option_update`), and `raw` (an update the machine has no event for, as the harness sent it). |
+| an adapter's own notification out | A `raw` event whose kind is the method (`_claude/…`), under that method. |
+| `session/request_permission` out | A `permission` event with the tool call's details and the harness's option kinds; the answer goes back as `permission` on the socket. |
+| `elicitation/create` out | A `question` event (ask-user), when cmux says it shows forms; otherwise the first choice field as a permission card. The answer goes back as `answer` on the socket. |
+| prompt result | `turn_end` (`stopReason`, with the turn's token `usage`), or an error when the thread's start or turn failed. |
 
 Only the person's words go to the machine. cmux adds context blocks to each prompt that describe this computer and
 its own tool servers; the bridge leaves those out. The chat's folder on this computer is not sent as a working
@@ -175,13 +180,13 @@ v2 chat were read, not run; a separate step launches a build for that.
 | Composer behavior | Status | Why |
 | --- | --- | --- |
 | Start a chat with the first prompt (Cloud pick) | works at the bridge and daemon; page route untested in the app | The page's existing offer gates still run first (signed in to cmux, plan), since they sit before the start call. |
-| Streaming text, thinking, tool calls | works | Tool calls carry title and status only until the machine passes the harness's update through (need 5). |
-| Permission cards | works | Option kinds are guessed from their labels (need 5). |
-| Question cards | partial | A question a harness asks as a permission request works; ACP has no other question shape and v2 has no event for one. |
+| Streaming text, thinking, tool calls | works | Tool calls carry kind, diffs, locations, input, output and terminal output; plans, usage and slash commands too. |
+| Permission cards | works | With the tool call's details and the harness's own option kinds. |
+| Question cards | works at the bridge; a card, not a form, in today's cmux | The bridge sends a form (`elicitation/create`) to a client that says it shows forms. cmux's daemon does not say so today, so it gets the first choice field as a permission card. |
 | Send, queue, cancel | works | acpmux queues; the bridge runs one turn at a time. |
-| Steer | partial | A steer runs as its own turn after the running one, not inside it (need 6). |
-| Model picker | works for the start | A change after the start is kept by the bridge but does not reach the machine (need 2). The list is empty until need 1, so the chip shows the Cloud pick's id. |
-| Effort, mode pickers | works for the start | Same as model after the start. Modes offered are Claude's four until need 1. |
+| Steer | works | The daemon passes a steer on at once (the bridge says it takes steers). Claude and Codex take it into the turn; for the others the machine interrupts the turn and runs it next. |
+| Model picker | works | The list is every installed harness's models as machines report them. A change after the start reaches the machine; a refused one is said. A harness no machine has started shows one `<agent>/default` entry until a machine has started it. |
+| Effort, mode pickers, other harness settings | works | The harness's own lists (and its other settings, such as fast mode); a mode the agent changes itself moves the chip. |
 | Machine size picker | works for the start | Sent as the bridge's `cloud_machine_size` option. The local driver ignores sizes. |
 | Mode chip | works | It is the local chat's chip over the bridge's modes. |
 | Startup clock | partial | The start card and its clock show and carry into the chat. Its checklist steps do not advance: nothing feeds it v2's start marks (need 7). |
@@ -193,7 +198,7 @@ v2 chat were read, not run; a separate step launches a build for that.
 | GitHub login card | not yet | The existing card signs in on the chat's machine through acpmux, which for a v2 chat is this computer (need 10). |
 | Folder on the machine | partial | A GitHub checkout is named as `repo`; nothing clones it until the repos feature lands. Uncommitted work and non-GitHub folders are not carried (need 8). |
 | Environments, snapshots, variables, hosted tool servers of the Cloud options | not yet | Not passed on (need 8). |
-| Attachments (images, pasted files) | partial | Text and file text are sent; images are dropped (need 6). |
+| Attachments (images, pasted files) | works | Images and embedded files ride in the prompt; a harness that takes no images says so in the chat. A link to a file on this computer stays a mention. |
 | Chat shown as a Cloud chat (machine chip, wake card, Cloud badge) | not yet | The chat is a local acpmux session on the `cloud-v2` harness, so the page draws it as one. |
 
 Also: while on, "Cloud v2" shows as an agent in the model picker, which starts the same kind of chat without the
@@ -201,28 +206,28 @@ Cloud pick.
 
 ## Needs from v2
 
-Each is what the bridge already sends or would send; the lead wires the other side at merge.
+Needs 1, 2, 5 and 6 are connected (the harness work provides them, in its own shapes; `test/cmux-bridge.test.ts`
+covers each against the fake adapters in `test/`). The others are open.
 
-1. **Options.** `GET /v1/options` → `{ agents: [{ id, name?, defaultModel?, models: [{ id, name?, efforts?,
-   defaultEffort? }], modes: [{ id, name? }] }], sizes: MachineSize[] }`. The bridge calls it once per process and
-   falls back to its built-in lists on any error. It offers each model as `<agent>/<model>`.
-2. **Change a running thread's picks.** `POST /v1/threads/:id/options` with any of `{ model, effort, mode }` → `{ thread }`,
-   forwarded to the machine (`ToMachine` `session.set` → ACP `session/set_model`, `set_mode`, `set_config_option`).
-   The bridge calls it today and treats 404 as "kept locally".
+1. **Options.** Done: `GET /v1/harnesses` → `{ harnesses: HarnessInfo[] }` (per harness: installed, `options` with
+   models, efforts, modes and other settings, commands, capabilities), `POST /v1/harnesses/:id/probe` for one no
+   machine has started. There is no list of sizes on a route; the bridge offers the protocol's `SIZES`.
+2. **Change a running thread's picks.** Done: `POST /v1/threads/:id/config` with any of `{ model, effort, mode, config }`;
+   the machine answers with a `config` event (and `error` events for what the harness refused).
 3. **Thread by client reference.** `CreateThreadRequest.clientRef?: string` (the bridge's chat id), kept on
    `ThreadInfo`, and `GET /v1/threads?clientRef=…`. The chat-to-thread map is a local file until then, so a chat
    opened on a second computer does not find its thread.
 4. **Sign-in.** The bridge sends `Authorization: Bearer <token>` on HTTP and `?token=` on the socket. The accounts
    feature should accept the cmux account token there. How the token reaches the profile is open: the secret store
    reference works today (`--token-keychain`); the app handing its own session token to the bridge needs app code.
-5. **Fidelity of events.** An optional `acp` field on `ChatEvent`s carrying the harness's own `session/update`
-   object (and for `permission`: `{ toolCall, options }` with option kinds and the real tool call id). The bridge
-   already forwards `acp` verbatim when present, which brings tool kinds, diffs, locations, plans, usage and
-   commands with no further bridge work. A question tool wants an event of its own:
-   `{ t: "question", id, title, questions: [{ id, text, options: [{ id, label }], multi?: boolean }] }`, answered by
-   `{ op: "answer", threadId, requestId, answers }`.
-6. **Prompt shapes.** `prompt` and `CreateThreadRequest` taking `blocks?: ContentBlock[]` (ACP content: text,
-   image, resource) beside `text`; `{ op: "prompt", …, steer?: true }` to fold a prompt into the running turn.
+5. **Fidelity of events.** Done, as typed events instead of an `acp` field: `tool` carries the full state of a call,
+   `tool_output`, `plan`, `usage`, `commands`, `info`, `config`, `raw` for what has no mapping, `permission` with the
+   tool call and option kinds, and `question` (`fields`, and the harness's own schema in `raw`) answered by
+   `{ op: "answer", threadId, requestId, action, content }`. Still open on the cmux side: the daemon does not
+   advertise form elicitation, so a question is drawn as a permission card over its first choice field. Not
+   forwarded: `queue` (cmux queues before the bridge), `resolved`, `resumed`.
+6. **Prompt shapes.** Done: `prompt` and `CreateThreadRequest` take `content: PromptPart[]` (images, files) beside the
+   text, and `steer: true` folds a prompt into the running turn.
 7. **Start progress.** Thread `marks` exist; add a stage to the `status: "starting"` event
    (`detail: "machine" | "clone" | "setup" | "harness"`). The page needs a small addition to feed its start card from
    the session's `_meta["cmux.cloud"]` (the bridge already puts `threadId`, `machineId` and `marks` there).

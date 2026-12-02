@@ -7,6 +7,8 @@ import type {
   StoredEvent,
   ThreadInfo,
   ToControl,
+  HarnessInfo,
+  PromptPart,
 } from "@cloud-ts/protocol";
 
 // The client SDK shared by the web app, the CLI/MCP and the cmux integration. Runtime-neutral
@@ -80,11 +82,29 @@ export class CloudClient {
   events(id: string, since = 0) {
     return this.call<{ events: StoredEvent[] }>("GET", `/v1/threads/${id}/events?since=${since}`).then((r) => r.events);
   }
-  prompt(id: string, text: string) {
-    return this.call("POST", `/v1/threads/${id}/prompt`, { text });
+  /** Sends a prompt; while a turn runs it is queued, or goes into the turn with `steer`. */
+  prompt(id: string, text: string, extra?: { content?: PromptPart[]; steer?: boolean }) {
+    return this.call<{ promptId: string }>("POST", `/v1/threads/${id}/prompt`, { text, ...extra });
   }
   cancel(id: string) {
     return this.call("POST", `/v1/threads/${id}/cancel`);
+  }
+  /** Every harness with its pickers (models, efforts, modes) and slash commands, as machines report them. */
+  harnesses(machineId?: string) {
+    return this.call<{ harnesses: HarnessInfo[] }>("GET", `/v1/harnesses${machineId ? `?machineId=${machineId}` : ""}`).then((r) => r.harnesses);
+  }
+  /** Change a thread's model, effort, mode or another harness setting mid-thread. */
+  configure(id: string, patch: { model?: string; effort?: string; mode?: string; config?: Record<string, string> }) {
+    return this.call("POST", `/v1/threads/${id}/config`, patch);
+  }
+  unqueue(id: string, promptId: string) {
+    return this.call("POST", `/v1/threads/${id}/unqueue`, { promptId });
+  }
+  answerPermission(id: string, requestId: string, optionId: string) {
+    return this.call("POST", `/v1/threads/${id}/permission`, { requestId, optionId });
+  }
+  answerQuestion(id: string, requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>) {
+    return this.call("POST", `/v1/threads/${id}/answer`, { requestId, action, content });
   }
 
   /** One live socket; reconnects and re-subscribes with `since` so nothing is lost. */
@@ -149,7 +169,9 @@ export class LiveSocket {
     if (m.op === "unsub") this.subs.delete(m.threadId);
     const s = JSON.stringify(m);
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(s);
-    else this.queue.push(s);
+    // A sub made before the socket opened goes out from `subs` on open; queueing it too
+    // would subscribe twice and deliver the snapshot twice.
+    else if (m.op !== "sub") this.queue.push(s);
   }
 
   /** Ext request over the socket, resolved by the reply with the same id. */

@@ -4,7 +4,7 @@ import * as environments from "../api/environments.ts";
 import { projects } from "../api/features.ts";
 import * as github from "../api/github.ts";
 import { useResource } from "../api/http.ts";
-import { type Choice, EFFORTS, HARNESSES, loadDefaults, MODELS, MODES, parseRepo, SIZE_CHOICES } from "../catalog.ts";
+import { type Choice, EFFORTS, HARNESSES, loadDefaults, MODES, parseRepo, SIZE_CHOICES, modelsOf } from "../catalog.ts";
 import { Composer } from "../composer.tsx";
 import { navigate } from "../router.tsx";
 import { store, useLists } from "../store.ts";
@@ -55,7 +55,7 @@ export function NewThreadPage() {
 
   // The built-in list (catalog.ts): no route serves a model catalog yet.
   const models: Choice[] = useMemo(() => {
-    const base = MODELS[agent];
+    const base = modelsOf(agent);
     return [...base, ...(model && !base.some((c) => c.value === model) ? [{ value: model, label: model }] : []), { value: CUSTOM, label: "Other…" }];
   }, [agent, model]);
 

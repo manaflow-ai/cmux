@@ -4,9 +4,34 @@
 
 export const PROTOCOL_VERSION = 1;
 
-export type AgentKind = "echo" | "claude" | "codex";
-export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
-export type PermissionMode = "default" | "acceptEdits" | "plan" | "bypassPermissions";
+import type {
+  HarnessInfo,
+  PlanEntry,
+  PromptPart,
+  QuestionField,
+  QueuedPrompt,
+  SessionOptions,
+  SessionResume,
+  SlashCommand,
+  ToolContent,
+  ToolLocation,
+  ToolStatus,
+  Usage,
+} from "./chat.ts";
+export * from "./chat.ts";
+
+/**
+ * A harness id: one entry per id in apps/machine/src/agents/registry.ts, plus the built-in
+ * "echo". A machine reports which ones it can run (`HarnessInfo.available`).
+ */
+export type AgentKind = "echo" | "claude" | "codex" | "gemini" | "opencode" | "pi" | "cursor" | "antigravity" | "hermes" | "openclaw" | "muse";
+/** Reasoning effort. A harness may offer other ids (`SessionOptions.efforts`); any of its ids is accepted. */
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max" | (string & {});
+/**
+ * Permission mode. The four named ones are the composer's; the machine maps them to the
+ * harness's own mode ids (`SessionOptions.modeAliases`). A harness's own id is accepted too.
+ */
+export type PermissionMode = "default" | "acceptEdits" | "plan" | "bypassPermissions" | (string & {});
 export type RepoRef = { owner: string; name: string; ref?: string };
 
 /** Who a request acts as. The accounts workstream fills it in; the default is one local admin. */
@@ -35,15 +60,58 @@ export const SIZES: Record<MachineSize, { vcpu: number; memGiB: number; diskGiB:
   "2xl": { vcpu: 32, memGiB: 64, diskGiB: 256 },
 };
 
-/** A chat event, as stored in a thread's append-only log and streamed to clients. */
+/**
+ * A chat event, as stored in a thread's append-only log and streamed to clients.
+ *
+ * Agent events are mapped from ACP `session/update` and the adapter's requests. Nothing an
+ * adapter sends is dropped: what a mapped event has no field for rides in its `raw` (the
+ * update's leftover keys, such as `_meta`), and an update with no mapping arrives whole as
+ * `{ t: "raw" }`. `parent` is the tool call id of the subagent run an event belongs to.
+ */
 export type ChatEvent =
-  | { t: "user"; text: string }
-  | { t: "text"; text: string } // assistant text delta
-  | { t: "thinking"; text: string }
-  | { t: "tool"; id: string; title: string; status: "pending" | "running" | "done" | "failed"; detail?: string }
-  | { t: "permission"; id: string; title: string; options: { id: string; label: string }[] }
+  | { t: "user"; text: string; id?: string; content?: PromptPart[]; steer?: boolean }
+  | { t: "text"; text: string; parent?: string; messageId?: string; raw?: unknown } // assistant text delta
+  | { t: "thinking"; text: string; parent?: string; messageId?: string; raw?: unknown }
+  | {
+      // The full current state of one tool call: a later event with the same id replaces it.
+      t: "tool";
+      id: string;
+      title: string;
+      status: ToolStatus;
+      detail?: string;
+      kind?: string; // read, edit, execute, search, fetch, think, …
+      name?: string; // the harness's tool name, e.g. "Bash"
+      content?: ToolContent[];
+      locations?: ToolLocation[];
+      input?: unknown;
+      output?: unknown;
+      exit?: { code: number | null; signal?: string | null };
+      parent?: string;
+      raw?: unknown;
+    }
+  | { t: "tool_output"; id: string; terminalId?: string; data: string } // terminal output delta of a tool call
+  | { t: "plan"; entries: PlanEntry[]; parent?: string; raw?: unknown } // the whole plan / todo list, replacing the last
+  | {
+      t: "permission";
+      id: string;
+      title: string;
+      options: { id: string; label: string; kind?: string }[]; // kind: allow_once, allow_always, reject_once, reject_always
+      toolCallId?: string;
+      tool?: { kind?: string; content?: ToolContent[]; locations?: ToolLocation[]; input?: unknown };
+      raw?: unknown;
+    }
+  | { t: "question"; id: string; message: string; fields: QuestionField[]; toolCallId?: string; url?: string; raw?: unknown } // ask-user
+  | { t: "resolved"; id: string; kind: "permission" | "question"; outcome: string; content?: unknown } // a card was answered or cancelled
+  | { t: "commands"; commands: SlashCommand[] } // the slash commands list, replacing the last
+  | { t: "config"; options: SessionOptions } // model, effort and mode now, with their choices
+  | { t: "usage"; usage: Usage; raw?: unknown }
+  | { t: "info"; title?: string; raw?: unknown } // session info, e.g. the harness's title
+  | { t: "queue"; items: QueuedPrompt[] } // prompts waiting behind the running turn, replacing the last
+  | { t: "resumed"; how: "resume" | "load" | "new"; reason: string } // the agent was restarted; "new" lost its context
+  | { t: "raw"; kind: string; data: unknown } // an ACP update or notification with no mapping
   // While "starting", `detail` names the stage the start is in (a StartStage); on "error", the reason.
   | { t: "status"; status: "starting" | "ready" | "working" | "idle" | "error"; detail?: string }
+  | { t: "turn_start"; id?: string } // the prompt with this id (a `user` event's) reached the agent
   | { t: "turn_end"; stop: string }
   | { t: "error"; message: string };
 
@@ -66,10 +134,34 @@ export type ToMachine =
       cwd?: string;
       prompt?: string;
       env?: Record<string, string>;
+      content?: PromptPart[]; // the first prompt's parts (images, files); `prompt` is its text
+      promptId?: string;
+      config?: Record<string, string>; // other harness settings by config id (e.g. fast mode)
+      resume?: SessionResume; // load this harness session instead of creating one
     }
-  | { op: "session.prompt"; sessionId: string; text: string }
+  | {
+      op: "session.prompt";
+      sessionId: string;
+      text: string;
+      content?: PromptPart[];
+      promptId?: string;
+      steer?: boolean; // inject into the running turn instead of queueing behind it
+      resume?: SessionResume; // lets a machine that lost the session load it first
+    }
   | { op: "session.cancel"; sessionId: string }
   | { op: "session.permission"; sessionId: string; requestId: string; optionId: string }
+  | {
+      op: "session.config"; // change pickers mid-thread
+      sessionId: string;
+      model?: string;
+      effort?: Effort;
+      mode?: PermissionMode;
+      config?: Record<string, string>;
+      resume?: SessionResume;
+    }
+  | { op: "session.answer"; sessionId: string; requestId: string; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
+  | { op: "session.unqueue"; sessionId: string; promptId: string }
+  | { op: "harness.probe"; agent: AgentKind } // start one, so its models and modes are known
   | { op: "term.open"; termId: string; cols: number; rows: number; cwd?: string; cmd?: string[] }
   | { op: "term.input"; termId: string; data: string }
   | { op: "term.resize"; termId: string; cols: number; rows: number }
@@ -80,9 +172,9 @@ export type ToMachine =
 
 // ---- machine agent -> control plane ----
 export type FromMachine =
-  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number }
-  | { op: "warm"; warm: Partial<Record<AgentKind, number>> }
-  | { op: "session.ready"; sessionId: string; warmHit: boolean; ms: number }
+  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[] }
+  | { op: "warm"; warm: Partial<Record<AgentKind, number>>; harnesses?: HarnessInfo[] }
+  | { op: "session.ready"; sessionId: string; warmHit: boolean; ms: number; acpSessionId?: string; options?: SessionOptions; resumed?: boolean }
   | { op: "session.event"; sessionId: string; ev: ChatEvent }
   | { op: "term.data"; termId: string; data: string }
   | { op: "term.exit"; termId: string; code: number | null }
@@ -94,9 +186,12 @@ export type FromMachine =
 export type ToControl =
   | { op: "sub"; threadId: string; since?: number }
   | { op: "unsub"; threadId: string }
-  | { op: "prompt"; threadId: string; text: string }
+  | { op: "prompt"; threadId: string; text: string; content?: PromptPart[]; steer?: boolean }
   | { op: "cancel"; threadId: string }
   | { op: "permission"; threadId: string; requestId: string; optionId: string }
+  | { op: "config"; threadId: string; model?: string; effort?: Effort; mode?: PermissionMode; config?: Record<string, string> }
+  | { op: "answer"; threadId: string; requestId: string; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
+  | { op: "unqueue"; threadId: string; promptId: string }
   | { op: "term.open"; machineId: string; termId: string; cols: number; rows: number }
   | { op: "term.input"; termId: string; data: string }
   | { op: "term.resize"; termId: string; cols: number; rows: number }
@@ -152,6 +247,11 @@ export type ThreadInfo = {
   cwd?: string | null;
   /** The creating client's own name for this thread (see CreateThreadRequest.clientRef). */
   clientRef?: string | null;
+  /** The pickers as the harness last reported them. `model`, `effort` and `mode` above are what was asked for. */
+  options?: SessionOptions | null;
+  usage?: Usage | null;
+  acpSessionId?: string | null; // the harness's own session id, for session/load
+  config?: Record<string, string> | null; // other harness settings asked for, by config id
 };
 
 // ---- HTTP ----
@@ -174,6 +274,8 @@ export type CreateThreadRequest = {
    * thread; `GET /v1/threads?clientRef=...` finds it again, e.g. from another computer.
    */
   clientRef?: string;
+  content?: PromptPart[]; // images and files of the first prompt
+  config?: Record<string, string>; // other harness settings by config id
 };
 export type CreateThreadResponse = { thread: ThreadInfo };
 
