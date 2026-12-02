@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
-import CmuxAgentCursorKit
+@testable import CmuxAgentCursorKit
 import QuartzCore
 import Testing
 
@@ -58,6 +58,35 @@ import Testing
         #expect(kite.chipSize.width > 0)
         kite.clearChip()
         #expect(kite.chipSize == .zero && kite.chip == nil)
+        kite.invalidate()
+    }
+
+    /// A click mid-glide ripples where and when the pointer lands, not at the target while the
+    /// pointer is still on its way; an event at the glide's own target leaves the glide playing.
+    @Test func clickFeedbackWaitsForTheGlideToLand() throws {
+        let host = CALayer()
+        let kite = AgentCursorKite(yDown: true, scale: 1)
+        host.addSublayer(kite.root)
+        kite.place(at: CGPoint(x: 10, y: 10))
+        let played = kite.glide(to: CGPoint(x: 400, y: 300), animated: true, speed: 1)
+        #expect(played > 0.1)
+        #expect(kite.timeToArrival > 0)
+        // Same target again (a click right after its move): the glide keeps playing.
+        let again = kite.glide(to: CGPoint(x: 400, y: 300), animated: true, speed: 1)
+        #expect(kite.body.animation(forKey: "glide") != nil, "an event at the glide's target must not snap it")
+        #expect(again > 0 && again <= played)
+        let before = CACurrentMediaTime()
+        kite.ripple(animated: true, speed: 1)
+        let rings = (kite.root.sublayers ?? []).compactMap { $0.animation(forKey: "ripple") }
+        let ring = try #require(rings.first)
+        #expect(ring.beginTime >= before + again * 0.5, "the ripple waits for the pointer to land")
+        let squish = try #require(kite.figure.animation(forKey: "squish"))
+        #expect(squish.beginTime >= before + again * 0.5)
+        // Unanimated (Reduce Motion), nothing waits.
+        kite.place(at: CGPoint(x: 50, y: 50))
+        #expect(kite.timeToArrival == 0)
+        kite.clearEffects()
+        #expect((kite.root.sublayers ?? []).allSatisfy { $0.animation(forKey: "ripple") == nil })
         kite.invalidate()
     }
 }
