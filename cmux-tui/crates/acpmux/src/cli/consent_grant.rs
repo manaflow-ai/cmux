@@ -964,10 +964,10 @@ pub(crate) fn open_window(
     writer.insert("pid".into(), json!(std::process::id()));
     if let Ok(executable) = std::env::current_exe() {
         if let Some(path) = executable.to_str() {
-            writer.insert("executablePath".into(), json!(bounded(path)));
+            writer.insert("executable".into(), json!(bounded(path)));
         }
         if let Some(name) = executable.file_name().and_then(|name| name.to_str()) {
-            writer.insert("executable".into(), json!(bounded(name)));
+            writer.insert("executableName".into(), json!(bounded(name)));
         }
     }
     write_json(

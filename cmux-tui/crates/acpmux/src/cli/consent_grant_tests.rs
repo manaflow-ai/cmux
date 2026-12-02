@@ -777,8 +777,12 @@ fn enrollment_pins_only_the_own_key_and_a_peers_reported_key_becomes_an_ask() {
     assert_eq!(window["writer"]["source"], json!("test"));
     assert_eq!(window["writer"]["pid"], json!(std::process::id()));
     assert!(window["writtenAt"].as_u64().is_some());
-    assert!(window["writer"]["executable"].as_str().is_some());
-    assert!(window["writer"]["executablePath"].as_str().is_some());
+    let executable = std::env::current_exe().unwrap();
+    assert_eq!(window["writer"]["executable"], json!(executable.to_string_lossy()));
+    assert_eq!(
+        window["writer"]["executableName"],
+        json!(executable.file_name().unwrap().to_string_lossy())
+    );
     assert!(pin_enrolled(&authority, &public(&mine), "this Mac", ACCOUNT_ID, NOW).unwrap());
     assert!(!pin_enrolled(&authority, &public(&mine), "this Mac", ACCOUNT_ID, NOW).unwrap());
     // A listed peer of the account reports its app's key during the same window: an ask, not a
