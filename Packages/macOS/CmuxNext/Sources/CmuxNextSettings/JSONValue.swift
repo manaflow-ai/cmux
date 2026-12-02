@@ -137,6 +137,15 @@ public enum JSONValue: Sendable, Hashable, Codable {
         }
     }
 
+    /// `values` as an array, each value encoded on its own: one `encoder` refuses (a non-finite number, say) becomes
+    /// `failed(value, error)` in its place instead of failing the whole array, so a list can still be read past it.
+    public static func array<Value: Encodable>(encodingEach values: [Value], with encoder: JSONEncoder,
+                                               failed: (Value, any Error) -> JSONValue) -> JSONValue {
+        .array(values.map { value in
+            do { return try parse(encoder.encode(value)) } catch { return failed(value, error) }
+        })
+    }
+
     /// The `JSONSerialization`-compatible object graph.
     public var foundationObject: Any {
         switch self {
