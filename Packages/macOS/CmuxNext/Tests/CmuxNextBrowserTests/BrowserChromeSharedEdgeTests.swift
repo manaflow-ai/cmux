@@ -118,9 +118,10 @@ import Testing
         #expect(chrome.showsCookieImportOffer, "the offer left with the switch and never came back")
     }
 
-    /// The cookie import card waits clear until its page measured itself: the overlay host shows what
-    /// it presents at full opacity, and a present (the first, or again after a tab switch) kept that.
-    @Test func aCookieOfferStaysClearUntilItsPageMeasuredItself() async {
+    /// The cookie import card is native: it knows its height when made, so it is presented at that height at once
+    /// (it waited clear while a web page measured itself), and a tab switch brings back the same card at the same
+    /// height.
+    @Test func aCookieOfferIsPresentedAtOnceAtItsHeight() async {
         let t = Self.tab("t.example"), u = Self.tab("u.example")
         let stateT = BrowserChromeTabState(), stateU = BrowserChromeTabState()
         stateT.hasKeyboard = true  // the person is in tab T: its cookie offer may show
@@ -137,11 +138,13 @@ import Testing
         chrome.showCookieImportOffer(offer) { _ in }
         let card = chrome.currentCookieImportCard
         #expect(card?.superview != nil, "the card was not presented")
-        #expect(card?.alphaValue == 0, "the empty card showed before its page measured it")
+        let height = card?.frame.height ?? 0
+        #expect(height > 0, "the card was presented with no height")
         pane.bind(u, state: stateU)
         pane.bind(t, state: stateT)
+        #expect(chrome.currentCookieImportCard === card, "a new card came back with its tab")
         #expect(card?.superview != nil, "the card did not come back with its tab")
-        #expect(card?.alphaValue == 0, "presenting the card again showed it before its page measured it")
+        #expect(card?.frame.height == height, "the card came back at another height")
     }
 
     /// Leo, 2026-11-08: "the import cookies from google chrome card flickers sometimes". The card shows

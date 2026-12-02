@@ -90,7 +90,7 @@ The text is the app's reason when it sends one, else `composer.offloadNotRun` "{
 | A/settledToasts.ts:93 (decided by `cmux-tui/crates/acpmux/src/hub/auto_settle.rs`) | acpmux settles a chat while the pane is in front, 5 s | `settle.toast` "Settled: {title} — {reason}" / `settle.toastPlain` | undo | Undo (Cmd+Z) / Open | yes |
 | A/share/ShareControl.tsx:119 | Copy link | `share.toast.public` "Public link copied" (+ detail) / `share.toast.invite` "Invite link copied" (+ detail) | neutral | Manage links | no: confirms a click |
 | webviews/src/pages/feed/store.ts:527 | Feed refuses an item action | `owner.moving` "Moving to the cloud. Try again." / `owner.disconnected` / `owner.refused` | neutral | no | partly: only `moving` |
-| webviews/src/browser-chrome/cookie-import/CookieImportCard.tsx:28 | Browser offers to import Chrome sign-ins | "Import sign-ins from Google Chrome" | neutral | Import / Not now / Never | yes |
+| Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserCookieImportCard.swift (native) | Browser offers to import Chrome sign-ins | "Import sign-ins from Google Chrome" | neutral | Import / Not now / Never | yes |
 
 ### In the pane, not toasts
 - Transcript notice lines (`client.notice`): A/pane/paneSnapshot.ts:1932, 1938, 2031, 3109, 3183; A/direct.ts:12988, 13878.

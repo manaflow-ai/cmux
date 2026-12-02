@@ -22,7 +22,7 @@ public nonisolated struct FirstPartyPages {
         "cmux.keybindings", "cmux.onboarding",
         "cmux.passwords", "cmux.server-cards", "cmux.settings", "cmux.setup-card",
         "cmux.stash", "cmux.stats", "cmux.task-manager", "cmux.tasks", "cmux.terminal-history",
-        "cmux.site-settings", "cmux.site-data", "cmux.certificate", "cmux.cookie-import",
+        "cmux.site-settings", "cmux.site-data", "cmux.certificate",
         "cmux.sidebar-chats",
     ]
 
@@ -35,7 +35,6 @@ public nonisolated struct FirstPartyPages {
         "cmux.diff", "cmux.markdown", "cmux.icon-picker", "cmux.passwords", "cmux.editor", "cmux.chief-inspector", "cmux.debug-settings",
         "cmux.home-channels", "cmux.changelog", "cmux.feed",
         "cmux.site-settings", "cmux.site-data", "cmux.certificate",
-        "cmux.cookie-import",
     ]
 
     /// The Origin of every first-party page (`cmux-page://cmux.history`, ...), sorted, so the

@@ -48,7 +48,7 @@ import WebKit
     @Test func theCardDrawsItsLineAndAnswersNativelyWithNoWebPage() throws {
         let card = Self.card()
         #expect(!Self.descendants(of: card).contains { $0 is WKWebView }, "no web page in the card")
-        let lines = Self.descendants(of: card).compactMap { ($0 as? NSTextField)?.stringValue }
+        let lines = Self.descendants(of: card).compactMap { ($0 as? ChromeLabel)?.stringValue }
         #expect(lines.contains("Import sign-ins from Google Chrome"))
         #expect(Self.buttons(in: card).compactMap { $0.accessibilityLabel() } == ["Never for Chrome", "Not now", "Import…"],
                 "the three answers, in reading order")
