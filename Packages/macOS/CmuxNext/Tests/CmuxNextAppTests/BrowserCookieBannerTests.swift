@@ -162,9 +162,9 @@ import Testing
         #expect(!card.isHiddenOrHasHiddenAncestor)
     }
 
-    /// The card's page measured itself (it fades in then): the person can see it.
-    static func measure(_ card: BrowserCookieImportCard) {
-        card.received("size", ["height": 60, "revision": card.pushedState["revision"] as? Int ?? 0])
+    /// The person clicks the card's answer titled `title`.
+    static func click(_ title: String, on card: BrowserCookieImportCard) throws {
+        try #require(card.answerButtons.first { $0.accessibilityLabel() == title }).performClick(nil)
     }
 
     /// Leo 2026-11-22: "the whole import sign in to google chrome fires too often" ... "or maybe it just
@@ -180,7 +180,6 @@ import Testing
         entry.followKeyboard(focusedTab: "browser-1", key: "browser-1", window: page.window)
         offer.show(on: page.chrome, browsers: [InstalledImportBrowser(browser: .chrome, icon: NSImage())])
         let card = try #require(page.chrome.currentCookieImportCard)
-        Self.measure(card)
         #expect(page.chrome.showsCookieImportOffer && card.wasSeen, "shown on its focused tab: seen")
         // `browser.import_offer` (every build) reads the same: a NIGHTLY read-back needs no DEBUG build.
         let readout = try #require(page.chrome.cookieImportCardReadout)
@@ -233,10 +232,10 @@ import Testing
         #expect(offer.state.offers(here))
         offer.show(on: page.chrome, browsers: [InstalledImportBrowser(browser: .chrome, icon: NSImage())])
         let card = try #require(page.chrome.currentCookieImportCard)
-        Self.measure(card)
         #expect(page.chrome.showsCookieImportOffer)
         switch outcome {
-        case "notNow", "never": card.received("command", ["type": outcome])
+        case "notNow": try Self.click(card.offer.notNowTitle, on: card)
+        case "never": try Self.click(try #require(card.offer.neverTitle), on: card)
         case "imported": offer.importFinished(ImportCounts(cookies: 5))
         default: break
         }
