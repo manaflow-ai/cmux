@@ -115,6 +115,8 @@
     "field:hello#macs",
     "field:hello#you",
     "field:link_stat#ack",
+    "field:link_stat#bulkMetered",
+    "field:link_stat#bulkUnconsented",
     "field:link_stat#echo",
     "field:link_stat#egress",
     "field:link_stat#end",

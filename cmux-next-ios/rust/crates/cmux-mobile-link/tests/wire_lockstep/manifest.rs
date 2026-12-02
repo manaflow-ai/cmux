@@ -294,6 +294,8 @@ pub(super) fn manifest() -> Manifest {
         spike_count: 1,
         spikes: vec![[0, 1, 1]],
         outbox_us: Some(OutboxWaitSummary { n: 1, p50: 1, p95: 1, p99: 1, max: 1 }),
+        bulk_metered: Some(1),
+        bulk_unconsented: Some(1),
     };
     vocabulary.insert(format!("event:{}", stat.kind));
     fields(&mut vocabulary, stat.kind, &stat);
