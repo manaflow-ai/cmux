@@ -48,13 +48,27 @@ pub(super) fn turn_end(
     if !page.has_more || page.events.iter().any(|rec| starts_turn(rec) || ends_turn(rec)) {
         return None;
     }
-    let end = hub.newest_turn_end_between(session_id, opened, first.seq).ok()?;
+    let end = hub.newest_mux_between(session_id, opened, first.seq, TURN_END_KINDS).ok()?;
     Some(end.map_or(Value::Null, |rec| into_event_value(session_id, rec)))
 }
 
-/// A turn's end as the pane reads one (direct.ts `TURN_END_KINDS`).
+/// The `mux` records that end a turn, as the pane reads them (direct.ts `TURN_END_KINDS`).
+const TURN_END_KINDS: &[&str] = &["turn_end", "turn_result", "turn_error"];
+
 fn ends_turn(rec: &crate::store::EventRecord) -> bool {
-    rec.dir == "mux" && crate::hub::TURN_END_KINDS.contains(&rec.kind.as_str())
+    rec.dir == "mux" && TURN_END_KINDS.contains(&rec.kind.as_str())
+}
+
+/// An attach's `turnOpener` and `turnEnd`: the end, null for none, or `false` when `turn_end` has
+/// no answer for this page (the pane then reads it itself, direct.ts `wholeEndedTurn`).
+pub(super) fn with_end(
+    hub: &Hub,
+    session_id: &str,
+    page: &crate::hub::EventPage,
+) -> [Option<Value>; 2] {
+    let opener = turn_opener(hub, session_id, page);
+    let end = turn_end(hub, session_id, page, opener.as_ref()).unwrap_or(Value::Bool(false));
+    [opener, Some(end)]
 }
 
 /// A prompt that starts a turn: acpmux's own `user_message`, not a steer into a running turn.

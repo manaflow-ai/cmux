@@ -7254,9 +7254,9 @@ export class AcpmuxDirectClient {
       const opener = result?.turnOpener as EventRecord | null | undefined;
       // acpmux names the newest end since the page's opener with the attach (`turnEnd`,
       // server/requests/turn_opener.rs): no round trip of its own before the first frame (chatOpenTrips).
-      // Only an older acpmux, or a reply with no opener to bound it by, leaves it to this read.
+      // Only an older acpmux, a `false` (no answer for this page), or no opener to bound it by leave it to this read.
       const served =
-        result && "turnEnd" in result && opener && typeof opener.seq === "number"
+        typeof result?.turnEnd === "object" && opener && typeof opener.seq === "number"
           ? (result.turnEnd as EventRecord | null)
           : undefined;
       const end =

@@ -3640,11 +3640,10 @@ async fn dispatch_method(
             };
             // The page and its turn's prompt (`turn_opener.rs`) read the log from disk: off the
             // runtime's workers, so a hello never waits behind them (`qos::off_worker`).
-            let (page, opener, turn_end) = crate::qos::off_worker(|| {
+            let (page, opener) = crate::qos::off_worker(|| {
                 let page = if hidden { read() } else { crate::qos::on_screen(read) }?;
-                let opener = turn_opener::turn_opener(hub, &s.id, &page);
-                let turn_end = turn_opener::turn_end(hub, &s.id, &page, opener.as_ref());
-                anyhow::Ok((page, opener, turn_end))
+                let opener = turn_opener::with_end(hub, &s.id, &page);
+                anyhow::Ok((page, opener))
             })
             .map_err(|e| RpcError::internal(e.to_string()))?;
             // The newest page holds to the log's end, whether it was asked with no beforeSeq or
@@ -3668,10 +3667,7 @@ async fn dispatch_method(
             // moves it.
             let reader = crate::author::author(&params).ok().flatten();
             let read_through = hub.read_through(&s, crate::hub::reader_of(reader.as_ref()));
-            let mut reply = json!({"session": detail, "events": events, "hasMore": page.has_more, "lastSeq": last, "pageThrough": through, "presence": presence, "turnOpener": opener, "readThrough": read_through});
-            if let Some(end) = turn_end {
-                reply["turnEnd"] = end;
-            }
+            let mut reply = json!({"session": detail, "events": events, "hasMore": page.has_more, "lastSeq": last, "pageThrough": through, "presence": presence, "turnOpener": opener[0], "turnEnd": opener[1], "readThrough": read_through});
             // Asked `settled` and none answered: say so, and write it for the chat's next open.
             if let Some(key) = settled_key {
                 reply["settled"] = Value::Null;
