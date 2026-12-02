@@ -1,12 +1,13 @@
-//! The held prefix as chunks and the body budget (`list_window.rs`, design revision 2, H4 and H5):
-//! std only. Each rule has a test that fails without it; `model_*` runs a chunked client against a
-//! list that changes between and during its pages and checks after every reply that its prefix is
-//! exactly the list's first `count` ids, its sticky rows are all held, and every body it keeps near
-//! the reader is current unless the reply named it stale.
+//! The held prefix as chunks, the body budget, and the model (`list_window.rs`): std only. Each
+//! rule has a test that fails without it; `model_*` runs a client through [`compose`] (the
+//! daemon's own reply) against a list that changes between and during its pages, and checks after
+//! every reply that its prefix is exactly the list's first `count` ids with none twice, every
+//! sticky row is held, every row it listed that is still in the window has a current body unless
+//! the reply named it stale, and the reader's rows never left.
 
 use std::collections::{HashMap, HashSet};
 
-use super::tests::{List, Rng, refs};
+use super::tests::refs;
 use super::*;
 
 fn names(count: usize) -> Vec<String> {
@@ -173,138 +174,223 @@ fn a_page_stops_at_the_first_row_that_does_not_fit() {
     assert_eq!(fit, Fit { send: vec![0, 1], stale: Vec::new(), page: 1 });
 }
 
-/// The chunked client: the prefix's ids, the bodies it keeps (id → the digest of the body), the
-/// sticky rows, and the reply fields it keeps.
+/// A tiny deterministic generator, so the model tests need no crate.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        if n == 0 { 0 } else { (self.next() % n as u64) as usize }
+    }
+}
+
+/// The list the model changes: ids in order (real workspace ids, `ws_` and 32 hex), each with a
+/// content version, and the sticky ones.
+struct List {
+    order: Vec<String>,
+    version: HashMap<String, u64>,
+    sticky: HashSet<String>,
+    next_id: u64,
+    /// Each body's size in bytes.
+    body: usize,
+}
+
+impl List {
+    fn new(rows: usize, body: usize) -> Self {
+        let mut list = Self {
+            order: Vec::new(),
+            version: HashMap::new(),
+            sticky: HashSet::new(),
+            next_id: 0,
+            body,
+        };
+        for _ in 0..rows {
+            let id = list.fresh();
+            list.order.push(id);
+        }
+        list
+    }
+
+    fn fresh(&mut self) -> String {
+        self.next_id += 1;
+        let id = format!("ws_{:032x}", self.next_id.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        self.version.insert(id.clone(), 0);
+        id
+    }
+
+    fn build(&self, id: &str) -> Vec<u8> {
+        let mut bytes =
+            format!("{id}:{}", self.version.get(id).copied().unwrap_or_default()).into_bytes();
+        bytes.resize(self.body.max(bytes.len()), b' ');
+        bytes
+    }
+
+    fn digest_of(&self, id: &str) -> u64 {
+        digest(&self.build(id))
+    }
+
+    /// The sticky rows' places, in list order, capped.
+    fn sticky_places(&self) -> Vec<usize> {
+        self.order
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| self.sticky.contains(*id))
+            .map(|(at, _)| at)
+            .take(MAX_STICKY)
+            .collect()
+    }
+
+    fn sticky_ids(&self) -> Vec<String> {
+        self.sticky_places().into_iter().map(|at| self.order[at].clone()).collect()
+    }
+
+    /// One random change: an arrival (at the top, in the middle or at the end), a removal, a move,
+    /// an edit, or a row becoming or ending sticky.
+    fn change(&mut self, rng: &mut Rng) {
+        let len = self.order.len();
+        match rng.below(8) {
+            0 => {
+                let id = self.fresh();
+                self.order.insert(0, id);
+            }
+            1 => {
+                let id = self.fresh();
+                let at = rng.below(len + 1);
+                self.order.insert(at, id);
+            }
+            2 => {
+                let id = self.fresh();
+                self.order.push(id);
+            }
+            3 if len > 1 => {
+                let id = self.order.remove(rng.below(len));
+                self.sticky.remove(&id);
+            }
+            4 if len > 1 => {
+                let id = self.order.remove(rng.below(len));
+                let at = rng.below(len);
+                self.order.insert(at, id);
+            }
+            5 | 6 if len > 0 => {
+                if let Some(id) = self.order.get(rng.below(len)) {
+                    *self.version.entry(id.clone()).or_default() += 1;
+                }
+            }
+            _ if len > 0 => {
+                if let Some(id) = self.order.get(rng.below(len)).cloned()
+                    && !self.sticky.remove(&id)
+                {
+                    self.sticky.insert(id);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The client: its prefix's ids, the bodies it keeps (id to the digest of the body it holds), its
+/// sticky ids, and the reply fields it sends back.
 #[derive(Default)]
 struct Client {
     prefix: Vec<String>,
     bodies: HashMap<String, u64>,
     sticky: Vec<String>,
+    sticky_digest: Option<u64>,
     count: usize,
     anchor: Option<String>,
     complete: bool,
 }
 
-/// What one read did, for the invariant: the bodies left stale, and the request's size.
+/// What one read asked and got, for the invariants.
 struct Read {
+    listed: Vec<String>,
     stale: HashSet<String>,
     request_bytes: usize,
-    band: Vec<String>,
+    keep: Keep,
+    built: usize,
 }
 
-/// About what a request costs on the wire: 40 bytes a chunk, 30 plus the id a body row.
+/// About what a request costs on the wire: 4 + 2 ids + 16 hex a chunk, the id and 20 a row.
 fn request_bytes(chunks: &[Chunk], rows: &[(String, Option<u64>)]) -> usize {
-    chunks.len() * 40 + rows.iter().map(|(id, _)| id.len() + 30).sum::<usize>()
+    chunks.iter().map(|chunk| chunk.first.len() + chunk.last.len() + 32).sum::<usize>()
+        + rows.iter().map(|(id, _)| id.len() + 24).sum::<usize>()
 }
 
-/// The daemon's answer (what `list_workspaces_window` does, on ids alone) to `client` reading
-/// `limit` more rows with its reader at prefix place `focus` and `band` rows around it, applied to
-/// the client. Every body is `body` bytes; the budget is `budget`.
-fn read(
-    list: &List,
-    client: &mut Client,
-    limit: usize,
-    focus: usize,
-    band: usize,
-    body: usize,
-    budget: usize,
-) -> Read {
-    // The request: the chunks, and body rows for the sticky rows and the band.
+/// `client` reads `limit` more rows with its reader's top row at prefix place `focus` and `band`
+/// rows each side checked: the request a client sends, [`compose`]'s reply, applied as a client
+/// applies it.
+fn read(list: &List, client: &mut Client, limit: usize, focus: usize, band: usize) -> Read {
     let chunks = chunks_of(&refs(&client.prefix));
-    let band_ids: Vec<String> =
-        client.prefix.iter().skip(focus.saturating_sub(band)).take(band * 2 + 1).cloned().collect();
+    let focus = focus.min(client.prefix.len().saturating_sub(1));
+    let low = focus.saturating_sub(band);
+    let high = (focus + band + 1).min(client.prefix.len());
     let mut listed: Vec<(String, Option<u64>)> = Vec::new();
-    for id in client.sticky.iter().chain(&band_ids) {
-        if !listed.iter().any(|(held, _)| held == id) {
+    let mut seen = HashSet::new();
+    for id in client.sticky.iter().chain(&client.prefix[low..high]) {
+        if seen.insert(id.clone()) {
             listed.push((id.clone(), client.bodies.get(id).copied()));
         }
     }
-    let request_bytes = request_bytes(&chunks, &listed);
-    // The daemon: the prefix the client keeps, then the page.
+    let keep = Keep {
+        focus: client.prefix.get(focus).cloned(),
+        through: high.checked_sub(1).and_then(|last| client.prefix.get(last).cloned()),
+        below: high.saturating_sub(focus + 1),
+    };
+    let held =
+        Held { count: client.count, anchor: client.anchor.clone(), complete: client.complete };
     let order = refs(&list.order);
-    let held = Held {
-        rows: Vec::new(),
-        count: client.count,
-        anchor: client.anchor.clone(),
-        complete: client.complete,
+    let sticky = list.sticky_places();
+    let sticky_digest = ids_hash(sticky.iter().map(|at| order[*at]));
+    let listing =
+        Listing { order: &order, sticky: &sticky, needed: &[], sticky_digest, groups_digest: 0 };
+    let ask = Ask {
+        limit,
+        held: &held,
+        keep: Some(&keep),
+        chunks: &chunks,
+        rows: &listed,
+        sticky_digest: client.sticky_digest,
+        groups_digest: Some(0),
     };
-    let base = kept_prefix(&order, &held, growth(limit));
-    let end = (base + limit).min(order.len()).min(MAX_HELD);
-    let sticky: Vec<String> =
-        list.order.iter().filter(|id| list.sticky.contains(*id)).cloned().collect();
-    // Bodies wanted, in priority: sticky rows not listed or changed, listed rows that changed,
-    // band rows a changed chunk brought, then the page.
-    let in_window: HashSet<&str> =
-        order.iter().take(end).copied().chain(sticky.iter().map(String::as_str)).collect();
-    let listed_digest: HashMap<&str, Option<u64>> =
-        listed.iter().map(|(id, digest)| (id.as_str(), *digest)).collect();
-    let mut wanted: Vec<(String, bool)> = Vec::new();
-    let push = |id: &str, page: bool, wanted: &mut Vec<(String, bool)>| {
-        if !wanted.iter().any(|(held, _)| held == id) {
-            wanted.push((id.to_owned(), page));
-        }
-    };
-    for id in &sticky {
-        if listed_digest.get(id.as_str()).copied().flatten() != Some(list.digest_of(id)) {
-            push(id, false, &mut wanted);
-        }
+    let reply = compose(&listing, &ask, |_| false, |at| list.build(order[at]));
+    // The client applies it.
+    let held_chunks: Vec<Vec<String>> =
+        client.prefix.chunks(CHUNK_ROWS).map(<[String]>::to_vec).collect();
+    client.prefix = expand(&held_chunks, reply.segments.as_deref());
+    for body in &reply.bodies {
+        client.bodies.insert(list.order[body.at].clone(), body.digest);
     }
-    for (id, digest) in &listed {
-        if in_window.contains(id.as_str()) && *digest != Some(list.digest_of(id)) {
-            push(id, false, &mut wanted);
-        }
+    for (id, _) in &reply.left {
+        client.bodies.remove(id);
     }
-    // The band in the new prefix: the rows around the place the focus row now has.
-    let focus_id = client.prefix.get(focus).cloned();
-    let new_focus = focus_id
-        .and_then(|id| order.iter().take(base).position(|row| *row == id))
-        .unwrap_or(focus.min(base));
-    for id in order.iter().take(base).skip(new_focus.saturating_sub(band)).take(band * 2 + 1) {
-        if listed_digest.get(id).copied().flatten() != Some(list.digest_of(id)) {
-            push(id, false, &mut wanted);
-        }
+    if reply.sticky_changed {
+        client.sticky = list.sticky_ids();
+        client.sticky_digest = Some(sticky_digest);
     }
-    for id in order.iter().take(end).skip(base) {
-        push(id, true, &mut wanted);
+    let window: HashSet<&String> = client.prefix.iter().chain(&client.sticky).collect();
+    client.bodies.retain(|id, _| window.contains(id));
+    client.count = reply.count;
+    client.anchor = client.prefix.last().cloned();
+    client.complete = reply.count == reply.total;
+    Read {
+        listed: listed.into_iter().map(|(id, _)| id).collect(),
+        stale: reply.stale.iter().map(|at| list.order[*at].clone()).collect(),
+        request_bytes: request_bytes(&chunks, &[])
+            + seen.iter().map(|id| id.len() + 24).sum::<usize>(),
+        keep,
+        built: reply.built,
     }
-    let fit = fit_bodies(&wanted.iter().map(|(_, page)| (body, *page)).collect::<Vec<_>>(), budget);
-    // The page is the rows from `base` up to the first page row whose body did not go (a sticky row
-    // there carries its body as a sticky row).
-    let sent: HashSet<usize> = fit.send.iter().copied().collect();
-    let page_at: HashMap<&str, usize> = wanted
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, page))| *page)
-        .map(|(at, (id, _))| (id.as_str(), at))
-        .collect();
-    let prefix_end = base
-        + order[base..end]
-            .iter()
-            .take_while(|id| page_at.get(*id).is_none_or(|at| sent.contains(at)))
-            .count();
-    let new_prefix: Vec<&str> = order.iter().take(prefix_end).copied().collect();
-    let segments = segments(&chunks, &new_prefix);
-    // The client applies the reply.
-    let held_chunks = held_chunks(&client.prefix);
-    client.prefix = expand(&held_chunks, segments.as_deref());
-    client.sticky = sticky;
-    for at in &fit.send {
-        let id = &wanted[*at].0;
-        client.bodies.insert(id.clone(), list.digest_of(id));
-    }
-    let kept: HashSet<&String> = client.prefix.iter().chain(&client.sticky).collect();
-    client.bodies.retain(|id, _| kept.contains(id));
-    client.count = prefix_end;
-    client.anchor = prefix_end.checked_sub(1).map(|last| list.order[last].clone());
-    client.complete = prefix_end == list.order.len();
-    let stale = fit.stale.iter().map(|at| wanted[*at].0.clone()).collect();
-    let band =
-        order.iter().take(prefix_end).skip(new_focus.saturating_sub(band)).take(band * 2 + 1);
-    Read { stale, request_bytes, band: band.map(|id| (*id).to_owned()).collect() }
 }
 
-/// After every reply: the prefix is exactly the list's first `count` ids with none twice, every
-/// sticky row is held, and every sticky or band body is current unless the reply left it stale.
+/// After every reply: the prefix is exactly the list's first `count` ids with none twice; every
+/// sticky row is held; every listed row still in the window, and every sticky row, has a current
+/// body unless the reply left it stale; and the reader's rows are all still in the prefix.
 fn check(list: &List, client: &Client, read: &Read, step: usize) {
     assert_eq!(
         client.prefix,
@@ -314,11 +400,11 @@ fn check(list: &List, client: &Client, read: &Read, step: usize) {
     );
     let unique: HashSet<&String> = client.prefix.iter().collect();
     assert_eq!(unique.len(), client.prefix.len(), "step {step}: a row is held twice");
-    for id in &list.sticky {
-        assert!(client.sticky.contains(id), "step {step}: sticky {id} is not held");
-    }
-    for id in client.sticky.iter().chain(&read.band) {
-        if read.stale.contains(id) {
+    assert_eq!(client.sticky, list.sticky_ids(), "step {step}: the sticky rows are not held");
+    let prefix: HashSet<&String> = client.prefix.iter().collect();
+    for id in read.listed.iter().chain(&client.sticky) {
+        let in_window = prefix.contains(id) || client.sticky.contains(id);
+        if !in_window || read.stale.contains(id) {
             continue;
         }
         assert_eq!(
@@ -327,67 +413,101 @@ fn check(list: &List, client: &Client, read: &Read, step: usize) {
             "step {step}: the body of {id} is not current"
         );
     }
+    let at = |id: &Option<String>| {
+        id.as_ref().and_then(|id| list.order.iter().position(|row| row == id))
+    };
+    if let Some(through) = at(&read.keep.through) {
+        assert!(client.count > through, "step {step}: the reader's rows left");
+    } else if let Some(focus) = at(&read.keep.focus) {
+        let floor = (focus + 1 + read.keep.below).min(list.order.len());
+        assert!(client.count >= floor, "step {step}: the reader's rows left");
+    }
 }
 
-/// WS-PAGE-4 and WS-PAGE-10 with chunks: pages under churn never duplicate or miss a row, and the
-/// bodies near the reader stay current.
+/// WS-PAGE-4 and WS-PAGE-10: pages under churn never duplicate or miss a row, the bodies the
+/// client checks stay current, and the reader's rows stay; with big bodies some go stale and come
+/// back on the next read.
 #[test]
-fn model_chunked_pages_under_churn_hold_exactly_the_prefix() {
+fn model_pages_under_churn_hold_exactly_the_window() {
     for seed in 1..=24_u64 {
         let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
-        let mut list = List::new(30 + rng.below(400));
+        // Some seeds with 8 KiB bodies, so a reply's 256 KiB holds 32 and pages stop early.
+        let body = if seed % 3 == 0 { 8 * 1024 } else { 100 };
+        let mut list = List::new(30 + rng.below(400), body);
         let mut client = Client::default();
-        for step in 0..250 {
+        for step in 0..200 {
             for _ in 0..rng.below(6) {
                 list.change(&mut rng);
             }
             let limit = if rng.below(3) == 0 { 1 + rng.below(60) } else { 0 };
             let focus = rng.below(client.prefix.len().max(1));
-            // A small budget some of the time, so bodies go stale and pages stop early.
-            let budget = if rng.below(4) == 0 { 400 } else { WINDOW_ROW_BYTES };
-            let read = read(&list, &mut client, limit, focus, 8, 100, budget);
-            check(&list, &client, &read, step);
-            // A stale body comes back on the next read with nothing changed in between.
-            if !read.stale.is_empty() {
-                let again = super::tests::refs(&client.prefix).len();
-                let next =
-                    self::read(&list, &mut client, 0, focus.min(again), 8, 100, WINDOW_ROW_BYTES);
-                check(&list, &client, &next, step);
+            let band = 1 + rng.below(40);
+            let first = read(&list, &mut client, limit, focus, band);
+            check(&list, &client, &first, step);
+            if !first.stale.is_empty() {
+                // A stale body comes back on the next read with nothing changed in between.
+                let again = read(&list, &mut client, 0, focus, band);
+                check(&list, &client, &again, step);
             }
         }
     }
 }
 
-/// WS-PAGE-3 without a cap: 5,000 rows walk once, in order, and the request stays small at the
-/// bottom (WS-PAGE-21: the chunks are O(depth / 64)).
+/// WS-PAGE-3: 4,096 workspaces (the daemon's most) walk once, in order, and the deepest request
+/// stays small (WS-PAGE-21: chunks are O(depth / 64)); a quiet check then is unchanged and builds
+/// only the rows it lists.
 #[test]
-fn model_walks_five_thousand_rows_with_a_small_request() {
-    let list = List::new(5_000);
+fn model_walks_the_most_workspaces_with_a_small_request() {
+    let list = List::new(4_096, 2_000);
     let mut client = Client::default();
     let mut largest = 0;
     let mut pages = 0;
     while !client.complete || client.prefix.is_empty() {
         let focus = client.prefix.len().saturating_sub(1);
-        let read = read(&list, &mut client, 200, focus, 100, 2_000, WINDOW_ROW_BYTES);
+        let read = read(&list, &mut client, 200, focus, 100);
         check(&list, &client, &read, pages);
         largest = largest.max(read.request_bytes);
         pages += 1;
         assert!(pages < 100, "the walk does not end");
     }
     assert_eq!(client.prefix, list.order);
-    assert!(largest <= 16 * 1024, "the deepest request took {largest} bytes");
+    // 64 chunks of real ids and a 200-row band: well under 24 KiB.
+    assert!(largest <= 24 * 1024, "the deepest request took {largest} bytes");
+    let before = client.bodies.clone();
+    let quiet = read(&list, &mut client, 0, 2_000, 100);
+    assert!(quiet.stale.is_empty());
+    assert_eq!(client.bodies, before);
+    assert_eq!(quiet.built, quiet.listed.len());
 }
 
-/// A quiet list answers no segments and no bodies on a refresh.
+/// Bursts of 65 to 500 rows above the reader (r2 review H2): nothing on screen or in the
+/// read-ahead leaves, the rows that arrived come as ids, and only the rows near the reader that
+/// entered get bodies.
 #[test]
-fn model_a_quiet_refresh_sends_nothing() {
-    let list = List::new(300);
-    let mut client = Client::default();
-    read(&list, &mut client, 200, 0, 8, 100, WINDOW_ROW_BYTES);
-    let chunks = chunks_of(&refs(&client.prefix));
-    assert_eq!(segments(&chunks, &refs(&list.order[..client.count])), None);
-    let before = client.bodies.clone();
-    let read = read(&list, &mut client, 0, 100, 8, 100, WINDOW_ROW_BYTES);
-    assert!(read.stale.is_empty());
-    assert_eq!(client.bodies, before);
+fn model_bursts_above_the_reader_take_nothing_away() {
+    for burst in [65, 128, 250, 500] {
+        let mut list = List::new(1_000, 300);
+        let mut client = Client::default();
+        while client.count < 600 {
+            let focus = client.prefix.len().saturating_sub(1);
+            let read = read(&list, &mut client, 200, focus, 50);
+            check(&list, &client, &read, 0);
+        }
+        // The reader's top row is 300 deep; it reads 100 rows each side.
+        let focus_id = client.prefix[300].clone();
+        let through_id = client.prefix[400].clone();
+        for _ in 0..burst {
+            let id = list.fresh();
+            list.order.insert(0, id);
+        }
+        let read = read(&list, &mut client, 0, 300, 100);
+        check(&list, &client, &read, burst);
+        let through = list.order.iter().position(|id| *id == through_id).unwrap_or_default();
+        assert!(client.count > through, "burst {burst}: the read-ahead left");
+        let focus = client.prefix.iter().position(|id| *id == focus_id);
+        assert_eq!(focus, Some(300 + burst), "burst {burst}: the reader's row moved");
+        // Rows built: the listed band (at most 201), and arrivals the band reaches (none: the
+        // burst is far above the reader's band).
+        assert!(read.built <= 201, "burst {burst}: built {}", read.built);
+    }
 }
