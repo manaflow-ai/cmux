@@ -24,7 +24,7 @@ import Testing
             deframer.append(chunk)
             while let message = try deframer.nextMessage() { received.append(message) }
         }
-        #expect(received.count == 2)
+        try #require(received.count == 2)
         #expect(received[0].count == 300)
         #expect(received[1] == [9])
     }
@@ -131,10 +131,13 @@ import Testing
 }
 
 /// Talks to a real emulator. Run with `CMUX_ANDROID_LIVE_GRPC_PORT=<port> swift test`.
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["CMUX_ANDROID_LIVE_GRPC_PORT"] != nil))
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["CMUX_ANDROID_LIVE_GRPC_PORT"] != nil))
 struct LiveEmulatorTests {
     func connect() async throws -> AndroidEmulatorController {
-        let port = Int(ProcessInfo.processInfo.environment["CMUX_ANDROID_LIVE_GRPC_PORT"]!)!
+        let port = try #require(
+            ProcessInfo.processInfo.environment["CMUX_ANDROID_LIVE_GRPC_PORT"].flatMap(Int.init),
+            "CMUX_ANDROID_LIVE_GRPC_PORT must be an integer port"
+        )
         let emulator = try #require(RunningEmulator.discover().first { $0.grpcPort == port })
         return try await AndroidEmulatorController.connect(to: emulator)
     }
@@ -366,5 +369,44 @@ actor FrameCounter {
         let tree = try AndroidUIHierarchy(xml: xml)
         #expect(tree.element(at: CGPoint(x: 200, y: 1360))?.text == "Account")
         #expect(tree.element(at: CGPoint(x: 100, y: 1340))?.shortResourceID == "row")
+    }
+
+    @Test func blankQueryMatchesNothing() throws {
+        let tree = try AndroidUIHierarchy(xml: xml)
+        #expect(throws: AndroidUIHierarchy.MatchError.self) { try tree.match(text: "   ") }
+    }
+}
+
+@Suite struct ReviewFollowUpTests {
+    @Test func discoveryRejectsInvalidPidsAndPorts() {
+        func parse(pid: Int32, grpc: Int, console: Int) -> RunningEmulator? {
+            RunningEmulator.parse(discoveryFile: "avd.id=X\ngrpc.port=\(grpc)\nport.serial=\(console)\n", pid: pid)
+        }
+        #expect(parse(pid: 10, grpc: 8554, console: 5554) != nil)
+        #expect(parse(pid: 0, grpc: 8554, console: 5554) == nil)
+        #expect(parse(pid: -1, grpc: 8554, console: 5554) == nil)
+        #expect(parse(pid: 10, grpc: 0, console: 5554) == nil)
+        #expect(parse(pid: 10, grpc: 8554, console: Int.max) == nil)
+    }
+
+    @Test func avdHomeFollowsEmulatorPrecedence() {
+        let home = URL(fileURLWithPath: "/home/u")
+        func dir(_ env: [String: String]) -> String {
+            AndroidVirtualDevice.avdHomeDirectory(environment: env, homeDirectory: home).path
+        }
+        #expect(dir([:]) == "/home/u/.android/avd")
+        #expect(dir(["ANDROID_SDK_HOME": "/sdk"]) == "/sdk/.android/avd")
+        #expect(dir(["ANDROID_SDK_HOME": "/sdk", "ANDROID_USER_HOME": "/user"]) == "/user/avd")
+        #expect(dir(["ANDROID_USER_HOME": "/user", "ANDROID_AVD_HOME": "/avd"]) == "/avd")
+    }
+
+    @Test func sdkRequiresBothEmulatorAndAdb() {
+        let home = URL(fileURLWithPath: "/home/u")
+        let env = ["ANDROID_HOME": "/sdk"]
+        #expect(AndroidSDK.locate(environment: env, homeDirectory: home, fileExists: { $0 == "/sdk/emulator/emulator" }) == nil)
+        #expect(AndroidSDK.locate(
+            environment: env, homeDirectory: home,
+            fileExists: { $0 == "/sdk/emulator/emulator" || $0 == "/sdk/platform-tools/adb" }
+        ) != nil)
     }
 }

@@ -114,13 +114,18 @@ struct AndroidEmulatorToolbar: View {
                 Image(systemName: "stop.circle")
             }
             .buttonStyle(.borderless)
-            .help(coordinator.ownsEmulator
-                ? String(localized: "androidEmulator.action.shutDown", defaultValue: "Shut Down Emulator", bundle: .main)
-                : String(localized: "androidEmulator.action.detach", defaultValue: "Detach from Emulator", bundle: .main))
+            .help(stopLabel)
+            .accessibilityLabel(stopLabel)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
         .background(.quaternary.opacity(0.5), in: Capsule())
+    }
+
+    private var stopLabel: String {
+        coordinator.ownsEmulator
+            ? String(localized: "androidEmulator.action.shutDown", defaultValue: "Shut Down Emulator", bundle: .main)
+            : String(localized: "androidEmulator.action.detach", defaultValue: "Detach from Emulator", bundle: .main)
     }
 
     private func button(_ symbol: String, _ label: String, _ key: AndroidEmulatorKey) -> some View {

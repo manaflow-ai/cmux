@@ -229,29 +229,56 @@ public final class AndroidEmulatorController: Sendable {
         let _: Google_Protobuf_Empty = try await channel.unary("sendTouch", event)
     }
 
+    /// Runs `body` after a press and always lifts the finger at `release`, even when `body`
+    /// is cancelled or throws. The lift runs in an unstructured task so a cancelled caller
+    /// cannot cancel it.
+    private func withPressedTouch(
+        releaseAt release: @escaping @Sendable () -> (x: Int, y: Int),
+        _ body: () async throws -> Void
+    ) async throws {
+        do {
+            try await body()
+        } catch {
+            let point = release()
+            await Task { try? await self.touch(x: point.x, y: point.y, pressed: false) }.value
+            throw error
+        }
+    }
+
     public func tap(x: Int, y: Int) async throws {
         try await touch(x: x, y: y, pressed: true)
-        try await Task.sleep(for: .milliseconds(40))
-        try await touch(x: x, y: y, pressed: false)
+        try await withPressedTouch(releaseAt: { (x, y) }) {
+            try await Task.sleep(for: .milliseconds(40))
+            try await touch(x: x, y: y, pressed: false)
+        }
     }
 
     public func longPress(x: Int, y: Int, duration: Duration = .milliseconds(800)) async throws {
         try await touch(x: x, y: y, pressed: true)
-        try await Task.sleep(for: duration)
-        try await touch(x: x, y: y, pressed: false)
+        try await withPressedTouch(releaseAt: { (x, y) }) {
+            try await Task.sleep(for: duration)
+            try await touch(x: x, y: y, pressed: false)
+        }
     }
 
     public func swipe(from start: CGPoint, to end: CGPoint, durationMilliseconds: Int = 300) async throws {
         let total = max(16, durationMilliseconds)
         let steps = max(8, total / 16)
-        for step in 0...steps {
-            let fraction = Double(step) / Double(steps)
-            let x = start.x + (end.x - start.x) * fraction
-            let y = start.y + (end.y - start.y) * fraction
-            try await touch(x: Int(x.rounded()), y: Int(y.rounded()), pressed: true)
-            try await Task.sleep(for: .milliseconds(total / steps))
+        let endX = Int(end.x.rounded()), endY = Int(end.y.rounded())
+        let pause = Duration.milliseconds(total / steps)
+        try await touch(x: Int(start.x.rounded()), y: Int(start.y.rounded()), pressed: true)
+        // Once the finger is down, any failure or cancellation still lifts it.
+        try await withPressedTouch(releaseAt: { (endX, endY) }) {
+            try await Task.sleep(for: pause)
+            for step in 1...steps {
+                let fraction = Double(step) / Double(steps)
+                let x = start.x + (end.x - start.x) * fraction
+                let y = start.y + (end.y - start.y) * fraction
+                try await touch(x: Int(x.rounded()), y: Int(y.rounded()), pressed: true)
+                try await Task.sleep(for: pause)
+            }
+            try await touch(x: endX, y: endY, pressed: false)
         }
-        try await touch(x: Int(end.x.rounded()), y: Int(end.y.rounded()), pressed: false)
     }
 
     /// Types literal text into the focused field.

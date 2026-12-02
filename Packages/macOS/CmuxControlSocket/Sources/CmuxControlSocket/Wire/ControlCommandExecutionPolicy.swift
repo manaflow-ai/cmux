@@ -16,9 +16,10 @@ public enum ControlCommandExecutionPolicy: Sendable, Equatable {
     /// from the main thread.
     case socketWorker(mainThreadCallable: Bool)
 
-    /// Classifies a method: every `vm.`-, `remotes.`-, `aiAccounts.`-, and
-    /// `coderouter.`-prefixed method and the fixed socket-worker set run on the
-    /// worker; everything else runs on the main actor.
+    /// Classifies a method: every `vm.`-, `remotes.`-, `aiAccounts.`-,
+    /// `coderouter.`-, and `android.`-prefixed method and the fixed socket-worker set run
+    /// on the worker; everything else runs on the main actor. `android.*` is async-only:
+    /// its handlers are routed through the async socket path and never called synchronously.
     ///
     /// `remotes.*` (the `cmux remotes` device-registry verbs), `aiAccounts.*`
     /// (the team's subrouter AI-account verbs), and `coderouter.*` (the team's

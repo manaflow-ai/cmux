@@ -26,7 +26,7 @@ public struct AndroidSDK: Sendable, Equatable {
         candidates.append(homeDirectory.appending(path: "Library/Android/sdk"))
         return candidates
             .map(AndroidSDK.init(root:))
-            .first { fileExists($0.emulatorURL.path) }
+            .first { fileExists($0.emulatorURL.path) && fileExists($0.adbURL.path) }
     }
 }
 
@@ -44,17 +44,12 @@ public struct AndroidVirtualDevice: Sendable, Equatable, Identifiable, Codable {
         self.apiLevel = apiLevel
     }
 
-    /// Lists AVDs from the AVD home (`ANDROID_AVD_HOME`, else `~/.android/avd`).
+    /// Lists AVDs from the AVD home (see `avdHomeDirectory`).
     public static func list(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> [AndroidVirtualDevice] {
-        let avdHome: URL
-        if let custom = environment["ANDROID_AVD_HOME"], !custom.isEmpty {
-            avdHome = URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)
-        } else {
-            avdHome = homeDirectory.appending(path: ".android/avd")
-        }
+        let avdHome = avdHomeDirectory(environment: environment, homeDirectory: homeDirectory)
         guard let entries = try? FileManager.default.contentsOfDirectory(atPath: avdHome.path) else { return [] }
         return entries
             .filter { $0.hasSuffix(".ini") }
@@ -76,6 +71,19 @@ public struct AndroidVirtualDevice: Sendable, Equatable, Identifiable, Codable {
                 )
             }
             .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
+
+    /// The AVD home, following the emulator's precedence: `ANDROID_AVD_HOME`, then
+    /// `$ANDROID_USER_HOME/avd`, then `$ANDROID_SDK_HOME/.android/avd`, then `~/.android/avd`.
+    static func avdHomeDirectory(environment: [String: String], homeDirectory: URL) -> URL {
+        func expanded(_ key: String) -> URL? {
+            guard let value = environment[key], !value.isEmpty else { return nil }
+            return URL(fileURLWithPath: (value as NSString).expandingTildeInPath)
+        }
+        if let custom = expanded("ANDROID_AVD_HOME") { return custom }
+        if let user = expanded("ANDROID_USER_HOME") { return user.appending(path: "avd") }
+        if let sdkHome = expanded("ANDROID_SDK_HOME") { return sdkHome.appending(path: ".android/avd") }
+        return homeDirectory.appending(path: ".android/avd")
     }
 
     /// `system-images/android-37.1/google_apis/arm64-v8a/` → `37.1`.

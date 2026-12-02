@@ -187,6 +187,8 @@ extension TerminalController {
     private nonisolated func androidNumber(_ raw: Any?) -> Double? {
         let value: Double?
         if let n = raw as? NSNumber {
+            // JSON booleans bridge to NSNumber; they are not coordinates or durations.
+            guard CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
             value = n.doubleValue
         } else if let s = raw as? String {
             value = Double(s.trimmingCharacters(in: .whitespaces))
@@ -205,7 +207,9 @@ extension TerminalController {
     private nonisolated func resolveAndroidEmulatorTarget(request: ControlRequest) async throws -> AndroidEmulatorTarget {
         let result: Result<AndroidEmulatorTarget, AndroidEmulatorTargetFailure> = try await v2MainAsync {
             let params = V2SocketRequest(bridging: request).params
-            if let surfaceID = self.v2UUID(params, "surface_id") {
+            if let selector = params["surface_id"], !(selector is NSNull) {
+                // An explicit selector must resolve; never fall back to another pane.
+                guard let surfaceID = self.v2UUID(params, "surface_id") else { return .failure(.notFound) }
                 guard let workspace = self.androidWorkspace(containing: surfaceID) else { return .failure(.notFound) }
                 guard let panel = workspace.panels[surfaceID] as? AndroidEmulatorPanel else { return .failure(.notAndroid) }
                 return .success(AndroidEmulatorTarget(panel: panel, surfaceID: surfaceID))

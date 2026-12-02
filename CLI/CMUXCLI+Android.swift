@@ -51,6 +51,14 @@ extension CMUXCLI {
             return
         }
         var arguments = Array(commandArgs.dropFirst())
+        // Everything after `--` is literal text (e.g. `type -- --surface`), never a flag.
+        var literal: [String] = []
+        if let separator = arguments.firstIndex(of: "--") {
+            literal = Array(arguments[(separator + 1)...])
+            arguments.removeSubrange(separator...)
+        }
+        arguments = Self.expandInlineAndroidOptions(arguments)
+        try validateAndroidFlags(subcommand: subcommand, arguments: arguments)
         let surface = try takeAndroidOption("--surface", from: &arguments)
         var params = try androidRoutingParams(surface: surface, client: client, windowOverride: windowOverride)
 
@@ -96,7 +104,7 @@ extension CMUXCLI {
             if arguments.count > 4 { params["duration_ms"] = Int(try number(4)) }
             method = "android.swipe"
         case "type":
-            let text = arguments.joined(separator: " ")
+            let text = (arguments + literal).joined(separator: " ")
             guard !text.isEmpty else { throw CLIError(message: androidSubcommandUsage()) }
             params["text"] = text
             method = "android.type"
@@ -175,6 +183,44 @@ extension CMUXCLI {
             print(jsonString(formatIDs(payload, mode: idFormat)))
         default:
             print("OK")
+        }
+    }
+
+    /// `--surface=surface:2` → `--surface`, `surface:2`, for the options that take a value.
+    private static func expandInlineAndroidOptions(_ arguments: [String]) -> [String] {
+        let valueOptions = ["--surface", "--text", "--out"]
+        return arguments.flatMap { argument -> [String] in
+            for option in valueOptions where argument.hasPrefix(option + "=") {
+                return [option, String(argument.dropFirst(option.count + 1))]
+            }
+            return [argument]
+        }
+    }
+
+    /// Rejects unknown flags and stray positionals so a typo never runs a partial action.
+    private func validateAndroidFlags(subcommand: String, arguments: [String]) throws {
+        let allowed: Set<String>
+        var takesNoPositionals = false
+        switch subcommand {
+        case "open", "new": allowed = ["--surface", "--tab", "--focus"]
+        case "tap": allowed = ["--surface", "--text", "--no-describe"]
+        case "screenshot": allowed = ["--surface", "--out", "--no-settle"]
+        case "ui", "tree", "accessibility": allowed = ["--surface", "--xml", "--json", "--no-settle"]
+        case "list", "ls", "context", "status", "foreground", "stop", "back", "home", "recents":
+            allowed = ["--surface"]
+            takesNoPositionals = true
+        default: allowed = ["--surface"]
+        }
+        var index = 0
+        while index < arguments.count {
+            let argument = arguments[index]
+            if argument.hasPrefix("--") {
+                guard allowed.contains(argument) else { throw CLIError(message: androidSubcommandUsage()) }
+                if ["--surface", "--text", "--out"].contains(argument) { index += 1 }
+            } else if takesNoPositionals {
+                throw CLIError(message: androidSubcommandUsage())
+            }
+            index += 1
         }
     }
 

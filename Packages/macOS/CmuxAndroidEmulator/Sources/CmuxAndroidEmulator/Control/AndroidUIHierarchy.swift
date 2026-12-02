@@ -115,6 +115,7 @@ public struct AndroidUIHierarchy: Sendable {
     /// button that contains it, which is what receives the tap.
     public func match(text query: String) throws -> (element: AndroidUIElement, matchCount: Int) {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { throw MatchError.notFound(query) }
         func rank(_ element: AndroidUIElement) -> Int? {
             let candidates = [element.text, element.contentDescription, element.shortResourceID]
                 .map { $0.lowercased() }

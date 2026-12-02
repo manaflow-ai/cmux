@@ -30,7 +30,11 @@ public struct RunningEmulator: Sendable, Equatable, Identifiable, Codable {
     static func parse(discoveryFile text: String, pid: Int32) -> RunningEmulator? {
         let values = KeyValueINI.parse(text)
         guard let grpc = values["grpc.port"].flatMap(Int.init),
-              let console = values["port.serial"].flatMap(Int.init) else { return nil }
+              let console = values["port.serial"].flatMap(Int.init),
+              pid > 0,
+              (1...65_535).contains(grpc),
+              // The adb port is the console port + 1, so both must be valid TCP ports.
+              (1...65_534).contains(console) else { return nil }
         let token = values["grpc.token"].flatMap { $0.isEmpty ? nil : $0 }
         return RunningEmulator(
             pid: pid,
@@ -49,7 +53,7 @@ public struct RunningEmulator: Sendable, Equatable, Identifiable, Codable {
     ) -> [URL] {
         var dirs: [URL] = []
         if let custom = environment["ANDROID_EMULATOR_HOME"], !custom.isEmpty {
-            dirs.append(URL(fileURLWithPath: custom).appending(path: "avd/running"))
+            dirs.append(URL(fileURLWithPath: (custom as NSString).expandingTildeInPath).appending(path: "avd/running"))
         }
         dirs.append(homeDirectory.appending(path: "Library/Caches/TemporaryItems/avd/running"))
         return dirs

@@ -13,7 +13,9 @@ extension Workspace {
         focus: Bool? = nil,
         targetIndex: Int? = nil
     ) -> AndroidEmulatorPanel? {
-        insertAndroidEmulatorPanel(AndroidEmulatorPanel(avdID: avdID), inPane: paneId, focus: focus, targetIndex: targetIndex)
+        // Check admission before constructing the panel: building it starts emulator work.
+        guard !isRetiredFromOwningTabManager, !isRemoteTmuxMirror else { return nil }
+        return insertAndroidEmulatorPanel(AndroidEmulatorPanel(avdID: avdID), inPane: paneId, focus: focus, targetIndex: targetIndex)
     }
 
     /// Adds an already-constructed Android Emulator panel as a tab in `paneId`.
@@ -52,10 +54,11 @@ extension Workspace {
         if let targetIndex {
             _ = bonsplitController.reorderTab(tabId, toIndex: targetIndex)
         }
+        observeAndroidEmulatorTitle(panel)
         publishCmuxSurfaceCreated(
             panel.id,
             paneId: paneId,
-            kind: SurfaceKind.androidEmulator.rawValue,
+            kind: Self.cmuxEventSurfaceKind(panel),
             origin: "android_emulator_tab",
             focused: shouldFocus
         )
@@ -72,6 +75,20 @@ extension Workspace {
             )
         }
         return panel
+    }
+
+    /// Keeps the tab title in step with the device name, which is only known after the
+    /// picker choice or the connection. Re-arms itself until the panel leaves the workspace.
+    private func observeAndroidEmulatorTitle(_ panel: AndroidEmulatorPanel) {
+        withObservationTracking {
+            _ = panel.displayTitle
+        } onChange: { [weak self, weak panel] in
+            Task { @MainActor in
+                guard let self, let panel, !panel.isClosed, self.panels[panel.id] != nil else { return }
+                _ = self.updatePanelTitle(panelId: panel.id, title: panel.displayTitle)
+                self.observeAndroidEmulatorTitle(panel)
+            }
+        }
     }
 
     /// Creates an Android Emulator in a new split beside `panelId`.
@@ -131,12 +148,13 @@ extension Workspace {
             return nil
         }
 
+        observeAndroidEmulatorTitle(panel)
         publishCmuxSplitCreated(
             newPaneId,
             sourcePaneId: sourcePaneId,
             orientation: orientation,
             surfaceId: panel.id,
-            kind: SurfaceKind.androidEmulator.rawValue,
+            kind: Self.cmuxEventSurfaceKind(panel),
             origin: "android_emulator_split",
             focused: focus
         )

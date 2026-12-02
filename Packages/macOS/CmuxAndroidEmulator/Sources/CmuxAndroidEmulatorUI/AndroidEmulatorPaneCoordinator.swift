@@ -2,6 +2,7 @@ import CmuxAndroidEmulator
 import CoreGraphics
 import Darwin
 import Foundation
+import os
 import Observation
 
 /// Main-actor model for one Android Emulator pane: device selection, the gRPC session,
@@ -134,7 +135,10 @@ public final class AndroidEmulatorPaneCoordinator {
                 // The launcher terminates its process itself if this task is cancelled.
                 let (process, emulator) = try await AndroidEmulatorLauncher(sdk: sdk).launch(avdID: avdID)
                 guard let self, self.generation == token, !Task.isCancelled else {
-                    process.terminate()
+                    // Nothing owns this launch any more: stop the launcher and the VM it
+                    // spawned, off the main actor because teardown consults discovery.
+                    let leftover = OwnedEmulator(process: process, emulator: emulator)
+                    Task.detached { Self.terminate(leftover) }
                     return
                 }
                 self.owned = OwnedEmulator(process: process, emulator: emulator)
@@ -212,6 +216,8 @@ public final class AndroidEmulatorPaneCoordinator {
         inputPumpTask?.cancel()
         let (stream, continuation) = AsyncStream<InputCommand>.makeStream(bufferingPolicy: .unbounded)
         inputContinuation = continuation
+        let scrollSwipeInFlight = self.scrollSwipeInFlight
+        scrollSwipeInFlight.withLock { $0 = false }
         inputPumpTask = Task.detached {
             for await command in stream {
                 switch command {
@@ -223,6 +229,7 @@ public final class AndroidEmulatorPaneCoordinator {
                     try? await controller.press(key)
                 case let .swipe(start, end, milliseconds):
                     try? await controller.swipe(from: start, to: end, durationMilliseconds: milliseconds)
+                    scrollSwipeInFlight.withLock { $0 = false }
                 }
             }
         }
@@ -295,6 +302,8 @@ public final class AndroidEmulatorPaneCoordinator {
 
     // MARK: Input from the pane UI (ordered, fire-and-forget)
 
+    @ObservationIgnored private let scrollSwipeInFlight = OSAllocatedUnfairLock(initialState: false)
+
     private func enqueue(_ command: InputCommand) {
         guard status == .streaming else { return }
         inputContinuation?.yield(command)
@@ -312,7 +321,16 @@ public final class AndroidEmulatorPaneCoordinator {
         enqueue(.key(key))
     }
 
+    /// Scroll follows the current gesture, not a backlog: while one scroll swipe is still
+    /// playing, further scroll events are dropped instead of queued behind it.
     public func swipeFromScroll(from start: CGPoint, to end: CGPoint, milliseconds: Int) {
+        guard status == .streaming else { return }
+        let accepted = scrollSwipeInFlight.withLock { inFlight -> Bool in
+            if inFlight { return false }
+            inFlight = true
+            return true
+        }
+        guard accepted else { return }
         enqueue(.swipe(from: start, to: end, milliseconds: milliseconds))
     }
 
