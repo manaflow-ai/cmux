@@ -171,7 +171,7 @@ fn every_scenario_follows_the_documented_link_event_order() {
                     };
                 }
                 "dial_failed" | "probe_failed" => l = L::None,
-                // A fresh dial is a new link (the old one, if kept, is the standby).
+                // A fresh dial is a new link.
                 _ if step["effects"].as_array().unwrap().iter().any(|e| e == "dial") => l = L::None,
                 _ => {}
             }

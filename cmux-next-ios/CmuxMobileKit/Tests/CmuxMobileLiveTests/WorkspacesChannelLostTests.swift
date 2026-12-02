@@ -520,9 +520,9 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(rig.dialer.daemonOpens == opened + Self.tries.count, "a second rebind's tries")
     }
 
-    /// Review M3 (cancel on the Mac's removal): a Mac removed while its link proves itself (a missed
-    /// probe keeps it as standby, and no close is said for it) ends its rebind at once.
-    @Test func aMacRemovedWhileItsLinkProvesItselfEndsItsRebindAtOnce() async throws {
+    /// Review M3 (cancel on the Mac's removal): a Mac removed while its list rebinds ends its rebind
+    /// at once, not at its next try.
+    @Test func aMacRemovedWhileItsListRebindsEndsItsRebindAtOnce() async throws {
         let rig = try await rig()
         defer { rig.stop() }
         rig.dialer.refusesDaemon = true
@@ -532,14 +532,6 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         try await eventually("the first try's open") { rig.dialer.daemonOpens == opened + 1 }
         let secondTry = rig.clock.now.advanced(by: Self.tries[1])
         try await eventually("the rebind to wait for its second try") { rig.clock.isSleeping(until: secondTry) }
-
-        // The link misses a probe and stops answering: it is kept as standby beside a redial that
-        // does not come back.
-        rig.dialer.silent = true
-        rig.dialer.holdsDials = true
-        let link = rig.session.link
-        link.send(.probeFailed(generation: link.dialGeneration, reason: "probe timed out"))
-        #expect(rig.clock.isSleeping(until: secondTry), "the rebind waits while the link proves itself")
 
         rig.live.forgetMac("m1")
         #expect(rig.live.sessions["m1"] == nil)
@@ -744,12 +736,11 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     }
 
     /// Review M2 (2c70176b): the Mac's daemon drops the list's channel and the link misses a probe, so
-    /// it is held as standby while it proves itself (up to 45 s). No try is spent while the link is
-    /// not connected, and nothing says cmux isn't answering; when the standby answers (the same link
-    /// back: no new link, no `linkChanged`), the list binds on it at its first try, with nothing to
-    /// retry. Before, all six tries went by in 30.25 s with nothing opened, the Mac's view said cmux
-    /// wasn't responding, and the list stayed unbound on a link that was fine until Retry.
-    @Test func aMissedProbeSpendsNoTryAndTheSameLinkBackBindsTheList() async throws {
+    /// the link closes and a redial starts. No try is spent while no link is connected, and nothing
+    /// says cmux isn't answering; when the redial's link comes up (`linkChanged`), the list binds on
+    /// it, with nothing to retry. Before, all six tries went by in 30.25 s with nothing opened, the
+    /// Mac's view said cmux wasn't responding, and the list stayed unbound until Retry.
+    @Test func aMissedProbeSpendsNoTryAndTheRedialedLinkBindsTheList() async throws {
         let rig = try await rig()
         defer { rig.stop() }
         let link = try #require(rig.session.currentLink)
@@ -758,34 +749,31 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         let firstTry = rig.clock.now.advanced(by: Self.tries[0])
         try await eventually("the rebind to wait for its first try") { rig.clock.isSleeping(until: firstTry) }
 
-        // The link misses a probe: it is kept as standby beside a redial that does not come back.
+        // The link misses a probe: it is closed, and its redial does not come back yet.
         rig.dialer.silent = true
         rig.dialer.holdsDials = true
-        let kept = rig.session.link.dialGeneration
-        rig.session.link.send(.probeFailed(generation: kept, reason: "probe timed out"))
+        rig.session.link.send(.probeFailed(generation: rig.session.link.dialGeneration, reason: "probe timed out"))
+        try await eventually("the rebind to end with its link") { rig.session.workspacesRebind == nil }
         // 31 s go by, step by step over the tries' schedule.
         try await pass(rig, through: Self.tries + [.seconds(1)])
-        #expect(rig.session.currentLink === link, "the link was replaced")
-        #expect(rig.dialer.daemonOpens(on: link) == opened, "a try was spent on a link proving itself")
+        #expect(rig.dialer.daemonOpens(on: link) == opened, "a try was spent on a closed link")
         #expect(rig.failure != .serviceDown, "said cmux isn't responding, though nothing asked it")
 
-        // The standby answers: the same link is connected again, and the list's tries start over.
+        // The redial comes back: the list binds on its link.
         rig.dialer.silent = false
-        rig.session.link.send(.standbyAlive(generation: kept, path: .direct, rttMillis: 9))
-        try await nextTry(rig, in: Self.tries[0], "a first try on the link that came back")
-        try await eventually("the list to bind on the link that came back") {
-            rig.phase == .live && rig.session.workspaces.daemon != nil
+        rig.dialer.releaseAll()
+        try await eventually("the list to bind on the redialed link") {
+            (rig.session.currentLink.map { $0 !== link } ?? false) && rig.phase == .live && rig.session.workspaces.daemon != nil
         }
-        #expect(rig.session.currentLink === link)
-        #expect(rig.dialer.daemonOpens(on: link) == opened + 1)
+        #expect(rig.dialer.daemonOpens(on: link) == opened, "the closed link was tried again")
         #expect(rig.failure == nil)
         #expect(!rig.reachability.offersRetry)
         #expect(rig.session.creation.canManage(on: "m1"))
     }
 
-    /// Review M2, at the last try: a try whose link stops answering under it (its setup unanswered at
-    /// the deadline while a missed probe holds the link as standby) failed for the link, not for cmux.
-    /// Nothing says cmux isn't responding, and the link's return binds the list, its tries over.
+    /// Review M2, at the last try: a try whose link closes under it (its setup unanswered when a missed
+    /// probe closes the link) failed for the link, not for cmux. Nothing says cmux isn't responding,
+    /// not even after the try's deadline, and the redial's link binds the list, its tries over.
     @Test func aLastTryTheLinkDropsUnderIsNotCountedAndTheLinkBackBindsTheList() async throws {
         let rig = try await rig()
         defer { rig.stop() }
@@ -807,20 +795,18 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         try await eventually("the last try's setup to go out") { channel.bytesSent > 0 }
         rig.dialer.silent = true
         rig.dialer.holdsDials = true
-        let kept = rig.session.link.dialGeneration
-        rig.session.link.send(.probeFailed(generation: kept, reason: "probe timed out"))
-        try await nextTry(rig, in: Self.deadline, "the last try's deadline")
-        try await eventually("the last try's channel to close at its deadline") { channel.closedByPhone }
+        rig.session.link.send(.probeFailed(generation: rig.session.link.dialGeneration, reason: "probe timed out"))
+        try await eventually("the last try to end with its link") { rig.session.workspacesRebind == nil }
+        rig.clock.advance(by: Self.deadline)
         try await letWokenTasksRun()
         #expect(rig.failure != .serviceDown, "said cmux isn't responding after a try its link dropped")
         #expect(rig.phase == .cached(.connecting))
 
         rig.dialer.mutesDaemon = false
         rig.dialer.silent = false
-        rig.session.link.send(.standbyAlive(generation: kept, path: .direct, rttMillis: 9))
-        try await nextTry(rig, in: Self.tries[0], "a first try on the link that came back")
-        try await eventually("the list to bind on the link that came back") {
-            rig.phase == .live && rig.session.workspaces.daemon != nil
+        rig.dialer.releaseAll()
+        try await eventually("the list to bind on the redialed link") {
+            (rig.session.currentLink.map { $0 !== link } ?? false) && rig.phase == .live && rig.session.workspaces.daemon != nil
         }
         #expect(rig.dialer.daemonOpens == opened + 7)
         #expect(rig.failure == nil)

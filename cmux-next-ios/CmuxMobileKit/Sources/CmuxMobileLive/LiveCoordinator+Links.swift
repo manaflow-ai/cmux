@@ -512,10 +512,10 @@ extension LiveCoordinator {
     }
 
     /// A lost list whose rebind stopped because its link went down (`workspacesLost` still set, nothing
-    /// said) binds again, its tries over, once that link is connected again. A missed probe's standby
-    /// comes back as the same link, so no `linkChanged` binds it (review M2 at 2c70176b: the list stayed
-    /// unbound, and not editable, on a link that was fine until the person tapped Retry). Asked on each
-    /// phase change; a list whose last try said cmux isn't answering waits for Retry instead.
+    /// said) binds again, its tries over, once that link is connected again. A link that comes back as
+    /// the same link gets no `linkChanged` to bind it (review M2 at 2c70176b: the list stayed unbound,
+    /// and not editable, on a link that was fine until the person tapped Retry). Asked on each phase
+    /// change; a list whose last try said cmux isn't answering waits for Retry instead.
     func workspacesLinkBack(_ session: MacSession) {
         let macID = session.macID
         guard session.workspacesLost, session.workspacesRebind == nil, session.link.phase.isConnected,
@@ -567,9 +567,9 @@ extension LiveCoordinator {
                 guard !Task.isCancelled, let coordinator = self, let owner = session, owns(coordinator, owner) else {
                     return finished()
                 }
-                // Tries run on a connected link only (review M2 at 2c70176b: while a missed probe held
-                // the link as standby, all six went by in 30 s with nothing opened, then said cmux wasn't
-                // answering, though nothing had asked it). The link's return binds the list again.
+                // Tries run on a connected link only (review M2 at 2c70176b: while the link was down, all
+                // six went by in 30 s with nothing opened, then said cmux wasn't answering, though
+                // nothing had asked it). The link's return binds the list again.
                 guard owner.link.phase.isConnected else { return finished() }
                 owner.workspacesRebindTries = tries + 1
                 log.info("workspaces: binding again after their channel was lost (try \(tries + 1, privacy: .public))")

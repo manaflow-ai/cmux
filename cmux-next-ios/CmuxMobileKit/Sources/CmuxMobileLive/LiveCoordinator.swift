@@ -1093,8 +1093,8 @@ public final class LiveCoordinator {
         session.offlineTask?.cancel()
         session.stallTask?.cancel()
         session.workspacesTimeout?.cancel()
-        // Here, not only through the link's close (`linkChanged`): a Mac removed while its link
-        // proves itself (a missed probe) holds that link as standby, and no close is said for it.
+        // Here, not only through the link's close (`linkChanged`): a Mac removed ends its rebind
+        // now, whatever its link is doing.
         endWorkspacesRebind(session)
         session.acpmux.cancelWaiters()
         // Signed out: the unbind below ends each chat's link, which saves its kept copy; nothing

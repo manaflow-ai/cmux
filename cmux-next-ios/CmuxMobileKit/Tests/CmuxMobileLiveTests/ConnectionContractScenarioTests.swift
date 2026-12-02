@@ -151,9 +151,6 @@ import Testing
         case .scheduleRetry: "scheduleRetry"
         case .probe: "probe"
         case .quickProbe: "quickProbe"
-        case .keepStandby: "keepStandby"
-        case .promoteStandby: "promoteStandby"
-        case .closeStandby: "closeStandby"
         }
     }
 

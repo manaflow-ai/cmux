@@ -96,16 +96,16 @@
       ]
     },
     {
-      "name": "Mac silent while listed online: a failed probe keeps a standby beside the redial",
+      "name": "Mac silent while listed online: a failed probe closes the link and redials",
       "behaviour": "mac-asleep-offline",
       "steps": [
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
-        {"do": "probe_failed", "phase": "connecting", "effects": ["keepStandby", "dial"]},
+        {"do": "probe_failed", "phase": "connecting", "effects": ["close", "dial"]},
         {"do": "dial_failed", "phase": "connecting", "effects": ["dial"]},
         {"do": "dial_failed", "phase": "waiting", "effects": ["scheduleRetry"]},
         {"do": "mac_signaled", "phase": "connecting", "effects": ["dial"]},
-        {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": ["closeStandby"]}
+        {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []}
       ]
     },
     {
