@@ -222,7 +222,9 @@ class ShimPace(unittest.TestCase):
     def pool(self, used: int, opened_ago: int) -> dict[str, str]:
         import time
         reset = int(time.time()) - opened_ago + 3600
-        return {"FAKE_POOL": f"{used} {5000 - used} {reset}", "API_CALL_LOG_PACE_SLEEP": str(self.bin / "fakesleep")}
+        # PACE_FROM=0: these tests are about the pace itself, from the job's first call.
+        return {"FAKE_POOL": f"{used} {5000 - used} {reset}", "API_CALL_LOG_PACE_SLEEP": str(self.bin / "fakesleep"),
+                "API_CALL_LOG_PACE_FROM": "0"}
 
     def sleeps(self) -> list[int]:
         return [int(x) for x in self.slept.read_text().split()] if self.slept.exists() else []
@@ -271,6 +273,36 @@ class ShimPace(unittest.TestCase):
         env["API_CALL_LOG_PACE"] = "off"
         self.step("gh api repos/o/r/pulls/1 >/dev/null", extra_env=env)
         self.assertEqual(self.sleeps(), [])
+
+    def test_a_job_with_a_few_calls_never_sleeps_or_reads(self) -> None:
+        # Risk evidence slept 120 s of a 162 s job for about ten calls (cmux#70814): a billed runner sleeping for a
+        # handful of calls only moves them later in the same hour.
+        env = self.pool(4000, 600)
+        del env["API_CALL_LOG_PACE_FROM"]
+        done = self.step("for i in $(seq 1 40); do gh api repos/o/r/pulls/$i >/dev/null; done", extra_env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.sleeps(), [])
+        # Only the log's one read of the token's hour; the pace asks nothing.
+        self.assertEqual(len(self.probes.read_text().split()), 1)
+
+    def test_a_bulk_caller_is_paced_from_its_41st_call(self) -> None:
+        env = self.pool(4000, 600)
+        del env["API_CALL_LOG_PACE_FROM"]
+        done = self.step("for i in $(seq 1 41); do gh api repos/o/r/pulls/$i >/dev/null; done", extra_env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.sleeps(), [120])
+
+    def test_a_pre_threshold_state_file_still_reads(self) -> None:
+        # A job mid-run when the shim changes has the old three-field mark: it counts from zero, never breaks.
+        env = self.pool(4000, 600)
+        del env["API_CALL_LOG_PACE_FROM"]
+        self.step("gh api repos/o/r/pulls/1 >/dev/null", extra_env=env)
+        mark = next((self.temp / "api-call-log").glob("pace-*"))
+        mark.write_text("0 0 0\n")
+        done = self.step("gh api repos/o/r/pulls/2 >/dev/null", extra_env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.sleeps(), [])
+        self.assertEqual(mark.read_text().split()[3], "1")
 
     def test_the_line_is_github_token_pace_line(self) -> None:
         sys.path.insert(0, str(ROOT / "scripts" / "ci"))
