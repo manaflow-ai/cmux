@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 
 /// Why a tab container's page windows follow each pane size, waiting for none (``CEFTabContentView/pageSyncReasons``).
 nonisolated enum CEFPageSyncReason: Hashable, Sendable {
@@ -91,5 +92,13 @@ extension CEFTabContentView {
         let hostings = syncedDragHostings
         syncedDragHostings = []
         for hosting in hostings { hosting.paneResizeDrag(active: false) }
+    }
+}
+
+/// A drag's start finds the container in its window's list (``PaneResizeGestureFollowers``).
+extension CEFTabContentView {
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        paneResizeGestureFollowerWillMove(toWindow: newWindow)
     }
 }
