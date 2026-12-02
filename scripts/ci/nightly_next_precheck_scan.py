@@ -2,7 +2,8 @@
 """Which recent feat-cmux-next commits pass the nightly-next precheck, read once a tick.
 
 The nightly-next tick ("Request nightly-next promotion on main" in nightly-next-tick.yml) walks
-first-parent commits newest-first and runs each commit's own request-nightly-next.sh. That script
+the commits that fast-forward from nightly-next newest-first (it names them in --shas-file; with
+nightly-next unread, first-parent commits) and runs each commit's own request-nightly-next.sh. That script
 searches for the commit's cmux-tui tree, and for an older published tree when its own is missing
 (older-tree-for-tip.sh, a CDN walk over about 80 commits), before it reads the precheck: the build
 fleet's Release compile verdict. A commit the fleet has not compiled yet was refused only after that
@@ -47,12 +48,15 @@ tip's missing tree), this reads the commit's tree-commit marker (one GET, in par
 its script's own check reads, written only for a commit whose tree is published and verified.
 
   marked                  ask: the commit can be promoted
-  no marker (a 404)       within TREE_MARK_WINDOW commits of the walk's start, its tree keys decide
+  no marker (a 404)       within TREE_MARK_WINDOW first parents of the walk's start, its tree keys decide
                           (the sha256 object of its v2, v2-legacy and v1 keys, the first read of
                           the resolver's own check): every key a 404 is a skip with the script's
                           refusal; a published tree asks, so its script starts the run that marks
                           it. Deeper, a skip: no run marks a commit that far from the tip, so its
-                          script can only refuse it.
+                          script can only refuse it. So is a commit off the start's first-parent
+                          chain (a merged line's, from --shas-file): the run its script starts marks
+                          the tip's first parents, and only a run on a commit of its own line (one
+                          with it among its first parents) marks it.
   anything else           ask, as before: a read that is not a 200 or a 404, a key that cannot be
                           computed, a commit whose scripts are not the ones this read stands for,
                           or a commit not read within CMUX_NIGHTLY_NEXT_TREE_SCAN_SECONDS (90, and
@@ -251,7 +255,8 @@ class Scan:
 
     def trees_not_ready(self, asked: list[tuple[int, str]], seconds: float) -> dict[str, str]:
         """Why the walk passes over a commit on its tree (module docstring), for the (depth, sha) pairs the
-        precheck would ask; depth counts first parents from the walk's start. A commit left out is asked."""
+        precheck would ask; depth counts first parents from the walk's start, None for a commit off that chain.
+        A commit left out is asked."""
         deadline = time.monotonic() + seconds
 
         def in_time(read, unread):
@@ -267,7 +272,9 @@ class Scan:
             unmarked = [sha for sha in readable if markers[sha] == "unmarked"]
             unmarked = [sha for sha, again in zip(unmarked, pool.map(in_time(self.marker_state, "unknown"), unmarked))
                         if again == "unmarked"]
-            near = [sha for depth, sha in asked if sha in set(unmarked) and depth <= TREE_MARK_WINDOW]
+            near = [sha for depth, sha in asked if sha in set(unmarked) and depth is not None
+                    and depth <= TREE_MARK_WINDOW]
+            off_chain = {sha for depth, sha in asked if depth is None}
             keyed = dict(zip(near, pool.map(in_time(self.tree_keys, None), near)))
             wanted = list(dict.fromkeys(key for keys in keyed.values() if keys for key in keys))
             states = dict(zip(wanted, pool.map(in_time(self.tree_key_state, "unknown"), wanted)))
@@ -278,6 +285,10 @@ class Scan:
         reasons = {sha: f"{TREE_REFUSAL} (its tree {key[:12]} is not published)"
                    for sha, key in missing.items() if still.get(key) == "absent"}
         for sha in set(unmarked) - set(near):
+            if sha in off_chain:
+                reasons[sha] = ("no tree-commit marker for it yet: it is on a merged line, off the tip's first parents, "
+                                "where only a cmux-tui artifacts run on its own line marks it")
+                continue
             reasons[sha] = ("no tree-commit marker for it yet: its cmux-tui tree is not published, or was published "
                             f"with the commit more than {TREE_MARK_WINDOW} commits from the tip, where no run marks it")
         return reasons
@@ -458,7 +469,10 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--workspace", default=".", help="the feat-cmux-next checkout the tick walks (its HEAD is the walk's start)")
-    parser.add_argument("--commits", type=int, default=120, help="first-parent commits the walk covers")
+    parser.add_argument("--commits", type=int, default=120, help="first-parent commits the walk covers (no --shas-file)")
+    parser.add_argument("--shas-file", default="",
+                        help="the commits the walk covers, newest first, one per line: the tick's commits that "
+                             "fast-forward from nightly-next. Replaces --commits")
     parser.add_argument("--promoted", default="", help="nightly-next's commit, when it is in this history")
     parser.add_argument("--published", default="", help="the commit the nightly-next tag points at (its feed's last publish)")
     args = parser.parse_args(argv)
@@ -476,19 +490,28 @@ def main(argv: list[str]) -> int:
         except OSError:
             cache = None
     tip_read = git("rev-parse", "HEAD", cwd=workspace)
-    walk = git("rev-list", "--first-parent", "-n", str(args.commits), "HEAD", cwd=workspace)
-    if tip_read.returncode != 0 or walk.returncode != 0:
+    if args.shas_file:
+        try:
+            shas = Path(args.shas_file).read_text(encoding="utf-8").split()
+        except OSError as error:
+            print(f"error: could not read the walk's commits ({error})", file=sys.stderr)
+            return 1
+        walked = tip_read
+    else:
+        walked = git("rev-list", "--first-parent", "-n", str(args.commits), "HEAD", cwd=workspace)
+        shas = walked.stdout.split()
+    if tip_read.returncode != 0 or walked.returncode != 0:
         print("error: could not read the walk's history", file=sys.stderr)
         return 1
     tip = tip_read.stdout.strip()
-    shas = walk.stdout.split()
     scan = Scan(workspace, args.repo, results, depth, cache)
-    # Every verdict the walk can need, in parallel: the walk and depth ancestors past its end.
-    more = git("rev-list", "--first-parent", "-n", str(args.commits + depth), "HEAD", cwd=workspace)
+    # Every verdict the walk can need, in parallel: the walk, HEAD's first-parent chain as far, and depth
+    # ancestors past its end (the precheck's nearest checked ancestor is a first-parent one).
+    more = git("rev-list", "--first-parent", "-n", str(len(shas) + depth), "HEAD", cwd=workspace)
     if more.returncode == 0:
         scan.chain = more.stdout.split()
         scan.position = {commit: i for i, commit in enumerate(scan.chain)}
-    scan.prefetch(scan.chain or shas)
+    scan.prefetch([*shas, *scan.chain])
     promoted = args.promoted if len(args.promoted) == 40 else ""
     published = args.published if len(args.published) == 40 else ""
     plan: list[tuple[str, str, str]] = []
@@ -509,8 +532,12 @@ def main(argv: list[str]) -> int:
     if whole_raw.isdigit():
         seconds = min(seconds, int(whole_raw) - (time.monotonic() - started) - TREE_SCAN_MARGIN)
     if os.environ.get("CMUX_NIGHTLY_NEXT_TREE_SCAN", "1") != "0" and seconds > 0:
-        asked = [(depth, sha) for depth, (sha, verdict, reason) in enumerate(plan)
-                 if depth > 0 and verdict == "ask" and reason != APP_UNCHANGED]
+        # The marking window counts first parents from the start (what the runs mark), not places in the walk:
+        # a walk from --shas-file interleaves merged lines' commits, which have no first-parent depth.
+        # An unread chain (a failed rev-list) counts places, as before.
+        asked = [(scan.position.get(sha) if scan.position else place, sha)
+                 for place, (sha, verdict, reason) in enumerate(plan)
+                 if place > 0 and verdict == "ask" and reason != APP_UNCHANGED]
         try:
             not_ready = scan.trees_not_ready(asked, seconds)
         except Exception as error:  # noqa: BLE001 - a failed tree read never skips a commit
