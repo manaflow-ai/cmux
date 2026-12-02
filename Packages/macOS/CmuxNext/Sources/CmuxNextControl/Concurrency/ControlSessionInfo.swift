@@ -82,9 +82,10 @@ public struct ControlSessionNaming: Sendable {
     /// Assign collision-resolved names after all session candidates are known.
     public func assignQualifiers(to sessions: inout [ControlSessionInfo], candidates: [Candidate]) {
         let qualifiersByID = qualifiers(candidates)
-        for index in sessions.indices {
-            let id = sessions[index].id
-            sessions[index].qualifier = qualifiersByID[id] ?? id
+        sessions = sessions.map { session in
+            var updated = session
+            updated.qualifier = qualifiersByID[session.id] ?? session.id
+            return updated
         }
     }
 
