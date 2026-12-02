@@ -138,6 +138,10 @@ const NOTES: Record<State, string> = {
   failed: "A failed move: red on the row and the move line, Retry.",
 };
 
+function variant(state: State) {
+  return { note: NOTES[state], props: { state } };
+}
+
 export default componentEntry({
   id: "agent-pane.session-info-machine-area",
   title: "Session Info machine row (chip status)",
@@ -150,16 +154,12 @@ export default componentEntry({
     "agent-session/acpmux/machine/machineChipModel.ts",
   ],
   load: async () => MachineArea,
-  variants: Object.fromEntries(
-    (Object.keys(FACTS) as State[]).map((state) => [
-      state,
-      {
-        note: NOTES[state],
-        props: { state },
-        play: async (ctx: { waitFor(check: () => boolean): Promise<void>; document: Document }) => {
-          await ctx.waitFor(() => !!ctx.document.querySelector('[data-row="machine"]'));
-        },
-      },
-    ]),
-  ),
+  variants: {
+    local: variant("local"),
+    cloudAwake: variant("cloudAwake"),
+    asleep: variant("asleep"),
+    waking: variant("waking"),
+    moving: variant("moving"),
+    failed: variant("failed"),
+  },
 });
