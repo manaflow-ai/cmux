@@ -18,7 +18,7 @@ import Testing
 
     static let me = ParticipantID("user_me")
 
-    struct Home {
+    @MainActor struct Home {
         let window: NSWindow
         let view: MessagesLabHomeView
         var chrome: FieldChrome { view.controller.host.fieldChrome }
