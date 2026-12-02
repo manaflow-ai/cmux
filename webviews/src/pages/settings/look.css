@@ -400,12 +400,19 @@
   border-radius: var(--look-card-radius);
 }
 
-@media not (prefers-reduced-transparency: reduce) {
-  :root[data-settings-look="refined"]:not([data-reduce-transparency])
-    .settings
-    .group.ui-glass.ui-glass-content {
-    --glass-tint: var(--look-card-fill);
-    background: var(--look-card-fill);
+:root[data-settings-look="refined"]:not([data-reduce-transparency])
+  .settings
+  .group.ui-glass.ui-glass-content {
+  --glass-tint: var(--look-card-fill);
+  background: var(--look-card-fill);
+}
+
+/* Positive media query instead of `@media not (...)`: WebKit treats unknown `prefers-reduced-transparency`
+   as false when negated, which dropped the rule above in WKWebView (glass.css:634). */
+@media (prefers-reduced-transparency: reduce) {
+  :root:root[data-settings-look="refined"] .settings .group.ui-glass.ui-glass-content {
+    --glass-tint: var(--glass-opaque);
+    background: var(--glass-opaque);
   }
 }
 
@@ -2354,75 +2361,97 @@
   padding-right: var(--look-px-26);
 }
 
-/* When a window background is active, turn select dropdowns, pickers, row menus, and the background library popover into frosted glass. */
-@media not (prefers-reduced-transparency: reduce) {
-  :root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
-    :is(
-      .ui-popup.ui-select-popup,
-      .ui-popup.models-picker,
-      .ui-popup.models-row-menu,
-      .ui-popup.theme-popover,
-      .ui-popup.domain-panel,
-      .bg-popover
-    ).ui-glass {
-    --glass-tint: light-dark(
-      color-mix(in srgb, var(--glass-surface) 44%, transparent),
-      color-mix(in srgb, var(--glass-surface) 20%, transparent)
-    ) !important;
-    --glass-backdrop: blur(var(--ds-transient-web-blur)) saturate(var(--ds-transient-web-saturation)) !important;
-    --ui-scroll-arrow-fade: transparent;
-  }
-
-  :root[data-cmux-see-through]:not([data-reduce-transparency], [data-borders="none"], [data-cmux-borders="none"])[data-settings-look="refined"]
-    :is(
-      .ui-popup.ui-select-popup,
-      .ui-popup.models-picker,
-      .ui-popup.models-row-menu,
-      .ui-popup.theme-popover,
-      .ui-popup.domain-panel,
-      .bg-popover
-    ).ui-glass {
-    --glass-rim-shadow:
-      inset 0 var(--cmux-hairline, 0.5px) 0 0 light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.16)),
-      inset 0 0 0 var(--cmux-hairline, 0.5px) light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.12)) !important;
-  }
-
-  :root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
-    .models-dialog.ui-glass {
-    --glass-tint: light-dark(
-      color-mix(in srgb, var(--glass-surface) 62%, transparent),
-      color-mix(in srgb, var(--glass-surface) 36%, transparent)
-    ) !important;
-    --glass-backdrop: blur(var(--ds-transient-web-blur)) saturate(var(--ds-transient-web-saturation)) !important;
-  }
-
-  :root[data-cmux-see-through]:not([data-reduce-transparency], [data-borders="none"], [data-cmux-borders="none"])[data-settings-look="refined"]
-    .models-dialog.ui-glass {
-    --glass-rim-shadow:
-      inset 0 var(--cmux-hairline, 0.5px) 0 0 light-dark(rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.18)),
-      inset 0 0 0 var(--cmux-hairline, 0.5px) light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.14)) !important;
-  }
-
-  :root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
-    .bg-popover.ui-glass {
-    --look-control-fill: color-mix(in srgb, var(--polish-ink) 9%, transparent);
-    --look-control-fill-hover: color-mix(in srgb, var(--polish-ink) 14%, transparent);
-    border-color: transparent;
-  }
-
-  :root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
+/* When a window background is active, turn select dropdowns, pickers, row menus, and the background library popover into frosted glass.
+   Do not wrap in `@media not (prefers-reduced-transparency: reduce)`: WebKit treats that unknown feature as false when negated (glass.css:634). */
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
+  :is(
+    .ui-popup.ui-select-popup,
+    .ui-popup.models-picker,
+    .ui-popup.models-row-menu,
+    .ui-popup.theme-popover,
+    .ui-popup.domain-panel,
     .bg-popover
-    :is(.search .search-input, .art-browser-search .ui-input) {
-    background: var(--look-control-fill);
-    color: var(--polish-ink);
-    border: 1px solid var(--look-control-line);
-    --ui-input-glass-underlay: transparent;
+  ).ui-glass {
+  --glass-tint: light-dark(
+    color-mix(in srgb, var(--glass-surface) 44%, transparent),
+    color-mix(in srgb, var(--glass-surface) 20%, transparent)
+  ) !important;
+  --glass-backdrop: blur(var(--ds-transient-web-blur)) saturate(var(--ds-transient-web-saturation)) !important;
+  --ui-scroll-arrow-fade: transparent;
+}
+
+:root[data-cmux-see-through]:not([data-reduce-transparency], [data-borders="none"], [data-cmux-borders="none"])[data-settings-look="refined"]
+  :is(
+    .ui-popup.ui-select-popup,
+    .ui-popup.models-picker,
+    .ui-popup.models-row-menu,
+    .ui-popup.theme-popover,
+    .ui-popup.domain-panel,
+    .bg-popover
+  ).ui-glass {
+  --glass-rim-shadow:
+    inset 0 var(--cmux-hairline, 0.5px) 0 0 light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.16)),
+    inset 0 0 0 var(--cmux-hairline, 0.5px) light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.12)) !important;
+}
+
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
+  .models-dialog.ui-glass {
+  --glass-tint: light-dark(
+    color-mix(in srgb, var(--glass-surface) 62%, transparent),
+    color-mix(in srgb, var(--glass-surface) 36%, transparent)
+  ) !important;
+  --glass-backdrop: blur(var(--ds-transient-web-blur)) saturate(var(--ds-transient-web-saturation)) !important;
+}
+
+:root[data-cmux-see-through]:not([data-reduce-transparency], [data-borders="none"], [data-cmux-borders="none"])[data-settings-look="refined"]
+  .models-dialog.ui-glass {
+  --glass-rim-shadow:
+    inset 0 var(--cmux-hairline, 0.5px) 0 0 light-dark(rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.18)),
+    inset 0 0 0 var(--cmux-hairline, 0.5px) light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.14)) !important;
+}
+
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
+  .bg-popover.ui-glass {
+  --look-control-fill: color-mix(in srgb, var(--polish-ink) 9%, transparent);
+  --look-control-fill-hover: color-mix(in srgb, var(--polish-ink) 14%, transparent);
+  border-color: transparent;
+}
+
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
+  .bg-popover
+  :is(.search .search-input, .art-browser-search .ui-input) {
+  background: var(--look-control-fill);
+  color: var(--polish-ink);
+  border: 1px solid var(--look-control-line);
+  --ui-input-glass-underlay: transparent;
+}
+
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
+  .bg-popover
+  :is(.bg-pop-lip, .bg-pop-status, .bg-pop-drop-box) {
+  background: color-mix(in srgb, var(--polish-ink) 2%, transparent);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root:root[data-cmux-see-through][data-settings-look="refined"]
+    :is(
+      .ui-popup.ui-select-popup,
+      .ui-popup.models-picker,
+      .ui-popup.models-row-menu,
+      .ui-popup.theme-popover,
+      .ui-popup.domain-panel,
+      .bg-popover,
+      .models-dialog
+    ).ui-glass {
+    --glass-tint: var(--glass-opaque) !important;
+    --glass-backdrop: none !important;
+    --glass-rim-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--glass-edge) !important;
   }
 
-  :root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
+  :root:root[data-cmux-see-through][data-settings-look="refined"]
     .bg-popover
     :is(.bg-pop-lip, .bg-pop-status, .bg-pop-drop-box) {
-    background: color-mix(in srgb, var(--polish-ink) 2%, transparent);
+    background: color-mix(in srgb, var(--polish-ink) 3%, var(--surface-popup));
   }
 }
 
