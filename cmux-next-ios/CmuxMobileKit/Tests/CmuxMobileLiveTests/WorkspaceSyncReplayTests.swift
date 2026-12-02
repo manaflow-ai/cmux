@@ -459,7 +459,7 @@ import Testing
         let line = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "line-a"))
         defer { line.finish() }
         let prepared = await WorkspaceSync.prepare(line, deviceID: "test", deviceName: "iPhone", macID: mac, sendsKnown: false)
-        await sync.bind(prepared, macID: mac)
+        await sync.bind(prepared, macID: mac, owner: MockMacLink())
         await sync.waitForUpdates()
 
         // On its own line, a resubscribe asks once.
@@ -484,7 +484,7 @@ import Testing
         settled = reads
         sync.handle(.resubscribe)
         _ = try await replayValue(held) { _ in true }
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
         gateContinuation.finish()
         await sync.waitForUpdates()
         #expect(reads == settled, "the drain of a line that went asked the terminals to read again")
@@ -501,7 +501,7 @@ import Testing
         let lineA = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "line-a"))
         defer { lineA.finish() }
         let preparedA = await WorkspaceSync.prepare(lineA, deviceID: "test", deviceName: "iPhone", macID: mac, sendsKnown: false)
-        await sync.bind(preparedA, macID: mac)
+        await sync.bind(preparedA, macID: mac, owner: MockMacLink())
         await sync.waitForUpdates()
 
         // Line A's list waits for the drain before it, and is held as it resumes.
@@ -532,7 +532,7 @@ import Testing
                                         onSnapshotHeld: { listedBContinuation.yield(()) })
         defer { lineB.finish() }
         let preparedB = await WorkspaceSync.prepare(lineB, deviceID: "test", deviceName: "iPhone", macID: mac, sendsKnown: false)
-        await sync.bind(preparedB, macID: mac)
+        await sync.bind(preparedB, macID: mac, owner: MockMacLink())
         _ = try await replayValue(listedB) { _ in true }
 
         // B asks its list again. `refresh()` marks it before its first suspension, and nothing
@@ -553,7 +553,7 @@ import Testing
         await sync.waitForUpdates()
         #expect(lineB.listWorkspaceRequests == 3, "the list of the line that went cleared the new line's list-again")
         #expect(lineA.listWorkspaceRequests == 2, "the line that went listed after the redial")
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
     }
 
     /// A redial the Mac answers `unchanged` takes the projection back with the order and pins that
