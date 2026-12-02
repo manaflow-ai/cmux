@@ -367,7 +367,6 @@ import Testing
             sessionName: "work",
             windowId: window,
             windowName: name,
-            paneId: paneId,
             paneIndex: paneIndex,
             windowPaneCount: 1,
             paneTitle: paneTitle,

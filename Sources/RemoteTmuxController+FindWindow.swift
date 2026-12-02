@@ -33,7 +33,6 @@ extension RemoteTmuxController {
                         sessionName: mirror.sessionName,
                         windowId: windowId,
                         windowName: window.name,
-                        paneId: paneId,
                         paneIndex: paneIndex,
                         windowPaneCount: panes.count,
                         paneTitle: metadata?.title ?? "",

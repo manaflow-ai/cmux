@@ -59,12 +59,8 @@ struct RemoteTmuxFindWindowRow: View {
         } else {
             line = line + separator + Text(candidate.windowName)
         }
-        if candidate.windowPaneCount > 1 {
-            let pane = String(
-                format: String(localized: "remoteTmux.findWindow.paneLabel", defaultValue: "pane %@"),
-                String(candidate.paneIndex + 1)
-            )
-            line = line + Text("  ") + Text(pane).foregroundColor(.secondary)
+        if let paneLabel = candidate.paneLabel {
+            line = line + Text("  ") + Text(paneLabel).foregroundColor(.secondary)
         }
         return line
     }
