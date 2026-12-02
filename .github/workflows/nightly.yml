@@ -1738,7 +1738,8 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 133 || 13 }}
+    # At least its steps' own bounds (8 + 6 one-minute token and marker steps): tests/test_nightly_sign_runner.py.
+    timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 134 || 14 }}
     permissions:
       actions: read
       contents: read
