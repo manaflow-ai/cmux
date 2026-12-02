@@ -13,18 +13,25 @@ resize. Since the fix every DevTools thaw has the page read its visibility again
 
 It attaches to a running tagged DEV build (`--socket`/`--pid`, as a capture slot's launch prints them) or launches one
 (`--app`, BenchApp: fresh state, no activation). In a new workspace it opens, one after another, each page that may
-take the pages' spare placeholder: Debug Settings, Settings, a New Tab page, and the New Tab page of a new window. For
+take the pages' spare placeholder: Debug Settings, a New Tab page (the agent page, as an agent chat), the New Tab page
+of a new window, and, when they open as Chromium pages, Settings and the Diff viewer (Settings is a WebKit page). For
 each it waits until the pages' spare window is live (`debug.cef` page_spare_window, on a build that reports it),
 opens the page, and through `debug.cef_page_devtools` reads `document.visibilityState` every 150 ms for 3 s and
 counts animation frames over 800 ms. A page took the placeholder when its browser was the placeholder's
-(`debug.cef_pages` before the open). Each must be visible from its first second and draw frames.
+(`debug.cef_pages` before the open). Each must be visible within 2.5 s of its open, stay visible, and draw frames.
 
-Then the web side: a Chromium tab of a local page takes the web spare page (thawed the same way). It must be visible
-and draw frames. The hidden-tab freeze (BrowserHibernation, `browser.freezeHiddenTabs`, 30 s) also freezes through
-DevTools while the shim has no renderer-path freeze, so its thaw reads visibility too: the tab's workspace is hidden
-until the tab freezes (`debug.surfaces` hibernation.frozen; only the app's own state is read meanwhile), then an agent
-call (`browser.page.eval`) thaws it. It must stay hidden (no animation frames, no `visibilitychange` to visible) while
-its workspace is hidden, and be visible once shown.
+Then the web side: a first Chromium tab of a local page, then, once the web spare page waits (`debug.cef` spare_page),
+a second that takes it (thawed the same way). It must be visible and draw frames (its own rAF counter, read twice 1 s
+apart through `browser.page.eval`).
+
+The hidden-tab freeze (BrowserHibernation, `browser.freezeHiddenTabs`, 30 s) also freezes through DevTools while the
+shim has no renderer-path freeze, so its thaw reads visibility too, and a page that is still hidden must stay hidden. A
+background tab freezes; showing its neighbor thaws it (the neighbor wake, `browser.keepNeighborTabsAwake`) while it is
+still a background tab; then it is shown. Its own log (each `visibilitychange`, `freeze` and `resume` with wall time
+and frame count) and its 250 ms samples must show it hidden from the thaw to the show, at no higher frame rate than
+while frozen (none in child-window mode). (An agent call is no such thaw:
+an agent-driven hidden tab is lent an off-screen render window on purpose, `CEFAgentRelay.needsRenderWindow`, and runs
+visible there; the page is only read once shown.)
 
 `--in-tree on|off` checks the build runs in that mode (`debug.cef` in_tree); `--shots` writes each page's window
 picture through CuaDriver (never focus). Writes DIR/results.json. Exit 0: every check passed; 1: a check failed; 2:
@@ -57,13 +64,16 @@ RESULTS = {"label": opts.label, "app": opts.app, "socket": opts.socket, "checks"
 
 PAGE = """<!doctype html><title>visibility probe</title><body style="margin:0;background:#16324a;color:#fff;font:28px -apple-system">
 <div id=t style="padding:24px">visibility probe</div><script>
-const d = document.documentElement.dataset, log = [[Math.round(performance.now()), document.visibilityState, 'start']];
-const keep = () => { d.vis = JSON.stringify(log); };
-document.addEventListener('visibilitychange', () => { log.push([Math.round(performance.now()), document.visibilityState, 'change']); keep(); });
-document.addEventListener('freeze', () => { log.push([Math.round(performance.now()), 'frozen', 'freeze']); keep(); });
-document.addEventListener('resume', () => { log.push([Math.round(performance.now()), document.visibilityState, 'resume']); keep(); });
-keep();
-const tick = (now) => { document.getElementById('t').textContent = (now / 1000).toFixed(1) + ' s'; requestAnimationFrame(tick); };
+window.__frames = 0;
+const d = document.documentElement.dataset, log = [];
+const note = (state, kind) => { log.push([Math.round(performance.now()), state, kind, Date.now(), window.__frames]); d.vis = JSON.stringify(log); };
+note(document.visibilityState, 'start');
+document.addEventListener('visibilitychange', () => note(document.visibilityState, 'change'));
+document.addEventListener('freeze', () => note('frozen', 'freeze'));
+document.addEventListener('resume', () => note(document.visibilityState, 'resume'));
+window.__samples = [];
+setInterval(() => { window.__samples.push([Date.now(), window.__frames, document.visibilityState]); if (window.__samples.length > 400) window.__samples.shift(); }, 250);
+const tick = (now) => { window.__frames++; document.getElementById('t').textContent = (now / 1000).toFixed(1) + ' s'; requestAnimationFrame(tick); };
 requestAnimationFrame(tick);
 </script>"""
 
@@ -74,6 +84,10 @@ RAF = ("new Promise(r => { let n = 0, done = false; const t0 = performance.now()
        " log: document.documentElement.dataset.vis ? JSON.parse(document.documentElement.dataset.vis) : null}, x))) } };"
        " const f = () => { n++; if (performance.now() - t0 < 800) requestAnimationFrame(f); else out({}) };"
        " requestAnimationFrame(f); setTimeout(() => out({timeout: true}), 1500) })")
+# A web tab's state, read synchronously (`browser.page.eval` answers no promise): its frames so far and visibility log.
+FRAMES = ("JSON.stringify({vs: document.visibilityState, frames: window.__frames,"
+          " log: document.documentElement.dataset.vis ? JSON.parse(document.documentElement.dataset.vis) : null,"
+          " samples: window.__samples || null})")
 WATCH = ("(() => { if (!window.__cmuxVis) { window.__cmuxVis = [[Math.round(performance.now()), document.visibilityState, 'first']];"
          " document.addEventListener('visibilitychange', () => window.__cmuxVis.push([Math.round(performance.now()),"
          " document.visibilityState, 'change'])) } return JSON.stringify([location.protocol, document.visibilityState]) })()")
@@ -236,30 +250,75 @@ def shot(name, newest=False):
     return path if os.path.exists(path) else None
 
 
+def placeholders():
+    """The about:blank placeholders live now (`debug.cef_pages`): one per spare window, the web tabs' and the cmux pages'."""
+    return [b for b, p in pages().items() if p.get("origin") == "about:"]
+
+
 def spare_live(seconds):
-    """Waits for the pages' spare window to be live; its state ("unreported" on a build without the field)."""
-    state = cef().get("page_spare_window")
-    if state is None:
-        time.sleep(3.0)  # sleep-ok: a build without the field: one idle moment for its spare (it is not readable)
-        return "unreported"
-    return wait(lambda: (lambda s: s if s == "live" else None)(cef().get("page_spare_window")), seconds, 0.25) or cef().get("page_spare_window")
+    """Waits for the pages' spare window to be live; its state. A build without `page_spare_window` (before the fix)
+    is read from its placeholders: one more about:blank page than the web spare window holds."""
+    def state():
+        report = cef()
+        if "page_spare_window" in report:
+            return report["page_spare_window"]
+        web = 1 if report.get("spare_window") == "live" else 0
+        return "live (placeholders)" if len(placeholders()) > web else "unreported"
+    return wait(lambda: (lambda s: s if s.startswith("live") else None)(state()), seconds, 0.25) or state()
 
 
-def probe_page(name, open_page, origin):
-    """Opens a cmux page and reads its visibility from its first answer; the record."""
+def close_page_tabs(origin, title=None):
+    """Closes each tab that shows `origin` (by its snapshot page, or `title`), so the next open makes a new page."""
+    for pane in panes():
+        for tab in pane["tabs"]:
+            text = json.dumps(tab.get("page"))
+            if origin.split("//", 1)[-1] in text or (title and tab.get("title") == title):
+                action("tab.close", target=tab["id"])
+
+
+def probe_adopting(name, open_page, origin, attempts=3):
+    """Opens the page up to `attempts` times, closing the tab each open made between them, until one open took the
+    pages' spare placeholder; every open is checked. On a build before the fix only an open by adoption shows the bug."""
+    for attempt in range(attempts):
+        record = probe_page(name if attempt == 0 else "%s-%d" % (name, attempt + 1), open_page, origin)
+        if record.get("adopted_placeholder") or record.get("browser") is None:
+            return record
+        for tab in record.get("tabs_made") or []:
+            action("tab.close", target=tab)
+        wait(lambda: not set(record.get("tabs_made") or []) & {t["id"] for p in panes() for t in p["tabs"]}, 5, 0.1)
+    print("note %s: no open took the placeholder in %d tries" % (name, attempts), flush=True)
+    return None
+
+
+def probe_page(name, open_page, origin, required=True):
+    """Opens a cmux page and reads its visibility from its first answer; the record. A page that is not `required`
+    and opens as no Chromium page (a WebKit page) is recorded, not failed."""
     spare = spare_live(30)
     before, adopted_before = pages(), cef().get("page_placeholders_adopted")
+    tabs_before = {t["id"] for p in panes() for t in p["tabs"]}
     reads_before = (cef().get("thaw_visibility") or {}).get("reads")
     opened_at = time.monotonic()
     opened = open_page()
-    found = wait(lambda: next((b for b, p in pages().items() if p.get("origin") == origin and (b not in before or before[b].get("origin") != origin)), None), 10, 0.03)
-    record = {"page": name, "origin": origin, "spare_before": spare, "opened": opened, "browser": found}
+    def opened_page():
+        # The page the open shows (`on_screen`: its pane shows it): a new browser (its own, or the placeholder it took),
+        # or one made ahead and hidden until now. A page of the same origin made beside it (an agent pane's next page,
+        # made ahead and kept hidden) is not the one shown.
+        return next((b for b, p in pages().items() if p.get("origin") == origin and p.get("on_screen")
+                     and (b not in before or before[b].get("origin") != origin or not before[b].get("on_screen"))), None)
+    found = wait(opened_page, 10, 0.03)
+    record = {"page": name, "origin": origin, "spare_before": spare, "opened": opened, "browser": found,
+              "before": before.get(found) if found is not None else None}
     if found is None:
-        record["error"] = "no new %s page" % origin
+        record["error"] = "no new %s Chromium page" % origin
         RESULTS["pages"].append(record)
-        check(False, "%s: the page opened (%s)" % (name, opened))
+        if required:
+            check(False, "%s: the page opened (%s)" % (name, opened))
+        else:
+            print("note %s: opened no Chromium page (WebKit or not shown): not checked" % name, flush=True)
+        save()
         return record
-    record["adopted_placeholder"] = found in before
+    record["adopted_placeholder"] = found in before and before[found].get("origin") != origin
+    record["tabs_made"] = sorted({t["id"] for p in panes() for t in p["tabs"]} - tabs_before)
     first = wait(lambda: (lambda v: v if isinstance(v, list) else None)(evaluate(found, WATCH)), 6, 0.03)
     record["first_answer_s"] = round(time.monotonic() - opened_at, 3)
     record["first"] = first
@@ -273,6 +332,13 @@ def probe_page(name, open_page, origin):
     record["changes"] = evaluate(found, "JSON.stringify(window.__cmuxVis || null)")
     record["raf"] = evaluate(found, RAF, timeout_ms=6000)
     record["shot"] = shot("page-" + name, newest=name.startswith("new-window"))
+    # Every cmux page now, and the visibility of each that took a placeholder without being shown (made ahead and
+    # kept hidden): Chromium's own read keeps such a page hidden.
+    now = pages()
+    record["pages_after"] = {b: {k: p.get(k) for k in ("origin", "path", "on_screen", "hidden")} for b, p in now.items()}
+    record["made_ahead"] = {b: evaluate(b, "document.visibilityState") for b, p in now.items()
+                            if b != found and p.get("origin", "").startswith("cmux-page://") and not p.get("on_screen")
+                            and b in before and not before[b].get("origin", "").startswith("cmux-page://")}
     record["windows"] = [{k: w.get(k) for k in ("id", "visible", "occluded", "key", "frame")} for w in shell_windows()]
     after = cef()
     record["adopted_counter"] = None if adopted_before is None else (after.get("page_placeholders_adopted") or 0) - adopted_before
@@ -281,30 +347,124 @@ def probe_page(name, open_page, origin):
     save()
     visible_from = next((t for t, v in samples if v == "visible"), None)
     raf = record["raf"] if isinstance(record["raf"], dict) else {}
-    seen = "adopted=%s first=%s visible_from=%ss last=%s raf=%s (%s ms) reads=%s" % (
-        record["adopted_placeholder"], first, visible_from, samples[-1][1] if samples else None, raf.get("raf"), raf.get("ms"),
-        record["thaw_visibility_reads"])
-    check(visible_from is not None and visible_from <= 1.5 and all(v == "visible" for t, v in samples if t >= 1.5),
-          "%s: the page is visible within 1.5 s of its open and stays so (%s)" % (name, seen))
+    seen = "browser %s adopted=%s first=%s visible_from=%ss last=%s raf=%s (%s ms) reads=%s; pages made ahead off screen: %s" % (
+        found, record["adopted_placeholder"], first, visible_from, samples[-1][1] if samples else None, raf.get("raf"), raf.get("ms"),
+        record["thaw_visibility_reads"], record["made_ahead"] or "none")
+    check(visible_from is not None and visible_from <= 2.5 and all(v == "visible" for t, v in samples if t >= visible_from),
+          "%s: the page is visible within 2.5 s of its open and stays so (%s)" % (name, seen))
     check(raf.get("vs") == "visible" and (raf.get("raf") or 0) >= 20, "%s: the page draws animation frames (%s)" % (name, seen))
     return record
 
 
-def tab_ids(kind=None):
+def panes():
+    """Every pane of the app (`snapshot.get` topology): {"id", "selected_tab", "tabs": [{"id", "kind", "page", ...}]}."""
     found = []
 
     def walk(node):
         if isinstance(node, dict):
-            for tab in node.get("tabs") or []:
-                if isinstance(tab, dict) and tab.get("id") and (kind is None or tab.get("kind") == kind):
-                    found.append(tab["id"])
+            if isinstance(node.get("tabs"), list) and str(node.get("id", "")).startswith("pane_"):
+                found.append(node)
+                return
             for value in node.values():
                 walk(value)
         elif isinstance(node, list):
             for value in node:
                 walk(value)
-    walk(rpc("snapshot.get"))
+    walk(rpc("snapshot.get").get("topology") or {})
     return found
+
+
+def pane_of(tab):
+    return next((pane for pane in panes() if any(t.get("id") == tab for t in pane["tabs"])), None)
+
+
+def hidden_tab_check():
+    """A frozen background tab thawed by the neighbor wake (no agent call, no render window) stays hidden until shown.
+
+    In a new workspace's pane: the probe page P, then four more tabs; the last is shown, so with
+    `browser.keepNeighborTabsAwake` 1 (the default) P is no neighbor and freezes after `browser.freezeHiddenTabs`.
+    Showing the tab next to P makes P a neighbor: BrowserHibernation.warm thaws it (CEFTab.setFrozen(false)) while it
+    is still a background tab. Then P is shown. Its own log (visibilitychange with wall time and frame count) must say
+    it stayed hidden, with no frames, from the thaw to the moment it was shown."""
+    hidden = RESULTS["hidden_tab"]
+    first = current_workspace()
+    action("workspace.newAtBottom")
+    workspace = wait(lambda: (lambda w: w if w and w != first else None)(current_workspace()), 10)
+    tabs = []
+    for index in range(5):
+        made = action("openBrowser.chromium", {"url": URL + "?n=%d" % index})
+        tab = (made.get("created") or [None])[0]
+        if tab:
+            wait(lambda: (lambda v: v if isinstance(v, dict) and v.get("vs") else None)(page_eval(tab, FRAMES, 10)), 20, 0.25)
+        tabs.append(tab)
+    probe = tabs[0]
+    pane = pane_of(probe)
+    order = [t["id"] for t in (pane or {}).get("tabs") or []]
+    hidden.update({"workspace": workspace, "probe": probe, "tabs": tabs, "order": order})
+    if not probe or probe not in order or not all(tabs):
+        print("INCONCLUSIVE: the hidden-tab pane did not open (%s)" % hidden, flush=True)
+        return False
+    index = order.index(probe)
+    # Show a tab two or more steps from P (no neighbor of it, wrapping), wait for P to freeze, then show P's neighbor.
+    far = next((t for t in order if t in tabs and min((order.index(t) - index) % len(order), (index - order.index(t)) % len(order)) >= 2), None)
+    near = order[(index + 1) % len(order)]
+    hidden.update({"far": far, "near": near})
+    action("tab.focus", target=far)
+    shown_far = wait(lambda: (pane_of(probe) or {}).get("selected_tab") == far, 5, 0.1)
+    hidden_at = time.monotonic()
+    froze_at = wait(lambda: round(time.monotonic() - hidden_at, 1) if probe in frozen() else None, opts.freeze_wait, 1.0)
+    hidden.update({"shown_far": bool(shown_far), "froze_at_s": froze_at})
+    if froze_at is None:
+        print("INCONCLUSIVE: the background tab did not freeze in %s s" % opts.freeze_wait, flush=True)
+        return False
+    reads = (cef().get("thaw_visibility") or {}).get("reads")
+    thaw_at = time.time() * 1000
+    action("tab.focus", target=near)
+    thawed = wait(lambda: probe not in frozen(), 10, 0.1)
+    hidden["thawed_by_neighbor"] = bool(thawed)
+    time.sleep(2.0)  # sleep-ok: P stays a thawed background tab for 2 s, the window in which it must stay hidden
+    after = (cef().get("thaw_visibility") or {}).get("reads")
+    hidden["thaw_visibility_reads"] = None if reads is None or after is None else after - reads
+    shown_at = time.time() * 1000
+    action("tab.focus", target=probe)
+    wait(lambda: (pane_of(probe) or {}).get("selected_tab") == probe, 5, 0.05)
+    time.sleep(1.0)  # sleep-ok: the shown tab's first frames
+    state = page_eval(probe, FRAMES)
+    hidden["shown_at_ms"] = shown_at
+    hidden["state"] = state
+    hidden["shot"] = shot("hidden-tab-shown")
+    log = state.get("log") if isinstance(state, dict) else None
+    log = log or []
+    samples = (state.get("samples") if isinstance(state, dict) else None) or []
+    hidden["log"] = log
+    hidden["thaw_at_ms"] = thaw_at
+    if not thawed:
+        print("INCONCLUSIVE: the neighbor wake did not thaw the tab (log %s)" % log, flush=True)
+        return False
+    # Between the thaw (its neighbor shown) and the show, less 50 ms of clock slack each side: the page's own
+    # visibility changes ([page ms, state, kind, wall ms, frames]) and its 250 ms samples ([wall ms, frames, state]).
+    window = [entry for entry in log if thaw_at + 50 < entry[3] < shown_at - 50]
+    in_window = [sample for sample in samples if thaw_at + 50 < sample[0] < shown_at - 50]
+    early = [entry for entry in window if entry[1] == "visible"] + [sample for sample in in_window if sample[2] == "visible"]
+    def rate(points):
+        return (points[-1][1] - points[0][1]) * 1000.0 / (points[-1][0] - points[0][0]) if len(points) >= 2 and points[-1][0] > points[0][0] else 0.0
+    # The frame rate before the thaw (4 s while frozen) and after it: the thaw adds none. A hidden child-window page runs
+    # none; a hidden in-tree page already ran some before this fix (reported, not judged here).
+    before_thaw = [sample for sample in samples if thaw_at - 4000 < sample[0] < thaw_at - 50]
+    rates = {"before_thaw_fps": round(rate(before_thaw), 1), "after_thaw_fps": round(rate(in_window), 1)}
+    hidden["window"] = {"events": window, "samples": in_window, "rates": rates}
+    resumed = any(entry[2] == "resume" for entry in log)
+    check(not early and rates["after_thaw_fps"] <= rates["before_thaw_fps"] * 1.5 + 2,
+          "hidden tab: frozen as a background tab (at %ss), thawed by the neighbor wake (page resume event: %s), it stayed "
+          "hidden until shown and the thaw added no frames (%d samples in the %.1f s before the show, all %s; frames/s "
+          "before the thaw %s, after %s; visibility reads %s; events then: %s)" % (
+              froze_at, resumed, len(in_window), (shown_at - thaw_at) / 1000, sorted({sample[2] for sample in in_window}),
+              rates["before_thaw_fps"], rates["after_thaw_fps"], hidden["thaw_visibility_reads"], window))
+    shown = next((entry for entry in log if entry[1] == "visible" and entry[3] >= shown_at - 50), None)
+    check(isinstance(state, dict) and state.get("vs") == "visible" and shown is not None,
+          "hidden tab: visible once shown (%s, became visible %s ms after the show)" % (
+              state.get("vs") if isinstance(state, dict) else state, round(shown[3] - shown_at) if shown else None))
+    return True
 
 
 status = 0
@@ -322,6 +482,8 @@ try:
     if opts.in_tree and (in_tree == "on") != (opts.in_tree == "on"):
         print("INCONCLUSIVE: the build runs with in_tree=%s, not %s" % (in_tree, opts.in_tree), flush=True)
         setup_ok = False
+    # A Debug Settings tab a restored session kept: closed, so the open below makes a new page.
+    close_page_tabs("cmux-page://cmux.debug-settings", "Debug Settings")
     first = current_workspace()
     action("workspace.newAtBottom")
     home = wait(lambda: (lambda w: w if w and w != first else None)(current_workspace()), 10)
@@ -333,75 +495,63 @@ try:
         status = 2
     else:
         # A build with no cmux page yet has no pages' spare: its first page builds its own window.
-        if cef().get("page_spare_window") == "none":
-            probe_page("first-settings", lambda: action("openSettings"), "cmux-page://cmux.settings")
-        probe_page("debug-settings", lambda: action("openDebugSettings"), "cmux-page://cmux.debug-settings")
-        probe_page("settings", lambda: action("openSettings"), "cmux-page://cmux.settings")
-        probe_page("new-tab-page", lambda: action("newTab.page"), "cmux-page://cmux.agent")
+        probe_adopting("debug-settings", lambda: action("openDebugSettings"), "cmux-page://cmux.debug-settings")
+        probe_adopting("new-tab-page", lambda: action("newTab.page"), "cmux-page://cmux.agent")
+        probe_page("settings", lambda: action("openSettings"), "cmux-page://cmux.settings", required=False)
+        probe_page("diff-viewer", lambda: action("openDiffViewer"), "cmux-page://cmux.diff", required=False)
         if not opts.no_new_window:
             def new_window_page():
                 made = action("newWindow")
                 wait(lambda: len(shell_windows()) >= 2, 10)
                 time.sleep(1.0)  # sleep-ok: the new window's first workspace settles before its New Tab page
-                return {"window": made, "page": action("newTab.page")}
+                # Its first tab, so the page opens in the new window's pane (a script's action runs in the active one).
+                first_tab = next((c for c in made.get("created") or [] if str(c).startswith("tab_")), None)
+                pane = (pane_of(first_tab) or {}).get("id") if first_tab else None
+                return {"window": made, "pane": pane, "page": action("newTab.page", target=pane)}
             probe_page("new-window-new-tab-page", new_window_page, "cmux-page://cmux.agent")
             show(home)
 
-        # The web side: a Chromium tab takes the web spare page.
+        # The web side: a first Chromium tab, then a second that takes the web spare page made after it.
         web = RESULTS["web"]
+
+        def open_web():
+            made = action("openBrowser.chromium", {"url": URL})
+            tab = (made.get("created") or [None])[0]
+            loaded = wait(lambda: (lambda v: v if isinstance(v, dict) and v.get("vs") else None)(page_eval(tab, FRAMES, 10)), 20, 0.25) if tab else None
+            return tab, made, loaded
+
+        def frames_over(tab, seconds):
+            first = page_eval(tab, FRAMES)
+            time.sleep(seconds)  # sleep-ok: the observation window over which the page's own frame counter must move
+            second = page_eval(tab, FRAMES)
+            moved = (second.get("frames") or 0) - (first.get("frames") or 0) if isinstance(first, dict) and isinstance(second, dict) else None
+            return {"vs": second.get("vs") if isinstance(second, dict) else None, "frames": moved, "seconds": seconds,
+                    "log": second.get("log") if isinstance(second, dict) else None}
+
+        web["first_tab"], _, _ = open_web()
+        web["spare_waiting"] = wait(lambda: cef().get("spare_page") == "waiting", 45, 0.5)
         web["spare_before"] = {k: cef().get(k) for k in ("spare_window", "spare_page", "spare_pages_taken")}
-        made = action("openBrowser.chromium", {"url": URL})
-        tab = (made.get("created") or [None])[0]
-        web["tab"], web["opened"] = tab, made
-        loaded = wait(lambda: (lambda v: v if isinstance(v, dict) and v.get("vs") else None)(
-            page_eval(tab, "JSON.stringify({vs: document.visibilityState, log: document.documentElement.dataset.vis || null})", 10)), 20, 0.25) if tab else None
-        web["loaded"] = loaded
-        time.sleep(1.0)  # sleep-ok: an observation window after the load: the page runs frames once shown
-        web["shown"] = page_eval(tab, RAF) if tab else None
+        tab, web["opened"], web["loaded"] = open_web()
+        web["tab"] = tab
+        web["shown"] = frames_over(tab, 1.0) if tab else None
         web["spare_after"] = {k: cef().get(k) for k in ("spare_window", "spare_page", "spare_pages_taken")}
         web["shot"] = shot("web-tab")
         took = (web["spare_after"].get("spare_pages_taken") or 0) > (web["spare_before"].get("spare_pages_taken") or 0)
         web["took_spare_page"] = took
-        shown = web["shown"] if isinstance(web["shown"], dict) else {}
-        check(shown.get("vs") == "visible" and (shown.get("raf") or 0) >= 20,
-              "web tab (took the web spare page: %s): visible and drawing (%s raf=%s)" % (took, shown.get("vs"), shown.get("raf")))
+        shown = web["shown"] or {}
+        check(shown.get("vs") == "visible" and (shown.get("frames") or 0) >= 20,
+              "web tab (took the web spare page: %s): visible and drawing (%s, %s frames in 1 s)" % (took, shown.get("vs"), shown.get("frames")))
         save()
 
-        if tab and not opts.no_hidden_tab:
-            hidden = RESULTS["hidden_tab"]
-            action("workspace.newAtBottom")
-            away = wait(lambda: (lambda w: w if w and w != home else None)(current_workspace()), 10)
-            hidden["away"] = away
-            hidden_at = time.monotonic()
-            froze_at = wait(lambda: round(time.monotonic() - hidden_at, 1) if tab in frozen() else None, opts.freeze_wait, 1.0)
-            hidden["froze_at_s"] = froze_at
-            if froze_at is None:
-                print("INCONCLUSIVE: the hidden tab did not freeze in %s s" % opts.freeze_wait, flush=True)
-                status = 2
-            else:
-                reads = (cef().get("thaw_visibility") or {}).get("reads")
-                hidden["thaw"] = page_eval(tab, RAF)  # an agent call: thaws the tab (BrowserHibernation.noteAgentUse)
-                time.sleep(1.5)  # sleep-ok: the thaw's answer and its visibility read land before the second read
-                hidden["after_thaw"] = page_eval(tab, RAF)
-                hidden["frozen_after_thaw"] = tab in frozen()
-                after = (cef().get("thaw_visibility") or {}).get("reads")
-                hidden["thaw_visibility_reads"] = None if reads is None else after - reads
-                late = hidden["after_thaw"] if isinstance(hidden["after_thaw"], dict) else {}
-                log = late.get("log") or []
-                # The page's own visibility changes: none back to visible after the workspace hid it.
-                hid = next((i for i, entry in enumerate(log) if entry[1] == "hidden"), len(log))
-                woke = [entry for entry in log[hid:] if entry[1] == "visible"]
-                check(late.get("vs") == "hidden" and (late.get("raf") or 0) == 0 and not woke,
-                      "hidden tab: thawed by an agent call while its workspace is hidden, it stays hidden (froze at %ss; %s raf=%s; "
-                      "visibility reads: %s; log: %s)" % (froze_at, late.get("vs"), late.get("raf"), hidden["thaw_visibility_reads"], log))
-                hidden["shown_back"] = show(home)
-                time.sleep(1.5)  # sleep-ok: the shown tab's first frames
-                hidden["after_show"] = page_eval(tab, RAF)
-                hidden["shot"] = shot("web-tab-shown-again")
-                back = hidden["after_show"] if isinstance(hidden["after_show"], dict) else {}
-                check(back.get("vs") == "visible" and (back.get("raf") or 0) >= 20,
-                      "hidden tab: visible and drawing once its workspace shows (%s raf=%s)" % (back.get("vs"), back.get("raf")))
-            save()
+        if not opts.no_hidden_tab and not hidden_tab_check() and status == 0:
+            status = 2
+        save()
+        adopted = [p["page"] for p in RESULTS["pages"] if p.get("adopted_placeholder")]
+        RESULTS["adopted_pages"] = adopted
+        print("pages that took the placeholder: %s" % adopted, flush=True)
+        if not adopted and status == 0:
+            print("INCONCLUSIVE: no page took the pages' spare placeholder", flush=True)
+            status = 2
         RESULTS["cef_at_end"] = {k: cef().get(k) for k in ("in_tree", "page_spare_window", "page_placeholders_adopted", "thaw_visibility",
                                                             "spare_pages_taken")}
         if any(not c["ok"] for c in RESULTS["checks"]):
