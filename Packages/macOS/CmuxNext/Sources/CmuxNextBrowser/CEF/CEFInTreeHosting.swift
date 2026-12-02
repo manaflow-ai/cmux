@@ -116,6 +116,62 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
         if case .rect = hole { applyHole() }
     }
 
+    // MARK: The page comes in without a fade
+
+    /// The fork adds the page here at every tab show (`-inTreeAdopt`): Chromium's activation moves the page's
+    /// `WebContentsViewCocoa` out of the headless window's Views host and the fork puts it back in, unhidden. Its
+    /// `RenderWidgetHostViewCocoa` is a layer-hosting view (Chromium sets its own layer), whose layer keeps Core
+    /// Animation's implicit actions, and the fork moves the views with them on: the page faded in from its
+    /// background colour over a quarter second at every in-tree tab show (devbuild-58 check 4: alpha 0, 0.40, 0.65,
+    /// 0.83, 0.93, 0.98, 1, a display frame apart; the page's video kept playing under it). The insertion runs with
+    /// actions off, and every layer of the page takes no implicit action for these keys (``quietPageLayers(of:)``).
+    nonisolated static let quietActionKeys = ["hidden", "opacity", "contents", "sublayers", "onOrderIn", "onOrderOut",
+                                             "bounds", "position", "backgroundColor"]
+
+    override func addSubview(_ view: NSView, positioned place: NSWindow.OrderingMode, relativeTo otherView: NSView?) {
+        Self.quietPageLayers(of: view)
+        let was = CATransaction.disableActions()
+        CATransaction.setDisableActions(true)
+        super.addSubview(view, positioned: place, relativeTo: otherView)
+        CATransaction.setDisableActions(was)
+    }
+
+    override func addSubview(_ view: NSView) {
+        Self.quietPageLayers(of: view)
+        let was = CATransaction.disableActions()
+        CATransaction.setDisableActions(true)
+        super.addSubview(view)
+        CATransaction.setDisableActions(was)
+    }
+
+    /// After the insertion too: a page view that made its layer as it entered the window, and a renderer's new
+    /// `RenderWidgetHostViewCocoa` that joined the page since its last show.
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        Self.quietPageLayers(of: subview)
+    }
+
+    /// Gives every layer under `view`'s layer (the page's `WebContentsViewCocoa`, its `RenderWidgetHostViewCocoa`s,
+    /// Chromium's flipped layer and `CALayerHost`) no implicit action for ``quietActionKeys``. An action a layer names
+    /// already stays. Its view, when it is a layer-backed one, answers first and gives none as before; a layer-hosting
+    /// view's layer and Chromium's own sublayers fall through to these. A few layers, once per show.
+    static func quietPageLayers(of view: NSView) { // perf-hot: 10ms tab-switch (every in-tree tab show)
+        guard let layer = view.layer else { return }
+        quiet(layer, depth: 0)
+    }
+
+    private static func quiet(_ layer: CALayer, depth: Int) {
+        var actions = layer.actions ?? [:]
+        var added = false
+        for key in quietActionKeys where actions[key] == nil {
+            actions[key] = NSNull()
+            added = true
+        }
+        if added { layer.actions = actions }
+        guard depth < 5, let sublayers = layer.sublayers else { return }
+        for sublayer in sublayers { quiet(sublayer, depth: depth + 1) }
+    }
+
     /// The host resized: the page takes its whole-point frame (never AppKit's autoresized half points).
     override func resize(withOldSuperviewSize oldSize: NSSize) {
         guard let superview else { return super.resize(withOldSuperviewSize: oldSize) }
@@ -229,7 +285,8 @@ final class CEFInTreeHosting {
         // Another tab of the window shows (a tab that joined it, a tab switch): Chromium's activation put its
         // WebContentsViewCocoa in the container in place of the one held here. It is read again, so a grant before the
         // tab's first navigation has its page view to go to (`grantFocus(browser:_:)`).
-        if browser != shownBefore, !page.isDescendant(of: container), let shown = calls.setInTreeHosting(browser, container) {
+        if browser != shownBefore, !page.isDescendant(of: container),
+           let shown = Self.withoutImplicitActions({ calls.setInTreeHosting(browser, container) }) {
             self.page = shown
         }
         let content = calls.contentView(browser)
@@ -250,10 +307,23 @@ final class CEFInTreeHosting {
     private func end() {
         scheduled = false
         retryArmed = false
-        if page != nil, let browser, let calls { _ = calls.setInTreeHosting(browser, nil) }
+        if page != nil, let browser, let calls { _ = Self.withoutImplicitActions { calls.setInTreeHosting(browser, nil) } }
         page = nil
         browser = nil
         calls = nil
+    }
+
+    /// Runs `body` with Core Animation's implicit actions off in this thread's current transaction, then puts the
+    /// setting back. No transaction of its own, so nothing commits before the run-loop turn's own commit. For every fork
+    /// call that moves the page's views (``CEFInTreePageView/quietActionKeys``) and, with `active`, a pane's tab show,
+    /// whose Chromium activation runs the fork's adoption inside it (`CEFPaneHost.showBrowser`).
+    @discardableResult
+    static func withoutImplicitActions<T>(if active: Bool = true, _ body: () throws -> T) rethrows -> T {
+        guard active else { return try body() }
+        let was = CATransaction.disableActions()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.setDisableActions(was) }
+        return try body()
     }
 
     private func request() {
@@ -268,7 +338,7 @@ final class CEFInTreeHosting {
     private func attach(retry: Bool) {
         guard let view, let browser, let calls else { return }
         let container = self.container ?? makeContainer(in: view)
-        if let page = calls.setInTreeHosting(browser, container) {
+        if let page = Self.withoutImplicitActions({ calls.setInTreeHosting(browser, container) }) {
             let was = self.page
             self.page = page
             CEFHostView.trackerStats.inTreeAttaches += 1

@@ -10,14 +10,19 @@ extension CEFPaneHost {
     /// the window's first tab), so one activation, and one echo of it, reaches Chromium.
     func showBrowser(of tab: CEFTab, activate: Bool = true) {
         guard let browser = tab.browserID else { return }
-        if activate {
-            lastActivated = browser
-            tabSwitchMark("activate")
-            _ = runtime.shim?.tabActivate(browser)
-            tabSwitchMark("activated")
+        // In tree, Chromium's activation moves the incoming page's views into this host inside `tab_activate` (the
+        // fork's `-inTreeAdopt`): none of it may run a Core Animation implicit action, which faded the page in at every
+        // tab show (``CEFInTreePageView/quietActionKeys``). A page window (in tree off) is not in this view's layers.
+        CEFInTreeHosting.withoutImplicitActions(if: hostView.inTree.isInTree) {
+            if activate {
+                lastActivated = browser
+                tabSwitchMark("activate")
+                _ = runtime.shim?.tabActivate(browser)
+                tabSwitchMark("activated")
+            }
+            hostView.layerHosting.pageShown(browser: browser)
+            hostView.inTree.pageShown(browser: browser)
         }
-        hostView.layerHosting.pageShown(browser: browser)
-        hostView.inTree.pageShown(browser: browser)
         hostView.postGeometryChange()
         // A window-wide side panel stays open across tabs: no event.
         tab.sidePanel.scheduleRefresh()
