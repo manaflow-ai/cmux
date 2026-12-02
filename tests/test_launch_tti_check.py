@@ -14,6 +14,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import launch_tti_check as tti  # noqa: E402
@@ -342,13 +343,29 @@ class KeptMarksTests(unittest.TestCase):
 
     def test_the_chat_path_marks_survive_a_full_line(self):
         marks = {f"cef.step.s{i:03d}": float(i) for i in range(tti.KEPT_MARKS_MAX + 30)}
-        late = {name: 1600.0 + i for i, name in enumerate(tti.CHAT_PATH_MARKS)}
+        late = {**{name: 1600.0 + i for i, name in enumerate(tti.CHAT_PATH_MARKS)},
+                "chromium_page.browser_created": 1100.0, "chat_page.setup_done": 1130.0,
+                "page.page_origin": 1200, "page.handshakeStart": 1590, "page.painted": 1800}
         marks.update(late)
         marks.update({"main_start": 50.0, "agent_pane.painted": 1550.0})
         kept = tti.kept_marks(marks)
         self.assertEqual(tti.KEPT_MARKS_MAX, len(kept))
         for name, value in late.items():
             self.assertEqual(value, kept[name])
+
+    def test_page_timeline_uses_process_start_and_the_callers_timeout(self):
+        inst = tti.rr.Instance("/tmp/chat.sock", "/test.app", "/test")
+        with patch.object(tti.rr, "call", side_effect=[
+                {"launch": {"page_origin_epoch_ms": 1700000000125, "handshake_attempts": 1}},
+                {"process_start_epoch_ms": 1700000000000}]) as call:
+            self.assertEqual({"page.page_origin": 125}, tti.rr.page_marks(inst, timeout=1.0))
+        self.assertEqual([1.0, 1.0], [request.kwargs["timeout"] for request in call.call_args_list])
+
+    def test_page_timeline_stops_when_the_first_read_cannot_get_a_timeline(self):
+        inst = tti.rr.Instance("/tmp/chat.sock", "/test.app", "/test")
+        with patch.object(tti.rr, "call", return_value={"error": "timed out"}) as call:
+            self.assertEqual({}, tti.rr.page_marks(inst, timeout=1.0))
+        call.assert_called_once()
 
     def test_load_reads_a_number_or_nothing(self):
         value = tti.load_1m()
