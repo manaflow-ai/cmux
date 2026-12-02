@@ -116,8 +116,12 @@ final class CEFHostView: NSView {
     override func setFrameSize(_ newSize: NSSize) {
         let wasEmpty = bounds.isEmpty
         // Before super, whose frame notice makes the fork's tracker resize the page window: a drag that moves this page
-        // for the first time detaches it now (``CEFTabContentView/pageWillMoveInMotion()``).
-        if newSize != frame.size { (superview as? CEFTabContentView)?.pageWillMoveInMotion() }
+        // for the first time detaches it now (``CEFTabContentView/pageWillMoveInMotion()``). The flight recorder (DEBUG and
+        // bench builds) keeps the page this sends its new size (``ResizeStepTimes/notePage(_:width:height:)``).
+        if newSize != frame.size {
+            (superview as? CEFTabContentView)?.pageWillMoveInMotion()
+            if let browser = layerHosting.browser { ResizeStepTimes.notePage(browser, width: newSize.width, height: newSize.height) }
+        }
         super.setFrameSize(newSize)
         // After super: the fork's tracker resized the page window in the frame notice, so its compositor has the new
         // size the window's resize fence asks for (fork API 32, ``CEFLayerHosting/pageViewResized()``).
