@@ -30,12 +30,7 @@ public final class AgentChatsModel {
     public private(set) var refreshing = false
     public var scope: AgentChatScope = .chats
     public var query = "" {
-        // A search reads a page more of older chats with each change, until the list ends, so
-        // it finds chats past the pages scrolled to (the list starts at the newest dozen).
-        didSet {
-            guard !query.trimmingCharacters(in: .whitespaces).isEmpty, nextCursor != nil else { return }
-            Task { await loadMore() }
-        }
+        didSet { continueOlderSearch() }
     }
     /// The chat being opened or archived (its row shows progress; others wait).
     public private(set) var busyID: String?
@@ -64,6 +59,7 @@ public final class AgentChatsModel {
     /// A first-page load is in flight: Show Older Chats waits for its cursor (the old one would
     /// append a page after the new first page and skip the ones between).
     @ObservationIgnored private var loadingFirstPage = false
+    @ObservationIgnored private(set) var olderSearch: Task<Void, Never>?
     @ObservationIgnored private weak var backend: (any AgentChatsBackend)?
     /// Each Mac's chats as this run last listed them: a list opened again starts from them.
     @ObservationIgnored private let memory: AgentChatsMemory?
@@ -130,6 +126,7 @@ public final class AgentChatsModel {
             if generation == listGeneration {
                 loadingFirstPage = false
                 refreshing = false
+                continueOlderSearch()
             }
         }
         do {
@@ -197,7 +194,10 @@ public final class AgentChatsModel {
         guard let backend, let cursor = nextCursor, !loadingMore, !loadingFirstPage else { return }
         loadingMore = true
         moreFailure = nil
-        defer { loadingMore = false }
+        defer {
+            loadingMore = false
+            continueOlderSearch()
+        }
         let generation = listGeneration
         do {
             let page = try await backend.agentChats(on: macID, cursor: cursor)
@@ -217,6 +217,21 @@ public final class AgentChatsModel {
             moreFailure = Self.message(error)
         }
     }
+
+    private func continueOlderSearch() {
+        guard olderSearch == nil, phase == .loaded, !loadingFirstPage, !loadingMore,
+              moreFailure == nil, nextCursor != nil, hasSearchQuery else { return }
+        olderSearch = Task { [weak self] in
+            var visited: Set<String> = []
+            while let self, self.hasSearchQuery, !Task.isCancelled, self.moreFailure == nil,
+                  let cursor = self.nextCursor, visited.insert(cursor).inserted {
+                await self.loadMore()
+            }
+            self?.olderSearch = nil
+        }
+    }
+
+    private var hasSearchQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     // MARK: Live (CHATS-LIVE)
 

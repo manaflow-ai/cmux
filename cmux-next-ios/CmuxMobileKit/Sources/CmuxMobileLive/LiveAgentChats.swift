@@ -296,8 +296,6 @@ extension LiveWorkspaceCreationBackend: TerminalChatBackend {
 
     public func terminalChatListedWhole(on macID: String) -> Bool {
         guard canManage(on: macID), let acpmux else { return false }
-        // A terminal tab may name an older chat: with recent first, its pages are read now.
-        if acpmux.isReady, !acpmux.listWhole { acpmux.readOlderChats() }
         return acpmux.isReady && acpmux.listWhole
     }
 
