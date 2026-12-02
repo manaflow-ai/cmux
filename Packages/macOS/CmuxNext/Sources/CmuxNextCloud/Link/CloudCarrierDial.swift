@@ -151,8 +151,8 @@ public struct CloudCarrierDial: Equatable, Sendable {
             environmentFactory = { _, _ in environment }
         }
 
-        /// Rebinds this machine's serve to the current machine generation after a daemon restart.
-        func refreshed() -> Self {
+        /// Rebinds the carrier to the current machine generation within the original account.
+        package func refreshed() -> Self {
             let machineGeneration = streams?.generation(for: dial.machine) ?? self.machineGeneration
             return Self(cli: cli, dial: dial, streams: streams, hub: hub,
                         environment: environmentFactory(generation, machineGeneration), generation: generation,
@@ -169,7 +169,7 @@ public struct CloudCarrierDial: Equatable, Sendable {
 
         /// An account end is terminal for this connector. A machine end is restartable by a serve,
         /// which rebuilds its connector before the next socket request.
-        var isAccountFenced: Bool { streams.map { $0.generation != generation } ?? false }
+        package var isAccountFenced: Bool { streams.map { $0.generation != generation } ?? false }
         var isMachineFenced: Bool { streams.map { $0.generation(for: dial.machine) != machineGeneration } ?? false }
 
         /// An end of ``streams`` came after this connector was made.

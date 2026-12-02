@@ -28,19 +28,17 @@ extension AppServices {
     /// `cmux carrier dial --service desktop` per session with the platform origin and the person's
     /// access token (``CloudCarrierDial/Connector``, ended with the account); each session's transport in the mode it asks for.
     func cloudDesktopRdTransport(machine: String) -> (@MainActor (_ control: Bool) -> RemoteRdStreamTransport?)? {
-        guard cloud.auth.isSignedIn, !cloud.policyDisabled,
-              machines.cloud.contains(where: { $0.machineID.lowercased() == machine.lowercased() }) else { return nil }
+        guard cloud.auth.isSignedIn, !cloud.policyDisabled, let session = machines.cloud.first(where: { $0.machineID.lowercased() == machine.lowercased() }),
+              let dial = CloudCarrierDial.Connector(machine: session.machineID, service: .desktop, cli: cloud.binary, auth: cloud.auth, platform: cloud.configuration.relayAPIBaseURL(),
+                                                    team: session.machine.team, stateDirectory: cloud.tuiState, streams: cloud.desktopStreams) else { return nil }
         return { [weak self] control in
-            guard let self, self.cloud.auth.isSignedIn, !self.cloud.policyDisabled,
-                  let session = self.machines.cloud.first(where: { $0.machineID.lowercased() == machine.lowercased() }),
-                  let dial = CloudCarrierDial.Connector(machine: session.machineID, service: .desktop, cli: self.cloud.binary, auth: self.cloud.auth,
-                                                        platform: self.cloud.configuration.relayAPIBaseURL(), team: session.machine.team,
-                                                        stateDirectory: self.cloud.tuiState, streams: self.cloud.desktopStreams) else { return nil }
+            guard !dial.isAccountFenced else { return nil }
+            let currentDial = dial.refreshed()
             let carrier = RemoteRdStreamCarrier(reportingOpen: { progress in
-                let stream = try await dial.open(progress: progress)
+                let stream = try await currentDial.open(progress: progress)
                 return RemoteRdByteStream(read: { await stream.read() }, write: { try await stream.send($0) }, close: { stream.close() })
             })
-            return RemoteRdStreamTransport(carrier: carrier, hello: RemoteRdHello.cloudDesktop(sharpText: self.settings?.snapshot.remoteDesktop.sharpLinuxText ?? false), startKey: UUID().uuidString, control: control)
+            return RemoteRdStreamTransport(carrier: carrier, hello: RemoteRdHello.cloudDesktop(sharpText: self?.settings?.snapshot.remoteDesktop.sharpLinuxText ?? false), startKey: UUID().uuidString, control: control)
         }
     }
 
@@ -210,16 +208,8 @@ extension AppServices {
             RemoteDesktopWatchFeed.logger.error("computer live: machine serves no carrier desktop")
             return nil
         }
-        guard let connect = cloudDesktopRdTransport(machine: machine) else {
-            RemoteDesktopWatchFeed.logger.error("computer live: no transport")
-            return nil
-        }
-        let streams = cloud.desktopStreams
-        let generation = streams.generation
-        return RemoteDesktopWatchFeed(name: name, agentActs: agentActs) {
-            guard streams.generation == generation else { return nil }
-            return connect(false)
-        }
+        let connect = cloudDesktopRdTransport(machine: machine)
+        return RemoteDesktopWatchFeed(name: name, agentActs: agentActs) { connect?(false) }
     }
 
     /// Draws the branded agent cursor over a Chief's screen: a Linux screen capture does not include it.

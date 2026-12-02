@@ -92,8 +92,8 @@ final class CloudMachineUpdates {
         guard CloudTunables.updatesCloudMachines, let session = services.machines.session(machineID),
               let binary = services.cloud.move.cli else { return nil }
         let cli = CloudMoveCLI(binary: binary, timeout: services.cloud.move.timeout)
-        var side = source(session, machines: services.machines, cli: cli, api: services.cloud.machineAPI,
-                          streams: services.cloud.desktopStreams, ifOlder: holdsForStarts, logger: logger)
+        var side = source(session, machines: services.machines, cli: cli, api: services.cloud.machineAPI, streams: services.cloud.desktopStreams,
+                          ifOlder: holdsForStarts, logger: logger)
         if holdsForStarts { side.starting = { [gate = services.cloud.startGate] in await gate.contains(machineID) } }
         return CloudMachineUpdateTarget(machineID: machineID, displayName: session.machine.title, source: side)
     }
@@ -121,7 +121,7 @@ final class CloudMachineUpdates {
             },
             legacy: { [weak session] build, judged in
                 // Only the build this app pins for its own: a manifest of another build is not this app's.
-                guard let api, await CloudMachineUpdates.allowsExec(session),
+                guard let api, await session?.allows(.exec) == true,
                       let pin = await CloudLegacyPin.pin(for: build.hash, besideCLI: binary, ask: cli.machinePin),
                       let script = CloudLegacyMachineUpdate.script else { return nil }
                 logger.info("cloud machine \(machineID, privacy: .public): too old to update in place; installing cmux-tui \(pin.commit, privacy: .public) through exec")
@@ -131,11 +131,6 @@ final class CloudMachineUpdates {
                     try await api.exec(machineID, command: command, timeoutMs: timeoutMs)
                 }
             })
-    }
-
-    /// Whether the Cloud API runs commands on the machine of `session` (the legacy update's channel).
-    private static func allowsExec(_ session: CloudMachineSession?) -> Bool {
-        session?.allows(.exec) == true
     }
 
     /// The machine's daemon as the app sees it: on a live handshake (its build and level), refused
