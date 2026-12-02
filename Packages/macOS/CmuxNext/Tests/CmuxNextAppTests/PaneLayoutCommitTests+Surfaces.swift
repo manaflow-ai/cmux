@@ -79,8 +79,9 @@ extension PaneLayoutCommitTests {
         #expect(hosts[Self.left]?.showsLateGround == false, "the ground stays after the surface reported")
     }
 
-    /// A held key (10 layout changes in a row, one each frame tick: zooms and splits) with a producer that never reports:
-    /// the wait is the screen's, not each change's, so a change that comes while another waits gets only the ticks left.
+    /// A held key (10 layout changes in a row, one each frame tick: zooms and splits) with a producer that never
+    /// reports: the wait is the screen's, not each change's, so a change that comes while another waits gets only the
+    /// ticks left.
     /// A frame shows a new layout by the tick after ``ScreenContentView/commitBound``, never later.
     @Test func aBurstOfChangesCannotPushItsFrameOutWithoutEnd() throws {
         let harness = Harness(Self.pair, focused: Self.left, holds: false, surfaces: true)
