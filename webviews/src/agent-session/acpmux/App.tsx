@@ -10545,6 +10545,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   historyThrough={
                                                                     childRows ? undefined : snapshot.historyThrough
                                                                   }
+                                                                  windowGeneration={
+                                                                    childRows ? undefined : snapshot.windowGeneration
+                                                                  }
                                                                   later={childRows ? undefined : snapshot.laterPrompts}
                                                                   onLoadNewer={
                                                                     !childRows

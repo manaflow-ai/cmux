@@ -179,3 +179,73 @@ test("replacing a historical window with the chat tail defers checkOlder one fra
     await act(async () => root.unmount());
   }
 });
+
+test("an overlapping rail jump with bumped windowGeneration resets exhausted olderRoom from turn 1 and defers checkOlder", async () => {
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  let olderAsks = 0;
+  const onLoadOlder = () => {
+    olderAsks += 1;
+    return new Promise<void>(() => {});
+  };
+  // Turns 1..20 (visited turn 1: canLoadOlder=false -> olderRoom exhausted at 0)
+  const turn1Window = makeTurns(1, 20);
+  // Overlapping forward jump: turns 18..38 shares turns 18..20 with turn1Window, so rowsReplaced is false!
+  const overlappingTail = makeTurns(18, 21);
+  try {
+    drawnRows = 6_000;
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          rows={turn1Window}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+          canLoadOlder={false}
+          canLoadNewer
+          windowGeneration={1}
+          promptCount={1200}
+          onLoadOlder={onLoadOlder}
+          sessionId="s-rail-overlap"
+        />,
+      ),
+    );
+    await act(async () => paintFrame());
+    const scroller = dom.window.document.querySelector(".acpmux-scroll") as HTMLElement;
+    expect(scroller).toBeTruthy();
+    scroller.scrollTop = 80;
+
+    // Overlapping forward jump bumps windowGeneration 1 -> 2 and reaches the tail (canLoadNewer: true -> false).
+    drawnRows = 40_000;
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          rows={overlappingTail}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+          canLoadOlder
+          canLoadNewer={false}
+          windowGeneration={2}
+          promptCount={1200}
+          onLoadOlder={onLoadOlder}
+          sessionId="s-rail-overlap"
+        />,
+      ),
+    );
+
+    // Must still defer checkOlder by 1 frame even though old and new windows overlap on turns 18..20.
+    expect(olderAsks).toBe(0);
+
+    // Exhausted olderRoom=0 from visiting turn 1 must be reset and re-seeded (not permanently collapsed).
+    const spacer = dom.window.document.querySelector(".acpmux-spacer") as HTMLElement;
+    expect(spacer).toBeTruthy();
+    const totalHeight = Number.parseFloat(spacer.style.height || "0");
+    expect(totalHeight).toBeGreaterThan(10_000);
+
+    const jumpTarget = totalHeight - VIEWPORT;
+    scroller.scrollTop = jumpTarget;
+    await act(async () => paintFrame());
+    expect(scroller.scrollTop).toBeGreaterThan(jumpTarget - 500);
+    expect(olderAsks).toBe(0);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

@@ -1749,6 +1749,11 @@ export type AcpmuxSnapshot = {
   /** Newest event seq held while `canLoadNewer`: moves with each newer read. */
   historyThrough?: number;
   /**
+   * Monotonic counter bumped on every window-replacing jump (`jumpWindow`, `jumpNewer`, `returnToLatest`)
+   * so VirtualTranscript detects window replacements even when the new window overlaps the previous one.
+   */
+  windowGeneration?: number;
+  /**
    * Prompts newer than the rows while `canLoadNewer`, like `earlierPrompts` for older ones: the thread rail
    * keeps their ticks after the held ones.
    */
