@@ -4,7 +4,10 @@ import CmuxNextIcons
 
 /// One extension action: Chromium's icon, which already carries the badge
 /// and the disabled look laid out on the whole button, with gray hover
-/// and press fills.
+/// and press fills. With Chrome's colors (the omnibar's standard look) the
+/// fills are Chrome 156's: a full circle of the button's side in
+/// `kColorToolbarInkDropHover` / `kColorToolbarInkDropRipple` (measured on
+/// real Chrome: a 34 pt circle, #F2F2F2 on the white toolbar).
 final class ExtensionActionButton: ClickableButton, PointerHoverReporting {
     let actionID: String
     var onRun: (() -> Void)?
@@ -42,7 +45,7 @@ final class ExtensionActionButton: ClickableButton, PointerHoverReporting {
         ])
         density.update { [weak self] in
             guard let self else { return }
-            layer?.cornerRadius = OmnibarStyle.buttonCornerRadius
+            layer?.cornerRadius = cornerRadius
             // The icon is sized for the density.
             if let shown { applyIcon(shown) }
             needsLayout = true
@@ -150,9 +153,22 @@ final class ExtensionActionButton: ClickableButton, PointerHoverReporting {
         updateFill()
     }
 
+    /// Chrome's toolbar buttons are circles (`Emphasis::kMaximum`); cmux's look keeps its rounded square.
+    private var cornerRadius: CGFloat {
+        OmnibarStyle.drawsChromeMaterial ? OmnibarStyle.buttonSize / 2 : OmnibarStyle.buttonCornerRadius
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = OmnibarStyle.drawsChromeMaterial ? min(bounds.width, bounds.height) / 2 : OmnibarStyle.buttonCornerRadius
+    }
+
     private func updateFill(animated: Bool = false) {
         performWithTheme {
-            let color: NSColor = isHighlighted || isMenuOpen ? Palette.selectionFill : (isHovering && DesignSettings.shared.showsHoverFills ? Palette.hoverFill : .clear)
+            let chrome = OmnibarStyle.drawsChromeMaterial
+            let pressed = chrome ? BrowserMaterial.current.toolbarInkDropRipple.nsColor : Palette.selectionFill
+            let hover = chrome ? BrowserMaterial.current.toolbarInkDropHover.nsColor : Palette.hoverFill
+            let color: NSColor = isHighlighted || isMenuOpen ? pressed : (isHovering && DesignSettings.shared.showsHoverFills ? hover : .clear)
             if let layer { ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted) }
         }
     }

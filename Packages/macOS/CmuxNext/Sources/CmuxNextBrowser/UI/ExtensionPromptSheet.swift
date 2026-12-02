@@ -52,13 +52,23 @@ import CmuxNextDesign
         }
     }
 
+    /// Chrome's body: the heading for the prompt's kind ("It can:", "It could:", "It can now:"), then one line per
+    /// permission without a bullet (Chrome 156's install dialog, reference E-install-dialog), its details indented.
     static func body(for prompt: ExtensionInstallPrompt) -> String {
         guard !prompt.permissions.isEmpty else { return Strings.extensionNoPermissions }
         let lines = prompt.permissions.map { permission -> String in
             let details = permission.details.isEmpty ? "" : "\n    " + permission.details.replacingOccurrences(of: "\n", with: "\n    ")
-            return "• " + permission.message + details
+            return permission.message + details
         }
-        return ([Strings.extensionCanHeading] + lines).joined(separator: "\n")
+        return ([heading(for: prompt.kind)] + lines).joined(separator: "\n")
+    }
+
+    static func heading(for kind: ExtensionInstallPrompt.Kind) -> String {
+        switch kind {
+        case .permissions: Strings.extensionCouldHeading
+        case .reEnable: Strings.extensionCanNowHeading
+        case .install, .externalInstall, .remoteInstall, .repair, .other: Strings.extensionCanHeading
+        }
     }
 
     static func acceptTitle(for kind: ExtensionInstallPrompt.Kind) -> String {
