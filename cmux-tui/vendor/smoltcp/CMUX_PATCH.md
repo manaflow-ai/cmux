@@ -80,8 +80,8 @@ on, and builds smoltcp with a 32-range assembler
 out-of-order segment past its fourth hole.
 
 `Socket::path_changed()` is for a tunnel whose route under the connection
-changed (cmux-wg calls it when its multipath underlay leaves the path that
-carried the session, or the peer roams). With data unacknowledged, the socket
+changed (cmux-wg reaches it through `set_retransmit_paused(false)` below; it no
+longer calls it when its multipath underlay leaves a path or the peer roams). With data unacknowledged, the socket
 resends from the oldest unacknowledged byte at its next poll, as an RTO would,
 slow start included, but its RTO returns to the RTT estimate's value instead of
 doubling: the losses were the old route's. With nothing in flight it resends

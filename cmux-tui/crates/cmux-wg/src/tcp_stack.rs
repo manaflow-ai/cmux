@@ -309,14 +309,6 @@ impl TcpStack {
         self.iface.poll(now, &mut self.device, &mut self.sockets);
     }
 
-    /// The tunnel moved to another route: every connection with data in
-    /// flight resends it at once, with its RTO back at the RTT estimate.
-    pub(crate) fn path_changed(&mut self) {
-        for conn in &self.conns {
-            self.sockets.get_mut::<tcp::Socket>(conn.handle).path_changed();
-        }
-    }
-
     /// Ultra mode began repairing this tunnel's losses (Auto turned it on at
     /// the first loss): the losses that turned it on, and any other of data
     /// already in flight, cut no congestion window, and a cut one already
