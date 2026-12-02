@@ -1050,9 +1050,9 @@ jobs:
           # cmux-tui's own `acpmux` multicall name runs. Fat legs lock the two bins' fat-LTO rustc
           # (GIANT_LOCK_ON_REQUEST in scripts/ci/cargo-groups.sh), so they never link at once.
           lead_bins="cmux-tui cmux-tui-hook cmux-tui-host acpmux-standalone"
-          lead="$(zb 1) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host"
-          # In the combined command the features are package-qualified (cargo picks them per package).
-          lead+=" -p acpmux-standalone --bin acpmux-standalone $(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$t" acpmux-standalone)"
+          source ../scripts/ci/cmux-tui-linux-lead-packages.sh "$t"
+          printf -v lead_args ' %q' "${CMUX_TUI_LINUX_LEAD_ARGV[@]}"
+          lead="$(zb 1)$lead_args"
           # Fat legs: group 1 is the one fat-LTO giant group (cmux-tui, acpmux, cmux-tui-core, both bins).
           if [[ "$LTO" != thin ]]; then
             export CARGO_GROUPS_HEAVY="1" CARGO_GROUPS_LOCK_GIANTS=1 CARGO_GROUPS_GIANTS="cmux_tui acpmux_standalone"
