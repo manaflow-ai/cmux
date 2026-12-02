@@ -5,6 +5,9 @@ fn process_cpu_native_self_and_child_identity() {
     let second = sample(std::process::id() as i32).expect("self usage");
     assert_eq!(first.start_abstime, second.start_abstime);
     assert!(second.cpu_ns >= first.cpu_ns);
+    // Both samples in one tick of the sample clock (macOS CLOCK_MONOTONIC counts whole
+    // microseconds), as the rd-host macOS step read them at c3b2bed5.
+    let second = Sample { sampled_ns: first.sampled_ns, ..second };
     assert!(interval(Ok(first), Ok(second)).cpu_pct.is_some());
     let mut child =
         std::process::Command::new("/bin/sleep").arg("0.2").spawn().expect("owned child");
