@@ -41,7 +41,7 @@ struct WebviewOverlayCallSiteTests {
 
     @Test func everyWebOverlayPageIsListedWithWhy() throws {
         // What makes a web page that floats over native surfaces.
-        let patterns = [try Regex(#"requiresWebKit:\s*\.transparentOverlay"#), try Regex(#"BrowserChromeWebHost\("#)]
+        let patterns = [try Regex(#"\.transparentOverlay\b"#), try Regex(#"BrowserChromeWebHost\b"#)]
         let files = try #require(FileManager.default.enumerator(at: Self.sources, includingPropertiesForKeys: nil))
         var hits: [String] = []
         var seen: Set<String> = []

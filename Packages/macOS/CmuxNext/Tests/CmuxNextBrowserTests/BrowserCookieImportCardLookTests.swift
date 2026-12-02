@@ -27,9 +27,11 @@ import WebKit
         NSLayoutConstraint.activate([
             card.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
             card.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
-            card.widthAnchor.constraint(equalToConstant: width).prioritized(.init(800)),
+            // Required, as the page's sides hold the card (`PageFloatingOverlays.pin`).
+            card.widthAnchor.constraint(equalToConstant: width),
         ])
         holder.layoutSubtreeIfNeeded()
+        holder.layoutSubtreeIfNeeded()  // a row that stacked in the first pass takes its height in the next
         return card
     }
 
@@ -61,6 +63,14 @@ import WebKit
         #expect(Self.buttons(in: card).compactMap { $0.accessibilityLabel() } == ["Not now", "Import…"])
     }
 
+    /// The card's window is never key: every answer takes the first click, as the window toasts' buttons do.
+    @Test func everyAnswerTakesTheFirstClick() {
+        let card = Self.card()
+        for button in Self.buttons(in: card) {
+            #expect(button.acceptsFirstMouse(for: nil), "\(button.accessibilityLabel() ?? "") needs a second click in a window that is not key")
+        }
+    }
+
     @Test func eachAnswerReachesTheChromeAndAClosingCardAnswersNothingMore() throws {
         let card = Self.card()
         var answers: [BrowserCookieImportChoice] = []
@@ -72,16 +82,25 @@ import WebKit
         #expect(answers.count == 3, "a closing card answers nothing more")
     }
 
-    /// It knows its size when made, so it shows at once at its final height: never empty, never growing.
-    @Test func theCardHoldsItsLineAndAnswersInsideItsGlass() throws {
-        for width: CGFloat in [460, 300] {
-            let card = Self.card(width: width)
+    /// It knows its size when made, so it shows at once at its final height: never empty, never growing. In a narrow
+    /// pane, or with longer labels, the answers stack at the trailing edge instead of being cut or spilling out.
+    @Test(arguments: [(460, "en"), (300, "en"), (220, "en"), (300, "de")])
+    func theCardHoldsItsLineAndAnswersInsideItsGlass(_ points: Int, _ language: String) throws {
+        let width = CGFloat(points)
+        var offer = Self.offer
+        if language == "de" {
+            offer = BrowserCookieImportOffer(icons: [], title: "Anmeldungen aus Google Chrome importieren",
+                                             importTitle: "Importieren…", notNowTitle: "Nicht jetzt", neverTitle: "Nie für Chrome")
+        }
+        do {
+            let card = Self.card(offer: offer, width: width)
             #expect(card.frame.height > 0)
             let glass = try #require(card.glass)
             for button in Self.buttons(in: card) {
                 let frame = button.convert(button.bounds, to: card)
-                #expect(card.bounds.contains(frame), "\(button.accessibilityLabel() ?? "") inside the card at \(width) pt")
+                #expect(card.bounds.contains(frame), "\(button.accessibilityLabel() ?? "") inside the card at \(width) pt (\(language))")
                 #expect(glass.frame.contains(frame))
+                #expect(frame.width >= button.fittingSize.width - 0.5, "\(button.accessibilityLabel() ?? "") cut at \(width) pt (\(language))")
             }
         }
     }

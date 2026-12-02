@@ -205,10 +205,11 @@ not a banner).
   12 before the line. The line is `Typography.cardTitle` (the title's weight) and wraps to a
   second line, then ends with an ellipsis. The answers sit on their own row under the line, at
   the trailing edge, 8 apart, so the line never squeezes beside three buttons.
-- **Answers.** The dialog card's grammar (Lawrence, 2026-11-09): Never for Chrome is a quiet
-  toast text button (`CmuxToastButton` `.quiet`), Not now the dialogs' gray button and Import…
-  their filled accent button (`CmuxDialogButtonView`, cancel and default roles). No key hints:
-  the card never takes focus, so Return and Escape stay the page's.
+- **Answers.** The window toasts' own buttons (`CmuxToastButton`): Never for Chrome is quiet text in
+  the secondary ink, Not now quiet text on a faint fill, and Import… filled with the accent. Each
+  takes the first click (the card's window is never key) and lights under the pointer. When the
+  row does not fit (a narrow pane, longer labels), the answers stack at the trailing edge. No key
+  hints: the card never takes focus, so Return and Escape stay the page's.
 - **Copy.** The title is the only line: "Import sign-ins from Google Chrome" for Chrome. The detail ("Stay signed in to your sites. Nothing leaves
   this Mac.") and the Keep in sync checkbox are gone. Keep in sync is
   Settings > Browser > Import (`browser.import.cookieSync`, on by default), and Import uses
