@@ -275,6 +275,29 @@ def has_commit(repo: Path, sha: str) -> bool:
                           env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}).returncode == 0
 
 
+def fetch_history(repo: Path, sha: str) -> bool:
+    """Bring SHA, and enough history to find its fork, into a stale or shallow REPO: True when a fetch ran and SHA
+    is there. A clone that last fetched before the NIGHTLY auto-updated lacked the app's commit, and `app try`
+    died in a second with "shares no history" until someone ran `git fetch` by hand (2026-12-02). Each fetch is
+    bounded by hot-apply's FETCH_SECONDS; origin first, then the public repository."""
+    h = hot()
+    shallow = git(repo, "rev-parse", "--is-shallow-repository", check=False) == "true"
+    depth = [f"--depth={h.LIVE_FROM_MAX}"] if shallow else []
+    ref = f"refs/remotes/origin/{BASE_BRANCH}"
+    had = has_commit(repo, sha)
+    for remote in h.fetch_remotes(repo):
+        if had:
+            # The commit is here but its fork with the change is not: a shallow clone cut it off.
+            if shallow and h.git_fetch(repo, "--no-tags", f"--deepen={h.LIVE_FROM_MAX}", remote):
+                return True
+            continue
+        if h.git_fetch(repo, "--no-tags", *depth, remote, f"+refs/heads/{BASE_BRANCH}:{ref}") and has_commit(repo, sha):
+            return True
+        if h.git_fetch(repo, "--no-tags", *depth, remote, sha) and has_commit(repo, sha):
+            return True
+    return False
+
+
 def cache_dir() -> Path:
     if os.environ.get("CMUX_HOT_VERIFY_CACHE"):
         return Path(os.environ["CMUX_HOT_VERIFY_CACHE"])
@@ -624,6 +647,8 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     rules = rules_for(repo)
     the_app = real_app(app)
     if base:
+        if SHA.fullmatch(base) and not has_commit(repo, base):
+            fetch_history(repo, base)
         base = git(repo, "rev-parse", "--verify", f"{base}^{{commit}}")
     elif the_app is not None:
         base = h.app_commit(the_app, repo)
@@ -647,8 +672,11 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
         out["fleet_app"] = can_build_swift_app(out)
         return out
     fork = git(repo, "merge-base", base, head, check=False)
+    if not SHA.fullmatch(fork) and fetch_history(repo, base):
+        fork = git(repo, "merge-base", base, head, check=False)
     if not SHA.fullmatch(fork):
-        raise Usage(f"{head[:12]} shares no history with {base[:12]}")
+        raise Usage(f"{head[:12]} shares no history with {base[:12]}, and a bounded fetch did not bring it: run "
+                    f"`git -C {repo} fetch origin {BASE_BRANCH} {base}`, then try again")
     # An app older than the change's own fork (a nightly lags feat-cmux-next): fork..head would count everything
     # merged since the nightly as the change, so a 4-file Rust PR "needed a build" for 33 Swift files that were
     # not its own. The change is what it adds to feat-cmux-next (own fork..head); the commits between the app and

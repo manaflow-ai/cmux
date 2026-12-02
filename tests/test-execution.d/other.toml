@@ -527,6 +527,11 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23, AGENTS.md:214). Run python3 tests/test_hot_verify_readback_look.py after changing command_look --readback in scripts/cmux-next/hot-verify.py (seconds, no Mac)."
 
 [[test]]
+path = "tests/test_hot_verify_stale_clone_fetch.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23, AGENTS.md:214). Run python3 tests/test_hot_verify_stale_clone_fetch.py after changing fetch_history or plan() in scripts/cmux-next/hot-verify.py (seconds, local git only, no network, no Mac)."
+
+[[test]]
 path = "tests/test_hung_test_watchdog.py"
 lane = "linux-guard"
 
