@@ -175,12 +175,14 @@ mod tests {
         assert_eq!(tail.len(), 1, "the other device's tail stays");
     }
 
-    /// The Durable Object and this model must not drift: the constants are read out of link-relay.ts.
+    /// LinkRelay's own tail replay is undone (link-relay.ts keeps no tail); this model stays for the
+    /// fake relay's opt-in measurement, at the bounds the relay had. Should the Durable Object keep a
+    /// tail again, this test asks for its constants to be matched here.
     #[test]
-    fn bounds_match_link_relay_ts() {
-        let ts = include_str!("../../../../backend/src/link-relay.ts");
-        assert!(ts.contains(&format!("export const RELAY_TAIL_MS = {TAIL_MS}\n")), "RELAY_TAIL_MS drifted");
+    fn bounds_are_the_relays_former_ones() {
+        assert_eq!(TAIL_MS, 1000);
         assert_eq!(TAIL_BYTES, 256 * 1024);
-        assert!(ts.contains("export const RELAY_TAIL_BYTES = 256 * 1024\n"), "RELAY_TAIL_BYTES drifted");
+        let ts = include_str!("../../../../backend/src/link-relay.ts");
+        assert!(!ts.contains("RELAY_TAIL_MS"), "link-relay.ts keeps a tail again: match its bounds here");
     }
 }

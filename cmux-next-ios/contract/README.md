@@ -18,7 +18,7 @@ Why the contract sits at the protocol and the events, not the FFI ABI: the uniff
 
 | Version | Value | The older peer gets | Guards |
 |---|---|---|---|
-| `WG_VERSION` | 2 | relay frames (version 0); a version-3 peer keeps reach and trickle, its metered message skipped | `a_version_3_peer_keeps_reach_and_trickle_beside_version_2`, `a_version_3_peers_metered_message_is_skipped`, `wireguard_with_an_older_peer_confirms_by_its_datagrams` |
+| `WG_VERSION` | 2 | relay frames (version 0); a version-3 peer keeps reach, its metered message skipped | `a_version_3_peer_keeps_reach_beside_version_2`, `a_version_3_peers_metered_message_is_skipped`, `wireguard_with_an_older_peer_confirms_by_its_datagrams` |
 | `WG_REACH_VERSION` | 2 | the three-second relay rule | `an_older_peer_keeps_the_three_second_relay_rule`, `an_older_phone_against_a_new_mac_keeps_the_three_second_relay_rule` |
 | media lane | – | browser video stays on the channel | `wireguard_with_an_older_mac_stays_on_the_channel`, `wireguard_with_an_older_phone_stays_on_the_channel` |
 
