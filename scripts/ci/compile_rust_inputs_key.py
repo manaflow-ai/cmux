@@ -47,6 +47,7 @@ KEY_VERSION = "compile-rust-inputs-3"
 HACK = "cmux-workspace-hack"
 # The job's own files: a change to how it compiles or judges is a change to its result.
 JOB_FILES = (
+    ".cargo/",
     ".github/workflows/cmux-next-fast-gates.yml",
     ".github/scripts/cmux-tui-clippy-changed.py",
     ".github/scripts/cmux-tui-fmt-changed.py",

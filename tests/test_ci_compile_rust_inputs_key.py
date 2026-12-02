@@ -82,6 +82,12 @@ class InputsKeyTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_repository_cargo_config_changes_the_key(self):
+        before = self.repo.key(["a"])
+        self.repo.write(".cargo/config.toml", '[build]\nrustflags = ["-Dwarnings"]\n')
+        self.repo.commit()
+        self.assertNotEqual(self.repo.key(["a"]), before)
+
     def test_a_base_commit_outside_the_inputs_keeps_the_key(self):
         base = git(self.repo.root, "rev-parse", "HEAD")
         git(self.repo.root, "checkout", "-b", "pr")

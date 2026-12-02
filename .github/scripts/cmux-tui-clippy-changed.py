@@ -762,11 +762,13 @@ def main(argv: list[str] | None = None) -> int:
         command = ["cargo", "clippy", "--locked", "--keep-going", *package_args, *args_for_lint]
         scope = ", ".join(selected)
         touched_members = changed
-    can_reuse = args.receipt_scope and args.lints_on_changed_lines and not excluded
+    can_reuse = args.receipt_scope and args.lints_on_changed_lines and paths is not None and not excluded
     if args.size_out:
         names = sorted(set(workspace.values())) if scope.startswith("the whole") else list(selected)
         args.size_out.write_text(f"{len(workspace) if scope.startswith('the whole') else len(selected)}\n")
         if args.selected_out:
+            if can_reuse and "--workspace" in command:
+                names = sorted(set(workspace.values()))
             args.selected_out.write_text("".join(f"{name}\n" for name in names))
         if can_reuse:
             write_receipt_scope(repo, command, touched_members)

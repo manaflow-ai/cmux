@@ -62,21 +62,30 @@ class SeedMarkerRerun(unittest.TestCase):
         root = pathlib.Path(self.tmp.name)
         output = root / "output"
         size = root / "size"
-        args = ["--repo", str(root), "--lints-on-changed-lines", "--receipt-scope"]
+        names = root / "names"
+        args = ["--repo", str(root), "--base", "base", "--lints-on-changed-lines", "--receipt-scope"]
         good = self.mod.ClippyRun(0, [], None, [], 0, 0)
         lint_only = self.mod.ClippyRun(1, [], None, [], 0, 1)
-        with (mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}),
+        workspace = {"acpmux": "acpmux", "other": "other"}
+        with (mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output), "CARGO_TARGET_DIR": self.tmp.name,
+                                           "CMUX_CLIPPY_SEED_MARKER_KEEP": "0"}),
               mock.patch.object(self.mod.fmt_changed, "packages", return_value=set()),
-              mock.patch.object(self.mod.fmt_changed, "changed", return_value=None),
-              mock.patch.object(self.mod, "workspace_of", return_value=({"acpmux": "acpmux"}, {}, {}, {}, {}, {})),
+              mock.patch.object(self.mod.fmt_changed, "changed", return_value=[]),
+              mock.patch.object(self.mod.fmt_changed, "touched", return_value={"acpmux"}),
+              mock.patch.object(self.mod.fmt_changed, "manifest_dirs", return_value=set()),
+              mock.patch.object(self.mod, "workspace_of", return_value=(workspace, {}, {}, {}, {}, {})),
               mock.patch.object(self.mod, "changed_line_lints", return_value=0),
               mock.patch.object(self.mod, "run_split", side_effect=[good, lint_only])):
-            self.assertEqual(self.mod.main([*args, "--size-out", str(size)]), 0)
+            self.assertEqual(self.mod.main([*args, "--size-out", str(size), "--selected-out", str(names)]), 0)
             planned = output.read_text()
             self.assertRegex(planned, r"^receipt_scope=[0-9a-f]{64}\n$")
+            self.assertEqual(names.read_text().splitlines(), ["acpmux", "other"])
+            self.assertTrue(self.marker.is_file())
             output.write_text("")
             self.assertEqual(self.mod.main(args), 0)
             self.assertEqual(output.read_text(), planned)
+            self.assertFalse(self.marker.exists())
+            self.marker.write_text("seed\n")
             output.write_text("")
             self.assertEqual(self.mod.main(args), 0)
             self.assertEqual(output.read_text(), "")
