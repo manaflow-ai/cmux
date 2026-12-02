@@ -899,6 +899,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "capabilities", true, "[]")
 	})
+	t.Run("ClientInfo.Join", func(t *testing.T) {
+		var missing ClientInfo
+		if err := json.Unmarshal([]byte("{\"attached\":[],\"client\":1,\"connected_seconds\":1,\"kind\":null,\"name\":null,\"self\":true,\"sizes\":[],\"transport\":\"local\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Join != nil {
+			t.Fatal("Join did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "join", false, "")
+		var nullValue ClientInfo
+		if err := json.Unmarshal([]byte("{\"attached\":[],\"client\":1,\"connected_seconds\":1,\"kind\":null,\"name\":null,\"self\":true,\"sizes\":[],\"transport\":\"local\",\"join\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field join accepted null")
+		}
+		var presentValue ClientInfo
+		if err := json.Unmarshal([]byte("{\"attached\":[],\"client\":1,\"connected_seconds\":1,\"kind\":null,\"name\":null,\"self\":true,\"sizes\":[],\"transport\":\"local\",\"join\":{\"api_revision\":null,\"install\":null,\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":1,\"version\":null}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Join == nil {
+			t.Fatal("Join lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "join", true, "{\"api_revision\":null,\"install\":null,\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":1,\"version\":null}")
+	})
 	t.Run("ClientInfo.Kind", func(t *testing.T) {
 		var missing ClientInfo
 		if err := json.Unmarshal([]byte("{\"attached\":[],\"client\":1,\"connected_seconds\":1,\"name\":null,\"self\":true,\"sizes\":[],\"transport\":\"local\"}"), &missing); err == nil {
@@ -942,6 +964,72 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Name did not preserve a required value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "name", true, "\"value\"")
+	})
+	t.Run("ClientJoin.APIRevision", func(t *testing.T) {
+		var missing ClientJoin
+		if err := json.Unmarshal([]byte("{\"install\":null,\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":1,\"version\":null}"), &missing); err == nil {
+			t.Fatal("missing required nullable field api_revision decoded successfully")
+		}
+		var nullValue ClientJoin
+		if err := json.Unmarshal([]byte("{\"api_revision\":null,\"install\":null,\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":1,\"version\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.APIRevision.IsSet() || !nullValue.APIRevision.IsNull() {
+			t.Fatal("APIRevision did not preserve required null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "api_revision", true, "null")
+		var presentValue ClientJoin
+		if err := json.Unmarshal([]byte("{\"api_revision\":1,\"install\":null,\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":1,\"version\":null}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.APIRevision.Get(); !ok {
+			t.Fatal("APIRevision did not preserve a required value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "api_revision", true, "1")
+	})
+	t.Run("ClientJoin.Install", func(t *testing.T) {
+		var missing ClientJoin
+		if err := json.Unmarshal([]byte("{\"api_revision\":null,\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":1,\"version\":null}"), &missing); err == nil {
+			t.Fatal("missing required nullable field install decoded successfully")
+		}
+		var nullValue ClientJoin
+		if err := json.Unmarshal([]byte("{\"api_revision\":null,\"install\":null,\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":1,\"version\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Install.IsSet() || !nullValue.Install.IsNull() {
+			t.Fatal("Install did not preserve required null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "install", true, "null")
+		var presentValue ClientJoin
+		if err := json.Unmarshal([]byte("{\"api_revision\":null,\"install\":\"value\",\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":1,\"version\":null}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Install.Get(); !ok {
+			t.Fatal("Install did not preserve a required value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "install", true, "\"value\"")
+	})
+	t.Run("ClientJoin.Version", func(t *testing.T) {
+		var missing ClientJoin
+		if err := json.Unmarshal([]byte("{\"api_revision\":null,\"install\":null,\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":1}"), &missing); err == nil {
+			t.Fatal("missing required nullable field version decoded successfully")
+		}
+		var nullValue ClientJoin
+		if err := json.Unmarshal([]byte("{\"api_revision\":null,\"install\":null,\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":1,\"version\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Version.IsSet() || !nullValue.Version.IsNull() {
+			t.Fatal("Version did not preserve required null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "version", true, "null")
+		var presentValue ClientJoin
+		if err := json.Unmarshal([]byte("{\"api_revision\":null,\"install\":null,\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":1,\"version\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Version.Get(); !ok {
+			t.Fatal("Version did not preserve a required value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "version", true, "\"value\"")
 	})
 	t.Run("ClientSize.Cols", func(t *testing.T) {
 		var missing ClientSize
@@ -49562,6 +49650,36 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 			t.Fatal("missing required field transport decoded successfully")
 		}
 	})
+	t.Run("ClientJoin.APIRevision", func(t *testing.T) {
+		var decoded ClientJoin
+		if err := json.Unmarshal([]byte("{\"install\":null,\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":1,\"version\":null}"), &decoded); err == nil {
+			t.Fatal("missing required field api_revision decoded successfully")
+		}
+	})
+	t.Run("ClientJoin.Install", func(t *testing.T) {
+		var decoded ClientJoin
+		if err := json.Unmarshal([]byte("{\"api_revision\":null,\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":1,\"version\":null}"), &decoded); err == nil {
+			t.Fatal("missing required field install decoded successfully")
+		}
+	})
+	t.Run("ClientJoin.UnknownCapabilities", func(t *testing.T) {
+		var decoded ClientJoin
+		if err := json.Unmarshal([]byte("{\"api_revision\":null,\"install\":null,\"unknown_capabilities_dropped\":1,\"version\":null}"), &decoded); err == nil {
+			t.Fatal("missing required field unknown_capabilities decoded successfully")
+		}
+	})
+	t.Run("ClientJoin.UnknownCapabilitiesDropped", func(t *testing.T) {
+		var decoded ClientJoin
+		if err := json.Unmarshal([]byte("{\"api_revision\":null,\"install\":null,\"unknown_capabilities\":[],\"version\":null}"), &decoded); err == nil {
+			t.Fatal("missing required field unknown_capabilities_dropped decoded successfully")
+		}
+	})
+	t.Run("ClientJoin.Version", func(t *testing.T) {
+		var decoded ClientJoin
+		if err := json.Unmarshal([]byte("{\"api_revision\":null,\"install\":null,\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":1}"), &decoded); err == nil {
+			t.Fatal("missing required field version decoded successfully")
+		}
+	})
 	t.Run("ClientSize.Cols", func(t *testing.T) {
 		var decoded ClientSize
 		if err := json.Unmarshal([]byte("{\"rows\":null,\"size_participating\":true,\"surface\":1}"), &decoded); err == nil {
@@ -59547,6 +59665,18 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 		var decoded ClientInfo
 		if err := json.Unmarshal([]byte("{\"attached\":[],\"client\":1,\"connected_seconds\":1,\"kind\":null,\"name\":null,\"self\":true,\"sizes\":[],\"transport\":null}"), &decoded); err == nil {
 			t.Fatal("required non-nullable field transport accepted null")
+		}
+	})
+	t.Run("ClientJoin.UnknownCapabilities", func(t *testing.T) {
+		var decoded ClientJoin
+		if err := json.Unmarshal([]byte("{\"api_revision\":null,\"install\":null,\"unknown_capabilities\":null,\"unknown_capabilities_dropped\":1,\"version\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field unknown_capabilities accepted null")
+		}
+	})
+	t.Run("ClientJoin.UnknownCapabilitiesDropped", func(t *testing.T) {
+		var decoded ClientJoin
+		if err := json.Unmarshal([]byte("{\"api_revision\":null,\"install\":null,\"unknown_capabilities\":[],\"unknown_capabilities_dropped\":null,\"version\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field unknown_capabilities_dropped accepted null")
 		}
 	})
 	t.Run("ClientSize.SizeParticipating", func(t *testing.T) {
@@ -70447,12 +70577,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 1981
+	generatedFieldShapeCount               = 1985
 	generatedOptionalNullableFieldCount    = 1369
-	generatedRequiredNullableFieldCount    = 179
-	generatedOptionalNonnullableFieldCount = 433
-	generatedRequiredFieldCount            = 1676
-	generatedRequiredNonnullableFieldCount = 1497
+	generatedRequiredNullableFieldCount    = 182
+	generatedOptionalNonnullableFieldCount = 434
+	generatedRequiredFieldCount            = 1681
+	generatedRequiredNonnullableFieldCount = 1499
 	generatedConstrainedFieldCount         = 142
 	generatedEncodedConstrainedFieldCount  = 142
 )

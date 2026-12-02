@@ -16,6 +16,8 @@ public final class ClientInfo implements WireValue {
     private final Field<List<String>> capabilities;
     private final UInt64 client;
     private final UInt64 connectedSeconds;
+    /** What the connection said about itself on join (compatibility rule 1: the daemon's inventory of connected builds). Absent from daemons older than this field. */
+    private final Field<ClientJoin> join;
     private final String kind;
     private final String name;
     private final boolean self;
@@ -30,6 +32,7 @@ public final class ClientInfo implements WireValue {
         this.client = Wire.nonNull(builder.client, "client");
         if (!builder.connectedSecondsSet) throw new IllegalArgumentException("connected_seconds is required");
         this.connectedSeconds = Wire.nonNull(builder.connectedSeconds, "connected_seconds");
+        this.join = builder.join;
         if (!builder.kindSet) throw new IllegalArgumentException("kind is required");
         this.kind = builder.kind;
         if (!builder.nameSet) throw new IllegalArgumentException("name is required");
@@ -48,6 +51,7 @@ public final class ClientInfo implements WireValue {
     public Field<List<String>> capabilities() { return capabilities; }
     public UInt64 client() { return client; }
     public UInt64 connectedSeconds() { return connectedSeconds; }
+    public Field<ClientJoin> join() { return join; }
     public String kind() { return kind; }
     public String name() { return name; }
     public boolean self() { return self; }
@@ -67,6 +71,10 @@ public final class ClientInfo implements WireValue {
         builder.client(Wire.uint64(rawClient, "ClientInfo.client"));
         Object rawConnectedSeconds = Wire.required(object, "connected_seconds");
         builder.connectedSeconds(Wire.uint64(rawConnectedSeconds, "ClientInfo.connected_seconds"));
+        Object rawJoin = Wire.optional(object, "join");
+        if (!Wire.isMissing(rawJoin)) {
+            builder.join(ClientJoin.fromWire(rawJoin));
+        }
         Object rawKind = Wire.required(object, "kind");
         builder.kind(rawKind == null ? null : Wire.string(rawKind, "ClientInfo.kind"));
         Object rawName = Wire.required(object, "name");
@@ -87,6 +95,7 @@ public final class ClientInfo implements WireValue {
         Wire.put(object, "capabilities", capabilities);
         Wire.put(object, "client", client);
         Wire.put(object, "connected_seconds", connectedSeconds);
+        Wire.put(object, "join", join);
         Wire.put(object, "kind", kind);
         Wire.put(object, "name", name);
         Wire.put(object, "self", self);
@@ -98,11 +107,11 @@ public final class ClientInfo implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof ClientInfo that)) return false;
-        return Objects.equals(attached, that.attached) && Objects.equals(capabilities, that.capabilities) && Objects.equals(client, that.client) && Objects.equals(connectedSeconds, that.connectedSeconds) && Objects.equals(kind, that.kind) && Objects.equals(name, that.name) && Objects.equals(self, that.self) && Objects.equals(sizes, that.sizes) && Objects.equals(transport, that.transport);
+        return Objects.equals(attached, that.attached) && Objects.equals(capabilities, that.capabilities) && Objects.equals(client, that.client) && Objects.equals(connectedSeconds, that.connectedSeconds) && Objects.equals(join, that.join) && Objects.equals(kind, that.kind) && Objects.equals(name, that.name) && Objects.equals(self, that.self) && Objects.equals(sizes, that.sizes) && Objects.equals(transport, that.transport);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(attached, capabilities, client, connectedSeconds, kind, name, self, sizes, transport); }
+    public int hashCode() { return Objects.hash(attached, capabilities, client, connectedSeconds, join, kind, name, self, sizes, transport); }
 
     @Override
     public String toString() { return "ClientInfo" + toWire(); }
@@ -115,6 +124,7 @@ public final class ClientInfo implements WireValue {
         private boolean clientSet;
         private UInt64 connectedSeconds;
         private boolean connectedSecondsSet;
+        private Field<ClientJoin> join = Field.omitted();
         private String kind;
         private boolean kindSet;
         private String name;
@@ -143,6 +153,10 @@ public final class ClientInfo implements WireValue {
         public Builder connectedSeconds(UInt64 value) {
             this.connectedSeconds = value;
             this.connectedSecondsSet = true;
+            return this;
+        }
+        public Builder join(ClientJoin value) {
+            this.join = Field.of(value);
             return this;
         }
         public Builder kind(String value) {

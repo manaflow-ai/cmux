@@ -442,8 +442,13 @@
     },
     {
       "path": "ClientInfo.java",
-      "sha256": "c03b437e71855b660e293f2539420aeda25551868ad09aa9ac483c77b18f9397",
-      "size": 7910
+      "sha256": "32d5bb5540e91d6f2e80d099dc8969c98bc762d21002a95fb41525ca6885679d",
+      "size": 8632
+    },
+    {
+      "path": "ClientJoin.java",
+      "sha256": "8459a41743daf186660d1bd5be098fe6452674768951a0c9dcc42dcf4dc1b4e5",
+      "size": 6169
     },
     {
       "path": "ClientListInvalidatedEvent.java",
@@ -2372,7 +2377,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "46bd561bc3efbff6599936218f7b88b79bb12ece9bad0c489b6a4d1d319ca6c8",
+      "sha256": "c931f315ab3fc0a734d30598c0d3dc47b20e1e718052c1fae8a8f670beb4b5f4",
       "size": 8753
     },
     {
@@ -3977,7 +3982,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a",
+  "ir_sha256": "4ed1866a5f463ca91186e11da1b55b9f83a9393b81f8e6fceb70caaa89245822",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

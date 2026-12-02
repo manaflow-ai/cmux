@@ -24345,6 +24345,35 @@
         "ty": "uint64",
         "required": true
       },
+      "/data/*/join": {
+        "ty": "object"
+      },
+      "/data/*/join/api_revision": {
+        "ty": "uint32",
+        "required": true,
+        "nullable": true
+      },
+      "/data/*/join/install": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/*/join/unknown_capabilities": {
+        "ty": "array",
+        "required": true
+      },
+      "/data/*/join/unknown_capabilities/*": {
+        "ty": "string"
+      },
+      "/data/*/join/unknown_capabilities_dropped": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/*/join/version": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
       "/data/*/kind": {
         "ty": "string",
         "required": true,

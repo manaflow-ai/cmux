@@ -37,6 +37,7 @@ MODEL_BY_PATH = {
     'types/ChiefWorkAgent': models.ChiefWorkAgent,
     'types/ChiefWorkTask': models.ChiefWorkTask,
     'types/ClientInfo': models.ClientInfo,
+    'types/ClientJoin': models.ClientJoin,
     'types/ClientSize': models.ClientSize,
     'types/CloseTerminalResult': models.CloseTerminalResult,
     'types/CloudConversationPresenceParticipant': models.CloudConversationPresenceParticipant,

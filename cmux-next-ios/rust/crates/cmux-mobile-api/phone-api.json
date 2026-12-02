@@ -17090,6 +17090,9 @@
           "minimum": 0,
           "type": "integer"
         },
+        "join": {
+          "$ref": "#/types/daemon.ClientJoin"
+        },
         "kind": {
           "anyOf": [
             {
@@ -17132,6 +17135,62 @@
         "self",
         "sizes",
         "transport"
+      ],
+      "type": "object"
+    },
+    "daemon.ClientJoin": {
+      "additionalProperties": false,
+      "properties": {
+        "api_revision": {
+          "anyOf": [
+            {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "install": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unknown_capabilities": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unknown_capabilities_dropped": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "api_revision",
+        "install",
+        "unknown_capabilities",
+        "unknown_capabilities_dropped",
+        "version"
       ],
       "type": "object"
     },

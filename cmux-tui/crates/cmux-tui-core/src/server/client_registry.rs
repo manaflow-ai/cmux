@@ -4,6 +4,7 @@
 //! view-lease methods are in `client_registry_views`.
 
 mod facts;
+mod join;
 #[cfg(unix)]
 pub(super) mod machine_catalog;
 mod port;
@@ -476,6 +477,7 @@ impl ClientRegistry {
                 identity: ClientIdentityWire::default(),
                 remote_device: false,
                 capabilities: HashSet::new(),
+                join: Default::default(),
                 browser_pointer_owner: None,
                 attached: BTreeMap::new(),
                 view_leases: HashMap::new(),
@@ -779,36 +781,6 @@ impl ClientRegistry {
             record.writer.negotiate_conversation_tabs(record.capabilities.iter());
         }
         Ok((record.name.clone(), record.kind.clone()))
-    }
-
-    /// The client's declared API revision (server/api_revision_wire.rs).
-    pub(super) fn set_api_revision(&self, client: u64, revision: u32) -> anyhow::Result<()> {
-        let state = self.state.lock().recover_poison();
-        let record =
-            state.clients.get(&client).ok_or_else(|| anyhow::anyhow!("unknown client {client}"))?;
-        record.writer.api_revision.declare(revision)
-    }
-
-    /// Merge identity fields: absent fields keep their previous value.
-    pub(super) fn set_sizing_identity(&self, client: u64, identity: ClientIdentityWire) {
-        let mut state = self.state.lock().recover_poison();
-        let Some(record) = state.clients.get_mut(&client) else { return };
-        let current = &mut record.identity;
-        if identity.user_id.is_some() {
-            current.user_id = identity.user_id;
-        }
-        if identity.display_name.is_some() {
-            current.display_name = identity.display_name;
-        }
-        if identity.device_kind.is_some() {
-            current.device_kind = identity.device_kind;
-        }
-        if identity.device_name.is_some() {
-            current.device_name = identity.device_name;
-        }
-        if identity.device_id.is_some() {
-            current.device_id = identity.device_id;
-        }
     }
 
     /// Marks the connection as a remote device's lane (`host-size-policy-v1`).
@@ -1214,6 +1186,7 @@ impl ClientRegistry {
                         }).collect::<Vec<_>>(),
                         "self": *client == requesting_client,
                         "capabilities": capabilities,
+                        "join": record.join.json(),
                     })
                 })
                 .collect::<Vec<_>>()

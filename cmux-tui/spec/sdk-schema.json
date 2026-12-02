@@ -3436,6 +3436,69 @@
      "presence": "optional",
      "nullable": false,
      "description": "The capabilities this connection declared in set-client-info that the daemon recognized, sorted (for example agent-cli-hybrid-v1). Absent from daemons older than this field."
+    },
+    "join": {
+     "type": {
+      "kind": "ref",
+      "name": "ClientJoin"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "description": "What the connection said about itself on join (compatibility rule 1: the daemon's inventory of connected builds). Absent from daemons older than this field."
+    }
+   },
+   "additional_properties": false
+  },
+  "ClientJoin": {
+   "kind": "object",
+   "fields": {
+    "version": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "required",
+     "nullable": true,
+     "description": "The client's release from set-client-info version (cmux --version), cut to 64 characters; null when it never said."
+    },
+    "install": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "required",
+     "nullable": true,
+     "description": "How the client was installed (npm, pypi, app, other), from set-client-info install; null when it never said."
+    },
+    "api_revision": {
+     "type": {
+      "kind": "scalar",
+      "name": "uint32"
+     },
+     "presence": "required",
+     "nullable": true,
+     "description": "The API revision the client declared in set-client-info; null when it declared none (revision 12)."
+    },
+    "unknown_capabilities": {
+     "type": {
+      "kind": "array",
+      "items": {
+       "kind": "scalar",
+       "name": "string"
+      }
+     },
+     "presence": "required",
+     "nullable": false,
+     "description": "Capabilities the client advertised that this daemon does not negotiate (a newer client's feature or an older one's retired name), sorted, at most 64."
+    },
+    "unknown_capabilities_dropped": {
+     "type": {
+      "kind": "scalar",
+      "name": "uint64"
+     },
+     "presence": "required",
+     "nullable": false,
+     "description": "Unknown capability names past the 64 kept, counted and not kept."
     }
    },
    "additional_properties": false
