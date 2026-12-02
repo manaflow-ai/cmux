@@ -27,6 +27,12 @@
   color: var(--agent-muted);
 }
 
+/* On the trigger the sliders and the lock are its button's ink, as its label is, at rest and under the
+   pointer: the muted rule above is the menu rows' (https://github.com/manaflow-ai/cmux/issues/72448). */
+.acpmux-cloud-options-trigger :is(.acpmux-cloud-options-icon, .acpmux-cloud-options-lock) {
+  color: inherit;
+}
+
 .acpmux-cloud-options-row-label {
   flex: none;
 }

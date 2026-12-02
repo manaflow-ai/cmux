@@ -3,10 +3,10 @@ import CmuxNextCompat
 import QuartzCore
 
 /// Window frame sync (fork API 32, `cmux_browser_resize_fence`; plans/cmux-next/cef-layer-hosting-DESIGN.md, FRAME OWNER
-/// S5): in the turn that resizes hosted pages, the window's Core Animation commit is fenced (`-[CAContext
-/// createFencePort]`) and each resized page's GPU process sets that fence on its first frame at the new size. The render
-/// server then shows the pane's commit and the page's frame together. Nothing on the main thread waits: the render server
-/// holds the commit, and this app drops its own send right when every page reported (`done`) or at its own deadline.
+/// S5), off unless `CMUX_CEF_RESIZE_FENCE=1` (a measured arm): in the turn that resizes hosted pages, the window's
+/// Core Animation commit is fenced (`-[CAContext createFencePort]`) and each resized page's GPU process sets that fence
+/// on its first frame at the new size. The render server holds the pane's commit for the page's frame, and the next
+/// step's drawing waits for it on main (`CABackingStoreSynchronize`): why it is off (the user's rule, 2026-11-28).
 ///
 /// One fence per window per run-loop turn; every hosted page resized in that turn joins it. The process's one set of
 /// open fences is ``CEFRuntime/resizeFences``; each ``CEFLayerHosting`` is handed it.

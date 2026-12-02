@@ -11,22 +11,15 @@ public struct ConnectionBannerState: Sendable, Hashable {
     public let text: String
     /// A second line, smaller, for what to do next (pairing: where the Mac asks).
     public var detail: String? = nil
-    /// The banner offers its one action (signed out: Sign in). A dropped link has none: the
-    /// link redials on its own (its backoff, a network change, the foreground), so a Retry
-    /// would only ask the person to say yes to what already happens.
     public var offersRetry = false
-    /// The action button's title (signed out: "Sign in"); a banner without one offers nothing.
+    /// The action button's title when it is not "Retry" (signed out: "Sign in").
     public var actionTitle: String? = nil
     /// Stable identity so two Macs with the same state still refresh the banner.
     public var identity: String? = nil
 
-    /// A link state (reconnecting, offline, can't reach), as against a banner with words to read
-    /// (signed out, pairing, a failed list).
-    public var isLinkState: Bool { actionTitle == nil && (text == "Reconnecting…" || text == "Offline") }
-
     public static func reconnecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac) }
     public static let offline = Self(symbol: "wifi.slash", showsSpinner: false, text: "Offline", offersRetry: true)
-    public static func macOffline(_ mac: String, identity: String? = nil) -> Self { Self(symbol: "moon.zzz", showsSpinner: false, text: "Offline", identity: identity ?? mac) }
+    public static func macOffline(_ mac: String, identity: String? = nil) -> Self { Self(symbol: "moon.zzz", showsSpinner: false, text: "Offline", offersRetry: true, identity: identity ?? mac) }
     public static let connected = Self(symbol: "checkmark", showsSpinner: false, text: "Connected")
     public static func connecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac) }
     /// The account's session was revoked: nothing reconnects until the person
@@ -35,13 +28,12 @@ public struct ConnectionBannerState: Sendable, Hashable {
     public static let signedOut = Self(symbol: "person.crop.circle.badge.exclamationmark", showsSpinner: false,
                                        text: String(localized: "This device was signed out. Sign in again"),
                                        offersRetry: true, actionTitle: String(localized: "Sign in"))
-    /// The Mac is connected but a list did not load (Home's last read failed); Home reads it
-    /// again on its own.
+    /// The Mac is connected but a list did not load (Home's last read failed): Retry reads again.
     public static func refreshFailed(identity: String? = nil) -> Self {
         Self(symbol: "exclamationmark.triangle", showsSpinner: false, text: String(localized: "Couldn't refresh"),
-             identity: identity)
+             offersRetry: true, identity: identity)
     }
-    public static let connectionFailed = Self(symbol: "exclamationmark.triangle", showsSpinner: false, text: "Offline")
+    public static let connectionFailed = Self(symbol: "exclamationmark.triangle", showsSpinner: false, text: "Offline", offersRetry: true)
     /// An application failure distinct from connection state.
     public static func failed(_ text: String, identity: String? = nil) -> Self {
         Self(symbol: "exclamationmark.triangle", showsSpinner: false, text: text, identity: identity)
@@ -100,7 +92,7 @@ public struct ConnectionBanner: View {
         .accessibilityAddTraits(.updatesFrequently)
     }
 
-    private var action: (() -> Void)? { state.offersRetry && state.actionTitle != nil ? retry : nil }
+    private var action: (() -> Void)? { state.offersRetry ? retry : nil }
 
     private var oneLine: some View {
         HStack(spacing: 8) {
@@ -114,7 +106,7 @@ public struct ConnectionBanner: View {
         .fixedSize()
         .padding(.horizontal, 14)
         .frame(minHeight: 36)
-        .cmuxMobileFloatingGlass(in: .rect(cornerRadius: 18, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: 18, style: .continuous))
     }
 
     private var wrapped: some View {
@@ -143,7 +135,7 @@ public struct ConnectionBanner: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .frame(minHeight: 36)
-        .cmuxMobileFloatingGlass(in: .rect(cornerRadius: theme.metrics.cardRadius, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: theme.metrics.cardRadius, style: .continuous))
     }
 
     @ViewBuilder private var leading: some View {
@@ -155,9 +147,9 @@ public struct ConnectionBanner: View {
     }
 
     private func actionButton(_ action: @escaping () -> Void) -> some View {
-        Button(state.actionTitle ?? "", action: action)
+        Button(state.actionTitle ?? String(localized: "Retry"), action: action)
             .buttonStyle(.cmuxPressFill)
-            .accessibilityIdentifier("connection.action")
+            .accessibilityIdentifier(state.actionTitle == nil ? "connection.retry" : "connection.action")
     }
 }
 #endif
