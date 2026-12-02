@@ -287,6 +287,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_checks_bun_workspaces.py
 
+      - name: Validate every setup-bun step runs with a private HOME
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_setup_bun_private_home.py
+
       - name: Validate fast checks pin and launch their Playwright browsers
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_checks_browsers.py
