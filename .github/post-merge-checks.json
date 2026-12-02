@@ -156,6 +156,10 @@
       "kind": "check",
       "why": "reruns the step table's linux and web-browser jobs, which pr-pipeline.yml already runs on each pull request, on the base tip to name a red landing (#51391) and give base_red_excuse.py their base verdicts; report-only"
     },
+    "cmux-next-tip-compile.yml": {
+      "kind": "check",
+      "why": "compiles the whole cmux-tui workspace at the merged tip, which a pull request's compile (that pull request merged with the base it saw) cannot judge, names the first merge that does not compile and tells its pull request; report-only"
+    },
     "cmux-next-base-tier-kick.yml": {
       "kind": "publish",
       "why": "a scheduler: dispatches the base Mac tier at most every 15 minutes and cancels superseded runs; the checks it starts run on the pull request or in the post-merge batch"
