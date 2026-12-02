@@ -39,9 +39,15 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import guard_delta  # noqa: E402
+
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -191,18 +197,44 @@ def git(*args: str, cwd: Path) -> str:
                            *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
+def added_findings(text: str, before: str, finder) -> list[int]:
+    """Keep the line numbers of new violations, matching unchanged lines even when they move."""
+    previous_lines = before.splitlines()
+    inherited = Counter(previous_lines[line - 1].strip() for line in finder(before))
+    lines = text.splitlines()
+    added = []
+    for number in finder(text):
+        identity = lines[number - 1].strip()
+        if inherited[identity]:
+            inherited[identity] -= 1
+        else:
+            added.append(number)
+    return added
+
+
+def scan(names, finder) -> list[str]:
+    findings = {}
+    for name in names:
+        try:
+            source = (ROOT / name).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
+            continue
+        if lines := finder(source):
+            findings[name] = (source, lines)
+    base = guard_delta.base_commit(ROOT)
+    inherited = guard_delta.blobs_at(base, list(findings), ROOT) if base else {}
+    problems = []
+    for name, (source, lines) in findings.items():
+        if name in inherited:
+            lines = added_findings(source, inherited[name], finder)
+        problems.extend(f"{name}:{line}" for line in lines)
+    return problems
+
+
 class NoShallowDevFetchTests(unittest.TestCase):
     def test_every_depth_fetch_checks_for_a_shallow_checkout(self):
-        problems = []
-        for name in tracked_scripts():
-            if name in OWN_REPOSITORY:
-                continue
-            path = ROOT / name
-            try:
-                text = path.read_text(encoding="utf-8")
-            except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
-                continue
-            problems += [f"{name}:{line}" for line in unguarded_depth_fetches(text)]
+        names = (name for name in tracked_scripts() if name not in OWN_REPOSITORY)
+        problems = scan(names, unguarded_depth_fetches)
         self.assertEqual(problems, [], "depth-limited fetch without an `is-shallow-repository` check; pass "
                          "--depth only when the checkout is already shallow (see this file's docstring)")
 
@@ -226,6 +258,14 @@ class NoShallowDevFetchTests(unittest.TestCase):
         self.assertEqual(unguarded_depth_fetches('git submodule update --init --depth 1 ghostty\n'), [])
         # An option declaration whose help text says "fetch" is not a fetch (scripts/measure/memory_bisect.py).
         self.assertEqual(unguarded_depth_fetches('p.add_argument("--depth", type=int, help="first fetch depth")\n'), [])
+
+    def test_inherited_fetch_does_not_mask_a_new_fetch_in_the_same_file(self):
+        existing = 'git fetch --depth=1 origin "$sha"\n'
+        moved = "\n" + existing
+        self.assertEqual(added_findings(moved, existing, unguarded_depth_fetches), [])
+        self.assertEqual(added_findings(moved + existing, existing, unguarded_depth_fetches), [3])
+        replacement = 'git fetch --depth=1 upstream "$sha"\n'
+        self.assertEqual(added_findings(replacement, existing, unguarded_depth_fetches), [1])
 
     def test_fetch_complexity_base_keeps_a_full_clone_full(self):
         script = ROOT / "scripts/ci/fetch-complexity-base.sh"
@@ -261,16 +301,9 @@ class TestsLeaveTheJobCheckoutAlone(unittest.TestCase):
     """cmux#40871: one test made car guards' checkout shallow, and another's --shared clone of it died."""
 
     def scan(self, finder) -> list[str]:
-        problems = []
-        for name in tracked_test_files():
-            if name in TESTS_NOT_IN_THE_CHECKOUT or name == "tests/test_ci_no_shallow_dev_fetch.py":
-                continue
-            try:
-                text = (ROOT / name).read_text(encoding="utf-8")
-            except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
-                continue
-            problems += [f"{name}:{line}" for line in finder(text)]
-        return problems
+        names = (name for name in tracked_test_files()
+                 if name not in TESTS_NOT_IN_THE_CHECKOUT and name != "tests/test_ci_no_shallow_dev_fetch.py")
+        return scan(names, finder)
 
     def test_no_test_makes_the_repository_root_shallow(self):
         self.assertEqual(self.scan(root_depth_fetches), [],

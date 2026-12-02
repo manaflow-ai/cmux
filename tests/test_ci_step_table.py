@@ -467,7 +467,12 @@ class NightlyGateTest(unittest.TestCase):
         self.assertIn("ci-workflow-shape-guards", ci_steps.route(t, paths, pr_scope=True)["linux"])
         self.assertIn("ci-workflow-shape-guards", ci_steps.nightly_gate_steps(t, paths))
         self.assertNotIn("ci-workflow-shape-guards", ci_steps.route(t, ["docs/x.md"], pr_scope=True).get("linux", []))
-        run = t.steps["ci-workflow-shape-guards"].run
+        shape = t.steps["ci-workflow-shape-guards"]
+        self.assertFalse(ci_steps.reusable(shape))
+        self.assertIn("tests/guard_delta.py", shape.inputs)
+        run = shape.run
+        self.assertIn("pull_request", run)
+        self.assertIn("HEAD^1^{commit}", run)
         for test in ("workflows_have_no_repeated_keys", "write_token_jit_label", "no_shallow_dev_fetch"):
             self.assertIn(test, run)
 
