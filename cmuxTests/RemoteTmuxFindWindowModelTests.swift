@@ -179,20 +179,36 @@ import Testing
         let first = RemoteTmuxFindWindowSearchTests.pane(window: 1, name: "build", order: 0)
         let second = RemoteTmuxFindWindowSearchTests.pane(window: 2, name: "builder", order: 1)
         var jumped: [RemoteTmuxFindWindowResult] = []
+        let reads = ReadGate()
+        var readsReturned = 0
         let model = RemoteTmuxFindWindowModel(environment: .init(
             candidates: { [first, second] },
-            readText: { _, _ in nil },
+            readText: { candidate, _ in
+                let text = await reads.wait(for: candidate.id)
+                readsReturned += 1
+                return text
+            },
             jump: { jumped.append($0) }
         ))
 
         model.open()
         model.query = "build"
-        try await waitUntil { model.results.count == 2 }
+        try await waitUntil { model.results.count == 2 && reads.waiting == [first.id] }
         model.moveSelection(by: 1)
         model.moveSelection(by: 5)
 
         #expect(model.activateSelection())
         #expect(jumped.map(\.candidate.windowName) == ["builder"])
+
+        // The read in flight at the jump comes back with a match. The model drops it, and
+        // reads no further panes.
+        let listed = model.results
+        reads.release(first.id, lines: ["build failed"])
+        // The model handles the returned text in the same main-actor turn that counts it.
+        try await waitUntil { readsReturned == 1 }
+        #expect(model.settledPaneCount == 0)
+        #expect(reads.waiting.isEmpty)
+        #expect(model.results == listed)
     }
 
     @Test func anInvalidRegexIsReportedAndClearsTheResults() async throws {
