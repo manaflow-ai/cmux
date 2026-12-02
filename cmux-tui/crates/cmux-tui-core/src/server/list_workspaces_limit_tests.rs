@@ -171,9 +171,49 @@ fn paging_is_advertised() {
     let mux = Mux::new_for_test("page-capability", SurfaceOptions::default());
     let identify = run(&mux, json!({"cmd": "identify"}));
     let capabilities = identify["capabilities"].as_array().unwrap();
-    for capability in [LIST_WORKSPACES_LIMIT_CAPABILITY, LIST_WORKSPACES_PAGE_CAPABILITY] {
+    for capability in [
+        LIST_WORKSPACES_LIMIT_CAPABILITY,
+        LIST_WORKSPACES_PAGE_CAPABILITY,
+        LIST_WORKSPACES_RECENT_CAPABILITY,
+    ] {
         assert!(capabilities.iter().any(|value| value == capability), "{capability}: {identify}");
     }
+    mux.shutdown();
+}
+
+#[test]
+fn recent_page_reads_the_latest_focus_first_and_leaves_sidebar_order_alone() {
+    let mux = Mux::new_for_test("limit-recent", SurfaceOptions::default());
+    for index in 0..14 {
+        run(
+            &mux,
+            json!({"cmd": "run", "argv": ["/bin/cat"], "name": format!("recent-{index}"),
+                   "new_workspace": true}),
+        );
+    }
+    let by_creation = mux.with_state(|state| {
+        state.workspaces.iter().map(|workspace| workspace.public_id.to_string()).collect::<Vec<_>>()
+    });
+    let previously_active = by_creation.first().unwrap();
+    let active = by_creation.get(1).unwrap();
+    mux.select_workspace(Some(0), None);
+    mux.select_workspace(Some(1), None);
+    let sidebar = sidebar_ids(&mux);
+    let first = run(&mux, json!({"cmd": "list-workspaces", "order": "recent", "limit": 12}));
+    let first_ids = ids(&first);
+    assert_eq!(first_ids.len(), 12);
+    assert_eq!(&first_ids[..2], &[active.clone(), previously_active.clone()]);
+    assert_eq!(first["total"], json!(by_creation.len()));
+    assert_eq!(first["next"], 12);
+    let last = run(
+        &mux,
+        json!({"cmd": "list-workspaces", "order": "recent", "limit": 12, "after": first["next"]}),
+    );
+    let got: std::collections::HashSet<_> = first_ids.into_iter().chain(ids(&last)).collect();
+    assert_eq!(got, by_creation.into_iter().collect());
+    assert!(last.get("next").is_none());
+    assert!(first.get("tree_revision").is_none());
+    assert_eq!(ids(&run(&mux, json!({"cmd": "list-workspaces", "limit": 14}))), sidebar);
     mux.shutdown();
 }
 
@@ -186,6 +226,7 @@ fn the_first_window_costs_the_same_at_every_scale() {
     let mut have = 0;
     let mut window_bytes = Vec::new();
     let mut whole_bytes = Vec::new();
+    let mut recent_bytes = Vec::new();
     for scale in [10, 100, 1_000] {
         for index in have..scale {
             run(
@@ -207,18 +248,26 @@ fn the_first_window_costs_the_same_at_every_scale() {
         };
         let (whole, whole_ms) = timed(json!({"cmd": "list-workspaces"}));
         let (window, window_ms) = timed(json!({"cmd": "list-workspaces", "limit": 40}));
+        let (recent, recent_ms) =
+            timed(json!({"cmd": "list-workspaces", "limit": 12, "order": "recent"}));
         println!(
             "FIRST-WINDOW scale={scale} whole_bytes={whole} whole_ms={whole_ms:.2} \
-             window_bytes={window} window_ms={window_ms:.2}"
+             window_bytes={window} window_ms={window_ms:.2} \
+             recent_bytes={recent} recent_ms={recent_ms:.2}"
         );
         whole_bytes.push(whole);
         window_bytes.push(window);
+        recent_bytes.push(recent);
     }
     assert!(whole_bytes[2] > whole_bytes[1] * 5, "whole tree: {whole_bytes:?}");
     // Past the window only `total`'s digits (and a few longer ids) may grow it.
     assert!(
         window_bytes[2] <= window_bytes[1] + window_bytes[1] / 50,
         "first window: {window_bytes:?}"
+    );
+    assert!(
+        recent_bytes[2] <= recent_bytes[1] + recent_bytes[1] / 50,
+        "recent window: {recent_bytes:?}"
     );
     mux.shutdown();
 }

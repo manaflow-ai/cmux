@@ -808,10 +808,16 @@ fn a_remote_devices_page_counts_with_the_view_its_rows_were_read_with() {
     assert_eq!(reply["total"], json!(rows.len()), "{reply}");
 
     // Through the socket: the page and `total` agree on what the phone sees.
-    let page = line(&mux, &phone, json!({"id": "p", "cmd": "list-workspaces", "limit": 50}));
-    let rows = page["data"]["workspaces"].as_array().unwrap();
-    assert!(!page.to_string().contains("page-private"), "{page}");
-    assert_eq!(page["data"]["total"], json!(rows.len()), "{page}");
+    for order in [None, Some("recent")] {
+        let page = line(
+            &mux,
+            &phone,
+            json!({"id": "p", "cmd": "list-workspaces", "limit": 50, "order": order}),
+        );
+        let rows = page["data"]["workspaces"].as_array().unwrap();
+        assert!(!page.to_string().contains("page-private"), "{page}");
+        assert_eq!(page["data"]["total"], json!(rows.len()), "{page}");
+    }
     mux.shutdown();
 }
 

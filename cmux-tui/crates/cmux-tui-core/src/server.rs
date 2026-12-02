@@ -1211,13 +1211,14 @@ enum Command {
         title: String,
     },
     ClearWindowTitle,
-    /// `known`, `limit` and `after`: server/list_workspaces_page.rs; `since`:
+    /// `known`, `limit`, `after` and `order`: server/list_workspaces_page.rs; `since`:
     /// server/list_workspaces_delta.rs.
     ListWorkspaces {
         known: Option<cmd_workspaces::KnownTree>,
         limit: Option<usize>,
         after: Option<usize>,
         since: Option<list_workspaces_delta::DeltaCursor>,
+        order: Option<String>,
     },
     GetFrontendProjection {
         frontend: String,

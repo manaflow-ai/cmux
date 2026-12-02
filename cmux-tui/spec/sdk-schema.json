@@ -13572,7 +13572,20 @@
       "since": 12,
       "capability": "list-workspaces-page-v1",
       "constraints": [
-       "With limit: skip this many workspaces in sidebar order first (the next of the page before). Ignored without limit."
+       "With limit: skip this many workspaces in the requested order first (the next of the page before). Ignored without limit."
+      ]
+     },
+     "order": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "list-workspaces-recent-v1",
+      "constraints": [
+       "With limit: recent starts with the active workspace, then most recently focused, then by newest identity. Otherwise uses sidebar order. A recent page has no tree_revision; use the canonical form for mutations and restore."
       ]
      },
      "since": {

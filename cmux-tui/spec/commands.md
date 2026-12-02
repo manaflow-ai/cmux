@@ -1727,6 +1727,12 @@ Example:
 {"id":2,"ok":true,"data":{"workspace_revision":1,"workspaces":[{"id":4,"key":"6ba7b810-9dad-41d1-80b4-00c04fd430c8","name":"1","active":true,"screens":[{"id":3,"name":null,"active":true,"active_pane":2,"layout":{"type":"leaf","pane":2},"panes":[{"id":2,"name":null,"active_tab":0,"focused_at":1,"tabs":[{"surface":1,"kind":"pty","browser_source":null,"name":null,"title":"","size":{"cols":80,"rows":24},"dead":false}]}]}]}]}}
 ```
 
+When `identify` advertises `list-workspaces-recent-v1`, a bounded read can ask for
+`{"cmd":"list-workspaces","limit":12,"order":"recent"}`. It returns the active workspace
+first, then the other visible workspaces by most recent focus, with newest workspace identity
+breaking ties. Its `next` is the `after` to send for another page in that order. This is a
+view of the current focus order; it does not carry a canonical tree revision.
+
 ### get-frontend-projection / put-frontend-projection
 
 | Field | Value |

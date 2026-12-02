@@ -50,6 +50,7 @@ pub(super) struct KnownTree {
 /// With `known` (`list-workspaces-known-v1`), `{"unchanged": true, ...}` when the client's tree is
 /// current. With `limit` (`list-workspaces-limit-v1`), the first `limit` workspaces in sidebar
 /// order and `total`, up to a byte budget, from `after` with `next` (`list-workspaces-page-v1`).
+/// `order: "recent"` requests a bounded recent page instead (`list-workspaces-recent-v1`).
 /// Without either, the reply is the same as before they existed, byte for byte.
 pub(super) fn list_workspaces(
     mux: &Arc<Mux>,
@@ -58,6 +59,7 @@ pub(super) fn list_workspaces(
     known: Option<&KnownTree>,
     limit: Option<usize>,
     after: Option<usize>,
+    recent: bool,
 ) -> anyhow::Result<Value> {
     // `after` pages only with `limit` (`list-workspaces-page-v1`).
     let after = if limit.is_some() { after.unwrap_or(0) } else { 0 };
@@ -66,14 +68,23 @@ pub(super) fn list_workspaces(
     // A remote device that must not see some workspaces (#31210) is answered
     // from the ones it may see: its page, `total` and revision say nothing of
     // the others, all read with one view of them.
-    let mut reply = match (known, limit) {
-        (Some(known), limit) => super::incognito_remote::list_with_one_view(mux, client, |view| {
-            list_workspaces_reply_since(mux, known, limit, after, view)
-        })?,
-        (None, Some(limit)) => super::incognito_remote::list_with_one_view(mux, client, |view| {
-            Ok(list_workspaces_reply_first(mux, limit, after, view)?.0)
-        })?,
-        (None, None) => list_workspaces_reply(mux)?,
+    let mut reply = match (recent, known, limit) {
+        (true, _, Some(limit)) => {
+            super::incognito_remote::list_with_one_view(mux, client, |view| {
+                list_workspaces_reply_recent(mux, limit, after, view)
+            })?
+        }
+        (_, Some(known), limit) => {
+            super::incognito_remote::list_with_one_view(mux, client, |view| {
+                list_workspaces_reply_since(mux, known, limit, after, view)
+            })?
+        }
+        (_, None, Some(limit)) => {
+            super::incognito_remote::list_with_one_view(mux, client, |view| {
+                Ok(list_workspaces_reply_first(mux, limit, after, view)?.0)
+            })?
+        }
+        (_, None, None) => list_workspaces_reply(mux)?,
     };
     if let Some(lines) = lines_written {
         reply.set("lines_written_before_read", json!(lines));
