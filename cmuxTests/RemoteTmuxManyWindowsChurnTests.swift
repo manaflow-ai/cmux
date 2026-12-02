@@ -345,6 +345,117 @@ import Testing
         #expect(connection.pendingLayouts[7] == nil)
     }
 
+    /// Answers queued commands that are not pane-rects fetches with an empty success, until a
+    /// pane-rects fetch is at the head of the FIFO or the FIFO is empty.
+    private func answerUntilPaneRectsAtHead(_ connection: RemoteTmuxControlConnection) {
+        while let kind = connection.pendingCommandKindsForTesting.first {
+            if case .paneRects = kind { return }
+            reply(connection, lines: [])
+        }
+    }
+
+    /// Fails the pane-rects fetch at the head of the FIFO.
+    private func failHeadPaneRects(_ connection: RemoteTmuxControlConnection) {
+        answerUntilPaneRectsAtHead(connection)
+        connection.handleMessageForTesting(
+            .commandResult(commandNumber: 0, lines: [], isError: true)
+        )
+    }
+
+    /// A `pane-border-status` change refetches its window's rects. When that fetch and its retry
+    /// both fail, the window keeps the rects from before the change, so the next event that
+    /// reports the same layout must fetch again rather than find the layout current.
+    @Test func failedBorderStatusRefreshStillRefetchesOnTheNextIdenticalLayout() {
+        let (connection, writer, pipe) = attachedConnection()
+        defer { writer.close(); try? pipe.fileHandleForReading.close() }
+        let windows = publishManyWindows(connection)
+
+        connection.handleMessageForTesting(.subscriptionChanged(
+            name: RemoteTmuxControlConnection.borderStatusSubscriptionPrefix + "7", value: "top"
+        ))
+        while let kind = connection.pendingCommandKindsForTesting.first {
+            if case .listWindows = kind {
+                reply(connection, lines: windows.map { windowLine($0) })
+                break
+            }
+            reply(connection, lines: [])
+        }
+        #expect(paneRectsWindows(connection) == [7])
+
+        failHeadPaneRects(connection)
+        #expect(paneRectsWindows(connection) == [7])
+        failHeadPaneRects(connection)
+        #expect(connection.pendingLayouts[7] == nil)
+        #expect(paneRectsWindows(connection).isEmpty)
+
+        connection.handleMessageForTesting(.layoutChange(
+            windowId: 7, layout: layout(7), visibleLayout: layout(7), zoomed: false
+        ))
+        #expect(paneRectsWindows(connection) == [7])
+        answerUntilPaneRectsAtHead(connection)
+        guard !connection.pendingCommandKindsForTesting.isEmpty else { return }
+        reply(connection, lines: ["%\(paneId(7)) 0 1 80 23 1 top :shell"])
+        #expect(connection.windowTitleRowPlacements[7] == .top)
+    }
+
+    /// Published layout A, then B, then A again while B's fetch is in flight. B's reply covers
+    /// the same pane, so it publishes A's tree with B's rects. When the follow-up fetch for A and
+    /// its retry both fail, that tree stays, and the next A event must fetch A's rects rather
+    /// than treat A as verified.
+    @Test func staleReplyFollowedByFailedFetchesStillRefetchesTheSameLayout() {
+        let (connection, writer, pipe) = attachedConnection()
+        defer { writer.close(); try? pipe.fileHandleForReading.close() }
+        _ = publishManyWindows(connection)
+
+        connection.handleMessageForTesting(.layoutChange(
+            windowId: 7, layout: layout(7, columns: 100, rows: 30),
+            visibleLayout: layout(7, columns: 100, rows: 30), zoomed: false
+        ))
+        connection.handleMessageForTesting(.layoutChange(
+            windowId: 7, layout: layout(7), visibleLayout: layout(7), zoomed: false
+        ))
+        reply(connection, lines: [rectsLine(7, columns: 100, rows: 30)])
+        #expect(paneRectsWindows(connection) == [7])
+
+        failHeadPaneRects(connection)
+        #expect(paneRectsWindows(connection) == [7])
+        failHeadPaneRects(connection)
+        #expect(connection.pendingLayouts[7] == nil)
+
+        connection.handleMessageForTesting(.layoutChange(
+            windowId: 7, layout: layout(7), visibleLayout: layout(7), zoomed: false
+        ))
+        #expect(paneRectsWindows(connection) == [7])
+    }
+
+    /// A stale reply's publication is provisional: it must not record the pending layout as
+    /// verified. The follow-up reply for that layout does, and from then on an identical layout
+    /// event skips the fetch again.
+    @Test func onlyAReplyForTheCurrentLayoutMarksItVerified() {
+        let (connection, writer, pipe) = attachedConnection()
+        defer { writer.close(); try? pipe.fileHandleForReading.close() }
+        _ = publishManyWindows(connection)
+        #expect(connection.verifiedRawLayouts[7] != nil)
+
+        connection.handleMessageForTesting(.layoutChange(
+            windowId: 7, layout: layout(7, columns: 100, rows: 30),
+            visibleLayout: layout(7, columns: 100, rows: 30), zoomed: false
+        ))
+        connection.handleMessageForTesting(.layoutChange(
+            windowId: 7, layout: layout(7), visibleLayout: layout(7), zoomed: false
+        ))
+        reply(connection, lines: [rectsLine(7, columns: 100, rows: 30)])
+        #expect(connection.verifiedRawLayouts[7] == nil)
+
+        reply(connection, lines: [rectsLine(7)])
+        #expect(connection.pendingLayouts[7] == nil)
+        #expect(connection.verifiedRawLayouts[7] != nil)
+        connection.handleMessageForTesting(.layoutChange(
+            windowId: 7, layout: layout(7), visibleLayout: layout(7), zoomed: false
+        ))
+        #expect(paneRectsWindows(connection).isEmpty)
+    }
+
     // MARK: - Bursts of rects replies
 
     /// A size change for every window queues one rects fetch per window, and tmux answers them
