@@ -12,7 +12,10 @@ self-hosted-runner:
     # macOS 26 needs route to Blacksmith cloud, not warp-macos-26-arm64-6x: our
     # self-hosted minis carry that label, and GitHub prefers a matching
     # self-hosted runner. See check_no_self_hosted_fleet_runners.
-    # Linux: Blacksmith primary (LINUX_RUNNER), WarpBuild overflow fallback.
+    # Blacksmith is retired (Leo, 2026-11-29); only the leftovers
+    # tests/test_ci_no_blacksmith_labels.py names stay: the warm PR gates
+    # (4 and 8 vCPU), the TUI and coderouter ARM and Windows matrix rows, and
+    # the Blacksmith Testbox warmup (32 vCPU).
     - blacksmith-4vcpu-ubuntu-2404
     - blacksmith-4vcpu-ubuntu-2404-arm
     - blacksmith-8vcpu-ubuntu-2404
@@ -21,6 +24,9 @@ self-hosted-runner:
     # The persistent Linux runner pool every same-repository Linux job names
     # (cmuxterm-hq decisions/junctions.md, 2026-11-20).
     - cmux-linux
+    # The one-job secret JIT VM the reconciler boots per job, for jobs that
+    # hold a secret (coderouter-release.yml's x64 matrix row names it bare).
+    - cmux-gcp-secret-jit-x64
     # The shared Mac runners (Xcode 26.6) every own-branch job that needs only
     # a plain Mac names, behind vars.CI_OVERFLOW_MAC.
     - cmux-mac

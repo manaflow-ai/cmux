@@ -26,15 +26,12 @@ on:
         required: true
         type: string
       runner:
-        description: Blacksmith Linux size
+        description: Linux runner (owned fleet)
         required: false
         type: choice
-        default: blacksmith-8vcpu-ubuntu-2404
+        default: cmux-linux
         options:
-          - blacksmith-4vcpu-ubuntu-2404
-          - blacksmith-8vcpu-ubuntu-2404
-          - blacksmith-16vcpu-ubuntu-2404
-          - blacksmith-32vcpu-ubuntu-2404
+          - cmux-linux
       build_bundles:
         description: Build the cmux-next web bundles first (tests that read them need it)
         required: false
