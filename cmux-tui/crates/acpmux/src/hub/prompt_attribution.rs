@@ -182,7 +182,7 @@ fn claimed_name(provenance: &Value) -> Option<&str> {
 
 /// Adds the marks above to `params.prompt`, a `session/prompt`'s blocks: `sender` is another
 /// agent's name (`digest::agent_sender`), `provenance` the prompt's.
-pub(super) fn mark(params: &mut Value, sender: Option<&str>, provenance: Option<&Value>) {
+pub(crate) fn mark(params: &mut Value, sender: Option<&str>, provenance: Option<&Value>) {
     let Some(blocks) = params.get_mut("prompt").and_then(Value::as_array_mut) else { return };
     // A digest names each of its senders itself (`inbox_digest.rs`, `digest.rs` fan-in).
     let digest = provenance.and_then(|p| p.get("kind")).and_then(Value::as_str)

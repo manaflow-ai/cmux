@@ -620,16 +620,6 @@ pub use transcript_offload::TranscriptOffloadRequest;
 pub fn prompt_attribution_lead(block: &Value) -> bool {
     prompt_attribution::is_lead(block)
 }
-/// Adds acpmux's marks of who wrote a prompt to `params` (`prompt_attribution.rs`), for tests
-/// of the readers that pick its blocks.
-#[cfg(test)]
-pub(crate) fn prompt_attribution_mark(
-    params: &mut Value,
-    sender: Option<&str>,
-    provenance: Option<&Value>,
-) {
-    prompt_attribution::mark(params, sender, provenance);
-}
 /// A failed turn's error as auto-resume reads it, for a client that waits on the chat (`cmux cloud
 /// start-chat`): why it is continued by itself (`capacity`, `transport`), and the wait its own
 /// `retry after` names.
@@ -639,6 +629,9 @@ pub use key_store::{CliKeyStore, KeepAsk, KeyStore};
 pub use pool::{
     PrewarmRequest, PrewarmShape, RssProbe, parse_home_shapes, person_spare_shapes, tree_rss_bytes,
 };
+/// Adds acpmux's marks of who wrote a prompt, for tests of the readers that pick its blocks.
+#[cfg(test)]
+pub(crate) use prompt_attribution::mark as prompt_attribution_mark;
 pub(crate) use queue::approved_prompts_error;
 pub use queue::{Approver, QueuedPrompt, Withdrawn, supersede::key as supersede_key};
 pub use route_switch::HarnessRestarts;
