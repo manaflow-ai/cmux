@@ -34,8 +34,8 @@ everything in flight. A probe resends the oldest unacknowledged segment once
 `max(2 * SRTT, 10 ms) + max_ack_delay` passes with no ACK of new data,
 keeps the congestion window, and leaves the RTO's deadline as it was. It runs
 only in ESTABLISHED and CLOSE-WAIT, only after an RTT measurement, only when it
-would fire before the RTO, and at most once per ACK of new data. cmux-wg turns
-it on with a 25 ms allowance.
+would fire before the RTO, and at most once per ACK of new data. cmux-wg
+leaves it off.
 
 The patch also adds SACK loss recovery (RFC 6675), off by default:
 `Socket::set_sack_recovery(true)`. smoltcp already offers SACK in its SYN and
