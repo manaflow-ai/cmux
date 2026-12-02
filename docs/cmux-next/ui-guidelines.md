@@ -66,7 +66,7 @@ thing you click is, and how fast it moves. The numbers live in `webviews/src/ui/
 ## Checks
 
 - `webviews/test/chevron-spacing.test.ts` draws every pager in Chromium from its gallery entry
-  (`agent-pane.hat-questions`, `agent-pane.question-card`, `agent-pane.fork-switcher`) and fails a chevron
+  (`agent-pane.hat-questions`, `agent-pane.question-card`) and fails a chevron
   under 8 px from its count or a step under 24 px. It also draws the hat's old look (`pager-before`) and
   expects it to fail, so the check keeps biting.
 - `webviews/test/chevron-motion.test.ts` reads every stylesheet and fails a chevron or disclosure rule that
@@ -86,8 +86,8 @@ thing you click is, and how fast it moves. The numbers live in `webviews/src/ui/
 
 Gallery `agent-pane.hat-questions`, `pager-*` (`<html data-pager-look>`): `pager-before` (20 px steps, no
 gap: 4 px), `pager-gap` (20 px, 4 px gap: 8 px, the floor on a small target), `pager-shipped` (24 px steps,
-4 px gap: 10 px), `pager-roomy` (24 px, 8 px gap: 14 px). Pick: `pager-shipped`. It matches the version
-switcher and the question card, and the head row keeps its height. Roomy pulls the chevrons away from the
+4 px gap: 10 px), `pager-roomy` (24 px, 8 px gap: 14 px). Pick: `pager-shipped`. It matches the question
+card, and the head row keeps its height. Roomy pulls the chevrons away from the
 count, so the pager reads as three separate things.
 
 Gallery `ui.disclosure-face` compares 2, 4 and 8 px box gaps on the two chips Leo flagged and a label cut at

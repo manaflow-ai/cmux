@@ -104,14 +104,14 @@ nonisolated enum HomeRouterRules {
 }
 
 extension HomeRouterRules.Summary {
-    init(_ summary: ConversationSummary) {
+    nonisolated init(_ summary: ConversationSummary) {
         self.init(id: summary.id.rawValue, participants: summary.participants.map(\.id.rawValue))
     }
 }
 
 extension HomeRouterRules.Intent {
     /// A `HomeOp` as `submit` routes it; Rust reads only whether a group has invites (a local channel has none).
-    init(_ op: HomeOp) {
+    nonisolated init(_ op: HomeOp) {
         switch op {
         case .createGroup(_, let ids, let invites):
             self = .createGroup(ids: ids.map(\.rawValue), invites: Array(repeating: "invite", count: invites.count))
