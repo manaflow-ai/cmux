@@ -113,6 +113,13 @@ def tail(proc: subprocess.CompletedProcess, limit: int = 300) -> str:
     return " ".join(parts).replace("\n", " ") or "no output"
 
 
+def open_screen_tab(cli_run) -> tuple[subprocess.CompletedProcess, bool]:
+    tab = cli_run("tab", "new-mac-screen", "--json")
+    if tab.returncode != 0:
+        raise RuntimeError(f"tab new-mac-screen exited {tab.returncode}: {tail(tab)}")
+    return tab, False
+
+
 def tab_from(stdout: str) -> str | None:
     """The tab `tab new-mac-screen --json` names, if it names one.
 
