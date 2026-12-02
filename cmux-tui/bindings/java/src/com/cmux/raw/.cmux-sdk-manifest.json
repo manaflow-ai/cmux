@@ -2321,6 +2321,11 @@
       "size": 2549
     },
     {
+      "path": "PersonalGroup.java",
+      "sha256": "3f90bcd148692f08907ce2b22e191bc211e129483968d7dc02005c6eb969875f",
+      "size": 7407
+    },
+    {
       "path": "PhoneLinkOfferResult.java",
       "sha256": "40273d2353be86b1e297f69fc5290b23b041c186698c50812731af021095044e",
       "size": 1959
@@ -2372,7 +2377,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "46bd561bc3efbff6599936218f7b88b79bb12ece9bad0c489b6a4d1d319ca6c8",
+      "sha256": "407108f83b5dfa7a23b7e73420d93b23ca997f4a0add4dd1129cd6ac950a9898",
       "size": 8753
     },
     {
@@ -3977,7 +3982,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a",
+  "ir_sha256": "8c7fd8b1e3d545d7784d34026e6a00257ea0793387b30b85b3cfa1bd109ecb93",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

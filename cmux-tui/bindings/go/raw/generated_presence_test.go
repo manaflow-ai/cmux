@@ -4345,6 +4345,72 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "workspace_id", true, "\"value\"")
 	})
+	t.Run("PersonalGroup.Color", func(t *testing.T) {
+		var missing PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &missing); err == nil {
+			t.Fatal("missing required nullable field color decoded successfully")
+		}
+		var nullValue PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Color.IsSet() || !nullValue.Color.IsNull() {
+			t.Fatal("Color did not preserve required null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "color", true, "null")
+		var presentValue PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":\"value\",\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Color.Get(); !ok {
+			t.Fatal("Color did not preserve a required value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "color", true, "\"value\"")
+	})
+	t.Run("PersonalGroup.Icon", func(t *testing.T) {
+		var missing PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &missing); err == nil {
+			t.Fatal("missing required nullable field icon decoded successfully")
+		}
+		var nullValue PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Icon.IsSet() || !nullValue.Icon.IsNull() {
+			t.Fatal("Icon did not preserve required null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "icon", true, "null")
+		var presentValue PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":\"value\",\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Icon.Get(); !ok {
+			t.Fatal("Icon did not preserve a required value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "icon", true, "\"value\"")
+	})
+	t.Run("PersonalGroup.TopIndex", func(t *testing.T) {
+		var missing PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\"}"), &missing); err == nil {
+			t.Fatal("missing required nullable field top_index decoded successfully")
+		}
+		var nullValue PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.TopIndex.IsSet() || !nullValue.TopIndex.IsNull() {
+			t.Fatal("TopIndex did not preserve required null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "top_index", true, "null")
+		var presentValue PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.TopIndex.Get(); !ok {
+			t.Fatal("TopIndex did not preserve a required value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "top_index", true, "1")
+	})
 	t.Run("PingResult.BuildCommit", func(t *testing.T) {
 		var missing PingResult
 		if err := json.Unmarshal([]byte("{\"ok\":true,\"protocol\":1,\"version\":\"value\"}"), &missing); err != nil {
@@ -51110,6 +51176,60 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 			t.Fatal("missing required field surface decoded successfully")
 		}
 	})
+	t.Run("PersonalGroup.Collapsed", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &decoded); err == nil {
+			t.Fatal("missing required field collapsed decoded successfully")
+		}
+	})
+	t.Run("PersonalGroup.Color", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &decoded); err == nil {
+			t.Fatal("missing required field color decoded successfully")
+		}
+	})
+	t.Run("PersonalGroup.Icon", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &decoded); err == nil {
+			t.Fatal("missing required field icon decoded successfully")
+		}
+	})
+	t.Run("PersonalGroup.ID", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &decoded); err == nil {
+			t.Fatal("missing required field id decoded successfully")
+		}
+	})
+	t.Run("PersonalGroup.Index", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":\"value\",\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &decoded); err == nil {
+			t.Fatal("missing required field index decoded successfully")
+		}
+	})
+	t.Run("PersonalGroup.Name", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":1,\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &decoded); err == nil {
+			t.Fatal("missing required field name decoded successfully")
+		}
+	})
+	t.Run("PersonalGroup.Pinned", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"profile\":\"value\",\"top_index\":null}"), &decoded); err == nil {
+			t.Fatal("missing required field pinned decoded successfully")
+		}
+	})
+	t.Run("PersonalGroup.Profile", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"top_index\":null}"), &decoded); err == nil {
+			t.Fatal("missing required field profile decoded successfully")
+		}
+	})
+	t.Run("PersonalGroup.TopIndex", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field top_index decoded successfully")
+		}
+	})
 	t.Run("PhoneLinkOfferResult.Offered", func(t *testing.T) {
 		var decoded PhoneLinkOfferResult
 		if err := json.Unmarshal([]byte("{}"), &decoded); err == nil {
@@ -60977,6 +61097,42 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 			t.Fatal("required non-nullable field surface accepted null")
 		}
 	})
+	t.Run("PersonalGroup.Collapsed", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":null,\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field collapsed accepted null")
+		}
+	})
+	t.Run("PersonalGroup.ID", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":null,\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field id accepted null")
+		}
+	})
+	t.Run("PersonalGroup.Index", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":null,\"name\":\"value\",\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field index accepted null")
+		}
+	})
+	t.Run("PersonalGroup.Name", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":null,\"pinned\":true,\"profile\":\"value\",\"top_index\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field name accepted null")
+		}
+	})
+	t.Run("PersonalGroup.Pinned", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":null,\"profile\":\"value\",\"top_index\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field pinned accepted null")
+		}
+	})
+	t.Run("PersonalGroup.Profile", func(t *testing.T) {
+		var decoded PersonalGroup
+		if err := json.Unmarshal([]byte("{\"collapsed\":true,\"color\":null,\"icon\":null,\"id\":\"value\",\"index\":1,\"name\":\"value\",\"pinned\":true,\"profile\":null,\"top_index\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field profile accepted null")
+		}
+	})
 	t.Run("PhoneLinkOfferResult.Offered", func(t *testing.T) {
 		var decoded PhoneLinkOfferResult
 		if err := json.Unmarshal([]byte("{\"offered\":null}"), &decoded); err == nil {
@@ -70447,12 +70603,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 1981
+	generatedFieldShapeCount               = 1984
 	generatedOptionalNullableFieldCount    = 1369
-	generatedRequiredNullableFieldCount    = 179
+	generatedRequiredNullableFieldCount    = 182
 	generatedOptionalNonnullableFieldCount = 433
-	generatedRequiredFieldCount            = 1676
-	generatedRequiredNonnullableFieldCount = 1497
+	generatedRequiredFieldCount            = 1685
+	generatedRequiredNonnullableFieldCount = 1503
 	generatedConstrainedFieldCount         = 142
 	generatedEncodedConstrainedFieldCount  = 142
 )

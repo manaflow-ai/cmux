@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a";
+inline constexpr std::string_view kProtocolIrSha256 = "8c7fd8b1e3d545d7784d34026e6a00257ea0793387b30b85b3cfa1bd109ecb93";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -145,6 +145,7 @@ enum class PaneKind;
 struct PaneNeighborResult;
 struct PaneRef;
 struct PaneSurfaceResult;
+struct PersonalGroup;
 struct PhoneLinkOfferResult;
 struct PingResult;
 struct ProcessInfoResult;
@@ -4803,6 +4804,19 @@ struct PersonalChangedEvent {
     friend bool operator==(const PersonalChangedEvent&, const PersonalChangedEvent&) = default;
 };
 
+struct PersonalGroup {
+    bool collapsed{};
+    std::optional<std::string> color{};
+    std::optional<std::string> icon{};
+    std::string id{};
+    std::uint64_t index{};
+    std::string name{};
+    bool pinned{};
+    std::string profile{};
+    std::optional<std::uint64_t> top_index{};
+    friend bool operator==(const PersonalGroup&, const PersonalGroup&) = default;
+};
+
 struct PhoneLinkOfferResult {
     bool offered{};
     friend bool operator==(const PhoneLinkOfferResult&, const PhoneLinkOfferResult&) = default;
@@ -7875,6 +7889,12 @@ template <>
 struct Codec<PaneSurfaceResult> {
     static Result<Json> encode(const PaneSurfaceResult& value);
     static Result<PaneSurfaceResult> decode(const Json& value);
+};
+
+template <>
+struct Codec<PersonalGroup> {
+    static Result<Json> encode(const PersonalGroup& value);
+    static Result<PersonalGroup> decode(const Json& value);
 };
 
 template <>
