@@ -177,14 +177,34 @@ REFUSED = """cmux-ci: warning: --queue-timeout 300 s is shorter than the p90 que
 cmux-ci: controller HTTP 400: invalid ci-step: script scripts/ci/feat-parity-check.sh takes one of [sdk-rust sdk-msrv cef-shim-cpp web notices], [rust-workspace swift-portable] and one path, or [clippy-changed react-doctor] and one commit
 Repair: https://github.com/manaflow-ai/cmuxterm-hq/blob/main/REPAIR.md#builds-from-a-host-outside-the-company-tailnet
 """
-# A step that ran and found a compile error. The step's own output may quote a refusal (a nested client); the
-# client's own last word is that the job failed.
+# A step that ran and found a compile error, as `cmux-ci run ... feat-parity-check.sh head-check BASE` prints it:
+# cargo's --message-format=short diagnostics (path:line:col: error[E...]), the script's summary and its own verdict
+# (finish), then cmux-ci's step end. The step's own output may quote a refusal (a nested client).
 RAN_RED = """cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)
+==> every Cargo.lock matches its manifests
+==> cargo check --workspace --all-targets --locked (cmux-tui)
    Compiling cmux-cloud-api v0.1.0
 cmux-ci: controller HTTP 404: no such job (a nested client in the step's own output)
-error[E0308]: mismatched types
-  --> crates/cmux-cloud-api/src/lib.rs:240:31
+crates/cmux-cloud-api/src/lib.rs:240:31: error[E0308]: mismatched types
+error: could not compile `cmux-cloud-api` (lib) due to 1 previous error
+
+=== feat-parity-check summary (mode head-check)
+step                                 result           seconds
+every Cargo.lock matches its manifests ok             1
+cargo check --workspace --all-targets --locked (cmux-tui) exit 101  212
+feat-parity-check: RED (first red step exit 1)
 cmux-ci: step 9f2c41 failed on worker-1
+"""
+# What `cmux-ci compile-check --app` prints for a red commit (ci-client.py compile_check_verdict).
+APP_RED = """compile check job 7d1e0c
+compile check app: failed (412 s)
+compile check errors (1):
+  Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift:12:5: error: cannot find 'x' in scope
+"""
+# A step the controller lost or ended without the step's own verdict: submitted, building, then no RED line.
+STARTED = """cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)
+==> every Cargo.lock matches its manifests
+   Compiling cmux-cloud-api v0.1.0
 """
 # A fake cmux-ci: `run` (the linux leg) and `compile-check` (the app leg) each print their FAKE_* file and exit with
 # its FAKE_*_CODE.
@@ -256,24 +276,22 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         self.assertIn("linux red", done.stdout)
 
     def test_a_refusal_while_following_a_step_is_no_verdict(self):
-        # Submitted, then a 4xx before cmux-ci read the step's end: the step's result is unknown, not red.
-        lost = ("cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)\n   Compiling cmux-cloud-api v0.1.0\n"
-                "cmux-ci: controller HTTP 404: no such job\nRepair: https://example.invalid/repair\n")
+        # Submitted, then a 4xx before the step gave its verdict: the step's result is unknown, not red.
+        lost = STARTED + "cmux-ci: controller HTTP 404: no such job\nRepair: https://example.invalid/repair\n"
         done = self.head_compile("linux", self.env((1, lost)))
         self.assertEqual(done.returncode, 75, done.stdout)
         self.assertNotIn("linux red", done.stdout)
 
-    def test_a_read_step_end_is_the_verdict_even_glued_to_a_quoted_refusal(self):
-        # The step's own output ends on a quoted refusal with no final newline, so cmux-ci's "step ID failed on W"
-        # lands on the same line: the step's end was read, and its exit 1 is red.
-        glued = ("cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)\nerror[E0308]: mismatched types\n"
-                 "cmux-ci: controller HTTP 400: quoted by the step cmux-ci: step 9f2c41 failed on worker-1\n")
-        done = self.head_compile("linux", self.env((1, glued)))
+    def test_the_steps_own_red_is_the_verdict_whatever_cmux_ci_said_after(self):
+        # The step printed its RED, then cmux-ci lost it (a 4xx while reading the end): the head is red.
+        lost = RAN_RED.replace("cmux-ci: step 9f2c41 failed on worker-1\n",
+                               "cmux-ci: controller HTTP 404: no such job\nRepair: https://example.invalid/repair\n")
+        done = self.head_compile("linux", self.env((1, lost)))
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertIn("linux red", done.stdout)
 
     def test_a_red_leg_beside_a_refused_one_is_red(self):
-        done = self.head_compile("app,linux", self.env((1, REFUSED), (1, RAN_RED)))
+        done = self.head_compile("app,linux", self.env((1, REFUSED), (1, APP_RED)))
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertIn("app red", done.stdout)
         self.assertNotIn("linux red", done.stdout)
@@ -288,24 +306,63 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         self.assertNotIn("linux red", done.stdout)
         self.assertNotIn("app red", done.stdout)
 
-    def test_a_client_that_gave_up_before_the_step_ended_is_no_verdict(self):
-        # cmux-ci's own error (a ValueError, an unreadable answer) exits 1 too; its words start "cmux-ci: ", so an
-        # "error: " inside them is never read as rustc's.
-        gave_up = ("cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)\n   Compiling cmux-cloud-api v0.1.0\n"
-                   "cmux-ci: git error: unreadable answer from the controller\n"
+    def test_a_client_that_gave_up_is_no_verdict(self):
+        # cmux-ci's own error (a RuntimeError, ValueError or OSError) exits 1 too, ending on its "Repair: " line.
+        gave_up = ("cmux-ci: unreadable answer from the controller\n"
                    "Repair: https://github.com/manaflow-ai/cmuxterm-hq/blob/main/REPAIR.md\n")
-        done = self.head_compile("linux", self.env((1, gave_up)))
+        done = self.head_compile("app,linux", self.env((1, STARTED + gave_up), (1, "compile check job 7d1e0c\n" + gave_up)))
         self.assertEqual(done.returncode, 75, done.stdout)
         self.assertNotIn("linux red", done.stdout)
-        self.assertIn("never read the step's end", done.stdout)
+        self.assertNotIn("app red", done.stdout)
+        self.assertIn("gave up", done.stdout)
 
-    def test_a_compile_error_is_red_though_the_step_end_was_lost(self):
-        # rustc named the error before cmux-ci lost the step: the head is red whatever the client said after.
-        lost = ("cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)\nerror[E0308]: mismatched types\n"
-                "cmux-ci: controller HTTP 404: no such job\n")
+    def test_an_uncaught_client_error_on_the_app_leg_is_no_verdict(self):
+        crashed = ("compile check job 7d1e0c\nTraceback (most recent call last):\n  File \"ci-client.py\", line 1\n"
+                   "KeyError: 'state'\n")
+        done = self.head_compile("app", self.env((0, ""), (1, crashed)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("app red", done.stdout)
+
+    def test_a_setup_error_in_a_lost_step_is_no_verdict(self):
+        # feat-parity-check's own setup failures ("error: rustup which cargo failed", exit 3) and git's "error: "
+        # lines are no compile error; the step was then lost before its end.
+        lost = (STARTED + "error: rustup which cargo failed in /w/cmux-tui\nerror: some refs could not be fetched\n"
+                "cmux-ci: controller HTTP 404: no such job\nRepair: https://example.invalid/repair\n")
         done = self.head_compile("linux", self.env((1, lost)))
-        self.assertEqual(done.returncode, 1, done.stdout)
-        self.assertIn("linux red", done.stdout)
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("linux red", done.stdout)
+
+    def test_a_cancelled_step_is_no_verdict(self):
+        # `cmux-ci cancel` (an operator, an agent): cmux-ci prints "step ID cancelled on W" and exits 1.
+        done = self.head_compile("linux", self.env((1, STARTED + "cmux-ci: step 9f2c41 cancelled on worker-1\n")))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("linux red", done.stdout)
+        self.assertIn("no feat-parity-check verdict", done.stdout)
+
+    def test_a_step_failed_by_its_worker_is_no_verdict(self):
+        # Failed with no exit code (the worker's fault): cmux-ci exits 1, and the script never gave its verdict.
+        ended = STARTED + "cmux-ci: step 9f2c41 failed on worker-1: signal: terminated\n"
+        done = self.head_compile("linux", self.env((1, ended)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("linux red", done.stdout)
+
+    def test_an_earlier_runs_red_is_not_this_runs_verdict(self):
+        # The step restarted (a lost lease): only the new run's log is its verdict, and that run was then cancelled.
+        restarted = (RAN_RED.replace("cmux-ci: step 9f2c41 failed on worker-1\n", "")
+                     + "\ncmux-ci: the step restarted; its log starts again\n" + STARTED
+                     + "cmux-ci: step 9f2c41 cancelled on worker-2\n")
+        done = self.head_compile("linux", self.env((1, restarted)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("linux red", done.stdout)
+
+    def test_the_red_line_read_here_is_the_one_feat_parity_check_prints(self):
+        # The contract: head-check ends in finish, whose RED line is the one head-compile.sh reads.
+        script = (ROOT / "scripts/ci/feat-parity-check.sh").read_text()
+        self.assertIn('echo "feat-parity-check: RED (first red step exit $first_rc)"', script)
+        head_check = script[script.index('if [[ "$mode" == head-check ]]; then'):]
+        self.assertIn("first_rc=1", head_check[:head_check.index("\nfi\n")])
+        self.assertIn("  finish\n", head_check[:head_check.index("\nfi\n") + 1])
+        self.assertIn("/^feat-parity-check: RED /", (ROOT / "scripts/ci/head-compile.sh").read_text())
 
     def test_a_refused_warm_check_cancels_no_build_leg(self):
         done, output = self.compile_beside(self.env((1, REFUSED)))
