@@ -1,9 +1,9 @@
 #if DEBUG
 import AppKit
 
-/// `debug.browser.bubbles`: Chrome's find bar and zoom bubble in a pane (captures and live checks of the Chrome parity
-/// program). `action` runs first, through the same path as a key or a click: `find` (Cmd-F), `find_type` (types
-/// `text` into the field as the user does), `find_next`, `find_previous` (Return, Shift-Return), `find_close`
+/// The `debug.browser.page_status` fields of Chrome's find bar and zoom bubble in a pane (captures and live checks of
+/// the Chrome parity program). Its `press` runs first, through the same path as a key or a click: `find` (Cmd-F),
+/// `find_type:TEXT` (types TEXT into the field as the user does), `find_next`, `find_previous` (Return, Shift-Return), `find_close`
 /// (Escape), `zoom_in`, `zoom_out`, `zoom_reset` (Cmd-+, Cmd--, Cmd-0 with the bubble), `zoom_pin` (the bubble as
 /// a click on the omnibox's zoom icon opens it: no timer), `bubble_in`, `bubble_out`,
 /// `bubble_reset` (the bubble's own buttons, clicked). Frames are window points from the top left (`x,y,w,h`).
@@ -11,7 +11,10 @@ import AppKit
 public struct BrowserBubblesDebug {
     public let fields: [String: String]
 
-    public init(_ chrome: BrowserChromeView, action: String? = nil, text: String? = nil) {
+    /// - Parameter press: The action, `find_type:TEXT` for typing.
+    public init(_ chrome: BrowserChromeView, press: String?) {
+        let parts = press?.split(separator: ":", maxSplits: 1).map(String.init) ?? []
+        let action = parts.first, text = parts.count > 1 ? parts[1] : nil
         switch action {
         case "find": chrome.perform(.findInPage)
         case "find_type": chrome.shownFindBar?.simulateTyping(text ?? "")

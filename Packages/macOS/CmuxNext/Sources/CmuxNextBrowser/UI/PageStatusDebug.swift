@@ -18,7 +18,8 @@ import WebKit
 /// one to press. `gone_text` is the sad tab's title, message and button;
 /// `page_pid` a WebKit tab's WebContent process (crash e2e, cx-d0d.2).
 /// `can_go_back` and `can_go_forward` are "1" while the toolbar offers Back
-/// and Forward (restore journey).
+/// and Forward (restore journey). The find bar's and zoom bubble's fields and
+/// their `press` actions are ``BrowserBubblesDebug``'s.
 @MainActor
 public struct PageStatusDebug {
     public let fields: [String: String]
@@ -55,7 +56,7 @@ public struct PageStatusDebug {
             "title": chrome.tab.state.title ?? "",
             "holes": "\(((chrome.tab as? CEFTab)?.pageWindowHoles ?? []).map { [$0.minX, $0.minY, $0.width, $0.height] })",
             "events": CEFEventTrace.recent((chrome.tab as? CEFTab)?.browserID).joined(separator: " | "),
-        ]
+        ].merging(BrowserBubblesDebug(chrome, press: press).fields) { own, _ in own }
     }
 
     private static func webProcess(_ webView: WKWebView) -> Int32? {

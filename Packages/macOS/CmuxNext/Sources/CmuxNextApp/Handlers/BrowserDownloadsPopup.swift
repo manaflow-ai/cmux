@@ -69,8 +69,8 @@ final class BrowserDownloadsPopup {
         // Chrome opens its partial bubble only when every download is done (download_display_controller.cc:151-185).
         // While another one still runs the popup waits for the last finish; this one's finish shows as the notice
         // over the tab (false), so it is never lost when the other one then fails or is cancelled.
-        if list.items.contains(where: { $0.status == .inProgress }) { return false }
-        guard show(list, registry: registry, anchor: anchor, buttons: buttons, showFolder: showFolder, makeKey: false) else { return false }
+        guard !list.items.contains(where: { $0.status == .inProgress }),
+              show(list, registry: registry, anchor: anchor, buttons: buttons, showFolder: showFolder, makeKey: false) else { return false }
         model.entered = false
         autoClose.schedule(after: Self.autoCloseDelay) { @MainActor [weak self] in
             guard let self, !self.model.entered else { return }
