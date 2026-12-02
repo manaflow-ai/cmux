@@ -128,6 +128,19 @@ enum DebugAgentPane {
             }
             return .object(fields)
         }
+        if action == "engine_location" {
+            // The engine page's real location against what the pane meant it to show (the link's target).
+            var members: [String: Any] = view.engineLink.debugState
+            members["webview_url"] = view.webView.url?.absoluteString ?? NSNull()
+            let page = try? await view.callPageScript("""
+                return JSON.stringify({href: location.href, history: history.length, host: typeof window.__cmuxEngineHost,
+                  bridge: typeof window.webkit?.messageHandlers?.cmuxEngine, embed: document.documentElement.dataset.cmuxEmbed !== undefined})
+                """)
+            members["page"] = (page as? String) ?? NSNull()
+            var answer = JSONValue(foundation: members) ?? .null
+            if case .object(var object) = answer { object["pane"] = .string(pane); answer = .object(object) }
+            return answer
+        }
         if action == "query" { return await PageDebugQuery.read(params["selector"]?.stringValue, extra: ["pane": .string(pane)]) { try await view.callPageScript($0, arguments: $1) } }
         if action == "full_rate" {
             if let enabled = params["enabled"]?.boolValue { view.rendersAtFullRate = enabled }

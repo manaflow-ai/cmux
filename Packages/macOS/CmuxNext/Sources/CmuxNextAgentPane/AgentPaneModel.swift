@@ -370,6 +370,9 @@ public final class AgentPaneModel {
         self.writeClipboard = writeClipboard
         self.host = host
         self.attentionTabs = attentionTabs
+        // The tab's chat and seed (the engine page's first route reads both, AgentPaneEngineLink):
+        // abb740118e5b dropped this line with the acpmux transport, so every page opened on "/".
+        (self.sessionId, self.seed) = (sessionId, seed)
         self.newTab = sessionId == nil ? newTab : nil
     }
 

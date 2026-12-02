@@ -123,6 +123,25 @@ public final class AgentPaneEngineLink {
         }
     }
 
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// `debug.agent_pane {action: "engine_location"}`: what the link holds, for a capture's read-back.
+    public var debugState: [String: Any] {
+        func name(_ target: EnginePageTarget?) -> Any {
+            switch target {
+            case nil: NSNull()
+            case .thread(let id): "thread:\(id)"
+            case .route(let path): "route:\(path)"
+            }
+        }
+        return [
+            "attached": bridge != nil, "target": name(target), "given": name(given), "sending": sending,
+            "location_path": location?.path ?? NSNull(), "location_thread": location?.threadId ?? NSNull(),
+            "session": model?.sessionId ?? NSNull(), "seed_route": model?.seed?.engineRoute ?? NSNull(),
+            "has_seed": model?.seed != nil, "new_tab": model?.newTab != nil,
+        ]
+    }
+    #endif
+
     private static func kind(_ target: EnginePageTarget) -> String {
         switch target {
         case .thread: "chat"
