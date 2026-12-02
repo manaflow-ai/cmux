@@ -1203,9 +1203,12 @@ class DivergedPromotionTests(unittest.TestCase):
                 self.assertRegex(reason, r"a build started [0-9]+ s ago")
 
     def test_a_promotion_that_fast_forwards_still_counts_as_a_start(self):
-        go, reason = self.tick(self.ahead, 30, "completed", "success")
-        self.assertFalse(go, reason)
-        self.assertRegex(reason, r"a build started [0-9]+ s ago")
+        # Finished green or not: only a refusal as diverged is no start, not every unsuccessful promotion.
+        for conclusion in ("success", "failure"):
+            with self.subTest(conclusion=conclusion):
+                go, reason = self.tick(self.ahead, 30, "completed", conclusion)
+                self.assertFalse(go, reason)
+                self.assertRegex(reason, r"a build started [0-9]+ s ago")
 
 
 if __name__ == "__main__":

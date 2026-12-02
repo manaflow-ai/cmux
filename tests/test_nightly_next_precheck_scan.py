@@ -445,8 +445,8 @@ class TreeScanTests(ScanCase):
         return self.git("rev-parse", "HEAD")
 
     def test_a_merged_line_commit_without_a_marker_is_passed_over_and_a_marked_one_asked(self) -> None:
-        # The run a commit's script starts marks the tip's first parents; a merged line's commit is marked only by
-        # its own push's run, so one without a marker can only be refused.
+        # The run a commit's script starts marks the tip's first parents; a merged line's commit is marked only by a
+        # run on its own line, so one without a marker can only be refused.
         base = self.tree_commit("base")
         self.git("checkout", "-q", "-b", "side", base)
         unmarked = self.tree_commit("side-unmarked")

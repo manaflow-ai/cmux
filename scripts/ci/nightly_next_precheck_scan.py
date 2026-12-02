@@ -55,7 +55,8 @@ its script's own check reads, written only for a commit whose tree is published 
                           it. Deeper, a skip: no run marks a commit that far from the tip, so its
                           script can only refuse it. So is a commit off the start's first-parent
                           chain (a merged line's, from --shas-file): the run its script starts marks
-                          the tip's first parents, and only that commit's own push run marks it.
+                          the tip's first parents, and only a run on a commit of its own line (one
+                          with it among its first parents) marks it.
   anything else           ask, as before: a read that is not a 200 or a 404, a key that cannot be
                           computed, a commit whose scripts are not the ones this read stands for,
                           or a commit not read within CMUX_NIGHTLY_NEXT_TREE_SCAN_SECONDS (90, and
@@ -286,7 +287,7 @@ class Scan:
         for sha in set(unmarked) - set(near):
             if sha in off_chain:
                 reasons[sha] = ("no tree-commit marker for it yet: it is on a merged line, off the tip's first parents, "
-                                "where only its own push's cmux-tui artifacts run marks it")
+                                "where only a cmux-tui artifacts run on its own line marks it")
                 continue
             reasons[sha] = ("no tree-commit marker for it yet: its cmux-tui tree is not published, or was published "
                             f"with the commit more than {TREE_MARK_WINDOW} commits from the tip, where no run marks it")

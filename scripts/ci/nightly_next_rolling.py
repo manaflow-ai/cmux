@@ -307,7 +307,10 @@ def git_diverged(head: str, sha: str) -> bool:
         if git("merge-base", "--is-ancestor", sha, head).returncode != 1:
             return False
         if git("rev-parse", "--is-shallow-repository").stdout.strip() != "false":
-            path = Path(git("rev-parse", "--path-format=absolute", "--git-path", "shallow").stdout.strip())
+            where = git("rev-parse", "--path-format=absolute", "--git-path", "shallow")
+            if where.returncode != 0 or not where.stdout.strip():
+                return False
+            path = Path(where.stdout.strip())
             cut = set(path.read_text(encoding="utf-8").split()) if path.is_file() else set()
             between = git("rev-list", f"{head}...{sha}")
             if between.returncode != 0 or cut & set(between.stdout.split()):
@@ -374,7 +377,7 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
         return True, "nightly-next is unreadable; asking as before"
     if diverged is not None:
         promotions = [run for run in promotions if not refused_as_diverged(run, head, diverged)]
-    every_open ={run.get("id") for run in [*head_runs, *(starts or [])]
+    every_open = {run.get("id") for run in [*head_runs, *(starts or [])]
                   if run.get("status") != "completed" and watch.holds_push_group(run)}
     timed_starts = [run for run in starts or [] if oldest_waiting is None or not retry_of(run, head)]
     building, skipped_retry = "", False
