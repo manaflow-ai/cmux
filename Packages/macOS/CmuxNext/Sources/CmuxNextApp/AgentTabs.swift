@@ -668,7 +668,7 @@ final class AgentTabStore {
             // so the tab no longer answers for the outside chat it adopted (cmux://agent links).
             if let shown = sessions[scopedKey], shown != session { adoptions = adoptions.filter { $0.value != scopedKey.relaunchKeyCandidates[0] } }
             let switched = sessions[scopedKey] != session
-            sessions[scopedKey] = session
+            sessions[scopedKey] = session; frontedChats.updateMetadata(forCloudTab: scopedKey, session: session)
             if switched { onTabSession() }
             if let wait = firstSessionWaits.removeValue(forKey: key) ?? firstSessionWaits.removeValue(forKey: provisional) { wait(session) }
             // Another machine's store keeps its own record of the session: its daemon bound it at

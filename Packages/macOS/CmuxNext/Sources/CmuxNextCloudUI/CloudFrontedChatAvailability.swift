@@ -60,6 +60,14 @@ public struct CloudFrontedChatMachineSnapshot: Equatable, Sendable {
 /// Pure availability classification, notice rendering, and observation helpers for fronted Cloud chats.
 @MainActor
 public enum CloudFrontedChatAvailability {
+    /// Human-readable machine name for user-facing notices and fallback tab titles.
+    /// Internal leased VM identifiers (`lease-lease_…`, cmux#45952) carry no meaning to the person, so they collapse to `nil`.
+    public static func displayMachineName(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        if trimmed.lowercased().hasPrefix("lease-") { return nil }
+        return trimmed
+    }
+
     /// Classifies why a fronted Cloud chat cannot be drawn right now.
     public static func state(
         machineName: String?,
@@ -74,8 +82,9 @@ public enum CloudFrontedChatAvailability {
         listLoaded: Bool,
         listed: Bool
     ) -> CloudFrontedChatUnavailableState {
+        let displayName = displayMachineName(machineName)
         if hasSession {
-            let name = machineName ?? "Cloud machine"
+            let name = displayName ?? "Cloud machine"
             if status == .paused && !resuming { return .paused(machine: name) }
             if resuming || status == .starting { return .resuming(machine: name) }
             if connected { return liveTabMissing ? .chatEnded : .connecting(machine: name) }
@@ -84,7 +93,7 @@ public enum CloudFrontedChatAvailability {
         }
         if !signedIn && !restoring { return .signedOut }
         if listLoaded && !listed { return .machineDeleted }
-        return .connecting(machine: machineName)
+        return .connecting(machine: displayName)
     }
 
     /// Builds the notice view for `state`.

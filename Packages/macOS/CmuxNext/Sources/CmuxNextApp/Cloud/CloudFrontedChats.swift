@@ -1,4 +1,5 @@
 import CmuxNextActions
+import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextAppCore
 import CmuxNextBrowser
@@ -39,8 +40,16 @@ extension CloudFrontedChats {
                     guard let fronts, let services else { return }
                     CloudFrontedChatAvailability.reconcile(
                         previous: previous, current: current,
-                        clearAutoRetry: { fronts.clearAutoRetry(machine: $0) },
-                        dropMissingLiveTabs: { id, liveTabs in for (_, front) in fronts.fronts(onMachine: id) where liveTabs[front.key] == false { fronts.gone(front.tab) } },
+                        clearAutoRetry: {
+                            fronts.clearAutoRetry(machine: $0)
+                            syncMetadata(onMachine: $0, services: services)
+                        },
+                        dropMissingLiveTabs: { id, liveTabs in
+                            for (_, front) in fronts.fronts(onMachine: id) where liveTabs[front.key] == false {
+                                services.agentTabs.release(front.key, machine: front.machine)
+                                fronts.gone(front.tab)
+                            }
+                        },
                         dropDeletedSeededTabs: { id in for (_, front) in fronts.fronts(onMachine: id) where services.agentTabs.pageChats.cloudStarted[front.tab] != nil { fronts.gone(front.tab) } },
                         redrawMachine: { id in for mac in fronts.macs(onMachine: id) { showSelected(mac.key, services: services) } }
                     )
@@ -108,12 +117,52 @@ extension CloudFrontedChats {
     }
 
     /// Fallback title for a Mac tab fronting a Cloud chat whose machine isn't connected yet,
-    /// so the tab strip shows the machine name (or "Cloud Chat") instead of "New Tab".
+    /// preferring the persisted chat title, then a clean machine name (never raw `lease-…` IDs), else "Cloud Chat".
     static func fallbackTitle(for tab: TabModel, services: AppServices) -> String? {
         let tabs = services.agentTabs
         guard !tabs.frontedChats.isEmpty, let machine = tabs.daemonListing(tab)?.machineID,
               let front = tabs.frontedChats.front(of: AgentTabKey(machine: machine, key: tab.id)) else { return nil }
-        return services.machines.machineName(front.machine) ?? "Cloud Chat"
+        if let title = front.title, !title.isEmpty { return title }
+        return CloudFrontedChatAvailability.displayMachineName(services.machines.machineName(front.machine)) ?? "Cloud Chat"
+    }
+
+    /// Synthesized record and daemon for a fronted Cloud chat whose machine hasn't connected its live daemon
+    /// tree yet (e.g. paused across a relaunch), so `AgentTabStore.view(for:machine:)` can open the real chat
+    /// pane directly on its local disk tail (`AgentPaneTailDisk`) or Cloud saved copy (`CloudSavedChat`)
+    /// without waking the VM or showing the paused notice wall.
+    static func offlineChat(for key: AgentTabKey, services: AppServices) -> (record: AgentSessionRef, daemon: DaemonService, surface: UInt64)? {
+        let tabs = services.agentTabs
+        guard let front = tabs.frontedChats.front(forCloudTab: key),
+              let sessionID = tabs.sessions[tabs.resolvedKey(key)] ?? front.session, !sessionID.isEmpty,
+              let cloudSession = services.machines.session(front.machine),
+              cloudSession.daemon.store.liveTabListRevision == nil else { return nil }
+        let host = front.host ?? AgentTabStore.registryHost(of: cloudSession.daemon) ?? (AgentTabRemoteStart.registryPrefix + front.machine)
+        let hostName = AgentMachineDisplayName.clean(cloudSession.machine.title)
+        let record = AgentSessionRef(host: host, hostName: hostName, session: sessionID, harness: nil)
+        return (record: record, daemon: cloudSession.daemon, surface: front.surface ?? 0)
+    }
+
+    /// Syncs persisted `session`, `host`, `surface`, and `title` for every fronted tab on `machineID` once its
+    /// daemon store has a live tree, including legacy fronts saved before those fields existed.
+    static func syncMetadata(onMachine machineID: String, services: AppServices) {
+        guard let session = services.machines.session(machineID) else { return }
+        let store = session.daemon.store, tabs = services.agentTabs, fronts = tabs.frontedChats
+        for (_, front) in fronts.fronts(onMachine: machineID) {
+            let tab = store.tab(id: front.key)
+            let sessionID = tabs.sessions[front.tab] ?? tab?.agentSession?.session
+            let host = tab?.agentSession?.host ?? AgentTabStore.registryHost(of: session.daemon)
+            let surface = tab?.surface.rawValue
+            let title = tab.flatMap { persistableTitle(of: $0) }
+            fronts.updateMetadata(forCloudTab: front.tab, session: sessionID, host: host, surface: surface, title: title)
+        }
+    }
+
+    /// User-meaningful title of a fronted Cloud tab suitable for persisting across relaunches (never generic placeholders).
+    static func persistableTitle(of tab: TabModel) -> String? {
+        let candidate = tab.name ?? tab.agentSession.flatMap { AgentTurnStateStore.shared.title(for: $0) }
+        guard let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty, trimmed != AgentPaneModel.tabTitle, trimmed != Strings.untitledBrowser else { return nil }
+        return trimmed
     }
 }
 
@@ -128,8 +177,16 @@ extension CloudStartChat {
 
     /// Mac tab `mac` shows the started chat `front` from now on: its own page goes, and each pane listing it draws the chat's.
     @MainActor static func front(_ mac: AgentTabKey, with front: CloudFrontedChats.Front, services: AppServices) {
-        services.agentTabs.release(mac.key, machine: mac.machine)
-        services.agentTabs.frontedChats.front(mac, with: front)
+        let tabs = services.agentTabs
+        var enriched = front
+        let cloudSession = services.machines.session(front.machine)
+        let liveTab = cloudSession?.daemon.store.tab(id: front.key)
+        if enriched.session == nil { enriched.session = tabs.sessions[front.tab] ?? liveTab?.agentSession?.session }
+        if enriched.host == nil { enriched.host = liveTab?.agentSession?.host ?? cloudSession.flatMap { AgentTabStore.registryHost(of: $0.daemon) } }
+        if enriched.surface == nil { enriched.surface = liveTab?.surface.rawValue }
+        if enriched.title == nil { enriched.title = liveTab.flatMap { CloudFrontedChats.persistableTitle(of: $0) } }
+        tabs.release(mac.key, machine: mac.machine)
+        tabs.frontedChats.front(mac, with: enriched)
         CloudFrontedChats.showSelected(mac.key, services: services)
     }
 }

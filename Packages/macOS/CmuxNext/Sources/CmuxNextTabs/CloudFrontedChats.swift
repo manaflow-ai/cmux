@@ -58,6 +58,43 @@ public final class CloudFrontedChats {
     /// The Cloud chat Mac tab `mac` shows, if it shows one.
     public func front(of mac: AgentTabKey) -> Front? { fronts.isEmpty ? nil : fronts[mac] }
 
+    /// The fronted entry for Cloud tab `cloud`, if any Mac tab shows it in place.
+    public func front(forCloudTab cloud: AgentTabKey) -> Front? {
+        guard !fronts.isEmpty else { return nil }
+        return fronts.values.first { $0.tab == cloud }
+    }
+
+    /// Updates persisted metadata (`session`, `host`, `surface`, `title`) for every Mac tab fronting `cloud`.
+    /// Only non-empty values (and non-zero `surface`) overwrite existing fields; persists only when changed.
+    @discardableResult
+    public func updateMetadata(
+        forCloudTab cloud: AgentTabKey,
+        session: String? = nil,
+        host: String? = nil,
+        surface: UInt64? = nil,
+        title: String? = nil
+    ) -> Bool {
+        guard !fronts.isEmpty else { return false }
+        let nextSession = session.flatMap { $0.isEmpty ? nil : $0 }
+        let nextHost = host.flatMap { $0.isEmpty ? nil : $0 }
+        let nextSurface = surface.flatMap { $0 == 0 ? nil : $0 }
+        let nextTitle = title.flatMap { $0.isEmpty ? nil : $0 }
+        var changed = false
+        for (mac, existing) in fronts where existing.tab == cloud {
+            var updated = existing
+            if let nextSession, updated.session != nextSession { updated.session = nextSession }
+            if let nextHost, updated.host != nextHost { updated.host = nextHost }
+            if let nextSurface, updated.surface != nextSurface { updated.surface = nextSurface }
+            if let nextTitle, updated.title != nextTitle { updated.title = nextTitle }
+            if updated != existing {
+                fronts[mac] = updated
+                changed = true
+            }
+        }
+        if changed { persist() }
+        return changed
+    }
+
     /// The Mac tab that shows Cloud tab `cloud`.
     public func mac(showing cloud: AgentTabKey) -> AgentTabKey? { fronts.first { $0.value.tab == cloud }?.key }
 
