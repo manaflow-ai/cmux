@@ -30,16 +30,20 @@ struct Made {
 
 /// The chat's folder made on the target before the chat is frozen, or `None`: a folder that is
 /// named there (`--cwd`), one on another machine (`--from`), one this pass could not read or
-/// make. [`prepare`] then makes it under the freeze, and says why when it cannot.
-pub(super) async fn stage(of: &FolderOf<'_>, o: &mut Outcome) -> Option<Staged> {
+/// make. [`prepare`] then makes it under the freeze, and says why when it cannot. A link to the
+/// target that drops while the folder is made ends the move here, the chat never frozen, as a
+/// drop during the copy under the freeze does (`place_cancel_matrix.rs` `netdrop`): the copy
+/// after the freeze would only meet the same dropped link with the chat stopped.
+pub(super) async fn stage(of: &FolderOf<'_>, o: &mut Outcome) -> Result<Option<Staged>> {
     if of.source.ssh().is_some() || of.args.cwd.is_some() {
-        return None;
+        return Ok(None);
     }
     match make(of, o, None, true).await {
-        Ok(made) => made.staged,
+        Ok(made) => Ok(made.staged),
+        Err(e) if crate::server::ssh_carry::not_connected(&format!("{e:#}")) => Err(e),
         Err(e) => {
             tracing::debug!("move: the folder was not made before the freeze: {e:#}");
-            None
+            Ok(None)
         }
     }
 }
