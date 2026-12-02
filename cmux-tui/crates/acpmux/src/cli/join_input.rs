@@ -186,21 +186,24 @@ fn refuse_symlinked_home_at(home: &std::path::Path) -> Result<()> {
     .into())
 }
 
-/// A hand join on a cmux Cloud machine is refused before anything is read or redeemed. Mesh
-/// enroll joins a Cloud machine itself (the platform mints it; `cloud_join/enroll.rs` redeems it, not this command), as the person who
-/// made it; a second, hand-made join would leave a person-level `cmm_` credential on a machine where
-/// every agent has sudo (cmuxterm-hq goals/cloud-machine-no-plaintext-secrets.md, census T12).
-/// `--status` still answers. `cloud_vm` is [`crate::cloud_host::is_cloud_vm`].
-pub(crate) fn refuse_on_cloud_vm(cloud_vm: bool) -> Result<()> {
-    if !cloud_vm {
-        return Ok(());
-    }
-    Err(crate::cli::errors::AppError::new(
-        crate::cli::errors::Code::Refused,
-        "join.cloud_vm",
-        "this is a cmux Cloud machine: it is joined to its team when it is made, and a hand join is refused here. Join a machine of your own instead",
-    )
-    .into())
+/// The hub's refusal of a hand join on a cmux Cloud machine, by name: `403 join.cloud_vm`.
+/// acpmux there says so when it redeems (`cloudVm`), and the hub lets it redeem only its own
+/// mesh-enroll token (label `cloud:<machine id>`, cmux-platform `JoinRegistry.ts`
+/// `cloudVmRefused`). The guest cannot refuse it itself: mesh enroll runs this same `host join`
+/// as the same user. A hand join there would leave a person-level `cmm_` on a machine where every
+/// agent has sudo (cmuxterm-hq goals/cloud-machine-no-plaintext-secrets.md, census T12).
+pub(crate) fn hub_refused_cloud_vm(
+    status: Option<u16>,
+    code: Option<&str>,
+) -> Option<anyhow::Error> {
+    (status == Some(403) && code == Some("join.cloud_vm")).then(|| {
+        crate::cli::errors::AppError::new(
+            crate::cli::errors::Code::Refused,
+            "join.cloud_vm",
+            "this is a cmux Cloud machine: it is joined to its team when it is made, and a hand join is refused here. Join a machine of your own instead",
+        )
+        .into()
+    })
 }
 
 #[cfg(all(test, acpmux_tests_cli))]
