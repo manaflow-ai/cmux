@@ -77,6 +77,8 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
       side="top"
     >
       <form
+        // Variable and secret values never go into a web swap's hand-off (swapHandoff.ts).
+        data-cmux-sensitive=""
         onSubmit={(event) => {
           event.preventDefault();
           void store.save();
