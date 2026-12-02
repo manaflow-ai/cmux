@@ -631,8 +631,10 @@ class CancelTests(unittest.TestCase):
 class EnsureDeployTests(unittest.TestCase):
     """Vercel's Git integration made no deployment at all for most main pushes from 2026-11-22 (#50837, #72717):
     after the guard approves a push, the push run makes sure Vercel builds it."""
+    OLD, NEW = "f" * 40, "c" * 40  # OLD precedes SHA, SHA precedes NEW
 
-    def run_ensure(self, lists: list[list[dict]], head: str = SHA, wait: float = 60) -> tuple[int, list[str], FakeApi]:
+    def run_ensure(self, lists: list[list[dict]], live: str | None = None, wait: float = 60,
+                   count_cancelled: bool = True) -> tuple[int, list[str], FakeApi]:
         answers = iter(lists)
         last = {"deployments": []}
 
@@ -641,29 +643,42 @@ class EnsureDeployTests(unittest.TestCase):
             last = {"deployments": next(answers, last["deployments"])}
             return last
 
+        order = [self.OLD, SHA, self.NEW]
         api = FakeApi({r"/v6/deployments": listing})
         now = [0.0]
-        code, lines = guard.ensure_deploy(CFG, SHA, "t", "team", 1144115288, lambda: head, wait, step_s=15,
-                                          request=api, sleep=lambda s: now.__setitem__(0, now[0] + s),
-                                          clock=lambda: now[0])
+        code, lines = guard.ensure_deploy(
+            CFG, SHA, "t", "team", 1144115288, lambda: live if live is not None else self.OLD,
+            lambda a, b: order.index(a) < order.index(b), wait, count_cancelled=count_cancelled, step_s=15,
+            request=api, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
         return code, lines, api
+
+    @staticmethod
+    def posts(api: FakeApi) -> list[str]:
+        return [url for method, url in api.calls if method == "POST"]
 
     def test_vercel_s_own_deployment_is_left_alone(self) -> None:
         code, lines, api = self.run_ensure([[], [CancelTests.dep("BUILDING")]])
         self.assertEqual(code, 0, lines)
-        self.assertFalse([c for c in api.calls if c[0] == "POST"])
+        self.assertFalse(self.posts(api))
         self.assertIn("dpl_1", lines[-1])
 
-    def test_a_cancelled_deployment_does_not_count(self) -> None:
-        # The guard's own cancel of a refused run that was approved later: deploy it now.
+    def test_an_ignore_step_skip_counts_but_not_on_a_re_run(self) -> None:
         code, lines, api = self.run_ensure([[CancelTests.dep("CANCELED")]])
-        self.assertEqual(code, 0, lines)
-        self.assertEqual(len([c for c in api.calls if c[0] == "POST"]), 1)
+        self.assertFalse(self.posts(api), lines)
+        # A re-run: the CANCELED one may be the guard's own cancel of a run approved since.
+        code, lines, api = self.run_ensure([[CancelTests.dep("CANCELED")]], count_cancelled=False)
+        self.assertEqual(len(self.posts(api)), 1, lines)
+
+    def test_a_failed_build_is_a_warning(self) -> None:
+        code, lines, api = self.run_ensure([[CancelTests.dep("ERROR")]])
+        self.assertEqual(code, 0)
+        self.assertFalse(self.posts(api))
+        self.assertIn("::warning::", lines[-1])
 
     def test_no_deployment_creates_one_from_git(self) -> None:
-        code, lines, api = self.run_ensure([[CancelTests.dep("READY", sha="f" * 40, uid="older")]], wait=60)
+        code, lines, api = self.run_ensure([[CancelTests.dep("READY", sha=self.OLD, uid="older")]], wait=60)
         self.assertEqual(code, 0, lines)
-        posts = [url for method, url in api.calls if method == "POST"]
+        posts = self.posts(api)
         self.assertEqual(len(posts), 1)
         self.assertIn("/v13/deployments", posts[0])
         self.assertIn("teamId=team", posts[0])
@@ -673,21 +688,21 @@ class EnsureDeployTests(unittest.TestCase):
         self.assertIn("dpl_new", lines[-1])
         self.assertEqual(len([c for c in api.calls if "/v6/deployments" in c[1]]), 5)  # waited 60 s first
 
-    def test_main_moved_on_to_a_deployed_head_creates_nothing(self) -> None:
-        code, lines, api = self.run_ensure([[CancelTests.dep("BUILDING", sha="b" * 40)]], head="b" * 40)
-        self.assertEqual(code, 0, lines)
-        self.assertFalse([c for c in api.calls if c[0] == "POST"])
-        self.assertIn("bbbbbbbbbbbb", lines[-1])
+    def test_production_already_serving_it_or_newer_is_never_rolled_back(self) -> None:
+        for live in (SHA, self.NEW):
+            code, lines, api = self.run_ensure([], live=live)
+            self.assertFalse(self.posts(api), (live, lines))
+            self.assertIn("already serves", lines[-1])
 
-    def test_main_moved_on_to_an_undeployed_head_deploys_the_approved_commit(self) -> None:
-        # The newer head may be a push this workflow never runs for, or one not judged yet: build SHA, not it.
-        code, lines, api = self.run_ensure([], head="b" * 40)
-        self.assertEqual(code, 0, lines)
-        self.assertEqual([b["gitSource"]["sha"] for b in api.bodies], [SHA])
+    def test_a_newer_build_under_way_holds_it(self) -> None:
+        code, lines, api = self.run_ensure([[CancelTests.dep("BUILDING", sha=self.NEW, uid="newer")]])
+        self.assertFalse(self.posts(api), lines)
+        self.assertIn("newer", lines[-1])
 
-    def test_an_unreadable_head_raises(self) -> None:
-        with self.assertRaises(guard.Unreadable):
-            self.run_ensure([], head="")
+    def test_an_unreadable_live_commit_still_deploys(self) -> None:
+        # Vercel's own integration builds every push whatever production serves.
+        code, lines, api = self.run_ensure([], live="")
+        self.assertEqual(len(self.posts(api)), 1, lines)
 
 
 class WiringTests(unittest.TestCase):
@@ -726,6 +741,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", ensure)
         self.assertIn("inputs.role != 'docs'", ensure)
         self.assertIn("continue-on-error: true", ensure)
+        self.assertIn("github.repository_owner == 'manaflow-ai'", ensure)
 
     def test_docs_deploy_waits_for_the_guard(self) -> None:
         text = DOCS.read_text()
