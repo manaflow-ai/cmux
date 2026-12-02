@@ -327,58 +327,6 @@ fn refused_by_proxy(udp_useless: bool, allocated: &Allocated) -> Option<DialErro
     allocated.refusal.as_ref().map(|refusal| DialError::Transport(refusal.to_string()))
 }
 
-/// A dial's TURN allocation, started before the dial: a redial
-/// ([`super::connect_after`]) starts it as the signaling reconnect starts,
-/// so the allocation's round trips overlap the reconnect's instead of
-/// following them. Nothing is held before the redial starts. It is the
-/// dial's own allocation ([`turn_beside`], the same path and 437 handling),
-/// and the dial takes it with the STUN wait's half of the link. Dropped
-/// unused (the reconnect failed, the dial was abandoned or dropped), it
-/// aborts the allocation: one under way releases what it opens
-/// (`TurnCarrier::allocate_on`), and one done is dropped, which deallocates
-/// (Refresh with LIFETIME 0).
-pub(crate) struct EarlyTurn {
-    task: Option<tokio::task::JoinHandle<Allocated>>,
-    stun: Option<StunSide>,
-}
-
-impl EarlyTurn {
-    /// Start the allocation `options` ask for (`turn_early_allocated` once
-    /// it is in hand).
-    pub(crate) fn start(options: &DialOptions) -> Self {
-        let (stun, turn_side) = stun_turn_link();
-        // Debug "relay via cmux only" takes no TURN allocation, early or not.
-        let options = effective_options(options).into_owned();
-        let task = tokio::spawn(async move {
-            let turn = turn_beside(&options, true, turn_side).await;
-            if turn.carrier.is_some() {
-                options.timeline.mark("turn_early_allocated");
-            }
-            turn
-        });
-        Self { task: Some(task), stun: Some(stun) }
-    }
-
-    /// The allocation, once done. Dropped while it waits, `self` still
-    /// aborts it.
-    async fn carrier(&mut self) -> Allocated {
-        let turn = match self.task.as_mut() {
-            Some(task) => task.await.unwrap_or_default(),
-            None => Allocated::default(),
-        };
-        self.task = None;
-        turn
-    }
-}
-
-impl Drop for EarlyTurn {
-    fn drop(&mut self) {
-        if let Some(task) = self.task.take() {
-            task.abort();
-        }
-    }
-}
-
 pub struct WireGuardDialer;
 
 fn transport_error(error: impl std::fmt::Display) -> DialError {
@@ -2531,35 +2479,25 @@ fn running(net: &Arc<Mutex<Option<Arc<WgNet>>>>) -> Result<Arc<WgNet>, DialError
         .ok_or_else(|| DialError::Bye("tunnel closed".into()))
 }
 
-/// The phone's WireGuard dial: its TURN allocation is `early` (a redial's,
-/// started beside the signaling reconnect) or one it starts now, beside
-/// the STUN gather.
-pub(super) fn dial_wireguard<'a>(
+/// The phone's WireGuard dial: its TURN allocation starts now, beside the
+/// STUN gather.
+fn dial_wireguard<'a>(
     signaling: &'a SignalingClient,
     mac: &'a str,
     session_id: &'a str,
     mut events: SessionEvents,
     options: &'a DialOptions,
-    early: Option<EarlyTurn>,
 ) -> DialFuture<'a> {
     Box::pin(async move {
         // Debug "relay via cmux only": no TURN server, no plain UDP.
         let effective = effective_options(options);
         let options: &DialOptions = &effective;
         let socket = bind_udp().map_err(transport_error)?;
-        let (gathered, allocated) = match early {
-            Some(mut early) => {
-                let stun_side = early.stun.take();
-                tokio::join!(gather_endpoints(&socket, options, stun_side), early.carrier())
-            }
-            None => {
-                let (stun_side, turn_side) = stun_turn_link();
-                tokio::join!(
-                    gather_endpoints(&socket, options, Some(stun_side)),
-                    turn_beside(options, true, turn_side)
-                )
-            }
-        };
+        let (stun_side, turn_side) = stun_turn_link();
+        let (gathered, allocated) = tokio::join!(
+            gather_endpoints(&socket, options, Some(stun_side)),
+            turn_beside(options, true, turn_side)
+        );
         // A proxy refused TURN over TLS (sign-in the link cannot do, a policy).
         // With no UDP that works either (UDP off, STUN silent, or no STUN server
         // even resolved: a network whose DNS names only what its proxy may
@@ -2797,7 +2735,7 @@ impl Dialer for WireGuardDialer {
         events: SessionEvents,
         options: &'a DialOptions,
     ) -> DialFuture<'a> {
-        dial_wireguard(signaling, mac, session_id, events, options, None)
+        dial_wireguard(signaling, mac, session_id, events, options)
     }
 
     fn answer<'a>(
