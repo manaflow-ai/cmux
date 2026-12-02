@@ -14,7 +14,14 @@
 //! (the read timeout its caller sets on the stream), dials again; asks in flight then go to the
 //! new stream. A stalled stream that speaks again (a Mac that woke) answers what it was asked.
 //! Meanwhile asks wait for one or the other, up to [`STALL_HOLD`] after the stall, then fail as
-//! `Away`: a host that sleeps half a minute costs a wait, not a failed read.
+//! `Away`.
+//!
+//! A read never waits out the heartbeat to learn that: an ask that has heard nothing for
+//! [`ASK_PROBE`] pings its stream at once, and a stream silent for [`ASK_STALL`] after that ping
+//! is stalled. So a read on a Mac that went to sleep fails as `Away` ("Host is down", and the
+//! folder's status says the Mac is away) after about [`ASK_PROBE`] + [`ASK_STALL`] +
+//! [`STALL_HOLD`], 7 s, where it hung 85 s (10 s to count the stall from the heartbeat, then a
+//! 60 s hold); the reads after it fail at once until the Mac speaks or dials again.
 
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Read, Write};
@@ -44,7 +51,12 @@ pub const STALL_WAIT: Duration = Duration::from_secs(10);
 pub const MAC_IDLE: Duration = Duration::from_secs(20);
 /// How long asks wait, once the attached stream stalled, for it to speak again or for the Mac's
 /// next stream, before they fail as `Away`.
-pub const STALL_HOLD: Duration = Duration::from_secs(60);
+pub const STALL_HOLD: Duration = Duration::from_secs(3);
+/// How long an ask waits in silence (no byte from the Mac since it went out) before it pings its
+/// stream itself, ahead of the heartbeat.
+pub const ASK_PROBE: Duration = Duration::from_secs(1);
+/// How long a stream may stay silent after an ask's own ping before it counts as stalled.
+pub const ASK_STALL: Duration = Duration::from_secs(3);
 /// How often an ask in flight looks at whether its stream stalled too long.
 const TICK: Duration = Duration::from_millis(100);
 
@@ -89,6 +101,8 @@ pub struct Link {
     heartbeat: Duration,
     stall_wait: Duration,
     stall_hold: Duration,
+    ask_probe: Duration,
+    ask_stall: Duration,
     epoch: Instant,
 }
 
@@ -149,6 +163,9 @@ impl Link {
             heartbeat,
             stall_wait,
             stall_hold,
+            // Never slower than the heartbeat's own rule.
+            ask_probe: ASK_PROBE.min(heartbeat),
+            ask_stall: ASK_STALL.min(stall_wait),
             epoch: Instant::now(),
         }
     }
@@ -358,6 +375,7 @@ impl Link {
         loop {
             let (receiver, number, generation) = self.send(make, deadline)?;
             let sent = Instant::now();
+            let sent_ms = ms_since(self.epoch);
             loop {
                 match receiver.recv_timeout(TICK) {
                     Ok(Some(parts)) => return Ok(parts),
@@ -366,6 +384,9 @@ impl Link {
                     Err(RecvTimeoutError::Timeout) => {}
                 }
                 let mut state = self.lock();
+                if sent.elapsed() >= self.ask_probe {
+                    self.probe(&mut state, generation, sent_ms);
+                }
                 // A stream stalled past the hold: neither it nor a new one answered.
                 if Self::held_too_long(&state, generation, self.stall_hold) {
                     state.waiting.remove(&number);
@@ -378,6 +399,44 @@ impl Link {
                     return Err(FetchError::Failed);
                 }
             }
+        }
+    }
+
+    /// An ask sent at `sent_ms` on stream `generation` has waited [`Link::ask_probe`]: when the
+    /// stream brought no byte since, pings it now (once, unless a ping is already out), and marks
+    /// it stalled when it stays silent for [`Link::ask_stall`] after that ping. A Mac that is
+    /// only slow with one file still answers the ping.
+    fn probe(&self, state: &mut State, generation: u64, sent_ms: u64) {
+        let Some(attached) = state
+            .attached
+            .as_mut()
+            .filter(|attached| attached.generation == generation && attached.stalled.is_none())
+        else {
+            return;
+        };
+        let heard = attached.heard.load(Ordering::Acquire);
+        if heard >= sent_ms {
+            return;
+        }
+        let now = ms_since(self.epoch);
+        if attached.pinged != 0 && heard >= attached.pinged {
+            attached.pinged = 0;
+        }
+        if attached.pinged == 0 {
+            let number = self.next.fetch_add(1, Ordering::Relaxed);
+            let sent = Ask::Ping { ask: number }
+                .write(&mut attached.writer)
+                .and_then(|()| attached.writer.flush());
+            if sent.is_err() {
+                state.attached = None;
+                state.dropped = Some(Instant::now());
+                self.changed.notify_all();
+                return;
+            }
+            attached.pinged = now;
+        } else if now.saturating_sub(attached.pinged) >= whole_ms(self.ask_stall) {
+            attached.stalled = Some(Instant::now());
+            self.changed.notify_all();
         }
     }
 

@@ -34,7 +34,8 @@ pub(super) fn list_full(
     dirs: Vec<String>,
 ) -> anyhow::Result<(Listed, Option<CarryFiles>)> {
     let carry = projection_carry(folder);
-    let (set, _) = local::listed(folder, Rules::Copy, None)?;
+    let (mut set, _) = local::listed(folder, Rules::Copy, None)?;
+    local::empty::note(&mut set, folder);
     let listed = from_set(folder, set, dirs, carry.as_ref())?;
     Ok((listed, carry))
 }
@@ -80,6 +81,9 @@ pub(super) fn serve_head(
         answer.pointer("/data/mount_ms").and_then(Value::as_u64),
     );
     stamp_ready(&mut answer, timing, head.manifest.kept_count());
+    // The whole folder is listed behind the head: its list is kept for `sync-status` and Bring
+    // Back once that listing ends (`"whole": false` here says so).
+    super::super::project_left::stamp(&mut answer, &head.left, false);
     print_ready(&answer);
 
     drop(encoded);
@@ -101,7 +105,7 @@ pub(super) fn serve_head(
             {
                 eprintln!("cmux link project: no base for Bring Back: {error:#}");
             }
-            record_listing(name, at, folder, &encoded);
+            record_listing(name, at, folder, &encoded, &full.left);
             Ok((full, carry, encoded, stream))
         })();
         // The old dial can still be blocked reading an ask after the machine switches writers.

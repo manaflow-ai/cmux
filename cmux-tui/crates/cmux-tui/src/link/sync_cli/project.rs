@@ -133,6 +133,8 @@ struct Listed {
     served: Vec<Option<Served>>,
     /// The symlinks kept as symlinks, as a push records them.
     links: BTreeMap<String, super::Linked>,
+    /// What the listing left on this Mac, each path named with why ([`super::project_left`]).
+    left: Value,
     /// The folder, and its device and inode when listed: a file re-listed after a change is
     /// opened below it again, one name at a time ([`super::place::open_beneath`]).
     root: PathBuf,
@@ -705,6 +707,7 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     // Every dial of this server names the folder, so the machine's mount says which it mirrors.
     let _ = SERVED_FOLDER.set(folder.to_string_lossy().into_owned());
     let started = Instant::now();
+    super::project_base::listing_starts();
     // A machine with `projection-extend-v1` mounts a small head first (the root's entries and the
     // harness folders), and the whole folder extends it in place: the chat's start no longer
     // waits on the listing, sending and mounting of every file (cmux#53069).
@@ -753,19 +756,21 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     // start-chat answer does not reach `cloud start-chat --from-folder`'s caller, and the log does
     // (cmuxterm-hq goals/cloud-no-network-wait.md, "Ceiling": is the O(files) cost the listing or the send).
     stamp_ready(&mut answer, timing, listed.manifest.kept_count());
+    super::project_left::stamp(&mut answer, &listed.left, true);
     // Taken before the answer, so the pid [`start`] writes on it is never one without the lock.
     let _lock = hold_lock(&at);
     // What Bring Back plans against (project_back.rs): the manifest this session starts from.
-    record_listing(&name, &at, &folder, &encoded);
+    record_listing(&name, &at, &folder, &encoded, &listed.left);
     print_ready(&answer);
     serve_full(&socket, &name, &at, &folder, &encoded, &listed, (stream, packed));
     Ok(Value::Null)
 }
 
-fn record_listing(name: &str, at: &str, folder: &Path, encoded: &[u8]) {
+fn record_listing(name: &str, at: &str, folder: &Path, encoded: &[u8], left: &Value) {
     if let Err(error) = super::project_back::record(name, at, folder, encoded) {
         eprintln!("cmux link project: cannot keep the manifest for Bring Back: {error:#}");
     }
+    super::project_left::keep(name, left);
 }
 
 /// Logs the start's gate split ([`ready_timing`]) and puts it on the ready answer's data.
@@ -1196,7 +1201,8 @@ fn list(folder: &Path) -> anyhow::Result<Listed> {
 }
 
 fn list_with_carry(folder: &Path, carry: Option<&CarryFiles>) -> anyhow::Result<Listed> {
-    let (set, _) = local::listed(folder, Rules::Copy, None)?;
+    let (mut set, _) = local::listed(folder, Rules::Copy, None)?;
+    local::empty::note(&mut set, folder);
     from_set(folder, set, Vec::new(), carry)
 }
 
@@ -1204,11 +1210,13 @@ fn list_with_carry(folder: &Path, carry: Option<&CarryFiles>) -> anyhow::Result<
 /// the whole folder's listing holds them too) and the carry files when there are some.
 fn from_set(
     folder: &Path,
-    set: local::LocalSet,
+    mut set: local::LocalSet,
     dirs: Vec<String>,
     carry: Option<&CarryFiles>,
 ) -> anyhow::Result<Listed> {
     let home = super::project_kept::tracked_kept(folder, &set);
+    let mut dirs = dirs;
+    dirs.append(&mut set.empty_dirs);
     let root_mtime = std::fs::metadata(folder).map(|meta| mtime_ns(&meta)).unwrap_or(0);
     let mut files: Vec<(String, LocalFile)> = set.files.into_iter().collect();
     if set.git {
@@ -1277,28 +1285,34 @@ fn from_set(
             link: Some(linked.target.clone()),
         });
     }
-    let manifest = if home.is_empty() {
-        Manifest::build(root_mtime, items)?
+    // A pair of names that differ only by case (a case-sensitive volume) costs the pair, not the
+    // projection: the first is listed, the others stay here, said by name.
+    let (manifest, twins) = if home.is_empty() {
+        Manifest::build_leaving_case_twins(root_mtime, items)?
     } else {
         let without = items.clone();
         items.extend(home.iter().map(|kept| kept.item.clone()));
-        match Manifest::build(root_mtime, items) {
-            Ok(mut manifest) => {
+        match Manifest::build_leaving_case_twins(root_mtime, items) {
+            Ok((mut manifest, twins)) => {
                 for kept in &home {
                     if let Some(index) = manifest.resolve(&kept.item.path) {
                         manifest.keep_home(index, kept.why.text())?;
                     }
                 }
-                manifest
+                (manifest, twins)
             }
             // A kept file that no longer fits the listing (its folder became a file since): the
             // folder goes without them, as before.
             Err(error) => {
                 eprintln!("cmux link project: tracked files kept here are not listed: {error:#}");
-                Manifest::build(root_mtime, without)?
+                Manifest::build_leaving_case_twins(root_mtime, without)?
             }
         }
     };
+    for path in &twins {
+        set.skips.note(path, super::skips::Why::CaseTwin);
+    }
+    let left = super::project_left::of(&mut set.skips, std::mem::take(&mut set.skipped));
     let mut served: Vec<Option<Served>> = Vec::new();
     served.resize_with(manifest.len(), || None);
     for (relative, file) in kept {
@@ -1309,7 +1323,14 @@ fn from_set(
         }
     }
     let root_identity = std::fs::metadata(folder).ok().map(|meta| (meta.dev(), meta.ino()));
-    Ok(Listed { manifest, served, links: set.links, root: folder.to_path_buf(), root_identity })
+    Ok(Listed {
+        manifest,
+        served,
+        links: set.links,
+        left,
+        root: folder.to_path_buf(),
+        root_identity,
+    })
 }
 
 /// Builds the carry files for the default-on projection swap. The live git probes make carry

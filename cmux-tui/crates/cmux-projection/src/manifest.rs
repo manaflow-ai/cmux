@@ -116,17 +116,49 @@ impl Manifest {
         Self::build_with(root_mtime_ns, items, Case::Insensitive)
     }
 
+    /// [`Manifest::build`] of a folder on a disk that tells names apart by case, where two of
+    /// them can differ by case alone: the first of such names (in `items`' order) is listed, and
+    /// every later path that needs another spelling at the same place is left out and returned.
+    /// A listing holds one of them (a Mac's disk does, and a machine refuses a listing with
+    /// both), so one pair no longer makes the whole folder unlistable.
+    pub fn build_leaving_case_twins(
+        root_mtime_ns: i64,
+        items: Vec<Item>,
+    ) -> anyhow::Result<(Self, Vec<String>)> {
+        let mut left = Vec::new();
+        let manifest = Self::build_inner(root_mtime_ns, items, Case::Insensitive, Some(&mut left))?;
+        Ok((manifest, left))
+    }
+
     /// Builds a manifest with the source filesystem's case policy.
     pub fn build_with(root_mtime_ns: i64, items: Vec<Item>, case: Case) -> anyhow::Result<Self> {
+        Self::build_inner(root_mtime_ns, items, case, None)
+    }
+
+    fn build_inner(
+        root_mtime_ns: i64,
+        items: Vec<Item>,
+        case: Case,
+        mut twins: Option<&mut Vec<String>>,
+    ) -> anyhow::Result<Self> {
         let mut root =
             Node { kind: Some(Kind::Dir), mode: 0o755, mtime_ns: root_mtime_ns, ..Node::default() };
-        for item in items {
+        'items: for item in items {
             let names = split(&item.path)?;
             let (last, above) = names.split_last().ok_or_else(|| anyhow::anyhow!("empty path"))?;
             let mut at = &mut root;
             for name in above {
-                if case == Case::Insensitive {
-                    ensure_case_unique(&mut at.folded_names, name, &item.path)?;
+                if case == Case::Insensitive
+                    && let Err(error) = ensure_case_unique(&mut at.folded_names, name, &item.path)
+                {
+                    // Every folder above the name that collides is one an earlier path made.
+                    match twins.as_deref_mut() {
+                        Some(twins) => {
+                            twins.push(item.path);
+                            continue 'items;
+                        }
+                        None => return Err(error),
+                    }
                 }
                 anyhow::ensure!(
                     matches!(at.kind, None | Some(Kind::Dir)),
@@ -144,8 +176,16 @@ impl Manifest {
                 "{} is below a file",
                 item.path
             );
-            if case == Case::Insensitive {
-                ensure_case_unique(&mut at.folded_names, last, &item.path)?;
+            if case == Case::Insensitive
+                && let Err(error) = ensure_case_unique(&mut at.folded_names, last, &item.path)
+            {
+                match twins.as_deref_mut() {
+                    Some(twins) => {
+                        twins.push(item.path);
+                        continue 'items;
+                    }
+                    None => return Err(error),
+                }
             }
             let node = at.children.entry((*last).to_owned()).or_default();
             anyhow::ensure!(

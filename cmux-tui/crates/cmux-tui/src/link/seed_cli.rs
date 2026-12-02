@@ -749,7 +749,12 @@ fn projected(answer: &Value) -> Pushed {
         bundle_bytes: 0,
         head: None,
         work: None,
-        skipped_files: Value::Array(Vec::new()),
+        // What the projection's listing left on this Mac (`left_behind` in `projected` has the
+        // counts, and says whether the whole folder was listed yet).
+        skipped_files: answer
+            .pointer("/data/left_behind/files")
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Vec::new())),
         copy: None,
         fallback: None,
         filling: false,

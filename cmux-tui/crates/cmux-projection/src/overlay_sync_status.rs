@@ -192,6 +192,32 @@ impl Overlay {
         self.cached_of((id, WHOLE), entry.size)
     }
 
+    /// SHA-256 of the bytes this machine holds of the Mac's file at `path` (the listing's
+    /// version, or the one the Mac re-listed): what the machine's edit of it started from. None
+    /// when `path` is no file of the listing or the cache and the content store do not hold all
+    /// of it. Never a fetch: Bring Back asks this of the few files whose change time moved on
+    /// the Mac while their size and modification time stayed (`projection.bases`).
+    #[must_use]
+    pub fn base_digest(&self, path: &str) -> Option<[u8; 32]> {
+        use sha2::Digest as _;
+        let id = self.manifest.resolve(path)?;
+        if self.manifest.entry(id)?.kind != Kind::File {
+            return None;
+        }
+        let (stat, _) = self.stat_of(id)?;
+        if !self.held_here(id, stat.size) {
+            return None;
+        }
+        let mut hasher = sha2::Sha256::new();
+        let mut total = 0u64;
+        for key in Self::keys_of(id, stat.size) {
+            let bytes = self.cached(key)?;
+            total = total.saturating_add(bytes.len() as u64);
+            hasher.update(&bytes);
+        }
+        (total == stat.size).then(|| hasher.finalize().into())
+    }
+
     /// Bytes the bulk copy moved since this overlay opened.
     #[must_use]
     pub fn bulk_moved_bytes(&self) -> u64 {
