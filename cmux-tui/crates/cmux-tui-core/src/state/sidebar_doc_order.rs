@@ -28,8 +28,6 @@ pub(crate) struct DocumentOrder {
     ids: Vec<String>,
     machine_start: usize,
     archived_start: Option<usize>,
-    /// The ids the document places under a group (nested groups' members too).
-    grouped: HashSet<String>,
 }
 
 /// The document order, or `None` when the store has no document.
@@ -47,16 +45,13 @@ pub(crate) fn order_in(doc: &Doc, local: &str) -> DocumentOrder {
     let mut seen = HashSet::new();
     let mut machine_start = None;
     let mut archived_start = None;
-    let mut grouped = HashSet::new();
-    let mut push = |ids: &mut Vec<String>, item: &Item| -> Option<String> {
+    let mut push = |ids: &mut Vec<String>, item: &Item| {
         if let Some(reference) = item.body.workspace()
             && reference.session_id == local
             && seen.insert(reference.workspace_id.clone())
         {
             ids.push(reference.workspace_id.clone());
-            return Some(reference.workspace_id.clone());
         }
-        None
     };
     for section in doc.sections() {
         let own = section.kind.machine() == Some(local);
@@ -81,9 +76,7 @@ pub(crate) fn order_in(doc: &Doc, local: &str) -> DocumentOrder {
                         groups.pop();
                         continue;
                     };
-                    if let Some(id) = push(&mut ids, member) {
-                        grouped.insert(id);
-                    }
+                    push(&mut ids, member);
                     if member.body.is_group() {
                         groups.push(doc.list(&section.id, Some(member.id.as_str())));
                     }
@@ -92,25 +85,13 @@ pub(crate) fn order_in(doc: &Doc, local: &str) -> DocumentOrder {
         }
     }
     let machine_start = machine_start.unwrap_or(ids.len());
-    DocumentOrder { ids, machine_start, archived_start, grouped }
+    DocumentOrder { ids, machine_start, archived_start }
 }
 
 impl DocumentOrder {
     /// This machine's workspace ids in display order.
     pub(crate) fn ids(&self) -> &[String] {
         &self.ids
-    }
-
-    /// How many of [`Self::ids`] come before this machine's own section: the document's Pinned
-    /// section (`list-workspaces {window}` keeps them in every window).
-    pub(crate) fn pinned_end(&self) -> usize {
-        self.machine_start
-    }
-
-    /// Whether the document places workspace `id` under a group (Group by Folder leaves group
-    /// members in their groups and buckets only the loose rows).
-    pub(crate) fn is_grouped(&self, id: &str) -> bool {
-        self.grouped.contains(id)
     }
 }
 

@@ -12,7 +12,6 @@ fn listed(active: &str) -> (Vec<Value>, DocumentOrder) {
         ids: vec!["a".into(), "z".into()],
         machine_start: 0,
         archived_start: Some(1),
-        grouped: Default::default(),
     };
     let workspaces =
         ["z", "new", "a"].map(|id| json!({ "id": id, "active": id == active })).to_vec();
