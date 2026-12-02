@@ -198,22 +198,22 @@ struct TerminalComputerUsePreviewTests {
         #expect(card.isHidden, "no chip")
     }
 
-    @Test func cursorUsesKiteGradientGlidesAndRipplesOnClick() {
+    @Test func cursorIsTheSharedAgentCursorAndGlidesAndRipplesOnClick() {
         let card = TerminalComputerUsePreview()
         #expect(card.movable, "dragging and controls are on by default")
         card.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
         card.show(Self.card())
-        #expect(!card.cursor.isHidden)
-        #expect(card.cursor.colors?.count == 3, "three-stop cmux NEXT Computer Use kite gradient")
-        #expect(card.cursor.position == CGPoint(x: 100, y: 75))
+        #expect(!card.agentCursor.root.isHidden)
+        #expect(card.agentCursor.root.superlayer != nil, "the shared agent cursor draws in the card")
+        #expect(card.cursorTip == CGPoint(x: 100, y: 75))
         var moved = Self.card()
         moved.pointer = CGPoint(x: 0.75, y: 0.5)
         moved.clicks = 3
         card.show(moved)
-        #expect(card.cursor.position == CGPoint(x: 150, y: 50))
+        #expect(card.cursorTip == CGPoint(x: 150, y: 50))
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            #expect(card.cursor.animation(forKey: "glide") != nil)
-            #expect(card.ripple.animation(forKey: "click") != nil)
+            #expect(card.agentCursor.body.animation(forKey: "glide") != nil)
+            #expect(card.agentCursor.root.sublayers?.contains { $0.animation(forKey: "ripple") != nil } == true)
         }
     }
 }

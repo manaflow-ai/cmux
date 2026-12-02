@@ -79,7 +79,7 @@ struct AgentCursorTagLinkTests {
         #expect(shown.map(\.label) == ["a201 · cursor-gallery", "Chief · Home"])
         #expect(shown.map(\.help) == ["Go to cursor-gallery", "Go to Home"])
         let cursor = try #require(stack.host.cursorLayer(for: "s1"))
-        #expect(shown[0].frame == cursor.nameTag.frame.offsetBy(dx: 100, dy: 100), "the tag's frame in the cursor layer")
+        #expect(shown[0].frame == cursor.tagFrame.offsetBy(dx: 100, dy: 100), "the tag's frame in the cursor layer")
     }
 
     @Test func aClickOnTheTagGoesToTheAgentsTab() {
@@ -115,12 +115,12 @@ struct AgentCursorTagLinkTests {
         links.note(Self.agent, agent: "a201", session: "s1")
         stack.host.apply(.place(session: "s1", point: CGPoint(x: 100, y: 100)))
         let cursor = try #require(stack.host.cursorLayer(for: "s1"))
-        let resting = cursor.nameTag.backgroundColor
+        let resting = cursor.tagFill
         tags.hoverAgentCursorTag("s1")
         #expect(cursor.isTagHighlighted)
-        #expect(cursor.nameTag.backgroundColor != resting)
+        #expect(cursor.tagFill != resting)
         tags.hoverAgentCursorTag(nil)
         #expect(!cursor.isTagHighlighted)
-        #expect(cursor.nameTag.backgroundColor == resting)
+        #expect(cursor.tagFill == resting)
     }
 }
