@@ -136,7 +136,7 @@ const SidebarRows = memo(function SidebarRows({
                         if (chat.local && chat.sessionId) onSelect(chat.sessionId);
                       }}
                     >
-                      <SessionMark icon={session?.icon} agent={session?.harness ?? chat.harness} size={16} />
+                      <SessionMark icon={session?.icon} agent={session?.harness ?? chat.harness} size={16} tint />
                       <span>{title}</span>
                     </button>
                   )}
@@ -161,7 +161,7 @@ const SidebarRows = memo(function SidebarRows({
               aria-current={row.sessionId === selected ? "page" : undefined}
               onClick={() => onSelect(row.sessionId)}
             >
-              <SessionMark icon={row.icon} agent={row.harness} size={16} />
+              <SessionMark icon={row.icon} agent={row.harness} size={16} tint />
               <span>{sessionTitle(row, t)}</span>
             </button>
           )}

@@ -10,6 +10,7 @@ import { useSyncExternalStore } from "react";
 
 export const STREAMING_STYLE_KEY = "agentPane.display.streaming";
 export type StreamingStyle = "words" | "lines" | "instant";
+export const STREAMING_STYLES: readonly StreamingStyle[] = ["words", "lines", "instant"];
 export const DEFAULT_STREAMING_STYLE: StreamingStyle = "words";
 
 export const isStreamingStyle = (value: unknown): value is StreamingStyle =>

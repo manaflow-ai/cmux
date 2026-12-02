@@ -283,7 +283,7 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-chat-index", "c
 [[area]]
 name = "Agent chat transcript (web)"
 paths = ["webviews/src/agent-session"]
-benches = ["webviews/bench/transcript-*.bench.ts", "webviews/bench/chat-*.bench.ts", "webviews/bench/million-event-chat.bench.ts", "snappy", "typing", "pane-resize-drag", "webviews/bench/thread-rail-hover.bench.ts"]
+benches = ["webviews/bench/transcript-*.bench.ts", "webviews/bench/chat-*.bench.ts", "webviews/bench/million-event-chat.bench.ts", "snappy", "typing", "pane-resize-drag"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/agent-session"]
 # A count, not a time (RFD 0225 gap 5): the same verdict on any runner.
 budget = "at 100,000 transcript rows: a streamed token makes at most 4 drawn rows new and reuses every turn before the live one"
@@ -318,9 +318,9 @@ run = ["cd webviews && bun bench/project-picker-open.bench.ts 3 1000,10000"]
 
 [[area]]
 name = "Session list readers"
-paths = ["webviews/src/agent-session/acpmux/sessionList.ts", "webviews/src/agent-session/acpmux/sessionIndex.ts", "webviews/src/agent-session/acpmux/session-list", "webviews/src/agent-session/acpmux/steerQueue", "webviews/src/agent-session/acpmux/dotGrid", "webviews/src/agent-session/acpmux/ChiefDock.tsx", "webviews/src/agent-session/acpmux/homeListsModel.ts", "webviews/src/agent-session/acpmux/newtab/recentProject.ts", "webviews/src/agent-session/acpmux/sessionReaders.ts"]
+paths = ["webviews/src/agent-session/acpmux/sessionList.ts", "webviews/src/agent-session/acpmux/sessionIndex.ts", "webviews/src/agent-session/acpmux/session-list", "webviews/src/agent-session/acpmux/steerQueue", "webviews/src/agent-session/acpmux/dotGrid", "webviews/src/agent-session/acpmux/ChiefDock.tsx", "webviews/src/agent-session/acpmux/homeListsModel.ts", "webviews/src/agent-session/acpmux/newtab/recentProject.ts"]
 benches = ["webviews/bench/session-store-change.bench.ts", "webviews/bench/session-scale-typing.bench.ts", "webviews/bench/session-change-cpu.bench.ts"]
-tests = ["bash scripts/ci/run-webviews-tests.sh sessionListCost.test sessionListGrowth.test session-list/ dotGrid/ ChiefDock.test HomeLists.test session-readers-dsa.test"]
+tests = ["bash scripts/ci/run-webviews-tests.sh sessionListCost.test sessionListGrowth.test session-list/ dotGrid/ ChiefDock.test HomeLists.test"]
 
 [[area]]
 name = "Model picker search"
@@ -365,8 +365,6 @@ situations = ["main-thread"]
 benches = ["LayoutDragBench", "PaneMotionBench"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter 'LayoutIncrementalBoundTests|LayoutDragBench|DividerCursorNoRegionRebuildTests'"]
 
-# RFD 0199 section 10 also names a `terminal-find-long-history` bench and a `run` with `budget_s`: not on main yet
-# (libghostty-vt needs zig on Linux); add them here when the bench lands.
 [[area]]
 name = "Terminal core (Rust)"
 paths = ["cmux-tui/crates/ghostty-vt", "cmux-tui/crates/cmux-terminal-find", "cmux-tui/crates/cmux-terminal-projection"]
@@ -391,8 +389,6 @@ benches = []
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p ghostty-vt a_long_history_page_looks_up_each_page_not_each_row"]
 budget = "under 1,024 row lookups per 8,192-row scrollback page"
 
-# RFD 0199 section 9 adds `GlobalSearchScaleTests` (CmuxNextAppTests) to this area's tests: not on main yet. When it lands,
-# add "swift test --package-path Packages/macOS/CmuxNext --filter GlobalSearchScaleTests" here.
 [[area]]
 name = "Palette and omnibar"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextPalette"]
@@ -1027,10 +1023,6 @@ paths = [".github/cloud-harness-matrix/**"]
 [[unit]]
 name = "github:cloud-machine-count-probe"
 paths = [".github/cloud-machine-count-probe/**"]
-
-[[unit]]
-name = "github:cloud-prod-test-sweep"
-paths = [".github/cloud-prod-test-sweep/**"]
 
 [[unit]]
 name = "github:cloud-staging-test-sweep"
@@ -2814,12 +2806,12 @@ paths = ["Prototypes/UiLayerHost/**"]
 tests = ["swift test --package-path Prototypes/UiLayerHost"]
 
 [[unit]]
-name = "swift:UiAccountsHost"
-paths = ["Prototypes/UiLayerHost/Sources/UiAccountsHost/**"]
-
-[[unit]]
 name = "swift:UiActionsHost"
 paths = ["Prototypes/UiLayerHost/Sources/UiActionsHost/**"]
+
+[[unit]]
+name = "swift:UiAccountsHost"
+paths = ["Prototypes/UiLayerHost/Sources/UiAccountsHost/**"]
 
 [[unit]]
 name = "swift:UiAgentPaneHost"
@@ -2950,10 +2942,6 @@ name = "ci:proof-record"
 paths = ["ci/proof-record/**"]
 
 [[unit]]
-name = "ci:steps.d"
-paths = ["ci/steps.d/**"]
-
-[[unit]]
 name = "node:clients/ts/cloud"
 paths = ["clients/ts/cloud/**"]
 tests = ["npm test --prefix clients/ts/cloud"]
@@ -3007,10 +2995,6 @@ paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDiff/**"]
 [[unit]]
 name = "swift:CmuxMobileFeed"
 paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/**"]
-
-[[unit]]
-name = "swift:CmuxMobileLaunchClock"
-paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLaunchClock/**"]
 
 [[unit]]
 name = "swift:CmuxMobileLinkFFI"
@@ -3626,8 +3610,8 @@ dependents = ["cmux-remote", "cmux-tui", "cmux-tui-lib"]
 [[unit]]
 name = "rust:cmux-build-space"
 paths = ["cmux-tui/crates/cmux-build-space/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-build-space", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-cloud-api -p cmux-cloud-client -p cmux-cloud-environment -p cmux-hub-host -p cmux-server -p cmux-tui -p cmux-tui-core -p cmux-tui-lib", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-host -p cmux-mobile-link"]
-dependents = ["acpmux", "cmux-cloud-api", "cmux-cloud-client", "cmux-cloud-environment", "cmux-hub-host", "cmux-mobile-host", "cmux-mobile-link", "cmux-server", "cmux-tui", "cmux-tui-core", "cmux-tui-lib"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-build-space", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-cloud-api -p cmux-cloud-client -p cmux-cloud-environment -p cmux-server -p cmux-tui -p cmux-tui-core -p cmux-tui-lib", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-host -p cmux-mobile-link"]
+dependents = ["acpmux", "cmux-cloud-api", "cmux-cloud-client", "cmux-cloud-environment", "cmux-mobile-host", "cmux-mobile-link", "cmux-server", "cmux-tui", "cmux-tui-core", "cmux-tui-lib"]
 
 [[unit]]
 name = "rust:cmux-bundle"
@@ -3814,8 +3798,8 @@ dependents = ["cmux-tui", "cmux-tui-lib"]
 [[unit]]
 name = "rust:cmux-daemon-conn-core"
 paths = ["cmux-tui/crates/cmux-daemon-conn-core/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-daemon-conn-core", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-lib"]
-dependents = ["cmux-app-ffi", "cmux-tui-lib"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-daemon-conn-core", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
+dependents = ["cmux-app-ffi"]
 
 [[unit]]
 name = "rust:cmux-daemon-launch-core"
@@ -3849,8 +3833,8 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-duress"]
 [[unit]]
 name = "rust:cmux-egress"
 paths = ["cmux-tui/crates/cmux-egress/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-egress", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p chatmux-relay -p cmux-autocloud -p cmux-browser-sync -p cmux-cloud-api -p cmux-cloud-client -p cmux-cloud-environment -p cmux-git-cache -p cmux-no-checkout -p cmux-projection -p cmux-server -p cmux-session-cloud -p cmux-stack-auth -p cmux-tailnet -p cmux-tui -p cmux-tui-cloud-conversations -p cmux-tui-core -p cmux-tui-lib -p cmux-weft", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-host -p cmux-mobile-link"]
-dependents = ["acpmux", "chatmux-relay", "cmux-autocloud", "cmux-browser-sync", "cmux-cloud-api", "cmux-cloud-client", "cmux-cloud-environment", "cmux-git-cache", "cmux-mobile-host", "cmux-mobile-link", "cmux-no-checkout", "cmux-projection", "cmux-server", "cmux-session-cloud", "cmux-stack-auth", "cmux-tailnet", "cmux-tui", "cmux-tui-cloud-conversations", "cmux-tui-core", "cmux-tui-lib", "cmux-weft"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-egress", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p chatmux-relay -p cmux-autocloud -p cmux-browser-sync -p cmux-cloud-api -p cmux-cloud-client -p cmux-cloud-environment -p cmux-git-cache -p cmux-no-checkout -p cmux-projection -p cmux-server -p cmux-session-cloud -p cmux-stack-auth -p cmux-tailnet -p cmux-tui -p cmux-tui-cloud-conversations -p cmux-tui-core -p cmux-tui-lib -p cmux-vm-pool -p cmux-weft", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-host -p cmux-mobile-link"]
+dependents = ["acpmux", "chatmux-relay", "cmux-autocloud", "cmux-browser-sync", "cmux-cloud-api", "cmux-cloud-client", "cmux-cloud-environment", "cmux-git-cache", "cmux-mobile-host", "cmux-mobile-link", "cmux-no-checkout", "cmux-projection", "cmux-server", "cmux-session-cloud", "cmux-stack-auth", "cmux-tailnet", "cmux-tui", "cmux-tui-cloud-conversations", "cmux-tui-core", "cmux-tui-lib", "cmux-vm-pool", "cmux-weft"]
 
 [[unit]]
 name = "rust:cmux-embed"
@@ -4255,6 +4239,12 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-phone-page", "c
 dependents = ["cmux-mobile-host", "cmux-tui", "cmux-tui-lib"]
 
 [[unit]]
+name = "rust:cmux-place-cost"
+paths = ["cmux-tui/crates/cmux-place-cost/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-place-cost", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux"]
+dependents = ["acpmux"]
+
+[[unit]]
 name = "rust:cmux-pool-pod"
 paths = ["cmux-tui/crates/cmux-pool-pod/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-pool-pod", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux"]
@@ -4287,8 +4277,8 @@ dependents = ["cmux-mobile-link", "cmux-remote", "cmux-tui", "cmux-tui-lib"]
 [[unit]]
 name = "rust:cmux-pty"
 paths = ["cmux-tui/crates/cmux-pty/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-pty", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p chatmux-relay -p cmux-remote -p cmux-terminal-host-protocol -p cmux-tui -p cmux-tui-core -p cmux-tui-lib -p cmux-tui-platform"]
-dependents = ["acpmux", "chatmux-relay", "cmux-remote", "cmux-terminal-host-protocol", "cmux-tui", "cmux-tui-core", "cmux-tui-lib", "cmux-tui-platform"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-pty", "cargo test --manifest-path cmux-tui/Cargo.toml -p chatmux-relay -p cmux-remote -p cmux-terminal-host-protocol -p cmux-tui -p cmux-tui-core -p cmux-tui-lib -p cmux-tui-platform"]
+dependents = ["chatmux-relay", "cmux-remote", "cmux-terminal-host-protocol", "cmux-tui", "cmux-tui-core", "cmux-tui-lib", "cmux-tui-platform"]
 
 [[unit]]
 name = "rust:cmux-rd-core"
@@ -4329,8 +4319,8 @@ dependents = ["cmux-codecs", "cmux-hub-host", "cmux-mobile-host", "cmux-mobile-l
 [[unit]]
 name = "rust:cmux-rd-screen"
 paths = ["cmux-tui/crates/cmux-rd-screen/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-rd-screen", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-layout-reducer-ffi", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-mobile-ffi -p cmux-rd-screen-ffi -p cmux-screen-stream", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link-ffi"]
-dependents = ["cmux-layout-reducer-ffi", "cmux-mobile-ffi", "cmux-mobile-link-ffi", "cmux-rd-screen-ffi", "cmux-screen-stream"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-rd-screen", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-layout-reducer-ffi", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-mobile-ffi -p cmux-rd-screen-ffi", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link-ffi"]
+dependents = ["cmux-layout-reducer-ffi", "cmux-mobile-ffi", "cmux-mobile-link-ffi", "cmux-rd-screen-ffi"]
 
 [[unit]]
 name = "rust:cmux-rd-screen-ffi"
@@ -4402,8 +4392,8 @@ dependents = ["acpmux", "cmux-app-ffi", "cmux-host", "cmux-tui", "cmux-tui-lib"]
 [[unit]]
 name = "rust:cmux-scope"
 paths = ["cmux-tui/crates/cmux-scope/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-scope", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p acpmux-core -p acpmux-tui -p cmux-autocloud -p cmux-build-space -p cmux-egress -p cmux-fault -p cmux-git-cache -p cmux-hop-relay -p cmux-no-checkout -p cmux-relay -p cmux-remote -p cmux-tailnet-front -p cmux-tui -p cmux-tui-core -p cmux-tui-lib -p cmux-vault-egress"]
-dependents = ["acpmux", "acpmux-core", "acpmux-tui", "cmux-autocloud", "cmux-build-space", "cmux-egress", "cmux-fault", "cmux-git-cache", "cmux-hop-relay", "cmux-no-checkout", "cmux-relay", "cmux-remote", "cmux-tailnet-front", "cmux-tui", "cmux-tui-core", "cmux-tui-lib", "cmux-vault-egress"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-scope", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p acpmux-core -p acpmux-tui -p cmux-autocloud -p cmux-build-space -p cmux-egress -p cmux-fault -p cmux-git-cache -p cmux-hop-relay -p cmux-no-checkout -p cmux-tailnet-front -p cmux-tui -p cmux-tui-lib -p cmux-vault-egress"]
+dependents = ["acpmux", "acpmux-core", "acpmux-tui", "cmux-autocloud", "cmux-build-space", "cmux-egress", "cmux-fault", "cmux-git-cache", "cmux-hop-relay", "cmux-no-checkout", "cmux-tailnet-front", "cmux-tui", "cmux-tui-lib", "cmux-vault-egress"]
 
 [[unit]]
 name = "rust:cmux-screen-stream"
@@ -4539,8 +4529,8 @@ dependents = ["acpmux", "cmux-mobile-tailnet", "cmux-tui", "cmux-tui-lib"]
 [[unit]]
 name = "rust:cmux-tailnet-local"
 paths = ["cmux-tui/crates/cmux-tailnet-local/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tailnet-local", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-remote", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-host"]
-dependents = ["acpmux", "cmux-mobile-host", "cmux-remote"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tailnet-local", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-remote"]
+dependents = ["acpmux", "cmux-remote"]
 
 [[unit]]
 name = "rust:cmux-tasks"
@@ -4619,11 +4609,6 @@ name = "rust:cmux-theme-tokens"
 paths = ["cmux-tui/crates/cmux-theme-tokens/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-theme-tokens", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-config -p cmux-customize -p cmux-design-core -p cmux-tui -p cmux-tui-core -p cmux-tui-lib"]
 dependents = ["cmux-config", "cmux-customize", "cmux-design-core", "cmux-tui", "cmux-tui-core", "cmux-tui-lib"]
-
-[[unit]]
-name = "rust:cmux-tier-caps"
-paths = ["cmux-tui/crates/cmux-tier-caps/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tier-caps"]
 
 [[unit]]
 name = "rust:cmux-transcript-view"
@@ -4716,8 +4701,8 @@ dependents = ["acpmux", "cmux-host", "cmux-remote", "cmux-server", "cmux-tui-cor
 [[unit]]
 name = "rust:cmux-unix-socket"
 paths = ["cmux-tui/crates/cmux-unix-socket/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-unix-socket", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p chatmux-relay -p cmux-agent-pane-policy -p cmux-hop-relay -p cmux-host -p cmux-link -p cmux-remote -p cmux-server-core -p cmux-tui -p cmux-tui-core -p cmux-tui-lib -p cmux-tui-platform"]
-dependents = ["acpmux", "chatmux-relay", "cmux-agent-pane-policy", "cmux-hop-relay", "cmux-host", "cmux-link", "cmux-remote", "cmux-server-core", "cmux-tui", "cmux-tui-core", "cmux-tui-lib", "cmux-tui-platform"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-unix-socket", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p chatmux-relay -p cmux-agent-pane-policy -p cmux-host -p cmux-link -p cmux-remote -p cmux-server-core -p cmux-tui -p cmux-tui-core -p cmux-tui-lib -p cmux-tui-platform"]
+dependents = ["acpmux", "chatmux-relay", "cmux-agent-pane-policy", "cmux-host", "cmux-link", "cmux-remote", "cmux-server-core", "cmux-tui", "cmux-tui-core", "cmux-tui-lib", "cmux-tui-platform"]
 
 [[unit]]
 name = "rust:cmux-update-prewarm-core"
@@ -4768,6 +4753,12 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-view-rows", "ca
 dependents = ["acpmux-tui", "cmux-tui", "cmux-tui-lib"]
 
 [[unit]]
+name = "rust:cmux-vm-pool"
+paths = ["cmux-tui/crates/cmux-vm-pool/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-vm-pool", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui -p cmux-tui-lib"]
+dependents = ["cmux-tui", "cmux-tui-lib"]
+
+[[unit]]
 name = "rust:cmux-vnc"
 paths = ["cmux-tui/crates/cmux-vnc/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-vnc", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-layout-reducer-ffi", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link-ffi", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-rd-screen-ffi -p cmux-tui -p cmux-tui-lib"]
@@ -4812,17 +4803,6 @@ name = "rust:cmux-window-rules"
 paths = ["cmux-tui/crates/cmux-window-rules/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-window-rules", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-closed-tabs", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-launch-shell -p cmux-layout-reducer-ffi", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link-ffi"]
 dependents = ["cmux-app-closed-tabs", "cmux-launch-shell", "cmux-layout-reducer-ffi", "cmux-mobile-link-ffi"]
-
-[[unit]]
-name = "rust:cmux-wire-lockstep"
-paths = ["cmux-tui/crates/cmux-wire-lockstep/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wire-lockstep", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-remote -p cmux-remote-protocol -p cmux-transport", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link"]
-dependents = ["acpmux", "cmux-mobile-link", "cmux-remote", "cmux-remote-protocol", "cmux-transport"]
-
-[[unit]]
-name = "rust:cmux-workspace-hack"
-paths = ["cmux-tui/crates/cmux-workspace-hack/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-workspace-hack"]
 
 [[unit]]
 name = "rust:cmux-worktree-care"
@@ -5016,10 +4996,6 @@ paths = ["docs/findings/**"]
 [[unit]]
 name = "docs:investigations"
 paths = ["docs/investigations/**"]
-
-[[unit]]
-name = "docs:lifecycle"
-paths = ["docs/lifecycle/**"]
 
 [[unit]]
 name = "docs:mdm"
@@ -5837,10 +5813,6 @@ paths = ["scripts/cmux-next/rust-change-class/**"]
 tests = ["cargo test --manifest-path scripts/cmux-next/rust-change-class/Cargo.toml"]
 
 [[unit]]
-name = "scripts:dev"
-paths = ["scripts/dev/**"]
-
-[[unit]]
 name = "scripts:dev-profiles"
 paths = ["scripts/dev-profiles/**"]
 
@@ -5888,10 +5860,6 @@ tests = ["cargo test --manifest-path scripts/journeys/tui-kit/rust/Cargo.toml"]
 [[unit]]
 name = "scripts:lib"
 paths = ["scripts/lib/**"]
-
-[[unit]]
-name = "scripts:lifecycle"
-paths = ["scripts/lifecycle/**"]
 
 [[unit]]
 name = "scripts:live-code"
@@ -6520,10 +6488,6 @@ paths = ["first-party-apps/*"]
 [[unit]]
 name = "github:(top level)"
 paths = [".github/*"]
-
-[[unit]]
-name = "plans:(top level)"
-paths = ["plans/*"]
 
 [[unit]]
 name = "skills:(top level)"

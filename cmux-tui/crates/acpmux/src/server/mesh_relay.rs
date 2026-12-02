@@ -486,8 +486,6 @@ async fn heartbeats(
     let mut last_covered = 0u64;
     let mut budget = BeatBudget::default();
     let mut book_read = BookRead::default();
-    // How many sessions the hub takes in one heartbeat: its last reply's bound, else an old hub's.
-    let mut session_limit = crate::mesh::MAX_HEARTBEAT_SESSIONS;
     loop {
         if hub_ended(&hub) {
             break;
@@ -498,7 +496,7 @@ async fn heartbeats(
         let requested = std::mem::replace(&mut last_covered, covered) < covered;
         let sessions = match hub.upgrade() {
             Some(_) if refusals.inbox.load(Ordering::SeqCst) => Vec::new(),
-            Some(hub) => hub.mesh_rows_up_to(session_limit).await,
+            Some(hub) => hub.mesh_rows().await,
             None => break,
         };
         let health = match hub.upgrade() {
@@ -540,7 +538,6 @@ async fn heartbeats(
                         }
                     }
                     backoff.reset();
-                    session_limit = crate::mesh::heartbeat_session_limit(reply.max_sessions);
                     if !reply.daemon_id.is_empty() {
                         daemon.send_if_modified(|d| {
                             let new = d.as_deref() != Some(reply.daemon_id.as_str());
@@ -1095,17 +1092,6 @@ fn without_unsent_answer(mut params: serde_json::Value, message: &InMessage) -> 
     params
 }
 
-/// The machine a `move_out` asked with `to: "local"` moves the chat to: the asker, as the hub
-/// stamped it (its daemon key, and its host when the stamp names one), the shape
-/// `transfer_hub {resolve}` answers.
-fn local_move_target(key: &str, host: Option<&str>) -> serde_json::Value {
-    let mut machine = serde_json::json!({"daemonId": key});
-    if let Some(host) = host.filter(|h| !h.is_empty()) {
-        machine["host"] = serde_json::Value::String(host.to_owned());
-    }
-    machine
-}
-
 async fn run_control(
     hub: &Arc<Hub>,
     message: &InMessage,
@@ -1150,15 +1136,11 @@ async fn run_control(
             Ok(args) => args,
             Err(why) => return Some(Ack::refused(why)),
         };
-        // Only the hub's authenticated sender stamp identifies the requesting machine, and it is
-        // the target as stamped: no read of this daemon's machine list (`move_out`).
-        let sender = if args.to.eq_ignore_ascii_case("local") {
+        // Only the hub's authenticated sender stamp identifies the requesting machine.
+        if args.to.eq_ignore_ascii_case("local") {
             args.to = message.from.daemon_id.clone()?;
-            Some(local_move_target(&args.to, message.from.host.as_deref()))
-        } else {
-            None
-        };
-        let result = crate::cli::run::session_move::move_out(hub, args, sender).await;
+        }
+        let result = crate::cli::run::session_move::move_out(hub, args).await;
         return Some(match result {
             Ok(result) => Ack::answered(&message.message_id, result.to_string()),
             Err(error) => Ack::refused(format!("{error:#}")),
@@ -1756,7 +1738,7 @@ fn names_no_sender(message: &InMessage) -> bool {
 /// default, and the person's own machine prompting their own session is a turn, as a send from
 /// this machine is (`acpmux send B/NAME`, own-machines e2e prompt-reply, 2026-11-05).
 fn team_delivery(message: &InMessage, own_user: Option<&str>) -> bool {
-    if message.to.team_address.is_some() || message.from.cloud_machine {
+    if message.to.team_address.is_some() {
         return true;
     }
     if message.start_work.is_none() {

@@ -59,10 +59,9 @@ The published path spends one artifact-list call, one page of this workflow's ru
 (its job list, rerun, marker deletion): 2+3N when candidates are on that page. A candidate missing from the page gets one
 bounded run-by-id read, so the fallback is still fixed per candidate and never walks the repository's run history.
 
-usage: cmux_tui_tree_handoff.py --repo OWNER/NAME --run-id ID --key KEY --fault-result RESULT [--published]
+usage: cmux_tui_tree_handoff.py --repo OWNER/NAME --run-id ID --key KEY [--published]
 Needs GH_TOKEN with actions: write (job logs are read with actions access).
 GH_TOKEN_SPARE, optional: a second token with actions: write and its own rate limit.
-A call refused by the API limit that resets within HANDOFF_WAIT_MAX_S is waited out once (QUOTA_WAIT_RETRY).
 """
 from __future__ import annotations
 
@@ -98,17 +97,6 @@ ADOPT_JOB_NAME = "write the commit manifest from the published tree"
 ADOPT_JOB_RAN = frozenset({"success", "failure"})
 # Jobs that only follow a failure: they never make an owner's failure their own.
 REPORTING_JOBS = frozenset({"report an unpublished cmux-tui tree to cmux-next"})
-FAULT_RESULTS = frozenset({"success", "failure", "cancelled", "skipped"})
-# QUOTA_WAIT_RETRY (cmux#51086): a hand-off refused by the installation's API limit waits in its job for the reset,
-# when the reset is this close, and tries once more. On 2026-11-22 run 45060021944's hand-off was refused with
-# "no attempt before 21:27Z", printed an error, and nothing ever retried it. A reset further away keeps today's
-# error (the cmux-next side is retried by the tree notify's pending record).
-HANDOFF_WAIT_MAX_S = 20 * 60
-# Tests that run the script itself set this to 0, so a refusal never sleeps there.
-if os.environ.get("CMUX_TUI_HANDOFF_WAIT_MAX_S", "").isdigit():
-    HANDOFF_WAIT_MAX_S = int(os.environ["CMUX_TUI_HANDOFF_WAIT_MAX_S"])
-# Seconds past the named minute before the retry: the reset lands on that minute.
-HANDOFF_WAIT_SLACK_S = 5
 # A build leg's job name ("build-linux / build x86_64-unknown-linux-musl", "build / build aarch64-apple-darwin").
 BUILD_LEG_MARK = " / build "
 # rustc's coded error and cargo's verdict on it: the source does not compile, and a re-run of the same tree fails the
@@ -455,75 +443,20 @@ def handoff(repo: str, run_id: int, key: str) -> None:
     print(f"::warning::no run that deferred tree {key} to this one could be re-run")
 
 
-def validate_fault_result(value: str | None) -> str:
-    """Accept only GitHub's known upstream job results before making API calls."""
-    if value not in FAULT_RESULTS:
-        raise ValueError("invalid publish-tree result")
-    return value
-
-
-def quota_wait_seconds(retry_before: str, now: datetime) -> float | None:
-    """Seconds from NOW until RETRY_BEFORE (an HH:MMZ boundary, the next such minute) plus the slack, or None when
-    that is unreadable or past HANDOFF_WAIT_MAX_S."""
-    match = re.fullmatch(r"(\d{2}):(\d{2})Z", retry_before.strip())
-    if not match:
-        return None
-    now = now.astimezone(timezone.utc)
-    target = now.replace(hour=int(match.group(1)), minute=int(match.group(2)), second=0, microsecond=0)
-    if target < now - timedelta(minutes=1):
-        target += timedelta(days=1)
-    wait = max(0.0, (target - now).total_seconds()) + HANDOFF_WAIT_SLACK_S
-    return wait if wait <= HANDOFF_WAIT_MAX_S else None
-
-
-def with_quota_wait(call: Callable[[], None], what: str, sleep: Callable[[float], None],
-                    now: Callable[[], datetime]) -> None:
-    """Run CALL; on a QuotaRefused whose reset is within HANDOFF_WAIT_MAX_S, wait it out and run CALL once more.
-    A refusal past that bound, or a second refusal, is raised."""
-    try:
-        call()
-        return
-    except QuotaRefused as error:
-        wait = quota_wait_seconds(error.retry_before, now())
-        if wait is None:
-            raise
-        print(f"::notice title={what} waits for the API limit::the repo installation's API limit refused a call; "
-              f"it resets before {error.retry_before}, so this job waits {int(wait)}s and tries once more")
-        sleep(wait)
-    call()
-
-
-def main(argv: list[str], sleep: Callable[[float], None] | None = None,
-         now: Callable[[], datetime] | None = None) -> int:
-    import time
-    sleep = sleep or time.sleep
-    now = now or (lambda: datetime.now(timezone.utc))
+def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--run-id", required=True, type=int)
     parser.add_argument("--key", required=True)
-    parser.add_argument("--fault-result", required=False,
-                        help="the exact needs.publish-tree.result value")
     parser.add_argument("--published", action="store_true",
                         help="the key is published: re-run every run that deferred to it, for its commit manifest")
     args = parser.parse_args(argv)
-    try:
-        fault_result = validate_fault_result(args.fault_result) if args.fault_result is not None else None
-        if not args.published:
-            fault_result = validate_fault_result(fault_result)
-    except ValueError as error:
-        print(f"::error title=tree hand-off refused::{error}; no API calls made", file=sys.stderr)
-        return 2
-    if not args.published and fault_result == "success":
-        print("publish-tree succeeded; no tree hand-off is needed")
-        return 0
     if not os.environ.get("GH_TOKEN"):
         print("::warning::tree hand-off needs GH_TOKEN; nothing was handed off", file=sys.stderr)
         return 2
     if args.published:
         try:
-            with_quota_wait(lambda: rerun_published(args.repo, args.run_id, args.key), "the published re-run",
-                            sleep, now)
+            rerun_published(args.repo, args.run_id, args.key)
         except QuotaRefused as error:
             rerunnable = error.run_id or args.run_id
             print(f"::error title=deferred runs not re-run::[quota-only] deferred runs not re-run for the "
@@ -536,7 +469,7 @@ def main(argv: list[str], sleep: Callable[[float], None] | None = None,
             return 1
         return 0
     try:
-        with_quota_wait(lambda: handoff(args.repo, args.run_id, args.key), "the hand-off", sleep, now)
+        handoff(args.repo, args.run_id, args.key)
     except QuotaRefused as error:
         print(f"::error title=tree not handed off::tree {args.key} was not handed off: the repo installation's "
               f"API limit refused its API call; no attempt before {error.retry_before}. Dispatch "

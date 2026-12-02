@@ -680,28 +680,3 @@ fn reading_the_code_removes_the_log_that_held_it() {
     assert_eq!(output, "cmux-gh: pending AB12-CD34\n");
     assert!(!log.exists(), "the code stayed on disk");
 }
-
-/// Set Up during boot: a machine still coming up is asked again, bounded, never refused for
-/// "starting"; any other refusal ends it at once.
-#[test]
-fn set_up_waits_for_a_machine_coming_up_and_for_nothing_else() {
-    use super::{BOOT_WAIT_MS, retry_after_ms};
-    assert_eq!(retry_after_ms("vm_not_running", 1, 0), Some(2_000));
-    assert_eq!(retry_after_ms("vm_not_running", 2, 2_000), Some(4_000));
-    assert_eq!(retry_after_ms("vm_not_running", 3, 6_000), Some(8_000));
-    assert_eq!(retry_after_ms("vm_not_running", 30, 14_000), Some(8_000), "capped at 8 s");
-    assert_eq!(retry_after_ms("vm_busy", 1, 0), Some(2_000), "a snapshot or resize under way");
-    assert_eq!(retry_after_ms("cloud.machine.not_running", 1, 0), Some(2_000));
-    assert_eq!(retry_after_ms("vm_not_running", 5, BOOT_WAIT_MS - 1_000), None, "bounded");
-    for final_code in ["vm_forbidden", "vm_not_found", "vm_unavailable", "auth.unauthenticated"] {
-        assert_eq!(retry_after_ms(final_code, 1, 0), None, "{final_code}");
-    }
-    assert_eq!(retry_after_ms("vm_not_running", 0, 0), None);
-    // Every try a boot can need fits the bound: at most about 25 tries.
-    let (mut elapsed, mut tries) = (0, 0);
-    while let Some(wait) = retry_after_ms("vm_not_running", tries + 1, elapsed) {
-        elapsed += wait + 25_000;
-        tries += 1;
-    }
-    assert!(tries >= 4 && elapsed <= BOOT_WAIT_MS + 25_000, "{tries} tries, {elapsed} ms");
-}

@@ -99,6 +99,6 @@ pub fn broken(health: &Value, harness: &str, since_ms: u64) -> Option<String> {
     Some(format!("{harness} {state} here (seen {mins} min ago{detail})"))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "placement_sign_in_tests.rs"]
 mod tests;

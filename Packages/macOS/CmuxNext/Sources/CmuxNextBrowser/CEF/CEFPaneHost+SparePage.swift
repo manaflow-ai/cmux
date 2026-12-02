@@ -35,20 +35,8 @@ extension CEFPaneHost {
               let shim = runtime.shim, shim.tabWindowID(browser) != 0 else { return nil }
         adoptablePlaceholder = false
         placeholder = nil
-        // An agent-driven tab defers its creation URL to `loadAfterAttach` so the shim guard is set before it loads
-        // (`takeInitialURLString`). Here the placeholder is frozen until `thaw()` answers, so move `loadAfterAttach`
-        // into the post-thaw load: `attach` still applies the shim guard first, and the URL loads only after thaw
-        // (with the `adoptedCommitCheck` safety net).
-        let creationURL = tab.takeInitialURLString()
-        let url: String
-        if !creationURL.isEmpty {
-            url = creationURL
-        } else if let deferred = tab.loadAfterAttach {
-            tab.loadAfterAttach = nil
-            url = deferred.absoluteString
-        } else {
-            url = ""
-        }
+        // An agent-driven tab's address loads in `attach`, after its guard is set (`takeInitialURLString`).
+        let url = tab.takeInitialURLString()
         blank.handBrowserOver()
         // Activated as `joinSparePage` does: a never-shown placeholder may still count hidden in Chromium.
         _ = shim.tabActivate(browser)

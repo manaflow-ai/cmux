@@ -184,8 +184,7 @@ try {
   const { build } = await import("vite");
   await build({
     configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
-    // SCROLL_PROFILE keeps function names (minify off) so the profile reads.
-    build: { outDir: out, emptyOutDir: true, ...(process.env.SCROLL_PROFILE ? { minify: false } : {}) },
+    build: { outDir: out, emptyOutDir: true },
     logLevel: "error",
   });
   const statics = Bun.serve({
@@ -382,13 +381,6 @@ try {
   const shown = pages.at(-1)!;
   await shown.bringToFront();
   await shown.locator(".acpmux-scroll").first().hover();
-  // SCROLL_PROFILE=FILE writes a CPU profile of the scroll (Chrome DevTools .cpuprofile) to name its long tasks.
-  const profiling = process.env.SCROLL_PROFILE ? await shown.context().newCDPSession(shown) : undefined;
-  if (profiling) {
-    await profiling.send("Profiler.enable");
-    await profiling.send("Profiler.setSamplingInterval", { interval: 200 });
-    await profiling.send("Profiler.start");
-  }
   await shown.evaluate(() => {
     const w = window as unknown as { __frames: number[]; __framesOn: boolean; __longTasks: number[] };
     w.__frames = [];
@@ -410,12 +402,6 @@ try {
     w.__framesOn = false;
     return { frames: w.__frames, longTasks: [...w.__longTasks] };
   });
-  if (profiling) {
-    const { profile } = await profiling.send("Profiler.stop");
-    fs.writeFileSync(process.env.SCROLL_PROFILE!, JSON.stringify(profile));
-    fs.cpSync(out, `${process.env.SCROLL_PROFILE}.build`, { recursive: true });
-    await profiling.detach();
-  }
   const intervals = scroll.frames.slice(1).map((t, i) => t - scroll.frames[i]!);
   for (const ms of intervals) sample("scroll_frame", ms, "ms");
   const span = (scroll.frames.at(-1)! - scroll.frames[0]!) / 1000;

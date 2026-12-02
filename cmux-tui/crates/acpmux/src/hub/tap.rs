@@ -75,31 +75,6 @@ fn from_the_model(msg: &Message) -> bool {
     }
 }
 
-/// Whether Claude Code's `system/status` line says it sent its model request (`requesting`).
-fn requesting(line: &Value) -> bool {
-    line.get("status").and_then(Value::as_str) == Some("requesting")
-}
-
-/// Whether a logged record is its harness's beat on the turn's model request
-/// (`stalled_turn.rs` `harness_beat`): Claude's `requesting` status, its retry or API error
-/// line, or the retry acpmux logged (`turn_retrying`, Claude's or Codex's). An adopted turn's
-/// stalled count runs from its last one as from a sign of the model (`hosts/journal.rs`).
-pub(super) fn logged_harness_beat(e: &crate::store::EventRecord) -> bool {
-    match (e.dir.as_str(), e.kind.as_str()) {
-        ("in", "claude.system.status") => requesting(&e.msg),
-        ("in", "claude.system.api_retry" | "claude.system.api_error") => true,
-        ("mux", "turn_retrying") => true,
-        _ => false,
-    }
-}
-
-/// Whether a logged record shows its turn alive (`hosts/journal.rs`, an adopted turn's stalled
-/// count): a sign of the model ([`logged_from_the_model`]) or a beat of its harness on the model
-/// request ([`logged_harness_beat`]).
-pub(super) fn logged_alive_sign(e: &crate::store::EventRecord) -> bool {
-    logged_from_the_model(e) || logged_harness_beat(e)
-}
-
 /// Whether a logged record shows the model at work, as `from_the_model` judged it when it came
 /// in (`stalled_turn.rs` reads an adopted turn's last one): the update and line kinds above, or a
 /// request the agent made. A history replay (`*.replay`) is not.
@@ -335,11 +310,6 @@ impl Hub {
                                 }
                                 "claude.system.background_tasks_changed" => {
                                     tap_hub.subagent_tasks_changed(&tap_session, line)
-                                }
-                                // Claude Code sent its model request: an open request upstream
-                                // is work, not a stall (`stalled_turn.rs` `harness_beat`).
-                                "claude.system.status" if requesting(line) => {
-                                    tap_hub.harness_beat(&tap_session)
                                 }
                                 _ => {}
                             }

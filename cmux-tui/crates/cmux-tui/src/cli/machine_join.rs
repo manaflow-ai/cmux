@@ -565,12 +565,13 @@ impl Platform {
     ) -> Result<Self, Failure> {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let internal = |e: &dyn std::fmt::Display| Failure::new("internal", e.to_string());
-        let mut rt = tokio::runtime::Builder::new_current_thread();
-        let runtime = rt.enable_all().build().map_err(|e| internal(&e))?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| internal(&e))?;
         let space =
             cmux_build_space::headers().map_err(|e| Failure::new("build_space", e.to_string()))?;
         let client = cmux_egress::client_builder("cmux_tui::cli::machine_join")
-            .connect_timeout(timeout.min(Duration::from_secs(10)))
             .default_headers(space)
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
@@ -791,7 +792,6 @@ const KNOWN_CODES: &[&str] = &[
     "policy.refused",
     "validation.invalid",
     "machine.not_found",
-    "machine.unauthorized",
     "machines.not_found",
     "machine.revoked",
     "join.expired",

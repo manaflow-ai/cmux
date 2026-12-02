@@ -46,7 +46,7 @@ pub struct Automation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catch_up: Option<CatchUp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home: Option<AutomationHome>,
+    pub home: Option<LitCloud>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub epoch: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
@@ -55,12 +55,6 @@ pub struct Automation {
     pub handoff: Option<Handoff>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<AutomationOrigin>,
-}
-
-wire_enum! {
-    AutomationHome {
-        Cloud = "cloud",
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -125,13 +119,6 @@ wire_enum! {
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct BoardMember {
-    pub user: UserId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum Body {
     AgentPrompt(BodyAgentPrompt),
@@ -192,15 +179,9 @@ pub struct BodySteps {
     pub steps: Vec<Step>,
 }
 
-wire_enum! {
-    BodyChiefDestinationType {
-        Slack = "slack",
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct BodyChiefDestination {
-    pub r#type: BodyChiefDestinationType,
+    pub r#type: LitSlack,
     #[serde(rename = "slackTeamId")]
     pub slack_team_id: String,
     #[serde(rename = "channelId")]
@@ -695,7 +676,7 @@ pub struct CloudMachine {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
     pub notice: Option<Option<CloudRetentionNotice>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paused_by: Option<CloudMachinePausedBy>,
+    pub paused_by: Option<LitSpendCap>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_cap_pause_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -729,12 +710,6 @@ wire_enum! {
         NoReport = "no_report",
         ProviderStopped = "provider_stopped",
         ProviderPaused = "provider_paused",
-    }
-}
-
-wire_enum! {
-    CloudMachinePausedBy {
-        SpendCap = "spend_cap",
     }
 }
 
@@ -897,4 +872,32 @@ pub struct CloudRetentionSettings {
     pub heads_up_days: i64,
     pub last_note_days: i64,
     pub archive_days: i64,
+}
+
+wire_enum! {
+    CloudSessionActivity {
+        Working = "working",
+        NeedsAttention = "needs_attention",
+        Idle = "idle",
+    }
+}
+
+/// The chat's acpmux session id, or the workspace's id on its VM.
+pub type CloudSessionId = String;
+
+wire_enum! {
+    CloudSessionKind {
+        Workspace = "workspace",
+        Chat = "chat",
+    }
+}
+
+wire_enum! {
+    CloudSessionMachineState {
+        Running = "running",
+        Asleep = "asleep",
+        Waking = "waking",
+        Unresponsive = "unresponsive",
+        Gone = "gone",
+    }
 }

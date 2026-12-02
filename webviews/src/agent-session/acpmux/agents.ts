@@ -19,7 +19,6 @@ const KNOWN: Record<string, string> = {
   copilot: "GitHub Copilot",
   aider: "Aider",
   deepseek: "DeepSeek",
-  openclaw: "OpenClaw",
   // acpmux's built-in Chief harness (`cmux chief acp`): the person's chat with their Chief.
   chief: "Chief",
 };
