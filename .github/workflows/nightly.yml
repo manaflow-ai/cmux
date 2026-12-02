@@ -2622,8 +2622,13 @@ jobs:
           TREE_PENDING: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_pending }}
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
           TREE_FALLBACK: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_fallback }}
-          # Never another commit's tree: wait for the build commit's own, else fail (require-app-cmux-tui-tree.sh).
-          CMUX_TUI_TREE_CLIENT_FALLBACK: "off"
+          # The build commit's own tree gets 120 s; then an older published tree is bundled, only when its client
+          # serves every cmux subcommand this app spawns (`cmux --contract`, scripts/ci/app_client_contract.py;
+          # require-app-cmux-tui-tree.sh holds publish to that proof). A refused tree leaves the full wait.
+          CMUX_TUI_TREE_CLIENT_FALLBACK: "on"
+          CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS: "120"
+          CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS: "120"
+          CMUX_TUI_TREE_REJECTED_FALLBACK_WAIT_SECONDS: "1800"
         run: bash scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh
 
       - &x47
@@ -3269,6 +3274,9 @@ jobs:
     outputs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-early-nightly-webviews.md
       red_sha: ${{ vars.NIGHTLY_COMPONENT_GATES == 'block' && steps.checks.outcome == 'failure' && needs.decide.outputs.head_sha || '' }}
+      # fixit-compile found no machine fix for the type check: the fixit-handoff job dispatches its revert on this commit.
+      fixit_nofix: ${{ steps.fixit-nofix.outputs.nofix }}
+      fixit_sha: ${{ steps.fixit-nofix.outputs.nofix == 'true' && needs.decide.outputs.head_sha || '' }}
     steps:
       - *github-token-for-git
       - uses: *a-checkout
@@ -3301,6 +3309,12 @@ jobs:
         id: checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
         run: python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
+      # The one-job loop's only type check: without this a red reached no fixer (2026-11-25 01:59-04:26Z, four
+      # nightlies; fixit-handoff.yml had never run). The checks step may continue on error, so !cancelled(), not failure().
+      - name: Hand a type error with no machine fix to fixit-handoff
+        id: fixit-nofix
+        if: ${{ !cancelled() && steps.checks.outcome == 'failure' }}
+        run: python3 -I scripts/ci/oops/fixit_handoff.py signal >> "$GITHUB_OUTPUT"
       - name: Note the red webview checks as a stale part
         if: ${{ !cancelled() && steps.checks.outcome == 'failure' && vars.NIGHTLY_COMPONENT_GATES != 'block' }}
         run: bash scripts/ci/nightly-steps/stale-part.sh webview-checks "the webview checks failed on ${{ needs.decide.outputs.head_sha }}; the nightly publishes anyway"
@@ -8565,8 +8579,8 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-retry-nightly-next-1.md
   fixit-handoff:
-    needs: [resolve-nightly-cmux-tui-client, check-nightly-webviews, nightly-next-one]
-    if: ${{ !cancelled() && (vars.FIXIT_HANDOFF || '1') != '0' && (needs.check-nightly-webviews.outputs.fixit_nofix == 'true' || needs.nightly-next-one.outputs.fixit_nofix == 'true') }}
+    needs: [resolve-nightly-cmux-tui-client, check-nightly-webviews, nightly-next-one, early-nightly-webviews]
+    if: ${{ !cancelled() && (vars.FIXIT_HANDOFF || '1') != '0' && (needs.check-nightly-webviews.outputs.fixit_nofix == 'true' || needs.nightly-next-one.outputs.fixit_nofix == 'true' || needs.early-nightly-webviews.outputs.fixit_nofix == 'true') }}
     runs-on: *nightly-control-runner
     timeout-minutes: 5
     permissions:
@@ -8578,7 +8592,8 @@ jobs:
         env:
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          # early-nightly-webviews checks the tip (decide's head), which can be newer than the build commit.
+          SHA: ${{ needs.early-nightly-webviews.outputs.fixit_nofix == 'true' && needs.early-nightly-webviews.outputs.fixit_sha || needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           ORIGIN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: gh workflow run fixit-handoff.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f sha="$SHA" -f check=webviews -f origin="$ORIGIN"
 
