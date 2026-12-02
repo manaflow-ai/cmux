@@ -40,6 +40,8 @@ final class ListStressRig: NSObject {
     /// `CMUX_MOBILE_LIST_PAN=1`: the passes pan sideways (the diff's unwrapped code).
     private var horizontal: Bool { settings.pans }
     private var live: Task<Void, Never>?
+    /// Rows Home's live Mac changed (`home` with `LIST_LIVE_HZ`).
+    private(set) var liveChanges = 0
     /// The live rig's last tick and the row it changed (a slow apply names them).
     private var liveTick: (tick: Int, row: String) = (0, "")
     /// `CMUX_MOBILE_LIST_FLOOD=N`: the fake busy Mac on the real live path.
@@ -73,6 +75,8 @@ final class ListStressRig: NSObject {
         await rig.open(screen)
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_SIGNALS"] == "1" { rig.listenForSignals(screen) }
         try? await Task.sleep(for: .seconds(settings.settle))
+        // Home's live Mac also runs while the screen is held (a UI test scrolls it by hand).
+        if screen == "home", settings.passes == 0 { rig.startLive() }
         guard settings.passes > 0 else {
             // A still: hold the screen (optionally panned) for a screenshot.
             if let x = settings.holdX, let scroll = rig.findScrollView(horizontal: true) {
@@ -382,6 +386,21 @@ final class ListStressRig: NSObject {
     /// and the whole list is replaced (as `AppStore.replaceWorkspaces` does), `liveHz` times a second.
     private func startLive() {
         guard let hz = settings.liveHz, hz > 0 else { return }
+        if settings.screen == "home" {
+            // A busy Mac's Home (about 25 Chiefs typing and posting): `LIST_LIVE_ROWS` Chief rows
+            // (default 3) change per tick, through the Mac Home feed's own event and apply path.
+            let rows = max(1, Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_LIVE_ROWS"] ?? "") ?? 3)
+            live = Task { @MainActor [weak self] in
+                var tick = 0
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1 / hz))
+                    tick += 1
+                    MacHomeFeed.shared.stressLiveTick(tick, changes: rows)
+                    self?.liveChanges += rows
+                }
+            }
+            return
+        }
         let store = shell.store
         // What each tick costs, by name, once a second; and any slow list apply with its tick.
         // Opt-in (`CMUX_MOBILE_LIST_PROBE=1`): the counts force each apply's layout inside its
