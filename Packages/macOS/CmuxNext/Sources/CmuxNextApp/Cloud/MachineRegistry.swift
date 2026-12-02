@@ -52,6 +52,10 @@ final class MachineRegistry {
     /// the forwarding connection and the browser runtimes on it).
     @ObservationIgnored var onDaemonRemoved: (@MainActor (DaemonService) -> Void)?
 
+    #if DEBUG
+    @ObservationIgnored private(set) var workspaceLookupCount = 0
+    #endif
+
     /// Every machine's daemon update state (the app's ``DaemonUpdates/board``; a test's registry has its own).
     let updates: DaemonUpdateBoard
 
@@ -155,6 +159,9 @@ final class MachineRegistry {
 
     /// O(1) per daemon (`DaemonStore.workspace(id:)`); a remote's builds no `remoteDaemons` array (field hang b3297c7c65).
     func workspace(id: String) -> (WorkspaceModel, DaemonService)? {
+        #if DEBUG
+        workspaceLookupCount &+= 1
+        #endif
         if let workspace = local.store.workspace(id: id) { return (workspace, local) } // no daemon list for the common case
         return firstRemote { $0.store.workspace(id: id) != nil }.flatMap { daemon in daemon.store.workspace(id: id).map { ($0, daemon) } }
     }

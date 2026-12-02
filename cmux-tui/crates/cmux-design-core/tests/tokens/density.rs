@@ -130,12 +130,12 @@ fn cozy_tokens_pinned() {
     assert_eq!(t("tabStripHeight"), 40.0);
     assert_eq!(d.token("omnibarRowGap"), None);
     assert_eq!(t("omnibarHeight"), 34.0);
-    assert_eq!(t("omnibarCornerRadius"), 9.5);
+    assert_eq!(t("omnibarCornerRadius"), 17.0);
     assert_eq!(t("omnibarButtonSize"), 28.0);
     assert_eq!(t("omnibarStarPlateSize"), 28.0);
     assert_eq!(t("omnibarStarGlyphSize"), 28.0);
-    assert_eq!(t("omnibarFontSize"), (11.0 - 0.31) / 0.70459);
-    assert_eq!(t("omnibarIconSize"), 18.0);
+    assert_eq!(t("omnibarFontSize"), 14.0);
+    assert_eq!(t("omnibarIconSize"), 16.0);
     assert_eq!(t("tabTitleSize"), 14.0);
     assert_eq!(t("tabCornerRadius"), 9.0);
     assert_eq!(t("densityScale"), 1.0);
@@ -330,7 +330,7 @@ fn catalog_table_shape() {
     assert_eq!(catalog::entry("densityScale").unwrap().fallback, Fallback::Constant(1.0));
     assert_eq!(catalog::entry("composerZoom").unwrap().fallback, Fallback::Constant(1.0));
     assert!(catalog::entry("nope").is_none());
-    assert_eq!(catalog::UNLISTED_KEYS.len(), 19);
+    assert_eq!(catalog::UNLISTED_KEYS.len(), 21);
     let titles: Vec<_> = Group::ALL.iter().map(|g| g.title()).collect();
     assert_eq!(titles, ["Vertical tabs", "Horizontal tabs", "Other"]);
 }
@@ -489,7 +489,7 @@ fn catalog_ops() {
     assert_eq!(e["unit"], "factor");
     assert_eq!(op("density_entry", json!({"key": "nope"})), Value::Null);
     assert_eq!(op("density_group_title", json!({"group": "horizontalTabs"})), "Horizontal tabs");
-    assert_eq!(op("density_unlisted_keys", json!({})).as_array().unwrap().len(), 19);
+    assert_eq!(op("density_unlisted_keys", json!({})).as_array().unwrap().len(), 21);
     let mine = json!({"id": "mine", "name": "Mine", "level": 0.5, "tokens": {"sidebarRowGap": 4}});
     assert_eq!(op("density_explicit_value", json!({"key": "sidebarRowGap", "density": mine})), 4.0);
     assert_eq!(
