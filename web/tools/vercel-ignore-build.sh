@@ -14,9 +14,7 @@
 # A main commit with no Vercel deployment at all never reached this script.
 # Look for an open pull request whose head branch is main: Vercel then handles
 # main pushes as updates of that pull request and skipped most of them
-# (2026-11-22 to 2026-12-02, #50837). Closing it was not enough: main deployed
-# again only after both projects' Git links were reconnected (`vercel git
-# disconnect`, then `vercel git connect`, run from a directory linked to the project).
+# (2026-11-22 to 2026-12-02, #50837).
 
 previous_sha="${VERCEL_GIT_PREVIOUS_SHA:-}"
 current_sha="${VERCEL_GIT_COMMIT_SHA:-HEAD}"
