@@ -349,8 +349,11 @@ extension LiveCoordinator {
         #if DEBUG
         UploadProbe.start(on: link, macName: session.name)  // the pair-e2e rig's upload leg; inert without its launch argument
         #endif
-        // The workspaces deadline waited while the Mac asked its person: start it again.
-        if store.macData[macID]?.source != .live { armWorkspacesDeadline(session, link) }
+        // The workspaces deadline waited while the Mac asked its person: start it again, unless the
+        // list is live on a line. The store alone can read live with no line under it (review L1 of
+        // #71359, round 3: a standby's line drew it and went during the prompt), and then nothing
+        // would say the list never came.
+        if !listLive(session) { armWorkspacesDeadline(session, link) }
         // Terminal tabs attach lazily (`terminalSession(tabID:)`), each on its
         // own `daemon` channel of this link; open ones reattach now. Input-lane
         // channels may ride another stream, so they wait for pairing here.
@@ -534,14 +537,16 @@ extension LiveCoordinator {
         }
     }
 
-    /// Whether this Mac's list is live on a channel: the store reads live and a line is bound. A list
+    /// Whether this Mac's list is live on a channel: the store reads live and a line is bound, its setup
+    /// answered (`isBound`: a line still in its setup is not one the list is live on, review L4 of #71359,
+    /// round 3: a new link's setup that hangs under a list a standby drew said nothing for 210 s). A list
     /// can read live with none under it (review L1 of #71359): a standby link's line publishes a tree
     /// while a redial is under way, the redial wins, the new link's first open fails, and then the
     /// standby's line goes. Its loss is the old link's, so nothing rebinds the list. Edits stay off,
     /// and Retry only probes the link. So the bind's failure, its deadline and Retry count the list
     /// live only while a line is bound.
     private func listLive(_ session: MacSession) -> Bool {
-        store.macData[session.macID]?.source == .live && session.workspaces.daemon != nil
+        store.macData[session.macID]?.source == .live && session.workspaces.isBound
     }
 
     /// Says the Mac's list did not come: the link reached the Mac and cmux on it did not answer, with
@@ -570,8 +575,11 @@ extension LiveCoordinator {
         // the close is awaited). So is the loss of a channel another link opened: a standby's channel
         // that ends after a new link is served and before its bind binds (review L4 of #66704) would
         // cancel that bind's deadline and start a rebind beside it.
-        guard sessions[macID] === session, let link = session.servedLink, session.currentLink === link,
-              owner === link, session.workspaces.daemon == nil else { return }
+        guard sessions[macID] === session, session.workspaces.daemon == nil else { return }
+        guard let link = session.servedLink, session.currentLink === link, owner === link else {
+            lineWentUnderAnotherLink(session)
+            return
+        }
         session.workspacesLost = true
         // The bind's deadline no longer applies: each of the rebind's tries arms its own, and its last says so.
         session.workspacesTimeout?.cancel()
@@ -583,6 +591,20 @@ extension LiveCoordinator {
             resetWorkspacesRebindTries(session)
         }
         rebindWorkspaces(session, link)
+    }
+
+    /// Another link's line went and left the list with none (review L2 of #71359, round 3): a standby's
+    /// line that drew the list live ends after the served link's bind already failed its open, or after
+    /// that bind's deadline passed while the standby still held the list. The loss is not the served
+    /// link's to rebind, but the list must not keep reading live with no line, edits off, nothing
+    /// binding it and no Retry: it goes last-known now, and the served link's deadline starts again, so
+    /// a list that still does not come says cmux isn't answering, with Retry. A bind or a rebind under
+    /// way on the served link still answers first (its own deadline, or its last try).
+    private func lineWentUnderAnotherLink(_ session: MacSession) {
+        let macID = session.macID
+        if store.macData[macID]?.source == .live { store.handleMacData(.disconnected(at: Date()), macID: macID) }
+        guard session.workspacesRebind == nil, let link = session.servedLink, session.currentLink === link else { return }
+        armWorkspacesDeadline(session, link)
     }
 
     /// A lost list whose rebind stopped because its link went down (`workspacesLost` still set, nothing
