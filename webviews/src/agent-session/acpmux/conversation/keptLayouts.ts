@@ -147,11 +147,6 @@ export class KeptLayouts<D, R extends KeptRow = KeptRow> {
     return () => void this.aheadListeners.delete(listener);
   }
 
-  /// Whether any chat waits to be measured ahead (`takeAhead` may still find all of them shown or kept).
-  hasAhead(): boolean {
-    return this.ahead.size > 0;
-  }
-
   /// The oldest chat offered ahead that has no kept layout and is not `shown`, taken off the queue.
   takeAhead(shown: string | undefined): { sessionId: string; rows: readonly R[] } | undefined {
     for (const [sessionId, rows] of this.ahead) {

@@ -2335,24 +2335,14 @@ export class AcpmuxDirectClient {
     }
   }
 
-  /// Folds `nextToWarm` to `onWarmed`, as many per idle slot as its deadline holds (each the time the last took);
-  /// re-asked after read-ahead/switch. One per slot woke the chat once per chat, into the rest after a switch on a
-  /// loaded host (bench/chat-switch.bench.ts idle_wakeups).
+  /// Folds `nextToWarm` one per idle slot to `onWarmed`; re-asked after read-ahead/switch.
   private scheduleWarm(): void {
     if (this.warmIdle || this.warmListeners.size === 0 || this.nextToWarm() === undefined) return;
-    this.warmIdle = whenIdle((deadline) => {
+    this.warmIdle = whenIdle(() => {
       this.warmIdle = undefined;
-      let sessionId: string | undefined;
-      // ends: each pass folds a chat that nextToWarm then skips (warmedTails), or breaks
-      for (let last: string | undefined; ; last = sessionId) {
-        const started = performance.now();
-        sessionId = this.nextToWarm();
-        if (sessionId === undefined || sessionId === last) break;
-        const warmed = this.warmRows(sessionId);
-        if (warmed) for (const listener of this.warmListeners) listener(warmed);
-        if (this.warmIdle || this.warmListeners.size === 0) break;
-        if (!deadline || deadline.didTimeout || deadline.timeRemaining() < performance.now() - started) break;
-      }
+      const sessionId = this.nextToWarm();
+      const warmed = sessionId === undefined ? undefined : this.warmRows(sessionId);
+      if (warmed) for (const listener of this.warmListeners) listener(warmed);
       if (sessionId !== undefined) this.scheduleWarm();
     });
   }
