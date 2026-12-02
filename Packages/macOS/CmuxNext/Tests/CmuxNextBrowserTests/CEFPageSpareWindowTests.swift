@@ -42,6 +42,7 @@ extension CEFSparePageSuites {
         @Test func pagesAfterTheFirstJoinTheSpareWindowAndCreateNoWindow() async throws {
             let (runtime, root) = try Rig.runtime()
             defer { Rig.tearDown(runtime, root) }
+            let engine = CEFEngine(layout: nil, stores: .inMemory(), signInCallbacks: CEFSignInCallbacks())
             let profile = BrowserProfileID(rawValue: UUID())
             runtime.usePageSpareWindow(profile: profile)
             let pages = try #require(runtime.pageSpareWindow)
@@ -54,7 +55,8 @@ extension CEFSparePageSuites {
             #expect(SpareSpy.createWindowCalls == 1, "the first page builds its own window")
             try Self.windowArrives(runtime, first, browser: 100, window: 50)
             #expect(firstTab.browserID == 100)
-            #expect(firstTab.agentRelay.pageSpareAdoptedUptimeNanos == nil)
+            let firstMarks = engine.launchMarks(now: 0, page: ("cmux.home", firstTab.agentRelay))
+            #expect(firstMarks.contains { $0.name == "chromium_page.browser_origin.created.cmux.home" && $0.offset == 0 })
             #expect(needed.value >= 1, "the first page's window asks for the pages' spare")
 
             var openCreates: [Int] = []
@@ -76,7 +78,8 @@ extension CEFSparePageSuites {
                 #expect(pages.host == nil, "which is no spare any more")
                 #expect(SpareSpy.added.isEmpty, "no tab_add: no new browser on the open")
                 #expect(tab.browserID == placeholder, "the page takes the placeholder's browser")
-                #expect(tab.agentRelay.pageSpareAdoptedUptimeNanos != nil)
+                let marks = engine.launchMarks(now: 0, page: ("cmux.agent", tab.agentRelay))
+                #expect(marks.contains { $0.name == "chromium_page.browser_origin.adopted.cmux.agent" && $0.offset <= 0 })
                 #expect(runtime.tabsByBrowser[placeholder] === tab)
                 #expect(host.placeholder == nil && !host.adoptablePlaceholder)
                 let thaw = SpareSpy.log.firstIndex(of: "thaw \(placeholder) devtools")
