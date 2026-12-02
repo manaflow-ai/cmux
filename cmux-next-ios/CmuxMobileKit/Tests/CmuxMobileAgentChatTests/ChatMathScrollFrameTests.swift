@@ -384,10 +384,14 @@ import UIKit
         let web = try #require(host.heldWebView)
         let drawn = host.drawnBodyHeight ?? host.bounds.height
         let height = drawn + 40
+        // What the reader sees: the body's own height on screen, read every frame.
+        let before = host.bounds.height
+        var resizedWhileMoving: [CGFloat] = []
         // The reader moves the transcript: 2 pt a frame.
         func step() async {
             rig.scroll.contentOffset.y -= 2
             await Self.frames(rig.window, 1)
+            if abs(host.bounds.height - before) > 0.5 { resizedWhileMoving.append(host.bounds.height) }
         }
         for _ in 0 ..< 3 { await step() }
         try #require(WebMarkdownPlaces.shared.isMoving(host.scroller), "the transcript did not read as moving")
@@ -396,10 +400,16 @@ import UIKit
         #expect(host.waitingHeight == height, "a height drawn while the transcript moved went in at once (waiting: \(String(describing: host.waitingHeight)))")
         for _ in 0 ..< 3 { await step() }
         #expect(host.waitingHeight == height, "a height drawn while the transcript moved went in before it rested")
-        // Still: it goes in once the transcript has rested (`WebMarkdownPlaces.rest`).
+        // The body on screen kept its height in every frame the transcript moved in: the held slot is not enough
+        // (a body given its height at once while keeping the slot passed it).
+        #expect(resizedWhileMoving.isEmpty, "the body changed height under the moving transcript, \(before) -> \(resizedWhileMoving)")
+        // Still: it goes in once the transcript has rested (`WebMarkdownPlaces.rest`), and the body takes it.
         await Self.wait(seconds: 2, in: rig.window) { host.waitingHeight == nil }
         #expect(host.waitingHeight == nil, "the held height did not go in once the transcript rested")
         #expect(!WebMarkdownPlaces.shared.isMoving(host.scroller), "the transcript still read as moving")
+        await Self.wait(seconds: 2, in: rig.window) { abs(host.bounds.height - height) < abs(before - height) - 1 }
+        #expect(abs(host.bounds.height - height) < abs(before - height) - 1,
+                "the held height went out of its slot but the body never took it: \(before) -> \(host.bounds.height), drawn \(height)")
     }
 
     /// The renderer's whole cap in use and bodies on screen waiting for a web view, through drags at listperf's
