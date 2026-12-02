@@ -1,30 +1,57 @@
-import AppKit
 import Foundation
+import os
 
 /// Pages' screen shares in the Screen Sharing helper (plans/cmux-next/browser-permissions-shared-helper.md §7.1).
 /// Chromium runs in cmux's process, so a capture it made itself was charged to cmux: macOS asked for cmux's
-/// Screen Recording grant and made cmux quit and reopen to apply it. With a helper installed
-/// (``BrowserCaptureHelper``) and an engine with the external capture API (`CEFShimCapture`), a page's
-/// getDisplayMedia() goes here instead: one capture worker in the helper (`cmux-screen-sharing
-/// __browser-capture`) lists what can be shared, the person picks it in the prompt bar, and the shim hands
-/// Chromium the worker's frames under a single-use consent for that pick (`CEFShim/src/shim_capture.mm`).
+/// Screen Recording grant and made cmux quit and reopen to apply it. With a helper (``BrowserCaptureHelper``)
+/// and an engine with the external capture API (`CEFShimCapture`), a page's getDisplayMedia() goes here
+/// instead: one capture worker in the helper (`cmux-screen-sharing __browser-capture`) lists what can be
+/// shared, the person picks it in the prompt bar, and the shim hands Chromium the worker's frames under a
+/// single-use consent for that pick (`CEFShim/src/shim_capture.mm`).
 ///
 /// The helper's grant: a page's share waits while it is off, with the bar saying where to turn it on, and the
-/// request completes when the person comes back to cmux: exactly one probe per `didBecomeActive`, no timer. A
-/// running process may not see a grant made after it started, so a probe after a worker reported the grant off
-/// starts a fresh worker.
+/// request completes when the person comes back to cmux: exactly one probe per activation
+/// (``appBecameActive()``, from the App's one `didBecomeActive` loop), no timer. A running process may not see
+/// a grant made after it started, so a probe after a worker reported the grant off starts a fresh worker.
 ///
-/// This file: the worker and its answers. CEFPageCapture+Requests.swift: the page's request, the bar, the probe.
-@MainActor final class CEFPageCapture {
-    static let shared = CEFPageCapture()
+/// The App's one lives in its ``BrowserSharedStores``. This file: the helper, the worker and its answers.
+/// CEFPageCapture+Requests.swift: the page's request, the bar, the probe.
+@MainActor package final class CEFPageCapture {
+    /// Finds the helper when a page first shares its screen; nil keeps every share in cmux.
+    private let lookup: BrowserCaptureHelper.Lookup?
+    /// The lookup's one run.
+    private var found: Task<BrowserCaptureHelper?, Never>?
+    /// The helper pages' screen shares run in, once found.
+    private(set) var helper: BrowserCaptureHelper?
+    /// Where the shim's worker lines come in.
+    private let lines = CEFPageCaptureLines()
+    let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "page-capture")
 
-    /// The helper pages' screen shares run in; nil keeps them in cmux (`BrowserSystemCaptureGate`).
-    var helper: BrowserCaptureHelper?
+    /// - Parameter helper: The App's lookup of its Screen Sharing helper (`MacScreenHelper.pageCaptureHelper`);
+    ///   nil, as in memory-only stores, keeps pages' screen shares in cmux's process.
+    package init(helper lookup: BrowserCaptureHelper.Lookup?) {
+        self.lookup = lookup
+        lines.capture = self
+    }
 
-    /// Whether a page's screen share goes to the helper: one is installed and the loaded engine takes captures
-    /// from it.
-    var isAvailable: Bool {
-        helper != nil && (CEFRuntime.shared.shim?.capture.isSupported ?? false)
+    /// The loaded shim's page capture functions.
+    var shim: CEFShimCapture? { CEFRuntime.shared.shim?.capture }
+
+    /// Whether a page's screen share may go to the helper: the App gave a lookup and the loaded engine takes
+    /// captures from the host. Whether the build carries a helper is known after ``foundHelper()``.
+    var isSupported: Bool {
+        lookup != nil && (shim?.isSupported ?? false)
+    }
+
+    /// This build's helper, looked up once (off the main actor), then kept.
+    func foundHelper() async -> BrowserCaptureHelper? {
+        if let helper { return helper }
+        guard let lookup else { return nil }
+        // task-owner: the one lookup of the helper's bundle; it ends on its own and later callers await its value
+        let found = self.found ?? Task { await lookup() }
+        self.found = found
+        helper = await found.value
+        return helper
     }
 
     private enum Worker {
@@ -55,11 +82,10 @@ import Foundation
     // CEFPageCapture+Requests.swift
     /// Pages' screen-share requests cmux is asking about, by Chromium's prompt token.
     var requests: [Int32: ScreenShareRequest] = [:]
-    var activationObserver: (any NSObjectProtocol)?
     var probing = false
-    /// A `didBecomeActive` came while a probe ran: one more probe when it ends.
+    /// An activation came while a probe ran: one more probe when it ends.
     var probeAgain = false
-    /// Probes of the helper's grant so far (one per `didBecomeActive` while a request waits), for the debug log.
+    /// Probes of the helper's grant so far (one per activation while a request waits), for the log.
     var probes = 0
 
     /// A worker that answers: the running one, or a new one started now. False when none could start.
@@ -69,15 +95,17 @@ import Foundation
         case .starting: return await waitForReady()
         case .none: break
         }
-        guard let helper, let capture = CEFRuntime.shared.shim?.capture, let prepare = capture.prepare, let attach = capture.attach else {
-            return false
-        }
+        guard let helper, let prepare = shim?.prepare, let attach = shim?.attach else { return false }
         worker = .starting([])
         workerGeneration += 1
         let generation = workerGeneration
-        // The shim replaces (and ends) the last worker's channel here.
-        let channel = prepare()
-        guard channel >= 0 else { return workerEnded() }
+        // The shim replaces (and ends) the last worker's channel here; its lines come to `lines`.
+        let sink = lines.retained()
+        let channel = prepare(sink.callback, sink.context)
+        guard channel >= 0 else {
+            sink.release()
+            return workerEnded()
+        }
         let pid = await helper.start(channel)
         // Dropped while it started: a later start owns the shim's channel now (this process sees it closed and exits).
         guard generation == workerGeneration else { return false }
@@ -119,20 +147,20 @@ import Foundation
     /// The helper's Screen Recording grant, read by the running worker; with `request`, macOS's prompt for the
     /// helper first (shown only the first time macOS ever asks). Nil when the worker did not answer.
     func screenRecordingGranted(request: Bool = false) async -> Bool? {
-        guard case .ready = worker, let ask = CEFRuntime.shared.shim?.capture.ask, ask(request ? 2 : 1, 0) == 1 else { return nil }
+        guard case .ready = worker, let ask = shim?.ask, ask(request ? 2 : 1, 0) == 1 else { return nil }
         return await withCheckedContinuation { grantWaiters.append($0) }
     }
 
     /// The displays and windows the helper can capture now.
     func sources() async -> SourcesAnswer {
-        guard case .ready = worker, let ask = CEFRuntime.shared.shim?.capture.ask else { return .failed }
+        guard case .ready = worker, let ask = shim?.ask else { return .failed }
         let id = nextSourcesID
         nextSourcesID = nextSourcesID == Int32.max ? 1 : nextSourcesID + 1
         guard ask(3, id) == 1 else { return .failed }
         return await withCheckedContinuation { sourceWaiters[id] = $0 }
     }
 
-    /// One line of the worker (CAPTURE_EVENT), or `{"gone":{}}` once its channel closed.
+    /// One line of the worker, or `{"gone":{}}` once its channel closed (``CEFPageCaptureLines``).
     func workerSaid(_ json: String) {
         guard let line = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], line.count == 1,
               let first = line.first, let body = first.value as? [String: Any] else { return }

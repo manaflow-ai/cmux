@@ -9,17 +9,19 @@
 //
 // Threads: the fork calls start and stop on a Chromium device thread; frames arrive on the
 // client's frame thread and go straight to the fork; the worker's lines are handled on the UI
-// thread. `state()` is guarded by `lock()`.
+// thread, which passes them to the host's line callback. `state()` is guarded by `lock()`.
 
 #include <Foundation/Foundation.h>
 #include <dispatch/dispatch.h>
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <string>
+#include <utility>
 
 #include "capture_client.h"
 #include "include/base/cef_callback.h"
@@ -33,10 +35,18 @@ namespace cmux_shim {
 
 namespace {
 
+// The host's line callback for one worker (cmux_shim_capture_prepare).
+struct LineSink {
+  cmux_shim_capture_line_fn on_line = nullptr;
+  void* context = nullptr;
+};
+
 struct ExternalCapture {
   std::unique_ptr<cmux_capture::Client> client;
   // Which client the threads' posts belong to: a post of a replaced client is dropped.
   uint64_t generation = 0;
+  // Where this generation's lines go, until the next prepare or ForgetCaptures releases it.
+  LineSink sink;
   // Minted consents by grant, until the device Chromium opens for that grant starts (once).
   std::map<std::string, cmux_capture::Consent> consents;
   // Devices streaming from the worker; a device's id is its worker stream id.
@@ -79,6 +89,11 @@ std::unique_ptr<cmux_capture::Client> DetachClient(std::set<uint64_t>* devices) 
 
 void EndDevices(const std::set<uint64_t>& devices, const char* reason) {
   for (uint64_t device : devices) FailDevice(device, reason);
+}
+
+// UI thread: the host's last call for a sink (a NULL line), after which it never sees that context.
+void ReleaseSink(LineSink sink) {
+  if (sink.on_line) sink.on_line(sink.context, nullptr);
 }
 
 // A Chromium device thread: the device the fork made for a consented capture starts.
@@ -125,17 +140,19 @@ const ForkExternalCaptureHandler& Handler() {
 }
 
 // UI thread: one line of the worker of `generation`. Device ends go to Chromium; every line also
-// goes to the host (CAPTURE_EVENT), which reads grants, source lists and refusals from it.
+// goes to the host's line callback, which reads grants, source lists and refusals from it.
 void HandleLine(uint64_t generation, std::string line) {
   CefRefPtr<CefValue> value = CefParseJSON(line, JSON_PARSER_RFC);
   CefRefPtr<CefDictionaryValue> object = value && value->GetType() == VTYPE_DICTIONARY ? value->GetDictionary() : nullptr;
   if (!object) return;
   std::set<uint64_t> ended;
   std::string reason;
+  LineSink sink;
   {
     std::lock_guard<std::mutex> hold(lock());
     ExternalCapture& s = state();
     if (s.generation != generation) return;
+    sink = s.sink;
     for (const char* key : {"ended", "error"}) {
       CefRefPtr<CefDictionaryValue> body = object->GetDictionary(key);
       if (!body || !body->HasKey("id")) continue;
@@ -149,21 +166,24 @@ void HandleLine(uint64_t generation, std::string line) {
     }
   }
   EndDevices(ended, reason.c_str());
-  Emit(CMUX_SHIM_CAPTURE_EVENT, 0, 0, 0, 0, line);
+  // The sink is released only by a later UI-thread task (prepare, ForgetCaptures), never during this one.
+  if (sink.on_line) sink.on_line(sink.context, line.c_str());
 }
 
 // UI thread: the worker of `generation` closed its channel (it exited or refused this process).
 void WorkerGone(uint64_t generation) {
   std::set<uint64_t> devices;
   std::unique_ptr<cmux_capture::Client> client;
+  LineSink sink;
   {
     std::lock_guard<std::mutex> hold(lock());
     if (state().generation != generation) return;
     client = DetachClient(&devices);
+    sink = state().sink;
   }
   EndDevices(devices, "the capture helper ended");
   client.reset();
-  Emit(CMUX_SHIM_CAPTURE_EVENT, 0, 0, 0, 0, "{\"gone\":{}}");
+  if (sink.on_line) sink.on_line(sink.context, "{\"gone\":{}}");
 }
 
 }  // namespace
@@ -175,14 +195,18 @@ void InstallExternalCapture() {
 void ForgetCaptures() {
   std::set<uint64_t> devices;
   std::unique_ptr<cmux_capture::Client> client;
+  LineSink sink;
   {
     std::lock_guard<std::mutex> hold(lock());
     ++state().generation;
     client = DetachClient(&devices);
+    sink = std::exchange(state().sink, LineSink());
   }
   // Chromium stops its devices itself at shutdown; the worker sees its channel close and exits.
   client.reset();
   if (fork_api().set_external_capture_handler) fork_api().set_external_capture_handler(nullptr, nullptr);
+  // UI thread (cmux_shim_shutdown), with the client's threads joined: no line of it follows.
+  ReleaseSink(sink);
 }
 
 }  // namespace cmux_shim
@@ -195,12 +219,14 @@ int cmux_shim_capture_supported(void) {
   return Supported() ? 1 : 0;
 }
 
-int cmux_shim_capture_prepare(void) {
-  if (!Supported()) return -1;
+int cmux_shim_capture_prepare(cmux_shim_capture_line_fn on_line, void* context) {
+  if (!Supported() || !on_line) return -1;
+  // The new worker's generation; the running one keeps its own until the new one replaces it
+  // below (a failed prepare changes nothing). Only the UI thread changes it.
   uint64_t generation;
   {
     std::lock_guard<std::mutex> hold(lock());
-    generation = ++state().generation;
+    generation = state().generation + 1;
   }
   cmux_capture::Client::Delegate delegate;
   delegate.frame = [](IOSurfaceRef surface, const cmux_capture::FrameInfo& info) {
@@ -222,13 +248,20 @@ int cmux_shim_capture_prepare(void) {
   const int fd = client->child_fd();
   std::set<uint64_t> devices;
   std::unique_ptr<cmux_capture::Client> replaced;
+  LineSink released;
   {
     std::lock_guard<std::mutex> hold(lock());
     replaced = DetachClient(&devices);
+    state().generation = generation;
     state().client = std::move(client);
+    released = std::exchange(state().sink, LineSink{on_line, context});
   }
   EndDevices(devices, "the capture helper was replaced");
+  // Joins the old client's threads, so nothing of its generation is posted after this; what was
+  // posted before is dropped (its generation is gone) and never reads the old sink. Its NULL line
+  // follows on a later UI turn, not inside the host's call.
   replaced.reset();
+  if (released.on_line) CefPostTask(TID_UI, base::BindOnce(&ReleaseSink, released));
   return fd;
 }
 

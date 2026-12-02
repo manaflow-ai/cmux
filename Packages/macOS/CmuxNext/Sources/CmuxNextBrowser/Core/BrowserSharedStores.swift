@@ -1,3 +1,4 @@
+public import CmuxNextBrowserCore
 public import CmuxNextCompat
 public import Foundation
 
@@ -27,6 +28,9 @@ public final class BrowserSharedStores {
     /// The app's one login keychain guard (``application(loginKeychain:)``); nil in memory-only stores, which never
     /// touch the person's keychain.
     package let loginKeychain: LoginKeychain?
+    /// Pages' screen shares in the Screen Sharing helper (the Chromium engine's, ``CEFPageCapture``); in memory-only
+    /// stores it has no helper, and pages capture in cmux's process.
+    package let pageCapture: CEFPageCapture
 
     /// Stores over `offTheRecord`.
     ///
@@ -35,9 +39,12 @@ public final class BrowserSharedStores {
     ///   - siteSettings: Site permissions built over the same `offTheRecord`.
     ///   - siteZoom: Zoom levels built over the same `offTheRecord`.
     ///   - httpCredentials: Remembered HTTP sign-ins.
+    ///   - captureHelper: Finds the helper pages' screen shares run in; nil keeps them in cmux's process.
     package init(offTheRecord: OffTheRecordProfiles, siteSettings: SiteSettingsRegistry, siteZoom: SiteZoomLevels,
-                 httpCredentials: any BrowserHTTPCredentialStoring, loginKeychain: LoginKeychain? = nil) {
+                 httpCredentials: any BrowserHTTPCredentialStoring, loginKeychain: LoginKeychain? = nil,
+                 captureHelper: BrowserCaptureHelper.Lookup? = nil) {
         self.loginKeychain = loginKeychain
+        pageCapture = CEFPageCapture(helper: captureHelper)
         self.offTheRecord = offTheRecord
         self.siteSettings = siteSettings
         self.siteZoom = siteZoom
@@ -46,8 +53,8 @@ public final class BrowserSharedStores {
 
     /// The App's stores: site settings and zoom levels in files under Application Support (one per
     /// profile; an incognito profile keeps its own in memory), HTTP sign-ins in the Keychain behind
-    /// the app's one `loginKeychain`.
-    public static func application(loginKeychain: LoginKeychain) -> BrowserSharedStores {
+    /// the app's one `loginKeychain`, pages' screen shares in the helper `captureHelper` finds.
+    public static func application(loginKeychain: LoginKeychain, captureHelper: BrowserCaptureHelper.Lookup? = nil) -> BrowserSharedStores {
         let offTheRecord = OffTheRecordProfiles()
         return BrowserSharedStores(
             offTheRecord: offTheRecord,
@@ -55,7 +62,8 @@ public final class BrowserSharedStores {
                 persistence: { profile in FileSitePermissionPersistence(fileURL: SiteSettingsRegistry.defaultFile(for: profile)) },
                 offTheRecord: offTheRecord),
             siteZoom: SiteZoomLevels(directory: SiteZoomLevels.defaultDirectory(), offTheRecord: offTheRecord),
-            httpCredentials: KeychainHTTPCredentialStore.standard(loginKeychain: loginKeychain), loginKeychain: loginKeychain)
+            httpCredentials: KeychainHTTPCredentialStore.standard(loginKeychain: loginKeychain), loginKeychain: loginKeychain,
+            captureHelper: captureHelper)
     }
 
     /// Stores that keep everything in memory (tests, a debug window): nothing reaches the person's

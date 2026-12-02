@@ -113,9 +113,6 @@ nonisolated enum CEFShimEvent: Equatable, Sendable {
     case evaluateResult(token: Int32, status: Int, value: String)
     /// The text Chromium shows for the hovered link (STATUS_MESSAGE); empty when the pointer left it.
     case statusMessage(browser: Int32, text: String)
-    /// A line of the page capture worker in the Screen Sharing helper, or `{"gone":{}}` once its channel closed
-    /// (CAPTURE_EVENT; ``CEFPageCapture``).
-    case captureEvent(json: String)
     case unknown(kind: Int32)
 
     /// An event that shows in the tab's address, title and loading state: a browser Chromium
@@ -199,7 +196,6 @@ nonisolated enum CEFShimEvent: Equatable, Sendable {
         case 50: self = .evaluateResult(token: request, status: Int(a), value: s1)
         case 51: self = .statusMessage(browser: browser, text: s1)
         case 52: self = .authPrompt(browser: browser, token: request, host: s1, realm: s2, isSecure: a != 0)
-        case 53: self = .captureEvent(json: s1)
         default: self = .unknown(kind: kind)
         }
     }

@@ -36,14 +36,36 @@ import Foundation
 }
 
 extension CEFPageCapture {
-    /// A page's screen share Chromium asks about: the helper lists what can be shared and the person picks it, or
-    /// the request waits on the helper's grant. `answer` gets true once the shim granted the request the pick
-    /// (Chromium then opens the helper's capture), false when Chromium must refuse it.
-    func share(token: Int32, site: String, tab: CEFTab, answer: @escaping (Bool) -> Void) {
+    /// A page's screen share Chromium asks about (``isSupported``): the helper lists what can be shared and the
+    /// person picks it, or the request waits on the helper's grant. `answer` gets true once the shim granted the
+    /// request the pick (Chromium then opens the helper's capture), false when Chromium must refuse it. A build
+    /// without a helper runs `inCmux` instead (the share asked and captured in cmux's process).
+    func share(token: Int32, site: String, tab: CEFTab, inCmux: @escaping () -> Void, answer: @escaping (Bool) -> Void) {
         let request = ScreenShareRequest(token: token, site: site, tab: tab, answer: answer)
         requests[token] = request
         // task-owner: one page's request; ends when the person answers or the worker answers that it cannot
-        Task { await begin(request) }
+        Task {
+            guard await foundHelper() != nil else {
+                // Not one of this controller's requests after all: Chromium's request goes on in cmux.
+                guard requests[token] === request else { return }
+                requests.removeValue(forKey: token)
+                return inCmux()
+            }
+            await begin(request)
+        }
+    }
+
+    /// The App became active (its one `didBecomeActive` loop): the person may have come back from System Settings.
+    /// One probe of the helper's grant while a page's share waits on it; nothing otherwise.
+    package func appBecameActive() {
+        guard !waitingOnGrant.isEmpty else { return }
+        guard !probing else {
+            probeAgain = true
+            return
+        }
+        probing = true
+        // task-owner: one probe for this activation; ends with the worker's answer
+        Task { await probe() }
     }
 
     /// Chromium ended the request (the page went away or navigated): its question leaves the bar.
@@ -53,6 +75,7 @@ extension CEFPageCapture {
     }
 
     private func begin(_ request: ScreenShareRequest) async {
+        guard !request.isFinished else { return }
         guard await startWorker(), let granted = await screenRecordingGranted() else { return refuse(request) }
         if granted { return await offerSources(request, justGranted: false) }
         switch ScreenShareDesign.current.grant {
@@ -80,7 +103,7 @@ extension CEFPageCapture {
                 guard let self, let request, request.notice == notice else { return }
                 request.prompt = nil
                 guard case .source(let id) = response, let source = sources.first(where: { $0.id == id }),
-                      let allow = CEFRuntime.shared.shim?.capture.allow else { return settle(request, granted: false) }
+                      let allow = shim?.allow else { return settle(request, granted: false) }
                 let granted = id.withCString { id in names.label(of: source).withCString { allow(token, id, $0) } } == 1
                 settle(request, granted: granted)
             }
@@ -98,7 +121,6 @@ extension CEFPageCapture {
         request.stage = stage
         request.notice += 1
         let notice = request.notice
-        observeActivation()
         request.prompt = tab.enqueuePrompt(.helperCaptureOff(helper: helper.name, stage: stage), origin: request.site) { [weak self, weak request] response in
             guard let self, let request, request.notice == notice else { return }
             request.prompt = nil
@@ -145,7 +167,6 @@ extension CEFPageCapture {
         let shown = request.prompt
         request.prompt = nil
         shown?.respond(.cancel)
-        stopObservingIfIdle()
     }
 
     /// Ends the request: its question leaves the bar and Chromium gets `granted`.
@@ -161,41 +182,16 @@ extension CEFPageCapture {
         requests.values.filter { $0.stage != nil }
     }
 
-    private func observeActivation() {
-        guard activationObserver == nil else { return }
-        activationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
-                                                                    queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { // main-proof: observer on queue: .main
-                self?.becameActive()
-            }
-        }
-    }
-
-    private func stopObservingIfIdle() {
-        guard waitingOnGrant.isEmpty, let observer = activationObserver else { return }
-        NotificationCenter.default.removeObserver(observer)
-        activationObserver = nil
-    }
-
-    /// The person came back to cmux (from System Settings, most likely): one probe of the helper's grant for this
-    /// notification. One that comes while a probe runs gets one more probe after it, never more.
-    private func becameActive() {
-        guard !waitingOnGrant.isEmpty else { return stopObservingIfIdle() }
-        guard !probing else {
-            probeAgain = true
-            return
-        }
-        probing = true
-        // task-owner: one probe for this didBecomeActive; ends with the worker's answer
-        Task { await probe() }
-    }
-
+    /// One probe of the helper's grant (``appBecameActive()``). An activation that comes while a probe runs gets
+    /// one more probe after it, never more.
     private func probe() async {
         // A worker that read the grant off keeps reading it off: a new process reads the new grant.
         if workerSawGrantOff { dropWorker() }
         var granted: Bool?
         if await startWorker() { granted = await screenRecordingGranted() }
         probes += 1
+        let read = granted.map { $0 ? "on" : "off" } ?? "unread"
+        logger.notice("probe \(self.probes, privacy: .public) of the helper's grant: \(read, privacy: .public)")
         // Requests still on the person's first question (Continue) wait for it, unless the grant came on anyway.
         for request in waitingOnGrant where request.stage != .ask || granted == true {
             switch granted {
@@ -210,7 +206,7 @@ extension CEFPageCapture {
         probing = false
         if probeAgain {
             probeAgain = false
-            becameActive()
+            appBecameActive()
         }
     }
 }

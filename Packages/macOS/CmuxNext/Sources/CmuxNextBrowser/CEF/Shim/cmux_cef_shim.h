@@ -202,11 +202,6 @@ typedef enum {
   // s1 = the host (host:port when not the default port), s2 = the realm.
   // Chromium waits for cmux_shim_auth_continue.
   CMUX_SHIM_AUTH_PROMPT = 52,
-  // A line from the page capture worker in the Screen Sharing helper (cmux_shim_capture_prepare):
-  // s1 = the worker's JSON line ({"ready":..}, {"permissions":..}, {"sources":..}, {"error":..},
-  // {"ended":..}, ...; cmux-tui/crates/cmux-rd-host/src/browser_capture.rs), or {"gone":{}} once its
-  // channel closed (it exited, or refused this process). browser 0.
-  CMUX_SHIM_CAPTURE_EVENT = 53,
 } cmux_shim_event_kind_t;
 
 typedef enum {
@@ -707,15 +702,22 @@ CMUX_SHIM_EXPORT int cmux_shim_permission_continue(int prompt_token, int result)
 // CEFShim/src/shim_capture.mm). 1 when the engine takes captures from the host (the fork's external
 // capture API); without it every call below does nothing and screen sharing stays in cmux.
 CMUX_SHIM_EXPORT int cmux_shim_capture_supported(void);
-// Makes the channel and frame port of a new worker and returns the descriptor the host starts
-// `cmux-screen-sharing __browser-capture` with, as its stdin and stdout (-1 on failure). A previous
-// worker's captures end and its channel closes.
-CMUX_SHIM_EXPORT int cmux_shim_capture_prepare(void);
+// The worker's lines, on the CEF UI (main) thread: each JSON line it sends ({"ready":..},
+// {"permissions":..}, {"sources":..}, {"error":..}, {"ended":..}, ...;
+// cmux-tui/crates/cmux-rd-host/src/browser_capture.rs), {"gone":{}} once its channel closed (it
+// exited, or refused this process), and last a NULL line: the shim is done with `context` (the
+// worker was replaced, or the shim shut down) and never passes it again.
+typedef void (*cmux_shim_capture_line_fn)(void* context, const char* line);
+// Makes the channel and frame port of a new worker, whose lines go to on_line(context, ...), and
+// returns the descriptor the host starts `cmux-screen-sharing __browser-capture` with, as its stdin
+// and stdout. A previous worker's captures end, its channel closes and its context gets its NULL
+// line. -1 on failure: the shim keeps nothing and never calls on_line.
+CMUX_SHIM_EXPORT int cmux_shim_capture_prepare(cmux_shim_capture_line_fn on_line, void* context);
 // The host started the worker as `pid` on that descriptor: the shim closes its own copy, says hello
-// and reads the worker (CAPTURE_EVENT). Returns 0 when nothing was prepared.
+// and reads the worker. Returns 0 when nothing was prepared.
 CMUX_SHIM_EXPORT int cmux_shim_capture_attach(int pid);
 // Asks the worker: what 1 its grants, 2 macOS's Screen Recording prompt for the helper (then its
-// grants), 3 its displays and windows (request = the answer's id). The answer is a CAPTURE_EVENT.
+// grants), 3 its displays and windows (request = the answer's id). The answer is a line.
 CMUX_SHIM_EXPORT int cmux_shim_capture_ask(int what, int request);
 // Answers a screen-share PERMISSION_PROMPT (prompt_token) with the person's pick: source is a
 // "display:<id>" or "window:<id>" the worker listed, label the name the page's track gets. Mints
