@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import QuartzCore
 
 /// `debug.layers` `page_views[].geometry`: the in-tree page's views and layers as AppKit and Core Animation hold them,
@@ -37,8 +38,7 @@ enum InTreePageGeometry {
             "hidden": layer.isHidden,
         ]
         if !CATransform3DIsIdentity(layer.transform) { out["transform"] = true }
-        let hostSelector = NSSelectorFromString("contextId")
-        if isLayerHost(layer), layer.responds(to: hostSelector), let id = layer.value(forKey: "contextId") {
+        if isLayerHost(layer), let id = CheckedKVC.get("contextId", of: layer) {
             out["context_id"] = id
         }
         // A layer above a CALayerHost (Chromium's flipped container) must cover its view: when it keeps an old size,

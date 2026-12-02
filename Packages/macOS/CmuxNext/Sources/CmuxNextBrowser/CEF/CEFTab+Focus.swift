@@ -1,7 +1,6 @@
 import AppKit
 import CmuxNextDesign
 import CmuxNextWakeups
-import CmuxNextDesign
 
 /// Where a Chromium focus request comes from (`cef_focus_source_t`).
 nonisolated enum CEFFocusSource: Int32, Sendable {
