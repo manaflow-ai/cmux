@@ -107,6 +107,11 @@ if [[ -n "$SWIFT_TARGETS" ]]; then
       CMUX_NEXT_TEST_HANG_SECONDS=900 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
         step "Run CloudBringBack cases in fresh processes" "$pkg" 40 \
         bash -e ../../../scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh || true
+      if [[ -n "${CLOUD_BRING_BACK_NO_VERDICT:-}" ]]; then
+        # shellcheck disable=SC2016 # expanded by the step's own bash
+        step "Same-tree cmux-tui fetch for the CloudBringBack cases" . 1 \
+          bash -c 'echo "::error title=CloudBringBack no verdict::$CLOUD_BRING_BACK_NO_VERDICT"; exit 1' || true
+      fi
       CMUX_NEXT_TEST_HANG_SECONDS=300 step "Run the commit-boundary audit in its own process" "$pkg" 10 \
         "$sampler" --skip-build --no-parallel --filter CommitBoundaryAppKitTests || true
     fi
