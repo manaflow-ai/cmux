@@ -187,6 +187,53 @@ class FileTabStepTests(unittest.TestCase):
         self.assertTrue(journey.steps[-1]["ok"])
 
 
+class CliOpenJourney(FakeFileJourney):
+    """file.open through the CLI: CLI_REPLY is its (status, text); OPENED the tab title it shows afterwards."""
+
+    def __init__(self, reply, shows):
+        super().__init__(None)
+        self.reply, self.shows, self.argv = reply, shows, []
+
+    def cmux(self, *argv, timeout=60.0):
+        self.argv.append(argv)
+        return self.reply
+
+    def call(self, method, params=None, timeout=30.0):
+        if method == "snapshot.get" and self.shows:
+            pane = {"id": "pane_1", "selected_tab": "tab_md", "tabs": [{"id": "tab_md", "kind": "page", "title": self.shows}]}
+            return {"topology": {"windows": [{"workspace": "ws_1", "visible": True}],
+                                 "workspaces": [{"id": "ws_1", "screens": [{"panes": [pane]}]}]}}
+        return super().call(method, params, timeout)
+
+
+class CliOpenStepTests(unittest.TestCase):
+    """cli_open: the CLI's "opened" is not enough; the file's tab must show in this app (2026-12-02: it opened in
+    another copy of the build, whose socket the CLI found by default)."""
+
+    def setUp(self):
+        self._timeout = ui.VIEWER_TIMEOUT
+        ui.VIEWER_TIMEOUT = 0.2
+
+    def tearDown(self):
+        ui.VIEWER_TIMEOUT = self._timeout
+
+    def test_opened_reply_without_the_tab_fails(self):
+        journey = CliOpenJourney((0, "opened [...]\nplacement focused_pane"), shows=None)
+        journey.cli_open_step(Path("/tmp/stable-journey-cli.md"))
+        self.assertFalse(journey.steps[-1]["ok"])
+
+    def test_tab_shown_passes_and_the_cli_names_this_apps_socket(self):
+        journey = CliOpenJourney((0, "opened"), shows="stable-journey-cli.md")
+        journey.cli_open_step(Path("/tmp/stable-journey-cli.md"))
+        self.assertTrue(journey.steps[-1]["ok"], journey.steps[-1])
+        self.assertEqual(journey.argv[-1][:3], ("--app-socket", "/nonexistent", "open"))
+
+    def test_cli_error_fails(self):
+        journey = CliOpenJourney((3, "no cmux app is running"), shows="stable-journey-cli.md")
+        journey.cli_open_step(Path("/tmp/stable-journey-cli.md"))
+        self.assertFalse(journey.steps[-1]["ok"])
+
+
 def png_size_and_pixels(data: bytes) -> tuple[int, int, int]:
     """Checks every chunk's CRC; returns the IHDR size and the decoded pixel byte count."""
     assert data[:8] == b"\x89PNG\r\n\x1a\n"

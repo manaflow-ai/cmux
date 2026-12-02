@@ -15,6 +15,7 @@ call returned:
   chromium   a page served on 127.0.0.1 loads in a Chromium tab (title and URL)
   webkit     the same page loads in a WebKit tab
   markdown   a Markdown file opened in the shown pane (file.open) renders its content (its page's DOM holds it)
+  cli_open   `cmux open FILE` with the bundled CLI shows that file's tab, selected
   diff       the diff viewer opened there on a git repo (openDiffViewer) renders its change (the same)
   code       a Python file opened there renders in the code editor page (cmux.editor; the same)
   text       a plain text file renders in the same editor page (the same)
@@ -239,15 +240,26 @@ class Journey:
                 "error": profile.get("error")}
 
     def open_in_shown_pane(self, action: str, args: dict) -> dict:
-        """Runs ACTION in the pane the shown workspace selects last (the File menu's and the pane toolbar's path).
-
-        An explicit pane, because the launched app need not hold a focused pane (no key window): `cmux open` with
-        no pane then answers \"opened\" and opens nothing (seen on cmux-lawrence-2, 1.0.0-nightly.4680110030101)."""
+        """Runs ACTION in the pane the shown workspace selects last (the File menu's and the pane toolbar's path),
+        over this app's own socket. The CLI's own open is the cli_open step."""
         panes = self.shown_panes()
         if not panes:
             return {"error": "no shown pane"}
         params = {"action": action, "args": args, "focus": True, "wait": True, "target": "pane:" + str(panes[-1].get("id"))}
         return self.call("action.run", params, timeout=STEP_TIMEOUT)
+
+    def cli_open_step(self, path: Path) -> None:
+        """`cmux open FILE` with the bundled CLI, as a person types it: the file's tab must show, selected.
+
+        `--app-socket`: the CLI reads the app's socket from its bundle (or CMUX_SOCKET_PATH, which the app sets in its
+        own terminals), never from CMUX_NEXT_SOCKET_PATH, the variable the smoke launches the app with. Without it the
+        CLI asked the build's default socket, and on a host where another copy of the build ran there it answered
+        "opened" for that copy while this app showed nothing (cmux-lawrence-2, 2026-12-02)."""
+        code, text = self.cmux("--app-socket", str(self.socket_path), "open", str(path))
+        tab = self.wait(lambda: next((t for t in self.selected_tabs() if str(t.get("title") or "") == path.name), None),
+                        VIEWER_TIMEOUT) if code == 0 else None
+        self.step("cli_open", bool(tab), {"status": code, "reply": text[-400:], "tab": tab,
+                                          "selected": [{k: t.get(k) for k in ("id", "kind", "page", "title")} for t in self.selected_tabs()]})
 
     def viewer_step(self, name: str, host: str, opened: dict, minimum: int) -> None:
         """Passes once the viewer's DOM holds at least MINIMUM nodes; the last reading is the detail."""
@@ -396,6 +408,9 @@ class Journey:
 
         doc, repo = self.viewer_fixtures()
         self.viewer_step("markdown", "cmux.markdown", self.open_in_shown_pane("file.open", {"path": str(doc)}), MARKDOWN_MIN_NODES)
+        cli_doc = doc.with_name("stable-journey-cli.md")
+        cli_doc.write_text("# cmux open\n\nOpened with the bundled CLI.\n", encoding="utf-8")
+        self.cli_open_step(cli_doc)
         self.viewer_step("diff", "cmux.diff", self.open_in_shown_pane("openDiffViewer", {"path": str(repo)}), DIFF_MIN_NODES)
         files = self.file_fixtures()
         self.viewer_step("code", "cmux.editor", self.open_in_shown_pane("file.open", {"path": str(files["code"])}), EDITOR_MIN_NODES)
