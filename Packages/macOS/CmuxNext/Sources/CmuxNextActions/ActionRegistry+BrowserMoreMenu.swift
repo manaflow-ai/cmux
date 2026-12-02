@@ -48,6 +48,14 @@ extension ActionRegistry {
         return menu
     }
 
+    /// System, Light and Dark, each running `browserTheme`; the current scheme is checked.
+    public func makeBrowserThemeMenu(target: ActionTargetRef) -> NSMenu {
+        let built = makeContextMenu(for: .browserPage, target: target, entries: [.choices("browserTheme")])
+        guard let item = built.items.first, let submenu = item.submenu else { return built }
+        item.submenu = nil
+        return submenu
+    }
+
     /// Tools: the hidden toolbar buttons, then the rows a page needs less often, then `footer`. Nil when it has no row.
     private func toolsMenu(rows: ([ContextMenuEntry]) -> [NSMenuItem], buttons: [ContextMenuEntry], chromium: Bool,
                            footer: [NSMenuItem]) -> NSMenuItem? {
