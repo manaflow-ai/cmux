@@ -21,8 +21,8 @@ pub(super) fn tool() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Folder name; the branch is cmux/<name>."},
-                "base": {"type": "string", "description": "Start ref (default: the current branch)."}
+                "name": {"type": "string", "description": "Folder name; branch is cmux/<name>."},
+                "base": {"type": "string", "description": "Start ref (default: current branch)."}
             },
             "required": ["name"]
         }
