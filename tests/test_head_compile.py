@@ -181,7 +181,7 @@ RAN_RED = """cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)
 cmux-ci: controller HTTP 404: no such job (a nested client in the step's own output)
 error[E0308]: mismatched types
   --> crates/cmux-cloud-api/src/lib.rs:240:31
-cmux-ci: step 9f2c41 failed on cmux13s-mac-mini
+cmux-ci: step 9f2c41 failed on worker-1
 """
 # A fake cmux-ci: `run` (the linux leg) and `compile-check` (the app leg) each print their FAKE_* file and exit with
 # its FAKE_*_CODE.
@@ -197,7 +197,7 @@ exit 2
 class HeadCompileReadsTheClient(unittest.TestCase):
     """scripts/ci/head-compile.sh reads cmux-ci's exit and words: a refused step is no verdict, never red.
 
-    2026-12-02 from 17:04Z (cmux#72981 let the cmux-tui artifacts warm compile check run on the gateway Mac): the
+    2026-12-02 from 17:04Z (cmux#72981 let the cmux-tui artifacts warm compile check run): the
     controller refused every `feat-parity-check.sh head-check BASE` step with HTTP 400, cmux-ci exited 1, and
     head-compile.sh read that as "linux red". cmux-tui-compile-beside.sh then cancelled every feat-cmux-next tree
     run's Linux build legs, no cmux-tui tree was published, and the NIGHTLY could promote nothing for hours."""
