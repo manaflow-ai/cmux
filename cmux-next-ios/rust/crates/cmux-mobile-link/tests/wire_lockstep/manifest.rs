@@ -126,23 +126,24 @@ pub(super) fn manifest() -> Manifest {
             .into(),
     );
     // Each tunnel feature is keyed by the version that brought it, never the current WG_VERSION: a
-    // bump must add a capability, not rename an old one. Reach goes only to a version-2 peer or newer,
-    // `metered` only to version 3 or newer. Peers send the endpoint announcements on every version.
+    // bump must add a capability, not rename an old one. Reach goes only to a version-2 peer or newer.
+    // Peers send the endpoint announcements on every version.
     manifest.capabilities.insert(
         format!("wg-version={}", signaling::WG_REACH_VERSION),
         ["event:reach", "field:reach#t", "field:reach#from", "field:reach#via"].map(str::to_owned).into(),
     );
-    manifest.capabilities.insert(
-        format!("wg-version={}", cmux_mobile_link::dial::wireguard::multipath::MULTIPATH_VERSION),
-        ["event:metered", "field:metered#t", "field:metered#addresses"].map(str::to_owned).into(),
+    // Version 3 (cell beside Wi-Fi, 2026-11-25 to 2026-12-01) is undone: a version-3 peer's
+    // datagrams still decode, and its `metered` message is skipped as unreadable.
+    manifest.retired.insert(
+        "wg-version=3".into(),
+        "cell beside Wi-Fi undone 2026-12-01; a version-3 peer's metered message is skipped".into(),
     );
     manifest.versions.insert("hostd-link".into(), LINK_PROTOCOL);
     manifest.versions.insert("link_stat".into(), link_stat::VERSION.into());
     manifest.versions.insert("wireguard".into(), signaling::WG_VERSION);
     manifest.accepts.insert(
         "wireguard".into(),
-        [0, signaling::WG_REACH_VERSION, cmux_mobile_link::dial::wireguard::multipath::MULTIPATH_VERSION]
-            .into(),
+        [0, signaling::WG_REACH_VERSION, 3].into(),
     );
 
     let mut vocabulary = super::signals::names();

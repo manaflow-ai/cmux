@@ -250,9 +250,6 @@ fn every_reachability_case_resolves_as_the_contract_says() {
 #[test]
 fn every_protocol_version_matches_and_names_its_old_peer_tests() {
     let f = fixture();
-    let multipath =
-        std::fs::read_to_string(crates_dir().join("cmux-mobile-link/src/dial/wireguard_multipath.rs"))
-            .unwrap();
     for v in f["versions"].as_array().unwrap() {
         let name = v["name"].as_str().unwrap();
         let actual: Option<u32> = match name {
@@ -260,11 +257,6 @@ fn every_protocol_version_matches_and_names_its_old_peer_tests() {
             "WG_REACH_VERSION" => Some(cmux_mobile_link::signaling::WG_REACH_VERSION),
             "AD_VERSION" => Some(cmux_mobile_link::local::AD_VERSION),
             "HUB_VERSION" => Some(cmux_mobile_link::local::HUB_VERSION),
-            // Private to the dial module: read from its source.
-            "MULTIPATH_VERSION" => multipath
-                .lines()
-                .find_map(|l| l.trim().strip_prefix("pub const MULTIPATH_VERSION: u32 = "))
-                .map(|s| s.trim_end_matches(';').parse().unwrap()),
             _ => None,
         };
         assert_eq!(actual.map(u64::from), v["value"].as_u64(), "{name}: bump it here and in iOS");
