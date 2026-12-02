@@ -11803,127 +11803,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add “%@”?"
+            "value": "Add \"%@\"?"
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "هل تريد إضافة “%@”؟"
+            "state": "translated",
+            "value": "هل تريد إضافة \"%@\"؟"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dodati “%@”?"
+            "state": "translated",
+            "value": "Dodati ekstenziju \"%@\"?"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tilføj “%@”?"
+            "state": "translated",
+            "value": "Vil du tilføje \"%@\"?"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "„%@“ hinzufügen?"
+            "state": "translated",
+            "value": "\"%@\" hinzufügen?"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "¿Añadir “%@”?"
+            "state": "translated",
+            "value": "¿Quieres instalar \"%@\"?"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ajouter « %@ » ?"
+            "state": "translated",
+            "value": "Installer \"%@\" ?"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Aggiungere “%@”?"
+            "state": "translated",
+            "value": "Aggiungere \"%@\"?"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "「%@」を追加しますか?"
+            "state": "translated",
+            "value": "「%@」を追加しますか？"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "បន្ថែម “%@” ឬ?"
+            "state": "translated",
+            "value": "បន្ថែម \"%@\"?"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@”을(를) 추가할까요?"
+            "state": "translated",
+            "value": "'%@'을(를) 추가하시겠습니까?"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Legge til «%@»?"
+            "state": "translated",
+            "value": "Vil du legge til «%@»?"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Dodać „%@”?"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Adicionar “%@”?"
+            "state": "translated",
+            "value": "Adicionar \"%@\"?"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Добавить «%@»?"
+            "state": "translated",
+            "value": "Установить \"%@\"?"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "เพิ่ม “%@” ไหม"
+            "state": "translated",
+            "value": "เพิ่ม \"%@\" หรือไม่"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@” eklensin mi?"
+            "state": "translated",
+            "value": "\"%@\" eklensin mi?"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Додати «%@»?"
+            "state": "translated",
+            "value": "Додати \"%@\"?"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Thêm “%@”?"
+            "state": "translated",
+            "value": "Thêm \"%@\"?"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "要添加“%@”吗?"
+            "state": "translated",
+            "value": "要添加“%@”吗？"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "要新增「%@」嗎?"
+            "state": "translated",
+            "value": "要新增「%@」嗎？"
           }
         }
       }
@@ -11934,127 +11934,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "“%@” wants more access"
+            "value": "\"%@\" has requested additional permissions."
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "يطلب “%@” صلاحيات إضافية"
+            "state": "translated",
+            "value": "تتطلب الإضافة \"%@\" أذونات إضافية."
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@” traži više pristupa"
+            "state": "translated",
+            "value": "Ekstenzija \"%@\" je zatražila dodatna odobrenja."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@” vil have mere adgang"
+            "state": "translated",
+            "value": "\"%@\" har anmodet om yderligere tilladelser."
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "„%@“ möchte mehr Zugriff"
+            "state": "translated",
+            "value": "\"%@\" hat zusätzliche Berechtigungen angefordert."
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@” quiere más acceso"
+            "state": "translated",
+            "value": "%@ ha solicitado permisos adicionales."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "« %@ » demande plus d’accès"
+            "state": "translated",
+            "value": "\"%@\" a demandé des autorisations supplémentaires."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@” chiede più accesso"
+            "state": "translated",
+            "value": "\"%@\" ha richiesto altre autorizzazioni."
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "「%@」が追加のアクセスを求めています"
+            "state": "translated",
+            "value": "「%@」が追加の許可をリクエストしています。"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@” ចង់បានសិទ្ធិច្រើនទៀត"
+            "state": "translated",
+            "value": "\"%@\" បានស្នើការអនុញ្ញាតបន្ថែម។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@”에서 추가 권한을 요청합니다"
+            "state": "translated",
+            "value": "'%@'이(가) 추가 승인을 요청했습니다."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "«%@» vil ha mer tilgang"
+            "state": "translated",
+            "value": "«%@» har bedt om ekstra tilgang."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "„%@” prosi o dodatkowy dostęp"
+            "state": "translated",
+            "value": "„%@” prosi o dodatkowe uprawnienia."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@” quer mais acesso"
+            "state": "translated",
+            "value": "A extensão \"%@\" solicitou permissões adicionais."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "«%@» запрашивает дополнительный доступ"
+            "state": "translated",
+            "value": "Приложение \"%@\" запросило дополнительные разрешения."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@” ต้องการสิทธิ์เพิ่ม"
+            "state": "translated",
+            "value": "\"%@\" ขออนุญาตเพิ่มเติม"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@” daha fazla erişim istiyor"
+            "state": "translated",
+            "value": "\"%@\" ek izinler istedi."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "«%@» запитує додатковий доступ"
+            "state": "translated",
+            "value": "\"%@\" запитує додаткові дозволи."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@” muốn có thêm quyền truy cập"
+            "state": "translated",
+            "value": "\"%@\" đã yêu cầu thêm quyền."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@”请求更多权限"
+            "state": "translated",
+            "value": "“%@”请求获得更多权限。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "「%@」要求更多權限"
+            "state": "translated",
+            "value": "「%@」要求其他權限。"
           }
         }
       }
@@ -12196,127 +12196,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Repair “%@”?"
+            "value": "Repair \"%@\"?"
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "هل تريد إصلاح “%@”؟"
+            "state": "translated",
+            "value": "هل ترغب في إصلاح \"%@\"؟"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Popraviti “%@”?"
+            "state": "translated",
+            "value": "Popraviti \"%@\"?"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Reparer “%@”?"
+            "state": "translated",
+            "value": "Vil du reparere \"%@\"?"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "„%@“ reparieren?"
+            "state": "translated",
+            "value": "\"%@\" reparieren?"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "¿Reparar “%@”?"
+            "state": "translated",
+            "value": "¿Reparar \"%@\"?"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Réparer « %@ » ?"
+            "state": "translated",
+            "value": "Réparer \"%@\" ?"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Riparare “%@”?"
+            "state": "translated",
+            "value": "Riparare \"%@\"?"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "「%@」を修復しますか?"
+            "state": "translated",
+            "value": "「%@」を修復しますか？"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ជួសជុល “%@” ឬ?"
+            "state": "translated",
+            "value": "ជួសជុល \"%@\"?"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@”을(를) 복구할까요?"
+            "state": "translated",
+            "value": "'%@'을(를) 복구하시겠습니까?"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Reparere «%@»?"
+            "state": "translated",
+            "value": "Vil du reparere «%@»?"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Naprawić „%@”?"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Reparar “%@”?"
+            "state": "translated",
+            "value": "Reparar \"%@\"?"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Восстановить «%@»?"
+            "state": "translated",
+            "value": "Восстановить \"%@\"?"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ซ่อมแซม “%@” ไหม"
+            "state": "translated",
+            "value": "ต้องการซ่อม \"%@\" ไหม"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@” onarılsın mı?"
+            "state": "translated",
+            "value": "\"%@\" onarılsın mı?"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Відновити «%@»?"
+            "state": "translated",
+            "value": "Відновити розширення %@?"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Sửa “%@”?"
+            "state": "translated",
+            "value": "Bạn muốn sửa \"%@\"?"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "要修复“%@”吗?"
+            "state": "translated",
+            "value": "要修复“%@”吗？"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "要修復「%@」嗎?"
+            "state": "translated",
+            "value": "修復「%@」？"
           }
         }
       }
@@ -12589,126 +12589,126 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add Extension"
+            "value": "Add extension"
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "إضافة الإضافة"
+            "state": "translated",
+            "value": "تثبيت الإضافة"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Dodaj proširenje"
+            "state": "translated",
+            "value": "Dodaj ekstenziju"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tilføj udvidelse"
+            "state": "translated",
+            "value": "Tilføj udvidelsen"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Erweiterung hinzufügen"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Añadir extensión"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ajouter l’extension"
+            "state": "translated",
+            "value": "Ajouter l'extension"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Aggiungi estensione"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "拡張機能を追加"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "បន្ថែមផ្នែកបន្ថែម"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "확장 프로그램 추가"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Legg til utvidelse"
+            "state": "translated",
+            "value": "Legg til utvidelsen"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Dodaj rozszerzenie"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Adicionar extensão"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Добавить расширение"
+            "state": "translated",
+            "value": "Установить расширение"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "เพิ่มส่วนขยาย"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Uzantıyı ekle"
+            "state": "translated",
+            "value": "Uzantı ekle"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Додати розширення"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Thêm tiện ích"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "添加扩展程序"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "新增擴充功能"
           }
         }
@@ -12851,127 +12851,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turn On"
+            "value": "Re-enable"
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "تشغيل"
+            "state": "translated",
+            "value": "إعادة تفعيل"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Uključi"
+            "state": "translated",
+            "value": "Ponovo omogući"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Slå til"
+            "state": "translated",
+            "value": "Genaktiver"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Aktivieren"
+            "state": "translated",
+            "value": "Wieder aktivieren"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Activar"
+            "state": "translated",
+            "value": "Volver a habilitar"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Activer"
+            "state": "translated",
+            "value": "Réactiver"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Attiva"
+            "state": "translated",
+            "value": "Riattiva"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "オンにする"
+            "state": "translated",
+            "value": "再度有効にする"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "បើក"
+            "state": "translated",
+            "value": "បើកដំណើរការឡើងវិញ"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "켜기"
+            "state": "translated",
+            "value": "다시 사용"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Slå på"
+            "state": "translated",
+            "value": "Aktiver på nytt"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Włącz"
+            "state": "translated",
+            "value": "Włącz ponownie"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ativar"
+            "state": "translated",
+            "value": "Reativar"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Включить"
+            "state": "translated",
+            "value": "Включить снова"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "เปิด"
+            "state": "translated",
+            "value": "เปิดการใช้งานอีกครั้ง"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Aç"
+            "state": "translated",
+            "value": "Tekrar etkinleştir"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Увімкнути"
+            "state": "translated",
+            "value": "Знову ввімкнути"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Bật"
+            "state": "translated",
+            "value": "Kích hoạt lại"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "开启"
+            "state": "translated",
+            "value": "重新启用"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "開啟"
+            "state": "translated",
+            "value": "重新啟用"
           }
         }
       }
@@ -30926,6 +30926,268 @@
           "stringUnit": {
             "state": "translated",
             "value": "這些擴充功能不需要查看和變更這個網站上的資訊。"
+          }
+        }
+      }
+    },
+    "browser.extensionPrompt.couldHeading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It could:"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يمكنه:"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekstenzija ili aplikacija bi mogla:"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den vil kunne:"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sie könnte:"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Podría:"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elle pourrait :"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Potrebbe:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "次の権限へのアクセス要求:"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "វាអាច៖"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이전에 가능했던 대상:"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den får følgende tilgang:"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uprawnienia, o które prosi, to:"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ele poderia:"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешения:"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ส่วนขยายต้องการจะ:"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Şunları yapabilecek:"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Зможе:"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiện ích/ứng dụng này có thể:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该扩展程序想要："
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要求下列權限："
+          }
+        }
+      }
+    },
+    "browser.extensionPrompt.canNowHeading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It can now:"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يمكنه الآن:"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sada može:"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nu kan den:"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktualisierte Berechtigungen:"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ahora puede:"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elle peut désormais :"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ora può:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "次の権限に現在アクセス可能:"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ឥឡូវនេះវាអាច៖"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "앱의 현재 권한:"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den har allerede følgende tilgang:"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Może teraz:"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ele agora pode:"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешения:"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ส่วนขยายตอนนี้สามารถ:"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Artık şunları yapabilir:"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тепер може:"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiện ích/ứng dụng giờ đây có thể:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该程序现在可以："
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新的可用權限："
           }
         }
       }
