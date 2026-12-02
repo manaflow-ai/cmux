@@ -778,6 +778,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     }
 
     public func setFocused(_ focused: Bool) {
+        dropPageWindowWait() // a grant waiting for its page window is asked anew, or taken back
         let shown = isShown
         host.lifecycleTrace.record(id, "focus(\(focused)) created=\(browserID != nil) shown=\(shown)")
         if focused { runtime.ownChatRenderer.focused(ObjectIdentifier(self), url: state.url ?? pendingURL, browser: browserID) }

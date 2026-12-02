@@ -26,6 +26,9 @@ extension CEFDeferredFocusTests {
 
         tab.setFocused(true) // no page window over the view yet
         #expect(keys.made.isEmpty, "a grant with no page window moved the keys")
+        // Review at 8c93a4c3: the wait is not a kept ask. A kept ask makes the page not ready for keys
+        // (``BrowserTab/pageReady``), and a page window that never matched the view's rect held every key to its bound.
+        #expect(!tab.pendingFocus, "the wait for the page window keeps the page's ask, so the page is not ready for keys")
 
         let page = pageWindow(over: tab, in: window) // Chromium orders the page window in
         defer { page.closeAfterTest() }
