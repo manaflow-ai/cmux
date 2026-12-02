@@ -38,11 +38,14 @@ export interface ProviderCatalog {
   readonly legacyHand: string
   readonly teamVm: { readonly id: string; readonly keyWhen: ReadonlyArray<string> }
   readonly secrets: ReadonlyArray<string>
+  /** An env name to the neutral name that stands in for it (older platforms send none). */
+  readonly aliases?: Readonly<Record<string, string>>
 }
 
 export type ProviderCallInput =
   | { readonly kind: "hand"; readonly provider: string; readonly method: "probe" | "create" | "exec" | "pause" | "remove" | "list"; readonly args: ReadonlyArray<unknown> }
   | { readonly kind: "teamVm"; readonly snapshot: string; readonly method: string; readonly args: ReadonlyArray<unknown> }
+  | { readonly kind: "chiefVm"; readonly method: string; readonly args: ReadonlyArray<unknown> }
 
 type CallResult = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly error: { readonly code: string; readonly message: string; readonly final: boolean } }
 
@@ -78,8 +81,12 @@ export const providerCatalog = async (env: Env): Promise<ProviderCatalog> => {
   return EMPTY
 }
 
-/** Every name in `names` is set (non-empty) in `env`. */
-export const allSet = (env: Env, names: ReadonlyArray<string>): boolean => names.length > 0 && names.every((k) => Boolean((env as unknown as Record<string, unknown>)[k]))
+/** Every name in `names` is set (non-empty) in `env`, directly or under the neutral name the catalog maps it to. */
+export const allSet = (env: Env, names: ReadonlyArray<string>): boolean => {
+  const e = env as unknown as Record<string, unknown>
+  const alias = loaded?.aliases ?? {}
+  return names.length > 0 && names.every((k) => Boolean(e[k]) || Boolean(alias[k] && e[alias[k]!]))
+}
 
 /** One provider operation; a DriverError on the platform side is thrown here as one, any other failure as a retryable one. */
 export const providerCall = async (env: Env, input: ProviderCallInput): Promise<unknown> => {

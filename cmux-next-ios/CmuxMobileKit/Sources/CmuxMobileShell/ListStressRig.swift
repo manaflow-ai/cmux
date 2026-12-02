@@ -44,6 +44,9 @@ final class ListStressRig: NSObject {
     private var liveTick: (tick: Int, row: String) = (0, "")
     /// `CMUX_MOBILE_LIST_FLOOD=N`: the fake busy Mac on the real live path.
     private var flood: LiveFloodRig?
+    /// `CMUX_MOBILE_LIST_READER_WATCH=1`: whether the row being read moves while the person does not
+    /// move the list ("list.reader.watch", `ListReaderWatch`).
+    private var readerWatch: ListReaderWatchProbe?
     let log = Logger(subsystem: "dev.cmux.mobile", category: "frames")
 
     init(settings: ListStressSettings, shell: ShellModel) {
@@ -83,6 +86,7 @@ final class ListStressRig: NSObject {
             }
             rig.log.notice("FRAMELOG list-stress holding \(screen, privacy: .public)")
             if ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_SCROLL_PROBE"] == "1" { rig.startScrollProbe() }
+            if ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_READER_WATCH"] == "1" { rig.startReaderWatch() }
             // The capture suites shoot the held screen on this mark, not after a fixed pause.
             LaunchMarks.shared.markWhenStill("list_hold")
             if settings.pullTrace, let scroll = rig.findScrollView(horizontal: false) { rig.tracePull(scroll) }
@@ -114,11 +118,6 @@ final class ListStressRig: NSObject {
             store.workspaces = store.workspaces.map { $0.id == ws.id ? ws : $0 }
             store.requestOpen(tabID: "t-g0", in: ws.id)
             shell.tab = .workspaces
-            if settings.macCards {
-                let seeded = ws.tabs, macID = ws.macID
-                let drops = settings.macCardsDrop
-                Task { await ListStressMacCards.seed(tabs: seeded, macID: macID, drops: drops) }
-            }
             try? await Task.sleep(for: .seconds(1))
             // Opening the workspace from the list (the push and its first page).
             FrameIntervalLog.shared.begin("tabs-push")
@@ -501,6 +500,13 @@ final class ListStressRig: NSObject {
         link.add(to: .main, forMode: .common)
         probeLink = link
         probeStep()
+    }
+
+    /// Watches the list on screen (found again each frame until it shows) for the reader moving.
+    func startReaderWatch() {
+        let probe = ListReaderWatchProbe { [weak self] in self?.findScrollView(horizontal: false) }
+        probe.start()
+        readerWatch = probe
     }
 
     @objc private func probeStep() {

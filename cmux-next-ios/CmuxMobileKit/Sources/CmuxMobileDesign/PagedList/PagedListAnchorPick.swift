@@ -22,5 +22,15 @@ enum PagedListAnchorPick {
         }
         return Array((straddles && count > 1 ? 1 : 0) ..< count)
     }
+
+    /// Whether a row kept its place among its neighbours across an update: the distance in rows to a
+    /// neighbour (`oldGap` before, `newGap` after) kept its sign and changed by at most
+    /// `max(2, |oldGap|)` (rows inserted or removed between them), so the row was not moved to another
+    /// part of the list (to the newest end, re-sorted). The restore keeps only such a row, and the
+    /// frame-shift measure follows only such a row: one rule, so the measure judges the row the restore
+    /// kept, also when a row lands right under it.
+    static func keptItsPlace(oldGap: Int, newGap: Int) -> Bool {
+        oldGap.signum() == newGap.signum() && abs(newGap - oldGap) <= max(2, abs(oldGap))
+    }
 }
 #endif
