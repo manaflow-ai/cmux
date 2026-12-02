@@ -215,8 +215,14 @@ impl FrameLink for GroupLink {
     fn maximum_frame_bytes(&self) -> usize {
         self.inner.maximum_frame_bytes()
     }
+    fn closed_by(&self) -> Option<String> {
+        self.inner.closed_by()
+    }
     fn terminal_control_drain_active(&self) -> bool {
         self.inner.terminal_control_drain_active()
+    }
+    fn frame_version(&self) -> u8 {
+        self.inner.frame_version()
     }
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
         tokio::select! {

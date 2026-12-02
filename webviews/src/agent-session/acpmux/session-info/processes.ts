@@ -493,13 +493,22 @@ const PROCESS_STATE: Record<string, BackgroundCommand["state"]> = {
   lost: "lost",
 };
 
+/// How long a transcript task may say running with no registry list to confirm it. Its end row is
+/// lost when the harness that ran it exits (a restart, a host reboot, a resumed chat), and a chat
+/// whose registry never answers (a hung or older acpmux, a peer's chat) has nothing else to end it:
+/// the bar said "4 background commands running" with clocks at 26h to 114h (c-0b6dbbc429). A
+/// command the registry lists keeps its own clock, however long it runs.
+export const UNCONFIRMED_RUNNING_MS = 12 * 60 * 60 * 1000;
+
 /// The chat's background commands: registry processes, then transcript tasks no process stands for.
 /// Once the registry has listed (`listed`) it knows every running command, so an unknown transcript
 /// task still saying running (pre-registry, or ended unseen) is dropped rather than shown running forever.
+/// Before it lists, one that started more than `UNCONFIRMED_RUNNING_MS` ago is stopped, not running.
 export function backgroundCommands(
   processes: readonly SessionInfoProcess[],
   transcript: readonly SummaryBackgroundTask[],
   listed: boolean,
+  now: number = Date.now(),
 ): BackgroundCommand[] {
   const described = new Map(transcript.flatMap((task) => (task.description ? [[task.id, task.description]] : [])));
   const fromRegistry = processes.map((process): BackgroundCommand => ({
@@ -526,7 +535,10 @@ export function backgroundCommands(
       id: task.id,
       command: task.command,
       ...(task.description ? { description: task.description } : {}),
-      state: task.state,
+      state:
+        task.state === "running" && task.startedAt !== undefined && now - task.startedAt > UNCONFIRMED_RUNNING_MS
+          ? "stopped"
+          : task.state,
       toolCallId: task.id,
       ...(task.startedAt !== undefined ? { startedAt: task.startedAt } : {}),
     }));

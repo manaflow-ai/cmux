@@ -116,6 +116,13 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "gh-merged",
+        &[(
+            "The merge line after gh merged a pull request (gh's stdout in out.txt)",
+            "acpmux gh-merged --out out.txt -- pr merge 12 --squash",
+        )],
+    ),
+    (
         "gh-read",
         &[
             (

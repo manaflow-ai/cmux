@@ -471,7 +471,7 @@ jobs:
     # From the numbers above, 8 vCPU renders the 73 cases in 17.3 s against 13.4 s, at 138 vCPU-seconds
     # against 214: a shard takes about a third longer and the run 35% fewer vCPU-seconds, at half the peak.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 45
+    timeout-minutes: 50
     # As many shards as the run's cases need (the plan job): at most MAX_CASES_PER_SHARD each, so a shard runs in
     # under 10 minutes as the gallery grows. At eight fixed shards, with three cases at once, a shard's render took
     # 9 to 13 minutes and its job 11 to 17 (run 42946512341, 2026-11-11); a full render is ~17 shards now.
@@ -671,8 +671,11 @@ jobs:
         if: ${{ needs.plan.outputs.all == 'true' || needs.plan.outputs.ids != '' }}
         continue-on-error: true
         # A render that stalls stops here with time left for the judge and the upload, instead of the job's
-        # 45 minutes cancelling it with no verdict. With sixteen shards a render takes about 5 minutes.
-        timeout-minutes: 20
+        # 50 minutes cancelling it with no verdict. A shard of up to 800 cases on a slot with a whole host takes
+        # about 12 minutes; on a pool host it shares (2 CPUs, 2 workers) the gallery build takes ~4 and the render
+        # ~16: batch run 46515698998 (2026-11-30, group:gallery-health-reds) cut 7 of 10 red shards at 20 minutes
+        # with no health.json, one 793 cases in. 30 minutes holds that; the judge's 15 still fits.
+        timeout-minutes: 30
         env:
           ALL: ${{ needs.plan.outputs.all }}
           IDS: ${{ needs.plan.outputs.ids }}

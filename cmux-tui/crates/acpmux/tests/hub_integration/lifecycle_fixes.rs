@@ -421,6 +421,8 @@ async fn a_model_probe_runs_its_agent_outside_the_home_folder() {
     let hub = Hub::new(cfg, store);
     hub.begin_startup(false);
     hub.finish_startup().await;
+    // A background probe waits for the lists' first read (or the startup bound): read them.
+    hub.models_catalog().await;
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     let mut cwd = String::new();
     while cwd.is_empty() && std::time::Instant::now() < deadline {
@@ -476,6 +478,8 @@ async fn the_model_probes_start_only_the_listed_harnesses() {
     hub.set_probe_only(Some(["used".to_owned()].into()));
     hub.begin_startup(false);
     hub.finish_startup().await;
+    // A background probe waits for the lists' first read (or the startup bound): read them.
+    hub.models_catalog().await;
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     while !report("used").exists() && std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(20)).await;

@@ -979,8 +979,9 @@ impl Hub {
         if let Some(max) = max_bytes {
             let mut total: usize = page.events.iter().map(record_bytes).sum();
             let mut cut = 0;
-            while total > max && page.events.len() - cut > 1 {
-                total -= record_bytes(&page.events[cut]);
+            while total > max && page.events.len().saturating_sub(cut) > 1 {
+                let Some(event) = page.events.get(cut) else { break };
+                total = total.saturating_sub(record_bytes(event));
                 cut += 1;
             }
             if cut > 0 {
@@ -1089,6 +1090,9 @@ impl Hub {
         Ok(())
     }
 }
+
+#[path = "turn_window.rs"]
+mod turn_window;
 
 #[path = "subagent_starts.rs"]
 pub(crate) mod subagent_starts;

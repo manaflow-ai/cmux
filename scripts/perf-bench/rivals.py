@@ -604,6 +604,12 @@ class Run:
         load = self.quiet()
         if app.name in CLI:
             return self.launch_cli(app, round_no, kind, profile, load)
+        if app.name not in SYSTEM and app.bundle != app.source and not os.path.isdir(app.bundle):
+            # The copy went away before this launch: say so with the disk's free space, and copy it again once.
+            free = shutil.disk_usage(self.work).free / 2**30
+            log(f"{app.name} r{round_no} {kind}: copy gone before launch ({app.bundle}); {free:.1f} GiB free, copying again")
+            os.makedirs(os.path.dirname(app.bundle), exist_ok=True)
+            copy_bundle(app.source, app.bundle)
         prefixes = [os.path.join(os.path.realpath(app.bundle), "Contents/MacOS/")]
         if app.translocated and translocation_root():
             prefixes.append(translocation_root())  # only quarantined apps opened in place run from there
@@ -864,7 +870,10 @@ class Run:
     def main(self):
         a = self.args
         swept = sweep_copies(a.cache)
-        self.copies = run_copies(a.cache, os.getpid())
+        # The step's own work folder, not --cache: a fleet worker below its disk floor prunes caches while a step
+        # runs, and two RFD 0062 born-at-idle soaks lost the cmux copy between the copy and its first `open -n`
+        # (cmux-ci e9b589d9 and a196b6ca: "no such file" ~75 s after bundle-size read it, updates already off).
+        self.copies = run_copies(self.work, os.getpid())
         atexit.register(make_writable_and_remove, self.copies)
         if swept:
             log(f"{len(swept)} gone run(s)' copies could not be removed: {', '.join(swept)}")
