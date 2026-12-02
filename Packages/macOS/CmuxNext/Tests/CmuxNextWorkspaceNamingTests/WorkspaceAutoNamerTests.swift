@@ -73,7 +73,7 @@ struct WorkspaceAutoNamerTests {
                 turns: turns, hold: WorkspaceAutoNameHold())
         }
 
-        lazy var namer = {
+        lazy var namer: WorkspaceAutoNamer = {
             WorkspaceAutoNamer(
                 names: reader,
                 workspaces: { [weak self] in
