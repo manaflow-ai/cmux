@@ -3,9 +3,10 @@ import CmuxNextDesign
 
 /// A toast at the bottom of the page that offers to bring the person's cookies over from another
 /// browser: the browser's icon and one line, then Never for Chrome, Not now and Import (Leo 2026-11-08:
-/// "i dont like this. 1. looks bad. 2. not glass. 3. talks about too much irrelevant shit"). It draws in
-/// the dialog card's grammar (Lawrence 2026-11-09): the line in the title's weight, Never for Chrome a
-/// quiet text button, Not now the dialogs' gray button and Import their filled primary.
+/// "i dont like this. 1. looks bad. 2. not glass. 3. talks about too much irrelevant shit"). The line is in
+/// the title's weight (Lawrence 2026-11-09); the answers are the window toasts' own buttons: Never for Chrome
+/// quiet text, Not now on a faint fill and Import filled with the accent. They take the first click (the card's
+/// window is never key) and light under the pointer, as every toast's do.
 ///
 /// Native AppKit on the window toasts' own glass, made where they make theirs
 /// (``Glass/makeSurface(toastOf:cornerRadius:reduceTransparency:)``, on this same overlay host). It floats on
@@ -41,6 +42,8 @@ final class BrowserCookieImportCard: NSView {
     private(set) var iconView: NSImageView?
     /// The answers in reading order: Never for Chrome (when offered), Not now, Import.
     private(set) var answerButtons: [NSButton] = []
+    /// The answers' row: one row at the trailing edge, or stacked when the card is too narrow for it.
+    private var answerRow: NSStackView?
     private var choices: [ObjectIdentifier: BrowserCookieImportChoice] = [:]
     private let density = DensityBinding()
     private let reduceTransparency: ReduceTransparency
@@ -70,7 +73,6 @@ final class BrowserCookieImportCard: NSView {
         let content = buildContent()
         content.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(content)
-        let padding = Self.padding
         NSLayoutConstraint.activate([
             glass.leadingAnchor.constraint(equalTo: leadingAnchor),
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -78,10 +80,10 @@ final class BrowserCookieImportCard: NSView {
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             // The content sets the card's height: it is known when the card is made, so the card shows at once
             // at its final height.
-            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
-            content.topAnchor.constraint(equalTo: topAnchor, constant: padding),
-            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding),
+            density.bind(content.leadingAnchor.constraint(equalTo: leadingAnchor)) { Self.padding },
+            density.bind(content.trailingAnchor.constraint(equalTo: trailingAnchor)) { -Self.padding },
+            density.bind(content.topAnchor.constraint(equalTo: topAnchor)) { Self.padding },
+            density.bind(content.bottomAnchor.constraint(equalTo: bottomAnchor)) { -Self.padding },
             density.bind(widthAnchor.constraint(lessThanOrEqualToConstant: 0)) { Self.maxWidth },
             // Preferred width: a pane narrower than it narrows the card.
             density.bind(widthAnchor.constraint(equalToConstant: 0).prioritized(.init(450))) { Self.maxWidth },
@@ -114,7 +116,7 @@ final class BrowserCookieImportCard: NSView {
     /// never squeezes beside three buttons.
     private func buildContent() -> NSView {
         let ground = reduceTransparency
-        titleLabel.font = Typography.cardTitle
+        density.update { [weak self] in self?.titleLabel.font = Typography.cardTitle }
         titleLabel.maximumNumberOfLines = Self.titleLines
         titleLabel.truncatesLastVisibleLine = true
         titleLabel.themeColor = { Palette.toastText(.primary, reduceTransparency: ground) }
@@ -124,13 +126,13 @@ final class BrowserCookieImportCard: NSView {
         let top = NSStackView(views: [titleLabel])
         top.orientation = .horizontal
         top.alignment = .centerY
-        top.spacing = Self.iconGap
+        density.update { [weak top] in top?.spacing = Self.iconGap }
         if let image = offer.icons.first, image.size.width > 0, image.size.height > 0 {
             let icon = NSImageView(image: image)
             icon.imageScaling = .scaleProportionallyUpOrDown
             icon.translatesAutoresizingMaskIntoConstraints = false
-            icon.widthAnchor.constraint(equalToConstant: Self.iconSide).isActive = true
-            icon.heightAnchor.constraint(equalToConstant: Self.iconSide).isActive = true
+            density.bind(icon.widthAnchor.constraint(equalToConstant: 0)) { Self.iconSide }.isActive = true
+            density.bind(icon.heightAnchor.constraint(equalToConstant: 0)) { Self.iconSide }.isActive = true
             icon.setContentHuggingPriority(.required, for: .horizontal)
             icon.setContentCompressionResistancePriority(.required, for: .horizontal)
             icon.setAccessibilityElement(false)
@@ -139,28 +141,26 @@ final class BrowserCookieImportCard: NSView {
         }
 
         var answers: [NSButton] = []
-        if let never = offer.neverTitle {
-            answers.append(CmuxToastButton(style: .quiet, title: never, target: self, action: #selector(answer(_:))))
-            choices[ObjectIdentifier(answers[answers.count - 1])] = .never
+        func add(_ style: CmuxToastButton.Style, _ title: String, _ choice: BrowserCookieImportChoice, onFill: Bool = false) {
+            let button = CmuxToastButton(style: style, title: title, target: self, action: #selector(answer(_:)))
+            button.restsOnFill = onFill
+            choices[ObjectIdentifier(button)] = choice
+            answers.append(button)
         }
-        let notNow = CmuxDialogButtonView(CmuxDialogButton(id: "notNow", title: offer.notNowTitle, role: .cancel), hint: nil,
-                                          target: self, action: #selector(answer(_:)))
-        choices[ObjectIdentifier(notNow)] = .notNow
-        answers.append(notNow)
-        let importButton = CmuxDialogButtonView(CmuxDialogButton(id: "import", title: offer.importTitle, role: .default), hint: nil,
-                                                target: self, action: #selector(answer(_:)))
-        choices[ObjectIdentifier(importButton)] = .importCookies
-        answers.append(importButton)
+        if let never = offer.neverTitle { add(.quiet, never, .never) }
+        add(.quiet, offer.notNowTitle, .notNow, onFill: true)
+        add(.filled, offer.importTitle, .importCookies)
         answerButtons = answers
         let row = NSStackView(views: answers)
         row.orientation = .horizontal
         row.alignment = .centerY
-        row.spacing = Metrics.space4
+        density.update { [weak row] in row?.spacing = Metrics.space4 }
+        answerRow = row
 
         let column = NSStackView(views: [top, row])
         column.orientation = .vertical
         column.alignment = .trailing
-        column.spacing = Metrics.space4
+        density.update { [weak column] in column?.spacing = Metrics.space4 }
         top.leadingAnchor.constraint(equalTo: column.leadingAnchor).isActive = true
         top.trailingAnchor.constraint(equalTo: column.trailingAnchor).isActive = true
         return column
@@ -171,9 +171,9 @@ final class BrowserCookieImportCard: NSView {
         onChoice?(choice)
     }
 
-    /// The card left the page for good.
+    /// The card left the page for good. Its answer handler stays: a card moved with its tab to another pane hands it
+    /// to the card made there (`BrowserChromeTabState.restoreCookieOffer`).
     func retire() {
-        onChoice = nil
         onResize = nil
     }
 
@@ -191,6 +191,18 @@ final class BrowserCookieImportCard: NSView {
 
     override func layout() {
         super.layout()
+        // The answers stay one row at the trailing edge while it fits; in a narrow pane or with longer labels they
+        // stack, trailing, so no title is cut and nothing spills past the glass.
+        if let answerRow {
+            let oneRow = answerRow.arrangedSubviews.reduce(0) { $0 + $1.fittingSize.width }
+                + answerRow.spacing * CGFloat(max(answerRow.arrangedSubviews.count - 1, 0))
+            let orientation: NSUserInterfaceLayoutOrientation = oneRow > bounds.width - Self.padding * 2 ? .vertical : .horizontal
+            if bounds.width > 0, answerRow.orientation != orientation {
+                answerRow.orientation = orientation
+                answerRow.alignment = orientation == .vertical ? .trailing : .centerY
+                super.layout()
+            }
+        }
         // The line wraps at the width it is given (a wrapping `ChromeLabel` follows its width): a new width can take a
         // new height, which the chrome places again.
         if laidOutHeight > 0, bounds.height != laidOutHeight { RunLoop.main.perform { [weak self] in self?.onResize?() } }
