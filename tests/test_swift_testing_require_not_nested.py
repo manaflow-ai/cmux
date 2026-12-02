@@ -1,90 +1,122 @@
 #!/usr/bin/env python3
-"""Swift Testing's #require macro may not appear inside another #require.
+"""Detect recursive #require and #expect expansions in Swift Testing arguments.
 
-The macro expands into code that itself calls `require`, so nesting one inside
-another asks the compiler to expand a macro into its own expansion:
-
-    macro expansion #require:4:35: error: recursive expansion of macro
-      'require(_:_:sourceLocation:)'
-
-Whether that is fatal depends on the toolchain. The Swift used by this
-repository's main macOS lanes accepts it; the older Swift on the macos-14 and
-macos-15-intel hosts in ci-macos-compat.yml does not, and rejected it on all
-four runners of run 34656982146. Because that workflow is workflow_dispatch
-only, the break sat in CMUXMobileCoreTests from at least 2026-09-01 without a
-required check ever going red.
-
-A lint is the right shape for this rather than a compiler: it is a syntactic
-property, it costs nothing, and it runs on Linux on every pull request instead
-of whenever somebody remembers to dispatch a compatibility matrix.
-
-Hoisting the inner call into its own `let` is always available and never
-changes behaviour -- `#require` returns the unwrapped value either way.
+Some Swift toolchains reject a macro call inside the arguments of the same
+macro. This includes calls inside closures passed to a function under test.
+The Linux preflight checks the source before the Swift test targets compile.
 """
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
+from collections.abc import Iterator
+from functools import cache
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MACRO = "#require("
+MACROS = ("#require", "#expect")
+TOKEN = re.compile(
+    r'//[^\n]*|/\*|(?P<hashes>\#*)(?P<quote>"""|")|(?P<regex_hashes>#+)/'
+    r'|#(?:require|expect)\b|[()/\#]|[^\s\#"/()]+'
+)
+BLOCK = re.compile(r"/\*|\*/")
+BARE_REGEX = re.compile(r"/(?![\s/*])(?:\\.|[^\n/\\\[]|\[(?:\\.|[^\n\]\\])*\])+(?<!\s)/")
+REGEX_PREFIX_SYMBOLS = "([{,:;=!&|?+-*<>%^~"
+REGEX_PREFIX_WORDS = {
+    "return", "case", "in", "where", "throw", "try", "await", "if", "guard", "while", "else",
+}
 
 
 def tracked_swift_files() -> list[str]:
     return subprocess.run(
-        ["git", "ls-files", "*.swift"],
+        ["git", "ls-files", "-z", "*.swift"],
         cwd=ROOT,
         capture_output=True,
         text=True,
         check=True,
-    ).stdout.split()
+    ).stdout.split("\0")[:-1]
 
 
-def argument_span(text: str, open_paren: int) -> str:
-    """The text between #require's parentheses, matched by nesting depth. A parenthesis inside a
-    string literal ("f(x" as a search needle) is text, not nesting: it is skipped."""
-    depth = 0
-    quote = ""  # "" outside a string, '"' in a one-line literal, '"""' in a multi-line one
-    index = open_paren
-    while index < len(text):
-        if quote:
-            if text[index] == "\\":
-                index += 2
-                continue
-            if text.startswith(quote, index):
-                index += len(quote)
-                quote = ""
-                continue
-            if quote == '"' and text[index] == "\n":
-                quote = ""
-        elif text[index] == "/" and text[index + 1 : index + 2] not in ("/", "*", " ") \
-                and text[:index].rstrip()[-1:] in ("(", ",", ":", "="):
-            # A one-line regex literal (/"id":"([^"]+)"/): its quotes and parentheses are pattern text.
-            end = index + 1
-            while end < len(text) and text[end] not in "/\n":
-                end += 2 if text[end] == "\\" else 1
-            if end < len(text) and text[end] == "/":
-                index = end + 1
-                continue
-            index += 1
-            continue
-        elif text.startswith('"""', index):
-            quote = '"""'
-            index += 3
-            continue
-        elif text[index] == '"':
-            quote = '"'
-        elif text[index] == "(":
-            depth += 1
-        elif text[index] == ")":
-            depth -= 1
+@cache
+def string_tokens(quote: str, hashes: str) -> re.Pattern[str]:
+    return re.compile(
+        re.escape(quote + hashes) + r"|\\" + re.escape(hashes) + r"(?:(?P<interpolation>\()|.)"
+        + (r"|\n" if quote == '"' else "")
+    )
+
+
+@cache
+def extended_regex_end(hashes: str) -> re.Pattern[str]:
+    return re.compile(r"\\[\s\S]|(?P<end>/)" + re.escape(hashes))
+
+
+class SwiftTokens:
+    """Significant tokens with source offsets. String interpolation contains code."""
+
+    def __init__(self, text: str):
+        self.text = text
+        self.index = 0
+
+    def skip_block_comment(self) -> None:
+        depth = 1
+        for match in BLOCK.finditer(self.text, self.index):
+            depth += 1 if match.group() == "/*" else -1
             if depth == 0:
-                return text[open_paren + 1 : index]
-        index += 1
-    return text[open_paren + 1 :]
+                self.index = match.end()
+                return
+        self.index = len(self.text)
+
+    def string(self, quote: str, hashes: str) -> Iterator[tuple[int, str]]:
+        pattern = string_tokens(quote, hashes)
+        while match := pattern.search(self.text, self.index):
+            self.index = match.end()
+            if match["interpolation"]:
+                yield match.end() - 1, "("
+                yield from self.code(interpolation=True)
+            elif not match.group().startswith("\\"):
+                return
+        self.index = len(self.text)
+
+    def code(self, *, interpolation: bool = False) -> Iterator[tuple[int, str]]:
+        depth = 0
+        previous = ""
+        while match := TOKEN.search(self.text, self.index):
+            token = match.group()
+            offset = match.start()
+            self.index = match.end()
+            if token.startswith("//"):
+                continue
+            if token == "/*":
+                self.skip_block_comment()
+                continue
+            if match["quote"]:
+                yield offset, "<literal>"
+                yield from self.string(match["quote"], match["hashes"])
+                token = "<literal>"
+            elif match["regex_hashes"]:
+                for end in extended_regex_end(match["regex_hashes"]).finditer(self.text, self.index):
+                    if end["end"]:
+                        self.index = end.end()
+                        break
+                else:
+                    self.index = len(self.text)
+                token = "<literal>"
+                yield offset, token
+            elif (token == "/" and (previous[-1:] in REGEX_PREFIX_SYMBOLS or previous in REGEX_PREFIX_WORDS)
+                  and (regex := BARE_REGEX.match(self.text, offset))):
+                self.index = regex.end()
+                token = "<literal>"
+                yield offset, token
+            else:
+                yield offset, token
+                if interpolation:
+                    if token == ")" and depth == 0:
+                        return
+                    depth += (token == "(") - (token == ")")
+            previous = token
 
 
 SELF_CHECKS = (
@@ -96,24 +128,56 @@ SELF_CHECKS = (
     ('let a = try #require(parse("""\n  x\n  """, try #require(y)))\n', [1]),
     ('let id = try #require(s.firstMatch(of: /"id":"([^"]+)"/)).1\nlet b = try #require(t)\n', []),
     ('let a = try #require(x / 2 > 1 ? f(try #require(y)) : 0)\n', [1]),
+    ('#expect(pages.defers("p1/chat") {\n'
+     '    #expect(marks.last == "launch.deferred_pages_resume")\n'
+     '    shown.append("chat")\n'
+     '})\n', [1]),
+    ('#expect(matches(#"bare " quote and (#expect(fake))"#))\n#expect(real)\n', []),
+    ('#expect(matches(##"""\n "# and (#expect(fake))\n """##))\n#expect(real)\n', []),
+    ('// #expect(fake\n#expect(real)\n#expect(other)\n', []),
+    ('#expect(value /* ) /* nested */ #expect(fake) */)\n', []),
+    ('#expect(/* ) */ f(#expect /* argument */ (real)))\n', [1]),
+    ('#expect(try #require(value))\n', []),
+    (r'#expect("literal #expect(fake) and \"quoted\"")', []),
+    (r'#expect("\(format("x", #expect(real)))" == "x")', [1]),
+    (r'#expect(#"\#(format("x", #expect(real)))"# == "x")', [1]),
+    ('#expect(text.contains(#/#expect(fake)/#))\n#expect(real)\n', []),
+    ('#expect(\n    f(#expect(\n        g(#expect(real)))))\n', [1, 2]),
+    ('#expectation(#expect(real))\n#expect(other)\n', []),
 )
 
 
-def nested_requires(text: str) -> list[int]:
-    lines: list[int] = []
-    start = 0
-    while (found := text.find(MACRO, start)) != -1:
-        open_paren = found + len(MACRO) - 1
-        if MACRO in argument_span(text, open_paren):
-            lines.append(text.count("\n", 0, found) + 1)
-        start = found + 1
-    return lines
+
+def nested_macros(text: str) -> list[tuple[int, str]]:
+    if all(text.count(macro) < 2 for macro in MACROS):
+        return []
+
+    scopes: list[str] = []
+    active: dict[str, list[int]] = {macro: [] for macro in MACROS}
+    offenders: set[tuple[int, str]] = set()
+    previous_offset, previous = 0, ""
+    for offset, token in SwiftTokens(text).code():
+        if token == "(":
+            macro = previous if previous in active else ""
+            scopes.append(macro)
+            if macro:
+                if active[macro]:
+                    offenders.add((active[macro][-1], macro))
+                active[macro].append(previous_offset)
+        elif token == ")" and scopes:
+            macro = scopes.pop()
+            if macro:
+                active[macro].pop()
+        previous_offset, previous = offset, token
+
+    return [(text.count("\n", 0, offset) + 1, macro) for offset, macro in sorted(offenders)]
 
 
 def main() -> int:
     for source, want in SELF_CHECKS:
-        if nested_requires(source) != want:
-            print(f"self-check failed: {source!r} reported {nested_requires(source)}, wanted {want}", file=sys.stderr)
+        lines = [line for line, _ in nested_macros(source)]
+        if lines != want:
+            print(f"self-check failed: {source!r} reported {lines}, wanted {want}", file=sys.stderr)
             return 1
     offenders: list[str] = []
     for path in tracked_swift_files():
@@ -121,23 +185,21 @@ def main() -> int:
             text = (ROOT / path).read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        if MACRO not in text:
-            continue
-        offenders.extend(f"{path}:{line}" for line in nested_requires(text))
+        offenders.extend(f"{path}:{line}: {macro}" for line, macro in nested_macros(text))
 
     if offenders:
-        print("#require is nested inside another #require:", file=sys.stderr)
+        print("Swift Testing macros nested inside arguments to the same macro:", file=sys.stderr)
         for offender in offenders:
             print(f"  - {offender}", file=sys.stderr)
         print(
-            "\nHoist the inner call into its own `let` before the outer "
-            "#require. The macro returns the unwrapped value, so the types "
-            "and the assertion are unchanged.",
+            "\nMove the inner assertion outside the outer macro. For a #require value, "
+            "bind it to a local first. For a closure, evaluate the call in a local "
+            "before asserting on its result.",
             file=sys.stderr,
         )
         return 1
 
-    print("no nested #require macros")
+    print("no nested Swift Testing #require or #expect macros")
     return 0
 
 

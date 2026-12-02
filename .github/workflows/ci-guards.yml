@@ -889,7 +889,7 @@ jobs:
         run: python3 tests/test_merge_pbxproj.py
 
 
-      - name: "Validate Swift Testing #require is not nested"
+      - name: "Validate Swift Testing #require and #expect are not nested"
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_swift_testing_require_not_nested.py
       - name: Validate pairing tests name their URL scheme
