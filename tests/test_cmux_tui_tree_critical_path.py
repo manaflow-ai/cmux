@@ -349,7 +349,7 @@ def main():
     # LINUX_CALL_FOR_CHANNEL: the early channel point needs build-linux, not the macOS legs.
     # LOST_LINUX_LEG_RETRIED_IN_RUN (#72187): build-linux-retry builds again only the legs build-linux lost
     # (linux-retry-plan's target_set, planned only after build-linux failed), so each shipped target still
-    # comes out of one build; the retry builds the same shipped (fat) profile.
+    # comes out of one build; the retry passes every other input build-linux does (the same lto and release profile).
     calls = [n for n, j in all_jobs.items() if j.get("uses", "").endswith("cmux-tui-build-package.yml")]
     linux_calls = [n for n in calls if "linux" in str(all_jobs[n].get("with", {}).get("target_set", ""))
                    and "machine_channel" not in str(all_jobs[n].get("with", {}).get("target_set", ""))]
@@ -359,9 +359,12 @@ def main():
     _check(all_jobs["build-linux-retry"]["with"]["target_set"] == "${{ needs.linux-retry-plan.outputs.target_set }}"
            and "build-linux" in needs(retry_plan) and "needs.build-linux.result == 'failure'" in str(retry_plan["if"]),
            "build-linux-retry builds only the legs linux-retry-plan found build-linux lost")
-    for name in ("build-linux", "build-linux-retry"):
-        _check(all_jobs[name]["with"]["lto"] == all_jobs["build"]["with"]["lto"],
-               f"{name} builds the shipped (fat) profile")
+    linux_with, retry_with = all_jobs["build-linux"]["with"], all_jobs["build-linux-retry"]["with"]
+    differs = sorted(key for key in set(linux_with) | set(retry_with)
+                     if key not in ("target_set", "linux_retry_now") and linux_with.get(key) != retry_with.get(key))
+    _check(not differs, f"build-linux-retry builds what build-linux builds, but for target_set (differs: {differs})")
+    _check(all_jobs["build-linux"]["with"]["lto"] == all_jobs["build"]["with"]["lto"],
+           "build-linux builds the shipped (fat) profile")
     # MACHINE_CHANNEL_THIN: the channel's thin legs and points are cmux-machine-channel.yml's, outside the
     # coalesce window (cmux#54889 waited 75 of 97 min for it); its points wait for those legs only.
     _check(not {"build-machine-channel", "build-machine-channel-x86_64", "point-machine-channel-early",

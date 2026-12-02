@@ -263,7 +263,7 @@ class NightlyReleaseProfileTest(unittest.TestCase):
         self.assertEqual(shipped["release_profile_main"], "release")
         self.assertEqual(shipped["release_profile"], "nightly")
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
-        for name in ("build", "build-linux", "build-darwin-fallback"):
+        for name in ("build", "build-linux", "build-linux-retry", "build-darwin-fallback"):
             with self.subTest(job=name):
                 value = jobs[name]["with"]["release_profile"]
                 self.assertEqual(PROFILE_REF.findall(value),
