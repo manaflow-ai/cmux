@@ -123,14 +123,18 @@ public final class LiveCoordinator {
         /// The Mac's refusal `error` (not "denied") said as a whole sentence for Connect your Mac.
         /// `LinkPairing.refusalText` is a fragment that follows "Pairing failed: ".
         public static func failure(_ error: LinkError) -> MacAccess {
+            // Asking again re-asks the Mac's Allow prompt, so the person asks when they are at the Mac.
             switch error.code {
             case "timeout":
+                // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
                 .failed(String(localized: "Nobody answered on the Mac in time. Try again, then click Allow there."), canRetry: true)
             case "rate_limited":
+                // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
                 .failed(String(localized: "The Mac asked about this iPhone a moment ago. Wait a minute, then try again."), canRetry: true)
             case "busy":
                 .failed(String(localized: "The Mac is already asking about this iPhone. Look for cmux on your Mac."), canRetry: true)
             case "unavailable":
+                // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
                 .failed(String(localized: "The Mac isn't ready to pair yet. Try again in a moment."), canRetry: true)
             // The same proof fails again on any link: only removing the Mac in Settings helps.
             case "mac_identity_changed":

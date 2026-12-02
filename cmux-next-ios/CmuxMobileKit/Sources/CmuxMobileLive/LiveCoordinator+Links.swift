@@ -753,7 +753,10 @@ extension LiveCoordinator {
             // A retry dial is in flight after a failure (Connect your Mac's "Can't reach" row):
             // `.foreground` does nothing mid-dial, and the dial may wait out its 25 s timeout. The
             // person asked now: start over (`.target(nil)` then the target again).
-            redial(session)
+            if let target = session.link.target {
+                session.link.send(.target(nil))
+                session.link.send(.target(target))
+            }
         } else {
             session.link.send(.foreground)
         }
