@@ -15182,6 +15182,314 @@ public func FfiConverterTypeTerminalFitDecision_lower(_ value: TerminalFitDecisi
 
 
 /**
+ * A grid, columns by rows.
+ */
+public struct TerminalGridSize: Equatable, Hashable {
+    public var columns: Int64
+    public var rows: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(columns: Int64, rows: Int64) {
+        self.columns = columns
+        self.rows = rows
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalGridSize: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalGridSize: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalGridSize {
+        return
+            try TerminalGridSize(
+                columns: FfiConverterInt64.read(from: &buf), 
+                rows: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalGridSize, into buf: inout [UInt8]) {
+        FfiConverterInt64.write(value.columns, into: &buf)
+        FfiConverterInt64.write(value.rows, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalGridSize_lift(_ buf: RustBuffer) throws -> TerminalGridSize {
+    return try FfiConverterTypeTerminalGridSize.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalGridSize_lower(_ value: TerminalGridSize) -> RustBuffer {
+    return FfiConverterTypeTerminalGridSize.lower(value)
+}
+
+
+/**
+ * Where a full-screen app's grid sits while the keyboard clips it.
+ */
+public struct TerminalKeyboardPlacement: Equatable, Hashable {
+    /**
+     * How far the grid moves down (points).
+     */
+    public var lift: Double
+    /**
+     * The grid's first rows pinned at the top of the area (0: none).
+     */
+    public var headerRows: Int64
+    /**
+     * Points under the header rows that the header also covers (0: none).
+     */
+    public var headerCover: Double
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * How far the grid moves down (points).
+         */lift: Double, 
+        /**
+         * The grid's first rows pinned at the top of the area (0: none).
+         */headerRows: Int64, 
+        /**
+         * Points under the header rows that the header also covers (0: none).
+         */headerCover: Double) {
+        self.lift = lift
+        self.headerRows = headerRows
+        self.headerCover = headerCover
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalKeyboardPlacement: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalKeyboardPlacement: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalKeyboardPlacement {
+        return
+            try TerminalKeyboardPlacement(
+                lift: FfiConverterDouble.read(from: &buf), 
+                headerRows: FfiConverterInt64.read(from: &buf), 
+                headerCover: FfiConverterDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalKeyboardPlacement, into buf: inout [UInt8]) {
+        FfiConverterDouble.write(value.lift, into: &buf)
+        FfiConverterInt64.write(value.headerRows, into: &buf)
+        FfiConverterDouble.write(value.headerCover, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalKeyboardPlacement_lift(_ buf: RustBuffer) throws -> TerminalKeyboardPlacement {
+    return try FfiConverterTypeTerminalKeyboardPlacement.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalKeyboardPlacement_lower(_ value: TerminalKeyboardPlacement) -> RustBuffer {
+    return FfiConverterTypeTerminalKeyboardPlacement.lower(value)
+}
+
+
+/**
+ * The debounce after a measured size.
+ */
+public struct TerminalResizeMeasured: Equatable, Hashable {
+    public var state: TerminalResizeSettleState
+    public var action: TerminalResizeAction
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(state: TerminalResizeSettleState, action: TerminalResizeAction) {
+        self.state = state
+        self.action = action
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalResizeMeasured: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalResizeMeasured: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalResizeMeasured {
+        return
+            try TerminalResizeMeasured(
+                state: FfiConverterTypeTerminalResizeSettleState.read(from: &buf), 
+                action: FfiConverterTypeTerminalResizeAction.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalResizeMeasured, into buf: inout [UInt8]) {
+        FfiConverterTypeTerminalResizeSettleState.write(value.state, into: &buf)
+        FfiConverterTypeTerminalResizeAction.write(value.action, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalResizeMeasured_lift(_ buf: RustBuffer) throws -> TerminalResizeMeasured {
+    return try FfiConverterTypeTerminalResizeMeasured.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalResizeMeasured_lower(_ value: TerminalResizeMeasured) -> RustBuffer {
+    return FfiConverterTypeTerminalResizeMeasured.lower(value)
+}
+
+
+/**
+ * The debounce's state: the size the Mac was last given, and one measured
+ * but not yet sent.
+ */
+public struct TerminalResizeSettleState: Equatable, Hashable {
+    public var applied: TerminalGridSize?
+    public var pending: TerminalGridSize?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(applied: TerminalGridSize?, pending: TerminalGridSize?) {
+        self.applied = applied
+        self.pending = pending
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalResizeSettleState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalResizeSettleState: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalResizeSettleState {
+        return
+            try TerminalResizeSettleState(
+                applied: FfiConverterOptionTypeTerminalGridSize.read(from: &buf), 
+                pending: FfiConverterOptionTypeTerminalGridSize.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalResizeSettleState, into buf: inout [UInt8]) {
+        FfiConverterOptionTypeTerminalGridSize.write(value.applied, into: &buf)
+        FfiConverterOptionTypeTerminalGridSize.write(value.pending, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalResizeSettleState_lift(_ buf: RustBuffer) throws -> TerminalResizeSettleState {
+    return try FfiConverterTypeTerminalResizeSettleState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalResizeSettleState_lower(_ value: TerminalResizeSettleState) -> RustBuffer {
+    return FfiConverterTypeTerminalResizeSettleState.lower(value)
+}
+
+
+/**
+ * The debounce after its settle elapsed: the size to send, if any.
+ */
+public struct TerminalResizeSettled: Equatable, Hashable {
+    public var state: TerminalResizeSettleState
+    public var size: TerminalGridSize?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(state: TerminalResizeSettleState, size: TerminalGridSize?) {
+        self.state = state
+        self.size = size
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalResizeSettled: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalResizeSettled: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalResizeSettled {
+        return
+            try TerminalResizeSettled(
+                state: FfiConverterTypeTerminalResizeSettleState.read(from: &buf), 
+                size: FfiConverterOptionTypeTerminalGridSize.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalResizeSettled, into buf: inout [UInt8]) {
+        FfiConverterTypeTerminalResizeSettleState.write(value.state, into: &buf)
+        FfiConverterOptionTypeTerminalGridSize.write(value.size, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalResizeSettled_lift(_ buf: RustBuffer) throws -> TerminalResizeSettled {
+    return try FfiConverterTypeTerminalResizeSettled.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalResizeSettled_lower(_ value: TerminalResizeSettled) -> RustBuffer {
+    return FfiConverterTypeTerminalResizeSettled.lower(value)
+}
+
+
+/**
  * A terminal page's states. Times are milliseconds since the state began,
  * on one monotonic clock Swift picks.
  */
@@ -21600,6 +21908,92 @@ public func FfiConverterTypeTerminalFitReason_lower(_ value: TerminalFitReason) 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * What the page does with a measured size.
+ */
+
+public enum TerminalResizeAction: Equatable, Hashable {
+    
+    /**
+     * Send now (the first size).
+     */
+    case sendNow(size: TerminalGridSize
+    )
+    /**
+     * Wait the settle, then ask `terminal_resize_settle_settled`.
+     */
+    case wait
+    case nothing
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TerminalResizeAction: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalResizeAction: FfiConverterRustBuffer {
+    typealias SwiftType = TerminalResizeAction
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalResizeAction {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .sendNow(size: try FfiConverterTypeTerminalGridSize.read(from: &buf)
+        )
+        
+        case 2: return .wait
+        
+        case 3: return .nothing
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TerminalResizeAction, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .sendNow(size):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeTerminalGridSize.write(size, into: &buf)
+            
+        
+        case .wait:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .nothing:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalResizeAction_lift(_ buf: RustBuffer) throws -> TerminalResizeAction {
+    return try FfiConverterTypeTerminalResizeAction.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalResizeAction_lower(_ value: TerminalResizeAction) -> RustBuffer {
+    return FfiConverterTypeTerminalResizeAction.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * Settings → Connection → Transport.
  */
 
@@ -22825,6 +23219,30 @@ fileprivate struct FfiConverterOptionTypeSizingGrid: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeSizingGrid.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeTerminalGridSize: FfiConverterRustBuffer {
+    typealias SwiftType = TerminalGridSize?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTerminalGridSize.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTerminalGridSize.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -25790,6 +26208,117 @@ public func terminalZoomToggle(grid: TerminalZoomGeometry, zoom: TerminalZoomSta
 })
 }
 /**
+ * The header rows the page pins by default.
+ */
+public func terminalDefaultHeaderRows() -> Int64  {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_default_header_rows($0
+    )
+})
+}
+/**
+ * How far a TUI's grid moves down, in whole rows, so the cursor's row stays
+ * visible above the keyboard.
+ */
+public func terminalKeyboardLift(cellHeight: Double, gridRows: Int64, visibleHeight: Double, cursorRow: Int64?) -> Double  {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_keyboard_lift(
+        FfiConverterDouble.lower(cellHeight),
+        FfiConverterInt64.lower(gridRows),
+        FfiConverterDouble.lower(visibleHeight),
+        FfiConverterOptionInt64.lower(cursorRow),$0
+    )
+})
+}
+/**
+ * The top exception's placement: header rows pinned over a body that keeps
+ * the cursor's row in view. `area_rows`: the area's rows when the host grid
+ * is shorter and sits at its top.
+ */
+public func terminalKeyboardPlacement(cellHeight: Double, headerRows: Int64, gridRows: Int64, visibleHeight: Double, cursorRow: Int64?, areaRows: Int64?) -> TerminalKeyboardPlacement  {
+    return try!  FfiConverterTypeTerminalKeyboardPlacement_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_keyboard_placement(
+        FfiConverterDouble.lower(cellHeight),
+        FfiConverterInt64.lower(headerRows),
+        FfiConverterInt64.lower(gridRows),
+        FfiConverterDouble.lower(visibleHeight),
+        FfiConverterOptionInt64.lower(cursorRow),
+        FfiConverterOptionInt64.lower(areaRows),$0
+    )
+})
+}
+/**
+ * The rows for the PTY: the keyboard-down layout, toolbar bottom to the
+ * composer stack's resting top. At least one row.
+ */
+public func terminalPtyRows(cellHeight: Double, restingStackTop: Double, chromeTop: Double) -> Int64  {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_pty_rows(
+        FfiConverterDouble.lower(cellHeight),
+        FfiConverterDouble.lower(restingStackTop),
+        FfiConverterDouble.lower(chromeTop),$0
+    )
+})
+}
+/**
+ * The layout measured `size`.
+ */
+public func terminalResizeSettleMeasured(state: TerminalResizeSettleState, size: TerminalGridSize) -> TerminalResizeMeasured  {
+    return try!  FfiConverterTypeTerminalResizeMeasured_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_resize_settle_measured(
+        FfiConverterTypeTerminalResizeSettleState_lower(state),
+        FfiConverterTypeTerminalGridSize_lower(size),$0
+    )
+})
+}
+/**
+ * How long a measured size must hold before it goes to the Mac (ms).
+ */
+public func terminalResizeSettleMs() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_resize_settle_ms($0
+    )
+})
+}
+/**
+ * The settle passed since the last change.
+ */
+public func terminalResizeSettleSettled(state: TerminalResizeSettleState) -> TerminalResizeSettled  {
+    return try!  FfiConverterTypeTerminalResizeSettled_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_resize_settle_settled(
+        FfiConverterTypeTerminalResizeSettleState_lower(state),$0
+    )
+})
+}
+/**
+ * A replay at the Mac's grid of `rows` rows is parsed: the rows the area
+ * holds now.
+ */
+public func terminalTuiGridHoldReplayed(heldRows: Int64?, rows: Int64?, page: Int64, claimPending: Bool) -> Int64?  {
+    return try!  FfiConverterOptionInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_tui_grid_hold_replayed(
+        FfiConverterOptionInt64.lower(heldRows),
+        FfiConverterOptionInt64.lower(rows),
+        FfiConverterInt64.lower(page),
+        FfiConverterBool.lower(claimPending),$0
+    )
+})
+}
+/**
+ * The page's rows changed from `old` to `new` while the screen shows the
+ * Mac's grid of `shown_rows` rows: the rows the area holds now.
+ */
+public func terminalTuiGridHoldRowsChanged(heldRows: Int64?, old: Int64, new: Int64, shownRows: Int64?) -> Int64?  {
+    return try!  FfiConverterOptionInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_tui_grid_hold_rows_changed(
+        FfiConverterOptionInt64.lower(heldRows),
+        FfiConverterInt64.lower(old),
+        FfiConverterInt64.lower(new),
+        FfiConverterOptionInt64.lower(shownRows),$0
+    )
+})
+}
+/**
  * The priority-order token of a device id.
  */
 public func hostSizeDeviceToken(deviceId: String) -> String  {
@@ -26693,6 +27222,33 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_zoom_toggle() != 6399) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_default_header_rows() != 52031) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_keyboard_lift() != 22156) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_keyboard_placement() != 48025) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_pty_rows() != 7646) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_resize_settle_measured() != 26443) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_resize_settle_ms() != 27804) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_resize_settle_settled() != 51131) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_tui_grid_hold_replayed() != 21682) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_tui_grid_hold_rows_changed() != 37877) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_host_size_device_token() != 24714) {

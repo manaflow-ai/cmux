@@ -1,4 +1,6 @@
 import Foundation
+#if os(iOS)
+import CmuxMobileLinkFFI
 
 /// The rows a full-screen app's area shows while the Mac redraws it at the
 /// page's new rows (design/terminal M-BLACK).
@@ -13,7 +15,9 @@ import Foundation
 ///
 /// So while that answer is on its way, the area keeps the old grid's rows,
 /// pinned to the composer; the replay's frame swaps in the new grid in one
-/// step (behind the held frame).
+/// step (behind the held frame). The rules are Rust's
+/// (`cmux_terminal_projection::resize::TuiGridHold`, through
+/// cmux-mobile-link-ffi `terminal_resize`).
 public struct TerminalTUIGridHold: Equatable, Sendable {
     /// The rows of the grid on screen, kept while the Mac's new grid is on
     /// its way (nil: the area shows the page's rows).
@@ -34,30 +38,18 @@ public struct TerminalTUIGridHold: Equatable, Sendable {
     /// Mac's grid of `shownRows` rows (nil: a local session, whose grid
     /// follows a resize at once).
     public mutating func rowsChanged(from old: Int, to new: Int, shownRows: Int?) {
-        guard let shownRows, shownRows != new else {
-            heldRows = nil
-            return
-        }
-        // Held already (the rows changed back before the Mac answered):
-        // the grid on screen is still the one held.
-        if heldRows != nil { return }
-        // Only the phone's own grid is held: a grid another device set is
-        // shown letterboxed or shifted as it is (TerminalHostGridLayout).
-        heldRows = shownRows == old ? shownRows : nil
+        heldRows = terminalTuiGridHoldRowsChanged(heldRows: heldRows.map(Int64.init), old: Int64(old), new: Int64(new),
+                                                  shownRows: shownRows.map(Int64.init)).map(Int.init)
     }
 
     /// A replay at the Mac's grid of `rows` rows is parsed; the page has
     /// `page` rows, and `claimPending` says a resize to them is still to be
-    /// answered (unsent, or sent after the size this replay answers). The
-    /// grid on screen is now the replay's: the area shows the page's rows,
-    /// or, while the page's own answer is still coming, the replay's grid
-    /// (a second change before the first answer: 40, then 25 asked, then 30).
+    /// answered (unsent, or sent after the size this replay answers): the
+    /// area shows the page's rows, or, while the page's own answer is still
+    /// coming, the replay's grid (40, then 25 asked, then 30).
     public mutating func replayed(rows: Int?, page: Int, claimPending: Bool) {
-        guard let rows, rows != page, claimPending else {
-            heldRows = nil
-            return
-        }
-        heldRows = rows
+        heldRows = terminalTuiGridHoldReplayed(heldRows: heldRows.map(Int64.init), rows: rows.map(Int64.init),
+                                               page: Int64(page), claimPending: claimPending).map(Int.init)
     }
 
     /// The app left the alternate screen, or no answer came: the area shows
@@ -69,4 +61,4 @@ public struct TerminalTUIGridHold: Equatable, Sendable {
     /// The rows the area shows for the page's `rows`.
     public func rows(page rows: Int) -> Int { heldRows ?? rows }
 }
-
+#endif
