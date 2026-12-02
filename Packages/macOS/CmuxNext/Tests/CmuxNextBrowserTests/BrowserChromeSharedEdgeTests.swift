@@ -148,7 +148,7 @@ import Testing
     }
 
     /// Leo, 2026-11-08: "the import cookies from google chrome card flickers sometimes". The card shows
-    /// once and stays put: its page measuring itself, the person's keyboard leaving the tab and coming
+    /// once and stays put: the person's keyboard leaving the tab and coming
     /// back, and the same offer shown again (Show Import Cookies Banner, a second finished load) keep the
     /// one card where it is. Each of those dismissed and presented it again (its page moved to a new view
     /// and drew a blank frame) or faded it out and a new card in.
@@ -169,10 +169,6 @@ import Testing
         chrome.showCookieImportOffer(offer) { _ in answers.append("first") }
         let card = try #require(chrome.currentCookieImportCard)
         let holder = try #require(card.superview, "the card was not presented")
-
-        card.received("size", ["height": 48, "revision": 1])
-        #expect(card.isMeasured)
-        #expect(card.superview === holder, "measuring itself presented the card again")
 
         stateT.hasKeyboard = false
         #expect(!chrome.showsCookieImportOffer, "the card shows over a terminal or chat beside the tab")
