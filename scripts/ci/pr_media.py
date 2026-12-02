@@ -253,6 +253,19 @@ def head_scenarios(head_sha: str) -> dict[str, object]:
     return scenarios
 
 
+def tour_scenarios(head_sha: str) -> dict[str, object]:
+    """head_scenarios, where a head that predates a tour's `paths` is still picked by main's globs."""
+    scenarios = head_scenarios(head_sha)
+    for name, scenario in scenarios.items():
+        main_copy = ROOT / SCENARIOS_DIR / f"{name}.json"
+        if not tour_globs(scenario) and isinstance(scenario, dict) and main_copy.is_file():
+            try:
+                scenario["paths"] = tour_globs(json.loads(main_copy.read_text()))
+            except json.JSONDecodeError:
+                pass
+    return scenarios
+
+
 def media_prefix(pr: int | str, head_sha: str) -> str:
     return f"{pr}/{head_sha[:8]}"
 
@@ -385,6 +398,49 @@ def source_run(repository: str, run_id: str) -> dict:
     return gh_json([f"repos/{repository}/actions/runs/{run_id}"]) or {}
 
 
+def git_out(args: list[str]) -> str:
+    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+
+
+def gate(pr: str, head_sha: str) -> int:
+    """Whether `plan` could pick a tour for this CI run, from git alone: no REST call, no secret.
+
+    pr-media.yml runs this on the persistent Linux pool before `plan`, which holds the App keys and so runs on a
+    one-job secret JIT VM. On 2026-11-30 `plan` ran 5,750 times in 24 h (a quarter of cmux-gcp-secret-jit-x64's
+    jobs, queued p50 78 s, p90 314 s) and dispatched no tour: nearly every pull request changes nothing a tour
+    shows. The pull request's changes are its merge ref against the ref's first parent (fetched blob-less, depth
+    2); a tour can apply only when a path reaches the app and a checked-in tour surface, plan's own two checks.
+    Only the `Dogfood-tours:` override in the body can make plan go further, and that body costs a REST call, so a
+    pull request that changes nothing a tour shows gets its override tours by dispatch (`gh workflow run
+    pr-media.yml -f pr=N`). Anything this cannot read says `need=true`: plan decides, as before."""
+    def decide(need: bool, why: str) -> int:
+        write_outputs({"need": "true" if need else "false"})
+        print(f"need={str(need).lower()}: {why}", flush=True)
+        return 0
+    if not pr.isdigit() or not SHA.fullmatch(head_sha):
+        return decide(True, f"no pull request number or head in the event (pr={pr!r}); plan finds them")
+    try:
+        # --depth only bounds the download in a checkout that is already shallow (the gate's CI checkout); in a
+        # full clone it would truncate history for every worktree (tests/test_ci_no_shallow_dev_fetch.py).
+        depth = ["--depth=2"] if git_out(["rev-parse", "--is-shallow-repository"]).strip() == "true" else []
+        subprocess.run(["git", "fetch", "--no-tags", "--recurse-submodules=no", "--filter=blob:none", *depth,
+                        "origin", f"refs/pull/{pr}/merge"], cwd=ROOT, check=True, timeout=180)
+        merge = git_out(["rev-parse", "FETCH_HEAD"]).strip()
+        parents = git_out(["rev-list", "--parents", "-n", "1", merge]).split()[1:]
+        if len(parents) != 2 or parents[1] != head_sha:
+            return decide(True, f"#{pr}'s merge ref {merge[:10]} is not a merge of {head_sha[:10]}; plan reads it")
+        changed = [line for line in git_out(["diff", "--name-only", "--no-renames", parents[0], merge]).splitlines()
+                   if line]
+        scenarios = tour_scenarios(head_sha)
+    except (subprocess.SubprocessError, OSError) as error:
+        return decide(True, f"could not read #{pr}'s changes from git ({str(error)[:200]}); plan reads them")
+    if not any(reaches_app(path) for path in changed):
+        return decide(False, f"#{pr} changes nothing a tour shows ({len(changed)} files)")
+    if not has_ui_surface(scenarios, changed):
+        return decide(False, f"#{pr} changes no checked-in UI tour surface ({len(changed)} files)")
+    return decide(True, f"#{pr} changes the app and a tour surface")
+
+
 def plan(repository: str) -> int:
     run_id = os.environ.get("SOURCE_RUN_ID", "")
     attempt = os.environ.get("SOURCE_RUN_ATTEMPT", "1")
@@ -454,15 +510,7 @@ def plan(repository: str) -> int:
     # the head itself had arrived (main, 2026-11-28, run 46120606246).
     subprocess.run(["git", "fetch", "--no-tags", "--recurse-submodules=no", *depth, "origin", head_sha],
                    cwd=ROOT, check=True)
-    scenarios = head_scenarios(head_sha)
-    # A head that predates a tour's `paths` is still picked by main's globs.
-    for name, scenario in scenarios.items():
-        main_copy = ROOT / SCENARIOS_DIR / f"{name}.json"
-        if not tour_globs(scenario) and isinstance(scenario, dict) and main_copy.is_file():
-            try:
-                scenario["paths"] = tour_globs(json.loads(main_copy.read_text()))
-            except json.JSONDecodeError:
-                pass
+    scenarios = tour_scenarios(head_sha)
     tours, reason = select_tours(scenarios, changed, pull.get("body"))
     app_change = any(reaches_app(path) for path in changed)
     if not app_change and not parse_override(pull.get("body")):
@@ -947,6 +995,7 @@ def publish(repository: str, pr: int, head_sha: str, tours: list[str], media: Pa
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("gate", help="whether plan could pick a tour for PR at HEAD_SHA, from git alone")
     sub.add_parser("plan", help="pick the tours for SOURCE_RUN_ID (or PR)")
     run = sub.add_parser("tour", help="run one tour and render its media")
     run.add_argument("--name", required=True)
@@ -958,6 +1007,8 @@ def main(argv: list[str] | None = None) -> int:
     post.add_argument("--media", type=Path, required=True)
     args = parser.parse_args(argv)
     repository = os.environ["REPOSITORY"]
+    if args.command == "gate":
+        return gate(os.environ.get("PR", ""), os.environ.get("HEAD_SHA", ""))
     if args.command == "plan":
         return plan(repository)
     head_sha = os.environ["HEAD_SHA"]

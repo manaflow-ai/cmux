@@ -147,6 +147,7 @@ class Workflows(unittest.TestCase):
         ("ci-owned-pool-rescue.yml", "rescue", "scripts/ci/app_spend_mark.py", None),
         ("ci-queue-janitor.yml", "sweep", "scripts/ci/app_spend_mark.py", None),
         ("cmux-next-pair-e2e-reconnect-nightly.yml", "reconnect", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("nightly.yml", "promote-nightly-next", "scripts/ci/app_spend_mark.py", None),
     ]
 
     # Jobs that mint cmux-bot and do not yet print their spend. This list only shrinks: a new minting job is marked
@@ -197,7 +198,6 @@ class Workflows(unittest.TestCase):
         ("nightly-next-rollback-drill.yml", "start"),
         ("pr-media.yml", "plan"),
         ("pr-media.yml", "tour"),
-        ("real-login-canaries.yml", "dispatch"),
         ("required-checks-drift.yml", "reconcile"),
         ("resume-nightly-notarization.yml", "resume"),
         ("risk-tier.yml", "evidence"),
