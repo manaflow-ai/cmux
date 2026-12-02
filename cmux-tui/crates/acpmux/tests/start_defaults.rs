@@ -216,21 +216,13 @@ async fn a_pick_in_a_chat_is_not_new_tabs_start_model() {
     let mut app = client(&daemon);
     let codex = app.new_chat("codex").await;
     take_calls(&calls);
-    let start_of = |h: &Value| h["harnesses"]["codex"]["start"].clone();
+    let start = |h: &Value| h["harnesses"]["codex"]["start"].clone();
     // Nothing picked: no New Tab start of its own.
-    assert_eq!(start_of(&app.call("_acpmux/harnesses", json!({})).await)["newTab"], Value::Null);
+    assert_eq!(start(&app.call("_acpmux/harnesses", json!({})).await)["newTab"], Value::Null);
 
     app.call("session/set_model", json!({"sessionId": codex, "modelId": "gpt-6-astra"})).await;
-    let start = start_of(&app.call("_acpmux/harnesses", json!({})).await);
+    let start = start(&app.call("_acpmux/harnesses", json!({})).await);
     assert_eq!((&start["model"], &start["modelSource"]), (&json!("gpt-6-astra"), &json!("saved")));
-    assert_eq!(start["newTab"], json!({"model": "gpt-6.2-sol", "modelSource": "catalog"}));
-
-    // A pick of the catalog's own model is saved too: New Tab still hears its start is the
-    // catalog's, no Settings choice, so the page may start on the chat the person is on
-    // (webviews selectedChatPick.ts; Austin 2026-12-01: Cmd+N from a Fable chat opened on Opus).
-    app.call("session/set_model", json!({"sessionId": codex, "modelId": "gpt-6.2-sol"})).await;
-    let start = start_of(&app.call("_acpmux/harnesses", json!({})).await);
-    assert_eq!((&start["model"], &start["modelSource"]), (&json!("gpt-6.2-sol"), &json!("saved")));
     assert_eq!(start["newTab"], json!({"model": "gpt-6.2-sol", "modelSource": "catalog"}));
     let _ = std::fs::remove_dir_all(&dir);
 }

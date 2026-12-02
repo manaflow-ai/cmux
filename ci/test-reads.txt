@@ -512,7 +512,6 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/EmailSignIn.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Welcome.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/BillingDemo.swift
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ChatShareOpener.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LiveTests.swift
@@ -566,7 +565,7 @@ cmux-next-ios/scripts/set-test-notes.sh
 cmux-next-ios/scripts/testflight-build.sh
 cmux-next-ios/scripts/try.sh
 cmux-next-ios/verify/ACCEPTANCE.md
-cmux-next-ios/verify/agent-cli-hybrid
+cmux-next-ios/verify/agent-cli-hybrid/**
 cmux-next-ios/verify/alignment/alignscan.swift
 cmux-next-ios/verify/design/terminal/ACCEPTANCE.md
 cmux-next-ios/verify/parity-mac.md

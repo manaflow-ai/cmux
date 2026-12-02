@@ -34,9 +34,9 @@ import os
 ///   scaled and then fitted. The program exiting or the page leaving
 ///   releases it; the title menu's Fit to Phone toggles it.
 ///
-/// Settings → Terminal → Re-wrap on Phone opts in (``isEnabled``); Fit to Phone, in
-/// Settings or the page menu per program (``isEnabled(for:)``), takes precedence: the
-/// session is then used as it is and the Mac resizes to the phone.
+/// Settings → Terminal → Fit to Phone turns this off (``isEnabled``), and the
+/// page menu's Fit to Phone per program (``isEnabled(for:)``): the session is
+/// then used as it is and the Mac resizes to the phone.
 @MainActor
 public final class TerminalProjectingSession: TerminalSession {
     /// Whether new terminal pages project (Settings → Terminal → Fit to Phone off).
