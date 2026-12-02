@@ -50,8 +50,11 @@ public nonisolated enum AgentPaneSource: Equatable, Sendable {
         }
     }
 
-    /// Navigates `webView` to the page.
-    @MainActor func load(into webView: WKWebView) {
-        webView.load(URLRequest(url: pageURL))
+    /// Navigates `webView` to the page, opening on `target` (``enginePageURL(for:)``).
+    @MainActor func load(into webView: WKWebView, target: EnginePageTarget? = nil) {
+        switch self {
+        case .engine:
+            webView.load(URLRequest(url: Self.enginePageURL(for: target)))
+        }
     }
 }

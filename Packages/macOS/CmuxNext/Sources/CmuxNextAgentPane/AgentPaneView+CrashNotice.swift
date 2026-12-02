@@ -45,7 +45,7 @@ extension AgentPaneView {
     /// Loads the page again in a new process (an automatic retry): WebKit starts a new web
     /// content process for the load, Chromium a new renderer.
     func retryAfterCrash() {
-        if let page { page.reloadAfterCrashes() } else { source.load(into: webView) }
+        if let page { page.reloadAfterCrashes() } else { source.load(into: webView, target: engineLink.loadTarget()) }
     }
 
     private func showCrashNotice() {
@@ -111,7 +111,7 @@ extension AgentPaneView {
         // A reload that starts over: the next end retries quickly again.
         crashRetry.cancel()
         crashRetry.budget.reset()
-        if let page { page.reloadAfterCrashes() } else { source.load(into: webView) }
+        if let page { page.reloadAfterCrashes() } else { source.load(into: webView, target: engineLink.loadTarget()) }
     }
 }
 
@@ -123,7 +123,7 @@ extension AgentPaneView {
     /// Repeated requests while the page saves are one reload, and the pane's close cancels it (``close()``).
     public func reloadForPerson() {
         if crashNotice != nil { return reloadAfterCrashes() }
-        guard let page else { return source.load(into: webView) }
+        guard let page else { return source.load(into: webView, target: engineLink.loadTarget()) }
         guard personReload == nil else { return }
         // task-owner: personReload; one save-then-reload, cancelled by close(), cleared when it ends
         personReload = Task { [weak self, page] in

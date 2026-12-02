@@ -330,7 +330,7 @@ public final class AgentPaneView: NSView {
                 engineLink.attach(bridge, model: model)
                 engineBridge = bridge
             }
-            source.load(into: webView)
+            source.load(into: webView, target: engineLink.loadTarget())
         }
         beginLoadingState()
         Self.logger.info("agent pane webview loading source=\(source.logDescription, privacy: .public)")

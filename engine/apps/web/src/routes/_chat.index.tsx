@@ -5,6 +5,8 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { CmuxBootThreadLanding } from "../cmux/bootThreadLanding";
+import { cmuxBootThread } from "../cmux/embed";
 import { CmuxWorkspaceLanding, usesCmuxWorkspaceLanding } from "../cmux/workspaceLanding";
 import { isElectron } from "../env";
 import { NoProjectsHero } from "../components/NoProjectsHero";
@@ -32,8 +34,14 @@ function ChatIndexRouteView() {
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
-  // In a cmux pane: a new thread in the pane's workspace folder, never the project picker first.
-  if (usesCmuxWorkspaceLanding()) return <CmuxWorkspaceLanding fallback={<IndexDraftLanding />} />;
+  // In a cmux pane the first location is decided once: the pane's chat (`?thread=`), else a new
+  // thread in the pane's workspace folder, else the index draft; never the project picker first.
+  // A pane that opens on one of the client's pages starts on that route and never comes here.
+  if (usesCmuxWorkspaceLanding()) {
+    const bootThread = cmuxBootThread();
+    if (bootThread !== null) return <CmuxBootThreadLanding threadId={bootThread} />;
+    return <CmuxWorkspaceLanding fallback={<IndexDraftLanding />} />;
+  }
   return <IndexDraftLanding />;
 }
 

@@ -10,8 +10,10 @@
  * new one) and a new thread draft there, in place of the index page. The engine's own project
  * picker stays reachable (command palette, Add project) for another folder.
  *
- * A pane that already holds a chat (a restored tab, a deep link) is `pending` too: the host opens
- * that chat (hostLink.ts), so the landing opens nothing.
+ * A pane that opens on a chat or one of the client's pages never shows this landing: the page's
+ * URL names it (embed.ts), and the index route opens it in place of the landing. A pane that got
+ * one after its page loaded is `pending` too: the host sends it as a command (hostLink.ts), so
+ * the landing opens nothing.
  *
  * A prewarmed pane loads before it has a workspace: the host says `pending`, and the landing waits
  * for the folder the host pushes when a workspace adopts the pane. A push that names another folder
