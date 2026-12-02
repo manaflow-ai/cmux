@@ -470,6 +470,7 @@ public final class MacHomeFeed {
         self.macID = macID
     }
 
+    #if DEBUG
     /// The list rig's live Mac (`CMUX_MOBILE_LIST_LIVE_HZ` on `home`, verify/listperf/ `home-25-live`):
     /// `changes` rows of the first `live` Chiefs (25, a busy Mac) change per tick through what the
     /// main actor runs for each event: the event line is parsed (as ``note(_:)`` does), and the `ids`
@@ -509,6 +510,7 @@ public final class MacHomeFeed {
     }
 
     private static let stressStamp = ISO8601DateFormatter()
+    #endif
 
     /// The `retry-home-failed` demo: the last read failed on a live link.
     public func setProblemForDemo(_ text: String) { problem = text }
