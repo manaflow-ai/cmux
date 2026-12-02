@@ -204,7 +204,7 @@ import Testing
     }
 
     /// Hidden chats cost only their cursor and kept tail (Leo, 2026-11-16: "the dream is infinite chats of
-    /// infinite length with flat or no growth in cpu/memory/even disk"): only the ``HiddenChatPages/warmHidden``
+    /// infinite length with flat or no growth in cpu/memory/even disk"): only the ``HiddenChatPages/warmHidden(_:)``
     /// most recently hidden idle chats keep their page for the idle wait, so a look at another tab and back stays
     /// warm; every other hidden idle chat gives it back after the composer's short wait. Ten open chats cost the
     /// visible pages plus a warm set, not ten pages.
@@ -266,6 +266,18 @@ import Testing
         host.elapsed += .seconds(10 * 60)
         planner.replan()
         #expect(host.requested == order, "released out of least-recently-seen order: \(host.requested)")
+    }
+
+    /// Warning pressure keeps the warm set at its old size: four more pages would wait out the warning's idle wait.
+    @Test func warningPressureKeepsASmallerWarmSet() {
+        let (planner, host) = Self.make(pressure: .warning)
+        let order = (0..<4).map { "tab_\($0)" }
+        for key in order {
+            Self.hide(key, planner, host)
+            host.elapsed += .seconds(1)
+        }
+        Self.advance(HiddenChatPages<Host>.minimumHidden, planner, host)
+        #expect(Set(host.pages.keys) == Set(order.suffix(2)), "warning pressure kept more than two warm pages: \(host.pages.keys.sorted())")
     }
 
     @Test func memoryPressureShortensTheWait() {

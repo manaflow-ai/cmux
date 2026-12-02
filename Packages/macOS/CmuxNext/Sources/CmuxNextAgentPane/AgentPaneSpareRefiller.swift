@@ -49,10 +49,11 @@ public final class AgentPaneSpareRefiller {
     /// short enough that the pool has a page again before a person's next open after a pause. The value was set for
     /// Cmd-T (PACING TRIAGE #32910). It is not tuned by a measure of chat opens yet.
     public static let settle: Duration = .milliseconds(250)
-    /// The same wait after an adopted page drew its chat. The chat is on screen already and its open's frames
-    /// are past, so the next spare starts loading sooner (`cmux app chat perf --page-source`, 2026-12-01: 11 of
-    /// 11 chat opens that asked for the spare found none parked or none ready at 250 ms).
-    public static let chatSettle: Duration = .milliseconds(75)
+    /// The same wait after an adopted page drew its chat: past its reveal fade (at most 150 ms, the page's
+    /// CHAT_OPEN_FADE_MS), so the make lands in none of its frames, and sooner than ``settle`` so the next spare
+    /// is loading when a person opens another chat (`cmux app chat perf --page-source`, 2026-12-01: 11 of 11 chat
+    /// opens that asked for the spare found none parked or none ready).
+    public static let chatSettle: Duration = .milliseconds(160)
 
     /// What the refill's make tasks did since launch (tests read it).
     public struct Counts: Equatable, Sendable {
