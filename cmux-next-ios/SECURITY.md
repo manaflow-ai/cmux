@@ -745,6 +745,11 @@ the Mac.
 
   Tests: `a_phone_binds_only_an_unbound_agent_tab` (policy).
 
+  Since 2026-11-28 the phone app no longer sends this command: the unbound tab shows its "hasn't
+  started in this tab" notice again and the chat starts from the Mac (#47551's phone start was
+  undone). The policy stays as written so hostd keeps matching the Mac lane's list
+  (`mirrors_the_swift_allowlist`).
+
 ## `daemon`: terminal agents in the Feed
 
 The Feed shows events of agents that run in terminal tabs (Codex, Claude Code)

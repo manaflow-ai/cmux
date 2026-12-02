@@ -215,8 +215,6 @@ pub async fn serve_with_upload_timeout(
         Some(HostService::Tabs) => {
             let tabs = &*crate::tab_snapshots::TABS;
             let socket = Some(config.daemon_socket());
-            // Agent tabs' last turns come from this acpmux (`tab_agent_screen`).
-            tabs.set_acpmux(Some(config.acpmux.clone()));
             crate::tab_snapshots::serve(tabs, socket, peer.session_exposure.clone(), &sender, receiver).await
         }
         None => Err(Refusal::new("unknown_service", format!("no service {service}"))),

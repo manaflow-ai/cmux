@@ -45,9 +45,33 @@ enum ChatPromptClock {
 public final class AcpmuxHub {
     /// Every chat the watch reported, newest page first (`AcpmuxHub+SessionPages.swift`): ready
     /// with the first page, the rest read after it.
-    public internal(set) var sessions: [String: AcpmuxSession] = [:] { didSet { listRevision &+= 1 } }
-    /// Moves on every change of `sessions`: a list acpmux orders (`CloudChatList`) reads its page again.
+    public internal(set) var sessions: [String: AcpmuxSession] = [:] {
+        didSet {
+            listRevision &+= 1
+            sessionChanges.note(listRevision, noting)
+            noting = nil
+        }
+    }
+    /// Moves on every change of `sessions`: a list acpmux pages (`CloudChatList`) reads its page again.
     public private(set) var listRevision = 0
+    /// Which chat each `listRevision` was about (``changedSessions(since:)``).
+    @ObservationIgnored private var sessionChanges = AcpmuxSessionChanges()
+    /// The one chat the write of `sessions` under way is about (``setSession(_:_:)``); nil: a page
+    /// or a whole list.
+    @ObservationIgnored private var noting: String?
+
+    /// Writes one chat's row (nil: lets it go), noted as a change of that chat alone.
+    func setSession(_ id: String, _ session: AcpmuxSession?) {
+        noting = id
+        sessions[id] = session
+    }
+
+    /// The chats `sessions` changed for after `revision` (a past ``listRevision``): what a list that
+    /// shows them patches by id. Nil when that can't be said (a page or a whole list landed since,
+    /// or it is older than what is kept): the list takes every row it shows again.
+    public func changedSessions(since revision: Int) -> Set<String>? {
+        sessionChanges.since(revision)
+    }
     public private(set) var isReady = false
     /// A failure binding the channel (shown in diagnostics).
     public private(set) var lastError: String?
@@ -835,7 +859,7 @@ public final class AcpmuxHub {
         guard listCursor.admits(session.id, listSeq: AcpmuxListCursor.seq(params["listSeq"])) else { return }
         let kind = params["recordKind"]?.stringValue ?? params["kind"]?.stringValue ?? ""
         let changed = kind == "purged" || sessions[session.id] != session
-        sessions[session.id] = session
+        setSession(session.id, session)
         toldSinceWatch.insert(session.id)
         let seq = Int(params["seq"]?.numberValue ?? 0)
         if changed {
@@ -848,7 +872,7 @@ public final class AcpmuxHub {
         }
         if params["kind"]?.stringValue == "permission_resolved" { onWatchEvent?(.permissionResolved(sessionID: session.id)) }
         if params["kind"]?.stringValue == "purged" {
-            sessions[session.id] = nil
+            setSession(session.id, nil)
             purgedSinceWatch.insert(session.id)
         }
     }
@@ -1105,9 +1129,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         flushOpenChunk()
         if replay.requiresResync {
             guard let hub else {
-                // The Mac session this chat came from has ended; the chat opened again comes from the
-                // new one. Nothing here for the person to do over.
-                continuation.yield(.clientError("This chat's connection to the Mac closed."))
+                continuation.yield(.clientError("Reconnect to load this chat."))
                 continuation.finish()
                 return (head, stream)
             }
@@ -1221,15 +1243,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             sendTasks[promptID] = task
             return
         }
-        if case .cancelSend(let promptID) = intent {
-            sendTasks[promptID]?.cancel()
-            return
-        }
         Task {
             do {
                 switch intent {
-                case .prompt, .cancelSend:
-                    break // handled above
+                case .prompt:
+                    break // sent above
                 case .retryFailedTurn:
                     _ = try await hub.request("_acpmux/retry", .object(["sessionId": session]))
                 case .cancel:
@@ -1332,7 +1350,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private var chainedSendsPreparing = 0
     /// Each prompt the outbox holds, by its `promptId`: what to write when it goes.
     private var promptPayloads: [String: HeldPrompt] = [:]
-    /// Each message's send until it is written or held, by prompt id: Stop cancels its upload.
+    /// Each message's send until it is written or held, by prompt id: a prompt the outbox gives
+    /// back past the hold cancels its upload (``promptsGaveUp(_:)``).
     private var sendTasks: [String: Task<Void, Never>] = [:]
     /// The composer's files, uploading to the Mac since they were picked (``prestageAttachments(_:)``).
     private let prestager = AttachmentPrestager()
@@ -1381,7 +1400,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// acpmux docs/prompt-uploads.md) and goes as a reference, so the photo's bytes never sit in
     /// front of a later message on the link: the outbox writes a later prompt while this one's
     /// uploads are on their way (Rust `cmux_composer_send::chat`), and this one once they are
-    /// done. Stop cancels the upload; a failed one gives the draft back with why.
+    /// done. A prompt given back cancels the upload; a failed one gives the draft back with why.
     private func sendAtTap(text: String, attachments: [AgentAttachment], steer: Bool, promptID: String,
                            resend: Bool, hub: AcpmuxHub) {
         let sentAt = now()
@@ -1430,7 +1449,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                                    key: String, promptID: String, hub: AcpmuxHub) async throws -> JSONValue {
         let report: AttachmentPrestager.Report = { [weak self] step in
             guard let self, self.promptPayloads[promptID] != nil else { return }
-            self.emit(.promptUploading(promptID: promptID, step))
             self.promptOutbox.uploadProgressed(uploadId: key, nowMs: ChatPromptClock.milliseconds(self.now()))
         }
         try Task.checkCancellation()
@@ -1677,25 +1695,20 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     ///   `resource` block with its text when it is UTF-8 text up to 256 KiB, or
     ///   a `resource_link` to the uploaded path (the agent reads it there).
     /// A failed upload throws, so nothing is sent without its attachments.
-    /// Each upload shows on the message as it starts (``AgentSessionEvent/promptUploading(promptID:_:)``).
     /// Its bounds, resume and byte progress are the upload engine's (`AttachmentUploadClient`,
     /// lane/ios-attachment-send).
     func promptBlocks(text: String, attachments: [AgentAttachment], promptID: String, hub: AcpmuxHub, directory: String?,
                       prestaged: [String: AttachmentPrestager.Entry] = [:]) async throws -> [JSONValue] {
-        let progress: @Sendable (AgentUploadProgress) -> Void = { [weak self] step in
-            Task { @MainActor in self?.emit(.promptUploading(promptID: promptID, step)) }
-        }
-
         var promptUpload: (@Sendable (LinkUpload.Payload, String) async throws -> AttachmentPrestager.Result)?
         if hub.supportsPromptUploads, let connection = hub.connection {
             let session = sessionID
             promptUpload = { payload, name in
                 try await Self.uploadPrompt(payload, name: name, sessionID: session, over: connection,
-                                            report: { progress($0) })
+                                            report: { _ in })
             }
         }
         return try await Self.promptBlocks(text: text, attachments: attachments, link: hub.macLink, cwd: directory,
-                                           macName: summary.macName, progress: progress, prestaged: prestaged,
+                                           macName: summary.macName, prestaged: prestaged,
                                            promptUpload: promptUpload)
     }
 
@@ -2148,16 +2161,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     public func revokeChatPermission() async throws {
         let reply = try await call("_acpmux/permission_chat_revoke", ["sessionId": .string(sessionID)])
         // acpmux answers `{active: false}` and nothing else (the Mac's client checks the same).
-        guard reply["active"] != .bool(false) else { return }
-        // No confirmation in the reply: read the chat's allowance again (the Refresh the copy used
-        // to ask the person for) and count the revoke done when the Mac no longer allows the chat.
-        guard let now = try? await chatPermissions() else {
-            throw AgentFeatureUnavailable(String(localized: "\(summary.macName) didn't confirm the revoke."))
+        guard reply["active"] == .bool(false) else {
+            throw AgentFeatureUnavailable(String(localized: "\(summary.macName) didn't confirm the revoke. Refresh and try again."))
         }
-        if !now.allowedForChat { return }
-        // retry-prompt-ok: revoking is the person's own change, and the Mac still allows the chat
-        // after it; whether to revoke again is theirs to decide.
-        throw AgentFeatureUnavailable(String(localized: "\(summary.macName) still allows this chat. Try again."))
     }
 
     /// Reads the open asks again: a reattach from the last record applied, whose reply lists
@@ -2206,8 +2212,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let ready: Bool
         if let hub { ready = hub.isReady ? true : await hub.waitUntilReady(timeout: hub.readyGrace, clock: ContinuousClock()) } else { ready = false }
         guard let hub, ready else {
-            // Already waited for, up to the hub's ready grace: nothing to wait for here.
-            throw AgentFeatureUnavailable(String(localized: "Agents on \(summary.macName) aren't connected."))
+            throw AgentFeatureUnavailable(String(localized: "Agents on \(summary.macName) aren't connected. Try again in a moment."))
         }
         do {
             return try await hub.request(method, .object(params))

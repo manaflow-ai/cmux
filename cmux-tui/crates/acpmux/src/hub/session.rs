@@ -100,6 +100,7 @@ pub struct Session {
     pub(super) reply_slot: StdMutex<super::reply_slot::ReplySlot>,
     /// Its `_acpmux/history` fold through the last record a read folded (`history_fold.rs`).
     pub(super) history_fold: StdMutex<Option<super::history_fold::HistoryFold>>,
+    pub(super) pending_synthetic_full_access: AtomicU64,
     pub(super) loading: AtomicBool,
     /// The generations of the agents whose `session/load` (or Claude fork prime) replays
     /// history: from the load's start until the inbound loop reaches that agent's

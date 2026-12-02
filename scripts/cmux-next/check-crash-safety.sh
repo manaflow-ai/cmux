@@ -27,6 +27,11 @@
 #                      CmuxNext's sources outside CheckedKVC (an unresolved key
 #                      raises NSUnknownKeyException, manaflow-ai/cmux#65913);
 #                      crash-allow does not waive it.
+#   AppKit init traps: check-appkit-init-traps.py: no Swift AppKit subclass
+#                      calling a forwarding convenience super.init without
+#                      overriding the superclass's designated initializer
+#                      (SIGTRAP via _swift_stdlib_reportUnimplementedInitializer,
+#                      manaflow-ai/cmux#71504, #72356).
 #   ratchet:           crash_ratchet.py (plans/cmux-next/crash-elimination.md):
 #                      no module or crate gains a force unwrap, as!, fatalError,
 #                      precondition, assumeIsolated, unowned, implicitly
@@ -185,4 +190,5 @@ if failures:
 print("check-crash-safety: ok")
 PY
 python3 -I "$here/check-raw-kvc.py" "$root"
+python3 -I "$here/check-appkit-init-traps.py" --root "$(cd "$root/../../.." && pwd)" ${range:+--changed-range "$range"}
 python3 "$here/crash_ratchet.py" --repo "$(cd "$root/../../.." && pwd)" ${range:+--changed-range "$range"}

@@ -106,28 +106,5 @@ import Testing
         #expect(session.remoteColumns == 118)
         session.stop()
     }
-
-    /// A Mac pane at 118x69 on the primary screen (a shell, Claude Code's
-    /// inline box) that replays as soon as it attaches.
-    @MainActor final class MacShellPane: TerminalSession {
-        private var handler: (@MainActor (TerminalSessionEvent) -> Void)?
-        private(set) var resizes = 0
-        var programName: String { "zsh" }
-        var isAlternateScreen: Bool { false }
-        var remoteRows: Int? { 69 }
-        var remoteColumns: Int? { 118 }
-
-        func start(_ handler: @escaping @MainActor (TerminalSessionEvent) -> Void) {
-            self.handler = handler
-            handler(.hostGrid(columns: 118, rows: 69))
-            handler(.output(TerminalReclaimHold.reset))
-            handler(.output(Data("$ ls\r\nREADME.md\r\n$ ".utf8)))
-        }
-
-        func send(_ bytes: Data) {}
-        func resize(columns: Int, rows: Int) { resizes += 1 }
-        func stop() { handler = nil }
-    }
-
 }
 #endif

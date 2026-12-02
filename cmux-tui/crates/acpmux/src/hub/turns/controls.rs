@@ -71,6 +71,9 @@ impl Hub {
             let family = crate::web_modes::family_of(&meta);
             super::start_mode::standin_wire_mode(&family, &meta, asked).map(str::to_owned)
         });
+        let _synthetic_guard = (wire_mode.is_some()
+            && asked_mode.as_deref() == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID))
+        .then(|| session.begin_synthetic_full_access());
         if let Some(wire) = &wire_mode {
             params["modeId"] = Value::String(wire.clone());
         }
@@ -140,12 +143,11 @@ impl Hub {
                 if let Some(mode) = effective {
                     writes.push(ModeWrite::CurrentMode(mode));
                 }
+                if let Some(asked) = asked_mode {
+                    writes.push(ModeWrite::MarkSetByCmux(asked));
+                }
                 if !writes.is_empty() {
                     self.write_mode_state(session, writes);
-                }
-                let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-                if asked_mode.is_some() && crate::web_modes::mode_of(&meta) == asked_mode {
-                    meta.mode_set_by_cmux = asked_mode;
                 }
             }
             method::SESSION_SET_CONFIG_OPTION => {
@@ -161,16 +163,13 @@ impl Hub {
                 {
                     writes.push(ModeWrite::CurrentMode(mode));
                 }
-                if !writes.is_empty() {
-                    self.write_mode_state(session, writes);
-                }
                 // A mode picked through its option is cmux's as a `set_mode` one is, once the
                 // harness runs it (`trust_wait.rs` `full_access_by_cmux`).
                 if let Some(mode) = &asked_option_mode {
-                    let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-                    if crate::web_modes::mode_of(&meta).as_deref() == Some(mode.as_str()) {
-                        meta.mode_set_by_cmux = Some(mode.clone());
-                    }
+                    writes.push(ModeWrite::MarkSetByCmux(mode.clone()));
+                }
+                if !writes.is_empty() {
+                    self.write_mode_state(session, writes);
                 }
             }
             method::SESSION_SET_MODEL => {

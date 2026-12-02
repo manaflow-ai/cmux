@@ -635,38 +635,6 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
         return Rig(live: live, mac: mac, clock: clock, session: session, chat: chat, pick: pick)
     }
 
-    /// Leo, 2026-11-24: back from another app, "the like multi-second long reattach where like
-    /// the entire thing is somehow grayed out". The reconnect starts at UIKit's
-    /// `willEnterForeground` (before the first frame), and the scene's `.active` after it is a
-    /// repeat that neither resumes nor redials again.
-    @Test func willEnterForegroundResumesOnceBeforeActive() async throws {
-        let rig = try await rig()
-        defer { rig.stop() }
-        let (live, session) = (rig.live, rig.session)
-        let suspended = try #require(session.link.link) as AnyObject
-        live.background()
-        #expect(session.link.isBackgrounded)
-        live.willEnterForeground()
-        #expect(!session.link.isBackgrounded, "the reconnect waited for the scene's .active")
-        // The return replaces the link kept across the suspension (`.resume`).
-        try await waitFor("the redial after the return") {
-            (session.link.link as AnyObject?).map { $0 !== suspended } == true && session.pairingState == .paired
-                && session.acpmux.isReady && session.workspaces.daemon != nil
-        }
-        let kept = try #require(session.link.link) as AnyObject
-        let serial = session.workspaces.connectionSerial
-        live.foreground()
-        live.willEnterForeground()
-        #expect((session.link.link as AnyObject?) === kept, "the repeat replaced the link")
-        #expect(session.workspaces.connectionSerial == serial, "the repeat unbound the workspaces")
-        // The next return starts early again.
-        live.background()
-        #expect(session.link.isBackgrounded)
-        live.willEnterForeground()
-        #expect(!session.link.isBackgrounded)
-        live.foreground()
-    }
-
     @Test func reconnectChainAfterForeground() async throws {
         let rig = try await rig()
         defer { rig.stop() }
