@@ -431,7 +431,10 @@ class WorkflowShape(unittest.TestCase):
                     print(os.environ["API_ERROR"], file=sys.stderr)
                     sys.exit(17)
                 if sys.argv[2] == "graphql":
-                    print(os.environ["GRAPHQL_FIELDS"])
+                    fields = os.environ["GRAPHQL_FIELDS"].split("\\t")
+                    if "readBase=false" in sys.argv:
+                        fields[5] = "-"
+                    print("\\t".join(fields))
                 elif "/pulls/" in sys.argv[2]:
                     print(os.environ["PR_FIELDS"])
                 else:
@@ -506,6 +509,19 @@ class WorkflowShape(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         self.assertIn("/branches/feat-cmux-next", json.loads(calls[2])[1])
         self.assertIn("base=" + "b" * 40, output)
+
+    def test_dispatch_keeps_the_full_ci_label_from_either_api(self):
+        fields = "open|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x"
+        result, calls, _, output = self.resolve_dispatch(graphql_fields=fields + "|" + "c" * 40 + "|full-ci")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("labels=full-ci\n", output)
+        result, calls, _, output = self.resolve_dispatch(
+            fields=fields + "|full-ci", error="gh: API rate limit exceeded for installation", failures=1,
+            event={"DISPATCH_REF": "refs/heads/feat-cmux-next", "DISPATCH_SHA": "e" * 40})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("labels=full-ci\n", output)
 
     def test_dispatch_graphql_checks_pr_state_fork_and_branch_tip(self):
         for fields, words in (
