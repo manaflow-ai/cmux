@@ -1,4 +1,4 @@
-import CmuxNextCloud
+public import CmuxNextCloud
 import Foundation
 
 // The move card's bridging steps (Leo, 2026-12-01: "we ought to do that as the bridging steps"): the work that carries a chat
