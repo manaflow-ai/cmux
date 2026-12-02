@@ -276,7 +276,7 @@ jobs:
               grep -qiE 'api rate limit (already )?exceeded' "$errors" || exit "$status"
               echo "::warning title=GitHub API budget::the GraphQL budget is spent; reading #$PR over REST"
               fields="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" \
-                --jq '[.state, (.head.repo.full_name // "-"), .base.ref, .head.sha, .head.ref, ([.labels[].name] | join(","))] | @tsv')"
+                --jq '[.state, (.head.repo.full_name // "-"), .base.ref, .head.sha, .head.ref, ([.labels[].name] | join(","))] | @tsv')" || exit $?
               IFS=$'\t' read -r state head_repo base_ref head head_ref labels extra <<<"$fields"
             fi
             if [[ -n "$extra" || ! "$state" =~ ^(open|closed|merged)$ || ! "$head" =~ ^[0-9a-f]{40}$ ||
@@ -302,7 +302,7 @@ jobs:
               exit 1
             fi
             if [[ -z "$base" ]]; then
-              base="$(gh api "repos/$GITHUB_REPOSITORY/branches/$BRANCH" --jq .commit.sha)"
+              base="$(gh api "repos/$GITHUB_REPOSITORY/branches/$BRANCH" --jq .commit.sha)" || exit $?
             fi
             post=true
             # The dispatch's route step (fast_check_route.py) honours the full-ci label as a pull request event does.
