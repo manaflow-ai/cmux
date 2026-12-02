@@ -3687,15 +3687,9 @@ def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_i
                          f"&per_page={PR_ONLY_PEER_RUNS}")
     runs = sorted((run for run in (listed.get("workflow_runs") if isinstance(listed, dict) else None) or []
                    if isinstance(run, dict)), key=lambda run: run.get("created_at") or "", reverse=True)
-    now, window = datetime.now().astimezone(), timedelta(hours=OTHER_PR_HOURS)
-    matched: list[str] = []
-    pending: list[tuple[str, str]] = []  # (PR number, head) matched on its job list, its compares not read yet
-    aside: Counter = Counter()  # why a matching head was no witness
-    seen: set[str] = set()
-    reads = 0
+    candidates: list[tuple[str, str, dict]] = []
+    seen_prs: set[str] = set()
     for run in runs[:PR_ONLY_PEER_RUNS]:
-        if len(matched) >= PR_ONLY_PEERS or reads >= PR_ONLY_PEER_READS:
-            break
         if str(run.get("conclusion") or "").lower() in PR_ONLY_NO_VERDICT_RUN:
             continue  # no verdict: no read spent, and the PR's newest run with one still stands for it
         theirs = [str(pull.get("number")) for pull in run.get("pull_requests") or [] if isinstance(pull, dict)
@@ -3703,18 +3697,31 @@ def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_i
         tested = str(run.get("head_sha") or "")
         if (run.get("event") != event or run.get("id") == job.get("run_id") or tested == sha
                 or run.get("head_branch") in (None, branch) or not theirs or set(theirs) & numbers
-                or theirs[0] in seen or not re.fullmatch(r"[0-9a-f]{40}", tested)):
+                or theirs[0] in seen_prs or not re.fullmatch(r"[0-9a-f]{40}", tested)):
             continue  # this PR's own run, one into another base or naming no PR, or a PR already read
-        seen.add(theirs[0])  # each PR's newest run alone
+        seen_prs.add(theirs[0])
+        candidates.append((theirs[0], tested, run))
+
+    # Pick each PR's newest run before ordering by conclusion, so a passing rerun still supersedes its old red.
+    # Red runs are more likely to contain witnesses. A successful run can still have a failed non-blocking job.
+    candidates.sort(key=lambda candidate: str(candidate[2].get("conclusion") or "").lower() not in PR_ONLY_RED)
+    now, window = datetime.now().astimezone(), timedelta(hours=OTHER_PR_HOURS)
+    matched: list[str] = []
+    pending: list[tuple[str, str]] = []  # (PR number, head) matched on its job list, its compares not read yet
+    aside: Counter = Counter()  # why a matching head was no witness
+    reads = 0
+    for number, tested, run in candidates[:PR_ONLY_PEER_READS]:
+        if len(matched) >= PR_ONLY_PEERS:
+            break
         reads += 1
         found = [other for other in base_run_jobs(repo, run, github) if other.get("name") == name]
         if (len(found) != 1 or str(found[0].get("conclusion") or "").lower() not in PR_ONLY_RED
                 or first_red_step(found[0]) != step or (when := completed(found[0])) is None
                 or now - when > window):
             continue
-        pending.append((theirs[0], tested))
+        pending.append((number, tested))
         while pending and len(matched) < PR_ONLY_PEERS <= len(matched) + len(pending):
-            number, other = pending.pop(0)
+            peer_number, other = pending.pop(0)
             try:
                 if shares_commits(repo, other, sha, own_commits, github):
                     aside["shares a commit with this PR"] += 1
@@ -3727,7 +3734,7 @@ def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_i
             elif workflow_file_hits(files[0], owned):
                 aside["changes the workflow's files"] += 1
             else:
-                matched.append(f"#{number} at {other[:12]}")
+                matched.append(f"#{peer_number} at {other[:12]}")
     if len(matched) >= PR_ONLY_PEERS:
         return True, (f"excused '{name}': not this PR (its workflow's red on other PRs): no {base} run of its workflow "
                       f"has a verdict, and '{name}' failed {said} the same way on {', '.join(matched)}, other PRs' "
