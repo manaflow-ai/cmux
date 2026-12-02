@@ -113,6 +113,11 @@ class Dump(unittest.TestCase):
         rig = (ROOT / "scripts" / "ci" / "cmux_next_pair_e2e.py").read_text()
         self.assertIn('held = ["-cmuxMobile.setupComplete", "YES"] if a.hold else []', rig)
 
+    def test_the_daemon_socket_guess_never_walks_tmp_recursively(self):
+        # A recursive glob under /tmp walked symlinked Xcode trees for 28+ minutes (aws-m4pro-7, 2026-12-02).
+        text = (ROOT / "scripts" / "ci" / "ios_grid_parity.py").read_text()
+        self.assertNotIn("recursive=True", text)
+
     def test_a_mac_with_no_terminal_says_so_and_touches_nothing(self):
         import json
         with tempfile.TemporaryDirectory() as d:

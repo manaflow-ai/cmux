@@ -21,7 +21,7 @@ Checks, each a row of the summary and of grid-parity.json:
 Screens of both sides (the Mac window and the phone) go to screens/grid-parity-*.png.
 """
 
-import base64, glob, json, os, re, socket, subprocess, threading, time
+import base64, glob, itertools, json, os, re, socket, subprocess, threading, time
 
 # A shell screen that exercises the palette: 16 colors, bold and dim, the 256-color cube and true color.
 COLOR_SCRIPT = (
@@ -251,10 +251,15 @@ def daemon_socket(cli, app_sock, session, tag, env, rpc=None, tried=None):
                 candidates.append(path)
     except (OSError, subprocess.TimeoutExpired):
         pass
-    for root in {env.get("TMPDIR") or "/tmp", "/tmp"}:
-        candidates += glob.glob(os.path.join(root, "**", f"cmux-app-{tag}*.sock"), recursive=True)
+    def guessed():
+        # Two levels under TMPDIR and /tmp, and only once the named candidates did not answer: a recursive glob
+        # there walked every tree under /tmp, symlinked Xcode trees included, for 28+ minutes on a loaded host
+        # (aws-m4pro-7, 2026-12-02, load 622).
+        for root in {env.get("TMPDIR") or "/tmp", "/tmp"}:
+            for pattern in (f"cmux-app-{tag}*.sock", f"*/cmux-app-{tag}*.sock", f"*/*/cmux-app-{tag}*.sock"):
+                yield from glob.glob(os.path.join(root, pattern))
     seen = []
-    for path in candidates:
+    for path in itertools.chain(candidates, guessed()):
         if path in seen or path == app_sock or not os.path.exists(path):
             continue
         seen.append(path)
