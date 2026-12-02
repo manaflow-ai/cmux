@@ -373,7 +373,7 @@ final class NewTabSparePool {
     private func warmNow() {
         if refills.settled() { schedulePrepare() } // the backstop ends an open whose page never reported its frame
         warm.stopWatchingInput()
-        let allowed = warm.reading { memoryPressure.allowsWarming() } // under pressure a read (the kernel's normal event can miss the app); normal ends every hold at once
+        let allowed = memoryPressure.allowsWarming() // under pressure a read (the kernel's normal event can miss the app); normal ends every hold at once
         warmNative()
         guard services.agentTabs.canHostChat else { return }
         returns.expire(after: AgentPaneSpareReturns.limit, in: parking)
@@ -397,7 +397,7 @@ final class NewTabSparePool {
     private func watchMemoryPressure() {
         guard pressureObservation == nil else { return }
         pressureObservation = memoryPressure.observe { [weak self] level in
-            if level != .normal { self?.dropAll() } else if self?.warm.isReading == false { self?.scheduleWarm() } // a normal the warm read: it makes the spare itself
+            if level != .normal { self?.dropAll() } else { self?.scheduleWarm() }
         }
     }
 }
