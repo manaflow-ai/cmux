@@ -162,14 +162,17 @@ impl Hub {
     }
 
     /// `spawn_profile` for a session's meta, also before the session exists
-    /// (the session pool keys and starts hidden sessions with it).
+    /// (the session pool keys and starts hidden sessions with it), with a live chat's held
+    /// launch credential as at its spawn (`Hub::held_launch_credential`).
     pub(super) async fn spawn_profile_for(
         &self,
         meta: &SessionMeta,
         profile: &HarnessProfile,
         defaults_env: &std::collections::BTreeMap<String, String>,
     ) -> Result<HarnessProfile, RpcError> {
-        self.spawn_profile_read(meta, false, profile, defaults_env, None).await.map(|(p, ..)| p)
+        let held = self.held_launch_credential(&meta.id);
+        let read = self.spawn_profile_read(meta, false, profile, defaults_env, held.as_ref());
+        read.await.map(|(p, ..)| p)
     }
 
     /// The env `meta`'s agent runs with, as its spawn builds it ([`Self::spawn_profile_for`]:
