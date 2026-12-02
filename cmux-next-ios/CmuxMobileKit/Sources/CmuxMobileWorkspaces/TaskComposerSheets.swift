@@ -309,6 +309,10 @@ struct TaskComposerDraftsSheet: View {
                 creator.taskDrafts.delete([draft.id])
             }]
         }
+        // A draft saved above the reader (a refused task comes back) lands out of view and counts here.
+        .pagedNewestIndicator { newest in
+            if newest.unseen > 0 { PagedListNewestPill(newest, direction: .down) }
+        }
         .pagedLabels(loading: "Loading drafts…", failure: "Couldn't load drafts")
         .pagedIdentifier("taskComposer.draftsList")
     }
@@ -353,11 +357,16 @@ final class TaskDraftsListSource: PagedListSource {
     /// The draft the composer holds: never listed.
     let excluding: UUID?
     let pageSize: Int
+    /// The store's changes, followed from the moment the list is made: a save that lands while
+    /// the first page is read still reaches the list. The first ``changes()`` takes it; a later
+    /// one (the list's task run again) follows the store anew.
+    private var saved: AsyncStream<TaskDraftChange>?
 
     init(store: TaskDraftStore, excluding: UUID?, pageSize: Int = TaskDraftsListSource.pageSize) {
         self.store = store
         self.excluding = excluding
         self.pageSize = pageSize
+        saved = store.changes()
     }
 
     func page(after cursor: String?) async throws -> PagedListPage<SavedTaskDraft> {
@@ -366,7 +375,8 @@ final class TaskDraftsListSource: PagedListSource {
     }
 
     func changes() -> AsyncStream<[PagedListChange<SavedTaskDraft>]> {
-        let saved = store.changes()
+        let saved = self.saved ?? store.changes()
+        self.saved = nil
         let excluding = excluding
         return AsyncStream { continuation in
             let task = Task { @MainActor in

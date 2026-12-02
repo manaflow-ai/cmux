@@ -45,29 +45,35 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = TaskDraftStore(directory: folder)
         await store.load()
-        let list = TaskDraftsList(store: store, excluding: nil, pageSize: 250)
+        let list = TaskDraftsList(store: store, excluding: nil)
         let model = list.model
         await model.loadFirst()
         let start = Self.footprint()
         var most = 0
         var seen = Set<UUID>()
-        for _ in 0..<2_000 where model.edge != .end || model.items.last?.prompt != "Task 0" {
+        var half = 0
+        for _ in 0..<4_000 where model.edge != .end || model.items.last?.prompt != "Task 0" {
             // Read toward the older end, as a reader scrolling would.
             if let last = model.items.last { model.reading(last.id) }
             await model.loadMore()
             await Self.drain(model)
             seen.formUnion(model.items.map(\.id))
             most = max(most, model.valuesInMemory)
+            if half == 0, seen.count >= 5_000 { half = Self.footprint() }
         }
-        let grew = Self.footprint() - start
-        let note = "total \(model.total), seen \(seen.count), most in memory \(most), store holds \(store.draftsInMemory), footprint +\(grew / 1_048_576) MB"
+        let end = Self.footprint()
+        let grew = end - start
+        let secondHalf = end - half
+        let note = "total \(model.total), seen \(seen.count), most in memory \(most), store holds \(store.draftsInMemory), "
+            + "footprint +\(grew / 1_048_576) MB (second 5,000 rows +\(secondHalf / 1_048_576) MB)"
         print("DRAFTS-MEMORY \(note)")
         #expect(model.total == 10_000)
         #expect(seen.count == 10_000, "the reader did not reach every draft")
         #expect(most <= TaskDraftsList.window, "\(most) rows in memory with a window of \(TaskDraftsList.window)")
         #expect(store.draftsInMemory <= TaskDraftStore.memoryLimit)
-        // Flat: the rows read are on disk, not in memory (10,000 rows held would be tens of MB).
-        #expect(grew < 24 * 1_048_576, "footprint grew \(grew / 1_048_576) MB reading 10,000 drafts")
+        // Flat: the rows read go to disk, so reading the second 5,000 adds about nothing (the count
+        // bounds above are the guarantee; this catches a leak the counts can't see).
+        #expect(secondHalf < 16 * 1_048_576, "footprint grew \(secondHalf / 1_048_576) MB over the second 5,000 drafts")
 
         // Back to the newest: read back from disk.
         model.showNewest()
