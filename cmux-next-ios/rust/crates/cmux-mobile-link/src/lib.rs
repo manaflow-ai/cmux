@@ -14,7 +14,6 @@
 //! - [`link_stat`]: the phone's path report (`link_stat` on the signaling socket).
 //! - [`path_report`]: one log line per path change and per 10 s (path, srtt).
 //! - [`names`]: the link's capability names, declared once (PROTOCOL.md "Capabilities").
-//! - [`local`], [`local_hub`]: nearby links with no internet (mDNS ad policy, the Mac's local hub).
 //! - [`zstd_stream`]: `zstd-stream-v1`, one zstd stream per acpmux channel on the link.
 //! - [`reconnect`]: the reconnect decision as one pure step (a port of `LinkMachine.swift`).
 //! - [`surface_freshness`]: per-surface versions (derived from each store's own sequence), pushed
@@ -43,9 +42,6 @@ pub mod key_paint;
 pub mod link;
 pub mod link_stat;
 mod liveness;
-pub mod local;
-pub mod local_dns;
-pub mod local_hub;
 pub mod mailbox_client;
 pub mod media;
 pub mod names;

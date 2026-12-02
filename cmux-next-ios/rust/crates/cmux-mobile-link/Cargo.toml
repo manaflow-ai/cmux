@@ -48,7 +48,7 @@ rcgen = { version = "0.13", optional = true }
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# The local ad's key tag (local.rs); already in the graph.
+# The mailbox seal's HKDF and digests (mailbox_client/seal.rs); already in the graph.
 sha2 = "0.10"
 # Larger UDP socket buffers for the tunnel (a replay burst after a roam).
 socket2 = "0.6"
