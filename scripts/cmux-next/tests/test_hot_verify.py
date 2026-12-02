@@ -1312,7 +1312,8 @@ class PublishedPullRequestWebTest(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0, "Fix hat deck (#62289)\n", "")
             return subprocess.CompletedProcess(argv, 0, "", "")
 
-        side = unittest.mock.Mock(env=lambda: {})
+        side = unittest.mock.Mock(env=lambda: {}, state=lambda: {})
+        side.name = "side"  # the pooled web tree's folder (web_checkout's pool)
         with unittest.mock.patch.object(hv, "published_web_key", return_value=None), \
                 unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
                 unittest.mock.patch.object(hv, "git", return_value=""), \
