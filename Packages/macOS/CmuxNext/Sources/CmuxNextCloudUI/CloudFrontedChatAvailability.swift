@@ -27,6 +27,8 @@ public struct CloudFrontedChatMachineSnapshot: Equatable, Sendable {
     public let connected: Bool
     public let liveTabListRevision: UInt64?
     public let liveTabs: [String: Bool]
+    /// The machine's quiet reconnect has failed past the shared bound: its notices say the link is down.
+    public let reconnectNotice: Bool
 
     public init(
         listLoaded: Bool,
@@ -40,7 +42,8 @@ public struct CloudFrontedChatMachineSnapshot: Equatable, Sendable {
         resuming: Bool,
         connected: Bool,
         liveTabListRevision: UInt64?,
-        liveTabs: [String: Bool]
+        liveTabs: [String: Bool],
+        reconnectNotice: Bool = false
     ) {
         self.listLoaded = listLoaded
         self.listed = listed
@@ -54,6 +57,7 @@ public struct CloudFrontedChatMachineSnapshot: Equatable, Sendable {
         self.connected = connected
         self.liveTabListRevision = liveTabListRevision
         self.liveTabs = liveTabs
+        self.reconnectNotice = reconnectNotice
     }
 }
 
@@ -87,29 +91,35 @@ public enum CloudFrontedChatAvailability {
         return .connecting(machine: machineName)
     }
 
-    /// Builds the notice view for `state`.
+    /// Builds the notice view for `state`. `sight` follows whether it is in sight (the machine's reconnect runs only then);
+    /// `onReconnect` nil: an ended link that connects again on its own, with no button.
     public static func notice(
         for state: CloudFrontedChatUnavailableState,
+        sight: (@MainActor (Bool) -> Void)? = nil,
         onResume: @escaping @MainActor () -> Void,
-        onReconnect: @escaping @MainActor () -> Void,
+        onReconnect: (@MainActor () -> Void)?,
         onNewTab: @escaping @MainActor () -> Void
     ) -> CloudFrontedChatNoticeView {
-        switch state {
+        let notice = switch state {
         case .connecting(let name):
-            return CloudFrontedChatNoticeView(message: name.map { "Connecting to \($0)…" } ?? "Connecting to Cloud…")
+            CloudFrontedChatNoticeView(message: name.map { "Connecting to \($0)…" } ?? "Connecting to Cloud…")
         case .resuming(let name):
-            return CloudFrontedChatNoticeView(message: "Resuming \(name)…")
+            CloudFrontedChatNoticeView(message: "Resuming \(name)…")
         case .paused(let name):
-            return CloudFrontedChatNoticeView(message: "\(name) is paused", actionTitle: "Resume", onAction: onResume)
+            CloudFrontedChatNoticeView(message: "\(name) is paused", actionTitle: "Resume", onAction: onResume)
+        // retry-prompt-ok: only a link refused for good offers it (no new connect changes the refusal); the person clicks
+        // once they fixed what refused it. Any other ended link connects again on its own (CloudFrontedReconnect).
         case .disconnected(let name):
-            return CloudFrontedChatNoticeView(message: "Couldn't connect to \(name)", actionTitle: "Reconnect", onAction: onReconnect)
+            CloudFrontedChatNoticeView(message: "Couldn't connect to \(name)", actionTitle: "Reconnect", onAction: onReconnect)
         case .chatEnded:
-            return CloudFrontedChatNoticeView(message: "This Cloud chat ended", actionTitle: "New Tab", onAction: onNewTab)
+            CloudFrontedChatNoticeView(message: "This Cloud chat ended", actionTitle: "New Tab", onAction: onNewTab)
         case .machineDeleted:
-            return CloudFrontedChatNoticeView(message: "This Cloud machine was deleted", actionTitle: "New Tab", onAction: onNewTab)
+            CloudFrontedChatNoticeView(message: "This Cloud machine was deleted", actionTitle: "New Tab", onAction: onNewTab)
         case .signedOut:
-            return CloudFrontedChatNoticeView(message: "Sign in to cmux Cloud to view this chat", actionTitle: "New Tab", onAction: onNewTab)
+            CloudFrontedChatNoticeView(message: "Sign in to cmux Cloud to view this chat", actionTitle: "New Tab", onAction: onNewTab)
         }
+        notice.onSight = sight
+        return notice
     }
 
     /// Runs `onReady` once when `revision` becomes non-nil.

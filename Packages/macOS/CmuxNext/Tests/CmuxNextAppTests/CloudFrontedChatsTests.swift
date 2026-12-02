@@ -171,12 +171,16 @@ struct CloudFrontedChatsTests {
         #expect(fronts.cloudTabKeys(onMachine: "vm-3").isEmpty)
     }
 
-    @Test func autoRetryClaimsOnceUntilCleared() {
+    @Test func anEndedLinkReconnectsQuietlyUntilCleared() {
         let fronts = CloudFrontedChats()
-        #expect(fronts.claimAutoRetry(machine: "vm-1"))
-        #expect(!fronts.claimAutoRetry(machine: "vm-1"))
+        #expect(fronts.reconnecting("vm-1") == nil)
+        fronts.reconnect(machine: "vm-1", failedConnect: 1) {}
+        let first = fronts.reconnecting("vm-1")
+        #expect(first?.showsNotice == false, "quiet until the shared bound")
+        fronts.reconnect(machine: "vm-1", failedConnect: 1) {}
+        #expect(fronts.reconnecting("vm-1") === first, "a redraw of the same failure keeps its reconnect")
         fronts.clearAutoRetry(machine: "vm-1")
-        #expect(fronts.claimAutoRetry(machine: "vm-1"))
+        #expect(fronts.reconnecting("vm-1") == nil)
     }
 
     @Test func unavailableStateCoversEveryMachineCondition() {
