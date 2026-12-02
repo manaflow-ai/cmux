@@ -33,9 +33,10 @@
 //! Surfaces are reused (ScreenCaptureKit's pool, the synthetic source's ring), so the receiver
 //! keeps its port's queue limit at 1 (`MACH_PORT_LIMITS_INFO`) and takes a use count on each
 //! surface as it receives it (`IOSurfaceIncrementUseCount`, as Chromium's `ScopedInUseIOSurface`);
-//! the worker keeps the last frames it sent retained (`HELD_FRAMES` in src/browser_capture.rs:
-//! the one queued, the one being received, one more), so no surface is written while a message
-//! naming it is on its way.
+//! the worker keeps the last frames it sent from being written again (`HELD_FRAMES` in
+//! src/browser_capture.rs: the one queued, the one being received, one more: ScreenCaptureKit's
+//! stay retained, the synthetic ring's slots are skipped), so no surface is written while a
+//! message naming it is on its way or before its receiver took its use count.
 
 use cmux_encode::framework;
 use std::ffi::{c_char, c_void, CString};
