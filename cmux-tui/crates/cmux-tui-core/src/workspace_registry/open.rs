@@ -87,7 +87,7 @@ impl WorkspaceRegistry {
     fn stored_registry_id_at_session_dir(session_dir: &Path) -> anyhow::Result<Option<String>> {
         let db_path =
             platform::normalize_filesystem_path(session_dir.join(WORKSPACE_REGISTRY_FILE));
-        match std::fs::metadata(&db_path) {
+        match fs::metadata(&db_path) {
             Ok(metadata) if metadata.is_file() => {}
             Ok(_) => return Ok(None),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
