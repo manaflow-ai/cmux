@@ -17,9 +17,31 @@ cache="${XDG_CACHE_HOME:-$HOME/.cache}/cmux-guards"
 packages=(PyYAML==6.0.3 bashlex==0.18)
 venv="${CMUX_GUARDS_VENV:-$cache/venv-$(printf '%s ' "${packages[@]}" | shasum | cut -c1-12)}"
 
-if [[ ! -x "$venv/bin/python3" ]]; then
-  python3 -m venv "$venv"
-  "$venv/bin/python3" -m pip install --quiet --disable-pip-version-check --no-input "${packages[@]}"
+# A venv counts only once its packages import. A job killed mid `pip install` (the
+# fast-guards job's timeout) used to leave bin/python3 with no PyYAML, and every
+# later run on that runner reused it and failed with "needs PyYAML" (main red,
+# 2026-12-02). So build in a private directory and move it into place only whole;
+# a half-built or stale venv is replaced, and a job that loses the rename race to
+# a concurrent job uses whichever whole venv is there.
+venv_ready() { [[ -x "$1/bin/python3" ]] && "$1/bin/python3" -c 'import yaml, bashlex' 2>/dev/null; }
+
+if ! venv_ready "$venv"; then
+  mkdir -p "$(dirname "$venv")"
+  build="$(mktemp -d "$venv.build.XXXXXX")"
+  python3 -m venv "$build"
+  "$build/bin/python3" -m pip install --quiet --disable-pip-version-check --no-input "${packages[@]}"
+  if [[ -e "$venv" ]] && ! venv_ready "$venv"; then
+    stale="$(mktemp -d "$venv.stale.XXXXXX")"
+    mv "$venv" "$stale/" 2>/dev/null || true
+    rm -rf "$stale"
+  fi
+  if mv -T "$build" "$venv" 2>/dev/null || { [[ ! -e "$venv" ]] && mv "$build" "$venv"; }; then
+    :
+  elif venv_ready "$venv"; then
+    rm -rf "$build"
+  else
+    venv="$build"
+  fi
 fi
 
 export PATH="$venv/bin:$PATH"
