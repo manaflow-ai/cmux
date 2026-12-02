@@ -62,99 +62,6 @@ struct CEFInTreeCalls {
     }
 }
 
-/// The view in a ``CEFHostView`` that holds the in-tree page (the fork adds the page's `WebContentsViewCocoa` as its
-/// bottom subview). The window's focus gate knows a page view by this container (``InTreePageContainer``), never by a
-/// Chromium class name.
-///
-/// It clips the page to the pane's page area, and pins its content to the top-left corner: when a page's frame at a new
-/// size misses the resize fence, its last frame shows clipped at the top-left until the new one comes, never stretched.
-///
-/// Its frame is whole points, pinned to the host's top-left corner (``wholePointFrame(in:flipped:)``): Chromium sizes a
-/// page in whole points (a `RenderWidgetHostViewCocoa` reports its bounds as an integer `gfx::Rect`, its frames are
-/// floored DIP sizes), and panes take half-point sizes, so a half-point page view and Chromium's size could differ by up
-/// to a point (the viewport a point off its pane). With a whole-point container they are equal by construction; at most
-/// the host's last point on the right and bottom shows its backdrop.
-final class CEFInTreePageView: NSView, InTreePageContainer {
-    /// The page's census, from its hosting (set by ``CEFInTreeHosting``).
-    var census: () -> (contentInWindow: Bool, widgetDrawing: Int) = { (false, -1) }
-    var inTreeCensus: InTreePageCensus {
-        let now = census()
-        return InTreePageCensus(contentInWindow: now.contentInWindow, widgetDrawing: now.widgetDrawing)
-    }
-
-    /// Where the page shows none of its pixels (the New Tab page's hole, ``CEFPageHole``): the window backdrop shows
-    /// there, and a press there goes to the host view (``hitTest(_:)``).
-    var hole: CEFPageHole = .none {
-        didSet { if hole != oldValue { applyHole() } }
-    }
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        autoresizingMask = [.width, .height]
-        clipsToBounds = true
-        layer?.masksToBounds = true
-        layer?.contentsGravity = .topLeft
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isFlipped: Bool { false }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let local = convert(point, from: superview)
-        switch hole {
-        case .whole: return nil
-        case .rect(let rect) where rect.contains(local): return nil
-        default: return super.hitTest(point)
-        }
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        if case .rect = hole { applyHole() }
-    }
-
-    /// The host resized: the page takes its whole-point frame (never AppKit's autoresized half points).
-    override func resize(withOldSuperviewSize oldSize: NSSize) {
-        guard let superview else { return super.resize(withOldSuperviewSize: oldSize) }
-        let fitted = Self.wholePointFrame(in: superview.bounds, flipped: superview.isFlipped)
-        if frame != fitted { frame = fitted }
-    }
-
-    /// The container's frame in a host with `bounds`: whole-point width and height (rounded down, so the page never
-    /// overhangs its pane), its top-left corner on the host's.
-    nonisolated static func wholePointFrame(in bounds: NSRect, flipped: Bool) -> NSRect {
-        let width = max(0, bounds.width.rounded(.down))
-        let height = max(0, bounds.height.rounded(.down))
-        let y = flipped ? bounds.minY : bounds.maxY - height
-        return NSRect(x: bounds.minX, y: y, width: width, height: height)
-    }
-
-    private func applyHole() {
-        guard let layer else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        switch hole {
-        case .none:
-            layer.mask = nil
-        case .whole:
-            layer.mask = CALayer()
-        case .rect(let rect):
-            let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer()
-            mask.frame = layer.bounds
-            let path = CGMutablePath()
-            path.addRect(layer.bounds)
-            path.addRect(rect)
-            mask.path = path
-            mask.fillRule = .evenOdd
-            layer.mask = mask
-        }
-    }
-}
-
 /// In-tree hosting of the page over one ``CEFHostView`` (fork API 39): the page's own view is a subview of the host,
 /// in the cmux window, and draws itself. Its page window is headless; no layer hosting, detached hosting or resize
 /// sync runs for it.
@@ -229,10 +136,13 @@ final class CEFInTreeHosting {
         // Another tab of the window shows (a tab that joined it, a tab switch): Chromium's activation put its
         // WebContentsViewCocoa in the container in place of the one held here. It is read again, so a grant before the
         // tab's first navigation has its page view to go to (`grantFocus(browser:_:)`).
-        if browser != shownBefore, !page.isDescendant(of: container), let shown = calls.setInTreeHosting(browser, container) {
+        if browser != shownBefore, !page.isDescendant(of: container),
+           let shown = Self.withoutImplicitActions({ calls.setInTreeHosting(browser, container) }) {
             self.page = shown
         }
         let content = calls.contentView(browser)
+        // A renderer view that joined the page since it was quieted (a cross-site navigation, a renderer swap).
+        if let content { CEFInTreePageView.quietPageLayers(of: content) }
         if let content, !content.isDescendant(of: container) { return attach(retry: true) }
     }
 
@@ -250,10 +160,34 @@ final class CEFInTreeHosting {
     private func end() {
         scheduled = false
         retryArmed = false
-        if page != nil, let browser, let calls { _ = calls.setInTreeHosting(browser, nil) }
+        if page != nil, let browser, let calls { _ = Self.withoutImplicitActions { calls.setInTreeHosting(browser, nil) } }
         page = nil
         browser = nil
         calls = nil
+    }
+
+    /// Runs `body` with Core Animation's implicit actions off in this thread's current transaction, then puts the
+    /// setting back. No transaction of its own, so nothing commits before the run-loop turn's own commit. For this
+    /// hosting's fork calls that move the page's views (``CEFInTreePageView/quietActionKeys``) and, with `active`,
+    /// ``movingPage(_:)``.
+    @discardableResult
+    static func withoutImplicitActions<T>(if active: Bool = true, _ body: () throws -> T) rethrows -> T {
+        guard active else { return try body() }
+        let was = CATransaction.disableActions()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.setDisableActions(was) }
+        return try body()
+    }
+
+    /// Runs `body`, a call that makes one of this host's tabs Chromium's active tab (`tab_activate`, each of
+    /// `CEFPaneHost`'s), with implicit actions off while the page is in tree: Chromium's activation runs the fork's
+    /// adoption inside it (`-inTreeAdopt` moves the incoming page's views into this host), and an implicit action faded
+    /// the page in at every tab show. A tab that joins with activate (`tab_add`) or moves in (`tab_move_to_window`) is
+    /// adopted inside that call, unwrapped (cmux's own attach runs inside `tab_add`): the container's insertion and the
+    /// page's actions map cover it. In tree off, `body` runs as before.
+    @discardableResult
+    func movingPage<T>(_ body: () throws -> T) rethrows -> T {
+        try Self.withoutImplicitActions(if: isInTree, body)
     }
 
     private func request() {
@@ -268,7 +202,7 @@ final class CEFInTreeHosting {
     private func attach(retry: Bool) {
         guard let view, let browser, let calls else { return }
         let container = self.container ?? makeContainer(in: view)
-        if let page = calls.setInTreeHosting(browser, container) {
+        if let page = Self.withoutImplicitActions({ calls.setInTreeHosting(browser, container) }) {
             let was = self.page
             self.page = page
             CEFHostView.trackerStats.inTreeAttaches += 1
