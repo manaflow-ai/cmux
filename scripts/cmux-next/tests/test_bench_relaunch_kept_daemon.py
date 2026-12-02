@@ -78,52 +78,44 @@ class Launch(unittest.TestCase):
 
 class FakeChatsHome(unittest.TestCase):
     def setUp(self):
-        rpc = mock.patch.object(bm, "AcpmuxRpc")
+        rpc = mock.patch.object(bm, "acpmux_rpc", side_effect=[
+            {"id": bm.FAKE_AGENT_ID}, {"harnesses": {bm.FAKE_AGENT_ID: {}}},
+        ])
         self.rpc = rpc.start()
         self.addCleanup(rpc.stop)
-        self.rpc.return_value.call.side_effect = [
-            {"id": bm.FAKE_AGENT_ID}, {"harnesses": {bm.FAKE_AGENT_ID: {}}},
-        ]
 
-    def test_the_socket_is_looked_up_in_the_home_the_app_was_launched_with(self):
-        asked = []
-
-        def acpmux_socket(bundle, home=None, *, app_pid=None):
-            asked.append((bundle, home, app_pid))
-            return "/h/acpmux/acpmux.sock"
-
-        app = mock.Mock()
+    def test_register_and_create_on_the_same_daemon_in_the_apps_home(self):
+        app = mock.Mock(cli_path=f"{APP}/Contents/Resources/bin/cmux")
         script = "/Library/Application Support/agent.py"
-        with mock.patch.object(bm.FakeChats, "acpmux_socket", staticmethod(acpmux_socket)):
+        daemon = "/h/acpmux/acpmux.sock"
+        with mock.patch.object(bm.FakeChats, "acpmux_socket", return_value=daemon) as lookup:
             chats = bm.FakeChats(app, APP, script, home="/h/acpmux")
-        self.assertEqual(asked, [(APP, "/h/acpmux", None)])
-        self.assertEqual(chats.env["ACPMUX_SOCKET"], "/h/acpmux/acpmux.sock")
-        self.assertEqual(chats.env["ACPMUX_HOME"], "/h/acpmux")
-        self.rpc.assert_called_once_with(chats.env["ACPMUX_SOCKET"])
-        self.assertEqual(self.rpc.return_value.call.call_args_list, [
-            mock.call("_acpmux/harness/add", {"id": bm.FAKE_AGENT_ID, "displayName": "Memory bench",
-                                            "command": sys.executable, "args": [script],
-                                            "protocol": "acp", "replace": True}),
-            mock.call("_acpmux/harnesses", {}),
+        lookup.assert_called_once_with(APP, "/h/acpmux")
+        self.assertEqual(self.rpc.call_args_list, [
+            mock.call(daemon, "_acpmux/harness/add", {
+                "id": bm.FAKE_AGENT_ID, "displayName": "Memory bench", "command": sys.executable,
+                "args": [script], "protocol": "acp", "replace": True,
+            }),
+            mock.call(daemon, "_acpmux/harnesses", {}),
         ])
+        with mock.patch.object(bm.subprocess, "run", return_value=mock.Mock(stdout='{"sessionId":"session"}')) as run:
+            self.assertEqual(chats.new_session(1), "session")
+        self.assertEqual(run.call_args.args[0][:3], [app.cli_path, "acp", "new"])
+        self.assertEqual(run.call_args.kwargs["env"]["ACPMUX_SOCKET"], daemon)
+        self.assertEqual(run.call_args.kwargs["env"]["ACPMUX_HOME"], "/h/acpmux")
 
-    def test_a_caller_with_no_home_supplies_the_app_pid(self):
-        asked = []
-
-        def acpmux_socket(bundle, home=None, *, app_pid=None):
-            asked.append((home, app_pid))
-            return "/tmp/acpmux-501/a.sock"
-
-        app = mock.Mock()
-        app.identify.return_value = {"pid": 67431}
-        with mock.patch.object(bm.FakeChats, "acpmux_socket", staticmethod(acpmux_socket)), \
-                mock.patch.object(bm, "acpmux_daemon_home", return_value=None):
-            chats = bm.FakeChats(app, APP, "/agent.py")
-        self.assertEqual(asked, [(None, 67431)])
-        self.assertEqual(chats.env["ACPMUX_SOCKET"], "/tmp/acpmux-501/a.sock")
+    def test_a_caller_with_no_home_uses_the_selected_daemons_home(self):
+        daemon = "/tmp/acpmux-501/a.sock"
+        with mock.patch.object(bm.FakeChats, "acpmux_socket", return_value=daemon) as lookup, \
+                mock.patch.object(bm, "acpmux_daemon_home", return_value="/h/derived") as home:
+            chats = bm.FakeChats(mock.Mock(), APP, "/agent.py")
+        lookup.assert_called_once_with(APP, None)
+        home.assert_called_once_with(daemon)
+        self.assertEqual(chats.env["ACPMUX_SOCKET"], daemon)
+        self.assertEqual(chats.env["ACPMUX_HOME"], "/h/derived")
 
     def test_an_add_missing_from_the_live_catalog_stops_setup(self):
-        self.rpc.return_value.call.side_effect = [{"id": bm.FAKE_AGENT_ID}, {"harnesses": {}}]
+        self.rpc.side_effect = [{"id": bm.FAKE_AGENT_ID}, {"harnesses": {}}]
         with mock.patch.object(bm.FakeChats, "acpmux_socket", return_value="/h/acpmux/acpmux.sock"), \
                 self.assertRaisesRegex(SystemExit, "bench-memory-fake missing from acpmux catalog"):
             bm.FakeChats(mock.Mock(), APP, "/agent.py", home="/h/acpmux")

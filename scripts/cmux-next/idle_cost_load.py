@@ -39,7 +39,6 @@ import json
 import os
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -50,6 +49,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_memory as bm  # noqa: E402  (App, FakeChats, FAKE_AGENT_ID, process_table)
+from bench_memory import acpmux_rpc as rpc  # noqa: E402
 from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
 
 PEER = "bench-remote"
@@ -139,30 +139,6 @@ def seed_store(home: str, count: int, closed_share: float, answered: dict, close
         for name, data in template["events"].items():
             private_write(os.path.join(folder, "events", name), swap(data))
     return {"sessions": count, "closed": closed_count, "idle": count - closed_count}
-
-
-def rpc(path: str, method: str, params: dict, timeout: float = 60):
-    """One JSON-RPC call on an acpmux socket; its result. Raises on an error answer."""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
-        stream.settimeout(timeout)
-        stream.connect(path)
-        stream.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n").encode())
-        pending = b""
-        while True:
-            chunk = stream.recv(65536)
-            if not chunk:
-                raise OSError(f"{method}: the daemon closed the connection")
-            pending += chunk
-            while b"\n" in pending:
-                line, pending = pending.split(b"\n", 1)
-                try:
-                    message = json.loads(line)
-                except ValueError:
-                    continue
-                if message.get("id") == 1:
-                    if message.get("error"):
-                        raise RuntimeError(f"{method}: {json.dumps(message['error'])[:2000]}")
-                    return message.get("result")
 
 
 def bundled_acpmux(bundle: str) -> str:

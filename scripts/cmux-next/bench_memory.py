@@ -94,7 +94,6 @@ import json
 import os
 import plistlib
 import re
-import shlex
 import hashlib
 import shutil
 import signal
@@ -378,9 +377,9 @@ def daemon_socket_for_home(home: str | None, rows=None, read_env=None) -> str | 
 
 
 def bundle_daemon_sockets(bundle: str, rows=None, read_env=None) -> list:
-    """The ACPMUX_SOCKET each of the bundle's acpmux daemons runs with, from its own environment (the app launches its
-    daemon with both ACPMUX_HOME and ACPMUX_SOCKET), a daemon with a live parent first: the app's own, before one
-    orphaned to launchd by an earlier run (ppid 1). For a caller that launched the app with no ACPMUX_HOME of its own:
+    """The ACPMUX_SOCKET each of the bundle's acpmux daemons runs with, with the app's own child first.
+    A daemon started by the app with a ready pipe can outlive its parent across a relaunch.
+    For a caller that launched the app with no ACPMUX_HOME of its own:
     the guesses from the bundle id under the account's ~/.acpmux and from lsof names found nothing in 90 s beside a
     daemon that was up, because the app ran with a scratch HOME (graceful-swap-fleet, step 842906877aee, 2026-11-30).
     `rows` and `read_env` stand in for the process table and `ps -E` in tests."""
@@ -388,8 +387,10 @@ def bundle_daemon_sockets(bundle: str, rows=None, read_env=None) -> list:
         def read_env(pid):
             return subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
                                   text=True, timeout=10).stdout
+    rows = process_table() if rows is None else rows
+    app_pids = {pid for pid, _, cmd in rows if is_app_process(cmd, bundle)}
     found = []
-    for pid, ppid, cmd in (process_table() if rows is None else rows):
+    for pid, ppid, cmd in rows:
         if in_bundle(cmd, bundle) is None or " daemon run" not in cmd:
             continue
         try:
@@ -397,9 +398,9 @@ def bundle_daemon_sockets(bundle: str, rows=None, read_env=None) -> list:
         except (OSError, subprocess.TimeoutExpired):
             continue
         if sock and not sock.endswith(".mcp.sock"):
-            found.append((ppid == 1, sock))
+            found.append(((ppid not in app_pids, " --ready-fd " not in cmd, ppid == 1), sock))
     ordered = []
-    for _orphan, sock in sorted(found, key=lambda row: row[0]):
+    for _, sock in sorted(found, key=lambda row: row[0]):
         if sock not in ordered:
             ordered.append(sock)
     return ordered
@@ -472,6 +473,30 @@ def acpmux_cli_env(socket_path: str, base: dict | None = None, home: str | None 
     if home:
         env["ACPMUX_HOME"] = home
     return env
+
+
+def acpmux_rpc(path: str, method: str, params: dict, timeout: float = 60):
+    """One JSON-RPC call on an acpmux socket. Raises on an error answer."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
+        stream.settimeout(timeout)
+        stream.connect(path)
+        stream.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n").encode())
+        pending = b""
+        while True:
+            chunk = stream.recv(65536)
+            if not chunk:
+                raise OSError(f"{method}: the daemon closed the connection")
+            pending += chunk
+            while b"\n" in pending:
+                line, pending = pending.split(b"\n", 1)
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue
+                if message.get("id") == 1:
+                    if message.get("error"):
+                        raise RuntimeError(f"{method}: {json.dumps(message['error'])[:2000]}")
+                    return message.get("result")
 
 
 def app_gates(pid: int | None, launch_env: dict) -> dict:
@@ -1540,21 +1565,21 @@ class FakeChats:
         # from the bundle id and from lsof names, and a daemon in the caller's own home is found by neither: the
         # relaunch bench then waited 90 s beside a daemon that was up (step fad038902d09, 2026-11-29).
         self.app = app
-        # The app splits `args` into words like a shell: a fleet step's checkout is under
-        # "/Library/Application Support/...", so the path is quoted or the agent never starts.
-        for attempt in range(5):
-            added = app.run("agent.harness.add", id=FAKE_AGENT_ID, name="Memory bench", command=sys.executable,
-                            args=shlex.quote(os.path.abspath(script)), protocol="acp", replace="true")
-            # The action answers "timeout" after 2 s while its work goes on (the harness is still added),
-            # most often just after launch: wait, then try again (it replaces the same id).
-            if "timeout" not in str(added.get("code") or added.get("error") or ""):
-                break
-            time.sleep(5)  # test script: the app is still starting; try again (5 tries)
-        else:
-            added = {}  # five timeouts: the work went on in the app; a missing harness fails `acp new` below
-        if added.get("error") or added.get("code"):
-            raise SystemExit(f"bench-memory: agent.harness.add: {added.get('message') or added.get('error')}")
-        self.env = acpmux_cli_env(self.acpmux_socket(bundle, home), home=home)
+        daemon = self.acpmux_socket(bundle, home)
+        self.env = acpmux_cli_env(daemon, home=home)
+        # The app's harness-add action can time out while its tracked work continues. Register on the same
+        # daemon as acp new and wait for its live catalog before starting any chats.
+        try:
+            acpmux_rpc(daemon, "_acpmux/harness/add", {
+                "id": FAKE_AGENT_ID, "displayName": "Memory bench", "command": sys.executable,
+                "args": [os.path.abspath(script)], "protocol": "acp", "replace": True,
+            })
+            catalog = acpmux_rpc(daemon, "_acpmux/harnesses", {})
+        except (OSError, RuntimeError) as error:
+            raise SystemExit(f"bench-memory: could not register {FAKE_AGENT_ID} on {daemon}: {error}") from error
+        harnesses = (catalog or {}).get("harnesses") or {}
+        if FAKE_AGENT_ID not in harnesses:
+            raise SystemExit(f"bench-memory: {FAKE_AGENT_ID} missing from acpmux catalog on {daemon}")
 
     @staticmethod
     def acpmux_socket(bundle: str, home: str | None = None) -> str:
