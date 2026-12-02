@@ -1196,7 +1196,8 @@ bun test tests/vm-image-manifest.test.ts tests/vm-image-cmux-vm-lock.test.ts
 # timeout, a step's run line), and two pull requests each green alone broke it once merged: #64780 against #65852's
 # matrix minutes, #65969 against its own advisory line's test (fixed forward by #66192, base red on feat-cmux-next
 # for every lane meanwhile). tooling-tests-5 runs it on a pull request's own head only; this runs it on the merged
-# landing head whenever a workflow, the table or its runner changes.
+# landing head whenever a workflow, the table or its runner changes. ci/steps.d and the `inputs_from` lists too:
+# #70777 added ci/shell-guard-reads.txt, which no sparse table checkout held, and the router's table stopped loading.
 [step.ci-step-table-land]
 job = "linux"
 land_gate = true
@@ -1206,6 +1207,8 @@ about = "the workflows, ci/steps.toml and ci/run still agree once the pull reque
 inputs = [
   ".github/workflows/**",
   "ci/steps.toml",
+  "ci/steps.d/**",
+  "ci/*-reads.txt",
   "ci/run",
   "scripts/ci/ci_steps.py",
   "scripts/ci/pr_router.py",

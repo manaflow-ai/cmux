@@ -566,10 +566,12 @@ class NightlyGateTest(unittest.TestCase):
         # The idle daemon tests (cmux-next-idle-wakeups) read Cargo.lock but are tier B since 2026-11-28: post-merge.
         # The iPhone link's key-to-echo budget (ios-link-echo-budget, #68345) is land_gate and reads the cmux-tui crates.
         self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "ios-link-echo-budget", "phone-speed-icount"])
+                                "ios-link-echo-budget", "shell-guards-reading-changes", "phone-speed-icount"])
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
         self.assertIn("nightly gate: runs only next-state-roots, web-lint-hook-tests, rust-notices", why["pr-pipeline.yml"])
-        self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices"]))
+        # shell-guards-reading-changes (#70777, inputs_from ci/shell-guard-reads.txt) reads the script too.
+        self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices",
+                                                    "shell-guards-reading-changes"]))
 
     def test_a_webviews_only_landing_head_runs_the_webviews_checks(self) -> None:
         # cmux#57668's files (2026-11-28 00:10Z): a webviews-only landing head on the affected tier. Before, it routed
@@ -679,7 +681,7 @@ class NightlyGateTest(unittest.TestCase):
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",
-                                                    "phone-speed-icount"]
+                                                    "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
 
@@ -2407,7 +2409,17 @@ class PipelineTest(unittest.TestCase):
             table, only = pr_router.nightly_gate_table(callees, ["scripts/ci/pr_router.py"], decided,
                                                        ["pr-pipeline.yml"], [])
         self.assertIn("linux", table)
-        self.assertEqual(only, [], "an unreadable table must run the linux job's whole route, not a subset")
+        self.assertEqual(only, [pr_router.WHOLE_ROUTE],
+                         "an unreadable table must run the linux job's whole route with the push tier, not a subset")
+        # The linux job already routed for its pull-request-tier steps: the land gates still run (cmux#71755 landed a
+        # web type error when this returned no `only` and the job ran at the pull request's tier).
+        with mock.patch.object(pr_router, "table_error", return_value="step x: `inputs_from` y is not a file"):
+            table, only = pr_router.nightly_gate_table(callees, ["web/app/page.tsx"], decided,
+                                                       ["pr-pipeline.yml"], ["linux"])
+        self.assertEqual((table, only), (["linux"], [pr_router.WHOLE_ROUTE]))
+        pipeline = (ROOT / ".github/workflows/pr-pipeline.yml").read_text()
+        self.assertIn(f'"${{ROUTER_ONLY:-}}" = "{pr_router.WHOLE_ROUTE}"', pipeline,
+                      "pr-pipeline.yml's linux job must run its whole route, push tier included, on the router's marker")
 
     def test_the_replaced_workflows_are_gone(self) -> None:
         for name in ("indexnow-tests.yml", "vendored-agent-cursor.yml", "r2-upload-tests.yml",
@@ -2831,7 +2843,11 @@ class MacJobTest(unittest.TestCase):
 
     def test_each_step_asks_the_router_first(self) -> None:
         steps = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
-        self.assertEqual(sorted(s.name for s in steps), ["mac-fast-tier"])
+        self.assertEqual(sorted(s.name for s in steps), ["lifecycle-accounts-walk", "mac-fast-tier"])
+        # The accounts walk (#70592) asks no router: only its own files route it, so no other change runs it on a Mac.
+        walk = ci_steps.load().steps["lifecycle-accounts-walk"]
+        self.assertEqual(sorted(walk.inputs), ["ci/steps.d/lifecycle-accounts-walk.toml", "scripts/lifecycle/accounts-walk.*"])
+        steps = [s for s in steps if s.name != walk.name]
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):

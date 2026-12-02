@@ -572,6 +572,9 @@ def ios_fast_deferred(event: dict, start: list[str], decided: tuple[str, str] | 
 # vars.CI_NIGHTLY_GATE_ON_LAND=0
 # turns this start off.
 NIGHTLY_GATE_JOBS = ("linux",)
+# The `only` output that tells pr-pipeline.yml's linux job to run its whole route with the push tier's steps: a landing
+# head whose step table did not load here (nightly_gate_table's fail-closed rule).
+WHOLE_ROUTE = "@whole-route"
 
 
 def nightly_gate_on() -> bool:
@@ -1104,9 +1107,11 @@ def nightly_gate_table(callees: dict, files: list[str] | None, decided: tuple[st
     only = [step for name, config in sorted(callees.items()) if name in start
             for step in landing_gates(config, files)[0]]
     jobs = [job for job in NIGHTLY_GATE_JOBS if only and job not in table]
-    if jobs and table_error():
-        # Fail closed: an unreadable table cannot say which gates FILES route, so the gate jobs run their whole route.
-        return table + jobs, []
+    if only and table_error():
+        # Fail closed: an unreadable table cannot say which gates FILES route, so the gate jobs run their whole route
+        # at the push tier (WHOLE_ROUTE). An empty `only` ran it at the pull request's tier, which leaves out every
+        # `tier = "push"` land gate: cmux#71755 landed a web type error that way (web-typecheck never ran).
+        return table + jobs, [WHOLE_ROUTE]
     return (table + jobs, only) if jobs else (table, [])
 
 

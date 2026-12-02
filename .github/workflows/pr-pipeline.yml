@@ -267,6 +267,12 @@ jobs:
         run: |
           scope=()
           [ "${CI_PR_PIPELINE_LINUX_PR_SCOPE:-0}" = 1 ] && scope=(--pr-scope)
+          # The router's fail-closed landing gate (its step table did not load, pr_router.py WHOLE_ROUTE): the whole
+          # route with the push tier's steps, so a `tier = "push"` land gate (web-typecheck) still runs (cmux#71755).
+          if [ "${ROUTER_ONLY:-}" = "@whole-route" ]; then
+            echo "Landing gate, fail closed: the router could not load the step table, so every routed step runs, the push tier's too."
+            exec ci/run run --job linux ${PATHS_FILE:+--paths-file "$PATHS_FILE"} "${scope[@]}"
+          fi
           # The router's nightly gate (a landing head of the affected tier): only the steps the nightly also runs.
           if [ -n "${ROUTER_ONLY:-}" ]; then
             echo "Nightly gate: running only ${ROUTER_ONLY} (the steps the nightly also runs, or ci/steps.toml land_gate steps, that this change routes)."
