@@ -440,13 +440,12 @@ pub(in crate::cli) fn start_words(
     name: &str,
 ) -> Result<Vec<String>, UsageError> {
     super::here_wait(start)?;
-    // Refused, never dropped: a joined machine's start takes a harness, model and folder only.
-    if start.effort.is_some() || start.mode.is_some() {
-        return Err(UsageError::new(format!(
-            "--effort and --mode pick a chat here or in Cloud; on {} start it, then set them with \
-             cmux acp session set SESSION effort=EFFORT",
+    if start.mode.is_some() {
+        let msg = format!(
+            "--mode picks a chat here or in Cloud; on {} start it, then run cmux agent session set SESSION mode=MODE",
             machine.host
-        )));
+        );
+        return Err(UsageError::new(msg));
     }
     let mut words: Vec<String> = match machine.carrier {
         Carrier::Hub => {
@@ -464,6 +463,9 @@ pub(in crate::cli) fn start_words(
     };
     if let Some(harness) = harness {
         words.extend(["-m".to_owned(), harness]);
+    }
+    if let Some(effort) = &start.effort {
+        words.extend(["--effort".to_owned(), effort.clone()]);
     }
     if let Some(cwd) = &start.cwd {
         words.extend(["--cwd".to_owned(), cwd.clone()]);

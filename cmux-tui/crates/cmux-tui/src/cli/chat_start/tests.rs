@@ -1907,19 +1907,6 @@ fn a_chat_here_takes_effort_and_mode_too() {
     here_preflight(&here).unwrap();
 }
 
-/// A joined machine's start takes no effort or mode: refused, never dropped.
-#[test]
-fn a_joined_machine_refuses_effort_and_mode() {
-    let machine = JoinedMachine {
-        id: None,
-        name: "studio".into(),
-        host: "studio".into(),
-        carrier: Carrier::Hub,
-    };
-    let error = joined::start_words(&start(&["--effort", "low", "go"]), &machine, "n").unwrap_err();
-    assert!(error.0.contains("--effort and --mode"), "{}", error.0);
-}
-
 /// What `lane start` passes `cloud start-chat` (product_cloud_lanes.py), by `cmux chat`'s names:
 /// a VM made or reused by name, no focus taken, the account and making room.
 #[test]
@@ -2001,3 +1988,6 @@ fn acpmux_list_spellings_run_in_cmux() {
         assert_eq!(args, words(kept));
     }
 }
+
+#[path = "joined_effort_tests.rs"]
+mod joined_effort_tests;
