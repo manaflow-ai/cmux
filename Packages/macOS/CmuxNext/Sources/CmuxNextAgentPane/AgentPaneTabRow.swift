@@ -223,14 +223,29 @@ extension AgentPageEvent {
 }
 
 /// A chat's header tools share its pane's tab row (the conformance is the App's, PaneContentView+Parking).
+///
+/// The engine page (``AgentPaneSource/engine(_:)``, the only source today) draws no tools in the row: its own header
+/// ("home / New thread" and its buttons) is the page's first row. So the pane lays it below the strip, as it lays a
+/// terminal, and never under it: shared, the strip's tabs and "+" were drawn over that header in a split pane, and the
+/// first-launch stand-in width (``firstLaunchWidth``) laid every new chat under the strip before any report. The old
+/// chat page sent `pane.tabRowTools`; the engine page sends nothing, so a width here would never be corrected.
 extension PaneTabRowSharing where Self: AgentPaneView {
-    public var tabRowToolsWidth: CGFloat? { model.tabRow.sharedWidth(zoom: webView.pageZoom) }
-    public var tabRowToolsNeed: CGFloat? { model.tabRow.sharedNeed(zoom: webView.pageZoom) }
+    /// Whether this view's page draws tools in its pane's tab row: never for the engine page.
+    private var pageSharesTabRow: Bool {
+        switch source {
+        case .engine: false
+        }
+    }
+    public var tabRowToolsWidth: CGFloat? { pageSharesTabRow ? model.tabRow.sharedWidth(zoom: webView.pageZoom) : nil }
+    public var tabRowToolsNeed: CGFloat? { pageSharesTabRow ? model.tabRow.sharedNeed(zoom: webView.pageZoom) : nil }
     public var onTabRowToolsChange: (() -> Void)? { get { model.tabRow.onChange } set { model.tabRow.onChange = newValue } }
-    public func setTabRow(height: CGFloat, trailingInset: CGFloat) { AgentPaneTabRow.offer(points: height, trailingInset: trailingInset, to: self) }
+    // A page that draws no row tools is offered no row: no cover over its header, no holes cut in it, no row mode.
+    public func setTabRow(height: CGFloat, trailingInset: CGFloat) {
+        AgentPaneTabRow.offer(points: pageSharesTabRow ? height : 0, trailingInset: trailingInset, to: self)
+    }
     public func setTabRowTabs(shown: Bool) { model.tabRow.tabsShown = shown }
     public func setTabRowAccessoryRoom(_ points: CGFloat) { model.tabRow.accessoryRoom = points }
-    public var tabRowTakesLoneTab: Bool { true }
+    public var tabRowTakesLoneTab: Bool { pageSharesTabRow }
     public var tabRowHoleFill: CGColor? { model.tabRow.holeFill }
 }
 
@@ -252,8 +267,13 @@ extension PaneTabRowSharing where Self: AgentPaneView {
 
     /// Itself for a frame of the pane's whole size (±2 pt of pixel rounding): the chat's own view at quit, sharing the
     /// row. A frame of another size was taken below the strip or in another layout, and leaves the row to the strip.
+    /// The engine page draws no row tools, so its view lays out below the strip and its kept frames are smaller than
+    /// the pane: only a whole-pane frame an older build kept still takes the row, once, after an update.
     public func sharer(paneSize: CGSize, imageSize: CGSize?) -> PaneTabRowSharing? {
         guard let imageSize, abs(imageSize.width - paneSize.width) <= 2, abs(imageSize.height - paneSize.height) <= 2 else { return nil }
         return self
-    }
+    }    /// The engine page draws no row tools, so its view lays out below the strip and its kept frames are smaller than
+    /// the pane: only a whole-pane frame an older build kept still takes the row, once, after an update.
+    public func sharer(paneSize: CGSize, imageSize: CGSize?) -> PaneTabRowSharing? {
+        guard let imageSize
 }
