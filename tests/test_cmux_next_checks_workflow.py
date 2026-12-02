@@ -5156,6 +5156,11 @@ class ChecksBringNodeAndTimeoutToAMini(unittest.TestCase):
 class FastTierCargoRoute(unittest.TestCase):
     """scripts/ci/fast_tier_cargo_route.py: a pull request runs fast-tier-cargo only when its change reaches it."""
 
+    CLOUD_MANIFESTS = (
+        "first-party-apps/cloud/cmux-app.v2.json",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/first-party/cloud/cmux-app.v2.json",
+    )
+
     @classmethod
     def setUpClass(cls):
         spec = importlib.util.spec_from_file_location("fast_tier_cargo_route",
@@ -5217,14 +5222,19 @@ class FastTierCargoRoute(unittest.TestCase):
         # name, cmux-tui/spec/ and bindings/, unnamed tree inputs), not every change.
         for path in ("cmux-tui/crates/acpmux-core/src/lib.rs", "cmux-tui/spec/acpmux-protocol.json", "ghostty-next",
                      "webviews/src/agent-session/acpmux/rows/parity/parity.changes.jsonl",
-                     "Resources/theme-files/moss.json"):
+                     "Resources/theme-files/moss.json", "backend/catalog/cloud-operations.json",
+                     *self.CLOUD_MANIFESTS):
             with self.subTest(path=path):
                 self.assertTrue(self.reaches("docs/x.md", path, labels=["full-ci"]))
         # Without the label a dependency crate still waits for the base run.
         self.assertFalse(self.reaches("cmux-tui/crates/acpmux-core/src/lib.rs"))
 
+    def test_full_ci_graph_contains_the_exact_cloud_manifest_reads(self):
+        self.assertLessEqual(set(self.CLOUD_MANIFESTS), set(self.route.graph_inputs(ROOT) or ()))
+
     def test_full_ci_skips_it_for_what_no_entry_reads(self):
-        for path in ("webviews/src/app.tsx", "cmux-next-ios/App/CmuxMobileApp.swift",
+        for path in ("webviews/src/App.tsx", "web/app/[locale]/(landing)/agents/codex/page.tsx",
+                     "cmux-next-ios/App/CmuxMobileApp.swift",
                      "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift"):
             with self.subTest(path=path):
                 self.assertFalse(self.reaches(path, "docs/x.md", labels=["full-ci"]))
@@ -5245,6 +5255,15 @@ class FastTierCargoRoute(unittest.TestCase):
             self.assertTrue(self.route.reaches(["webviews/x.ts"], {"full-ci"}, root)[0])
             self.assertFalse(self.route.reaches(["web/x.ts"], {"full-ci"}, root)[0])
             source.write_text('const T: &str = "../../../..";\n', encoding="utf-8")
+            self.assertTrue(self.route.reaches(["web/x.ts"], {"full-ci"}, root)[0])
+            fixture = root / "webviews/fixture.json"
+            fixture.touch()
+            with source.open("a", encoding="utf-8") as handle:
+                handle.write("// affected-reads: webviews/fixture.json\n")
+            self.assertFalse(self.route.reaches(["web/x.ts"], {"full-ci"}, root)[0])
+            self.assertTrue(self.route.reaches(["webviews/fixture.json"], {"full-ci"}, root)[0])
+            fixture.unlink()
+            self.assertTrue(self.route.reaches(["webviews/fixture.json"], {"full-ci"}, root)[0])
             self.assertTrue(self.route.reaches(["web/x.ts"], {"full-ci"}, root)[0])
 
 
