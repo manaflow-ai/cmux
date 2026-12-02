@@ -226,6 +226,9 @@ fn a_changed_listed_row_sends_its_body_alone() {
     assert!(!reply.unchanged);
     assert_eq!(reply.bodies.len(), 1);
     assert_eq!((reply.bodies[0].at, reply.bodies[0].place), (2, Place::Prefix));
+    // The body is the row as built, and its digest is the digest of those bytes.
+    assert_eq!(reply.bodies[0].bytes, row("c", &fixture.versions));
+    assert_eq!(reply.bodies[0].digest, digest(&reply.bodies[0].bytes));
     assert_eq!(reply.bodies[0].digest, fixture.digest_of("c"));
     assert!(reply.segments.is_none());
 }
@@ -383,4 +386,91 @@ fn bodies_past_the_budget_are_stale() {
     assert_eq!(reply.bodies.len(), 1);
     assert_eq!(reply.stale.len(), 2);
     assert!(!reply.unchanged);
+}
+
+/// The parse bounds (3.1): each part at its bound passes, one past it is refused and named.
+#[test]
+fn a_request_past_a_bound_is_refused_by_name() {
+    let at_bounds = RequestSize {
+        chunks: MAX_CHUNKS,
+        rows: MAX_ROWS,
+        need: MAX_NEED,
+        pending_sessions: MAX_SESSIONS,
+        match_sessions: MAX_SESSIONS,
+    };
+    assert_eq!(check_request(&at_bounds), Ok(()));
+    assert_eq!(check_request(&RequestSize::default()), Ok(()));
+    let cases: [(fn(&mut RequestSize), &str, usize); 5] = [
+        (|size| size.chunks += 1, "prefix", MAX_CHUNKS),
+        (|size| size.rows += 1, "rows", MAX_ROWS),
+        (|size| size.need += 1, "need", MAX_NEED),
+        (|size| size.pending_sessions += 1, "pending_sessions", MAX_SESSIONS),
+        (|size| size.match_sessions += 1, "match_sessions", MAX_SESSIONS),
+    ];
+    for (grow, field, most) in cases {
+        let mut size = at_bounds;
+        grow(&mut size);
+        let refused = check_request(&size).expect_err(field);
+        assert_eq!(refused, OverBound { field, got: most + 1, most });
+        assert_eq!(
+            refused.to_string(),
+            format!("window.{field} has {} entries; at most {most}", most + 1)
+        );
+    }
+    // The bounds the design names: 4,096 chunks, 512 rows, 64 need ids, 256 sessions.
+    assert_eq!((MAX_CHUNKS, MAX_ROWS, MAX_NEED, MAX_SESSIONS), (4_096, 512, 64, 256));
+}
+
+#[test]
+fn the_page_limit_defaults_to_40_and_is_at_most_200() {
+    assert_eq!(page_limit(None), DEFAULT_LIMIT);
+    assert_eq!(DEFAULT_LIMIT, 40);
+    assert_eq!(page_limit(Some(0)), 0);
+    assert_eq!(page_limit(Some(17)), 17);
+    assert_eq!(page_limit(Some(201)), MAX_LIMIT);
+    assert_eq!(page_limit(Some(u64::MAX)), MAX_LIMIT);
+}
+
+#[test]
+fn places_and_reasons_have_their_wire_names() {
+    let places: Vec<&str> = [Place::Prefix, Place::Sticky, Place::Needed].map(Place::wire).to_vec();
+    assert_eq!(places, ["prefix", "sticky", "needed"]);
+    let reasons: Vec<&str> = [Left::Closed, Left::Filtered, Left::Outside].map(Left::wire).to_vec();
+    assert_eq!(reasons, ["closed", "filtered", "outside"]);
+}
+
+/// Bodies the client holds as they are cost nothing, so they do not use up "the first body
+/// always goes": a page row bigger than the whole budget after them still comes, and the read
+/// makes progress.
+#[test]
+fn a_huge_page_row_after_current_rows_still_comes() {
+    let fit = fit_bodies(&[(0, false), (0, false), (WINDOW_ROW_BYTES * 2, true)], WINDOW_ROW_BYTES);
+    assert_eq!(fit, Fit { send: vec![0, 1, 2], stale: Vec::new(), page: 1 });
+    let fixture = Fixture::new("a b c");
+    let held = Held { count: 2, anchor: Some("b".into()), complete: false };
+    let order = refs(&fixture.order);
+    let chunks = chunks_of(&order[..2]);
+    let rows: Vec<(String, Option<u64>)> =
+        ["a", "b"].iter().map(|id| ((*id).to_owned(), Some(fixture.digest_of(id)))).collect();
+    let listing = Listing {
+        order: &order,
+        sticky: &[],
+        needed: &[],
+        sticky_digest: fixture.sticky_digest,
+        groups_digest: fixture.groups_digest,
+    };
+    let reply = compose(
+        &listing,
+        &ask(1, &held, &chunks, &rows, &fixture),
+        |_| false,
+        |at| {
+            let mut bytes = row(order[at], &fixture.versions);
+            if at == 2 {
+                bytes.resize(WINDOW_ROW_BYTES + 1, b' ');
+            }
+            bytes
+        },
+    );
+    assert_eq!(reply.count, 3, "{reply:?}");
+    assert_eq!(reply.bodies.iter().map(|body| body.at).collect::<Vec<_>>(), vec![2]);
 }

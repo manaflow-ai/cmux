@@ -30,7 +30,7 @@ pub(crate) const MAX_CHUNKS: usize = 4_096;
 pub(crate) const MAX_ROWS: usize = 512;
 /// The most ids a request's `need` may name, in all.
 pub(crate) const MAX_NEED: usize = 64;
-/// The most session ids a request's `pending_sessions` may name.
+/// The most session ids a request's `pending_sessions`, and its `match_sessions`, may name.
 pub(crate) const MAX_SESSIONS: usize = 256;
 /// New prefix rows a request reads when it names none.
 pub(crate) const DEFAULT_LIMIT: usize = 40;
@@ -45,6 +45,61 @@ pub(crate) const MAX_BELOW: usize = 200;
 /// The band: the rows around the reader whose bodies a client keeps checked (at most this many,
 /// both sides together). A reply brings at most this many band bodies the client did not list.
 pub(crate) const BAND_ROWS: usize = 200;
+
+/// How many entries each bounded part of a request holds, checked by [`check_request`] before
+/// any work: the request is bounded by what parsing it costs, not by how deep the client holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct RequestSize {
+    /// The held prefix's chunks.
+    pub(crate) chunks: usize,
+    /// Body rows (`[id, digest]`).
+    pub(crate) rows: usize,
+    /// Ids `need` names, in all.
+    pub(crate) need: usize,
+    /// `pending_sessions` ids.
+    pub(crate) pending_sessions: usize,
+    /// `match_sessions` ids.
+    pub(crate) match_sessions: usize,
+}
+
+/// A request past one of its bounds: the daemon answers `bad_request` with this text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OverBound {
+    /// The request field, as the wire names it.
+    pub(crate) field: &'static str,
+    pub(crate) got: usize,
+    pub(crate) most: usize,
+}
+
+impl std::fmt::Display for OverBound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "window.{} has {} entries; at most {}", self.field, self.got, self.most)
+    }
+}
+
+impl std::error::Error for OverBound {}
+
+/// `Err` names the first part of `size` past its bound ([`MAX_CHUNKS`], [`MAX_ROWS`],
+/// [`MAX_NEED`], [`MAX_SESSIONS`] each for `pending_sessions` and `match_sessions`).
+pub(crate) fn check_request(size: &RequestSize) -> Result<(), OverBound> {
+    let bounds = [
+        ("prefix", size.chunks, MAX_CHUNKS),
+        ("rows", size.rows, MAX_ROWS),
+        ("need", size.need, MAX_NEED),
+        ("pending_sessions", size.pending_sessions, MAX_SESSIONS),
+        ("match_sessions", size.match_sessions, MAX_SESSIONS),
+    ];
+    match bounds.into_iter().find(|(_, got, most)| got > most) {
+        Some((field, got, most)) => Err(OverBound { field, got, most }),
+        None => Ok(()),
+    }
+}
+
+/// The new prefix rows a request reads: [`DEFAULT_LIMIT`] when it names none, at most
+/// [`MAX_LIMIT`]; 0 is a check.
+pub(crate) fn page_limit(asked: Option<u64>) -> usize {
+    asked.map_or(DEFAULT_LIMIT, |asked| usize::try_from(asked).unwrap_or(MAX_LIMIT).min(MAX_LIMIT))
+}
 
 /// FNV-1a 64 of `bytes`: the same in every daemon run and Rust version (`DefaultHasher` is not
 /// promised to be).
@@ -95,10 +150,10 @@ impl Keep {
     /// `below` rows under `focus` where it is now, else none.
     pub(crate) fn floor(&self, at: &HashMap<&str, usize>) -> usize {
         if let Some(place) = self.through.as_deref().and_then(|id| at.get(id)) {
-            return place + 1;
+            return place.saturating_add(1);
         }
         if let Some(place) = self.focus.as_deref().and_then(|id| at.get(id)) {
-            return place + 1 + self.below.min(MAX_BELOW);
+            return place.saturating_add(1).saturating_add(self.below.min(MAX_BELOW));
         }
         0
     }
@@ -126,8 +181,8 @@ pub(crate) fn kept_prefix(order: &[&str], held: &Held, growth: usize, floor: usi
     if let Some(anchor) = held.anchor.as_deref()
         && let Some(at) = order.iter().position(|id| *id == anchor)
     {
-        let through = at + 1;
-        if through >= held.count && through <= held.count.saturating_add(growth) {
+        let through = at.saturating_add(1);
+        if (held.count..=held.count.saturating_add(growth)).contains(&through) {
             base = through;
         }
     }
@@ -173,11 +228,13 @@ pub(crate) fn ids_hash<'a>(ids: impl IntoIterator<Item = &'a str>) -> u64 {
 pub(crate) fn chunks_of(prefix: &[&str]) -> Vec<Chunk> {
     prefix
         .chunks(CHUNK_ROWS)
-        .map(|run| Chunk {
-            first: run[0].to_owned(),
-            last: run[run.len() - 1].to_owned(),
-            rows: run.len(),
-            hash: ids_hash(run.iter().copied()),
+        .filter_map(|run| {
+            Some(Chunk {
+                first: (*run.first()?).to_owned(),
+                last: (*run.last()?).to_owned(),
+                rows: run.len(),
+                hash: ids_hash(run.iter().copied()),
+            })
         })
         .collect()
 }
@@ -190,26 +247,31 @@ pub(crate) enum Segment {
     Ids(Vec<String>),
 }
 
-/// The chunks of `chunks` that `prefix` keeps, by the place in `prefix` each starts at: a chunk
-/// is kept when its first and last ids are in `prefix`, `rows - 1` apart, and the ids between them
-/// hash to its hash (the first such chunk, when two start at one place).
-pub(crate) fn kept_chunks(chunks: &[Chunk], prefix: &[&str]) -> HashMap<usize, usize> {
+/// Where each place of `prefix` is (the first place, when an id is there twice).
+fn places_of<'a>(prefix: &[&'a str]) -> HashMap<&'a str, usize> {
     let mut at: HashMap<&str, usize> = HashMap::with_capacity(prefix.len());
     for (place, id) in prefix.iter().enumerate() {
         at.entry(*id).or_insert(place);
     }
-    let mut starts: HashMap<usize, usize> = HashMap::new();
+    at
+}
+
+/// The chunks of `chunks` that `prefix` keeps, by the place in `prefix` each starts at, with the
+/// chunk's index and rows: a chunk is kept when its first and last ids are in `prefix`, `rows - 1`
+/// apart, and the ids between them hash to its hash (the first such chunk, when two start at one
+/// place).
+fn kept_runs(chunks: &[Chunk], prefix: &[&str]) -> HashMap<usize, (usize, usize)> {
+    let at = places_of(prefix);
+    let mut starts: HashMap<usize, (usize, usize)> = HashMap::new();
     for (index, chunk) in chunks.iter().enumerate() {
         let (Some(&first), Some(&last)) =
             (at.get(chunk.first.as_str()), at.get(chunk.last.as_str()))
         else {
             continue;
         };
-        if chunk.rows == 0 || last < first || last - first + 1 != chunk.rows {
-            continue;
-        }
-        if ids_hash(prefix[first..=last].iter().copied()) == chunk.hash {
-            starts.entry(first).or_insert(index);
+        let Some(run) = prefix.get(first..=last) else { continue };
+        if run.len() == chunk.rows && ids_hash(run.iter().copied()) == chunk.hash {
+            starts.entry(first).or_insert((index, chunk.rows));
         }
     }
     starts
@@ -220,26 +282,29 @@ pub(crate) fn kept_chunks(chunks: &[Chunk], prefix: &[&str]) -> HashMap<usize, u
 /// other row goes by id. Kept chunks that follow each other in the request merge into one segment.
 /// `None` when the client's chunks are exactly the new prefix (nothing to send).
 pub(crate) fn segments(chunks: &[Chunk], prefix: &[&str]) -> Option<Vec<Segment>> {
-    let starts = kept_chunks(chunks, prefix);
+    let starts = kept_runs(chunks, prefix);
     let mut out: Vec<Segment> = Vec::new();
-    let mut place = 0;
-    while place < prefix.len() {
-        if let Some(&index) = starts.get(&place) {
+    let mut place = 0usize;
+    while let Some(id) = prefix.get(place) {
+        if let Some(&(index, rows)) = starts.get(&place) {
             match out.last_mut() {
-                Some(Segment::Chunks { to, .. }) if *to + 1 == index => *to = index,
+                Some(Segment::Chunks { to, .. }) if to.checked_add(1) == Some(index) => *to = index,
                 _ => out.push(Segment::Chunks { from: index, to: index }),
             }
-            place += chunks[index].rows;
+            place = place.saturating_add(rows.max(1));
         } else {
             match out.last_mut() {
-                Some(Segment::Ids(ids)) => ids.push(prefix[place].to_owned()),
-                _ => out.push(Segment::Ids(vec![prefix[place].to_owned()])),
+                Some(Segment::Ids(ids)) => ids.push((*id).to_owned()),
+                _ => out.push(Segment::Ids(vec![(*id).to_owned()])),
             }
-            place += 1;
+            place = place.saturating_add(1);
         }
     }
-    let whole = matches!(out.as_slice(), [Segment::Chunks { from: 0, to }] if *to + 1 == chunks.len())
-        || (out.is_empty() && chunks.is_empty());
+    let whole = match out.as_slice() {
+        [] => chunks.is_empty(),
+        [Segment::Chunks { from: 0, to }] => to.checked_add(1) == Some(chunks.len()),
+        _ => false,
+    };
     (!whole).then_some(out)
 }
 
@@ -285,13 +350,15 @@ pub(crate) fn fit_bodies(wanted: &[(usize, bool)], budget: usize) -> Fit {
     let mut used = 0usize;
     let mut page_open = true;
     for (index, (bytes, page)) in wanted.iter().enumerate() {
-        let fits = used.saturating_add(*bytes) <= budget || (fit.send.is_empty() && used == 0);
+        // Nothing with bytes sent yet: this body goes whatever it costs, so a read always makes
+        // progress (bodies the client holds as they are cost nothing and do not count).
+        let fits = used == 0 || used.saturating_add(*bytes) <= budget;
         match (page, fits && (!page || page_open)) {
             (_, true) => {
                 used = used.saturating_add(*bytes);
                 fit.send.push(index);
                 if *page {
-                    fit.page += 1;
+                    fit.page = fit.page.saturating_add(1);
                 }
             }
             (true, false) => page_open = false,
@@ -429,10 +496,8 @@ pub(crate) fn compose(
 ) -> Composed {
     let order = listing.order;
     let total = order.len();
-    let mut at: HashMap<&str, usize> = HashMap::with_capacity(total);
-    for (place, id) in order.iter().enumerate() {
-        at.entry(*id).or_insert(place);
-    }
+    let at = places_of(order);
+    let id_at = |place: usize| order.get(place).copied();
     let floor = ask.keep.map_or(0, |keep| keep.floor(&at).min(total));
     let limit = ask.limit.min(MAX_LIMIT);
     let kept = kept_prefix(order, ask.held, growth(limit), floor);
@@ -447,23 +512,24 @@ pub(crate) fn compose(
             listed_order.push(id.as_str());
         }
     }
+    let is_listed = |place: usize| id_at(place).is_some_and(|id| listed.contains_key(id));
     let focus = ask.keep.map_or(0, |keep| keep.focus_at(&at));
     let near = |place: usize| place.abs_diff(focus);
     let mut built = 0usize;
     let mut candidate = |place: usize, page: bool| {
         let bytes = build(place);
-        built += 1;
+        built = built.saturating_add(1);
         let digest = digest(&bytes);
-        let current = listed.get(order[place]).copied().flatten() == Some(digest);
+        let current = id_at(place).and_then(|id| listed.get(id)).copied().flatten() == Some(digest);
         Candidate { at: place, page, bytes, digest, current }
     };
-    let in_page = |place: usize| place >= kept && place < page_end;
+    let in_page = |place: usize| (kept..page_end).contains(&place);
     let mut wanted: Vec<Candidate> = Vec::new();
     let mut taken: HashSet<usize> = HashSet::new();
     // Sticky rows, then needed rows, the client does not list (they entered).
-    for place in listing.sticky.iter().chain(listing.needed) {
-        if !in_page(*place) && !listed.contains_key(order[*place]) && taken.insert(*place) {
-            wanted.push(candidate(*place, false));
+    for &place in listing.sticky.iter().chain(listing.needed) {
+        if place < total && !in_page(place) && !is_listed(place) && taken.insert(place) {
+            wanted.push(candidate(place, false));
         }
     }
     // Listed rows still in the window, nearest the reader first.
@@ -482,11 +548,13 @@ pub(crate) fn compose(
     }
     // Rows that entered the band: around the reader, through `keep`'s floor, not in a chunk the
     // client kept and not listed (an arrival, or a row a changed chunk brought), nearest first.
-    let covered = covered_rows(ask.chunks, &order[..kept]);
-    let band_end = floor.max(focus + BAND_ROWS / 2 + 1).min(kept);
+    let covered = covered_rows(ask.chunks, prefix_of(order, kept));
+    let band_end = floor.max(focus.saturating_add(BAND_ROWS / 2 + 1)).min(kept);
     let mut band: Vec<usize> = (focus.saturating_sub(BAND_ROWS / 2)..band_end)
         .filter(|place| {
-            !covered[*place] && !listed.contains_key(order[*place]) && !taken.contains(place)
+            !covered.get(*place).copied().unwrap_or(false)
+                && !is_listed(*place)
+                && !taken.contains(place)
         })
         .collect();
     band.sort_by_key(|place| (near(*place), *place));
@@ -505,12 +573,12 @@ pub(crate) fn compose(
         .map(|row| (if row.current { 0 } else { row.bytes.len() }, row.page))
         .collect();
     let fit = fit_bodies(&sizes, WINDOW_ROW_BYTES);
-    let mut count = kept + fit.page;
-    let mut segments = segments(ask.chunks, &order[..count]);
+    let mut count = kept.saturating_add(fit.page).min(total);
+    let mut segments = segments(ask.chunks, prefix_of(order, count));
     // The reply's bound: ids past it wait for the next page, but never a row through the floor.
     if ids_bytes(segments.as_deref()) > REPLY_IDS_BYTES {
-        count = cut_for_ids(ask.chunks, &order[..count], floor);
-        segments = self::segments(ask.chunks, &order[..count]);
+        count = cut_for_ids(ask.chunks, prefix_of(order, count), floor);
+        segments = self::segments(ask.chunks, prefix_of(order, count));
     }
     let in_window =
         |place: usize| place < count || sticky.contains(&place) || needed.contains(&place);
@@ -573,12 +641,16 @@ pub(crate) fn compose(
     }
 }
 
+/// The first `count` rows of `order` (all of it when `count` passes its end).
+fn prefix_of<'o, 'a>(order: &'o [&'a str], count: usize) -> &'o [&'a str] {
+    order.get(..count).unwrap_or(order)
+}
+
 /// For each place of `prefix`, whether a chunk the client sent and `prefix` keeps covers it.
 fn covered_rows(chunks: &[Chunk], prefix: &[&str]) -> Vec<bool> {
     let mut covered = vec![false; prefix.len()];
-    for (start, index) in kept_chunks(chunks, prefix) {
-        let end = (start + chunks[index].rows).min(prefix.len());
-        covered[start..end].iter_mut().for_each(|row| *row = true);
+    for (start, (_, rows)) in kept_runs(chunks, prefix) {
+        covered.iter_mut().skip(start).take(rows).for_each(|row| *row = true);
     }
     covered
 }
@@ -590,9 +662,9 @@ fn ids_bytes(segments: Option<&[Segment]>) -> usize {
         .iter()
         .map(|segment| match segment {
             Segment::Chunks { .. } => 16,
-            Segment::Ids(ids) => ids.iter().map(|id| id.len() + 3).sum(),
+            Segment::Ids(ids) => ids.iter().map(|id| id.len().saturating_add(3)).sum(),
         })
-        .sum()
+        .fold(0, usize::saturating_add)
 }
 
 /// The longest start of `prefix` whose uncovered ids fit [`REPLY_IDS_BYTES`], and never shorter
@@ -600,9 +672,9 @@ fn ids_bytes(segments: Option<&[Segment]>) -> usize {
 fn cut_for_ids(chunks: &[Chunk], prefix: &[&str], floor: usize) -> usize {
     let covered = covered_rows(chunks, prefix);
     let mut bytes = 0usize;
-    for (place, id) in prefix.iter().enumerate() {
-        if !covered[place] {
-            bytes += id.len() + 3;
+    for ((place, id), covered) in prefix.iter().enumerate().zip(covered) {
+        if !covered {
+            bytes = bytes.saturating_add(id.len().saturating_add(3));
         }
         if bytes > REPLY_IDS_BYTES {
             return place.max(floor.min(prefix.len()));
