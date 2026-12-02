@@ -30,6 +30,8 @@ const PLIST: &str = "daemon-login-session.plist";
 
 /// How long one `launchctl` call may take.
 #[cfg(target_os = "macos")]
+// timeout: one local launchctl print or bootout; past it that job is skipped (logged) and the next
+// start's sweep looks at it again.
 const LAUNCHCTL_BUDGET: Duration = Duration::from_secs(2);
 
 /// Why a job's process runs a superseded build, or `None` when it runs the file its program path

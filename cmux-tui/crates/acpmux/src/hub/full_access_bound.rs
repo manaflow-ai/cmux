@@ -218,6 +218,8 @@ pub(super) type WriteSeam = std::sync::Mutex<
 /// How long an MDM off push waits for the family messages and answers checked under the old
 /// bound to be written before it cuts them (`hold_until_written`).
 #[cfg(not(test))]
+// timeout: an MDM off must take effect: a message checked under the old bound and still unwritten
+// past it is cut, never written under that bound, and the push tries again (`hold_until_written`).
 pub(super) const FAMILY_WRITE_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 /// Tests: short, so a test sees a push cut and try again in a few seconds.
 #[cfg(test)]

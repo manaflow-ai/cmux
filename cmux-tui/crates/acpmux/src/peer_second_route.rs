@@ -10,6 +10,8 @@ use super::Peer;
 use std::time::Duration;
 
 /// How long the probe waits for the machine (ssh's own connect bound is shorter).
+// timeout: a second-route probe of a machine the link reads down; past it the answer is unknown,
+// never a death.
 pub(crate) const PROBE_BUDGET: Duration = Duration::from_secs(15);
 
 impl Peer {

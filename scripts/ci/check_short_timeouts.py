@@ -71,25 +71,46 @@ def _mask(text: str) -> str:
     return _MASK_TOKEN.sub(blank, text)
 
 
+# A test-only attribute: `#[cfg(test)]`, or `#[cfg(all(..., test, ...))]` (cmux#66007 sharded acpmux's test
+# modules behind `#[cfg(all(test, acpmux_tests_cli))]` and the like). `any(test, ...)` and `not(test)` are not.
+RUST_TEST_CFG = re.compile(r"#\s*\[\s*cfg\s*\(\s*(?:test|all\s*\(\s*(?:[^()]*?,\s*)?test\s*(?:,[^()]*)?\))\s*\)\s*\]")
+
+
+def _test_item_end(masked: str, start: int) -> int | None:
+    """The index of the last character of the item a test-only attribute ending at START gates: its `;` when it
+    ends with one at the top level (`mod tests;`, a `use`, a `const`), else the `}` closing its first block. Before,
+    a `#[cfg(test)] mod tests;` blanked everything up to the end of the next block, so the production code after
+    it (agent_login.rs's URL_WAIT, login_env.rs's TIMEOUT) was never scanned."""
+
+    depth = 0
+    for i in range(start, len(masked)):
+        char = masked[i]
+        if char in "([":
+            depth += 1
+        elif char in ")]":
+            depth = max(depth - 1, 0)
+        elif depth == 0 and char == ";":
+            return i
+        elif depth == 0 and char == "{":
+            braces = 0
+            for j in range(i, len(masked)):
+                if masked[j] == "{":
+                    braces += 1
+                elif masked[j] == "}":
+                    braces -= 1
+                    if braces == 0:
+                        return j
+            return None
+    return None
+
+
 def _strip_rust_test_modules(masked: str) -> str:
-    """Blank ``#[cfg(test)] mod ... { ... }`` blocks in already-masked Rust."""
+    """Blank each test-only item (``#[cfg(test)] mod ... { ... }``, ``#[cfg(all(test, ...))] fn ...``) in
+    already-masked Rust."""
 
     out = list(masked)
-    marker = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
-    for match in reversed(list(marker.finditer(masked))):
-        opening = masked.find("{", match.end())
-        if opening < 0:
-            continue
-        depth = 0
-        closing = None
-        for i in range(opening, len(masked)):
-            if masked[i] == "{":
-                depth += 1
-            elif masked[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    closing = i
-                    break
+    for match in reversed(list(RUST_TEST_CFG.finditer(masked))):
+        closing = _test_item_end(masked, match.end())
         if closing is None:
             continue
         for i in range(match.start(), closing + 1):
