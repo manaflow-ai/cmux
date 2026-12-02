@@ -1376,7 +1376,14 @@ jobs:
       - name: Install zig
         if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
         timeout-minutes: 5
-        run: ./scripts/install-zig-ci.sh
+        shell: bash
+        run: |
+          rust_bin="$(dirname "$(command -v cargo)")"
+          ./scripts/install-zig-ci.sh
+          # The Zig directory can also contain system Rust. Keep pinned Rust and the selected Zig first.
+          printf '%s\n' "$rust_bin" >> "$GITHUB_PATH"
+          zig="$(sed -n 's/^CMUX_ZIG=//p' "$GITHUB_ENV")"
+          bash scripts/ci/keep-job-zig-first.sh "$zig" >/dev/null
 
       - name: Cap cargo jobs at this runner's memory
         if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
