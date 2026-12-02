@@ -13,15 +13,20 @@ public import CmuxNextDesign
 /// size only until the program's whole picture or the motion's end (``TerminalFramePresenter/ridesCommitMotion(_:)``):
 /// by then a program that answers within the motion has repainted.
 extension TerminalHostView: PaneCommitMotionRiding {
+    /// Whether a split, a close, a zoom or an unzoom moves this host's pane now: one has begun it and not ended
+    /// (``TerminalFramePresenter/ridesCommitMotion(_:)``).
+    var ridesCommitMotion: Bool { commitMotionRides > 0 }
+
     /// The surface may have its new size from this turn's layout, before the motion began: its grid goes now.
     public func paneCommitMotionDidBegin() {
-        ridesCommitMotion = true
+        commitMotionRides += 1
         current?.updateSurfaceSize()
     }
 
-    /// A size the hold kept shows in the presenter's next pass: a waiting request runs one each refresh.
+    /// A size the hold kept shows in the presenter's next pass, once no motion moves the pane: a waiting request runs one
+    /// each refresh.
     public func paneCommitMotionDidEnd() {
-        ridesCommitMotion = false
+        commitMotionRides = max(0, commitMotionRides - 1)
     }
 }
 

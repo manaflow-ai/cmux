@@ -53,12 +53,24 @@ struct TerminalCommitMotionRepaintHoldTests {
         /// The grid p2's PTY had last been sent when p2's first frame of its new size presented (in the motion or at its
         /// end); nil: none presented.
         var gridAtFirstPresent: TerminalGridSize??
-        /// p2's frames of its new size only (`GHOSTTY_HOST_FRAME_READY`) that presented in the motion.
+        /// p2's frames of its new size only (`GHOSTTY_HOST_FRAME_READY`) that presented in the motion, within the hold's
+        /// bound (``inBound(_:since:)``).
         var sizeOnly: [String] = []
         /// The grids p2's PTY got while the pane moved.
         var gridsSent = 0
-        /// The share of p2's on-screen frame that has text, at each step of the motion (``ink(_:)``).
+        /// The share of p2's on-screen frame that has text, at each step of the motion within the hold's bound
+        /// (``ink(_:)``).
         var ink: [Double] = []
+        /// Steps of the motion past the hold's bound: not judged.
+        var late = 0
+    }
+
+    /// Whether `presenter`'s hold of a size asked at or after refresh `start` still applies: its bound
+    /// (``TerminalFramePresenter/commitMotionHoldTicks``) counts the display's refreshes, and a motion stepped here
+    /// spends more wall-clock time than its own, so on a slow or loaded host it can outlast the bound, past which the
+    /// frame of the size shows by design.
+    static func inBound(_ presenter: TerminalFramePresenter, since start: UInt64) -> Bool {
+        presenter.currentEpoch &- start < TerminalFramePresenter.commitMotionHoldTicks
     }
 
     /// Whether `screen`'s split, close, zoom or unzoom motion runs: its own clock, which ends it (``PaneCommitMotion``
@@ -75,10 +87,12 @@ struct TerminalCommitMotionRepaintHoldTests {
         let presenter = TerminalFramePresenter.forWindow(rig.window)
         let before = p2.bounds.size
         var motion = Motion()
-        presenter.presentingHook = { [unowned screen] view, state in
+        // p2's request comes in the motion's first frame, at or after this refresh.
+        let start = presenter.currentEpoch
+        presenter.presentingHook = { [unowned screen, unowned presenter] view, state in
             guard view === p2, let asked = view.frameOwnership.inFlight, asked != before else { return }
             if motion.gridAtFirstPresent == nil { motion.gridAtFirstPresent = .some(owner.reports.withLock { $0.last?.grid }) }
-            guard state == GHOSTTY_HOST_FRAME_READY, Self.moves(screen) else { return }
+            guard state == GHOSTTY_HOST_FRAME_READY, Self.moves(screen), Self.inBound(presenter, since: start) else { return }
             motion.sizeOnly.append("\(Frames.text(view.bounds.size)) -> \(Frames.text(asked))")
         }
         defer { presenter.presentingHook = nil }
@@ -90,7 +104,9 @@ struct TerminalCommitMotionRepaintHoldTests {
         try #require(Self.moves(screen), "SETUP: the change showed in one frame (no motion)")
         var frames = 1
         while Self.moves(screen), frames < 240 {
-            if let ink = ink(p2.presentedFrame) { motion.ink.append(ink) }
+            if let ink = ink(p2.presentedFrame) {
+                if Self.inBound(presenter, since: start) { motion.ink.append(ink) } else { motion.late += 1 }
+            }
             _ = await Frames.stepFrame(rig)
             await Frames.refreshOfTime()
             frames += 1
@@ -182,6 +198,8 @@ struct TerminalCommitMotionRepaintHoldTests {
         let motion = try await Self.run(rig, to: Self.zoomed("p2"))
         // Its erase came while the pane moved: its PTY got the zoomed grid then, with the fix or without it.
         try #require(motion.gridsSent > 0, "SETUP: p2's PTY got no grid while the pane moved")
+        try #require(motion.ink.count >= 8,
+                     "SETUP: only \(motion.ink.count) of the zoom's steps came within the hold's bound of \(TerminalFramePresenter.commitMotionHoldTicks) refreshes (\(motion.late) after it): this host steps the motion too slowly to judge")
         let blank = motion.ink.enumerated().filter { $0.element < inkBefore * 0.25 }
         #expect(blank.isEmpty,
                 "p2 showed an empty terminal in \(blank.count) of the zoom's \(motion.ink.count) frames (text \(blank.prefix(6).map { "frame \($0.offset + 1): \($0.element)" }), \(inkBefore) before the zoom)")

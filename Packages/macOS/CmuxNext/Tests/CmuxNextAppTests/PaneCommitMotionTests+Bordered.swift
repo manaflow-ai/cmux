@@ -136,9 +136,10 @@ extension PaneCommitMotionTests {
         #expect(!Self.move(of: shrinking).moves, "the pane that gets smaller moves its clip: its content is already at its new size")
     }
 
-    /// A border with no padding: the clip is the pane's rect but rounded, so its corners were at the zoom's end rect,
-    /// out of sight under the pane's square edge, until the motion ended. The clip now goes with the pane's edge, its
-    /// rounded corners with it, at the start, at each quarter and at the end of the move.
+    /// A border with no padding, around content that leaves its rounding to the clip (this harness's plain view; the
+    /// app's pane content rounds its own content area): the clip is the pane's rect but rounded, so its corners were at
+    /// the zoom's end rect, out of sight under the pane's square edge, until the motion ended. The clip now goes with the
+    /// pane's edge, its rounded corners with it, at the start, at each quarter and at the end of the move.
     @Test func anUnpaddedRoundedZoomsClipGoesWithThePane() throws {
         let harness = Commit.Harness(Zoom.screens(), focused: "p4", holds: false, configure: Self.padded(.borders, flush: true))
         defer { harness.window.closeAfterTest() }

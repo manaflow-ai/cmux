@@ -11,7 +11,8 @@ public import AppKit
 /// move begins and when it ends (``paneCommitMotionDidBegin()``, ``paneCommitMotionDidEnd()``). A terminal sends its
 /// program the new size at the begin, and keeps its last whole picture until the program draws one at that size or
 /// the motion ends, whichever comes first; a program slower than the motion shows its own screen at the end. Each
-/// begin gets one end, in the frame that ends the motion; a second act while the panes move begins nothing more.
+/// begin gets one end, in the frame that ends the motion; a second act begins only the content it moves that had not
+/// begun yet.
 @MainActor
 public protocol PaneCommitMotionRiding: NSView {
     /// The pane's move begins in this frame: its new size shows from here, under the moving clip.

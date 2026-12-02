@@ -57,12 +57,13 @@ extension PaneCommitMotion {
     /// in the wrong place. Its frame is the pane's less a constant inset, so its edge goes with the pane's edge.
     ///
     /// - A pane whose content is held: the content is larger than the clip, which cuts it at each frame's size.
-    /// - A pane that grows (a zoom's pane, a close's neighbour, a split's new pane) in a style that insets or rounds its
-    ///   clip (`borders`, `cards`, a border with no padding): its content has its final size from the first frame, and
-    ///   the clip at its final frame is larger than the pane's moving rect, so only the pane's square edge cut the
-    ///   content, a padding past the outline that the ring draws there (the outline and the dim's hole go with the clip's
-    ///   rect), and its rounded corners out of sight. The content's edge, its corners and the outline now go together,
-    ///   and the pane's padding stays clear on every side in each frame.
+    /// - A pane that grows (a zoom's pane, a close's neighbour, a split's new pane) in a style that insets its clip
+    ///   (`borders`, `cards`) or rounds it (a whole card, or content that leaves its rounding to the clip): its content
+    ///   has its final size from the first frame, and the clip at its final frame is larger than the pane's moving rect,
+    ///   so only the pane's square edge cut the content, a padding past the outline that the ring draws there (the
+    ///   outline and the dim's hole go with the clip's rect). The content's edge and the outline now go together. Content
+    ///   that rounds itself (`PaneContentChrome`) keeps its corners at its final rect; a split's new pane, whose clip
+    ///   can lose no more than its own width, reaches the inset only halfway through its opening.
     /// - A pane that gets smaller has content at its new size already inside the clip: no move, but for a clip that
     ///   still moves from an act before (a second key in a zoom's move), which goes on with the pane's edge.
     ///

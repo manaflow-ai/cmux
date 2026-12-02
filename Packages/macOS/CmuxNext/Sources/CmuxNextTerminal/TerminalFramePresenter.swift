@@ -78,7 +78,7 @@ final class TerminalFramePresenter {
         /// Passes that kept a frame of the size only while the program's redraw at its grid was due (``resizeHoldTicks``).
         var programHolds = 0
         /// Passes that kept a frame of the size only while a split, close, zoom or unzoom moved the pane of a terminal
-        /// (``ridesCommitMotion(_:)``).
+        /// (``holdsForCommitMotion(_:requested:at:)``).
         var motionHolds = 0
         /// Requests with a hold that showed the frame the program drew at their grid.
         var programPresents = 0
@@ -300,7 +300,7 @@ final class TerminalFramePresenter {
             // The program's redraw at the grid that went with this size is due: the old bounds and the program's last frame
             // stay (as for a frame not drawn yet), never the program's last picture clipped or padded at the new size.
             if request.holdsForProgram(state, of: view, at: epoch) {
-                if Self.ridesCommitMotion(view) { stats.motionHolds += 1 } else { stats.programHolds += 1 }
+                if Self.holdsForCommitMotion(view, requested: request.epoch, at: epoch) { stats.motionHolds += 1 } else { stats.programHolds += 1 }
                 continue
             }
             if waitingGroups.contains(request.epoch), age < Self.groupTicks {

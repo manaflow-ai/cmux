@@ -536,9 +536,9 @@ public final class TerminalSurfaceView: NSView {
         // banded at the new edge (diag 2b50b18e, cmux21, macOS 26, 1x 120 Hz, px-keys-held-2-s1r: 35 of 37 judged edge
         // frames). A retarget can leave one such grid unshown; the next refresh sends the grid it asks for. A divider drag
         // and a pane's split, close, zoom or unzoom move (one final size from its first frame,
-        // ``TerminalFramePresenter/ridesCommitMotion(_:)``) follow the same rule (RESIZE P0 12, m55; Aziz, 2026-12-01):
-        // sent only once the size showed, the program redrew after its frame was on screen (a drag's frames showed its
-        // previous picture clipped, cmux-ad m29; a zoom's showed the screen a program cleared, 60 to 90 ms in on cmux15).
+        // ``TerminalFramePresenter/ridesCommitMotion(_:)``) send it the same way (RESIZE P0 12, m55; Aziz, 2026-12-01).
+        // They sent it only once the size showed, so the program redrew after its frame was on screen (a drag's frames
+        // showed its previous picture clipped, cmux-ad m29; a zoom's the screen a program cleared, 60 to 90 ms in).
         // Elsewhere it is the grid the committed bounds fit; the landing calls this again (``frameDidLand()``).
         let keyResize = followsKeyResize
         let asksGrid = keyResize || isFollowingResizeGesture || TerminalFramePresenter.ridesCommitMotion(self)
