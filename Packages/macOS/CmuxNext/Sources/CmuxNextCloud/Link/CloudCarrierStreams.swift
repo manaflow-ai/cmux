@@ -10,9 +10,16 @@ import CmuxNextCompat
 public nonisolated final class CloudCarrierStreams: Sendable {
     private struct State {
         var generation = 0
+        var machineGenerations: [String: Int] = [:]
         var nextID = 0
-        var stops: [Int: @Sendable () -> Void] = [:]
+        var stops: [Int: Held] = [:]
         var hubs: [URL: CloudCarrierHub] = [:]
+    }
+
+    private struct Held {
+        let machine: String
+        let stop: @Sendable () -> Void
+        let machineStop: (@Sendable () async -> Void)?
     }
 
     private let state = Mutex(State())
@@ -21,6 +28,12 @@ public nonisolated final class CloudCarrierStreams: Sendable {
 
     /// The generation a connector made now belongs to; ``endAll()`` moves past it.
     public var generation: Int { state.withLock { $0.generation } }
+
+    /// The generation of one machine's carrier links. Ending one machine fences only its own
+    /// in-flight opens and held streams, so another machine keeps streaming.
+    public func generation(for machine: String) -> Int {
+        state.withLock { $0.machineGenerations[Self.key(machine)] ?? 0 }
+    }
 
     /// The one carrier supervisor hub of `cli` for this account's serves (``CloudCarrierHub``), made at the first
     /// ask; nil when `CMUX_CARRIER_SUPERVISE_HUB=0` keeps one `carrier supervise` per serve.
@@ -44,7 +57,7 @@ public nonisolated final class CloudCarrierStreams: Sendable {
         let stops: [@Sendable () -> Void] = state.withLock { state in
             state.generation += 1
             defer { state.stops = [:] }
-            return Array(state.stops.values)
+            return state.stops.values.map { $0.stop }
         }
         // task-owner: one pass over the stops taken above; each is a kill or an idempotent close.
         return Task.detached(priority: .userInitiated) {
@@ -52,13 +65,33 @@ public nonisolated final class CloudCarrierStreams: Sendable {
         }
     }
 
+    /// Fences and closes only the carrier links to `machine`, while leaving every other machine
+    /// and the account generation alone. A connector made before this end refuses its next open.
+    @discardableResult
+    public func end(machine: String) -> Task<Void, Never> {
+        let key = Self.key(machine)
+        let stops: [@Sendable () async -> Void] = state.withLock { state in
+            state.machineGenerations[key, default: 0] += 1
+            let ids = state.stops.compactMap { id, held in held.machine == key ? id : nil }
+            return ids.compactMap { state.stops.removeValue(forKey: $0).map { held in
+                held.machineStop ?? { held.stop() }
+            } }
+        }
+        return Task.detached(priority: .userInitiated) {
+            for stop in stops { await stop() }
+        }
+    }
+
     /// Holds `stop` for an open of `generation` until ``release(_:)``; nil, with `stop` run at once,
     /// when an end came after that generation.
-    func hold(generation: Int, stop: @escaping @Sendable () -> Void) -> Int? {
+    func hold(generation: Int, machine: String, machineGeneration: Int,
+              stop: @escaping @Sendable () -> Void,
+              machineStop: (@Sendable () async -> Void)? = nil) -> Int? {
+        let key = Self.key(machine)
         let id: Int? = state.withLock { state in
-            guard state.generation == generation else { return nil }
+            guard state.generation == generation, (state.machineGenerations[key] ?? 0) == machineGeneration else { return nil }
             state.nextID += 1
-            state.stops[state.nextID] = stop
+            state.stops[state.nextID] = Held(machine: key, stop: stop, machineStop: machineStop)
             return state.nextID
         }
         if id == nil { stop() }
@@ -69,8 +102,8 @@ public nonisolated final class CloudCarrierStreams: Sendable {
     /// run at once, when an end took it first.
     func replace(_ id: Int, stop: @escaping @Sendable () -> Void) -> Bool {
         let held = state.withLock { state in
-            guard state.stops[id] != nil else { return false }
-            state.stops[id] = stop
+            guard let held = state.stops[id] else { return false }
+            state.stops[id] = Held(machine: held.machine, stop: stop, machineStop: held.machineStop)
             return true
         }
         if !held { stop() }
@@ -80,6 +113,8 @@ public nonisolated final class CloudCarrierStreams: Sendable {
     func release(_ id: Int) {
         state.withLock { _ = $0.stops.removeValue(forKey: id) }
     }
+
+    private static func key(_ machine: String) -> String { machine.lowercased() }
 }
 
 /// One desktop stream of ``CloudCarrierDial/Connector/open()``: the bridge's reads and sends, and a close

@@ -166,6 +166,21 @@ import Testing
         #expect(Self.text(folder, "launches").split(separator: "\n").count == 1, "no new supervisor")
     }
 
+    /// A machine end stops the old supervisor but keeps the serve reusable for the update reconnect.
+    @Test func aMachineEndRestartsTheSupervisorOnTheNextConnect() async throws {
+        let cli = try Self.standIn()
+        let folder = cli.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let streams = CloudCarrierStreams()
+        let serve = CloudCarrierServe(connector: try Self.connector(cli, streams: streams), socket: Self.socket)
+        _ = try await serve.socketPath()
+        await streams.end(machine: "VM_ABC123").value
+        #expect(try await Self.eventually(folder, "stdin", contains: #""account_ended":true"#))
+        #expect(try await serve.socketPath() == Self.socket)
+        #expect(Self.text(folder, "launches").split(separator: "\n").count == 2, "the machine reconnect started a fresh supervisor")
+        await serve.stop()
+    }
+
     /// A token read the connector fences (the account switched during it) is answered `fenced`.
     @Test func aFencedTokenReadIsAnsweredFenced() async throws {
         let cli = try Self.standIn()
