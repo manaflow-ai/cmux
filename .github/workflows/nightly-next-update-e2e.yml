@@ -98,9 +98,19 @@ jobs:
             status=0
             python3 -I scripts/ci/floor_symbols.py "$dmg" --json "$RUNNER_TEMP/floor-$build.json" | tee "$RUNNER_TEMP/floor-$build.txt" || status=$?
             { echo "### Floor symbols, build $build: exit $status"; echo '```'; cat "$RUNNER_TEMP/floor-$build.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            rm -f "$dmg"
             # 1 is a missing symbol (red); 2 is a check that could not run (a warning, never red).
             if [ "$status" = 1 ]; then rc=1; elif [ "$status" != 0 ]; then echo "::warning::floor symbols could not run on build $build"; fi
+            # The record the pre-publish gate (launch-smoke-gate.sh) checks against on the newer build hosts: what this
+            # macOS exports, for the OS dylibs this build links. A change to it is a PR to scripts/ci/floor-exports/.
+            if [ "$build" = "$newest" ]; then
+              python3 -I scripts/ci/floor_symbols.py "$dmg" --write-exports "$RUNNER_TEMP/floor-exports-macos-26.json.gz" \
+                && python3 -I scripts/ci/floor_symbols.py "$dmg" --against "$RUNNER_TEMP/floor-exports-macos-26.json.gz" \
+                  | tee -a "$GITHUB_STEP_SUMMARY" || echo "::warning::the floor exports record could not be written"
+            else
+              python3 -I scripts/ci/floor_symbols.py "$dmg" --against "$RUNNER_TEMP/floor-exports-macos-26.json.gz" \
+                | tee -a "$GITHUB_STEP_SUMMARY" || true
+            fi
+            rm -f "$dmg"
           done
           exit "$rc"
 
@@ -136,5 +146,6 @@ jobs:
           path: |
             ${{ runner.temp }}/update-e2e.log
             ${{ runner.temp }}/floor-*.json
+            ${{ runner.temp }}/floor-exports-*.json.gz
           if-no-files-found: ignore
           retention-days: 7  # retention-class: publish
