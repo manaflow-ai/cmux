@@ -167,7 +167,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NEED_PROOF: ${{ format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' }}
         run: |
-          if [ "$PIPELINE" = skipped ] && [ "$FAST_GATES" = failure ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # A pull request does not build the iPhone app, so a skipped verdict is success, not a missing build.
+            state=success; RUN=false; desc="A pull request does not build the iPhone app"
+          elif [ "$PIPELINE" = skipped ] && [ "$FAST_GATES" = failure ]; then
             # Name the red gate: "pr pipeline did not start" read as an iOS failure on a head with no iOS change
             # (cmux#68795: the cmux-tui compile timed out at 25 min and ios-fast showed red for it).
             gate=$(gh api "repos/$REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
