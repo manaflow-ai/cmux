@@ -9,6 +9,7 @@ request's swift-test red with.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -212,6 +213,27 @@ class TipSwiftSuitePriority(unittest.TestCase):
 
 BRING_BACK = ROOT / "scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh"
 BRING_BACK_SUITE = ROOT / "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudBringBackTests.swift"
+NO_TREE = "/dev/null/no-same-tree-here"
+
+# The hang-sampler wrapper as the step sees it: it records its arguments and CMUX_NEXT_TUI_TREE_PATH, and prints
+# what `swift test` prints for the listed tests its filter selects (the way Swift Testing matches it: the ID, or the
+# ID and the source location). With an executable cmux-tui each passes, else the suite's trait skips it; the test
+# named EMPTY is never reported (a filter that matched nothing), and a filter selecting RED fails the run.
+FAKE_SWIFT_TEST = r"""#!/usr/bin/env python3
+import json, os, re, sys
+filt = sys.argv[-1]
+with open(os.environ["CALLS"], "a") as calls:
+    calls.write(json.dumps({"args": sys.argv[1:], "tree": os.environ.get("CMUX_NEXT_TUI_TREE_PATH")}) + "\n")
+listed = open(os.environ["LISTING"]).read().split()
+chosen = [t for t in listed if re.search(filt, t) or re.search(filt, t + "/CloudBringBackTests.swift:12:6")]
+chosen = [t for t in chosen if t != os.environ.get("EMPTY")]
+live = os.access(os.environ.get("CMUX_NEXT_TUI_TREE_PATH") or "/nonexistent", os.X_OK)
+for test in chosen:
+    name = test.split("/", 1)[1]
+    print(f"✔ Test {name} passed after 0.001 seconds." if live else f'➜ Test {name} skipped: "needs the same-tree cmux-tui"')
+print(f"✔ Test run with {len(chosen)} test{'s' if len(chosen) != 1 else ''} in 1 suite passed after 0.001 seconds.")
+sys.exit(3 if os.environ.get("RED") in chosen else 0)
+"""
 
 
 def bring_back_test_ids() -> list[str]:
@@ -224,12 +246,12 @@ def bring_back_test_ids() -> list[str]:
     return ids
 
 
-def run_bring_back_step(listed: list[str], list_status: int = 0, red: str = "",
-                        empty: str = "") -> tuple[int, str, list[list[str]]]:
+def run_bring_back_step(listed: list[str], list_status: int = 0, tree: bool = True, red: str = "", empty: str = "",
+                        preset: bool = False) -> tuple[int, str, list[dict], int]:
     """The CloudBringBack step run as the workflow runs it (`bash -e` from Packages/macOS/CmuxNext), with a `swift`
-    whose `swift test list` prints LISTED and a hang-sampler wrapper that records each call, prints Swift Testing's
-    summary of one test (of none for the call whose filter matches EMPTY) and fails the one whose filter matches
-    RED. Returns the exit status, stdout and the wrapper calls' arguments."""
+    whose `swift test list` prints LISTED, FAKE_SWIFT_TEST as the hang-sampler wrapper, and a pin-cmux-tui.sh whose
+    `path` names an executable cmux-tui when TREE (PRESET: the caller's CMUX_NEXT_TUI_TREE_PATH names it instead).
+    Returns the exit status, stdout, the wrapper's calls and how many times pin-cmux-tui.sh ran."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         step = root / "scripts/ci/cmux-next-steps" / BRING_BACK.name
@@ -237,39 +259,44 @@ def run_bring_back_step(listed: list[str], list_status: int = 0, red: str = "",
         step.write_text(BRING_BACK.read_text())
         for helper in ("run_with_timeout.py", "ci_process_tree.py", "require_swift_test_execution.py"):
             (root / "scripts/ci" / helper).write_text((ROOT / "scripts/ci" / helper).read_text())
-        calls = root / "calls"
+        (root / "scripts/cmux-next").mkdir(parents=True)
         wrapper = root / "scripts/cmux-next/swift-test-with-hang-sampler.sh"
-        wrapper.parent.mkdir(parents=True)
-        wrapper.write_text(
-            "#!/usr/bin/env bash\n"
-            f"printf '%s\\0' \"$@\" >> {calls}; printf '\\n' >> {calls}\n"
-            'filter="${@: -1}"\n'
-            'selects() { [[ -n "$1" ]] && python3 -c \'import re,sys; sys.exit(0 if re.search(sys.argv[1], sys.argv[2]) else 1)\' "$filter" "$1"; }\n'
-            # Swift Testing's summary: one test ran, or (EMPTY's filter) none matched.
-            'if selects "$EMPTY"; then echo "✔ Test run with 0 tests passed after 0.001 seconds."; '
-            'else echo "✔ Test run with 1 test in 1 suite passed after 0.001 seconds."; fi\n'
-            '! selects "$RED" || exit 3\n')
-        wrapper.chmod(0o755)
+        wrapper.write_text(FAKE_SWIFT_TEST)
+        cmux_tui = root / "tree/cmux-tui"
+        cmux_tui.parent.mkdir()
+        cmux_tui.write_text("#!/bin/sh\n")
+        cmux_tui.chmod(0o755)
+        pins = root / "pins"
+        pin = root / "scripts/cmux-next/pin-cmux-tui.sh"
+        pin.write_text(f'#!/usr/bin/env bash\necho x >> {pins}\n[[ "$1" == path ]] || exit 64\n'
+                       f"echo {cmux_tui if tree and not preset else root / 'tree/not-fetched'}\n")
+        for script in (wrapper, pin):
+            script.chmod(0o755)
         listing = root / "listing"
         listing.write_text("".join(f"{test}\n" for test in listed))
         bin_dir = root / "bin"
         bin_dir.mkdir()
         (bin_dir / "swift").write_text(
             "#!/usr/bin/env bash\n"
-            f'[[ "$1 $2 $3" == "test list --skip-build" ]] || {{ echo "unexpected swift $*" >&2; exit 64; }}\n'
+            '[[ "$1 $2 $3" == "test list --skip-build" ]] || { echo "unexpected swift $*" >&2; exit 64; }\n'
             f"cat {listing}; echo 'Build complete!' >&2; exit {list_status}\n")
         (bin_dir / "swift").chmod(0o755)
         package = root / "Packages/macOS/CmuxNext"
         package.mkdir(parents=True)
+        calls = root / "calls"
+        env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "TMPDIR": tmp, "CALLS": str(calls), "LISTING": str(listing),
+               "RED": red, "EMPTY": empty}
+        if preset:
+            env["CMUX_NEXT_TUI_TREE_PATH"] = str(cmux_tui)
         done = subprocess.run(["bash", "-e", f"../../../scripts/ci/cmux-next-steps/{BRING_BACK.name}"], cwd=package,
-                              env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "RED": red, "EMPTY": empty, "TMPDIR": tmp},
-                              capture_output=True, text=True)
-        records = calls.read_text().split("\n") if calls.exists() else []
-        return done.returncode, done.stdout, [r.rstrip("\0").split("\0") for r in records if r]
+                              env=env, capture_output=True, text=True)
+        records = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+        pin_runs = len(pins.read_text().splitlines()) if pins.exists() else 0
+        return done.returncode, done.stdout + done.stderr, records, pin_runs
 
 
 class CloudBringBackCases(unittest.TestCase):
-    """The broad pass skips CloudBringBackTests and its step runs each case in a fresh process (note-232). Until
+    """The broad pass skips CloudBringBackTests, and its step runs each case in a fresh process (note-232). Until
     2026-12-02 the step ran a fixed list of the 12 cases of 2026-10-18 (#21612), and the 11 added after that ran in
     no lane, the tip suite included (eachTransferRefusalSaysWhy, aNewTransferFolderNeverReusesOneThatExists, ...)."""
 
@@ -278,17 +305,17 @@ class CloudBringBackCases(unittest.TestCase):
               "CmuxNextAppTests.OldCloudBringBackTests/eachTransferRefusalSaysWhy()",
               "CmuxNextControlTests.CLISurfaceParityTests/testEveryVerbHasAFlag"]
 
-    def assert_one_process_per_test(self, tests: list[str], calls: list[list[str]], listed: list[str]) -> None:
+    def selected(self, call: dict, listed: list[str]) -> list[str]:
+        self.assertEqual(call["args"][:-1], ["--skip-build", "--no-parallel", "--filter"])
+        filt = call["args"][-1]
+        return [t for t in listed if re.search(filt, t) or re.search(filt, t + "/CloudBringBackTests.swift:12:6")]
+
+    def assert_one_process_per_test(self, tests: list[str], calls: list[dict], listed: list[str]) -> None:
         self.assertEqual(len(calls), len(tests), "one swift test process per case")
-        for args in calls:
-            self.assertEqual(args[:-1], ["--skip-build", "--no-parallel", "--filter"])
-        for test in tests:
-            name = test.split("/", 1)[1]
-            file = f"{test}/CloudBringBackTests.swift:12:6"  # the source-location part Swift Testing may match
-            matching = [args[-1] for args in calls if re.search(args[-1], test) and re.search(args[-1], file)]
-            self.assertEqual(len(matching), 1, f"{name} runs in exactly one process")
-            others = [other for other in listed if other != test and re.search(matching[0], other)]
-            self.assertEqual(others, [], f"{name}'s process runs no other test")
+        self.assertEqual(sorted(t for call in calls for t in self.selected(call, listed)), sorted(tests),
+                         "each process runs exactly one of the suite's tests, and every one runs")
+        for call in calls:
+            self.assertEqual(len(self.selected(call, listed)), 1, call["args"][-1])
 
     def test_every_case_of_the_suite_runs_in_its_own_process(self):
         tests = bring_back_test_ids()
@@ -297,46 +324,76 @@ class CloudBringBackCases(unittest.TestCase):
                        "aCLIBringBackKeepsTheChatOnScreenOnlyWhereItWasDrawn(_:)"):
             self.assertIn(f"CmuxNextAppTests.CloudBringBackTests/{wanted}", tests)
         listed = self.OTHERS[:2] + tests + self.OTHERS[2:]
-        status, stdout, calls = run_bring_back_step(listed)
-        self.assertEqual(status, 0, stdout)
+        status, out, calls, pins = run_bring_back_step(listed)
+        self.assertEqual(status, 0, out)
         self.assert_one_process_per_test(tests, calls, listed)
-        self.assertIn(f"CloudBringBack cases: {len(tests)} from swift test list", stdout)
+        self.assertIn(f"CloudBringBack cases: {len(tests)} from swift test list, each in its own process", out)
+        # The cmux-tui is looked up once, and every process is handed it rather than looking again.
+        self.assertEqual(pins, 1)
+        self.assertEqual({call["tree"] for call in calls}, {calls[0]["tree"]})
+        self.assertTrue(calls[0]["tree"].endswith("/tree/cmux-tui"))
+
+    def test_a_caller_s_cmux_tui_is_used_with_no_lookup(self):
+        tests = bring_back_test_ids()
+        status, out, calls, pins = run_bring_back_step(tests, preset=True)
+        self.assertEqual(status, 0, out)
+        self.assertEqual(pins, 0)
+        self.assert_one_process_per_test(tests, calls, tests)
+
+    def test_without_the_same_tree_cmux_tui_one_process_runs_them_all(self):
+        # The suite's trait skips every case and no daemon starts, so 23 processes would only print "skipped".
+        tests = bring_back_test_ids()
+        listed = self.OTHERS[:2] + tests + self.OTHERS[2:]
+        status, out, calls, pins = run_bring_back_step(listed, tree=False)
+        self.assertEqual(status, 0, out)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(sorted(self.selected(calls[0], listed)), sorted(tests))
+        self.assertEqual(calls[0]["tree"], NO_TREE, "the processes never look for the cmux-tui again")
+        self.assertEqual(pins, 1)
+        self.assertIn(f"CloudBringBack cases: {len(tests)} from swift test list, in one process: no same-tree", out)
 
     def test_a_case_added_to_the_suite_runs_with_no_edit_to_the_step(self):
         added = "CmuxNextAppTests.CloudBringBackTests/aCaseAddedTomorrow()"
         prefix = "CmuxNextAppTests.CloudBringBackTests/aCaseAddedTomorrowToo()"  # another starting with its name
         tests = bring_back_test_ids() + [added, prefix]
-        status, stdout, calls = run_bring_back_step(tests)
-        self.assertEqual(status, 0, stdout)
+        status, out, calls, _ = run_bring_back_step(tests)
+        self.assertEqual(status, 0, out)
         self.assert_one_process_per_test(tests, calls, tests)
+        status, out, calls, _ = run_bring_back_step(tests, tree=False)
+        self.assertEqual(status, 0, out)
+        self.assertEqual(sorted(self.selected(calls[0], tests)), sorted(tests))
 
     def test_a_red_case_fails_the_step_and_the_rest_still_run(self):
         tests = bring_back_test_ids()
         red = next(test for test in tests if "eachTransferRefusalSaysWhy" in test)
-        status, stdout, calls = run_bring_back_step(tests, red=red)
+        status, out, calls, _ = run_bring_back_step(tests, red=red)
         self.assertEqual(status, 3)
         self.assertEqual(len(calls), len(tests))
-        self.assertIn(f"Cloud bring-back case failed: {red} (status 3)", stdout)
-        self.assertIn(f"::error title=CloudBringBack cases red::1 of {len(tests)}: {red}", stdout)
+        self.assertIn(f"Cloud bring-back case failed: {red} (status 3)", out)
+        self.assertIn(f"::error title=CloudBringBack cases red::1 of {len(tests)}: {red}", out)
 
-    def test_a_case_whose_process_ran_no_test_is_a_red(self):
+    def test_a_case_the_process_never_reported_is_a_red(self):
         # A filter that matched nothing makes `swift test` pass with 0 tests; that is no result, never a pass.
         tests = bring_back_test_ids()
         empty = next(test for test in tests if "onlyTheCreatorOwnsATeamMachine" in test)
-        status, stdout, calls = run_bring_back_step(tests, empty=empty)
-        self.assertEqual(status, 1, stdout)
+        status, out, calls, _ = run_bring_back_step(tests, empty=empty)
+        self.assertEqual(status, 1, out)
         self.assertEqual(len(calls), len(tests))
-        self.assertIn(f"::error title=CloudBringBack case ran no test::{empty}: its filter ", stdout)
-        self.assertIn(f"::error title=CloudBringBack cases red::1 of {len(tests)}: {empty}", stdout)
+        self.assertIn(f"::error title=CloudBringBack case ran no test::{empty}: the process reported 0 of 1 tests", out)
+        self.assertIn(f"::error title=CloudBringBack cases red::1 of {len(tests)}: {empty}", out)
+        # In the one process, too: it reported one test fewer than it was given.
+        status, out, calls, _ = run_bring_back_step(tests, tree=False, empty=empty)
+        self.assertEqual(status, 1, out)
+        self.assertIn(f"the process reported {len(tests) - 1} of {len(tests)} tests", out)
 
     def test_no_list_is_a_red_and_runs_nothing(self):
         for listed, list_status, why in ((bring_back_test_ids(), 1, "swift test list --skip-build exited 1"),
                                          (self.OTHERS, 0, "swift test list names no CloudBringBackTests test"),
                                          ([], 0, "swift test list names no CloudBringBackTests test")):
-            status, stdout, calls = run_bring_back_step(listed, list_status=list_status)
+            status, out, calls, _ = run_bring_back_step(listed, list_status=list_status)
             self.assertNotEqual(status, 0, why)
             self.assertEqual(calls, [], why)
-            self.assertIn(f"::error title=CloudBringBack cases::{why}; no CloudBringBack case ran", stdout)
+            self.assertIn(f"::error title=CloudBringBack cases::{why}; no CloudBringBack case ran", out)
 
 
 def tip_daemon_branch() -> str:
