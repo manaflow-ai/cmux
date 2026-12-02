@@ -36,6 +36,8 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let setDefaultSearch: @convention(c) (UnsafePointer<CChar>?) -> Void
     /// The managed preference domain Chromium reads Chrome policies from (`CEFRuntime.chromePolicyIDSetting`).
     let setChromePolicyID: @convention(c) (UnsafePointer<CChar>?) -> Void
+    /// The folder of downloaded Chromium locale paks, read before the framework's (`ChromiumLocalePaks`).
+    let setLocalesDir: @convention(c) (UnsafePointer<CChar>?) -> Void
     /// cmux's own Safe Storage keychain item (`CEFKeychainItem`); nil in a shim without it.
     let setKeychainItem: (@convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32)?
     let setBackgroundColor: @convention(c) (UInt32) -> Void
@@ -105,6 +107,9 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     /// Answers BEFORE_UNLOAD_DIALOG (token, 1 = Leave).
     let beforeUnloadReply: @convention(c) (Int32, Int32) -> Int32
     let devToolsCall: @convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
+    /// `cmux_shim_page_call`: a page push as a process message to the renderer, no DevTools envelope (nil on a shim
+    /// without it).
+    let pageCall: (@convention(c) (Int32, UnsafePointer<CChar>?, UnsafeRawPointer?, Int) -> Int32)?
     /// Raw DevTools protocol (`CEFDevToolsRawMessage`): watch a browser's
     /// events, send a message with an id from 2^30 (1 sent, 0 gone, -1 refused).
     let devToolsWatchEvents: @convention(c) (Int32, Int32) -> Void
@@ -115,7 +120,6 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         static let show: Int32 = 1
         static let console: Int32 = 2
         static let inspect: Int32 = 3
-        static let inspectAt: Int32 = 4
         static let close: Int32 = 5
     }
 
@@ -204,6 +208,8 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let setPasswordFill: @convention(c) (Int32, Int32) -> Int32
     /// WebAuthn refused (1) or allowed (0) in one tab (refused while an agent drives it; fork API 23).
     let setWebAuthnMode: @convention(c) (Int32, Int32) -> Int32
+    /// Later visits of one tab recorded as an agent's (1) or the person's (0) (fork API 37; ``CEFTab/applyHistoryActor()``).
+    let setHistoryActor: @convention(c) (Int32, Int32) -> Int32
     /// Profile (Touch ID) passkeys, metadata only (fork API 18; see CEFRuntime+Passkeys).
     let passkeysAvailable: @convention(c) () -> Int32
     let passkeysList: @convention(c) (UnsafePointer<CChar>?, Int32) -> Int32
@@ -290,6 +296,9 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     /// Sends every first-party page request to the page host (1) or serves page folders (0): the live
     /// web loop. Nil in an older shim, which always serves the folders.
     let pageSchemeSetLive: (@convention(c) (Int32) -> Void)?
+    /// Names the browser whose agent chat document gets a renderer of its own on its next load
+    /// (`CEFOwnChatRenderer`); 0 for none. Nil in an older shim, where every chat shares one renderer.
+    let pageOwnRenderer: (@convention(c) (Int32) -> Void)?
 
     // Extension UI the app draws (fork API 12; no-ops and 0/NULL before).
     let setNewTabPageURL: @convention(c) (UnsafePointer<CChar>?) -> Void
@@ -368,6 +377,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         setExtensionDeveloperMode = try r("cmux_shim_set_extension_developer_mode")
         setDefaultSearch = try r("cmux_shim_set_default_search")
         setChromePolicyID = try r("cmux_shim_set_chrome_policy_id")
+        setLocalesDir = try r("cmux_shim_set_locales_dir")
         setKeychainItem = r.optional("cmux_shim_set_keychain_item")
         setBackgroundColor = try r("cmux_shim_set_background_color")
         browserSetBackgroundColor = try r("cmux_shim_browser_set_background_color")
@@ -399,6 +409,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         setFocus = try r("cmux_shim_set_focus")
         setZoomLevel = try r("cmux_shim_set_zoom_level")
         setAudioMuted = r.optional("cmux_shim_set_audio_muted")
+        pageCall = r.optional("cmux_shim_page_call")
         setAccessibility = try r("cmux_shim_set_accessibility")
         printPage = try r("cmux_shim_print")
         pageCommand = r.optional("cmux_shim_page_command")
@@ -470,6 +481,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         setPasswordGenerationEnabled = try r("cmux_shim_set_password_generation_enabled")
         setPasswordFill = try r("cmux_shim_set_password_fill")
         setWebAuthnMode = try r("cmux_shim_tab_set_webauthn_mode")
+        setHistoryActor = try r("cmux_shim_tab_set_history_actor")
         passkeysAvailable = try r("cmux_shim_passkeys_available")
         passkeysList = try r("cmux_shim_passkeys_list")
         passkeyDelete = try r("cmux_shim_passkey_delete")
@@ -508,6 +520,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         pageResourceRespondRanged = try r("cmux_shim_page_resource_respond_ranged")
         pageResourceRespondPage = r.optional("cmux_shim_page_resource_respond_page")
         pageSchemeSetLive = r.optional("cmux_shim_page_scheme_set_live")
+        pageOwnRenderer = r.optional("cmux_shim_page_own_renderer")
         setNewTabPageURL = try r("cmux_shim_set_new_tab_page_url")
         addNativeMessagingDir = try r("cmux_shim_add_native_messaging_dir")
         installPromptReply = try r("cmux_shim_install_prompt_reply")

@@ -16,6 +16,7 @@ import threading
 import sys
 import tempfile
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "nightly_version.py"
@@ -152,6 +153,21 @@ def test_a_feed_with_an_unbound_cmux_prefix_is_read():
         assert run("check-build", "--build", "3719000000001", "--feed", feed).returncode == 0
         refused = run("check-build", "--build", "3718000000001", "--feed", feed)
         assert refused.returncode == 1 and "unbound" not in refused.stderr, refused.stderr
+
+
+def test_published_source_before_reads_the_item_below():
+    ns = ' xmlns:cmux="https://cmux.com/xml-namespaces/cmux"'
+    feed_text = appcast("100", "200", "300").replace(
+        "<item><sparkle:version>100", f"<item><cmux:sourceCommit{ns}>{'a' * 40}</cmux:sourceCommit><sparkle:version>100").replace(
+        "<item><sparkle:version>200", "<item><sparkle:version>200").replace(
+        "<item><sparkle:version>300", f"<item><pubDate>Thu, 26 Nov 2026 04:12:09 +0100</pubDate>"
+        f"<cmux:sourceCommit{ns}>{'c' * 40}</cmux:sourceCommit><sparkle:version>300")
+    with tempfile.TemporaryDirectory() as d:
+        feed = write(d, "f.xml", feed_text)
+        assert run("published-source", "--feed", feed).stdout.strip() == "c" * 40
+        # 200 names no source, so the commit published before 300 is 100's.
+        assert run("published-source", "--feed", feed, "--before", "300").stdout.strip() == "a" * 40
+        assert run("published-source", "--feed", feed, "--before", "100").stdout.strip() == ""
 
 
 def test_unreadable_feed_is_refused():

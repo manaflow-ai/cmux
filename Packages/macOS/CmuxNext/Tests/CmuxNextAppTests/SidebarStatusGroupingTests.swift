@@ -18,9 +18,10 @@ import Testing
         let view: SidebarView
         var rows: [SidebarWorkspace]
 
-        init(_ rows: [SidebarWorkspace], active: WorkspaceID? = nil) {
+        init(_ rows: [SidebarWorkspace], active: WorkspaceID? = nil, foldsDone: Bool = false) {
             self.rows = rows
             model = SidebarModel(sections: Self.sections(rows), activeWorkspaceID: active)
+            model.foldsDone = foldsDone
             view = SidebarView(model: model, design: DesignSettings())
             view.frame = NSRect(x: 0, y: 0, width: 260, height: 900)
             redraw()
@@ -154,14 +155,14 @@ import Testing
                 "\(sidebar.drawn)")
     }
 
-    /// The Done fold folds workspaces marked Done in the plain list; inside status
+    /// The Done fold (on here; off in the app) folds workspaces marked Done in the plain list; inside status
     /// sections it does not apply, so a workspace marked Done shows under its Priority state.
     @Test func aWorkspaceMarkedDoneShowsUnderItsStateNotTheDoneFold() {
         defer { Self.toggle(nil) }
         var rows = Self.rows
         rows[1].taskStatus = .done // build, working
         Self.toggle(true)
-        let sidebar = Sidebar(rows)
+        let sidebar = Sidebar(rows, foldsDone: true)
         #expect(sidebar.drawn.suffix(4) == ["Working, 1 workspaces", "build", "Idle, 1 workspaces", "shell"], "\(sidebar.drawn)")
         #expect(!sidebar.view.list.displayed.rows.contains { if case .doneFold = $0.key { true } else { false } })
     }
