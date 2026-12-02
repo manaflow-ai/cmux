@@ -5,6 +5,8 @@
 //! `7b675f42af35508eab66ac42fe1598628597a893` (Apache-2.0), modified by
 //! manaflow for cmux's shared rail metrics and narrow terminals.
 
+use std::ops::Range;
+
 use cmux_tui_core::Rect;
 use ratatui::Frame;
 use ratatui::style::{Color, Modifier, Style};
@@ -48,9 +50,40 @@ pub struct Viewport {
     pub footer_offset: usize,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Body rows a draw asked about on this thread (`Viewport::body_y`
+    /// calls): a frame that walks every item asks once per item.
+    static BODY_ROW_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Body-row probes on this thread since the last call, then reset.
+#[cfg(test)]
+pub(crate) fn take_body_row_probes() -> usize {
+    BODY_ROW_PROBES.with(|probes| probes.replace(0))
+}
+
 impl Viewport {
     pub fn body_y(self, span: RowSpan) -> Option<u16> {
+        #[cfg(test)]
+        BODY_ROW_PROBES.with(|probes| probes.set(probes.get() + 1));
         visible_y(self.body, self.body_offset, span)
+    }
+
+    /// The items of a list laid out from body row `first_row`, one item
+    /// every `stride` rows, that can be in view: a draw visits these and not
+    /// the whole list, so its cost follows the rail's height. Each index
+    /// still goes through `body_y`, which drops a partly visible item.
+    pub fn body_items(self, first_row: usize, len: usize, stride: usize) -> Range<usize> {
+        let stride = stride.max(1);
+        let top = self.body_offset;
+        let bottom = top.saturating_add(usize::from(self.body.height));
+        if len == 0 || bottom <= first_row {
+            return 0..0;
+        }
+        let start = top.saturating_sub(first_row).div_ceil(stride).min(len);
+        let end = ((bottom - first_row - 1) / stride + 1).min(len);
+        start..end.max(start)
     }
 
     pub fn footer_y(self, span: RowSpan) -> Option<u16> {
