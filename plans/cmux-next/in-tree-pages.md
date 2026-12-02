@@ -133,7 +133,9 @@ sampler, a plane in the overlay panel) launch with `CMUX_IN_TREE_PAGES=0` on the
 it and stop when the app reports in-tree pages active (or does not answer); an engine without the calls
 (`unsupported_fork`) counts as off. The media tours that key a page (`scripts/cmux-next/media/tours/`: composer-status-dot,
 image-copy-menu, key-style-vim-newtab, new-tab-resume, new-tab-return-navigates, new-tab-slash-menu) set it in their
-`env`. They drop that pin once those routes have in-tree forms (the page click has one).
+`env`, which `tour.py` honors; `cmux-ci capture --state tour:NAME` (cmuxterm-hq build-fleet/pr-capture) does not pass a
+tour's `env` to its launch yet, so captured there these tours launch in tree and fail their page keys. They drop that
+pin once those routes have in-tree forms (the page click has one).
 
 Swift suites that test the child-window path (page child windows, divider catchers, the overlay panel and the dialogs
 and toasts on it) carry `.inTreePagesOff`, and suites that set the switch in their bodies carry `.inTreePagesHeld`
@@ -145,13 +147,19 @@ held test takes the slot alone, so a test that turns the mode on never runs besi
 - In-tree routes for `debug.key {"target":"page"}`, `debug.key {"key_window":"page"}`, `debug.mouse
   {"action":"scroll","target":"page"}` and `perf.drive.keys` (PerfKeyDriver types only into a key window with a
   parent), then the harnesses above (typing-frame-bench's agentpane, update-harness idle_e2e, chats-felt-fleet's key
-  drive, burst-bench's Chromium rows, held-new-tab's letter cases among them) measure the default. Until then the capture states
-  `scripts/cmux-next/media/states/browser-shortcuts-{cmd-b,focus-mode,in-focus-mode}.json` fail their page keys on an
-  in-tree build (`cmux-ci capture --state` sets no in-tree pin for them), so they wait on these routes.
+  drive, burst-bench's Chromium rows, held-new-tab's letter cases, browser-focus-mode-toggle-live's `--key-window
+  page` among them) measure the default. Until then the perf cron's typing-load part (typing-frame-bench agentpane)
+  and chat-size part (chat-size-ratio) keep measuring child-window pages, not the pages people get (unlike
+  cef-resize). Until then too the capture states
+  `scripts/cmux-next/media/states/browser-shortcuts-{cmd-b,focus-mode,in-focus-mode}.json` and the six media tours
+  above, captured with `cmux-ci capture --state tour:NAME`, fail their page keys on an in-tree build (`cmux-ci capture`
+  passes no in-tree pin to them: cmuxterm-hq pr-capture does not carry a tour's `env`), so they wait on these routes
+  or on pr-capture passing a tour's `env`.
 - The `debug.motion` page sampler (`CEFHostView+MotionSample`) reads a page's child window or layer-hosted root only.
   With it reading the in-tree page view (its width and screen x), the frame-pacing golden run
-  (`scripts/ci/frame-pacing/golden.sh`, launched with `CMUX_IN_TREE_PAGES=0` and its mode in `in-tree.json`) drops its
-  pin and its Chromium gestures (browser_resize, split_resize) measure the default.
+  (`scripts/ci/frame-pacing/golden.sh`: a run that drives browser_resize or split_resize, every full run, launches with
+  `CMUX_IN_TREE_PAGES=0`; its mode is in `in-tree.json`) drops its pin and those Chromium gestures measure the
+  default. A run of motion_frames alone (`GOLDEN_ONLY=motion_frames`) already keeps the build's mode.
 - `InTreePages.shared` out of a static: one instance made in AppServices and passed to the overlay host factory, the
   browser, the layout and the responder gate (the removal named by arch exception `47146-in-tree-singletons`, whose
   trigger was this default).
