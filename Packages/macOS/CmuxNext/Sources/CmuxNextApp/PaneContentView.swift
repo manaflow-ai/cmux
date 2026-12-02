@@ -175,6 +175,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     nonisolated override var isFlipped: Bool { true }
 
     override func layout() {
+        let liveStart = ResizeStepTimes.startIfLive(window?.inLiveResize) // a resize step's phase: this pane's layout by its content
+        defer { ResizeStepTimes.recordLive(ResizeStepTimes.typePhase("pane_content", content), since: liveStart) }
         let stripHeight = self.stripHeight
         let contentHeight = max(0, bounds.height - stripHeight)
         let onTop = barPosition == .top
