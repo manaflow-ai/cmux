@@ -353,6 +353,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
         running?.animation.cancel();
         const to = measuredTo ?? field.getBoundingClientRect().height;
         shown = to;
+        // The rects include the composer's density zoom; line height and keyframes are in its CSS pixels. Unscaled, a
+        // zoomed composer (every density but Default) animated toward the wrong height and jumped at the end.
+        const cssHeight = Number.parseFloat(getComputedStyle(field).height);
+        const scale = cssHeight > 0 && to > 0 ? to / cssHeight : 1;
         // Read before the same-end path: an edit after motion went off (or a value set from outside)
         // lands a running growth instead of playing it on.
         const outside = external();
@@ -368,6 +372,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
           // end (`holdBottom` runs on the scroll this sets); a shrink or a downward growth, its top.
           field.scrollTop = running.reveal ? scrolled : running.holdsTop ? 0 : field.scrollHeight - field.clientHeight;
           run(field, running, again);
+          if (afterLayout) holdFirstFrame(field, `${from / scale}px`);
           return;
         }
         if (running) land(field);
@@ -376,10 +381,6 @@ export function fieldGrowth(external: () => boolean): Plugin {
         // transcript below, which may take it into the send's one motion; else it lands at once.
         if (!moves && !(full && outside && to < from)) return;
         const capped = field.scrollHeight > field.clientHeight + 1;
-        // The rects include the composer's density zoom; line height and keyframes are in its CSS pixels. Unscaled, a
-        // zoomed composer (every density but Default) animated toward the wrong height and jumped at the end.
-        const cssHeight = Number.parseFloat(getComputedStyle(field).height);
-        const scale = cssHeight > 0 ? to / cssHeight : 1;
         const reveal = capped || (running?.reveal ?? false);
         // A tile that took its size after the edit grows like an edit's: the tile is drawn in its final
         // slot from the first frame (composer-attach-no-jump.test.ts), the line over it covered by the
@@ -422,7 +423,9 @@ export function fieldGrowth(external: () => boolean): Plugin {
                 // A collapse the transcript plays on the send's clock (`ridden`) is left riding: the
                 // cleared text's resize ends where it lands, and replayed on its own clock it drew the
                 // tall field again during the rows' glide and collapsed after them.
-                if (moving.get(field) === motion && !motion.ridden) follow();
+                // Told after this frame's layout, like a tile's resize: the restarted move holds its start
+                // height for this frame (WebKit painted the end height, 70.8 -> 172 px, 1 run in 3).
+                if (moving.get(field) === motion && !motion.ridden) follow(undefined, false, true);
               })
             : undefined;
         const motion: Motion = {
