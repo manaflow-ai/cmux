@@ -24,6 +24,9 @@ struct FeedRowState: Hashable, Sendable {
     var question: AgentQuestionCardState?
     /// A body only the web renderer draws (math): its measured height at this width.
     var webHeight: Double?
+    /// `webHeight` was measured ahead, off screen, and no web view in this row has drawn it yet: until one does,
+    /// the row shows its stand-in text, so it is never shorter than that text (``FeedRowLayout``).
+    var webAhead = false
     /// The row is a stack's fold line ("3 earlier updates"), not an event (`FeedStacks`).
     var fold: FeedFold?
 }

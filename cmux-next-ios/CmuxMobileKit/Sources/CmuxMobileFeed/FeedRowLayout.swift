@@ -448,8 +448,12 @@ private struct FeedRowBuilder {
                 let placeholder = attributed(WebMarkdownSpeech.standIn(item.markdown), styles.font(.body))
                 // Before its body is measured, never shorter than the text that stands in for it until a web view
                 // draws it: a row waiting for its height (the Feed moving) shows that text whole, not cut at its end.
-                let height = state.webHeight.map { CGFloat($0) }
-                    ?? max(Self.webEstimate(item.markdown, width: columnWidth), ceil(nativeTextSize(placeholder, width: columnWidth).height))
+                let standIn = ceil(nativeTextSize(placeholder, width: columnWidth).height)
+                // A height measured ahead with nothing drawn yet: the stand-in shows until a web view draws (the Feed
+                // still), so the row keeps room for it whole; the drawn height goes in at rest (FeedCollection's
+                // `rowWebHeight`).
+                let height = state.webHeight.map { state.webAhead ? max(CGFloat($0), standIn) : CGFloat($0) }
+                    ?? max(Self.webEstimate(item.markdown, width: columnWidth), standIn)
                 content = .web(markdown: item.markdown, contentHeight: height, placeholder: placeholder)
                 full = height
             } else {

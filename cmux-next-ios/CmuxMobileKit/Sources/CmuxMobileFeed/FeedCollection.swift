@@ -1298,6 +1298,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// (applyPending), the rest when they scroll in; the top row stays put and nothing counts as new.
     private func relayoutAll() {
         guard width > 0 else { return }
+        // Heights measured ahead were for the old width or text size: dropped, with any still on their way
+        // (``measuredAhead`` checks the geometry), so the rows are measured again at the new one. A row's own web
+        // view reports its height again as it lays out at the new width.
+        webGeometry &+= 1
+        for (id, state) in states where state.webAhead {
+            states[id]?.webHeight = nil
+            states[id]?.webAhead = false
+        }
+        heldHeights = heldHeights.filter { !$0.value.ahead }
         pending = pending ?? shownOrder.compactMap { items[$0] }
         relayingOut = !shownOrder.isEmpty
         // Off the layout pass (this runs from layoutSubviews and trait changes).
@@ -1310,6 +1319,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     /// A relayout is waiting for its rows (``relayoutAll()``).
     private var relayingOut = false
+    /// The width and text size heights are measured for, numbered: a measure that comes back after they changed
+    /// is dropped (``measuredAhead``).
+    private(set) var webGeometry = 0
 
     // MARK: Row state
 
@@ -1999,9 +2011,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private func measureAhead(_ rows: [FeedRowLayout]) {
         for layout in rows {
             guard case .web(let markdown, _, _) = layout.body.content, layout.key.state.webHeight == nil else { continue }
-            let id = layout.key.item.id
+            let id = layout.key.item.id, geometry = webGeometry
             WebMarkdownRenderer.shared.measure(markdown, style: .body, width: layout.body.frame.width) { [weak self] height in
-                self?.measuredAhead(id, markdown: markdown, height: height)
+                self?.measuredAhead(id, markdown: markdown, height: height, geometry: geometry)
             }
         }
     }
@@ -2009,13 +2021,17 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// A height measured ahead: the row keeps it. Rows the table has not sized yet take it when they come in
     /// (`heightForRowAt` lays them out with it); rows it has sized take it in the settle batch, with the heights
     /// their web views drew while the Feed moved (`applyHeldHeights`).
-    private func measuredAhead(_ id: String, markdown: String, height: CGFloat) {
+    func measuredAhead(_ id: String, markdown: String, height: CGFloat, geometry: Int) {
+        // Measured for a width or text size the Feed no longer has (it rotated, the text size changed while the
+        // measure ran): the row is measured again at the new one when it is next laid out ahead.
+        guard geometry == webGeometry else { return }
         guard let item = items[id], item.markdown == markdown, states[id]?.webHeight == nil else { return }
         guard shownHeights[id] == nil else {
-            heldHeights[id] = (markdown, height)
+            heldHeights[id] = (markdown, height, true)
             return applyHeldHeights()
         }
         states[id, default: FeedRowState()].webHeight = Double(height)
+        states[id]?.webAhead = true
         measuredAheadIDs.insert(id)
         guard measuredAheadIDs.count == 1 else { return }
         RunLoop.main.perform(inModes: [.common]) { [weak self] in
@@ -2028,8 +2044,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                 self.layOutAhead(ids.filter { self.shownHeights[$0] == nil })
                 for id in ids where self.shownHeights[id] != nil {
                     guard let height = self.states[id]?.webHeight, let markdown = self.items[id]?.markdown else { continue }
+                    let ahead = self.states[id]?.webAhead ?? false
                     self.states[id]?.webHeight = nil
-                    self.heldHeights[id] = (markdown, CGFloat(height))
+                    self.states[id]?.webAhead = false
+                    self.heldHeights[id] = (markdown, CGFloat(height), ahead)
                 }
                 self.applyHeldHeights()
             }
@@ -2110,7 +2128,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// Web bodies' drawn heights that came in while the Feed moved (or a jump landed): the rows keep the heights
     /// they have until it is still (`applyHeldHeights`). A row that changes height under a moving list moves what
     /// the reader is looking at, and pays the table's relayout in that frame.
-    private var heldHeights: [String: (markdown: String, height: CGFloat)] = [:]
+    /// `ahead`: measured off screen, not drawn by the row's own web view (its stand-in text still shows).
+    private var heldHeights: [String: (markdown: String, height: CGFloat, ahead: Bool)] = [:]
     /// The held heights' layouts are being built off the main thread.
     private var heldBatchBuilding = false
 
@@ -2121,11 +2140,14 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         #if DEBUG
         heightReports = Array((heightReports + ["\(id):\(Int(height.rounded()))<-\(current.map { String(Int($0.rounded())) } ?? "nil")"]).suffix(10))
         #endif
-        guard current.map({ abs($0 - height) > 0.5 }) ?? true else {
+        // A height measured ahead is the drawn one, but the row still keeps room for its stand-in text
+        // (``FeedRowState/webAhead``): the drawing takes that room back.
+        let ahead = states[id]?.webAhead ?? false
+        guard ahead || (current.map({ abs($0 - height) > 0.5 }) ?? true) else {
             heldHeights[id] = nil
             return
         }
-        heldHeights[id] = (item.markdown, height)
+        heldHeights[id] = (item.markdown, height, false)
         applyHeldHeights()
     }
 
@@ -2144,24 +2166,28 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let held = heldHeights
         heldHeights.removeAll()
         var keys: [FeedRowKey] = []
-        var heights: [String: Double] = [:]
+        var heights: [String: (height: Double, ahead: Bool)] = [:]
         for (id, body) in held {
             // A row whose body changed since it drew takes the next measurement instead.
             guard let item = items[id], item.markdown == body.markdown else { continue }
             var rowState = state(for: id)
             rowState.webHeight = Double(body.height)
+            rowState.webAhead = body.ahead
             var laidOut = item
             laidOut.isRead = false
             laidOut.createdAt = .distantPast
             let key = FeedRowKey(item: laidOut, state: rowState, width: Int(width.rounded()), textSize: textSize)
             if layouts.cached(key) == nil { keys.append(key) }
-            heights[id] = rowState.webHeight
+            heights[id] = (Double(body.height), body.ahead)
         }
         guard !heights.isEmpty else { return }
         // The rows' state changes only when their layouts are ready, in the update that shows them: a row laid
         // out in between keeps the height its row has.
         let apply = {
-            for (id, height) in heights { self.states[id, default: FeedRowState()].webHeight = height }
+            for (id, height) in heights {
+                self.states[id, default: FeedRowState()].webHeight = height.height
+                self.states[id]?.webAhead = height.ahead
+            }
             self.refreshHeldRows(Array(heights.keys))
         }
         guard !keys.isEmpty else { return apply() }
@@ -2181,12 +2207,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                     if holds { self.watchForRest() }
                     guard self.rowsSettled, !self.jumpingToTop, !holds else {
                         for (id, height) in heights where self.heldHeights[id] == nil {
-                            if let item = self.items[id] { self.heldHeights[id] = (item.markdown, CGFloat(height)) }
+                            if let item = self.items[id] { self.heldHeights[id] = (item.markdown, CGFloat(height.height), height.ahead) }
                         }
                         return
                     }
                     for (id, height) in heights where self.heldHeights[id] == nil {
-                        self.states[id, default: FeedRowState()].webHeight = height
+                        self.states[id, default: FeedRowState()].webHeight = height.height
+                        self.states[id]?.webAhead = height.ahead
                     }
                     self.refreshHeldRows(Array(heights.keys))
                     self.applyHeldHeights()
@@ -2215,11 +2242,23 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var heldBatches = 0
     /// Heights held now (tests).
     var heldHeightCount: Int { heldHeights.count }
+    /// Row `id`'s web body height in its state, and whether it was measured ahead (tests).
+    func webHeightState(_ id: String) -> (height: Double?, ahead: Bool) { (states[id]?.webHeight, states[id]?.webAhead ?? false) }
     /// The held heights, `id:height` (tests: cmux#72002).
     var heldHeightIDs: [String] { heldHeights.map { "\($0.key):\(Int($0.value.height.rounded()))" }.sorted() }
     /// Times the Feed was marked moving, and the offset and content height of the last few (tests: cmux#72002).
     private(set) var movingMarks = 0
-    private(set) var movingOffsets: [String] = []
+    /// The last few marks' offset and content height, `offset/height`, newest last. Formatted only when read: the
+    /// marks come from `scrollViewDidScroll`, every frame of a drag, which allocates nothing for them.
+    var movingOffsets: [String] {
+        let count = min(movingMarks, movingRing.count)
+        return (0 ..< count).map { back in
+            let mark = movingRing[(movingMarks - count + back) % movingRing.count]
+            return "\(mark.offset)/\(mark.height)"
+        }
+    }
+    /// The last six marks, in a fixed ring (``movingOffsets``).
+    private var movingRing = [(offset: Int, height: Int)](repeating: (0, 0), count: 6)
     /// The last drawn heights rows reported: `id:height<-the height the row had` (tests: cmux#72002).
     private(set) var heightReports: [String] = []
     #endif
@@ -2296,8 +2335,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         #if DEBUG
         if !placingHeldRows {
+            movingRing[movingMarks % movingRing.count] = (Int(scrollView.contentOffset.y), Int(scrollView.contentSize.height))
             movingMarks += 1
-            movingOffsets = Array((movingOffsets + ["\(Int(scrollView.contentOffset.y))/\(Int(scrollView.contentSize.height))"]).suffix(6))
         }
         #endif
         if !placingHeldRows { markMoving() }
