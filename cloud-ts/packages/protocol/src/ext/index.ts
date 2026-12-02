@@ -1,2 +1,2 @@
 // One re-export line per extension namespace. Keep sorted; merges stay trivial.
-export {};
+export * from "./github.ts";
