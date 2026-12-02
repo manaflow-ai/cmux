@@ -30,7 +30,6 @@
   "cmux-next-hot-verify.yml",
   "cmux-next-ios-gestures.yml",
   "cmux-next-ios-pagedlist-stress.yml",
-  "cmux-next-ios-try-ahead.yml",
   "cmux-next-ios-verify-auto.yml",
   "cmux-next-media.yml",
   "cmux-next-merged-before-compile.yml",
