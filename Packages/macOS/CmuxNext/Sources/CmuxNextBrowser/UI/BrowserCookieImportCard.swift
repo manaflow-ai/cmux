@@ -154,8 +154,10 @@ final class BrowserCookieImportCard: NSView {
         let row = NSStackView(views: answers)
         row.orientation = .horizontal
         row.alignment = .centerY
-        // As wide as its buttons, so the column puts it at the trailing edge.
-        row.setHuggingPriority(.required, for: .horizontal)
+        // As wide as its buttons, so the column puts it at the trailing edge: above the column's own hugging (250),
+        // which stretched it to the card's width and left the answers at the leading edge. Not required: a row too
+        // wide for the card gives way, then stacks (`layout()`).
+        row.setHuggingPriority(Self.rowHugging(.horizontal), for: .horizontal)
         density.update { [weak row] in row?.spacing = Metrics.space4 }
         answerRow = row
 
@@ -166,6 +168,12 @@ final class BrowserCookieImportCard: NSView {
         top.leadingAnchor.constraint(equalTo: column.leadingAnchor).isActive = true
         top.trailingAnchor.constraint(equalTo: column.trailingAnchor).isActive = true
         return column
+    }
+
+    /// The answer row's hugging across the card: one row hugs its buttons; stacked, each button keeps its own width
+    /// at the trailing edge (a high hugging across a vertical stack stretches every button to the widest).
+    private static func rowHugging(_ orientation: NSUserInterfaceLayoutOrientation) -> NSLayoutConstraint.Priority {
+        orientation == .horizontal ? .defaultHigh : .defaultLow
     }
 
     @objc private func answer(_ sender: NSButton) {
@@ -202,6 +210,7 @@ final class BrowserCookieImportCard: NSView {
             if bounds.width > 0, answerRow.orientation != orientation {
                 answerRow.orientation = orientation
                 answerRow.alignment = orientation == .vertical ? .trailing : .centerY
+                answerRow.setHuggingPriority(Self.rowHugging(orientation), for: .horizontal)
                 super.layout()
             }
         }
