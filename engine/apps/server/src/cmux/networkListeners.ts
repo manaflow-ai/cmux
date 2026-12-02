@@ -9,8 +9,11 @@
  * network access on, adds `networkListenPort` to the bootstrap. This module then listens on that
  * port on each private IPv4 address of this machine, and nowhere else:
  *
- * - `lan`: an RFC 1918 address (10/8, 172.16/12, 192.168/16) of an interface that is not a tunnel,
- *   VPN, VM or container bridge, or AirDrop link (`NON_LAN_INTERFACE`).
+ * - `lan`: an RFC 1918 address (10/8, 172.16/12, 192.168/16) of an Ethernet or Wi-Fi interface,
+ *   by name (`LAN_INTERFACE`): `en*` (macOS Wi-Fi, Ethernet and USB or Thunderbolt adapters; Linux
+ *   `enp*`/`ens*`/`eno*`), `eth*` and `wl*`. Tunnels and VPNs (`utun*`, `ppp*`, `ipsec*`, `gpd*`,
+ *   `feth*`, `wg*`), VM and container bridges (`bridge*`, `vnic*`, `vmnet*`, `docker*`, `veth*`) and
+ *   AirDrop links (`awdl*`, `llw*`) never match, so their private addresses get no listener.
  * - `tailnet`: a 100.64/10 address of a Tailscale interface (named `tailscale*`, or carrying a
  *   Tailscale `fd7a:115c:a1e0::/48` address).
  *
@@ -42,9 +45,8 @@ import { acceptsPrivateNetworkConnection } from "../startupAccess.ts";
 type NetworkInterfaces = ReturnType<typeof NodeOS.networkInterfaces>;
 type ListenerKind = DesktopTelemetryNetworkListener["kind"];
 
-/** Interfaces whose private addresses are not the LAN: tunnels, VPNs, VM and container bridges. */
-const NON_LAN_INTERFACE =
-  /^(lo|utun|ipsec|ppp|tun|tap|wg|tailscale|zt|gif|stf|awdl|llw|anpi|ap\d|bridge\d|docker|br-|veth|virbr|vmnet|vboxnet|vEthernet|podman|cni|flannel|cali|lxcbr|lxdbr)/i;
+/** The only interfaces whose private addresses count as the LAN: Ethernet and Wi-Fi, by name. */
+const LAN_INTERFACE = /^(en|eth|wl)/;
 const TAILSCALE_INTERFACE = /^tailscale/i;
 const TAILSCALE_IPV6 = /^fd7a:115c:a1e0:/i;
 
@@ -90,7 +92,7 @@ export const selectNetworkListenTargets = (
       if (address.internal || address.family !== "IPv4") continue;
       if (tailscale && isTailnetRangeAddress(address.address)) {
         targets.set(address.address, { host: address.address, kind: "tailnet" });
-      } else if (!tailscale && !NON_LAN_INTERFACE.test(name) && isRfc1918Address(address.address)) {
+      } else if (!tailscale && LAN_INTERFACE.test(name) && isRfc1918Address(address.address)) {
         targets.set(address.address, { host: address.address, kind: "lan" });
       }
     }
@@ -159,9 +161,12 @@ export const layer = Layer.effectDiscard(
     const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
     const listeners = new Map<string, OpenListener>();
     const permit = yield* Semaphore.make(1);
+    // Set by the release, under the permit: a SIGHUP reconcile after it opens nothing.
+    let closed = false;
 
     const reconcile = permit.withPermits(1)(
       Effect.gen(function* () {
+        if (closed) return;
         const wanted = selectNetworkListenTargets(NodeOS.networkInterfaces());
         const wantedHosts = new Set(wanted.map((target) => target.host));
         for (const [host, listener] of listeners) {
@@ -193,11 +198,15 @@ export const layer = Layer.effectDiscard(
     yield* Effect.acquireRelease(
       Effect.sync(() => process.on("SIGHUP", onSignal)),
       () =>
-        Effect.sync(() => {
-          process.off("SIGHUP", onSignal);
-          for (const listener of listeners.values()) close(listener);
-          listeners.clear();
-        }),
+        // Under the permit, so a reconcile in flight finishes before every listener closes.
+        permit.withPermits(1)(
+          Effect.sync(() => {
+            closed = true;
+            process.off("SIGHUP", onSignal);
+            for (const listener of listeners.values()) close(listener);
+            listeners.clear();
+          }),
+        ),
     );
     // After activation: until then the server answers nothing but "starting".
     yield* forkParked(reconcile);

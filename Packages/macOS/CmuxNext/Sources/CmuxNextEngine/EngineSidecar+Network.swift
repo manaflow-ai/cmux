@@ -1,4 +1,7 @@
 import Darwin
+import os
+
+nonisolated private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "engine-network")
 
 /// Network access on the engine process (``EngineNetworkAccess`` owns the setting).
 extension EngineSidecar {
@@ -29,6 +32,24 @@ extension EngineSidecar {
     func refreshNetworkListeners() {
         guard let run, run.readyAt != nil, run.networkListenPort != nil else { return }
         _ = kill(run.pid, SIGHUP)
+    }
+
+    /// The port the current run (ready or starting) listens on beyond loopback; nil when it
+    /// listens on loopback only or no engine runs.
+    var runningNetworkListenPort: UInt16? { run?.networkListenPort }
+
+    /// A managed policy refused an engine with network access (exit 77): turn the setting off, so
+    /// the next start listens on loopback only and the page can load to show the setting. Revokes nothing.
+    func networkAccessRefusedByPolicy() {
+        var settings = EngineNetworkSettings.load(stateDirectory: stateDirectory)
+        guard settings.enabled else { return }
+        settings.enabled = false
+        do {
+            try settings.save(stateDirectory: stateDirectory)
+            logger.error("managed policy refused network access; turned it off for the next start")
+        } catch {
+            logger.error("managed policy refused network access; could not turn it off: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     func recordListeners(_ listeners: EngineNetworkListeners, generation: Int) {

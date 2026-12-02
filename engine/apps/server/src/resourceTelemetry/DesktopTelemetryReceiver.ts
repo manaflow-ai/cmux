@@ -749,8 +749,11 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
     announceServerReady: sendControlMessage({ version: 1, type: "serverReady" }).pipe(
       Effect.withSpan("DesktopTelemetryReceiver.announceServerReady"),
     ),
-    announceNetworkListeners: (listeners) =>
-      sendControlMessage({ version: 1, type: "networkListeners", ...listeners }),
+    announceNetworkListeners: Effect.fn("DesktopTelemetryReceiver.announceNetworkListeners")(
+      function (listeners) {
+        return sendControlMessage({ version: 1, type: "networkListeners", ...listeners });
+      },
+    ),
     requestDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.requestDesktopUpdate")(
       function (requestId, trackSwitch) {
         return sendControlMessage({

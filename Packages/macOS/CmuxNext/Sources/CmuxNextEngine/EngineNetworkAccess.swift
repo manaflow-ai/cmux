@@ -115,6 +115,12 @@ public nonisolated enum EngineNetworkAccessError: LocalizedError, Sendable, Equa
     case portInUse(UInt16)
     /// Another change is still running.
     case busy
+    /// This Mac's managed policy does not let the engine accept remote clients.
+    case refusedByPolicy
+    /// Network access was turned off while it was being turned on.
+    case superseded
+    /// The person did not confirm turning network access on.
+    case notConfirmed
     /// The page asked for something this app does not do.
     case unsupported(String)
     case system(String)
@@ -127,6 +133,12 @@ public nonisolated enum EngineNetworkAccessError: LocalizedError, Sendable, Equa
             "Another app is using port \(port). Turn network access on again to pick another port."
         case .busy:
             "Network access is still changing. Try again in a moment."
+        case .refusedByPolicy:
+            "This Mac's policy does not allow network access. It stays off."
+        case .superseded:
+            "Network access was turned off."
+        case .notConfirmed:
+            "Network access stays off."
         case .unsupported(let what):
             "\(what) is not available in this build."
         case .system(let why):
@@ -147,7 +159,10 @@ public nonisolated enum EngineNetworkAccessError: LocalizedError, Sendable, Equa
 /// change (``NWPathMonitor``) makes the engine read its addresses again without a restart.
 public actor EngineNetworkAccess {
     private let sidecar: EngineSidecar
-    private var changing = false
+    /// True while a change to on runs; a second "on" is refused, an "off" always runs.
+    private var turningOn = false
+    /// Counts changes; a change to on stops at its next step once a later change (off) started.
+    private var changeGeneration = 0
     /// Follows network changes for the app's life; a run without network access ignores them.
     private nonisolated let monitor: NWPathMonitor
 
@@ -196,34 +211,74 @@ public actor EngineNetworkAccess {
     // MARK: - Changes
 
     private func setEnabled(_ enabled: Bool) async throws {
-        guard !changing else { throw EngineNetworkAccessError.busy }
-        changing = true
-        defer { changing = false }
-        let directory = sidecar.stateDirectory
-        var settings = EngineNetworkSettings.load(stateDirectory: directory)
-        guard settings.enabled != enabled else { return }
-        settings.enabled = enabled
-        if enabled, settings.port == nil { settings.port = try EngineNetworkSettings.freePort() }
-        try save(settings)
-        logger.info("network access \(enabled ? "on" : "off", privacy: .public) port=\(settings.port ?? 0, privacy: .public)")
-        _ = try await sidecar.restart()
-        guard enabled else { return }
+        enabled ? try await turnOn() : try await turnOff()
+    }
 
-        var report = try await sidecar.networkListeners().listeners
+    /// Off: save it, then restart until the running engine listens on loopback only. It never waits
+    /// for an "on" in flight (that one stops at its next step), so the listeners close at once.
+    private func turnOff() async throws {
+        changeGeneration += 1
+        var settings = EngineNetworkSettings.load(stateDirectory: sidecar.stateDirectory)
+        settings.enabled = false
+        try save(settings)
+        logger.info("network access off")
+        // An "on" in flight may have started its engine with the old setting: restart again then.
+        for _ in 0..<3 {
+            guard await sidecar.runningNetworkListenPort != nil else { return }
+            do {
+                _ = try await sidecar.restart()
+            } catch {
+                // A stopped or failed engine listens nowhere, which is what off asks for.
+                await sidecar.stop()
+                return
+            }
+        }
+    }
+
+    private func turnOn() async throws {
+        guard !turningOn else { throw EngineNetworkAccessError.busy }
+        turningOn = true
+        defer { turningOn = false }
+        changeGeneration += 1
+        let mine = changeGeneration
+        var settings = EngineNetworkSettings.load(stateDirectory: sidecar.stateDirectory)
+        if settings.enabled, await sidecar.runningNetworkListenPort != nil { return }
+        settings.enabled = true
+        if settings.port == nil { settings.port = try EngineNetworkSettings.freePort() }
+        try save(settings)
+        logger.info("network access on port=\(settings.port ?? 0, privacy: .public)")
+
+        var report = try await restartReporting(change: mine)
         if let first = report, first.listening.isEmpty, first.failed.contains(where: { $0.code == "EADDRINUSE" }) {
             // Another app took the kept port: pick a new one (a paired phone must pair again).
             settings.port = try EngineNetworkSettings.freePort()
             try save(settings)
-            _ = try await sidecar.restart()
-            report = try await sidecar.networkListeners().listeners
+            report = try await restartReporting(change: mine)
         }
-        guard let report, report.listening.isEmpty else { return }
-        // Nothing listens beyond loopback: turn it off again rather than claim it is on.
-        let inUse = report.failed.contains { $0.code == "EADDRINUSE" }
-        settings.enabled = false
-        try save(settings)
-        _ = try await sidecar.restart()
+        if let report, !report.listening.isEmpty { return }
+        // Nothing listens beyond loopback, or no report came: turn it off rather than claim it is on.
+        let inUse = report?.failed.contains { $0.code == "EADDRINUSE" } ?? false
+        try await turnOff()
+        if report == nil { throw EngineNetworkAccessError.system("the engine did not report where it listens") }
         throw inUse ? EngineNetworkAccessError.portInUse(settings.port ?? 0) : EngineNetworkAccessError.noPrivateAddress
+    }
+
+    /// Restarts the engine with the saved setting and returns its first listener report (nil: none
+    /// in time). A refused or failed start turns network access off again, so the next launch works.
+    private func restartReporting(change: Int) async throws -> EngineNetworkListeners? {
+        guard changeGeneration == change else { throw EngineNetworkAccessError.superseded }
+        do {
+            _ = try await sidecar.restart()
+        } catch {
+            guard changeGeneration == change else { throw EngineNetworkAccessError.superseded }
+            try await turnOff()
+            if case EngineLaunchFailure.refused(.exited(77), _) = error { throw EngineNetworkAccessError.refusedByPolicy }
+            throw EngineNetworkAccessError.system(String(describing: error))
+        }
+        guard changeGeneration == change else { throw EngineNetworkAccessError.superseded }
+        let report = try await sidecar.networkListeners().listeners
+        guard changeGeneration == change else { throw EngineNetworkAccessError.superseded }
+        return report
     }
 
     private func save(_ settings: EngineNetworkSettings) throws {
@@ -249,7 +304,9 @@ public actor EngineNetworkAccess {
         guard enabled else { return object }
         // The page reads the state when Settings opens: a good moment to catch a missed network change.
         await sidecar.refreshNetworkListeners()
-        let (_, listeners) = try await sidecar.networkListeners()
+        let (requestedPort, listeners) = try await sidecar.networkListeners()
+        // The running engine is what counts: a run started before the setting changed listens on loopback only.
+        guard requestedPort != nil else { return object.merging(["mode": "local-only"]) { $1 } }
         if let listeners, let first = listeners.listening.first(where: { $0.kind == .lan }) ?? listeners.listening.first {
             object["endpointUrl"] = Self.baseURL(host: first.host, port: listeners.port, trailingSlash: false)
             object["advertisedHost"] = first.host

@@ -49,7 +49,7 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
 
     private let source: any EngineConnectionSource
     private let limits: Limits
-    private weak var webView: WKWebView?
+    private(set) weak var webView: WKWebView?
     private var session: URLSession?
     private var sockets: [String: Socket] = [:]
     private var socketIDs: [Int: String] = [:]

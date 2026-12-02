@@ -301,6 +301,7 @@ public actor EngineSidecar {
             firstListeners.resolve(nil)
             stopMessages()
             if let status, status.isRefusal {
+                if status == .exited(77), networkListenPort != nil { await self.networkAccessRefusedByPolicy() }
                 ready.resolve(.refused(status, logPath: log))
             } else {
                 ready.resolve(.exitedBeforeReady(status, logPath: log))
