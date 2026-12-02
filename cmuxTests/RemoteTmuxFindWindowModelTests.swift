@@ -103,6 +103,27 @@ import Testing
         model.close()
     }
 
+    @Test func rowsNameTheirHostOnlyWhenPanesComeFromMoreThanOneServer() {
+        let build = RemoteTmuxFindWindowSearchTests.pane(window: 1, name: "work", order: 0, host: "build-host")
+        let sameHost = RemoteTmuxFindWindowSearchTests.pane(window: 2, name: "logs", order: 1, host: "build-host")
+        let otherHost = RemoteTmuxFindWindowSearchTests.pane(window: 1, name: "work", order: 2, host: "db-host")
+        var candidates = [build, sameHost]
+        let model = RemoteTmuxFindWindowModel(environment: .init(
+            candidates: { candidates },
+            readText: { _, _ in nil },
+            jump: { _ in }
+        ))
+
+        model.open()
+        #expect(!model.showsHostLabels)
+
+        // Two "work" sessions with a "work" window, one per host, look alike without it.
+        candidates = [build, otherHost]
+        model.open()
+        #expect(model.showsHostLabels)
+        model.close()
+    }
+
     @Test func aPaneReadWithoutItsOldestHistoryIsCountedApartFromUnreadPanes() async throws {
         let cut = RemoteTmuxFindWindowSearchTests.pane(window: 1, name: "long", order: 0)
         let whole = RemoteTmuxFindWindowSearchTests.pane(window: 2, name: "short", order: 1)

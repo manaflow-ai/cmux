@@ -46,6 +46,8 @@ final class RemoteTmuxFindWindowModel {
     /// Panes read with their oldest history left out (``RemoteTmuxPaneText/isTruncated``),
     /// so content matches there may be missing.
     private(set) var truncatedPaneCount = 0
+    /// Whether the panes come from more than one tmux server, so each row names its host.
+    private(set) var showsHostLabels = false
     var isReadingHistory: Bool { settledPaneCount < paneCount }
 
     var selectedResult: RemoteTmuxFindWindowResult? {
