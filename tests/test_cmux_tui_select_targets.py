@@ -71,16 +71,26 @@ class SelectTargets(unittest.TestCase):
                     for nightly in ("true", "false"):
                         for lto, label in (("thin", ""), ("fat", ""), ("thin", "cmux-gcp-highmem-jit-x64"), ("fat", "x")):
                             linux = "ubuntu-24.04" if owner != "manaflow-ai" or (event == "pull_request" and fork == "true") else "cmux-linux"
-                            fat = (label or "cmux-gcp-build-jit-x64") if owner == "manaflow-ai" and (
+                            fat = (label or "cmux-owned-build-x64") if owner == "manaflow-ai" and (
                                 nightly == "true" and lto != "thin" or lto == "thin" and event == "push" and ref == "refs/heads/feat-cmux-next") else ""
                             got = sel.linux_runners(dict(REPO_OWNER=owner, EVENT_NAME=event, FORK_PR=fork, GIT_REF=ref, NIGHTLY_RUNNER=nightly, LTO=lto,
                                                          LINUX_FAT_RUNNER_LABEL=label))
                             self.assertEqual(got, (linux, fat), (owner, event, fork, ref, nightly, lto, label))
 
-    def test_the_channel_legs_take_the_build_jit_vm(self):
+    def test_the_channel_legs_keep_the_default_owned_build_runner(self):
         for arch in ("x86_64", "aarch64"):
             legs = matrix(**{**CHANNEL_ENV, "TARGET_SET": f"linux-{arch}"})
-            self.assertEqual([(l["target"], l["runner"]) for l in legs], [(f"{arch}-unknown-linux-musl", "cmux-gcp-build-jit-x64")])
+            self.assertEqual([(l["target"], l["runner"]) for l in legs], [(f"{arch}-unknown-linux-musl", "cmux-owned-build-x64")])
+
+    def test_nightly_compilers_keep_the_explicit_runner_on_retry(self):
+        label = "cmux-owned-build-x64-64vcpu"
+        legs = matrix(TARGET_SET="linux-macos-arm64", DARWIN_BUILDER="linux", LTO="fat",
+                      PACKAGE_NPM="false", PACKAGE_PYPI="false", REPO_OWNER="manaflow-ai",
+                      NIGHTLY_RUNNER="true", LINUX_FAT_RUNNER_LABEL=label)
+        self.assertEqual({leg["target"] for leg in legs}, {
+            "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "aarch64-apple-darwin",
+        })
+        self.assertTrue(all(leg["runner"] == label and leg["own_vm"] for leg in legs))
 
     def test_the_channel_x86_64_matrix_takes_its_linux_fat_runner(self):
         # The channel's plan job hands the script build-x86_64's linux_fat_runner, so the prebuilt matrix picks the
