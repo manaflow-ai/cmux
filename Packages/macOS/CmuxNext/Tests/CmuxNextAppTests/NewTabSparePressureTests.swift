@@ -4,6 +4,7 @@ import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextCompat
 @testable import CmuxNextDaemon
+import CmuxNextWakeups
 import Foundation
 import Testing
 
@@ -36,8 +37,8 @@ struct NewTabSparePressureTests {
 
     /// A pool of a window's own on `source`, whose launch spare is parked. The body gets the pool, a Cmd-T (the pool's
     /// spare for the window's pane, or nil: the open makes its page cold) and the record. `busyLaunch`: the main thread
-    /// is busy past the launch warm's deadline right after the pool armed it, as on a loaded Mac, and the quiet-input
-    /// wait is long enough that a warm armed before the body starts fires inside it.
+    /// is busy from the moment the pool armed its launch warm until that warm's deadline fired, as on a loaded Mac, and
+    /// the quiet-input wait is long enough that a warm armed before the body starts fires inside it.
     private static func withParkedSpare(busyLaunch: Bool = false, _ body: (NewTabSparePool, ManualMemoryPressureSource, () -> AgentPaneView?, Record) async throws -> Void) async throws {
         _ = NSApplication.shared
         // A page source with no bundle (the Debug dev server origin) and no acpmux: the pool makes pages.
@@ -90,10 +91,11 @@ struct NewTabSparePressureTests {
         }
         pool.webKit.request = {} // WebKit's setup answers at once (a wedged sandboxd is NewTabPrewarmStallTests')
         pool.idleInput = busyLaunch ? .milliseconds(300) : .milliseconds(100)
+        let fired = Self.warmFires()
         pool.prewarm()
         pool.retarget(window)
         // The launch warm's deadline (`openSettle`) fires while WebKit's answer, which arms the warm again, waits for the main thread.
-        if busyLaunch { Self.holdMain(for: NewTabSparePool.openSettle * 2) }
+        if busyLaunch { try Self.holdMainUntilTheWarmFired(after: fired) }
         try await PasswordManagerRouteTests.until({ pool.spare != nil }, within: .seconds(10), report: { "fixture: no launch spare (\(record.made.count) made)" })
         let cmdT = { pool.take(for: window, size: NewTabSparePool.newTabContentSize(in: pane))?.view }
         try await body(pool, source, cmdT, record)
@@ -182,9 +184,21 @@ struct NewTabSparePressureTests {
         }
     }
 
-    /// Blocks the main thread for `duration`, as a loaded Mac's launch does (`Thread.sleep` is not allowed in an async
-    /// function).
-    private static func holdMain(for duration: Duration) { Thread.sleep(forTimeInterval: duration / .seconds(1)) }
+    /// How many times a pool's warm deadline fired in this process: the wakeup ledger counts a fire once its timer
+    /// claimed it, before the warm reaches the main actor.
+    private static func warmFires() -> UInt64 {
+        WakeupLedger.shared.snapshot().filter { $0.owner == "NewTabSparePool.warm" }.reduce(0) { $0 + $1.count }
+    }
+
+    /// Blocks the main thread, as a loaded Mac's launch does, until a warm deadline fired after `fires` and the launch
+    /// warm's `openSettle` passed (`Thread.sleep` is not allowed in an async function).
+    private static func holdMainUntilTheWarmFired(after fires: UInt64) throws {
+        let start = ContinuousClock.now
+        while warmFires() <= fires || ContinuousClock.now - start < NewTabSparePool.openSettle, ContinuousClock.now - start < .seconds(5) {
+            Thread.sleep(forTimeInterval: 0.001)
+        }
+        try #require(warmFires() > fires, "fixture: the launch warm's deadline never fired")
+    }
 
     /// Waits for a state the pool's own timers reach: a poll bounded by a deadline, never a fixed sleep.
     private static func until(_ reached: () -> Bool, within limit: Duration = .seconds(10)) async {
