@@ -331,9 +331,14 @@ def main():
         if not first(marks.read(), "updater_created", pid=v1_pid):
             raise SystemExit("v1 did not start the harness updater (a bench or DEBUG build with the harness keys?)")
         cef = rpc(sock, "debug.cef", timeout=20)
-        result["in_tree"] = (cef.get("result") or {}).get("in_tree") if isinstance(cef, dict) else None
+        # None: a build from before in-tree pages (no `in_tree` field), whose pages are child windows, as the control
+        # side of update-idle-e2e.sh can be. An answer with no result is unread and refused.
+        if isinstance(cef, dict) and cef.get("ok") and isinstance(cef.get("result"), dict):
+            result["in_tree"] = cef["result"].get("in_tree")
+        else:
+            result["in_tree"] = f"unread: {(cef.get('error') if isinstance(cef, dict) else None) or 'no result'}"[:200]
         # An engine without the in-tree calls (unsupported_fork: ...) keeps page windows too.
-        if result["in_tree"] != "off" and not str(result["in_tree"]).startswith("unsupported_fork"):
+        if result["in_tree"] not in ("off", None) and not str(result["in_tree"]).startswith("unsupported_fork"):
             raise SystemExit(f"v1 runs in-tree pages (debug.cef in_tree={result['in_tree']!r}, {cef!r:.200}), so the "
                              "draft has no page window to type into: launch with CMUX_IN_TREE_PAGES=0")
 
