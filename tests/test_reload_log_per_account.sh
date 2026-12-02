@@ -54,6 +54,7 @@ cat > "$TMP_DIR/bin/xcodebuild" <<'STUB'
 #!/usr/bin/env bash
 [[ "${1:-}" == -version ]] && { echo "Xcode 26.6"; exit 0; }
 : > "$STUB_REACHED"
+echo "xcodebuild stub reached"
 exit 3
 STUB
 chmod +x "$TMP_DIR/bin/xcodebuild"
