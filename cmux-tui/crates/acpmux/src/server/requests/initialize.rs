@@ -37,6 +37,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_CHAT_SECRETS_LIST,
     method::MUX_CHAT_SECRETS_SET,
     method::MUX_COLD_ARCHIVE,
+    method::MUX_COMPACT_HINT,
     method::MUX_COMPOSERS,
     method::MUX_COMPOSER_SET,
     method::MUX_CUSTOMIZE_RUN,

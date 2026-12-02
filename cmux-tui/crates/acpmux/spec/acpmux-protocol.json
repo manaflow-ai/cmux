@@ -1245,6 +1245,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/compact_hint",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/auto_session/set",
       "params": true,
       "result": true

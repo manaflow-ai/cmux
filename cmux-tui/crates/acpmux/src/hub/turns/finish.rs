@@ -505,7 +505,10 @@ impl Hub {
                     // a prompt waiting behind it goes in now (Leo, 2026-11-30, on "Paused after an
                     // error: the agent showed no sign of work for 10m": "we don't need to show
                     // this message").
-                    if !detached && !Self::is_stalled_error(&e.message) {
+                    if !detached
+                        && !Self::is_stalled_error(&e.message)
+                        && !super::compact_hint::is_hint_prompt(session, prompt_id)
+                    {
                         self.pause_queue(session, turn_id);
                     }
                     let mut msg = json!({"status": "failed", "error": e.message, "code": e.code, "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});

@@ -217,6 +217,8 @@ pub struct Session {
     pub(super) cloud_generation: AtomicU64,
     /// Durable team notices, indexed once per session; receiving one never queues a turn.
     pub(super) team_information: OnFirstUse<StdMutex<Option<super::team_information::State>>>,
+    /// External turn-boundary compaction hint state (`compact_hint.rs`).
+    pub(super) compact_hint: StdMutex<super::compact_hint::CompactionHintState>,
     /// Fired when the queue's head may have changed (a prompt left the queue,
     /// a turn ended): queued prompts wait on it for their turn (`queue.rs`).
     pub(super) queue_moved: Notify,

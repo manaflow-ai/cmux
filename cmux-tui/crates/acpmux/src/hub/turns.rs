@@ -556,6 +556,13 @@ impl Hub {
             (run.blocks.clone(), run.control, run.trust_gate, run.cloud_mobile);
         // What a turn the store refuses on a full disk goes on under (`auto_resume/disk_wait.rs`).
         let refused_prompt_text = super::session::prompt_text(&run.blocks);
+        // Track manual `/compact` as soon as the turn is claimed (before async setup awaits) so
+        // an incoming `_acpmux/compact_hint` attaches instead of stacking a second compaction.
+        let mut manual_compact = super::compact_hint::is_manual_compact(
+            &refused_prompt_text,
+            run.provenance.as_ref(),
+        )
+        .then(|| self.begin_manual_compaction(session));
         let rules = RefusedRules {
             control,
             trust_gate,
@@ -567,7 +574,8 @@ impl Hub {
             slash: super::auto_resume::resent_command(&refused_prompt_text),
             goes_on: !crate::prompt_provenance::is_trigger(run.provenance.as_ref())
                 && !super::idle::cache_compact::is_own(run.provenance.as_ref())
-                && !super::cold_wake::is_own(run.provenance.as_ref()),
+                && !super::cold_wake::is_own(run.provenance.as_ref())
+                && !super::compact_hint::is_own(run.provenance.as_ref()),
         };
         // A queued prompt restored from the log may still name its uploads (`prompt_uploads.rs`).
         let web = control == Control::Web;
@@ -1539,6 +1547,9 @@ impl Hub {
             )
             .await;
         Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+        if let Some(mc) = manual_compact.take() {
+            mc.finish_from_result(&result);
+        }
         if let Some(c) = &carried {
             self.start_carried(session, &child, &turn_id, c, guard.take_slot(), install_turn);
         }
@@ -1547,7 +1558,8 @@ impl Hub {
         // A cut turn goes on by itself (`auto_resume.rs`), unless carried on or cache_compact's.
         let goes_on = !trigger
             && !super::idle::cache_compact::is_own(run.provenance.as_ref())
-            && !super::cold_wake::is_own(run.provenance.as_ref());
+            && !super::cold_wake::is_own(run.provenance.as_ref())
+            && !super::compact_hint::is_own(run.provenance.as_ref());
         // A cut `/compact` is resent as itself, not continued (`auto_resume::resent_command`).
         let cut_text = super::session::prompt_text(&run.blocks);
         let slash = super::auto_resume::resent_command(&cut_text);

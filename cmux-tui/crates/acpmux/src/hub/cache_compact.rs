@@ -358,6 +358,9 @@ impl Hub {
             self.cache_compact_on_usage(session, update);
         } else if update.is_some_and(|u| !replayed && completed_compaction(u)) {
             Self::cache_compact_disarm(&session.id);
+            if let Some(u) = update {
+                self.on_compaction_hint_boundary(session, u);
+            }
         }
     }
 

@@ -89,6 +89,8 @@ mod cold_segments;
 mod live_rows;
 // A wake onto a cold, large chat: one batch on an interval, compacted first.
 pub(crate) mod cold_wake;
+// External, provider-agnostic turn-boundary compaction hooks (`_acpmux/compact_hint`).
+pub(crate) mod compact_hint;
 mod complete;
 pub mod composers;
 mod control_asks;
@@ -2653,6 +2655,7 @@ impl Hub {
                     .unwrap_or(0),
             ),
             team_information: Default::default(),
+            compact_hint: Default::default(),
             queue_moved: Notify::new(),
             moving: StdMutex::new(moving),
             ownership_epoch: AtomicU64::new(0),
