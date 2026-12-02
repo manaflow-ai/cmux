@@ -72,7 +72,7 @@ final class ZoomBubbleView: NSView {
                                         id: "cmux.browser.zoomBubble.zoomIn")
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        surface.cornerRadius = Chrome.cornerRadius
+        surface.cornerRadius = Chrome.cornerRadius // concentric-allow: Chrome 156's measured zoom bubble corner (kDialogRadius 12); concentric with its round buttons and Reset pill would make it a capsule, which Chrome's is not
         surface.elevation = 0
         surface.fill = { BrowserMaterial.current.surface.nsColor }
         addSubview(surface)
