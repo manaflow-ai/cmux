@@ -135,6 +135,21 @@ fn bg_folder_bench() {
         );
     };
     leg("tick", &|| sessions.iter().map(|s| hub.bg_running_count(s)).sum());
+    // The busy case of Leo's Mac (2026-12-02: acpmux at 87% of a core): the coordinator's folder
+    // changes between idle looks (a wait ends, a segment rolls), so its look is never settled
+    // and each idle look of it lists the whole folder again.
+    let busy_dir = hub.bg_dir(&coordinator);
+    let touched = std::cell::Cell::new(0usize);
+    leg("tick_busy", &|| {
+        let n = touched.get();
+        touched.set(n + 1);
+        std::fs::write(busy_dir.join(format!("bg-touch{n:06}.notified")), b"").unwrap();
+        // 20 idle looks of every chat between two changes, as the views and idle checks ask.
+        (0..20)
+            .map(|_| sessions.iter().map(|s| hub.bg_running_count(s)).sum::<usize>())
+            .last()
+            .unwrap()
+    });
     let list = || hub.bg_list(&coordinator)["tasks"].as_array().map_or(0, Vec::len);
     leg("list", &list);
     // A start lands a record: the coordinator's folder changed since the last look.

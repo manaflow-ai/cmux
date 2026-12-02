@@ -321,7 +321,22 @@ impl Hub {
         dir: &std::path::Path,
         want: impl Fn(&Record) -> bool,
     ) -> usize {
-        self.bg_records(dir)
+        Self::count_running(&self.bg_records(dir), dir, want)
+    }
+
+    /// [`Self::bg_running_in`] from a look up to [`IDLE_FRESH`](super::bg_folder::IDLE_FRESH) old:
+    /// for the idle looks and views that ask often and need no more than that.
+    fn bg_running_in_idle(&self, dir: &std::path::Path, want: impl Fn(&Record) -> bool) -> usize {
+        let folder = self.bg_folders.look_within(dir, super::bg_folder::IDLE_FRESH);
+        Self::count_running(&folder, dir, want)
+    }
+
+    fn count_running(
+        folder: &super::bg_folder::BgFolder,
+        dir: &std::path::Path,
+        want: impl Fn(&Record) -> bool,
+    ) -> usize {
+        folder
             .tasks
             .iter()
             .filter(|t| t.record.ended_at.is_none() && want(&t.record) && !t.gone(dir))
@@ -399,7 +414,7 @@ impl Hub {
 
     /// How many of the chat's tasks run.
     pub(super) fn bg_running_count(&self, session: &Session) -> usize {
-        self.bg_running_in(&self.bg_dir(session), |_| true)
+        self.bg_running_in_idle(&self.bg_dir(session), |_| true)
     }
 
     /// The pids of the chat's running tasks: roots of its process trees (`session_usage.rs`).
