@@ -157,13 +157,13 @@ public struct ChiefTurnFailure: Equatable, Sendable {
     }
 
     /// The kind of a harness error, from what Claude Code, Codex and the
-    /// subrouter say. Unknown text is `.other`.
+    /// account gateway say. Unknown text is `.other`.
     public static func kind(of detail: String) -> Kind {
         // Addresses first: a port or an IP must not read as a status code.
         let text = withoutAddresses(detail).lowercased()
         func has(_ needles: String...) -> Bool { needles.contains { text.contains($0) } }
         // Capacity before the generic 5xx, read as the Mac reads it (``UpstreamError``): a 503 or 529
-        // as a number of its own ("id 5290" is not), the subrouter's 503 "no non-exhausted ...
+        // as a number of its own ("id 5290" is not), the account gateway's 503 "no non-exhausted ...
         // accounts", the worker gateway's 502 "at its call limit", an account's 429. Chief's own
         // extras stay: an account's usage limit or quota.
         if UpstreamError.isCapacity(text) || UpstreamError.isAccountLimit(text) || has("non-exhausted", "usage limit", "quota") {
