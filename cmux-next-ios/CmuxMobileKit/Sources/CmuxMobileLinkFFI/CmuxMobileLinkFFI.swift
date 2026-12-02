@@ -13728,6 +13728,120 @@ public func FfiConverterTypeLocalTxt_lower(_ value: LocalTxt) -> RustBuffer {
 
 
 /**
+ * One Mac in the list: its device id and display name.
+ */
+public struct MacNameInput: Equatable, Hashable {
+    public var id: String
+    public var name: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MacNameInput: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMacNameInput: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MacNameInput {
+        return
+            try MacNameInput(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MacNameInput, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMacNameInput_lift(_ buf: RustBuffer) throws -> MacNameInput {
+    return try FfiConverterTypeMacNameInput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMacNameInput_lower(_ value: MacNameInput) -> RustBuffer {
+    return FfiConverterTypeMacNameInput.lower(value)
+}
+
+
+/**
+ * A colliding Mac's tag.
+ */
+public struct MacNameTagged: Equatable, Hashable {
+    public var id: String
+    public var tag: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, tag: String) {
+        self.id = id
+        self.tag = tag
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MacNameTagged: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMacNameTagged: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MacNameTagged {
+        return
+            try MacNameTagged(
+                id: FfiConverterString.read(from: &buf), 
+                tag: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MacNameTagged, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.tag, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMacNameTagged_lift(_ buf: RustBuffer) throws -> MacNameTagged {
+    return try FfiConverterTypeMacNameTagged.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMacNameTagged_lower(_ value: MacNameTagged) -> RustBuffer {
+    return FfiConverterTypeMacNameTagged.lower(value)
+}
+
+
+/**
  * What `mac_reachability_resolve` reads.
  */
 public struct MacReachabilityInput: Equatable, Hashable {
@@ -26761,6 +26875,56 @@ fileprivate struct FfiConverterSequenceTypeLocalTxt: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeMacNameInput: FfiConverterRustBuffer {
+    typealias SwiftType = [MacNameInput]
+
+    public static func write(_ value: [MacNameInput], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMacNameInput.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MacNameInput] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MacNameInput]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMacNameInput.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeMacNameTagged: FfiConverterRustBuffer {
+    typealias SwiftType = [MacNameTagged]
+
+    public static func write(_ value: [MacNameTagged], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMacNameTagged.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MacNameTagged] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MacNameTagged]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMacNameTagged.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeMacRecoveryAttemptState: FfiConverterRustBuffer {
     typealias SwiftType = [MacRecoveryAttemptState]
 
@@ -28383,6 +28547,17 @@ public func localLinkWantsResolve(instance: String, txt: [LocalTxt]) -> Bool  {
 })
 }
 /**
+ * The tags of the Macs in `macs` whose name collides with another's, in list order. Names
+ * that differ only by case or surrounding spaces collide; the same id listed twice counts once.
+ */
+public func macNameTags(macs: [MacNameInput]) -> [MacNameTagged]  {
+    return try!  FfiConverterSequenceTypeMacNameTagged.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_mac_name_tags(
+        FfiConverterSequenceTypeMacNameInput.lower(macs),$0
+    )
+})
+}
+/**
  * Retry or Sign In; nil while it is connected or on its way.
  */
 public func macReachabilityAction(state: MacReachabilityKind) -> MacRecoveryActionKind?  {
@@ -29762,6 +29937,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_local_link_wants_resolve() != 31019) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_mac_name_tags() != 17698) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_mac_reachability_action() != 9011) {
