@@ -72,9 +72,27 @@ final class EngineChats {
         rows.values.filter { $0.pendingRuntimeRequest != nil }.sorted { $0.id < $1.id }
     }
 
-    /// Sends `command`; the failure in the engine's words.
+    /// Sends `command`; the failure in the engine's words. Refused while the engine is not
+    /// running: a native action never starts it.
     func dispatch(_ command: some Encodable & Sendable) async throws {
+        try await requireEngine()
         try await rpc.dispatch(command)
+    }
+
+    /// One engine call, refused while the engine is not running.
+    func call<R: Decodable & Sendable>(_ tag: String, _ payload: some Encodable & Sendable, as type: R.Type) async throws -> R {
+        try await requireEngine()
+        return try await rpc.call(tag, payload, as: type)
+    }
+
+    /// One engine call whose answer is not read, refused while the engine is not running.
+    func call(_ tag: String, _ payload: some Encodable & Sendable) async throws {
+        try await requireEngine()
+        _ = try await rpc.call(tag, payload)
+    }
+
+    private func requireEngine() async throws {
+        guard await threads.engineIsReady() else { throw EngineCallFailure(EngineChatStrings.noEngine) }
     }
 
     // MARK: - Notifications
@@ -93,7 +111,7 @@ final class EngineChats {
 
     private static func notify(previous: EngineThreadRow?, row: EngineThreadRow, services: AppServices) {
         guard !row.isChief, !row.isMuted, let notice = notice(previous: previous, row: row) else { return }
-        guard let key = services.agentTabs.tab(showing: row.id), let surface = services.daemon.store.tab(id: key)?.surface else { return }
+        guard let key = services.agentTabs.engineTab(showing: row.id), let surface = services.daemon.store.tab(id: key)?.surface else { return }
         let title = row.title.isEmpty ? EngineChatStrings.untitledChat : row.title
         services.daemon.send("engine chat notification") { connection in
             _ = try await connection.notify(title: title, body: notice.body, level: notice.level, surface: surface,

@@ -33,8 +33,6 @@ enum EnginePageHandlers {
         return "\(providers)?instanceId=\(query)"
     }
 
-    private struct Empty: Encodable, Sendable {}
-
     private static func bindPage(_ id: ActionID, registry: ActionRegistry, context: AppActionContext, refresh: Bool = false,
                                  route: @escaping @MainActor (ActionInvocation) -> String) {
         registry.bindEffect(id) { invocation in
@@ -42,11 +40,14 @@ enum EnginePageHandlers {
             guard services.agentTabs.canHost(on: daemon), AgentTabPaneSource.engineHost?.engine != nil else {
                 return .refused(EngineChatStrings.noEngine)
             }
+            // The page is the whole action: a run that may not change the view (a script, another
+            // agent) would only leave a hidden tab and report success.
+            guard invocation.allowsViewChange else { return .refused(EngineChatStrings.pageNeedsWindow) }
             let path = route(invocation)
             // action-wait-allow: the page's tab exists once the daemon created it (an agent tab like New Agent Chat)
             return .waiting(.daemonEcho) {
                 if refresh, let chats = EngineChats.shared {
-                    _ = try? await chats.rpc.call("server.refreshProviders", Empty())
+                    _ = try? await chats.call("server.refreshProviders", EngineEmptyPayload())
                 }
                 return await open(path, invocation: invocation, context: context)
             }

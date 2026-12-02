@@ -150,10 +150,11 @@ final class HostPressureService {
         lastLevel = level
     }
 
-    /// Stops one session's agent (the engine's `thread.stop`, resumable); false when the engine refused
-    /// or is not running. A forced level's sessions are samples, so their Stop asks nothing.
+    /// Stops one session's agent (the engine's `thread.stop`, resumable); false when the session is not
+    /// a chat the engine lists, the engine refused, or it is not running. A forced level's sessions are
+    /// samples, so their Stop asks nothing.
     func stopSession(_ session: HostBudgetSession) async -> Bool {
-        guard forced == nil, let chats = EngineChats.shared else { return false }
+        guard forced == nil, let chats = EngineChats.shared, chats.row(session.sessionId) != nil else { return false }
         do {
             try await chats.dispatch(EngineThreadCommand.stop(thread: session.sessionId, reason: "host pressure"))
             return true

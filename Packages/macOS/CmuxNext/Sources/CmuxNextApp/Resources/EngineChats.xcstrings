@@ -256,6 +256,23 @@
         }
       }
     },
+    "engineChats.pageNeedsWindow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open this from the cmux window: it shows the agent engine's page, in Settings > Providers or Usage."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux のウインドウから開いてください。エージェントエンジンのページ（設定 > プロバイダ または 使用量）を表示します。"
+          }
+        }
+      }
+    },
     "engineChats.pin": {
       "extractionState": "manual",
       "localizations": {

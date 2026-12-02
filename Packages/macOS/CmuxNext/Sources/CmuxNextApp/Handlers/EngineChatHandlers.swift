@@ -41,13 +41,20 @@ enum EngineChatHandlers {
         }
     }
 
-    /// The engine thread the targeted (else focused) agent tab of this Mac shows; nil for another tab,
-    /// a new chat that has not started, or a chat of another machine.
+    /// The engine thread the targeted (else focused) agent tab of this Mac shows now; nil for another
+    /// tab, a page that shows no chat of this Mac, or a thread the engine does not list.
     @MainActor static func chat(_ invocation: ActionInvocation, _ context: AppActionContext) -> String? {
-        if let target = invocation.target, target.kind == .sidebarItem { return target.id }
-        guard let (tab, _) = context.daemonTab(invocation), let record = tab.agentSession,
-              record.host == context.services.agentTabs.localHost else { return nil }
-        return context.services.agentTabs.session(of: tab.id) ?? record.session
+        let thread: String?
+        if let target = invocation.target, target.kind == .sidebarItem {
+            thread = target.id
+        } else if let (tab, _) = context.daemonTab(invocation), let record = tab.agentSession,
+                  record.host == context.services.agentTabs.localHost {
+            thread = context.services.agentTabs.engineThread(of: tab.id)
+        } else {
+            thread = nil
+        }
+        guard let thread, EngineChats.shared?.row(thread) != nil else { return nil }
+        return thread
     }
 
     /// A toggle on the chat's engine state: its title follows the state, and it is left out of the
@@ -83,20 +90,18 @@ enum EngineChatHandlers {
 
     // MARK: - Move Chat to Machine
 
-    private struct ThreadPayload: Encodable, Sendable { let threadId: String }
-    private struct StartPayload: Encodable, Sendable {
+    private nonisolated struct ThreadPayload: Encodable, Sendable { let threadId: String }
+    private nonisolated struct StartPayload: Encodable, Sendable {
         let threadId: String
         let environmentId: String
         let projectId: String?
     }
-    private struct Options: Decodable, Sendable {
-        struct Option: Decodable, Sendable {
-            struct Project: Decodable, Sendable { let id: String }
+    private nonisolated struct Options: Decodable, Sendable {
+        nonisolated struct Option: Decodable, Sendable {
             let environmentId: String
             let label: String
             let projectId: String?
             let reason: String?
-            let projectChoices: [Project]?
         }
         let options: [Option]
     }
@@ -107,7 +112,7 @@ enum EngineChatHandlers {
     @MainActor private static func moveChat(_ thread: String, to wanted: String?, chats: EngineChats) async -> ActionWorkFailure? {
         let options: [Options.Option]
         do {
-            options = try await chats.rpc.call("threadHandoff.options", ThreadPayload(threadId: thread), as: Options.self).options
+            options = try await chats.call("threadHandoff.options", ThreadPayload(threadId: thread), as: Options.self).options
         } catch {
             return ActionWorkFailure(EngineChatStrings.failedAction(String(describing: error)))
         }
@@ -127,8 +132,8 @@ enum EngineChatHandlers {
             chosen = only
         }
         do {
-            _ = try await chats.rpc.call("threadHandoff.start", StartPayload(threadId: thread, environmentId: chosen.environmentId,
-                                                                            projectId: chosen.projectId ?? chosen.projectChoices?.first?.id))
+            try await chats.call("threadHandoff.start", StartPayload(threadId: thread, environmentId: chosen.environmentId,
+                                                                    projectId: chosen.projectId))
             return nil
         } catch {
             return ActionWorkFailure(EngineChatStrings.failedAction(String(describing: error)))

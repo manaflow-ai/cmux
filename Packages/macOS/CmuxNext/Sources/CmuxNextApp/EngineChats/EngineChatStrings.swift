@@ -31,6 +31,10 @@ nonisolated enum EngineChatStrings {
         String(format: text("engineChats.actionFailed", "The agent engine refused: %@"), String(error.prefix(300)))
     }
 
+    static var pageNeedsWindow: String {
+        text("engineChats.pageNeedsWindow", "Open this from the cmux window: it shows the agent engine's page, in Settings > Providers or Usage.")
+    }
+
     static var mute: String { text("engineChats.mute", "Mute Chat Notifications") }
     static var unmute: String { text("engineChats.unmute", "Unmute Chat Notifications") }
     static var pin: String { text("engineChats.pin", "Pin Chat") }

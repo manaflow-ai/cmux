@@ -135,7 +135,9 @@ public nonisolated enum EngineThreadCommand {
 /// notifications follow ``changes()``.
 ///
 /// It never starts the engine: it follows the sidecar's states (an agent pane or the Chief starts
-/// it) and subscribes again after each ready engine and after a dropped link.
+/// it). Each ready engine gets a new link and a subscription; a subscription that ends while the
+/// engine stays ready (a dropped link, a refused upgrade, a defect) subscribes again after
+/// ``resubscribeAfter``. While the engine is not ready the list is empty.
 public actor EngineThreads {
     public nonisolated enum Change: Sendable {
         /// A fresh snapshot: every row (after a connect).
@@ -147,14 +149,26 @@ public actor EngineThreads {
     }
 
     public nonisolated let rpc: EngineRPC
+    /// The pause before a subscription that ended subscribes again.
+    public nonisolated static let resubscribeAfter: Duration = .seconds(2)
     private let sidecar: EngineSidecar
+    private let clock: any Clock<Duration>
     private var rows: [String: EngineThreadRow] = [:]
     private var watchers: [UUID: AsyncStream<Change>.Continuation] = [:]
     private var runner: Task<Void, Never>?
 
-    public init(engine: EngineService) {
-        rpc = EngineRPC(source: engine)
+    /// - Parameter clock: Times the pause before a new subscription (a test passes its own).
+    public init(engine: EngineService, clock: any Clock<Duration> = ContinuousClock()) {
+        rpc = EngineRPC(source: engine, clock: clock)
         sidecar = engine.sidecar
+        self.clock = clock
+    }
+
+    /// True while the engine runs and answers. A native action checks it first, so it never starts
+    /// the engine (``EngineRPC`` starts it on its first call).
+    public func engineIsReady() async -> Bool {
+        if case .ready = await sidecar.currentState { return true }
+        return false
     }
 
     /// Starts following the engine (once).
@@ -168,6 +182,9 @@ public actor EngineThreads {
                 guard let self else { return }
                 follow?.cancel()
                 follow = nil
+                // A new engine (or none) gets a new link: the old socket may still look open.
+                await self.rpc.close()
+                await self.reset()
                 if case .ready = state {
                     // task-owner: one shell subscription per ready engine; the next state cancels it
                     follow = Task { await self.follow() }
@@ -183,7 +200,7 @@ public actor EngineThreads {
     /// Every change from now on.
     public func changes() -> AsyncStream<Change> {
         let id = UUID()
-        let (stream, continuation) = AsyncStream<Change>.makeStream(bufferingPolicy: .bufferingNewest(256))
+        let (stream, continuation) = AsyncStream<Change>.makeStream(bufferingPolicy: .unbounded)
         watchers[id] = continuation
         continuation.onTermination = { _ in
             // task-owner: one hop onto the list to forget the watcher
@@ -198,17 +215,31 @@ public actor EngineThreads {
         for continuation in watchers.values { continuation.yield(change) }
     }
 
-    /// One subscription; it ends with the link (the next ready state subscribes again).
+    /// The shell subscription while the engine stays ready; the next state cancels it.
     private func follow() async {
-        do {
-            let stream = try await rpc.subscribe("orchestration.subscribeShell", EngineEmptyPayload())
-            for try await item in stream {
-                apply(item)
+        while !Task.isCancelled {
+            do {
+                let stream = try await rpc.subscribe("orchestration.subscribeShell", EngineEmptyPayload())
+                for try await item in stream {
+                    apply(item)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                logger.info("engine shell subscription ended: \(String(describing: error), privacy: .public)")
             }
-        } catch is CancellationError {
-        } catch {
-            logger.info("engine shell subscription ended: \(String(describing: error), privacy: .public)")
+            guard !Task.isCancelled else { return }
+            reset()
+            // wakeup-allow: a bounded pause (resubscribeAfter, injected clock) before subscribing again to the still-ready engine
+            do { try await clock.sleep(for: Self.resubscribeAfter) } catch { return }
         }
+    }
+
+    /// Forgets every row (the engine left, or its list is no longer followed).
+    private func reset() {
+        guard !rows.isEmpty else { return }
+        rows = [:]
+        emit(.snapshot([]))
     }
 
     private struct ShellItem: Decodable {

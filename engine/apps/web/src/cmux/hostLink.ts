@@ -40,6 +40,14 @@ declare global {
 /** Ids the engine makes and the host passes back: no path separators, no control characters. */
 const THREAD_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 
+function hasControlCharacter(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 /** A client route: one absolute path on this origin, with an optional query. */
 function isClientPath(path: string): boolean {
   return (
@@ -47,7 +55,7 @@ function isClientPath(path: string): boolean {
     !path.startsWith("//") &&
     path.length <= 2048 &&
     !path.includes("\\") &&
-    !/[\u0000-\u001f\u007f]/.test(path)
+    !hasControlCharacter(path)
   );
 }
 

@@ -10,7 +10,8 @@ import Foundation
 ///   are left out: the Chief answers those).
 /// - A permission is only denied here. An allow is the person's own: the caller is a script or
 ///   another agent, so it is refused (the chat's approval card or its banner allows).
-/// - A question is answered in the chat; a reply from here is refused.
+/// - A question, and any request only the person may answer, is answered in the chat; a reply from
+///   here is refused.
 @MainActor
 enum EngineDialogs {
     static func list(services: AppServices?) async -> JSONValue {
@@ -24,7 +25,7 @@ enum EngineDialogs {
                 "id": .string(request.id), "request_id": .string(request.id), "status": "pending", "source": "engine",
                 "session_id": .string(row.id), "agent_session": .string(row.id), "session_name": row.title.isEmpty ? .null : .string(row.title),
                 "title": .string(row.waitsOnApproval ? EngineChatStrings.approvalSummary(kind: request.kind) : EngineChatStrings.waitsOnAnswer),
-                "tab_id": tabs.tab(showing: row.id).map(JSONValue.string) ?? .null, "kind": .string(row.waitsOnApproval ? "permissionRequest" : "question"),
+                "tab_id": tabs.engineTab(showing: row.id).map(JSONValue.string) ?? .null, "kind": .string(row.waitsOnApproval ? "permissionRequest" : "question"),
                 "tool": .string(request.kind),
             ])
         }
@@ -46,8 +47,12 @@ enum EngineDialogs {
             throw ControlError(code: "not_found", message: String(format: text("agentDialogs.notFound",
                 "No pending dialog %@; it may have been answered or ended"), id))
         }
+        guard row.waitsOnApproval else {
+            throw ControlError(code: "person_required", message: text("agentDialogs.notPerson", "Answer this question in the cmux window"),
+                               data: ["request_id": .string(id)])
+        }
         do {
-            try await chats.dispatch(EngineThreadCommand.respond(thread: row.id, request: id, decision: row.waitsOnApproval ? "decline" : "cancel"))
+            try await chats.dispatch(EngineThreadCommand.respond(thread: row.id, request: id, decision: "decline"))
         } catch {
             throw ControlError(code: "refused", message: String(format: text("agentDialogs.refused", "The agent daemon refused the reply to %@"), id))
         }
