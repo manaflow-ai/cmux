@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "build": "4682872695701",
+  "notes": "notes/4682872695701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": null,
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 62083,
+      "title": "base red: the message box test holds the responder report its premise needs (from #52874)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 61750,
+      "title": "test(browser): CEFDeferredFocusTests' windows report themselves on screen, so grants and the render-window guard are what they test",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71103,
+      "title": "debug.journal: one refused entry no longer nulls the page; a reply over the outbox cap answers response_too_large",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71406,
+      "title": "PagedList: review r3's other findings (edge state, one cache rule, Agent Chats row values, ledger windows)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72559,
+      "title": "iOS: split the sample-drafts expression so Xcode 26.6 type-checks TaskDrafts.swift",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72524,
+      "title": "iOS chats: subagent transcript keeps a window of its newest items, older rows on disk",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72463,
+      "title": "iOS: a Workspaces stress suite under a busy Mac, the reader watched every frame (SH-6)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72543,
+      "title": "ios: a test that a math body's height drawn mid-scroll waits for the rest, on any host",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69448,
+      "title": "iOS Feed: a web row scrolls in at its measured height; heights change only once the Feed is still",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66322,
+      "title": "iOS Feed: Reply keeps its field above the keyboard, moving the list only as far as it must",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70023,
+      "title": "iOS Feed FEED-15: the row being read stays put when rows arrive",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72478,
+      "title": "iOS Agent Chats: the list follows the Mac while it is open",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72522,
+      "title": "PagedList: sections, an inset-grouped look, a list header and footer, row selection",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72546,
+      "title": "iOS Move Tab to Workspace on PagedList, with at most 120 workspaces in memory",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72510,
+      "title": "iOS New Task Drafts on PagedList, with at most 100 drafts in memory",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72547,
+      "title": "PagedList: an .up anchor read from the bottom keeps the lowest row; r2 follow-ups",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72539,
+      "title": "iOS Feed: a web view whose page template fails to load loads it again (#72002, likely cause)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71998,
+      "title": "ci: the bash 3.2 guard reads every script a job runs, not only Mac-named ones",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
