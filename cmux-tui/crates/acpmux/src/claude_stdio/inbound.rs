@@ -120,7 +120,7 @@ impl Translator {
                     out.push(upd(goal));
                 }
                 if let Some(m) = line.get("model").and_then(Value::as_str) {
-                    *self.model.lock().await = m.to_owned();
+                    super::model_ids::apply_init(&self.model, m).await;
                 }
                 if let Some(m) = line.get("permissionMode").and_then(Value::as_str) {
                     *self.mode.lock().await = m.to_owned();

@@ -187,6 +187,7 @@ test("the page shows each harness's state on this Mac", async () => {
     Cursor: "notInstalled",
     "Hermes Agent": "notInstalled",
     DeepSeek: "notInstalled",
+    OpenClaw: "notInstalled",
   });
 });
 

@@ -11,8 +11,12 @@
 //! and a wall-clock jump the loop sees itself), kills the tree of a chat the Cloud took, and
 //! keeps what that tree wrote since the last snapshot as a leftover patch
 //! ([`super::export::leftover`]).
+//!
+//! While the Cloud machine holds a chat, its folder here and the machine's are synced both
+//! ways, live ([`live`]); the sync stops when the chat comes home or Auto goes off.
 
 mod device;
+mod live;
 mod sign_in;
 
 use std::sync::Arc;
@@ -59,13 +63,22 @@ pub fn start(hub: Arc<Hub>) -> Option<HolderHandle> {
         }
     };
     let asks = hub.scope.child("auto-session sign-in");
-    let cloud = Arc::new(OwnerAutoCloud::new(sign_in::AppSignIn::from_env(asks)));
+    let sign_in = sign_in::AppSignIn::from_env(asks);
+    let live = live::CliLive::new(
+        crate::login_env::cmux_cli(),
+        sign_in.clone(),
+        crate::config::home().join("live-sync"),
+        live::MACHINE_CHATS,
+        hub.scope.child("auto-session live sync"),
+    );
+    let cloud = Arc::new(OwnerAutoCloud::new(sign_in));
     let importer: Arc<dyn SessionImporter> =
         Importer::new(Arc::clone(&hub), Arc::clone(&cloud), chats_root());
     let options = HolderOptions {
         clock: Arc::new(SystemClock),
         network: Some(crate::peer::network::changes()),
         new_chats: Some(Arc::new(auto_for_new_chats)),
+        live: Some(Arc::new(live)),
     };
     Some(spawn_holder_with(hub, cloud, Holder::device(device), importer, options))
 }

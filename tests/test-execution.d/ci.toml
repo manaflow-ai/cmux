@@ -26,6 +26,10 @@ path = "tests/test_ci_advisory_idle_step.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_advisory_off_head.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_affected_jobs.py"
 lane = "linux-guard"
 
@@ -69,6 +73,10 @@ reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). A workflow g
 
 [[test]]
 path = "tests/test_ci_apt_skips_baked_packages.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_backend_push_scope.py"
 lane = "linux-guard"
 
 [[test]]
@@ -248,10 +256,6 @@ lane = "manual"
 reason = "Fast gates run db_expand_contract.py on every PR; this is its own unit test. Run it yourself: python3 -m unittest tests/test_ci_db_expand_contract.py (seconds)"
 
 [[test]]
-path = "tests/test_ci_dead_label_reaper.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_degenerate_lab_once_a_day.py"
 lane = "linux-guard"
 
@@ -322,6 +326,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fast_gate_static_checks.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fast_gate_verify_local.py"
 lane = "linux-guard"
 
 [[test]]
@@ -549,7 +557,7 @@ path = "tests/test_ci_ios_fast_dispatch.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_ios_sim_udid.py"
+path = "tests/test_ci_ios_link_ffi_inputs_key.py"
 lane = "linux-guard"
 
 [[test]]
@@ -578,6 +586,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_sim_public_user_agent.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_sim_udid.py"
 lane = "linux-guard"
 
 [[test]]
@@ -638,6 +650,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_kit_sim_fleet.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_kit_test_width.py"
 lane = "linux-guard"
 
 [[test]]
@@ -737,6 +753,10 @@ path = "tests/test_ci_merge_queue_required_checks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_merged_past_red.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_mobile_old_phones.py"
 lane = "linux-guard"
 
@@ -771,6 +791,10 @@ lane = "linux-guard"
 path = "tests/test_ci_nightly_labels_reserved.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). A workflow guard no workflow runs: no pull_request, pull_request_target or merge_group job (reusable calls included) routes to the reserved cmux-gcp-nightly-x64 or cmux-gcp-nightly-jit-x64 labels; run python3 tests/test_ci_nightly_labels_reserved.py yourself after changing a PR-triggered or reusable workflow's runs-on, a runner input or env, or these labels (about 15 s, no build)."
+
+[[test]]
+path = "tests/test_ci_nightly_network_fetch_retry.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_nightly_no_hosted_mac.py"
@@ -1007,6 +1031,10 @@ path = "tests/test_ci_pr_pipeline_linux_batch.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pr_plan_shadow.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_ran_line.py"
 lane = "linux-guard"
 
@@ -1029,6 +1057,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_pr_runner_pool.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_context_shadow.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_pr_context_shadow.py"
 
 [[test]]
 path = "tests/test_ci_pr_runs_cancel_superseded.py"
@@ -1125,6 +1158,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_rd_host_macos_route.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_reach_map.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1511,6 +1548,10 @@ path = "tests/test_ci_timing_readout.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tip_compile_watch.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tip_test_compile.py"
 lane = "linux-guard"
 
@@ -1582,6 +1623,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tui_routes_avoid_nightly_label.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_spec_clippy_kill_rerun.py"
 lane = "linux-guard"
 
 [[test]]

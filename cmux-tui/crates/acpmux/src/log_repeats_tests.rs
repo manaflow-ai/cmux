@@ -166,8 +166,9 @@ fn threads_logging_at_once_never_let_more_than_the_burst_through() {
             done.send(()).unwrap();
         });
     }
-    for _ in 0..8 {
-        all.recv().unwrap();
+    for n in 0..8 {
+        all.recv_timeout(Duration::from_secs(30))
+            .unwrap_or_else(|e| panic!("logging thread {n} of 8 did not end in 30 s: {e}"));
     }
     assert_eq!(lines.lock().unwrap().len(), 5);
     assert_eq!(repeats.counts().held, 3995);

@@ -3,11 +3,11 @@
 // Cloud classic (contract 4: "Move them" runs `cloud.migration.start` as a native action, "Later"
 // hides it for this account, kept in this browser), and a typed plan refusal (contract 1.5: `plan_required`, `quota_exceeded {limit, used}`, `size_locked`)
 // as a localized sentence with "See plans", which links the public plans page until billing lands.
-import { Notice } from "../../ui/Notice";
+import { Notice, type NoticeAction } from "../../ui/Notice";
 import type { Strings } from "../shared/i18n";
 import { migrationBanner } from "./account";
 import { PLANS_URL, type PlanRefusal } from "./ops";
-import { askLine, capBanner, capBannerText, spentLine, usd } from "./spendCap";
+import { askLine, capBanner, capBannerText, day, spentLine, usd } from "./spendCap";
 import type { CloudState, CloudStore } from "./store";
 import { format, L } from "./strings";
 
@@ -92,6 +92,12 @@ export function refusalText(refusal: PlanRefusal, t: (key: string) => string, la
       return refusal.spentUsd !== undefined && refusal.capUsd !== undefined
         ? format(t(L.budgetSpent), { spent: usd(refusal.spentUsd, language), limit: usd(refusal.capUsd, language) })
         : t(L.capAskAdmin);
+    case "pool_used":
+      return t(refusal.plan ? L.poolPausedUpgradeBody : L.poolPausedBody);
+    case "pool_week_used":
+      return refusal.nextReleaseAt !== undefined
+        ? format(t(L.poolWeekUsed), { date: day(refusal.nextReleaseAt, language) })
+        : t(L.poolWeekUsedNoDate);
   }
 }
 
@@ -99,23 +105,46 @@ export function refusalText(refusal: PlanRefusal, t: (key: string) => string, la
 export function refusalTitle(refusal: PlanRefusal, t: (key: string) => string): string | undefined {
   if (refusal.kind === "spend_cap") return t(L.capReached);
   if (refusal.kind === "member_budget") return t(L.budgetReached);
+  if (refusal.kind === "pool_used") return t(L.poolPaused);
+  if (refusal.kind === "pool_week_used") return t(L.poolWeekUsedTitle);
   return undefined;
 }
 
 /**
+ * "See plans" for `plan`: the checkout through the host, else a plain link the host opens outside the page on the
+ * person's click (PageNavigation).
+ */
+function seePlans(
+  plan: string,
+  label: string,
+  onCheckout: ((plan: string) => void) | undefined,
+  paymentOff: boolean | undefined,
+): NoticeAction {
+  return onCheckout && !paymentOff
+    ? { id: "see-plans", label, onSelect: () => onCheckout(plan), primary: true }
+    : { id: "see-plans", label, href: PLANS_URL, primary: true };
+}
+
+/**
  * A plan refusal with "See plans", shown when a plan lifts the limit: the error's `details.plan`, else
- * `CloudPlan.upgrade_plan` (`planRefusal`); otherwise the sentence shows alone. "See plans" links the
- * public plans page ([PLANS_URL]) until billing lands; then it runs the checkout of that plan. Drawn as
+ * `CloudPlan.upgrade_plan` (`planRefusal`); otherwise the sentence shows alone. "See plans" runs that plan's
+ * checkout through the host (`onCheckout`, the classic cmux.com checkout); without one, or once the deployment said
+ * payments are not open (`paymentOff`), it links the public plans page ([PLANS_URL]). Drawn as
  * the shared notice's warning (ui/Notice.tsx): it stays until the person dismisses it or the cause goes.
  */
 export function PlanNotice({
   refusal,
   strings,
   onDismiss,
+  onCheckout,
+  paymentOff,
 }: {
   refusal: PlanRefusal;
   strings: Strings;
   onDismiss?: () => void;
+  /** Runs the plan's checkout (store.checkoutPlan); absent: "See plans" is the link. */
+  onCheckout?: (plan: string) => void;
+  paymentOff?: boolean;
 }) {
   const { t, language } = strings;
   return (
@@ -124,8 +153,7 @@ export function PlanNotice({
       className={`cloud-plan-notice kind-${refusal.kind}`}
       title={refusalTitle(refusal, t)}
       message={refusalText(refusal, t, language)}
-      // A plain link: the host opens it outside the page on the person's click (PageNavigation).
-      actions={refusal.plan ? [{ id: "see-plans", label: t(L.seePlans), href: PLANS_URL, primary: true }] : []}
+      actions={refusal.plan ? [seePlans(refusal.plan, t(L.seePlans), onCheckout, paymentOff)] : []}
       onDismiss={onDismiss}
       dismissLabel={t(L.dismissError)}
     />

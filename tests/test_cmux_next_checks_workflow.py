@@ -1820,10 +1820,11 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                                   "the step after checkout must drop stale submodule checkouts")
         # checks, path_route, the nightly-next requests and the web bundles take the one Linux label (cmux-linux)
         # now and never land on a mini. daemon-test-fleet, dev-release-fleet and swift-test-fleet name the frozen
-        # gateway label since cmux#68646 (no variable picks it), so no mini's reused workspace reaches them either.
+        # gateway label since cmux#68646 (no variable picks it), and release-compile-fleet since cmux#70823, so no
+        # mini's reused workspace reaches them either.
         self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "dev-landing-compile",
                                            "fast-tier", "fast-tier-fleet-mac", "generated-files",
-                                           "release-compile", "release-compile-fleet", "swift-canary", "swift-test"])
+                                           "release-compile", "swift-canary", "swift-test"])
 
 
 
@@ -3352,12 +3353,12 @@ class ReleaseCompileOnCmuxNextSwiftPullRequests(unittest.TestCase):
         changed = ["Packages/macOS/CmuxNext/Sources/CmuxNextApp/WorkspaceSpawn.swift"]
         fork = self.context(changed, head_repo="someone/cmux")
         self.assertEqual(fork["needs.path_route.outputs.cmuxnext_swift"], "true")
-        self.assertTrue(self.runs(fork))
+        # A pull request does not compile Release. The feat-cmux-next push does.
+        self.assertFalse(self.runs(fork))
         self.assertEqual(evaluate(one_runs_on(self.job()), fork), "macos-26")
-        # A same-repository PR compiles Release only with full-ci (the base push compiles every merge).
         self.assertFalse(self.runs(self.context(changed)))
         labeled = self.context(changed, labels=("full-ci",))
-        self.assertTrue(self.runs(labeled))
+        self.assertFalse(self.runs(labeled))
         # Never the reserved promotion runner on a PR, with macos-placement skipped.
         self.assertEqual(evaluate(one_runs_on(self.job()), labeled), "shared-side-route")
         self.assertEqual(evaluate(job_env(self.job())["CMUX_NEXT_RUNNER"], labeled), "shared-side-route")
@@ -3381,13 +3382,12 @@ class ReleaseCompileOnCmuxNextSwiftPullRequests(unittest.TestCase):
             with self.subTest(changed=changed):
                 context = unjudged(self.context(changed))
                 self.assertEqual(context["needs.path_route.outputs.mac_release"], "true")
-                self.assertTrue(self.runs(context))
-                # A build-fleet verdict still answers for it.
+                self.assertFalse(self.runs(context))
                 context["needs.app-compile-fleet.outputs.verdict"] = "pass"
                 self.assertFalse(self.runs(context))
-        # The base push and a fork keep the Mac Release compile whatever they change.
+        # The base push keeps the Mac Release compile. A pull request, including a fork, does not.
         self.assertTrue(self.runs(self.context([source], event="push")))
-        self.assertTrue(self.runs(unjudged(self.context([source], head_repo="someone/cmux"))))
+        self.assertFalse(self.runs(unjudged(self.context([source], head_repo="someone/cmux"))))
         place = next(step for step in load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["macos-placement"]["steps"]
                      if step.get("id") == "place")
         # With no gateway for the app compile, the Mac Release compile it falls back to takes the cascade.
@@ -3404,15 +3404,14 @@ class ReleaseCompileOnCmuxNextSwiftPullRequests(unittest.TestCase):
         for state in ("", "none", "fail", "awaiting_land", "running", "unavailable"):
             with self.subTest(state=state):
                 context["needs.compile-status.outputs.state"] = state
-                self.assertTrue(self.runs(context))
+                self.assertFalse(self.runs(context))
         context["needs.compile-status.outputs.state"] = "pass"
         self.assertFalse(self.runs(context))
         context["vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC"] = "0"
-        self.assertTrue(self.runs(context))
-        # A fork never reads compile-status, and keeps its Mac compile.
+        self.assertFalse(self.runs(context))
         fork = self.context(["Packages/macOS/CmuxNext/Sources/CmuxNextApp/WorkspaceSpawn.swift"], head_repo="someone/cmux")
         fork["needs.compile-status.outputs.state"] = "pass"
-        self.assertTrue(self.runs(fork))
+        self.assertFalse(self.runs(fork))
 
     def test_a_cef_shim_change_takes_the_mac_after_a_fleet_pass(self):
         """docs/ci/cmux-next-workflow-notes/2026-11-29-cef-shim-pr-compile.md: no Swift compile reads the CEF shim's
@@ -3424,14 +3423,14 @@ class ReleaseCompileOnCmuxNextSwiftPullRequests(unittest.TestCase):
             with self.subTest(changed=changed):
                 context = self.context(changed)
                 context["github.event.pull_request.base.ref"] = "feat-cmux-next"
-                self.assertTrue(self.runs(context))  # the fleet said pass
+                self.assertFalse(self.runs(context))
                 context["needs.compile-status.outputs.state"] = "pass"
-                self.assertTrue(self.runs(context))
+                self.assertFalse(self.runs(context))
                 labeled = self.context(changed, labels=("full-ci",))
                 labeled.update({"github.event.pull_request.base.ref": "feat-cmux-next",
                                 "needs.app-compile-fleet.outputs.verdict": "",
                                 "needs.compile-status.outputs.state": "pass"})
-                self.assertTrue(self.runs(labeled))
+                self.assertFalse(self.runs(labeled))
                 # Already red, or not handed to land yet: no Mac.
                 for verdict in ("fail", "awaiting_land"):
                     context["needs.app-compile-fleet.outputs.verdict"] = verdict
@@ -3631,7 +3630,7 @@ printf 200
                 context = self.context(changed, head_repo="someone/cmux")
                 self.assertEqual(context["needs.path_route.outputs.swift_canary"], "false")
                 self.assertEqual(context["needs.path_route.outputs.cmuxnext_swift"], "true")
-                self.assertTrue(self.runs(context))
+                self.assertFalse(self.runs(context))
                 self.assertEqual(evaluate(one_runs_on(self.job()), context), "macos-26")
 
     def test_a_web_only_pr_skips_the_release_compile(self):
@@ -3648,16 +3647,14 @@ printf 200
         self.assertEqual(context["needs.path_route.outputs.native"], "true")
         self.assertEqual(context["needs.path_route.outputs.cmuxnext_swift"], "false")
         self.assertFalse(self.runs(context))
-        self.assertTrue(self.runs(self.context(["App/Info.plist"], labels=("full-ci",))))
-        # With no build-fleet verdict, the Mac compiles it only for an input only its xcodebuild sees
-        # (path_route's mac_release): App/ is the Xcode app target's, not the package's.
+        self.assertFalse(self.runs(self.context(["App/Info.plist"], labels=("full-ci",))))
         context["needs.app-compile-fleet.outputs.verdict"] = "unavailable"
         self.assertFalse(self.runs(context))
         resolved = self.context(["Packages/macOS/CmuxNext/Package.resolved"])
         resolved["needs.app-compile-fleet.outputs.verdict"] = "unavailable"
-        self.assertTrue(self.runs(resolved))
+        self.assertFalse(self.runs(resolved))
         self.assertFalse(self.runs(self.context(["App/Info.plist"], head_repo="someone/cmux")))
-        self.assertTrue(self.runs(self.context(["App/Info.plist"], labels=("full-ci",), head_repo="someone/cmux")))
+        self.assertFalse(self.runs(self.context(["App/Info.plist"], labels=("full-ci",), head_repo="someone/cmux")))
 
     def test_base_pushes_still_run_it_on_the_blacksmith_fallback(self):
         context = self.context([], event="push")
@@ -3763,7 +3760,8 @@ class SameRepositoryPullRequestsRunTheirTiers(unittest.TestCase):
         # Into another base the old rule holds: full-ci runs every tier.
         other = self.context(labels=("full-ci",))
         other["github.event.pull_request.base.ref"] = other["github.base_ref"] = "main"
-        self.assertEqual(self.running(other), set(self.TIER_JOBS) - {"swift-canary"} | {"macos-placement", "checks"})
+        self.assertEqual(self.running(other), set(self.TIER_JOBS) - {"swift-canary", "release-compile"}
+                         | {"macos-placement", "checks"})
 
     def test_a_fork_pr_still_needs_full_ci_and_never_places_an_owned_runner(self):
         fork = self.context(head_repo="someone/cmux")
@@ -4017,7 +4015,7 @@ class HeavyMacCompilesBehindFullCi(unittest.TestCase):
         # Mac Release compile is the PR's compile again. A fleet red is already the PR's red.
         for fleet in ("unavailable", ""):
             with self.subTest(fleet=fleet):
-                self.assertEqual(self.compiling(self.context(fleet=fleet)), {"release-compile"})
+                self.assertEqual(self.compiling(self.context(fleet=fleet)), set())
         self.assertEqual(self.compiling(self.context(fleet="fail")), set())
         # Not when the change has no input only the Mac Release compile sees (path_route's mac_release).
         for fleet in ("unavailable", ""):
@@ -4026,7 +4024,7 @@ class HeavyMacCompilesBehindFullCi(unittest.TestCase):
 
     def test_a_same_repository_pr_with_full_ci_runs_both(self):
         # Into a base other than feat-cmux-next (this context names none).
-        self.assertEqual(self.compiling(self.context(labels=("full-ci",))), set(HEAVY_COMPILES))
+        self.assertEqual(self.compiling(self.context(labels=("full-ci",))), set(HEAVY_COMPILES) - {"release-compile"})
 
     def test_full_ci_into_feat_cmux_next_compiles_after_merge(self):
         """2026-11-26: full-ci no longer buys the Mac compiles on a pull request into feat-cmux-next. Over 30 days
@@ -4037,7 +4035,7 @@ class HeavyMacCompilesBehindFullCi(unittest.TestCase):
         self.assertEqual(self.compiling(into_next), set())
         # The Mac Release compile stays the PR's compile when the fleet gave no verdict.
         into_next["needs.app-compile-fleet.outputs.verdict"] = "unavailable"
-        self.assertEqual(self.compiling(into_next), {"release-compile"})
+        self.assertEqual(self.compiling(into_next), set())
         # A member's dev-build head keeps its scheme compile (its dogfood app).
         member = self.context(labels=("full-ci", "dev-build"), association="MEMBER")
         member["github.event.pull_request.base.ref"] = "feat-cmux-next"
@@ -4058,9 +4056,10 @@ class HeavyMacCompilesBehindFullCi(unittest.TestCase):
     def test_a_fork_pr_is_unchanged(self):
         fork = "someone/cmux"
         # A CmuxNext Swift change still compiles Release on its hosted route; nothing else runs unlabeled.
-        self.assertEqual(self.compiling(self.context(head_repo=fork)), {"release-compile"})
+        self.assertEqual(self.compiling(self.context(head_repo=fork)), set())
         self.assertEqual(self.compiling(self.context(head_repo=fork, cmuxnext_swift="false")), set())
-        self.assertEqual(self.compiling(self.context(head_repo=fork, labels=("full-ci",))), set(HEAVY_COMPILES))
+        self.assertEqual(self.compiling(self.context(head_repo=fork, labels=("full-ci",))),
+                         set(HEAVY_COMPILES) - {"release-compile"})
         self.assertEqual(self.compiling(self.context(head_repo=fork, labels=("dev-build",), association="MEMBER",
                                                      cmuxnext_swift="false")), set())
 
@@ -4178,6 +4177,11 @@ class BuildFleetGatewayJobsFallBack(unittest.TestCase):
                 context = self.context(event, attempt, reading)
                 idle = reading is not None and reading[0] == str(attempt) and reading[1] != ""
                 with self.subTest(job=name, attempt=attempt, reading=reading):
+                    if name == "app-compile-fleet":
+                        # A pull request does not compile the app, and the Mac Release compile does not take the job.
+                        self.assertFalse(evaluate(job["if"], context))
+                        self.assertFalse(evaluate(jobs[fallback]["if"], context))
+                        continue
                     self.assertEqual(bool(evaluate(job["if"], context)), idle or name in self.LINUX_ROUTE)
                     if idle:
                         want = "cmux-linux" if self.READS_ELSEWHERE.get(name) == event else reading[1]
@@ -4212,10 +4216,8 @@ class BuildFleetGatewayJobsFallBack(unittest.TestCase):
 
 
 class PullRequestCompileOnTheBuildFleet(unittest.TestCase):
-    """A same-repository PR's app compile runs on the build fleet (`cmux-ci compile-check --ref <head> --app`,
-    about a minute) instead of the Mac Release queue. 2026-10-21: 76 of ~350 queued Mac jobs were Release
-    compiles. The job compiles the PR's head, the commit the landing gate asks
-    about; a fleet red fails it; no verdict hands the PR to the Mac Release compile."""
+    """A pull request does not start the build-fleet app compile, or the Mac Release compile that used to
+    follow it. A feat-cmux-next push still runs the Release compile."""
 
     NAME = "cmux-next app compile (build fleet)"
 
@@ -4248,7 +4250,7 @@ class PullRequestCompileOnTheBuildFleet(unittest.TestCase):
         self.assertEqual(job["name"], self.NAME)
         context = {**self.context(), "needs.app-compile-placement.outputs.gateway_attempt": "1",
                    "needs.app-compile-placement.outputs.gateway_runner": "glaeda-gateway"}
-        self.assertTrue(evaluate(job["if"], context))
+        self.assertFalse(evaluate(job["if"], context))
         # It only reads the result the controller posts back, so no gateway runner waits (note-557).
         self.assertEqual(route_of(job, context), "cmux-linux")
 
@@ -4265,10 +4267,10 @@ class PullRequestCompileOnTheBuildFleet(unittest.TestCase):
                    "needs.app-compile-placement.outputs.gateway_runner": "glaeda-gateway"}
         self.assertFalse(evaluate(jobs["app-compile-fleet"]["if"], context))
         self.assertFalse(evaluate(jobs["app-compile-placement"]["if"], context))
-        self.assertTrue(evaluate(jobs["app-compile-placement"]["if"],
-                                 {**context, "needs.path_route.outputs.mac_release": "true"}))
-        self.assertTrue(evaluate(jobs["app-compile-fleet"]["if"],
-                                 {**context, "needs.path_route.outputs.mac_release": "true"}))
+        self.assertFalse(evaluate(jobs["app-compile-placement"]["if"],
+                                  {**context, "needs.path_route.outputs.mac_release": "true"}))
+        self.assertFalse(evaluate(jobs["app-compile-fleet"]["if"],
+                                  {**context, "needs.path_route.outputs.mac_release": "true"}))
         self.assertIn("needs.path_route.outputs.mac_release == 'true' && needs.app-compile-fleet.outputs.verdict",
                       jobs["release-compile"]["if"])
 
@@ -4297,7 +4299,7 @@ class PullRequestCompileOnTheBuildFleet(unittest.TestCase):
             for attempt in (1, 2):
                 with self.subTest(reading=reading, attempt=attempt):
                     ctx = {**context, **reading, "github.run_attempt": attempt}
-                    self.assertTrue(evaluate(job["if"], ctx))
+                    self.assertFalse(evaluate(job["if"], ctx))
                     self.assertEqual(route_of(job, ctx), "cmux-linux")
         self.assertNotIn("gateway_runner", job["if"])
 
@@ -4310,12 +4312,14 @@ class PullRequestCompileOnTheBuildFleet(unittest.TestCase):
             "needs.path_route.outputs.app_compile_pr": "true",
             "vars.CI_PR_POOL_OWNED": "1",
         }
-        for job in ("app-compile-placement", "macos-placement"):
-            for cargo in ("", "success", "skipped", "failure", "cancelled"):
-                with self.subTest(job=job, cargo=cargo):
-                    self.assertTrue(evaluate(jobs[job]["if"], {
-                        **context, "needs.fast-tier-cargo.result": cargo,
-                    }))
+        for cargo in ("", "success", "skipped", "failure", "cancelled"):
+            with self.subTest(cargo=cargo):
+                self.assertFalse(evaluate(jobs["app-compile-placement"]["if"], {
+                    **context, "needs.fast-tier-cargo.result": cargo,
+                }))
+                self.assertTrue(evaluate(jobs["macos-placement"]["if"], {
+                    **context, "needs.fast-tier-cargo.result": cargo,
+                }))
 
     def test_placement_judges_the_gateway_for_the_jobs_that_start(self):
         """The app compile's gateway is judged at once (app-compile-placement, Leo 2026-11-08: only the Mac
