@@ -31,6 +31,11 @@ fn hex(key: &str) -> String {
     crate::sha256::sha256_hex(key.as_bytes())
 }
 
+/// The first 32 hex digits of [`hex`]: a file name part.
+fn hex32(key: &str) -> String {
+    hex(key).chars().take(32).collect()
+}
+
 /// An exclusive lock on `path`, waited for up to `wait`; `None` past it or on any error.
 fn lock(path: &Path, wait: Duration) -> Option<FileLock> {
     let file = crate::home_fs::OpenOptions::new()
@@ -235,8 +240,8 @@ pub(super) fn fetch(
     git_dir: &Path,
     key: &str,
 ) -> i32 {
-    let repo_lock = dir.join(format!("fetch-{}.lock", &hex(&common.to_string_lossy())[..32]));
-    let kept_path = dir.join(format!("fetch-{}.json", &hex(key)[..32]));
+    let repo_lock = dir.join(format!("fetch-{}.lock", hex32(&common.to_string_lossy())));
+    let kept_path = dir.join(format!("fetch-{}.json", hex32(key)));
     let ttl_ms = env_u64(FETCH_TTL_ENV, DEFAULT_FETCH_TTL_S) * 1000;
     let head = git_dir.join("FETCH_HEAD");
     let run = || run_kept(git, args, cwd, path_env);
@@ -260,7 +265,7 @@ pub(super) fn ls_remote(
     path_env: &str,
     key: &str,
 ) -> i32 {
-    let h = &hex(key)[..32];
+    let h = &hex32(key);
     let lock_path = dir.join(format!("ls-remote-{h}.lock"));
     let kept_path = dir.join(format!("ls-remote-{h}.json"));
     let ttl_ms = env_u64(LS_REMOTE_TTL_ENV, DEFAULT_LS_REMOTE_TTL_S) * 1000;
