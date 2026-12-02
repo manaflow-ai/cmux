@@ -42,6 +42,8 @@ import UIKit
         var most = model.valuesInMemory
         var seen: [String] = []
         var seenSet = Set<String>()
+        // The first page is read as the list is made: its rows count before any page moves the window.
+        for row in model.items where seenSet.insert(row.id).inserted { seen.append(row.id) }
         for _ in 0..<2_000 where model.edge != .end || model.items.last?.id != "a9999" {
             if let last = model.items.last { model.reading(last.id) }
             await model.loadMore()
