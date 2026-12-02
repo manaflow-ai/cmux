@@ -123,8 +123,10 @@ public nonisolated struct PaneChromeMetrics: Hashable, Sendable, Encodable {
     }
 
     /// The live tokens.
-    @MainActor public static var current: PaneChromeMetrics { Metrics.memo.paneChrome.value { uncachedCurrent } }
-    @MainActor private static var uncachedCurrent: PaneChromeMetrics {
+    @MainActor public static var current: PaneChromeMetrics { Metrics.memo.paneChrome.value { derived } }
+
+    /// ``current`` worked out from its inputs, without the memo (`Metrics.memo`, `TokenMemo`).
+    @MainActor static var derived: PaneChromeMetrics {
         PaneChromeMetrics(stripHeight: Metrics.tabStripHeight, tabHeight: Metrics.tabHeight, panePadding: Metrics.stripTopOutset,
                           outlinedContent: Metrics.paneBorder != .none)
     }
