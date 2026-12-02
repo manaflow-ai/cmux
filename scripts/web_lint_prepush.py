@@ -78,6 +78,12 @@ Usage:
 Skip once, with a reason that names the evidence (logged in the push output):
     CMUX_WEB_LINT_SKIP_REASON="webviews check:text-focus is red on base 1a2b3c4" git push
 
+Hosts that lint remotely: CMUX_WEB_LINT_REMOTE=1 leaves the hook's web lint to CI, which runs this same file
+remotely (the pull request's `web lint (fast)` job, feat-cmux-next's web lint); the hook runs nothing, not even a
+lint tree. The lint never refuses a push, so on a laptop it was minutes of CPU for a note: 2026-12-02 agents' pushes
+ran it about 5 minutes each at load 100+, and agents skipped it with CMUX_WEB_LINT_SKIP_REASON or --no-verify.
+Lawrence's laptop sets it for agents' shells (hq tools/local-build-guards, agents build remotely).
+
 Hosts that run no heavy checks: a shared agent host or a laptop sets CMUX_LOCAL_HEAVY_CHECKS=0.
 There the hook installs nothing, builds nothing, compares nothing against a base, and runs only
 an allowlist: `vp fmt --check` exactly (LIGHT_COMMANDS), source-check scripts run as
@@ -2446,6 +2452,10 @@ def main(argv: list[str] | None = None) -> int:
                       "characters that names the evidence (the failing check and the base SHA).", file=sys.stderr)
                 return 1
             print(f"pre-push: web lint skipped: {reason}", file=sys.stderr)
+            return 0
+        if os.environ.get("CMUX_WEB_LINT_REMOTE", "").strip().lower() in ("1", "true", "yes", "on"):
+            print("pre-push: web lint runs remotely on this host (CMUX_WEB_LINT_REMOTE=1): the pull request's "
+                  "`web lint (fast)` job and feat-cmux-next's web lint run it; nothing runs here.", file=sys.stderr)
             return 0
 
     repo = (args.repo or Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip())).resolve()

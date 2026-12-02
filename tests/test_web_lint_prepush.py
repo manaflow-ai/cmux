@@ -36,7 +36,8 @@ from real_git import real_git  # noqa: E402
 SOURCE = Path(__file__).resolve().parents[1]
 INSTALLER = "scripts/install-git-hooks.sh"
 AGENT_VARS = ("CMUX_AGENT", "CMUX_REQUIRE_FORMATTERS", "CI", "CLAUDECODE", "CODEX_CI", "CODEX_THREAD_ID",
-              "CODEX_SANDBOX", "CMUX_WEB_LINT_SKIP_REASON", "CMUX_LOCAL_HEAVY_CHECKS", "CMUX_WEB_LINT_STRICT",
+              "CODEX_SANDBOX", "CMUX_WEB_LINT_SKIP_REASON", "CMUX_WEB_LINT_REMOTE", "CMUX_LOCAL_HEAVY_CHECKS",
+              "CMUX_WEB_LINT_STRICT",
               "CMUX_WEB_LINT_TIMEOUT_SECONDS", "CMUX_PREPUSH_GATE_TIMEOUT_SECONDS",
               "CMUX_PREPUSH_QUEUE_HELD", "CMUX_PREPUSH_PASS_KEY_HELD")
 # A web lint finding never stops a push in the hook unless CMUX_WEB_LINT_STRICT=1 (lint never stops a push). The
@@ -1006,6 +1007,19 @@ class WebLintPrePushTests(unittest.TestCase):
         skipped = self.push(CMUX_WEB_LINT_SKIP_REASON="check-lanes is red on base abc1234 too")
         self.assertEqual(skipped.returncode, 0, skipped.stderr)
         self.assertIn("web lint skipped: check-lanes is red on base abc1234 too", skipped.stderr)
+
+    def test_a_host_that_lints_remotely_runs_nothing_and_needs_no_skip(self):
+        # 2026-12-02: the laptop's agents skipped a 5-minute lint with a reason or --no-verify; CI runs it anyway.
+        self.write("webviews/src/app.ts", "export const app = BAD_LANE;\n")
+        self.commit("bad")
+        env, trees = self.logged_trees()
+
+        result = self.push(CMUX_WEB_LINT_REMOTE="1", **env)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("web lint runs remotely on this host (CMUX_WEB_LINT_REMOTE=1)", result.stderr)
+        self.assertEqual(trees(), [])
+        self.assertNotIn("web lint skipped", result.stderr)
 
     def lint_range(self, *extra):
         """web_lint_prepush.py on HEAD~1..HEAD, as the fast gates run it on a pull request merged with its base."""
