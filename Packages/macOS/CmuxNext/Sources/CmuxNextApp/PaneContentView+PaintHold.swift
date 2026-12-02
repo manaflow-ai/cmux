@@ -44,7 +44,7 @@ extension PaneContentView {
     /// A strip that hides with this swap stays, and `outgoing` keeps its place under it: the pane changes in
     /// one frame, when the swap shows (cx-f6i7).
     func beginPaintHold(outgoing: NSView, incoming: NSView) {
-        if hidesStrip, !stripView.isHidden, !isBandActive, outgoing.frame.height > 0 {
+        if hidesStrip || hidesLoneChatStrip(showing: incoming), !stripView.isHidden, !isBandActive, outgoing.frame.height > 0 {
             holdKeepsStrip = true
             // The host is not flipped: a fixed height on the strip's far side.
             outgoing.autoresizingMask = barPosition == .top ? [.width, .maxYMargin] : [.width, .minYMargin]

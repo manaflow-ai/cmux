@@ -269,7 +269,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     /// webview. Keep the pane ring below that strip so focus does not draw an
     /// extra hairline above the chat header (Austin, 2026-10-23).
     private var hiddenAgentHeaderHeight: CGFloat {
-        guard hidesStrip, visibleContent is AgentPaneView else { return 0 }
+        guard hidesStrip || hidesLoneChatStrip, visibleContent is AgentPaneView else { return 0 }
         return PaneChromeMetrics.current.resolvedStripHeight(scale: window?.backingScaleFactor ?? 2)
     }
 
@@ -287,7 +287,22 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     /// pane cell's top, through the pane padding) and below (to the content
     /// border), on this window's pixel grid (`PaneChromeMetrics`).
     var stripHeight: CGFloat {
-        hidesStrip ? 0 : PaneChromeMetrics.current.resolvedStripHeight(scale: window?.backingScaleFactor ?? 2)
+        hidesStrip || hidesLoneChatStrip ? 0 : PaneChromeMetrics.current.resolvedStripHeight(scale: window?.backingScaleFactor ?? 2)
+    }
+
+    /// `tabs.hideLoneChatTab` for a chat page that draws nothing in the tab row (the engine page): its lone tab hides
+    /// with the whole strip, and the page lays out from the pane's top, as in a pane whose strip the person hid. A page
+    /// that shares the row hides only its tab (`layout()`, `tabRowTakesLoneTab`).
+    var hidesLoneChatStrip: Bool { hidesLoneChatStrip(showing: hostsContent ? content : nil) }
+
+    /// ``hidesLoneChatStrip`` with `view` shown: a paint hold asks it for the incoming view before it is the content.
+    /// With no view yet, a restored chat's whole-pane last frame stands for it (that chat was laid out with no strip),
+    /// so the first relaunch frame is already the settled one.
+    func hidesLoneChatStrip(showing view: NSView?) -> Bool {
+        guard !isBandActive, stripView.model.hidesLoneTab else { return false }
+        if let page = view as? AgentPaneView { return !page.tabRowTakesLoneTab }
+        guard view == nil, launchImageView != nil, let image = launchImageSizes.last else { return false }
+        return abs(image.width - bounds.width) <= 2 && abs(image.height - bounds.height) <= 2
     }
 
     override func viewDidChangeBackingProperties() {
