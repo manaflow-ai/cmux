@@ -18,6 +18,8 @@ public nonisolated protocol EngineConnectionSource: Sendable {
 /// other's token. Each new bearer is announced to ``onNewBearer(_:)``'s observers.
 public actor EngineService: EngineConnectionSource {
     public nonisolated let sidecar: EngineSidecar
+    /// The Settings > Connections > Network access switch of the engine page (``EngineBridge``).
+    public nonisolated let networkAccess: EngineNetworkAccess
     private let session: URLSession
 
     private var kept: (value: EngineAuth.Bearer, generation: Int)?
@@ -30,6 +32,7 @@ public actor EngineService: EngineConnectionSource {
     public init(sidecar: EngineSidecar, session: URLSession = EngineService.makeSession()) {
         self.sidecar = sidecar
         self.session = session
+        networkAccess = EngineNetworkAccess(sidecar: sidecar)
     }
 
     /// An ephemeral session that keeps no cookies, cache or credentials, and never uses a proxy

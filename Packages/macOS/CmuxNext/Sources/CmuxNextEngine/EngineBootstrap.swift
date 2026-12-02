@@ -19,6 +19,8 @@ public nonisolated struct EngineBootstrap: Sendable, Equatable {
         public static let shellEnvironmentPrepared = "shellEnvironmentPrepared"
         public static let tailnetServeEnabled = "tailscaleServeEnabled"
         public static let tailnetServePort = "tailscaleServePort"
+        /// cmux network access: the port of the engine's private-network listeners (absent: loopback only).
+        public static let networkListenPort = "networkListenPort"
         public static let telemetryControlFd = "desktopTelemetryControlFd"
         public static let desktopAppUpdate = "desktopAppUpdate"
 
@@ -39,12 +41,17 @@ public nonisolated struct EngineBootstrap: Sendable, Equatable {
     public var host = "127.0.0.1"
     /// 32 random bytes as hex, fresh per launch; tokens are derived from it (``token(at:)``).
     public var secret: String
+    /// Network access: the engine also listens on this port on each private address of this Mac
+    /// (``EngineNetworkAccess``). Nil keeps it on loopback only.
+    public var networkListenPort: UInt16?
 
-    public init(port: UInt16, home: URL, host: String = "127.0.0.1", secret: String = EngineBootstrap.freshSecret()) {
+    public init(port: UInt16, home: URL, host: String = "127.0.0.1", secret: String = EngineBootstrap.freshSecret(),
+                networkListenPort: UInt16? = nil) {
         self.port = port
         self.home = home
         self.host = host
         self.secret = secret
+        self.networkListenPort = networkListenPort
     }
 
     /// 32 random bytes from the system's generator, as lowercase hex.
@@ -65,7 +72,7 @@ public nonisolated struct EngineBootstrap: Sendable, Equatable {
 
     /// The line itself, newline included.
     public func line(at date: Date) throws -> Data {
-        let object: [String: Any] = [
+        var object: [String: Any] = [
             Keys.mode: Keys.desktopMode,
             Keys.noBrowser: true,
             Keys.port: Int(port),
@@ -80,6 +87,7 @@ public nonisolated struct EngineBootstrap: Sendable, Equatable {
             Keys.telemetryControlFd: Int(Keys.controlDescriptor),
             Keys.desktopAppUpdate: false,
         ]
+        if let networkListenPort { object[Keys.networkListenPort] = Int(networkListenPort) }
         var data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
         data.append(0x0A)
         return data

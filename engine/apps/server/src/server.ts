@@ -247,6 +247,7 @@ import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
+import * as NetworkListeners from "./cmux/networkListeners.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@cmux-engine/shared/Net";
@@ -395,9 +396,12 @@ const layerHttpServer = Layer.unwrap(
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
     return NodeHttpServer.layer(
       () => {
-        const server = rejectRequestsUntilServing(
-          keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
-          () => Ref.getUnsafe(migrationProgress.current),
+        // cmux network access hands its private-network connections to this server.
+        const server = NetworkListeners.attachPrimaryServer(
+          rejectRequestsUntilServing(
+            keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+            () => Ref.getUnsafe(migrationProgress.current),
+          ),
         );
         if (config.privateNetworkOnly) {
           runSync(closeNonPrivateNetworkConnections(server));
@@ -1436,6 +1440,7 @@ const layerMakeServer = Layer.unwrap(
       layerTailscaleServe,
       layerCloudDesiredLinkReconcile,
       HeapSnapshot.layer,
+      NetworkListeners.layer,
     );
 
     return layerServerApplication.pipe(

@@ -20,9 +20,12 @@ export class EnvironmentAuthPolicy extends Context.Service<
 
 /** The auth policy a server started with `config` runs under. */
 export function resolveServerAuthPolicy(
-  config: Pick<ServerConfig.ServerConfig["Service"], "mode" | "host">,
+  config: Pick<ServerConfig.ServerConfig["Service"], "mode" | "host" | "networkListenPort">,
 ): ServerAuthPolicy {
-  if (isRemoteReachableHost(config.host)) return "remote-reachable";
+  // cmux network access: other devices reach this server on its private-network listeners.
+  if (isRemoteReachableHost(config.host) || config.networkListenPort !== undefined) {
+    return "remote-reachable";
+  }
   return config.mode === "desktop" ? "desktop-managed-local" : "loopback-browser";
 }
 

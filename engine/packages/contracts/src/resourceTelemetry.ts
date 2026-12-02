@@ -510,7 +510,31 @@ export const DesktopTelemetryServerReady = Schema.Struct({
 });
 export type DesktopTelemetryServerReady = typeof DesktopTelemetryServerReady.Type;
 
+/** cmux network access: one private-network listener (apps/server/src/cmux/networkListeners.ts). */
+export const DesktopTelemetryNetworkListener = Schema.Struct({
+  host: TrimmedNonEmptyString,
+  kind: Schema.Literals(["lan", "tailnet"]),
+});
+export type DesktopTelemetryNetworkListener = typeof DesktopTelemetryNetworkListener.Type;
+
+/** cmux network access: the listeners open now, and those that could not open (`code`: EADDRINUSE...). */
+export const DesktopTelemetryNetworkListeners = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("networkListeners"),
+  port: PositiveInt,
+  listening: Schema.Array(DesktopTelemetryNetworkListener),
+  failed: Schema.Array(
+    Schema.Struct({
+      host: TrimmedNonEmptyString,
+      kind: Schema.Literals(["lan", "tailnet"]),
+      code: TrimmedNonEmptyString,
+    }),
+  ),
+});
+export type DesktopTelemetryNetworkListeners = typeof DesktopTelemetryNetworkListeners.Type;
+
 export const DesktopTelemetryControlMessage = Schema.Union([
+  DesktopTelemetryNetworkListeners,
   DesktopTelemetryServerReady,
   DesktopTelemetrySetDiagnosticsDemand,
   DesktopTelemetrySetHostPowerIntervals,

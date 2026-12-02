@@ -57,6 +57,8 @@ public actor EngineSidecar {
         public var healthyRun: Duration = .seconds(60)
         /// A log larger than this moves to `<log>.1` before a launch.
         public var logRotateBytes = 16 << 20
+        /// How long a run with network access waits for the engine's first listener report.
+        public var networkReportDeadline: Duration = .seconds(20)
 
         public init() {}
     }
@@ -73,7 +75,7 @@ public actor EngineSidecar {
     private let baseEnvironment: [String: String]
     private let clock: any Clock<Duration>
 
-    private struct Run {
+    struct Run {
         let generation: Int
         let pid: pid_t
         let endpoint: EngineEndpoint
@@ -83,9 +85,14 @@ public actor EngineSidecar {
         let exit: EngineOneShot<EngineExit?>
         var readyAt: ContinuousClock.Instant?
         let tasks: [Task<Void, Never>]
+        /// The port of the run's private-network listeners, nil for a loopback-only run.
+        let networkListenPort: UInt16?
+        /// The run's first `networkListeners` report; nil when the run ended or missed the deadline
+        /// first, or has no network access.
+        let firstListeners: EngineOneShot<EngineNetworkListeners?>
     }
 
-    private var run: Run? {
+    private(set) var run: Run? {
         didSet {
             let pid = run?.pid
             livePID.withLock { $0 = pid }
@@ -105,10 +112,12 @@ public actor EngineSidecar {
     private var generation = 0
     private var state = EngineState.stopped
     private var watchers: [UUID: AsyncStream<EngineState>.Continuation] = [:]
+    /// The newest `networkListeners` report of the current run (EngineSidecar+Network.swift).
+    var latestListeners: EngineNetworkListeners?
 
     /// - Parameters:
     ///   - location: The engine bundle (``EngineLocation/resolve(bundleResources:environment:allowsOverride:fileExists:)``).
-    ///   - stateDirectory: The engine's base folder (``EngineLocation/stateDirectory(tag:applicationSupport:)``).
+    ///   - stateDirectory: The engine's base folder (``EngineLocation/stateDirectory(tag:bundleID:applicationSupport:)``).
     ///   - telemetry: Whether the person allows analytics now; read at each launch.
     ///   - environment: The environment the engine starts from (this process's by default).
     ///   - clock: Times the start deadline, the stop grace and the restart waits (a test passes its own).
@@ -257,7 +266,9 @@ public actor EngineSidecar {
         try EngineSpawn.makePrivateDirectory(logPath.deletingLastPathComponent())
         rotateLog()
         let port = try EngineSpawn.freeLoopbackPort()
-        let bootstrap = EngineBootstrap(port: port, home: stateDirectory)
+        // Network access is off unless the person turned it on for this build (its state folder).
+        let networkListenPort = EngineNetworkSettings.load(stateDirectory: stateDirectory).listenPort
+        let bootstrap = EngineBootstrap(port: port, home: stateDirectory, networkListenPort: networkListenPort)
         let line: Data
         do {
             line = try bootstrap.line(at: Date())
@@ -273,12 +284,17 @@ public actor EngineSidecar {
         let runGeneration = generation, pid = process.pid, log = logPath.path
         let ready = EngineOneShot<EngineLaunchFailure?>()
         let exit = EngineOneShot<EngineExit?>()
+        let firstListeners = EngineOneShot<EngineNetworkListeners?>()
+        if networkListenPort == nil { firstListeners.resolve(nil) }
+        latestListeners = nil
         let (messages, stopMessages) = EngineControlChannel.messages(from: process.control)
         // Reads every control message for the run's whole life, so the engine never fills the pipe.
         let control = Task {
             for await message in messages {
                 if message.type == EngineControlMessage.serverReady {
                     ready.resolve(nil)
+                } else if let listeners = message.networkListeners {
+                    await self.recordListeners(listeners, generation: runGeneration)
                 } else {
                     logger.debug("engine control message \(message.type, privacy: .public)")
                 }
@@ -287,8 +303,10 @@ public actor EngineSidecar {
         let watcher = Task {
             let status = await EngineSpawn.exit(of: pid)
             exit.resolve(status)
+            firstListeners.resolve(nil)
             stopMessages()
             if let status, status.isRefusal {
+                if status == .exited(77), networkListenPort != nil { await self.networkAccessRefusedByPolicy() }
                 ready.resolve(.refused(status, logPath: log))
             } else {
                 ready.resolve(.exitedBeforeReady(status, logPath: log))
@@ -305,9 +323,21 @@ public actor EngineSidecar {
             }
             ready.resolve(.notReady(logPath: log))
         }
+        let reportDeadline = limits.networkReportDeadline
+        let reportTimer = Task {
+            guard networkListenPort != nil else { return }
+            do {
+                // wakeup-allow: the one bound on the first listener report, on the injected clock; cancelled with the run
+                try await clock.sleep(for: reportDeadline)
+            } catch {
+                return
+            }
+            firstListeners.resolve(nil)
+        }
         let endpoint = EngineEndpoint(port: port)
         run = Run(generation: runGeneration, pid: pid, endpoint: endpoint, bootstrap: bootstrap, control: process.control,
-                  exit: exit, readyAt: nil, tasks: [control, watcher, timer])
+                  exit: exit, readyAt: nil, tasks: [control, watcher, timer, reportTimer],
+                  networkListenPort: networkListenPort, firstListeners: firstListeners)
 
         let outcome = await ready.value
         timer.cancel()

@@ -10,6 +10,7 @@ import {
   type DesktopHostTelemetrySnapshot,
   type DesktopShellEnvironmentSnapshot,
   DesktopTelemetryControlMessage,
+  type DesktopTelemetryNetworkListeners,
   type DesktopUpdateChannel,
   type DesktopUpdateStatusReport,
   type ResourceTelemetrySourceStatus,
@@ -191,6 +192,10 @@ export class DesktopTelemetryReceiver extends Context.Service<
     ) => Effect.Effect<void, DesktopTelemetryControlError>;
     /** Tells the desktop parent that the server accepts requests, so it can skip readiness polling. */
     readonly announceServerReady: Effect.Effect<void, DesktopTelemetryControlError>;
+    /** cmux network access: tells the desktop parent which private-network listeners are open. */
+    readonly announceNetworkListeners: (
+      listeners: Omit<DesktopTelemetryNetworkListeners, "version" | "type">,
+    ) => Effect.Effect<void, DesktopTelemetryControlError>;
     readonly requestDesktopUpdate: (
       requestId: string,
       trackSwitch?: DesktopTrackSwitch,
@@ -744,6 +749,11 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
     announceServerReady: sendControlMessage({ version: 1, type: "serverReady" }).pipe(
       Effect.withSpan("DesktopTelemetryReceiver.announceServerReady"),
     ),
+    announceNetworkListeners: Effect.fn("DesktopTelemetryReceiver.announceNetworkListeners")(
+      function (listeners) {
+        return sendControlMessage({ version: 1, type: "networkListeners", ...listeners });
+      },
+    ),
     requestDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.requestDesktopUpdate")(
       function (requestId, trackSwitch) {
         return sendControlMessage({
@@ -816,6 +826,7 @@ export const layerTest = (
         return Effect.void;
       }),
       announceServerReady: Effect.void,
+      announceNetworkListeners: overrides.announceNetworkListeners ?? (() => Effect.void),
       requestDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.requestDesktopUpdate")(function () {
         return Effect.void;
       }),

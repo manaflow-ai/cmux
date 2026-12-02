@@ -12,6 +12,7 @@
  *     { type: "send",  id, data }                       data = one text frame
  *     { type: "close", id, code?, reason? }
  *     { type: "http",  id, method, path, headers, body?, bodyEncoding? }
+ *     { type: "host",  id, method, params? }            a call the host answers itself (networkAccessBridge.ts)
  *     { type: "workspace", id }                         the folder a new chat in this pane opens in
  *   host -> page  window.__cmuxEngineBridge.receive(message)
  *     { type: "open",    id }
@@ -19,6 +20,7 @@
  *     { type: "close",   id, code, reason }
  *     { type: "error",   id, message? }
  *     { type: "http",    id, status, headers, body?, bodyEncoding? }
+ *     { type: "host",    id, ok, value?, message? }
  *     { type: "workspace", id?, folder, fromWorkspace, pending }  the answer; without an id, a change
  *                                       the host pushes (a prewarmed pane joined a workspace)
  *
@@ -52,6 +54,12 @@ type BridgeOutgoing =
       readonly body?: string;
       readonly bodyEncoding?: "base64";
     }
+  | {
+      readonly type: "host";
+      readonly id: string;
+      readonly method: string;
+      readonly params?: unknown;
+    }
   | { readonly type: "workspace"; readonly id: string };
 
 export type BridgeIncoming =
@@ -71,6 +79,13 @@ export type BridgeIncoming =
       readonly headers?: Record<string, string>;
       readonly body?: string;
       readonly bodyEncoding?: "base64";
+    }
+  | {
+      readonly type: "host";
+      readonly id: string;
+      readonly ok: boolean;
+      readonly value?: unknown;
+      readonly message?: string;
     }
   | {
       readonly type: "workspace";
@@ -115,6 +130,28 @@ const pendingHttp = new Map<
   string,
   { resolve: (response: Response) => void; reject: (error: unknown) => void; signal?: AbortSignal }
 >();
+
+const pendingHost = new Map<
+  string,
+  { resolve: (value: unknown) => void; reject: (error: unknown) => void }
+>();
+
+/**
+ * Asks the host to run `method` itself (never forwarded to the engine), for the few settings only
+ * the app owns, such as network access. Rejects with the host's message when it refuses.
+ */
+export function callCmuxHost(method: string, params?: unknown): Promise<unknown> {
+  const id = newId("host");
+  return new Promise<unknown>((resolve, reject) => {
+    pendingHost.set(id, { resolve, reject });
+    try {
+      post({ type: "host", id, method, ...(params === undefined ? {} : { params }) });
+    } catch (error) {
+      pendingHost.delete(id);
+      reject(error);
+    }
+  });
+}
 
 /** The folder a new chat in this pane opens in: the cmux workspace's folder, else the home folder. */
 export interface CmuxWorkspaceFolder {
@@ -162,6 +199,14 @@ export function onCmuxWorkspaceFolderChange(
 }
 
 function receive(message: BridgeIncoming): void {
+  if (message.type === "host") {
+    const pending = pendingHost.get(message.id);
+    if (pending === undefined) return;
+    pendingHost.delete(message.id);
+    if (message.ok) pending.resolve(message.value);
+    else pending.reject(new Error(message.message ?? "The cmux app refused the request."));
+    return;
+  }
   if (message.type === "workspace") {
     if (typeof message.folder !== "string" || message.folder.length === 0) return;
     const folder = {
@@ -294,7 +339,7 @@ export class CmuxBridgeWebSocket extends EventTarget {
   }
 
   /** Called by `window.__cmuxEngineBridge.receive` for this socket's id. */
-  receiveFromHost(message: Exclude<BridgeIncoming, { type: "http" | "workspace" }>): void {
+  receiveFromHost(message: Exclude<BridgeIncoming, { type: "http" | "workspace" | "host" }>): void {
     switch (message.type) {
       case "open": {
         if (this.readyState !== 0) return;

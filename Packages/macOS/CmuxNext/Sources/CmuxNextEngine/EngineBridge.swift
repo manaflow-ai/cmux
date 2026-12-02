@@ -51,13 +51,14 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
 
     private let source: any EngineConnectionSource
     private let limits: Limits
-    private weak var webView: WKWebView?
+    private(set) weak var webView: WKWebView?
     private var session: URLSession?
     private var sockets: [String: Socket] = [:]
     private var socketIDs: [Int: String] = [:]
     /// Opens waiting for the engine or a bearer; a close before the connection drops the id here.
     private var pendingOpens: Set<String> = []
     private var requests: [String: Task<Void, Never>] = [:]
+    lazy var hostCalls = EngineHostCalls(networkAccess: (source as? EngineService)?.networkAccess)
 
     private final class Socket {
         let task: URLSessionWebSocketTask
@@ -116,6 +117,7 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
         pendingOpens.removeAll()
         for request in requests.values { request.cancel() }
         requests.removeAll()
+        hostCalls.cancelAll()
         session?.invalidateAndCancel()
         session = nil
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: Self.handlerName, contentWorld: .page)
@@ -142,7 +144,7 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
         case "http": http(id: id, body: body)
         case "workspace": deliver(workspaceMessage(id: id))
         case "location": onLocation?(EnginePageLocation(body))
-        default: deliver(["type": "error", "id": id, "message": "unknown message type"])
+        default: otherMessage(type: type, id: id, body: body)
         }
     }
 
@@ -474,7 +476,7 @@ public final class EngineBridge: NSObject, WKScriptMessageHandler {
         }
     }
 
-    private func deliver(_ message: [String: Any]) {
+    func deliver(_ message: [String: Any]) {
         guard let webView else { return }
         webView.callAsyncJavaScript("window.__cmuxEngineBridge?.receive(m)", arguments: ["m": message],
                                     in: nil, in: .page) { result in

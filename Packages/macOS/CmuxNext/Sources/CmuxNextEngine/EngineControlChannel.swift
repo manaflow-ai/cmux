@@ -6,13 +6,17 @@ import Foundation
 nonisolated struct EngineControlMessage: Sendable, Equatable {
     /// The message's `type` (`serverReady`, `requestDesktopUpdate`, ...); empty when it has none.
     let type: String
+    /// The listeners of a `networkListeners` message, nil for any other message.
+    let networkListeners: EngineNetworkListeners?
 
     static let serverReady = "serverReady"
+    static let networkListenersType = "networkListeners"
 
     /// The message in `line`, nil for a line that is not a JSON object.
     init?(line: Data) {
         guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
         type = object["type"] as? String ?? ""
+        networkListeners = type == Self.networkListenersType ? EngineNetworkListeners(object: object) : nil
     }
 }
 
