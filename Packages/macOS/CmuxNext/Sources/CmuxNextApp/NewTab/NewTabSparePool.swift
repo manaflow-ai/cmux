@@ -291,9 +291,9 @@ final class NewTabSparePool {
         if slot.all.contains(where: { $0 === view }) { return .spare }
         return returns.holds(view) ? .returning : nil
     }
-    private func refusal(of view: AgentPaneView) -> String? {
-        !memoryPressure.allowsWarming() ? "memory pressure" : held ? "renderer recycle" : view.model.neverPooled ? "another machine's page" : !slot.shouldWarm ? "slot full" : view.model.newTab == nil ? "became a chat"
-            : view.model.userTouched ? "touched by \(view.model.touchedBy ?? view.model.hostTouch.by ?? "?")" : target == nil ? "no target window" : nil
+    private func refusal(of view: AgentPaneView) -> String? { // memory pressure last: under it the question reads the level, once per close (a page `keepInWindow` let go is out of the window by `recycle`)
+        held ? "renderer recycle" : view.model.neverPooled ? "another machine's page" : !slot.shouldWarm ? "slot full" : view.model.newTab == nil ? "became a chat" : view.model.userTouched ? "touched by \(view.model.touchedBy ?? view.model.hostTouch.by ?? "?")"
+            : target == nil ? "no target window" : view.superview !== parking && view.window !== target ? "not in the window" : !memoryPressure.allowsWarming() ? "memory pressure" : nil
     }
     /// A closed tab's page the pool can take back waits for `recycle` in the parking view, inside its window (`AgentPaneSpareReturns`).
     func keepInWindow(_ view: NSView) -> Bool {

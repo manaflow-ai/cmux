@@ -1,8 +1,10 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextBridge
 @testable import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextCrashReporting
+import CmuxNextHibernation
 @testable import CmuxNextPages
 import Foundation
 import Testing
@@ -110,15 +112,17 @@ struct MemoryPressureHoldsTests {
             try await PasswordManagerRouteTests.until({ holders.reports.samples == 1 }, within: .seconds(10), report: { holders.report })
             let reads = source.reads, delivered = record.levels.count, made = record.made.count
 
+            // Each round reads four times: the new WebKit tab twice (its take, then its `noteLikely`), the page surface
+            // once, and the Cmd-T's warm once (at its quiet moment, after the others).
             for round in 1...2 {
                 #expect(holders.spare.cmdT() == nil, "Cmd-T \(round) under \(level) found a spare")
                 let tab = holders.webKit.makeWebKitTab()
                 tab.close()
                 holders.pageHosts.noteLikely()
                 source.send(level) // the kernel repeats the level
-                await NewTabSparePressureTests.until { source.reads >= reads + 3 * round + 1 } // the WebKit want twice, the page host once, the New Tab warm
+                await NewTabSparePressureTests.until { source.reads >= reads + 4 * round }
             }
-            #expect(source.reads > reads + 6, "the wants did not read the level again (\(source.reads - reads) reads)")
+            #expect(source.reads >= reads + 8, "the wants did not read the level again (\(source.reads - reads) reads, 8 wanted)")
             // Conditions that must stay false: the wait runs its whole bound (three New Tab quiet-input windows).
             let quiet = holders.spare.pool.idleInput * 3 + .milliseconds(200)
             await NewTabSparePressureTests.until({ holders.reports.samples > 1 || record.levels.count > delivered || record.made.count > made }, within: quiet)
@@ -127,6 +131,57 @@ struct MemoryPressureHoldsTests {
                     "the reporter sampled or reported \(level) again for a repeated reading: \(holders.report)")
             #expect(holders.allHeld && record.made.count == made, "a spare was made or asked for while the level was \(level): \(holders.report)")
         }
+    }
+
+    /// What the fan-out the browser hibernation hands each level to saw (`AppServices.memoryPressureDidChange`), what the
+    /// events answered when it asked first, and what a plain subscriber got.
+    final class Seen {
+        var fanOut: [MemoryPressureLevel] = []
+        var answers: [Bool] = []
+        var levels: [MemoryPressureLevel] = []
+    }
+
+    /// A holder that asks during a delivery (2026-12-02 review of this change). The kernel's warning reaches browser
+    /// hibernation, and its hand-off to the app's fan-out (`AppServices.memoryPressureDidChange`) asks the events first, as
+    /// the release of the next Cmd-N's reservation does when it recycles that workspace's New Tab page; the kernel reads
+    /// normal by then. The reading waits for the warning's round to end, so the fan-out gets warning, then normal, and
+    /// every holder it drives ends at normal: workspace hibernation, the warm set's budget, browser hibernation. The
+    /// question asked inside the delivery gets the level it read (normal: may warm).
+    /// Before, the reading made a nested delivery that ended first, and the fan-out went on with warning: workspace
+    /// hibernation planned for warning for the rest of the run, since every subscriber already had normal.
+    @Test func aReadingDuringADeliveryReachesEveryHolderAfterIt() async throws {
+        _ = NSApplication.shared
+        let source = ManualMemoryPressureSource()
+        source.level = .normal
+        let services = AppServices(environment: AppEnvironment.current([:]), memoryPressureSource: source)
+        let hibernation = services.makeBrowserHibernation()
+        let fanOut = try #require(hibernation.onPressureChange, "fixture: the app did not hand hibernation's levels on")
+        let seen = Seen()
+        hibernation.onPressureChange = { level in
+            seen.answers.append(services.memoryPressure.allowsWarming())
+            seen.fanOut.append(level)
+            fanOut(level)
+        }
+        hibernation.start() // reads normal, which hands on nothing
+        let observation = services.memoryPressure.observe { seen.levels.append($0) }
+        defer {
+            observation.cancel()
+            hibernation.stop()
+            hibernation.onPressureChange = nil
+            services.workspaceHibernation.stop()
+        }
+        try #require(services.memoryPressure.level == .normal && seen.fanOut.isEmpty, "fixture: the start level was handed on")
+
+        source.send(.warning) // the kernel's warning, while a read finds normal
+
+        let report = "fan-out \(seen.fanOut), answers \(seen.answers), subscriber \(seen.levels), workspace hibernation \(services.workspaceHibernation.pressure), browser hibernation \(hibernation.pressure)"
+        #expect(seen.fanOut == [.warning, .normal], "the fan-out did not get the levels in order, ending at normal: \(report)")
+        #expect(seen.answers.first == true, "the question asked in the warning's delivery did not get the normal it read: \(report)")
+        #expect(services.workspaceHibernation.pressure == .normal, "workspace hibernation kept an older level: \(report)")
+        #expect(hibernation.pressure == .normal && services.cache.warmBudget == WarmSetBudget.current(pressure: .normal),
+                "browser hibernation or the warm set kept an older level: \(report)")
+        #expect(services.memoryPressure.level == .normal && seen.levels.last == .normal && seen.levels.count == Set(seen.levels).count,
+                "a subscriber did not end at normal, or got a level twice: \(report)")
     }
 
     /// What wants work again after the pressure: a new WebKit tab, or a page surface likely. Neither is a New Tab.

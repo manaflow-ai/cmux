@@ -12,6 +12,10 @@
 /// reading. The kernel sends no event for the level the app starts under: the composition root reads it (``refresh()``),
 /// and so does the first ``allowsWarming()``.
 ///
+/// Deliveries never nest: a reading or event that comes while one runs (a subscriber asked ``allowsWarming()`` in its
+/// handler) becomes the app's level at once and is handed out when that delivery's round ends, so no handler goes on
+/// with an older level after a newer one, and every subscriber ends at the newest, whatever order the handlers run in.
+///
 /// Make one at the composition root with ``KernelMemoryPressureSource`` and inject it, so one source
 /// serves every owner that reacts to pressure; a test passes a source it drives. Each subscriber keeps
 /// the registration ``observe(_:)`` returns and stops when it releases it (on any thread) or cancels
@@ -30,13 +34,15 @@ public final class MemoryPressureEvents: Sendable {
     private let source: any MemoryPressureSource
     /// The app's level: the last one read or reported; nil before the first.
     private let current = KeptPressureLevel()
+    /// Whether a delivery runs, and whether the level changed during its round.
+    private let turn = DeliveryTurn()
 
     /// Starts `source`, handing each level it reports to the subscribers that do not have it yet.
     ///
     /// - Parameter source: The pressure source; ``KernelMemoryPressureSource`` in the app.
     public init(source: any MemoryPressureSource) {
         self.source = source
-        source.start { [handlers, current] level in MemoryPressureEvents.deliver(level, current: current, to: handlers) }
+        source.start { [handlers, current, turn] level in MemoryPressureEvents.deliver(level, current: current, turn: turn, to: handlers) }
     }
 
     /// The app's memory pressure level: the last one read (``refresh()``, ``allowsWarming()``) or reported by the
@@ -55,8 +61,7 @@ public final class MemoryPressureEvents: Sendable {
         -> MainActorHandlerRegistration<MemoryPressureLevel> {
         let handed = KeptPressureLevel()
         return handlers.add { [current] level in
-            // A delivery that a reading made inside it replaced (a subscriber asked during it) hands nothing more:
-            // that reading already handed every subscriber the newer level.
+            // A level that a reading made during this delivery replaced goes to no one more: the newer one follows it.
             guard current.level == level, handed.keep(level) else { return }
             handler(level)
         }
@@ -70,7 +75,7 @@ public final class MemoryPressureEvents: Sendable {
     /// `sysctl` read; nothing polls.
     @MainActor public func refresh() {
         guard let level = source.currentLevel() else { return }
-        Self.deliver(level, current: current, to: handlers)
+        Self.deliver(level, current: current, turn: turn, to: handlers)
     }
 
     /// Whether work made ahead of the person (a spare page, the next Cmd-N's workspace) may be made now: the app's
@@ -80,6 +85,10 @@ public final class MemoryPressureEvents: Sendable {
     /// yet, it reads the level first (``refresh()``: one `sysctl`), because the kernel's normal event can miss the app
     /// and none comes for the level it starts under; a normal reading reaches every subscriber in that one delivery, so
     /// every hold ends at once. Once the level is normal it reads nothing.
+    ///
+    /// Asked inside a delivery (a subscriber's handler), it answers with the level it just read, which the
+    /// subscribers get when that delivery ends: the question is what may be made now, and the newest reading is the
+    /// best answer to it.
     ///
     /// - Returns: True when the level is normal, or when the source cannot read it.
     @MainActor public func allowsWarming() -> Bool {
@@ -96,11 +105,28 @@ public final class MemoryPressureEvents: Sendable {
     }
 
     /// Keeps `level` as the app's, then offers it to every subscriber (each skips a level it has).
-    @MainActor private static func deliver(_ level: MemoryPressureLevel, current: KeptPressureLevel,
+    ///
+    /// A level read or reported while a delivery runs is the app's at once but waits for that delivery to end: a
+    /// nested delivery would finish first, and the handler that asked would then go on with the older level and keep
+    /// it (workspace hibernation stayed at warning after a normal reading). The running delivery then hands out the
+    /// app's newest level, again while the level changes during a round, up to ``rounds`` rounds.
+    @MainActor private static func deliver(_ level: MemoryPressureLevel, current: KeptPressureLevel, turn: DeliveryTurn,
                                            to handlers: MainActorHandlers<MemoryPressureLevel>) {
-        current.keep(level)
-        handlers.call(level)
+        guard turn.begin(changing: current.keep(level)) else { return }
+        defer { turn.end() }
+        var next = level
+        for _ in 0..<rounds {
+            handlers.call(next)
+            guard turn.takeArrival(), let newest = current.level else { return }
+            next = newest
+        }
     }
+
+    /// The most rounds one delivery runs. A round after the first runs only when the level changed during the one before,
+    /// and holders read only while the level is not normal (hibernation once per pass), so two or three rounds settle
+    /// every real sequence. Past the bound the app's level is still the newest one read, and the next
+    /// reading hands it to the subscribers that lack it.
+    private static let rounds = 4
 
     deinit {
         source.cancel()
@@ -123,5 +149,39 @@ private final class KeptPressureLevel: Sendable {
             defer { kept = level }
             return kept != level
         }
+    }
+}
+
+/// Whether a delivery runs now, and whether the app's level changed during its round (``MemoryPressureEvents`` hands the
+/// newest level out when the round ends, never inside it).
+private final class DeliveryTurn: Sendable {
+    // Lock carve-out: used on the main actor only (deliveries); the lock makes the box Sendable for the `@Sendable`
+    // source closure that captures it. O(1) sections, no calls.
+    private let state = Mutex<(running: Bool, arrived: Bool)>((false, false))
+
+    /// Starts a delivery: true when none runs; false when one does, which then hands out the app's level again when
+    /// `changing` (the level just kept differs from the one before).
+    func begin(changing: Bool) -> Bool {
+        state.withLock { state in
+            guard !state.running else {
+                state.arrived = state.arrived || changing
+                return false
+            }
+            state = (true, false)
+            return true
+        }
+    }
+
+    /// Whether the app's level changed during the running round (and forgets it).
+    func takeArrival() -> Bool {
+        state.withLock { state in
+            defer { state.arrived = false }
+            return state.arrived
+        }
+    }
+
+    /// Ends the delivery.
+    func end() {
+        state.withLock { $0 = (false, false) }
     }
 }

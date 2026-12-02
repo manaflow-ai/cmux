@@ -1,4 +1,4 @@
-title: New Tab opens instantly after your Mac was low on memory
+title: New Tab is ready again after your Mac was low on memory
 category: fixed
 action: newTab.default | Open a New Tab
 
