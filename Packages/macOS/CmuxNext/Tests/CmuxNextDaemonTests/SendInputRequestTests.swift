@@ -29,4 +29,13 @@ struct SendInputRequestTests {
         let fields = try JSONDecoder().decode(JSONValue.self, from: data)
         #expect(fields == .object(["id": .number(4), "cmd": .string("send"), "surface": .number(7), "text": .string("\r")]))
     }
+
+    /// Interactive typing marks `no_reply: true` so `cmux-remote` uses compact binary `CMXI` and suppresses the ack.
+    @Test func aOneWayByteSendMarksNoReply() throws {
+        let data = try WireCoding.encodeRequest(
+            SendInputRequest(surface: SurfaceID(rawValue: 7), bytes: Data("a".utf8), noReply: true), id: 6)
+        let fields = try JSONDecoder().decode(JSONValue.self, from: data)
+        #expect(fields == .object(["id": .number(6), "cmd": .string("send"), "surface": .number(7),
+                                   "bytes": .string("YQ=="), "no_reply": .bool(true)]))
+    }
 }

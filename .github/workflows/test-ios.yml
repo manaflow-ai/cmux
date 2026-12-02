@@ -179,7 +179,7 @@ jobs:
     # detect-ios-changes says should_run: a pull request with no iOS-owned
     # file skips the pool pick too.
     needs: detect-ios-changes
-    if: ${{ !cancelled() && !failure() && needs.detect-ios-changes.result == 'success' && ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && needs.detect-ios-changes.outputs.should_run == 'true') }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && !failure() && needs.detect-ios-changes.result == 'success' && ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && needs.detect-ios-changes.outputs.should_run == 'true') }}
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     # The macOS pool ios-simulator-build runs on.
     # ios_runner_pool.py still sizes the simulator need for the deleted
@@ -396,6 +396,9 @@ jobs:
     if: ${{ (!cancelled() && ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
+    permissions:
+      actions: read  # a push reads this branch's last successful push run (ios_simulator_inputs.py last-green)
+      contents: read
     outputs:
       should_run: ${{ needs.full-carry.outputs.tier == 'none' && 'false' || steps.detect.outputs.should_run }}
       should_lint: ${{ needs.full-carry.outputs.tier == 'none' && 'false' || steps.detect.outputs.should_lint }}
@@ -487,30 +490,58 @@ jobs:
         id: detect
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
+          run_everything() {
             echo "should_run=true" >> "$GITHUB_OUTPUT"
             echo "should_build=true" >> "$GITHUB_OUTPUT"
             echo "should_lint=true" >> "$GITHUB_OUTPUT"
             exit 0
+          }
+          if [ "$EVENT_NAME" = "push" ]; then
+            # A push builds the app on a Mac only when its tree differs, in an app input,
+            # from the tree of this branch's last successful push run, by the same
+            # classifier a pull request uses below. ios/ is the retired classic app, so a
+            # push that touches none of its inputs rebuilt the same product on a Mac about
+            # 80 times a day. The last successful run, not github.event.before: the push
+            # group cancels pending runs, so the previous push's range may never have been
+            # built, and a red run keeps the next pushes building until one is green. The
+            # Linux lanes (should_run, should_lint) still run on every push. No such run,
+            # or a lookup or fetch that fails, runs everything.
+            workflow_file="${WORKFLOW_REF%@*}"; workflow_file="${workflow_file##*/}"
+            last="$(timeout 60 python3 scripts/ci/ios_simulator_inputs.py last-green \
+              --repo "$GITHUB_REPOSITORY" --workflow "$workflow_file" --branch "$BRANCH" --before-run "$GITHUB_RUN_ID")" || last=""
+            if [[ ! "$last" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::warning::No last successful push run of $workflow_file on $BRANCH; running everything."
+              run_everything
+            fi
+            if ! git fetch --no-tags --depth=1 --filter=blob:none origin "$last" \
+                || ! git diff --name-only --no-renames "$last" HEAD > "${RUNNER_TEMP}/changed-files.txt"; then
+              echo "::warning::Could not diff $last..HEAD; running everything."
+              run_everything
+            fi
+            echo "Push: $last (last successful push run) .. $(git rev-parse HEAD): $(wc -l < "${RUNNER_TEMP}/changed-files.txt") changed files."
+          elif [ "$EVENT_NAME" != "pull_request" ]; then
+            run_everything
+          else
+            # HEAD is GitHub's merge of HEAD_SHA onto the base tip. Anything
+            # else (no merge ref, a stale one) runs everything.
+            if [ "$(git rev-parse HEAD^2 2>/dev/null)" != "$HEAD_SHA" ]; then
+              echo "HEAD is not the merge of $HEAD_SHA; running iOS tests and lint."
+              run_everything
+            fi
+            # --no-renames keeps this diff inside the blobless clone. Rename
+            # detection scores content, so an inexact rename makes git lazily
+            # fetch blobs from the promisor remote, and the whole step exits
+            # 128 if that fetch fails. It also hides a file moved out of ios/
+            # behind its new path; without it both paths are listed, so the
+            # greps below stay conservative.
+            git diff --name-only --no-renames HEAD^1 HEAD > "${RUNNER_TEMP}/changed-files.txt"
           fi
-          # HEAD is GitHub's merge of HEAD_SHA onto the base tip. Anything
-          # else (no merge ref, a stale one) runs everything.
-          if [ "$(git rev-parse HEAD^2 2>/dev/null)" != "$HEAD_SHA" ]; then
-            echo "HEAD is not the merge of $HEAD_SHA; running iOS tests and lint."
-            echo "should_run=true" >> "$GITHUB_OUTPUT"
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-            echo "should_lint=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # --no-renames keeps this diff inside the blobless clone. Rename
-          # detection scores content, so an inexact rename makes git lazily
-          # fetch blobs from the promisor remote, and the whole step exits
-          # 128 if that fetch fails. It also hides a file moved out of ios/
-          # behind its new path; without it both paths are listed, so the
-          # greps below stay conservative.
-          git diff --name-only --no-renames HEAD^1 HEAD > "${RUNNER_TEMP}/changed-files.txt"
           # Only iOS candidates go to the Xcode graph. Unrelated files in the
           # same diff must not turn an unlinked package into a direct app input.
           ios_inputs="${RUNNER_TEMP}/ios-inputs.txt"
@@ -531,6 +562,12 @@ jobs:
                 ios_build=true
               fi
             fi
+          fi
+          if [ "$EVENT_NAME" = "push" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            echo "should_build=$ios_build" >> "$GITHUB_OUTPUT"
+            echo "should_lint=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           echo "should_run=$should_run" >> "$GITHUB_OUTPUT"
           echo "should_build=$ios_build" >> "$GITHUB_OUTPUT"
@@ -649,7 +686,7 @@ jobs:
     # An unrelated lint lane may be skipped. Explicit status checks retain
     # that route while preventing a failed lint from buying a native build.
     if: >-
-      ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (
+      ${{ github.event_name != 'pull_request' && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (
       !cancelled() && needs.runner.result == 'success' && needs.detect-ios-changes.result == 'success'
           && needs.detect-ios-changes.outputs.should_run == 'true'
           && needs.detect-ios-changes.outputs.should_build == 'true'
