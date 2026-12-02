@@ -119,7 +119,7 @@ public nonisolated struct ChiefWelcome: Sendable {
     }
 }
 
-extension ChiefWelcome.Beat {
+nonisolated extension ChiefWelcome.Beat {
     init(_ wire: HomeRules.WelcomeBeat) {
         self.init(clientID: wire.clientId, text: wire.text, quiet: .milliseconds(Int64(wire.quietMs)),
                   typing: .milliseconds(Int64(wire.typingMs)))

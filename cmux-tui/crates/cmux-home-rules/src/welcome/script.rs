@@ -144,7 +144,12 @@ pub struct ImportedRequest {
 }
 
 /// The daemon's `ConversationImportRequest` for these beats.
-pub fn import_request(conversation: &str, author: &str, beats: &[Beat], now_seconds: f64) -> ImportedRequest {
+pub fn import_request(
+    conversation: &str,
+    author: &str,
+    beats: &[Beat],
+    now_seconds: f64,
+) -> ImportedRequest {
     let time = iso8601_millis(now_seconds);
     let messages = beats
         .iter()
@@ -359,7 +364,9 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             let req: ImportRequest = parse(request)?;
             let list = req.beats.unwrap_or_else(|| beats(&req.texts.unwrap_or_default()));
             let author = req.author.as_deref().unwrap_or(DEFAULT_AUTHOR);
-            reply(&ImportReply { request: import_request(&req.conversation, author, &list, req.now) })
+            reply(&ImportReply {
+                request: import_request(&req.conversation, author, &list, req.now),
+            })
         }
         "shortcut" => {
             let req: ShortcutRequest = parse(request)?;
