@@ -43,9 +43,7 @@ const UDP_WAIT: Duration = Duration::from_millis(2000);
 /// A stream allocation starts this long after the UDP one, unless UDP
 /// failed sooner: UDP to the nearest TURN server takes two round trips
 /// where it works, so a network that answers UDP never opens a TLS
-/// connection it does not need. A dial starts it at once instead (relay
-/// first): it pays one TLS connection, dropped when UDP wins, so that a
-/// network that drops UDP is not held for the stagger.
+/// connection it does not need.
 const STREAM_STAGGER: Duration = Duration::from_millis(500);
 /// Bound on a stream allocation (TCP, TLS and two TURN round trips).
 const STREAM_WAIT: Duration = Duration::from_millis(4000);
@@ -385,7 +383,7 @@ impl TurnCarrier {
     /// blocked), then, if UDP gives nothing, a stream (TLS on 443 first).
     /// `None` when there is no server or every allocation failed in time.
     pub async fn allocate(options: &DialOptions) -> Option<Self> {
-        Self::allocate_with(options, None, false).await.carrier
+        Self::allocate_with(options, None).await.carrier
     }
 
     /// [`Self::allocate`], told by the STUN wait running beside it whether
@@ -394,15 +392,13 @@ impl TurnCarrier {
     /// allocation starts then instead of after its whole stagger, and UDP
     /// gets no grace once the stream is ready: waiting out UDP there held
     /// every dial on a network that drops UDP (a hotel, a guest network)
-    /// about 1.5 s before TURN over TLS. `stream_now` (a dial): the stream
-    /// allocation starts at once, beside UDP, instead of after its stagger.
+    /// about 1.5 s before TURN over TLS.
     pub(crate) async fn allocate_with(
         options: &DialOptions,
         udp_silent: Option<watch::Receiver<bool>>,
-        stream_now: bool,
     ) -> Allocated {
         let refusal = std::sync::Mutex::new(None);
-        let carrier = Self::allocate_noting(options, udp_silent, stream_now, &refusal).await;
+        let carrier = Self::allocate_noting(options, udp_silent, &refusal).await;
         let refusal = refusal.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
         Allocated { refusal: if carrier.is_some() { None } else { refusal }, carrier }
     }
@@ -410,7 +406,6 @@ impl TurnCarrier {
     async fn allocate_noting(
         options: &DialOptions,
         udp_silent: Option<watch::Receiver<bool>>,
-        stream_now: bool,
         refusal: &std::sync::Mutex<Option<crate::egress::EgressError>>,
     ) -> Option<Self> {
         let silent_now = || udp_silent.as_ref().is_some_and(|silent| *silent.borrow());
@@ -465,10 +460,7 @@ impl TurnCarrier {
         }
         tokio::pin!(udp);
         let started = tokio::time::Instant::now();
-        // Relay first (a dial): the stream attempt runs beside UDP from the
-        // start, so a network that drops UDP has TLS ready by the time STUN
-        // has been silent long enough to tell.
-        let staggered = stream_attempt(if stream_now { Duration::ZERO } else { STREAM_STAGGER });
+        let staggered = stream_attempt(STREAM_STAGGER);
         tokio::pin!(staggered);
         tokio::select! {
             udp = &mut udp => match udp {
@@ -490,13 +482,9 @@ impl TurnCarrier {
                 // 250 ms (netlab proxy rows). Taken now; a direct path that
                 // works later still takes the link over (the upgrade probe).
                 Some((carrier, true)) => Some(carrier),
-                // UDP gets its grace, cut short once STUN has been silent.
-                Some((carrier, false)) => tokio::select! {
-                    udp = tokio::time::timeout(UDP_GRACE, &mut udp) => match udp {
-                        Ok(Some(udp)) => Some(udp),
-                        _ => Some(carrier),
-                    },
-                    () = until_silent(udp_silent.clone()) => Some(carrier),
+                Some((carrier, false)) => match tokio::time::timeout(UDP_GRACE, &mut udp).await {
+                    Ok(Some(udp)) => Some(udp),
+                    _ => Some(carrier),
                 },
                 None => udp.await,
             },
