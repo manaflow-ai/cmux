@@ -38,7 +38,14 @@ final class FileDropOverlayView: NSView {
     var lastHitTestLogSignature: String?
     var lastDragRouteLogSignatureByPhase: [String: String] = [:]
     weak var hitTestReferenceView: NSView?
-    var dragUpdateHitTest: (location: NSPoint, view: NSView?)?
+    /// Every point lookup one drag move asks for, kept for that move only.
+    /// `updateDragTarget` asks for the webview, terminal and pane target under
+    /// the pointer up to four times each; each portal answer walks all of the
+    /// window's terminals or browsers, so a move cost grew with pane count.
+    var dragMoveLookups: FileDropMoveLookups?
+    /// The drag's pasteboard types, read once per drag (`draggingSequenceNumber`),
+    /// not on every pointer move: they don't change while a drag is in flight.
+    var dragPasteboardTypes: (sequence: Int, types: [NSPasteboard.PasteboardType]?)?
 
     override var acceptsFirstResponder: Bool { false }
 

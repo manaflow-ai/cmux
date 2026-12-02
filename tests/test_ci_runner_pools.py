@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -90,6 +91,45 @@ class Declared(unittest.TestCase):
         self.assertEqual(runner_pools.load_pools()["linux"]["members"],
                          ["cmux-fleet-linux-x64", "cmux-freestyle-linux-x64", "blacksmith-4vcpu-ubuntu-2404",
                           "blacksmith-16vcpu-ubuntu-2404"])
+
+    def test_a_dead_macos_15_label_moves_its_pool_to_macos_26(self) -> None:
+        # 2026-11-28 ~12:50-14:35Z blacksmith-6vcpu-macos-15 started nothing for 104+ min (9-10 queued, oldest 99 min)
+        # while blacksmith-6vcpu-macos-26 ran 16; with one member the pool could not move. Owned Macs never join:
+        # fork pull request code reads this pool.
+        pools = runner_pools.load_pools()
+        self.assertEqual(runner_pools.members(pools["macos_15"]),
+                         ["blacksmith-6vcpu-macos-15", "blacksmith-6vcpu-macos-26"])
+        live, _ = runner_pools.reconcile({}, pools, dead_now=(), served_now=(), now=NOW)
+        self.assertEqual(live["macos_15"], "blacksmith-6vcpu-macos-15")
+        dead, lines = runner_pools.reconcile({}, pools, dead_now={"blacksmith-6vcpu-macos-15"}, served_now=(), now=NOW)
+        self.assertEqual(dead["macos_15"], "blacksmith-6vcpu-macos-26")
+        self.assertTrue(any("pools.macos_15:" in line and "blacksmith-6vcpu-macos-26" in line for line in lines), lines)
+
+    def test_a_bounded_pool_reader_accepts_every_member_it_can_run_on(self) -> None:
+        # main's readers bound the pool value with contains(fromJSON('[labels]'), pool) so a hand-set variable cannot
+        # send a job elsewhere. A list missing a member turns that member's failover back into the dead label
+        # (2026-11-28: every macos_15 reader listed only blacksmith-6vcpu-macos-15). A job that cannot run on a member
+        # is named here with its reason.
+        import re
+        narrower = {
+            # The SwiftPM manifest seeder pins the macOS 15 Xcode, which the macOS 26 image does not carry; its fork
+            # branch is macos-15 too.
+            ("seed-swiftpm-manifests.yml", "macos_15"): {"blacksmith-6vcpu-macos-15"},
+        }
+        pools = runner_pools.load_pools()
+        bounded = re.compile(r"contains\(fromJSON\('(\[[^']*\])'\), fromJSON\(vars\.RUNNER_POOLS(?: \|\| '\{\}')?\)\.(\w+)\)")
+        seen = 0
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            for listed, name in bounded.findall(path.read_text()):
+                if name not in pools:
+                    continue
+                if name != "macos_15":
+                    continue  # other pools' readers bound to sizes beside their members (ios-e2e's 12 vCPU)
+                listed = set(json.loads(listed))
+                seen += 1
+                want = narrower.get((path.name, name), set(runner_pools.members(pools[name])))
+                self.assertEqual(listed, want, f"{path.name}: pools.{name}")
+        self.assertGreater(seen, 0)
 
     def test_every_blacksmith_linux_size_has_its_own_pool(self) -> None:
         # Leo, 2026-10-28: "Where the f***ing are the generalized solution to all these problems that these
@@ -856,6 +896,129 @@ class Reconcile(unittest.TestCase):
         self.assertEqual(lines, [])
 
 
+class ProofByKind(unittest.TestCase):
+    """Coordinator's decision, 2026-11-26: "Proof depends on the label's kind: online runners for persistent labels,
+    a start seen recently for per-job labels like Freestyle and the owned VMs, and the vendor's signal for
+    Blacksmith." """
+
+    FREESTYLE = "cmux-freestyle-linux-x64"
+    GCP = "cmux-fleet-linux-x64"
+    MARK = dt.datetime(2026, 11, 26, 12, 51, 1, tzinfo=dt.timezone.utc)
+    # The pools as declared on 2026-11-26, Freestyle leading the 2, 4 and 8 vCPU ones, so these tests judge the proof
+    # rule, not whichever member .github/runners.json puts first today (cmux#59644 has since put GCP first).
+    POOLS = {
+        "linux": {"why": "x", "members": [FREESTYLE, GCP, "blacksmith-4vcpu-ubuntu-2404"]},
+        "linux_2": {"why": "x", "members": [FREESTYLE, GCP, "blacksmith-2vcpu-ubuntu-2404"]},
+        "linux_8": {"why": "x", "members": [FREESTYLE, GCP, "blacksmith-8vcpu-ubuntu-2404"]},
+        "linux_16": {"why": "x", "members": [GCP, "blacksmith-16vcpu-ubuntu-2404"]},
+        "linux_32": {"why": "x", "members": [GCP, "blacksmith-32vcpu-ubuntu-2404"]},
+    }
+    FREESTYLE_LED = ("linux", "linux_2", "linux_8")
+    GCP_LED = ("linux_16", "linux_32")
+
+    def setUp(self) -> None:
+        patcher = mock.patch.object(runner_pools, "load_pools", lambda *a, **k: copy.deepcopy(self.POOLS))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def snapshot(self, now, *, starts, pools=None):
+        snapshot = copy.deepcopy(RECORDED)
+        snapshot["generated_at"] = runner_pools.iso(now - dt.timedelta(minutes=2))
+        snapshot["pools"][self.FREESTYLE] = {"queued": 0, "running": 0, "reserved_queued": 0,
+                                             "oldest_queued_minutes": 0}
+        snapshot["pools"][self.GCP] = {"queued": 0, "running": 300, "reserved_queued": 0, "oldest_queued_minutes": 0,
+                                       "online": 400, "busy": 300, "idle": 100}
+        snapshot["pools"].update(pools or {})
+        snapshot["label_started"] = {label: runner_pools.iso(when) for label, when in starts.items()}
+        return snapshot
+
+    def step(self, current, now, snapshot):
+        pools = runner_pools.load_pools()
+        dead, started, _ = runner_pools.label_evidence(None, snapshot, now=now)
+        starts_now, online = runner_pools.owned_readings(snapshot, now=now)
+        value, lines = runner_pools.reconcile(
+            runner_pools.parse_value(runner_pools.render(current), pools)[0], pools, dead_now=dead,
+            served_now=started, now=now, covered=runner_pools.evidence_covers(None, snapshot, pools, now=now),
+            starts_now=starts_now, online=online)
+        return value, lines
+
+    def test_an_expired_full_mark_on_a_per_job_label_waits_for_a_start_after_the_mark(self) -> None:
+        # 2026-11-26: the full mark on Freestyle from 12:51:01Z expired at 13:27Z with its queue drained, and linux,
+        # linux_2 and linux_8 moved back onto it ("dead mark expired; it may take jobs again") with no start there
+        # since the mark. They now stay on the GCP label until a start after the mark, or for at most 2 hours.
+        fresh, _ = runner_pools.reconcile({}, runner_pools.load_pools(), dead_now=(), served_now=(), now=self.MARK)
+        current = {**fresh, **{name: self.GCP for name in self.FREESTYLE_LED},
+                   runner_pools.DEAD_KEY: {self.FREESTYLE: runner_pools.iso(self.MARK)}}
+        expiry = dt.datetime(2026, 11, 26, 13, 27, 2, tzinfo=dt.timezone.utc)
+        before_mark = {self.FREESTYLE: self.MARK - dt.timedelta(minutes=1), self.GCP: expiry - dt.timedelta(minutes=1)}
+        value, lines = self.step(current, expiry, self.snapshot(expiry, starts=before_mark))
+        self.assertIn(f"{self.FREESTYLE}: dead mark expired; it may take jobs again", lines)
+        for name in self.FREESTYLE_LED:
+            self.assertEqual(value[name], self.GCP, name)
+        self.assertEqual(value[runner_pools.PROOF_WAIT_KEY], {self.FREESTYLE: runner_pools.iso(self.MARK)})
+        self.assertNotIn(self.FREESTYLE, value[runner_pools.DEAD_KEY])
+        # A pass later with still no start: still passed over, the wait unchanged.
+        later = expiry + dt.timedelta(minutes=10)
+        held, _ = self.step(value, later, self.snapshot(later, starts=before_mark))
+        self.assertEqual(held["linux"], self.GCP)
+        self.assertEqual(held[runner_pools.PROOF_WAIT_KEY], {self.FREESTYLE: runner_pools.iso(self.MARK)})
+        # A start after the mark (a canary, a straggler) proves room: the pools lead with Freestyle again.
+        started = later + dt.timedelta(minutes=5)
+        proven, _ = self.step(held, started, self.snapshot(started, starts={
+            **before_mark, self.FREESTYLE: started - dt.timedelta(minutes=1)}))
+        for name in self.FREESTYLE_LED:
+            self.assertEqual(proven[name], self.FREESTYLE, name)
+        self.assertNotIn(runner_pools.PROOF_WAIT_KEY, proven)
+        # With no start at all, the wait ends 2 hours after the mark and the pools try Freestyle again.
+        capped_at = self.MARK + runner_pools.PROOF_WAIT_CAP + dt.timedelta(minutes=1)
+        retried, lines = self.step(held, capped_at, self.snapshot(capped_at, starts=before_mark))
+        for name in self.FREESTYLE_LED:
+            self.assertEqual(retried[name], self.FREESTYLE, name)
+        self.assertNotIn(runner_pools.PROOF_WAIT_KEY, retried)
+        self.assertTrue(any("trying it again" in line for line in lines), lines)
+
+    def test_a_pool_moves_onto_a_per_job_label_only_after_a_recent_start(self) -> None:
+        now = dt.datetime(2026, 11, 26, 14, 0, tzinfo=dt.timezone.utc)
+        current = {"linux": self.GCP, runner_pools.DEAD_KEY: {}}
+        stale = {self.FREESTYLE: now - dt.timedelta(minutes=45)}
+        value, lines = self.step(current, now, self.snapshot(now, starts=stale))
+        self.assertEqual(value["linux"], self.GCP)
+        self.assertTrue(any(line.startswith(f"pools.linux: {self.FREESTYLE} (runners register per job)")
+                            for line in lines), lines)
+        fresh = {self.FREESTYLE: now - dt.timedelta(minutes=10)}
+        value, _ = self.step(current, now, self.snapshot(now, starts=fresh))
+        self.assertEqual(value["linux"], self.FREESTYLE)
+        # A pool already on the label stays: an idle per-job label starts nothing, and the stall rule judges it.
+        kept, _ = self.step({"linux": self.FREESTYLE, runner_pools.DEAD_KEY: {}}, now, self.snapshot(now, starts=stale))
+        self.assertEqual(kept["linux"], self.FREESTYLE)
+        # Without a snapshot reading nothing is refused on a guess.
+        guessed, _ = runner_pools.reconcile(current, runner_pools.load_pools(), dead_now=(), served_now=(), now=now)
+        self.assertEqual(guessed["linux"], self.FREESTYLE)
+
+    def test_a_persistent_label_with_no_runner_online_is_refused(self) -> None:
+        # The dead-label test: a persistent label the roster shows with 0 runners online takes no pool.
+        now = dt.datetime(2026, 11, 26, 14, 0, tzinfo=dt.timezone.utc)
+        empty = {self.GCP: {"queued": 0, "running": 0, "reserved_queued": 0, "oldest_queued_minutes": 0,
+                            "online": 0, "busy": 0, "idle": 0}}
+        current = {name: self.GCP for name in self.GCP_LED}
+        current[runner_pools.DEAD_KEY] = {}
+        value, lines = self.step(current, now, self.snapshot(now, starts={}, pools=empty))
+        self.assertEqual(value["linux_16"], "blacksmith-16vcpu-ubuntu-2404")
+        self.assertEqual(value["linux_32"], "blacksmith-32vcpu-ubuntu-2404")
+        self.assertIn(f"pools.linux_16: {self.GCP} has no runner online; passed over", lines)
+        # Runners online again: the pools come back.
+        back, _ = self.step(value, now, self.snapshot(now, starts={}))
+        self.assertEqual(back["linux_16"], self.GCP)
+        # A start there in the last few minutes outweighs a zero count (a roster read that missed its group).
+        recent = {self.GCP: now - dt.timedelta(minutes=3)}
+        kept, _ = self.step(current, now, self.snapshot(now, starts=recent, pools=empty))
+        self.assertEqual(kept["linux_16"], self.GCP)
+        # An unread roster (no online count) refuses nothing.
+        unread = {self.GCP: {"queued": 0, "running": 0, "reserved_queued": 0, "oldest_queued_minutes": 0}}
+        kept, _ = self.step(current, now, self.snapshot(now, starts={}, pools=unread))
+        self.assertEqual(kept["linux_16"], self.GCP)
+
+
 class NeverHosted(unittest.TestCase):
     def test_a_non_hosted_pool_never_resolves_to_a_hosted_label(self) -> None:
         # Hosted runners are not in the declared set: whatever is dead, a pool not marked hosted
@@ -1411,7 +1574,8 @@ class RawLabelVars(unittest.TestCase):
         # CI_OVERFLOW_LINUX is the overflow switch (tests/test_ci_overflow_switch_routes.py): the watchdog sets it to
         # an overflow label or deletes it, and runner_pools never moves it.
         pattern = re.compile(r"vars\.([A-Z0-9_]+) \|\|")
-        linux = re.compile(r"blacksmith-\d+vcpu-ubuntu|RUNNER_POOLS\)\.(?:linux|promotion)")
+        # 'cmux-linux' too: Blacksmith Linux literals are retired (Leo, 2026-11-29), so the owned label is the fallback.
+        linux = re.compile(r"blacksmith-\d+vcpu-ubuntu|RUNNER_POOLS\)\.(?:linux|promotion)|'cmux-linux'")
         exempt = {*runner_pools.MIRRORS, runner_pools.VARIABLE, runner_pools.OVERFLOW_RECORD, "CI_OVERFLOW_LINUX"}
         found = set()
         for path in sorted((ROOT / ".github").rglob("*.y*ml")):
@@ -1697,6 +1861,8 @@ class FleetGates(unittest.TestCase):
         snapshot = self.snapshot(0)
         snapshot["pools"][gcp] = {"queued": 40, "running": 600, "reserved_queued": 0, "oldest_queued_minutes": 30,
                                   "idle": 0}
+        # A recent start on the rung: a per-job label takes a pool only with one (runner_pools.PER_JOB_PROOF).
+        snapshot["label_started"] = {RUNG: runner_pools.iso(NOW - dt.timedelta(minutes=5))}
         before = Main.Switch()
         self.assertEqual(runner_pools.main([], {}, api=Main.Api(snapshot), switch=before, now=NOW), 0)
         before_value = json.loads(dict(before.writes)["RUNNER_POOLS"])
@@ -1761,6 +1927,8 @@ class CutShare(unittest.TestCase):
         # GCP full (its own snapshot wait), so the pools would ride the rung but for its cut share.
         snapshot["pools"][gcp] = {"queued": 40, "running": 600, "reserved_queued": 0, "oldest_queued_minutes": 30,
                                   "idle": 0}
+        # A recent start on the rung: a per-job label takes a pool only with one (runner_pools.PER_JOB_PROOF).
+        snapshot["label_started"] = {RUNG: runner_pools.iso(NOW - dt.timedelta(minutes=5))}
         healthy = Main.Switch({runner_pools.FLEET_GATES_VARIABLE: json.dumps(cut_gates(NOW, 400, 20))})
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(runner_pools.main([], {}, api=Main.Api(snapshot), switch=healthy, now=NOW), 0)
@@ -1850,6 +2018,159 @@ class FastWatch(unittest.TestCase):
         self.assertLess(names.index(watch["name"]), names.index("End this run's stuck probe"))
         # The watch's 9 min still fits the job's limit beside its probe and pass.
         self.assertGreaterEqual(job["timeout-minutes"], 30)
+
+
+class SlowSpill(unittest.TestCase):
+    """A Blacksmith macOS label that starts jobs, but slowly, spills its pool to the next member with headroom
+    (runner_pools.slow_waits(), spill_target()). The loads are the janitor's 2026-11-28 snapshots."""
+    M15, M26, M26L = "blacksmith-6vcpu-macos-15", "blacksmith-6vcpu-macos-26", "blacksmith-12vcpu-macos-26"
+    POOLS = {"macos_15": {"why": "x", "members": [M15, M26]}, "macos_26": {"why": "x", "members": [M26]}}
+
+    def snapshot(self, m15, m26, *, at=NOW - dt.timedelta(minutes=1), **extra):
+        load = lambda q, o: {"queued": q, "running": 1, "reserved_queued": 0, "oldest_queued_minutes": o}
+        return dict({"generated_at": runner_pools.iso(at), "truncated": False, "label_started": {},
+                     "pools": {self.M15: load(*m15), self.M26: load(*m26), self.M26L: load(4, 15)}}, **extra)
+
+    def step(self, current, snapshot, now=NOW):
+        waits = runner_pools.slow_waits(snapshot, now=now)
+        return runner_pools.reconcile(current, self.POOLS, dead_now=(), served_now=(), now=now, waits=waits)
+
+    def test_a_slow_label_spills_to_a_next_member_with_headroom(self) -> None:
+        # 11-28T14:51Z: macOS 15 8 queued, oldest 118 min; macOS 26 2 queued, oldest 0.
+        value, lines = self.step({}, self.snapshot((8, 118), (2, 0)))
+        self.assertEqual(value["macos_15"], self.M26)
+        self.assertEqual(value["macos_26"], self.M26)
+        self.assertEqual(value[runner_pools.SLOW_KEY], {self.M15: runner_pools.iso(NOW)})
+        self.assertTrue(any("spilling to" in line for line in lines), lines)
+
+    def test_no_spill_onto_a_busy_next_member(self) -> None:
+        # 11-28T14:23Z: macOS 15 oldest 100 min, but macOS 26 oldest 28: moving there starves its 12 vCPU sibling.
+        value, lines = self.step({}, self.snapshot((11, 100), (19, 28)))
+        self.assertEqual(value["macos_15"], self.M15)
+        self.assertIn(self.M15, value[runner_pools.SLOW_KEY])
+        self.assertTrue(any("no headroom" in line for line in lines), lines)
+        # Under half the bound starts a spill; between half and all of it only keeps one.
+        half = runner_pools.SLOW_SPILL_MINUTES / 2
+        value, _ = self.step({}, self.snapshot((11, 100), (3, half)))
+        self.assertEqual(value["macos_15"], self.M15)
+        spilled, _ = self.step({}, self.snapshot((11, 100), (3, 0)))
+        kept, _ = self.step(spilled, self.snapshot((11, 100), (3, half)))
+        self.assertEqual(kept["macos_15"], self.M26)
+        back, _ = self.step(spilled, self.snapshot((11, 100), (3, runner_pools.SLOW_SPILL_MINUTES)))
+        self.assertEqual(back["macos_15"], self.M15)
+
+    def test_a_wait_under_the_bound_or_nothing_queued_is_not_slow(self) -> None:
+        for m15 in ((3, runner_pools.SLOW_SPILL_MINUTES - 1), (0, 154)):
+            value, _ = self.step({}, self.snapshot(m15, (2, 0)))
+            self.assertEqual(value["macos_15"], self.M15, m15)
+            self.assertNotIn(runner_pools.SLOW_KEY, value)
+
+    def test_the_pool_moves_back_when_the_queue_clears(self) -> None:
+        spilled, _ = self.step({}, self.snapshot((8, 118), (2, 0)))
+        # Still past half the bound: the mark holds, so a queue draining by one start does not flap the pool.
+        held, _ = self.step(spilled, self.snapshot((4, runner_pools.SLOW_SPILL_MINUTES / 2), (2, 0)))
+        self.assertEqual(held["macos_15"], self.M26)
+        # 11-28T16:15Z: macOS 15 drained (0 queued).
+        back, lines = self.step(held, self.snapshot((0, 0), (16, 27)))
+        self.assertEqual(back["macos_15"], self.M15)
+        self.assertNotIn(self.M15, back[runner_pools.SLOW_KEY])
+        self.assertTrue(any("queue cleared" in line for line in lines), lines)
+
+    def test_no_fresh_complete_snapshot_keeps_the_state(self) -> None:
+        spilled, _ = self.step({}, self.snapshot((8, 118), (2, 0)))
+        stale = self.snapshot((0, 0), (2, 0), at=NOW - runner_pools.SNAPSHOT_MAX_AGE - dt.timedelta(minutes=5))
+        truncated = self.snapshot((0, 0), (2, 0), truncated=True, listed=10, total=400)
+        for snapshot in (None, stale, truncated, {"generated_at": "nope"}):
+            self.assertIsNone(runner_pools.slow_waits(snapshot, now=NOW))
+            kept, lines = self.step(spilled, snapshot)
+            self.assertEqual(kept["macos_15"], self.M26, snapshot)
+            self.assertEqual(kept[runner_pools.SLOW_KEY], spilled[runner_pools.SLOW_KEY])
+            self.assertTrue(any("slow marks kept" in line for line in lines), lines)
+            # A pool not yet spilled never spills on missing data.
+            unspilled = dict(spilled, macos_15=self.M15)
+            self.assertEqual(self.step(unspilled, snapshot)[0]["macos_15"], self.M15)
+
+    def test_the_mark_round_trips_and_a_bad_one_is_dropped(self) -> None:
+        spilled, _ = self.step({}, self.snapshot((8, 118), (2, 0)))
+        parsed, dropped = runner_pools.parse_value(runner_pools.render(spilled), self.POOLS)
+        self.assertEqual(parsed[runner_pools.SLOW_KEY], spilled[runner_pools.SLOW_KEY])
+        self.assertEqual(dropped, [])
+        bad = dict(spilled, **{runner_pools.SLOW_KEY: {"blacksmith-4vcpu-ubuntu-2404": runner_pools.iso(NOW),
+                                                        self.M15: "x"}})
+        parsed, dropped = runner_pools.parse_value(json.dumps(bad), self.POOLS)
+        self.assertNotIn(runner_pools.SLOW_KEY, parsed)
+        self.assertEqual(len(dropped), 1)
+
+    def test_the_declared_macos_15_pool_spills_to_macos_26_and_swift_package_tests_stays_on_15(self) -> None:
+        pools = runner_pools.load_pools()
+        self.assertEqual(pools["macos_15"]["members"][:2], [self.M15, self.M26])
+        value, _ = runner_pools.reconcile({}, pools, dead_now=(), served_now=(), now=NOW,
+                                          waits=runner_pools.slow_waits(self.snapshot((8, 118), (2, 0)), now=NOW))
+        self.assertEqual(value["macos_15"], self.M26)
+        # Zig 0.15.2 cannot link the Ghostty helper on macOS 26, so swift-package-tests names the label, not the pool.
+        job = yaml.safe_load((ROOT / ".github/workflows/ci-macos.yml").read_text())["jobs"]["swift-package-tests"]
+        self.assertNotIn("RUNNER_POOLS", job["runs-on"])
+        self.assertTrue(job["runs-on"].endswith("|| 'blacksmith-6vcpu-macos-15') }}"), job["runs-on"])
+
+    def test_main_spills_and_a_failed_snapshot_read_keeps_the_spill(self) -> None:
+        class Refused:
+            def snapshot(self, *, now):
+                raise RuntimeError("HTTP 403: API rate limit exceeded")
+        switch = Main.Switch()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(runner_pools.main([], {}, api=Main.Api(self.snapshot((8, 118), (2, 0))),
+                                               switch=switch, now=NOW), 0)
+        raw = dict(switch.writes)["RUNNER_POOLS"]
+        self.assertEqual(json.loads(raw)["macos_15"], self.M26)
+        again = Main.Switch()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(runner_pools.main([], {"RUNNER_POOLS": raw}, api=Refused(), switch=again, now=NOW), 0)
+        self.assertNotIn("RUNNER_POOLS", dict(again.writes))
+        self.assertIn("slow marks kept", out.getvalue())
+
+
+class SlowSpillReplay(unittest.TestCase):
+    """The data behind SLOW_SPILL_MINUTES (cmux#65148): 29 janitor snapshots, 2026-11-27 18:17Z to 11-28 16:15Z,
+    replayed through reconcile() by scripts/ci/macos_pool_replay.py. A change to the slow rule that moves these
+    numbers must restate them here and in the rule's comment."""
+
+    def setUp(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import macos_pool_replay
+        self.replay = macos_pool_replay
+        self.data = macos_pool_replay.load()
+
+    def test_the_fixture_holds_no_runner_names_or_other_labels(self) -> None:
+        self.assertEqual(len(self.data["snapshots"]), 29)
+        for snapshot in self.data["snapshots"]:
+            self.assertNotIn("running", snapshot)
+            for label in snapshot["pools"]:
+                self.assertRegex(label, runner_pools.SLOW_SPILL)
+
+    def test_the_fixture_pool_is_the_declared_macos_15_pool(self) -> None:
+        declared = runner_pools.members(runner_pools.load_pools()["macos_15"])
+        self.assertEqual(self.data["pools"]["macos_15"]["members"], declared)
+
+    def test_the_bound_brings_the_median_swift_check_wait_under_10_min(self) -> None:
+        result = self.replay.replay(self.data["snapshots"], self.data["pools"], runner_pools.SLOW_SPILL_MINUTES)
+        self.assertEqual(runner_pools.SLOW_SPILL_MINUTES, 20.0)
+        self.assertEqual((result["spilled"], result["median_before"], result["median_after"]), (11, 21.0, 3.0))
+        self.assertLess(result["median_after"], 10)
+        self.assertEqual((round(result["mean_before"]), round(result["mean_after"])), (38, 15))
+
+    def test_a_spill_lands_only_on_macos_26_under_10_min(self) -> None:
+        result = self.replay.replay(self.data["snapshots"], self.data["pools"], 20.0)
+        previous = None
+        for row in result["rows"]:
+            if row["chosen"] == self.replay.OTHER and previous != self.replay.OTHER:
+                self.assertLess(row["other"], 10, row)
+            previous = row["chosen"]
+
+    def test_the_replay_leaves_the_module_bound_unchanged(self) -> None:
+        self.replay.replay(self.data["snapshots"], self.data["pools"], 30.0)
+        self.assertEqual(runner_pools.SLOW_SPILL_MINUTES, 20.0)
+
 
 if __name__ == "__main__":
     unittest.main()

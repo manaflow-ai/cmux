@@ -11,8 +11,16 @@ name: GITHUB_TOKEN budget sampler
 # reads (its reset time). Each reads GET /rate_limit, which costs nothing,
 # every 5 seconds until the window ends, and uploads the series as CSV.
 # Matching the series against the Actions run and job timeline attributes
-# the drain to workflows. Manual dispatch only; nothing else starts it.
+# the drain to workflows.
+#
+# Every hour at :07 one sampler reads for 58 minutes, so each bucket hour has
+# a series and a summary line (peak used, minutes until 0 left, minutes at 0,
+# spend in the first 5 minutes after reset): the before/after number for
+# every cut to the budget. Manual dispatch still starts the four-slot matrix
+# for a chosen window.
 on:
+  schedule:
+    - cron: '7 * * * *'
   workflow_dispatch:
     inputs:
       minutes:
@@ -28,8 +36,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   sample:
@@ -37,8 +45,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        slot: [a, b, c, d]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: reads only the free rate_limit endpoint with the job's token
+        slot: ${{ fromJSON(github.event_name == 'schedule' && '["a"]' || '["a", "b", "c", "d"]') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: reads only the free rate_limit endpoint with the job's token
     timeout-minutes: 130
     permissions:
       contents: read
@@ -52,9 +60,17 @@ jobs:
       - name: Sample the budget
         env:
           GH_TOKEN: ${{ github.token }}
-          MINUTES: ${{ inputs.minutes }}
+          MINUTES: ${{ inputs.minutes || '58' }}
           SLOT: ${{ matrix.slot }}
         run: python3 scripts/ci/token_budget_sampler.py sample --minutes "$MINUTES" --out "$RUNNER_TEMP/budget-$SLOT.csv"
+      - name: Summarize each bucket hour
+        if: always()
+        env:
+          SLOT: ${{ matrix.slot }}
+        run: |
+          if [ -s "$RUNNER_TEMP/budget-$SLOT.csv" ]; then
+            python3 scripts/ci/token_budget_sampler.py summary "$RUNNER_TEMP/budget-$SLOT.csv" || true
+          fi
       - name: Upload the series
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

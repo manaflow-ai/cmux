@@ -3,11 +3,15 @@ name: Storage maintenance
 # One entry point for storage hygiene. Every job keeps its own credentials,
 # permissions and main-only guard. A dispatch selects one task; the weekly
 # schedule runs both the read-only census and the PR media cleanup.
+# The cache prune runs hourly. The superseded-build prune runs every 3 h: 07:53 is
+# its one cold pass (it writes and publishes the cold queue); the other seven
+# passes only delete what is already past its floor and never touch cold-queue/.
 on:
   schedule:
     - cron: "37 * * * *"
-    - cron: "23 5 * * *"
+    - cron: "23 * * * *"
     - cron: "53 7 * * *"
+    - cron: "53 1,4,10,13,16,19,22 * * *"
     - cron: "41 6 * * 1"
   workflow_dispatch:
     inputs:
@@ -36,8 +40,8 @@ on:
 permissions: {}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   actions-artifacts:
@@ -72,7 +76,7 @@ jobs:
   r2-cache:
     name: Prune expired cache archives
     # The bucket credentials only ever run main's copy of this script.
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '23 5 * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-cache')) }}
+    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '23 * * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-cache')) }}
     concurrency:
       group: r2-cache-prune
       cancel-in-progress: false
@@ -104,12 +108,13 @@ jobs:
   r2-binaries:
     name: Prune superseded branch builds
     # The bucket credentials only ever run main's copy of this script.
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '53 7 * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-binaries')) }}
+    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && (github.event.schedule == '53 7 * * *' || github.event.schedule == '53 1,4,10,13,16,19,22 * * *')) || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-binaries')) }}
     concurrency:
       group: r2-binaries-prune
       cancel-in-progress: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
-    timeout-minutes: 75
+    # The pins step may wait up to an hour for a rate-limit reset; the prune keeps its own time after it.
+    timeout-minutes: 120
     environment: artifacts
     permissions:
       contents: read
@@ -144,9 +149,34 @@ jobs:
       - name: Trunk commits, pins and windows
         env:
           GH_TOKEN: ${{ github.token }}
+          # Run 46240257631 (2026-11-29 07:59Z): the repository's GITHUB_TOKEN hour read 5000 used, 0 left, reset
+          # 08:55:30Z; the job's 900 s cap ran out at 08:14 and `gh release view` failed, so the day's prune did
+          # not run. This job runs once a day and a reset is at most an hour away: wait it out.
+          GH_BUDGET_WAIT_MAX_SECONDS: "3600"
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # The GitHub API reads come first, while the job's share of the hour is freshest: on a
+          # runner without the local git mirror the `git log -p` below took 14 minutes, and by then
+          # the shared GITHUB_TOKEN hour was spent (run 46240257631: core 0 left at 08:14Z, reset 08:55Z).
+          gh release view cmux-next-dev --repo "$REPOSITORY" --json targetCommitish --jq .targetCommitish \
+            > "$RUNNER_TEMP/release-target.txt"
+          # One "depth head" line per nightly or nightly-next build still on its release: the build
+          # number is the run id and attempt, and the resolver searched 50 commits.
+          # Classic nightlies download their bundled build's Linux SSH payloads at runtime too.
+          # Their resolver bundles the newest published cmux-tui commit in the head's history,
+          # which can lie far behind it, so they get the release tags' depth.
+          : > "$RUNNER_TEMP/nightly-heads.txt"
+          for release in nightly-next nightly; do
+            depth=64
+            if [ "$release" = nightly ]; then depth=500; fi
+            gh release view "$release" --repo "$REPOSITORY" --json assets --jq '.assets[].name' |
+              sed -nE 's/^cmux-nightly(-next)?-macos-[a-z0-9_]+-([0-9]{3,})\.dmg$/\2/p' | sort -u |
+              while read -r build; do
+                head_sha="$(gh api "repos/$REPOSITORY/actions/runs/$((build / 100))" --jq .head_sha)"
+                echo "$depth $head_sha"
+              done >> "$RUNNER_TEMP/nightly-heads.txt"
+          done
           # The repository is public: the blobless fetch and lazy blob reads need no token.
           git fetch --quiet --filter=blob:none origin \
             "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next" \
@@ -160,10 +190,9 @@ jobs:
             git log -p --format= origin/main origin/feat-cmux-next -- \
               scripts/cmux-next/cmux-tui.pin images/cmux-vm/inputs.lock.json web/services/vms/images/manifest.json
             git for-each-ref refs/tags --format='%(objectname) %(*objectname)'
-            gh release view cmux-next-dev --repo "$REPOSITORY" --json targetCommitish --jq .targetCommitish
+            cat "$RUNNER_TEMP/release-target.txt"
           } > "$RUNNER_TEMP/pins.txt"
-          # One window per tip (what the app resolvers pick) and per nightly or nightly-next build
-          # still on its release: the build number is the run id and attempt, and the resolver searched 50 commits.
+          # One window per tip (what the app resolvers pick) and per nightly or nightly-next build.
           {
             for tip in origin/main origin/feat-cmux-next origin/nightly-next; do
               git rev-list --max-count=5000 "$tip" | paste -sd' '
@@ -172,19 +201,9 @@ jobs:
             git for-each-ref 'refs/tags/v*' --format='%(objectname)' | while read -r tag; do
               git rev-list --max-count=500 "$tag" | paste -sd' '
             done
-            # Classic nightlies download their bundled build's Linux SSH payloads at runtime too.
-            # Their resolver bundles the newest published cmux-tui commit in the head's history,
-            # which can lie far behind it, so they get the release tags' depth.
-            for release in nightly-next nightly; do
-              depth=64
-              if [ "$release" = nightly ]; then depth=500; fi
-              gh release view "$release" --repo "$REPOSITORY" --json assets --jq '.assets[].name' |
-                sed -nE 's/^cmux-nightly(-next)?-macos-[a-z0-9_]+-([0-9]{3,})\.dmg$/\2/p' | sort -u |
-                while read -r build; do
-                  head_sha="$(gh api "repos/$REPOSITORY/actions/runs/$((build / 100))" --jq .head_sha)"
-                  git rev-list --max-count="$depth" "$head_sha" | paste -sd' '
-                done
-            done
+            while read -r depth head_sha; do
+              git rev-list --max-count="$depth" "$head_sha" | paste -sd' '
+            done < "$RUNNER_TEMP/nightly-heads.txt"
           } > "$RUNNER_TEMP/windows.txt"
           wc -l < "$RUNNER_TEMP/windows.txt"
 
@@ -196,19 +215,23 @@ jobs:
           # A dispatch decides by its input alone; the variable governs scheduled runs.
           PRUNE_DELETE: ${{ ((github.event_name == 'workflow_dispatch' && inputs.delete) || (github.event_name == 'schedule' && vars.R2_BINARIES_PRUNE_DELETE == '1')) && 'true' || 'false' }}
           COLD_CERT: .github/cold-tier/cmux-lawrence-cold-recipient.crt
+          # Only the daily 07:53 pass and a dispatch queue cold copies: the 3-hourly passes leave
+          # the queue the cold host is working from alone.
+          COLD_PASS: ${{ github.event.schedule != '53 1,4,10,13,16,19,22 * * *' && 'true' || 'false' }}
         run: |
           set -euo pipefail
           args=(--endpoint-url "$R2_ENDPOINT" --trunk-commits "$RUNNER_TEMP/trunk-commits.txt"
                 --pin-file "$RUNNER_TEMP/pins.txt" --windows "$RUNNER_TEMP/windows.txt")
           if [ "$PRUNE_DELETE" = true ]; then args+=(--delete); fi
           # Cold copies need the host's certificate to encrypt the presigned deletes to.
-          if [ -f "$COLD_CERT" ]; then args+=(--cold-out "$RUNNER_TEMP/cold"); fi
+          if [ "$COLD_PASS" = true ] && [ -f "$COLD_CERT" ]; then args+=(--cold-out "$RUNNER_TEMP/cold"); fi
           python3 scripts/ci/cmux_binaries_prune.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Publish the cold queue
         # Always: a run that queues nothing (dry run, deletes switched off, a failure) must replace
         # the last queue, or the host keeps deleting from it for days.
-        if: ${{ always() && hashFiles('.github/cold-tier/cmux-lawrence-cold-recipient.crt') != '' }}
+        # The 3-hourly passes never publish: an empty queue from one would wipe the daily queue.
+        if: ${{ always() && github.event.schedule != '53 1,4,10,13,16,19,22 * * *' && hashFiles('.github/cold-tier/cmux-lawrence-cold-recipient.crt') != '' }}
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
@@ -374,4 +397,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           args=()
           if [ "$PRUNE_APPLY" = true ]; then args+=(--apply); fi
-          python3 scripts/ci/prune_pr_media.py "${args[@]}"
+          python3 scripts/ci/prune_pr_media.py ${args[@]+"${args[@]}"}

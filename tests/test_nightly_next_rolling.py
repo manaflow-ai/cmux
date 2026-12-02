@@ -278,7 +278,7 @@ class OneStartPerWindowTests(unittest.TestCase):
         self.assertIn("started 4 of 10 min ago", reason)
 
     def test_a_window_old_start_still_waits_while_it_builds(self):
-        start = run(31, 12, head_sha=HEAD)
+        start = run(31, 4, head_sha=HEAD)
         go, reason = rolling.decide(NOW, head=HEAD, head_runs=[start], jobs_of=lambda r: BUILDING, promotions=[],
                                     oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=24)), starts=[start])
         self.assertFalse(go, reason)
@@ -286,7 +286,7 @@ class OneStartPerWindowTests(unittest.TestCase):
         go, reason = rolling.decide(NOW, head=HEAD, head_runs=[done], jobs_of=lambda r: [], promotions=[],
                                     oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=24)), starts=[done])
         self.assertFalse(go, "a finish inside the even cadence waits for the start that is due")
-        self.assertIn("due in 8 min", reason)
+        self.assertIn("due in 6 min", reason)
         go, reason = rolling.decide(NOW, head=HEAD, head_runs=[done], jobs_of=lambda r: [], promotions=[],
                                     oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=24)), starts=[done],
                                     cadence_minutes=0)
@@ -432,18 +432,18 @@ class EvenCadenceTests(unittest.TestCase):
                               oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=30)) if waiting else None,
                               starts=starts, slots=slots, cadence_minutes=cadence)
 
-    def test_the_default_cadence_is_twenty_minutes(self):
-        self.assertEqual(rolling.CADENCE_MINUTES, 20.0)
+    def test_the_default_cadence_is_ten_minutes(self):
+        self.assertEqual(rolling.CADENCE_MINUTES, 10.0)
 
     def test_nothing_building_inside_the_cadence_waits_and_says_when(self):
         """2026-11-25 01:03/01:04Z: a build that left its slot at once let a second start a minute later."""
         go, reason = self.decide([run(50, 6, status="completed", head_sha=HEAD)])
         self.assertFalse(go, reason)
-        self.assertIn("started 6 of 20 min ago (even cadence)", reason)
-        self.assertIn("due in 14 min", reason)
+        self.assertIn("started 6 of 10 min ago (even cadence)", reason)
+        self.assertIn("due in 4 min", reason)
 
     def test_a_gap_longer_than_the_cadence_promotes_at_once(self):
-        go, reason = self.decide([run(51, 21, status="completed", head_sha=HEAD)])
+        go, reason = self.decide([run(51, 11, status="completed", head_sha=HEAD)])
         self.assertTrue(go, reason)
         self.assertIn("nothing is building", reason)
 
@@ -460,20 +460,20 @@ class EvenCadenceTests(unittest.TestCase):
         self.assertFalse(go, reason)
 
     def test_a_free_second_slot_waits_for_the_cadence_too(self):
-        go, reason = self.decide([run(55, 18, head_sha=HEAD)], jobs=ONE_BUILDING, slots=2)
+        go, reason = self.decide([run(55, 8, head_sha=HEAD)], jobs=ONE_BUILDING, slots=2)
         self.assertFalse(go, reason)
-        self.assertIn("1 of 2 nightly-next slots busy, and the newest build started 18 of 20", reason)
+        self.assertIn("1 of 2 nightly-next slots busy, and the newest build started 8 of", reason)
         self.assertTrue(self.decide([run(56, 22, head_sha=HEAD)], jobs=ONE_BUILDING, slots=2)[0])
 
     def test_zero_is_the_rule_before_it(self):
         self.assertTrue(self.decide([run(57, 6, status="completed", head_sha=HEAD)], cadence=0)[0])
 
     def test_a_failed_read_inside_the_cadence_waits(self):
-        api = api_for(compare("ahead", [(WAITING, 30)]), runs=[run(58, 12, status="completed", head_sha=HEAD)])
+        api = api_for(compare("ahead", [(WAITING, 30)]), runs=[run(58, 7, status="completed", head_sha=HEAD)])
         api.routes["event=workflow_dispatch"] = OSError("502")
         go, reason = rolling.evaluate(NOW, "o/r", TIP, api=api)
         self.assertFalse(go, reason)
-        self.assertIn("even cadence", reason)
+        self.assertIn("started 7 of 10 min ago", reason)
 
     def test_main_reads_the_cadence_from_the_variable(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -526,7 +526,7 @@ class EvenCadenceTests(unittest.TestCase):
             nxt = [t for t in landings if t > now]
             now = min([now + dt.timedelta(minutes=5)] + nxt[:1])
         gaps = [(b[0] - a[0]).total_seconds() / 60 for a, b in zip(started, started[1:])]
-        self.assertGreaterEqual(min(gaps), 20.0)
+        self.assertGreaterEqual(min(gaps), rolling.CADENCE_MINUTES)
         self.assertEqual(started[-1][1], landings[-1], "the newest push wins")
         measured_gaps = [(b - a).total_seconds() / 60 for a, b in zip(landings, landings[1:])]
         self.assertEqual(sum(g < 10 for g in measured_gaps), 2, "measured: 01:03/01:04 and 04:03/04:04")
@@ -728,6 +728,29 @@ class SlotCapTests(unittest.TestCase):
             self.assertFalse(go, reason)
             self.assertIn("a second pending run would replace it", reason)
 
+    def test_superseded_pending_push_run_holds_nothing(self):
+        """2026-11-30 (tick 46523052191): push run 46511828638 of 0df778f waited at nightly-next-one with no
+        runner for an hour after dispatch run 46513535192 published 0df778f, and the rule waited on it: nightly-next
+        stood still. A pending run whose head is already in the feed holds nothing; one whose head is not still does."""
+        pending = (run(2, 70, head_sha=HEAD), ONE_PENDING)
+        runs, jobs = [pending[0]], {2: pending[1]}
+        go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: jobs[r["id"]], promotions=[],
+                                    oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=60)), starts=runs, slots=2,
+                                    published={HEAD.lower()})
+        self.assertTrue(go, reason)
+        with self.subTest("unpublished head: still holds"):
+            self.assertFalse(self.decide([pending], 2)[0])
+        with self.subTest("nothing waits: no promotion"):
+            go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: jobs[r["id"]], promotions=[],
+                                        oldest_waiting=None, starts=runs, slots=2, published={HEAD.lower()})
+            self.assertFalse(go, reason)
+        with self.subTest("a started nightly-next-one of a published head still holds"):
+            busy = {2: ONE_BUILDING}
+            go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: busy[r["id"]], promotions=[],
+                                        oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=60)), starts=runs, slots=1,
+                                        published={HEAD.lower()})
+            self.assertFalse(go, reason)
+
     def test_cap_2_a_pending_run_alone_waits(self):
         """A run whose nightly-next-one waits (on a group or a runner) is the one pending run: never a second."""
         for name, jobs in (("job pending", ONE_PENDING), ("set-up still running", SET_UP),
@@ -760,6 +783,23 @@ class SlotCapTests(unittest.TestCase):
                         self.assertIn("ignoring the retry", reason)
             with self.subTest(slots=slots, stage="pending run, no jobs"):
                 go, reason = self.decide([({**retry, "status": "pending"}, [])], slots)
+                self.assertFalse(go, reason)
+
+    def test_a_head_retry_beside_a_run_past_its_slot_yields(self):
+        """2026-11-29: push run 46214298365 of b9665b95 left nightly-next-one's slot at 02:25 and ran its tail to
+        02:33. Tick 46215681987 at 02:27 saw it beside the head's retry 46215755555 (in resolve), so the retry was
+        not the lone open run: it read the retry as building and promoted nothing; no nightly built 02:25-02:55.
+        A run whose nightly-next-one finished holds nothing, so the retry is skipped as if it were alone."""
+        retry = run(2, 1, head_sha=HEAD, event="workflow_dispatch", display_title="Retry nightly-next (1 of 2)")
+        done = (run(1, 30, head_sha="c" * 40), [*one_job("completed", minutes_ago=2),
+                                                job("generate-nightly-deltas (arm64)", "in_progress", 2, "mac")])
+        for slots in (1, 2):
+            with self.subTest(slots=slots):
+                go, reason = self.decide([done, (retry, SET_UP)], slots)
+                self.assertTrue(go, reason)
+                self.assertIn("ignoring the retry", reason)
+            with self.subTest(slots=slots, beside="a run still building holds as before"):
+                go, reason = self.decide([(run(1, 30, head_sha="c" * 40), ONE_BUILDING), (retry, SET_UP)], slots)
                 self.assertFalse(go, reason)
 
     def test_split_job_group_does_not_gain_a_second_signer_slot(self):
@@ -1058,6 +1098,117 @@ class GhApiNoTokenAndSecondaryWaitTests(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("api=production_api", text)
         self.assertIn("anonymous=public_get, sleep=time.sleep", text)
+
+
+FAKE_GH = """#!/usr/bin/env bash
+# gh api PATH, answered from the test's files; anything else is a refused read.
+case "$2" in
+  *branch=nightly-next*) cat "$FIXTURES/pushes.json" ;;
+  *branch=main*) cat "$FIXTURES/promotions.json" ;;
+  */jobs\\?*) echo '{"jobs": []}' ;;
+  *) echo "unexpected gh $*" >&2; exit 1 ;;
+esac
+"""
+
+
+class DivergedPromotionTests(unittest.TestCase):
+    """2026-12-02: the tick requested 5a182f9b and then 30f11258, commits on a line that does not hold nightly-next
+    (46b722f5, then 5085b3e0); main's promote job refused each ("not an ancestor of ... (compare status diverged);
+    nothing promoted"). The refused promotion still read as a build start ("a build started 30 s ago ... waits for it
+    to finish"), so the next tick promoted nothing either (ticks 46902259384, 46904769622, 46905865539, 46909574752).
+
+    The rule as the tick runs it: the script on the command line, in a checkout shaped like that history (nightly-next
+    N on the second parent's line of a merge whose first parent's line does not hold it), nightly-next read with git
+    ls-remote, the runs from gh. The last build started an hour ago and nothing is building."""
+
+    def git(self, *args: str, when: float | None = None) -> str:
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t"}
+        if when is not None:
+            env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = self.stamp(when)
+        return subprocess.run(["git", "-C", str(self.repo), "-c", "commit.gpgsign=false", *args],
+                              check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+    def stamp(self, minutes_ago: float) -> str:
+        return (self.now - dt.timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def commit(self, name: str, minutes_ago: float) -> str:
+        self.git("commit", "-q", "--allow-empty", "-m", name, when=minutes_ago)
+        return self.git("rev-parse", "HEAD")
+
+    def setUp(self):
+        # One clock for the fixtures and the rule (--now): a promotion 30 s old stays 30 s old however slow the run.
+        self.now = dt.datetime(2026, 12, 2, 15, 0, tzinfo=dt.timezone.utc)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.tmp = Path(scratch.name)
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "feat-cmux-next")
+        base = self.commit("B", 120)
+        self.head = self.commit("N", 100)  # nightly-next
+        self.git("checkout", "-q", "-b", "side", base)
+        self.diverged = self.commit("S1", 90)  # published, but its line does not hold nightly-next
+        self.git("checkout", "-q", "feat-cmux-next")
+        self.ahead = self.commit("O1", 80)  # fast-forwards from nightly-next
+        self.git("checkout", "-q", "side")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge origin/feat-cmux-next into feat-cmux-next", self.ahead, when=70)
+        self.tip = self.commit("T", 60)
+        server = self.tmp / "server"
+        (server / "example").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "--bare", str(server / "example/repo")], check=True)
+        self.git("push", "-q", str(server / "example/repo"), f"{self.head}:refs/heads/nightly-next")
+        self.server = server
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        (self.bin / "gh").write_text(FAKE_GH)
+        (self.bin / "gh").chmod(0o755)
+        (self.tmp / "pushes.json").write_text(json.dumps({"workflow_runs": [{
+            "id": 1, "event": "push", "head_branch": "nightly-next", "head_sha": self.head, "status": "completed",
+            "conclusion": "success", "created_at": self.stamp(60), "display_title": "N",
+            "html_url": "https://github.com/example/repo/actions/runs/1"}]}))
+
+    def tick(self, target: str, seconds_ago: float, status: str, conclusion: str | None) -> tuple[bool, str]:
+        """The rule's answer the moment after a promotion of `target` was dispatched."""
+        (self.tmp / "promotions.json").write_text(json.dumps({"workflow_runs": [{
+            "id": 2, "event": "workflow_dispatch", "head_branch": "main", "head_sha": "f" * 40, "status": status,
+            "conclusion": conclusion, "created_at": self.stamp(seconds_ago / 60),
+            "display_title": f"Promote nightly-next to tick:{target}",
+            "html_url": "https://github.com/example/repo/actions/runs/2"}]}))
+        out = self.tmp / "out"
+        out.write_text("")
+        env = {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "HOME": str(self.tmp),
+               "GITHUB_OUTPUT": str(out), "GITHUB_SERVER_URL": str(self.server), "FIXTURES": str(self.tmp),
+               "GIT_TERMINAL_PROMPT": "0"}
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo", "example/repo", "--tip", self.tip, "--window-minutes", "5",
+             "--cadence-minutes", "10", "--slots", "1", "--now", self.now.isoformat()],
+            cwd=self.repo, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        answer = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+        return answer.get("go") == "true", answer.get("reason", "") + "\n" + result.stdout
+
+    def test_a_promotion_refused_as_diverged_does_not_hold_the_next_tick(self):
+        go, reason = self.tick(self.diverged, 30, "completed", "failure")
+        self.assertTrue(go, reason)
+        self.assertIn("nothing is building nightly-next", reason)
+
+    def test_a_diverged_promotion_still_counts_while_it_runs_or_when_it_moved_nightly_next(self):
+        # decideNewest can promote a request it evicted instead of the titled commit: until the run says it was
+        # refused, it is a start.
+        for status, conclusion in (("in_progress", None), ("completed", "success")):
+            with self.subTest(status=status, conclusion=conclusion):
+                go, reason = self.tick(self.diverged, 30, status, conclusion)
+                self.assertFalse(go, reason)
+                self.assertRegex(reason, r"a build started [0-9]+ s ago")
+
+    def test_a_promotion_that_fast_forwards_still_counts_as_a_start(self):
+        # Finished green or not: only a refusal as diverged is no start, not every unsuccessful promotion.
+        for conclusion in ("success", "failure"):
+            with self.subTest(conclusion=conclusion):
+                go, reason = self.tick(self.ahead, 30, "completed", conclusion)
+                self.assertFalse(go, reason)
+                self.assertRegex(reason, r"a build started [0-9]+ s ago")
 
 
 if __name__ == "__main__":
