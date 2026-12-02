@@ -67,8 +67,6 @@ import UIKit
         store.workspaces = [Workspace(id: "ws-many", macID: "mac-a", title: "Many", directory: "~", tabs: tabs, lastActivityAt: Date())]
         let directory = StreamedBrowserDirectory()
         let source = WorkspaceTabsSource(store: store, workspaceID: "ws-many", native: native, streamed: directory)
-        source.paneFilter = PaneFilterSetting(defaults: nil)
-        source.paneFilter.showsBrowsers = true
         source.refreshTabs()
 
         #expect(source.tabs.count == 10)
@@ -87,8 +85,6 @@ import UIKit
         let source = WorkspaceTabsSource(store: store, workspaceID: "ws-local",
                                          native: NativeBrowserTabs(defaults: defaults()),
                                          streamed: StreamedBrowserDirectory())
-        source.paneFilter = PaneFilterSetting(defaults: nil)
-        source.paneFilter.showsBrowsers = true
         source.activate("loc-0")
 
         for tab in tabs {
