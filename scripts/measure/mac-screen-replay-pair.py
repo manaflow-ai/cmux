@@ -29,10 +29,10 @@ def movie_digest(movie):
 def read_report(stdout):
     for line in reversed(stdout.splitlines()):
         if line.startswith(MARK):
-            report = json.loads(line.removeprefix(MARK))
-            if isinstance(report, dict):
-                return report
-            break
+            report = json.loads(line[len(MARK):])
+            if not isinstance(report, dict):
+                raise ValueError("replay report is not a JSON object")
+            return report
     raise ValueError("no replay report")
 
 
@@ -60,13 +60,15 @@ def measured_side(report, build, mode):
         raise ValueError(f"{mode} replay failed: {report.get('error', 'no successful measurement')}")
     if report.get("nightly_build") != build or not report.get("nightly_commit"):
         raise ValueError(f"{mode} replay did not identify the requested Nightly")
-    if report.get("window_on_primary_display") is not True or report.get("frames_presented", 0) < FRAMES:
+    frames = report.get("frames_presented")
+    if report.get("window_on_primary_display") is not True or type(frames) is not int or frames < FRAMES:
         raise ValueError(f"{mode} replay did not present {FRAMES} frames on the primary display")
     window = report.get("window") or {}
     if window.get("mode") != mode or (mode == "zoomed" and (window.get("zoom") or {}).get("exit") != 0):
         raise ValueError(f"{mode} replay did not apply the requested window mode")
     tab = report.get("tab")
-    matches = [row["window_frame_points"] for row in window.get("frames", []) if tab and row.get("tab") == tab]
+    matches = [row.get("window_frame_points") for row in window.get("frames", [])
+               if isinstance(row, dict) and tab and row.get("tab") == tab]
     if len(matches) != 1:
         raise ValueError(f"{mode} replay has no unique frame for the measured tab")
     frame = matches[0]
@@ -75,11 +77,12 @@ def measured_side(report, build, mode):
     for name in TIMINGS:
         cell = report.get(name) or {}
         median = cell.get("p50")
-        if cell.get("count", 0) < FRAMES or not number(median) or median < 0:
+        count = cell.get("count")
+        if type(count) is not int or count < FRAMES or not number(median) or median < 0:
             raise ValueError(f"{mode} replay has no valid {name} median over {FRAMES} frames")
         medians[name] = median
     return {"window_frame_points": frame, "window_area_points": width * height,
-            "frames_presented": report["frames_presented"], "stage_p50_ms": medians}
+            "frames_presented": frames, "stage_p50_ms": medians}
 
 
 def run_pair(build, movie):
@@ -113,7 +116,7 @@ def main(argv):
         spec.loader.exec_module(replay)
         with tempfile.TemporaryDirectory(prefix="mac-screen-replay-pair-") as work:
             report = run_pair(argv[0].split("=", 1)[1], replay.make_movie(Path(work)))
-    except (OSError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         report = {"ok": False, "error": str(error)}
     print(PAIR_MARK + json.dumps(report, sort_keys=True), flush=True)
     return 0 if report["ok"] else 1
