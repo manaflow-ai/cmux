@@ -117,3 +117,12 @@ fn a_binary_started_by_a_link_reads_the_bundle_it_is_in() {
     assert_eq!(Path::new(exe), inside);
     assert_eq!(Path::new(found), bundle);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_ad_hoc_binary_has_no_team_id_and_fails_team_verification() {
+    let exe = own_executable().expect("own executable");
+    assert_eq!(path_team_id(&exe), Ok(None));
+    assert!(path_signed_by_team(&exe, "7WLXT3NR37").is_err());
+    assert!(path_signed_by_team(&exe, "not-a-team").is_err());
+}

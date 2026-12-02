@@ -67,6 +67,7 @@ mod helper;
 mod live;
 mod resolve;
 mod share;
+mod team;
 mod tip;
 use resolve::read_live;
 
@@ -860,29 +861,45 @@ fn run_try(
     };
     let store = &store;
     let app_commit = app_commit(&app);
+    let target_team = match team::required_app_team(&app) {
+        Ok(team) => team,
+        Err(error) => return failure("try.signing", &error, global.output),
+    };
     let base = live::files_base();
     let t = Instant::now();
-    let live = read_live(&commit, &base);
+    let (live, team_wanted) = team::prepare_live(
+        read_live(&commit, &base),
+        app_commit.as_deref(),
+        &base,
+        &app,
+        target_team.as_deref(),
+    );
     phases.add("plan", t);
-    let mut plan = choose(&commit, app_commit.as_deref(), &live, None, &base);
+    let mut plan = team::apply_team_files(
+        choose(&commit, app_commit.as_deref(), &live, None, &base),
+        team_wanted.as_deref(),
+    );
     if live_only && !matches!(plan, Plan::Live { .. }) {
-        return failure(
-            "try.channel_incompatible",
-            "the signed channel has no live payload this app can take",
-            global.output,
-        );
+        let message = match &plan {
+            Plan::None { why } if !why.is_empty() => why.join("; "),
+            _ => "the signed channel has no live payload this app can take".to_owned(),
+        };
+        return failure("try.channel_incompatible", &message, global.output);
     }
     // A whole-app live plan is the cheapest there is; a daemon-only one still yields to a build of the
     // commit in the feed, which brings the Swift it leaves out.
     if !live_only && !matches!(plan, Plan::Live { scope: Scope::Whole, .. }) {
         let t = Instant::now();
         let builds = read_builds(stream.as_mut());
-        plan = choose(
-            &commit,
-            app_commit.as_deref(),
-            &live,
-            Some(builds.as_ref().map_err(String::as_str)),
-            &base,
+        plan = team::apply_team_files(
+            choose(
+                &commit,
+                app_commit.as_deref(),
+                &live,
+                Some(builds.as_ref().map_err(String::as_str)),
+                &base,
+            ),
+            team_wanted.as_deref(),
         );
         // No build of the commit itself: the nearest build after it, which holds it too (a whole app,
         // so it comes before a daemon-only live plan, which it replaces only when one is found).
@@ -1105,50 +1122,20 @@ fn run_try(
         }
         Plan::Live { files, helper, .. } => {
             let daemon = app_daemon(&app);
-            // The nightly-live channel into a Team-signed app (its own bin/cmux runs this, from the
-            // daemon updater) takes the tree's Team-signed set and checks each file's Team ID.
-            let team = live_only && cmux_link::app_caller::signed_app_build();
-            let result =
-                if team { team_files(files, &live, &base) } else { Ok(files) }.and_then(|files| {
-                    try_live_checked(
-                        &app,
-                        &files,
-                        helper.as_ref(),
-                        store,
-                        &daemon,
-                        &helper::SystemSigning,
-                        &mut phases,
-                        &|path| if team { same_team(path) } else { Ok(()) },
-                    )
-                });
+            // A Team-signed app never receives ad-hoc binaries: `team::prepare_live` mapped `files`
+            // to the Team-signed set, and each binary is verified against `target_team` before swap.
+            let result = try_live_checked(
+                &app,
+                &files,
+                helper.as_ref(),
+                store,
+                &daemon,
+                &helper::SystemSigning,
+                &mut phases,
+                &|path| target_team.as_deref().map_or(Ok(()), |t| team::verify_team(path, t)),
+            );
             finish(global, store, receipt, result, phases, started, &commit, &app, changed_out)
         }
-    }
-}
-
-/// `files` from the tree's Team-signed set the live file names (`tree_key`), else why not.
-fn team_files(files: Vec<Wanted>, live: &Live, base: &str) -> Result<Vec<Wanted>, String> {
-    let Live::Found(payload) = live else {
-        return Err("the live file is missing".to_owned());
-    };
-    let key = live::tree_key(payload.tree_key.as_deref()).ok_or(
-        "this Team-signed app takes only a Team-signed build, and the live file names no tree",
-    )?;
-    let body = live::get_small(&live::team_signed_url(base, key), live::LIVE_MAX_BYTES)?
-        .ok_or_else(|| format!("tree {key} has no Team-signed set yet"))?;
-    let completion: Value = serde_json::from_slice(&body)
-        .map_err(|error| format!("the Team-signed set of tree {key}: {error}"))?;
-    live::team_signed(files, key, &completion, base)
-}
-
-/// Refuses a file not signed with this build's Team ID.
-fn same_team(path: &Path) -> Result<(), String> {
-    match cmux_link::app_caller::same_team_as_this_build(path) {
-        Ok(cmux_link::app_caller::TeamMatch::SameTeam) => Ok(()),
-        Ok(cmux_link::app_caller::TeamMatch::UnsignedBuild) => {
-            Err(format!("{}: this build has no Team ID to check it against", path.display()))
-        }
-        Err(error) => Err(format!("{}: not signed by this app's team ({error})", path.display())),
     }
 }
 
@@ -1470,6 +1457,9 @@ fn undo(global: &GlobalArgs, store: &Store, dry_run: bool) -> i32 {
     let mut phases = Phases::default();
     let daemon = app_daemon(&app);
     let helper = undo_helper(&last);
+    if let Err((code, error)) = team::verify_undo_changes(&app, &changes) {
+        return failure(code, &error, global.output);
+    }
     let result = apply_with_helper(&app, &changes, &helper, store, &daemon, &mut phases);
     let receipt = json!({ "schema": 1, "action": "undo", "path": "live", "commit": commit, "app": app.to_string_lossy(), "at": now() });
     finish(global, store, receipt, result, phases, started, &commit, &app, None)

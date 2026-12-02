@@ -436,7 +436,9 @@ fn check(
         Look::Nothing(why) => return Err(why),
         Look::Take { commit, committed_at } => (commit, committed_at),
     };
-    team_set_ready(cmux_link::app_caller::signed_app_build(), payload.tree_key.as_deref(), |key| {
+    let team_signed = cmux_link::app_caller::signed_app_build()
+        || super::team::required_app_team(&app).map_or(true, |team| team.is_some());
+    team_set_ready(team_signed, payload.tree_key.as_deref(), |key| {
         let url = live::team_signed_url(&live::files_base(), key);
         live::get_small(&url, live::LIVE_MAX_BYTES).map(|body| body.is_some())
     })

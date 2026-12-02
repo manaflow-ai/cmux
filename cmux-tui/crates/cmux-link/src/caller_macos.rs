@@ -296,10 +296,62 @@ fn static_code(path: &std::path::Path) -> Result<Owned, String> {
     Owned::new(code, "SecStaticCodeCreateWithPath")
 }
 
+/// `errSecCSUnsigned`: the file has no code signature.
+const ERR_SEC_CS_UNSIGNED: OSStatus = -67062;
+
 /// A Team ID is ten upper-case letters or digits; anything else never goes
 /// into a requirement text.
 fn plain_team(team: &str) -> bool {
     team.len() == 10 && team.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+}
+
+/// This process's own Team ID when Team-signed, `Ok(None)` when unsigned or ad hoc.
+pub(crate) fn own_team_id() -> Result<Option<String>, String> {
+    let own = own_signing()?;
+    if let Some(team) = &own.team
+        && !plain_team(team)
+    {
+        return Err(format!("unexpected Team ID {team:?}"));
+    }
+    Ok(own.team)
+}
+
+/// The Team ID signing the binary or bundle at `path`, `Ok(None)` when unsigned or ad hoc.
+/// Fails closed (returns `Err`) if signing information cannot be read for another reason.
+pub(crate) fn path_team_id(path: &std::path::Path) -> Result<Option<String>, String> {
+    let code = match static_code(path) {
+        Ok(code) => code,
+        Err(error) if error.contains(&ERR_SEC_CS_UNSIGNED.to_string()) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut information: CFTypeRef = ptr::null();
+    // SAFETY: `code.0` is live; the out-pointer is valid.
+    let rc =
+        unsafe { SecCodeCopySigningInformation(code.0, SIGNING_INFORMATION, &raw mut information) };
+    if rc == ERR_SEC_CS_UNSIGNED {
+        return Ok(None);
+    }
+    status(rc, "SecCodeCopySigningInformation")?;
+    let information = Owned::new(information, "SecCodeCopySigningInformation")?;
+    // SAFETY: the dictionary is live and the key is a framework constant; the
+    // value is borrowed (Get rule) and copied before `information` drops.
+    let team = unsafe { string(CFDictionaryGetValue(information.0, kSecCodeInfoTeamIdentifier)) }
+        .filter(|team| !team.is_empty());
+    if let Some(team) = &team
+        && !plain_team(team)
+    {
+        return Err(format!("unexpected Team ID {team:?}"));
+    }
+    Ok(team)
+}
+
+/// Checks that the binary at `path` has a valid signature anchored to Apple by `team`.
+pub(crate) fn path_has_team(path: &std::path::Path, team: &str) -> Result<(), String> {
+    if !plain_team(team) {
+        return Err(format!("unexpected Team ID {team:?}"));
+    }
+    static_code_signed_by(path, team, 0, "team signature")?;
+    Ok(())
 }
 
 /// Whether the executable at `path` is signed by this build's Team ID.
@@ -307,14 +359,10 @@ fn plain_team(team: &str) -> bool {
 /// no team to compare. A mismatch, or a signature that does not validate, is
 /// an error.
 pub(crate) fn path_has_own_team(path: &std::path::Path) -> Result<bool, String> {
-    let own = own_signing()?;
-    let Some(team) = own.team else {
+    let Some(team) = own_team_id()? else {
         return Ok(false);
     };
-    if !plain_team(&team) {
-        return Err(format!("unexpected Team ID {team:?}"));
-    }
-    static_code_signed_by(path, &team, 0, "team signature")?;
+    path_has_team(path, &team)?;
     Ok(true)
 }
 

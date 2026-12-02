@@ -36,11 +36,25 @@ nonisolated enum AcpmuxPersonKey {
         var delivered: Int32?
     }
 
+    /// Backoff state for `person.enroll_unavailable` on one socket path.
+    ///
+    /// A DEV daemon from an earlier launch legitimately returns `person.enroll_unavailable` once
+    /// (it holds another launch's `--person-key-fd` key); one handoff replaces it with a daemon
+    /// keyed by this launch, whose enroll returns `.delivered` and clears this state. When every
+    /// restarted daemon keeps returning `person.enroll_unavailable` (for example, an ad-hoc binary
+    /// inside a Team-signed app bundle), backing off prevents a tight stop/restart CPU loop.
+    private struct EnrollUnavailableBackoff {
+        var handoffs = 0
+        var nextAllowedAt: ContinuousClock.Instant?
+        var loggedSuppressed = false
+    }
+
     /// Keys by daemon socket path, and who hears of each key a daemon takes
     /// (``whenDelivered(socketPath:_:)``): one lock, so a watcher and a delivery never miss each other.
     private struct Store {
         var entries: [String: Entry] = [:]
         var watchers: [UUID: (socketPath: String, notify: @Sendable (String) -> Void)] = [:]
+        var enrollUnavailable: [String: EnrollUnavailableBackoff] = [:]
 
         subscript(socketPath: String) -> Entry? {
             get { entries[socketPath] }
@@ -181,6 +195,47 @@ nonisolated enum AcpmuxPersonKey {
     /// out, closed the connection, or was restarting): bounded, about 7 s in all.
     static let enrollRetryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(4)]
 
+    /// Exponential backoff between `person.enroll_unavailable` handoffs on the same socket path.
+    /// The first handoff runs immediately (the normal DEV previous-launch handoff); if the
+    /// restarted daemon still returns `person.enroll_unavailable`, further handoffs wait at least
+    /// these intervals (capped at the last) until an enroll succeeds.
+    static let enrollUnavailableBackoffDelays: [Duration] = [.seconds(30), .seconds(60), .seconds(120), .seconds(300)]
+
+    /// Clears the `person.enroll_unavailable` backoff for `socketPath` (called on `.delivered` and
+    /// by tests).
+    static func resetEnrollUnavailableBackoff(for socketPath: String) {
+        keys.withLock { _ = $0.enrollUnavailable.removeValue(forKey: socketPath) }
+    }
+
+    private enum HandoffGate {
+        case allow
+        case backedOff(remaining: Duration, firstLog: Bool)
+    }
+
+    /// Decides whether another `person.enroll_unavailable` handoff may run on `socketPath` at `now`.
+    private static func claimEnrollUnavailableHandoff(for socketPath: String, now: ContinuousClock.Instant,
+                                                      delays: [Duration]) -> HandoffGate {
+        keys.withLock { store in
+            var state = store.enrollUnavailable[socketPath] ?? EnrollUnavailableBackoff()
+            if let next = state.nextAllowedAt, now < next {
+                let firstLog = !state.loggedSuppressed
+                state.loggedSuppressed = true
+                store.enrollUnavailable[socketPath] = state
+                return .backedOff(remaining: next - now, firstLog: firstLog)
+            }
+            let delay: Duration = if delays.isEmpty {
+                .zero
+            } else {
+                delays[min(state.handoffs, delays.count - 1)]
+            }
+            state.handoffs += 1
+            state.nextAllowedAt = now + delay
+            state.loggedSuppressed = false
+            store.enrollUnavailable[socketPath] = state
+            return .allow
+        }
+    }
+
     /// Gives the running daemon its key, after the server peer check. Returns true when it stopped
     /// that daemon (an unsigned one with another key, or one running a bundle an update replaced),
     /// so the caller starts a new one.
@@ -205,13 +260,25 @@ nonisolated enum AcpmuxPersonKey {
         case handedOff
         /// The daemon refused for good (another binary, user or launch's key; an older daemon).
         case refused
+        /// The daemon returned `person.enroll_unavailable` (cannot verify this app and holds
+        /// another/no key), and handoff is backed off or suppressed so the app does not restart
+        /// the daemon in a loop.
+        case enrollUnavailable
         /// The key never reached the daemon and may on a later try: cancelled, or a refusal that may pass.
         case unsent
     }
 
     /// ``enroll(_:environment:mayHandOff:retryDelays:)`` that says whether the key reached the daemon.
-    static func enrollOutcome(_ status: AcpmuxStatus, environment: AcpmuxEnvironment, mayHandOff: Bool = true,
-                              retryDelays: [Duration] = enrollRetryDelays) async -> EnrollOutcome {
+    static func enrollOutcome(
+        _ status: AcpmuxStatus,
+        environment: AcpmuxEnvironment,
+        mayHandOff: Bool = true,
+        allowEnrollUnavailableHandoff: Bool = true,
+        retryDelays: [Duration] = enrollRetryDelays,
+        backoffDelays: [Duration] = enrollUnavailableBackoffDelays,
+        now: @Sendable () -> ContinuousClock.Instant = { .now },
+        executableTrusted: @Sendable (URL) -> Bool = { AcpmuxServerPeer.executableSignedByAppTeam($0) }
+    ) async -> EnrollOutcome {
         let key = enrollKey(for: environment.socketPath, pid: status.pid)
         var delays = retryDelays[...]
         // One attempt, then one more per delay: every pass returns or uses up a delay.
@@ -221,7 +288,10 @@ nonisolated enum AcpmuxPersonKey {
                 _ = try await AcpmuxServerPeer.call(socketPath: environment.socketPath, method: "_acpmux/person_enroll",
                                                     params: ["key": key], executable: environment.executable,
                                                     deadline: .seconds(5))
-                if let pid = status.pid { keys.withLock { $0[environment.socketPath]?.delivered = pid } }
+                keys.withLock { store in
+                    if let pid = status.pid { store[environment.socketPath]?.delivered = pid }
+                    _ = store.enrollUnavailable.removeValue(forKey: environment.socketPath)
+                }
                 announceDelivery(socketPath: environment.socketPath, key: key)
                 return .delivered
             } catch let refusal as AcpmuxServerPeer.Refusal {
@@ -240,8 +310,27 @@ nonisolated enum AcpmuxPersonKey {
                 // wakeup-allow: a bounded enroll retry (three waits at most, only after a refusal)
                 try? await Task.sleep(for: delay)
             } catch let error as AcpmuxRPCError where error.name == enrollUnavailable {
-                return await handOff(status, environment: environment, mayHandOff: mayHandOff,
-                                     why: "has another launch's person key") ? .handedOff : .refused
+                guard mayHandOff, allowEnrollUnavailableHandoff else {
+                    logger.error("acpmux \(status.pid ?? -1) returned person.enroll_unavailable; not handing off")
+                    return .enrollUnavailable
+                }
+                // A Team-signed app never passes a spawn key: if the bundled acpmux executable on
+                // disk is not signed by this app's team (e.g. an ad-hoc binary swapped in), restarting
+                // cannot fix `person.enroll_unavailable`. Surface one error without stopping the daemon.
+                if !environment.passesPersonKeyAtSpawn && !executableTrusted(environment.executable) {
+                    logger.error("acpmux \(status.pid ?? -1) returned person.enroll_unavailable and \(environment.executable.path, privacy: .public) is not signed by this app's team; skipping handoff")
+                    return .enrollUnavailable
+                }
+                switch claimEnrollUnavailableHandoff(for: environment.socketPath, now: now(), delays: backoffDelays) {
+                case .backedOff(let remaining, let firstLog):
+                    if firstLog {
+                        logger.error("acpmux \(status.pid ?? -1) returned person.enroll_unavailable again; backing off handoff for \(remaining.components.seconds, privacy: .public)s")
+                    }
+                    return .enrollUnavailable
+                case .allow:
+                    return await handOff(status, environment: environment, mayHandOff: true,
+                                         why: "has another launch's person key") ? .handedOff : .enrollUnavailable
+                }
             } catch {
                 // An older daemon without the method has no person rule to satisfy.
                 logger.info("acpmux person_enroll: \(String(describing: error), privacy: .public)")
