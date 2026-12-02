@@ -175,6 +175,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     nonisolated override var isFlipped: Bool { true }
 
     override func layout() {
+        let liveStart = ResizeStepTimes.startIfLive(window?.inLiveResize) // a resize step's phase: this pane's layout by its content
+        defer { ResizeStepTimes.recordLive(ResizeStepTimes.typePhase("pane_content", content), since: liveStart) }
         let stripHeight = self.stripHeight
         let contentHeight = max(0, bounds.height - stripHeight)
         let onTop = barPosition == .top
@@ -449,7 +451,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         // The pins need both views in one window (v4 note 1).
         updateBand()
         reparentRootedThemeScope()
-        stripView.reparentRootedThemeScope()
+        stripView.reparentRootedThemeScope(); if window != nil { themeDidChange() }
     }
 
     /// Its parked workspace shows: content an agent drove off screen meanwhile (`AgentRenderWindows`) comes back.
@@ -460,7 +462,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
         reparentRootedThemeScope()
-        stripView.reparentRootedThemeScope()
+        stripView.reparentRootedThemeScope(); if superview != nil { themeDidChange() }
     }
 
     override func viewDidChangeEffectiveAppearance() {

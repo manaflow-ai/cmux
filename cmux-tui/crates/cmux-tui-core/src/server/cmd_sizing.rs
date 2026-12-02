@@ -18,6 +18,7 @@ use crate::SurfaceId;
 use crate::WorkspaceId;
 use crate::mux::clamp_terminal_size;
 use crate::mux::host_policy::HostSizeMode;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::sizing_policy::TerminalSizingPolicy;
 use serde_json::Value;
 use serde_json::json;
@@ -530,7 +531,8 @@ pub(super) fn paired_surface_size(
     }
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub(crate) trait MuxCmdSizingExt {
     /// Whether `client`'s views are this Mac's own for the host sizing
     /// policy (`mac` token, Prefer This Mac), decided only from what the
     /// daemon verified about the connection (fail closed): the in-process
@@ -540,13 +542,23 @@ impl Mux {
     /// entry stream, a link peer or an unregistered id is never this Mac.
     /// Whether `client` is a phone's lane: spliced by this build's
     /// cmux-mobile-host, or marked `remote` by a phone splice.
-    pub(crate) fn is_phone_lane(&self, client: u64) -> bool {
+    fn is_phone_lane(&self, client: u64) -> bool;
+    fn is_this_mac_connection(&self, client: u64) -> bool;
+    /// Whether `client` may write the Mac's host sizing policy: the
+    /// verified cmux app (origin `user`) or a phone's lane spliced by this
+    /// build's cmux-mobile-host. Any other connection (an agent or a script
+    /// on this Mac, another machine) may read it but not change it.
+    fn may_set_host_size_policy(&self, client: u64) -> bool;
+}
+
+impl MuxCmdSizingExt for Mux {
+    fn is_phone_lane(&self, client: u64) -> bool {
         client != 0
             && (super::origin_gate::is_mobile_host_lane(self, client)
                 || self.client_sizing_identity(client).remote)
     }
 
-    pub(crate) fn is_this_mac_connection(&self, client: u64) -> bool {
+    fn is_this_mac_connection(&self, client: u64) -> bool {
         if client == 0 {
             return true;
         }
@@ -557,11 +569,7 @@ impl Mux {
             && !self.client_sizing_identity(client).remote
     }
 
-    /// Whether `client` may write the Mac's host sizing policy: the
-    /// verified cmux app (origin `user`) or a phone's lane spliced by this
-    /// build's cmux-mobile-host. Any other connection (an agent or a script
-    /// on this Mac, another machine) may read it but not change it.
-    pub(crate) fn may_set_host_size_policy(&self, client: u64) -> bool {
+    fn may_set_host_size_policy(&self, client: u64) -> bool {
         super::origin_gate::is_user(self, client)
             || (self.control_clients().is_unix(client)
                 && !self.is_remote_client(client)

@@ -153,6 +153,7 @@ extension CEFTab {
         case .permissionPrompt, .permissionDismissed, .passwordPrompt: CEFPermissionPrompts(tab: self).handle(event)
         case .authPrompt(_, let token, let host, let realm, let isSecure): CEFHTTPAuthPrompts(tab: self).ask(token: token, host: host, realm: realm, isSecure: isSecure)
         case .beforeUnloadDismissed: beforeUnloadDismissed()
+        case .jsDialogDismissed: jsDialogsDismissed()
         case .devToolsMessage(_, let json):
             agentRelay.deliver(json)
         case .statusMessage(_, let text):
@@ -277,6 +278,13 @@ extension CEFTab {
     public func devTools(method: String, params: [String: any Sendable], timeout: Duration = .seconds(5)) async throws -> String {
         guard let browserID, !isClosed else { throw BrowserTabError.closed }
         return try await runtime.devTools(browserID, method: method, payload: params, timeout: timeout)
+    }
+
+    /// Calls `declaration` with `texts` in the page's main world without a DevTools envelope
+    /// (``CEFRuntime/pageCall(_:declaration:texts:timeout:)``): false when it could not be sent that way.
+    public func pageCall(declaration: String, texts: [String]) async throws -> Bool {
+        guard let browserID, !isClosed else { throw BrowserTabError.closed }
+        return try await runtime.pageCall(browserID, declaration: declaration, texts: texts)
     }
 
     /// ``devTools(method:params:timeout:)`` sent now, in this tab's call order, with its answer awaited later: calls

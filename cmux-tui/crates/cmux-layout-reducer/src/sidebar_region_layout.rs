@@ -571,7 +571,7 @@ impl RegionLayout {
 }
 
 /// `CGRect.contains`: the min edges in, the max edges out.
-fn contains(frame: &Rect, x: f64, y: f64) -> bool {
+pub(crate) fn contains(frame: &Rect, x: f64, y: f64) -> bool {
     frame.width != 0.0
         && frame.height != 0.0
         && x >= frame.min_x()
@@ -785,7 +785,7 @@ pub struct Drop {
     pub frame: Rect,
 }
 
-fn union(a: Rect, b: &Rect) -> Rect {
+pub(crate) fn union(a: Rect, b: &Rect) -> Rect {
     let (x0, y0) = (a.min_x().min(b.min_x()), a.min_y().min(b.min_y()));
     let x1 = (a.min_x() + a.width.abs()).max(b.min_x() + b.width.abs());
     let y1 = a.max_y().max(b.max_y());
