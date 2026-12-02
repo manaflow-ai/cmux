@@ -36,10 +36,8 @@ public final class DaemonService {
     #endif
     /// Set while an administrator turned this machine's feature off: no endpoint, no re-attach.
     public let policyBlock = PolicyBlock()
-    /// startup-tti: the first connection's socket, set off the main actor once the prestart's handshake ended with
-    /// the bundled build's daemon (no version handoff), and cleared when the main actor takes that connection over
-    /// (`didConnect`). Terminal attachments read it (``attachEndpoint()``), so a restored terminal attaches while the
-    /// launch window is still being built instead of after it (the main-actor hop waited 300+ ms behind it).
+    /// The first connection's socket after the prestart confirms that the daemon can stay.
+    /// Restored terminals read it while the main actor builds the window. Adoption and shutdown clear it.
     nonisolated let launchEndpoint = LaunchEndpointSlot()
     /// The last ordered send to each terminal surface (``sendInOrder(_:to:_:)``): the next one waits for it.
     @ObservationIgnored var orderedSends: [SurfaceID: (serial: UInt64, work: ActionWork)] = [:]
@@ -268,17 +266,24 @@ public final class DaemonService {
         let bundledBuild = prestart?.bundledBuild ?? Task { try? await launcher.bundledBuild() }
         var first: (@Sendable () async -> DaemonPrestart.Outcome)?
         if let prestart {
-            let early = launchEndpoint
-            // Cancelling the startup (shutdown) cancels the attempt too.
-            first = { @Sendable in
-                let outcome = await withTaskCancellationHandler { await prestart.outcome() } onCancel: { prestart.cancel() }
-                // The handoff check below keeps this daemon: its socket is the attachments' now, off the main actor.
+            let publish = launchEndpoint.publisher()
+            // task-owner: runTask joins this attempt and cancels it on shutdown. Start it now: runTask starts
+            // on the main actor, behind the synchronous window restore that needs this socket.
+            let early = Task.detached(priority: .userInitiated) {
+                let outcome = await prestart.outcome()
                 if case .success(let (connection, identity)) = outcome,
                    case .keep = DaemonService.launchVersionCheck(identity: identity, bundled: await bundledBuild.value),
-                   let endpoint = await connection.endpoint {
-                    early.set(endpoint)
+                   let endpoint = await connection.endpoint, !Task.isCancelled {
+                    publish(endpoint)
+                    DaemonService.launchMark("daemon.launch_attachment_endpoint_ready")
                 }
                 return outcome
+            }
+            first = { @Sendable in
+                await withTaskCancellationHandler { await early.value } onCancel: {
+                    early.cancel()
+                    prestart.cancel()
+                }
             }
         }
         weak let weakSelf = self
@@ -558,7 +563,7 @@ public final class DaemonService {
 
     private func didConnect(_ connection: DaemonConnection, identity: DaemonIdentity) {
         Self.launchMark("daemon_connected")
-        launchEndpoint.set(nil)
+        launchEndpoint.clear()
         self.connection = connection; if isLocal { cloudAPILink.set(connection) }
         let recovery = recovery
         connection.observeAnswering { [weak connection] answering in
@@ -798,6 +803,7 @@ public final class DaemonService {
 
     private func detachConnection() -> DaemonConnection? {
         shutdowns += 1
+        launchEndpoint.clear()
         // Nothing may start an owner again behind the shutdown (the unresponsive owner's restart).
         recovery.detach()
         startupDeadlineTimer?.cancel()

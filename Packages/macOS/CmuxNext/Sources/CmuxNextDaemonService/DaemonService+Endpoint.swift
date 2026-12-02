@@ -39,10 +39,32 @@ extension DaemonService {
 
 /// The first connection's socket while only the startup task holds it (``DaemonService/launchEndpoint``).
 public nonisolated final class LaunchEndpointSlot: Sendable {
-    private let state = Mutex<DaemonEndpoint?>(nil)
+    private nonisolated struct State: Sendable {
+        var generation: UInt64 = 0
+        var endpoint: DaemonEndpoint?
+    }
+
+    private let state = Mutex(State())
     public init() {}
-    public var value: DaemonEndpoint? { state.withLock { $0 } }
-    public func set(_ endpoint: DaemonEndpoint?) { state.withLock { $0 = endpoint } }
+    public var value: DaemonEndpoint? { state.withLock { $0.endpoint } }
+
+    /// An in-flight prestart may finish after shutdown. Its publisher cannot restore a cleared socket.
+    func publisher() -> @Sendable (DaemonEndpoint) -> Void {
+        let generation = state.withLock { $0.generation }
+        return { [self] endpoint in
+            state.withLock {
+                guard $0.generation == generation else { return }
+                $0.endpoint = endpoint
+            }
+        }
+    }
+
+    func clear() {
+        state.withLock {
+            $0.generation &+= 1
+            $0.endpoint = nil
+        }
+    }
 }
 
 /// Which machine this service reaches.
