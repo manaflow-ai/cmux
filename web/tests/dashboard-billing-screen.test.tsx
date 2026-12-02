@@ -143,7 +143,7 @@ describe("dashboard.account.billing", () => {
     const body = await response.json();
     expect(body.selectedTeamId).toBe("user-pro");
     expect(body.team).toBeNull();
-    expect(body.personal.planStatus).toEqual({ isPro: true, planId: "pro", billingManagement: "stripe", billingSource: "stripe", manageUrl: null, foundersEdition: false });
+    expect(body.personal.planStatus).toEqual({ isPro: true, planId: "pro", billingManagement: "stripe", billingSource: "stripe", manageUrl: null, appStoreSubscription: false, foundersEdition: false });
     expect(body.personal.subscription).toEqual({
       plan: "pro",
       status: "active",
@@ -416,6 +416,22 @@ describe("dashboard billing screen", () => {
     expect(html).toContain("Billed through the App Store");
     expect(html).toContain('href="https://apps.apple.com/account/subscriptions"');
     expect(html).not.toContain('href="/api/billing/portal"');
+  });
+
+  test("an App Store subscription in billing retry past grace shows the App Store notice, not checkout", async () => {
+    // It grants no plan now, but Apple charges again if a retry succeeds.
+    appleRows = [{
+      ...appleMaxRow(),
+      status: "billing_retry",
+      expiresAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000),
+      gracePeriodExpiresAt: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000),
+    }];
+
+    const html = await renderBillingPage();
+
+    expect(html).toContain("Billed through the App Store");
+    expect(html).toContain('href="https://apps.apple.com/account/subscriptions"');
+    expect(html).not.toContain("/api/billing/checkout");
   });
 
   test("keeps Stripe management beside the App Store notice when both bill the user", async () => {
@@ -734,9 +750,9 @@ describe("cmux NEXT Cloud on Plan & billing", () => {
     expect(html).toContain("cmux NEXT Plus");
     expect(html).toContain("cmux NEXT Pro");
     expect(html).toContain("cmux NEXT Max");
-    expect(html).toMatch(/data-next-plan="next_plus"[\s\S]*?\$20[\s\S]*?30,000 machine minutes included each month[\s\S]*?Up to 8 machines running at once[\s\S]*?Up to 20 machines kept, running or paused[\s\S]*?Up to 20 saved snapshots[\s\S]*?4 vCPU and 16 GiB RAM[\s\S]*?64 GiB per machine[\s\S]*?data-next-plan="next_pro"/);
-    expect(html).toMatch(/data-next-plan="next_pro"[\s\S]*?\$50[\s\S]*?75,000 machine minutes included each month[\s\S]*?Up to 32 machines running at once[\s\S]*?Up to 50 machines kept, running or paused[\s\S]*?Up to 50 saved snapshots[\s\S]*?8 vCPU and 32 GiB RAM[\s\S]*?128 GiB per machine/);
-    expect(html).toMatch(/data-next-plan="next_max"[\s\S]*?\$200[\s\S]*?300,000 machine minutes included each month[\s\S]*?Up to 64 machines running at once[\s\S]*?Up to 300 machines kept[\s\S]*?Up to 300 saved snapshots[\s\S]*?32 vCPU and 64 GiB RAM[\s\S]*?256 GiB per machine/);
+    expect(html).toMatch(/data-next-plan="next_plus"[\s\S]*?\$20[\s\S]*?90,000 machine minutes included each month[\s\S]*?Up to 8 machines running at once[\s\S]*?Up to 32 machines kept, running or paused[\s\S]*?Up to 32 saved snapshots[\s\S]*?4 vCPU and 16 GiB RAM[\s\S]*?64 GiB per machine[\s\S]*?data-next-plan="next_pro"/);
+    expect(html).toMatch(/data-next-plan="next_pro"[\s\S]*?\$50[\s\S]*?225,000 machine minutes included each month[\s\S]*?Up to 32 machines running at once[\s\S]*?Up to 100 machines kept, running or paused[\s\S]*?Up to 100 saved snapshots[\s\S]*?8 vCPU and 32 GiB RAM[\s\S]*?128 GiB per machine/);
+    expect(html).toMatch(/data-next-plan="next_max"[\s\S]*?\$200[\s\S]*?900,000 machine minutes included each month[\s\S]*?Up to 64 machines running at once[\s\S]*?Up to 300 machines kept[\s\S]*?Up to 300 saved snapshots[\s\S]*?16 vCPU and 64 GiB RAM[\s\S]*?256 GiB per machine/);
     expect(html.match(/<button[^>]*disabled[^>]*>Coming soon<\/button>/g)).toHaveLength(3);
     expect(html).toContain("A machine minute is one vCPU for one minute while a machine is awake");
     // People see machine minutes, not the dollar figure behind them.
