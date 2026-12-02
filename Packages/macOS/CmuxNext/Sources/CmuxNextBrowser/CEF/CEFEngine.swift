@@ -154,6 +154,14 @@ public final class CEFEngine: BrowserEngine {
         CEFRuntime.shared.preload(layout: layout)
     }
 
+    /// Overlap the keychain preparation with the launch window when its focused chat will use Chromium.
+    /// The first start shares this task and still owns framework loading and initialization.
+    public func prepareKeychainForRestoredChat() {
+        guard unavailableReason == nil, !isRunning else { return }
+        adoptStores()
+        _ = CEFRuntime.shared.prepareKeychain(environment: ProcessInfo.processInfo.environment)
+    }
+
     /// Starts mapping the shim and the framework of `layout` now, from any thread, on a background task, for a
     /// caller that knows a Chromium page will ask soon (a restored Chromium chat). No Chromium code runs and
     /// nothing touches the loader on the calling thread; `CefInitialize` still waits for a page (or the warm
@@ -210,8 +218,8 @@ public final class CEFEngine: BrowserEngine {
     public var startMarks: [CEFStartMark] { CEFStartSteps.shared.marks }
 
     /// `startReport.launchMarks(now:)` plus the start's points before `CefInitialize` as `cef.step.<name>`
-    /// (`start_called`, `map_waited_first_frame`, `map_done`, `keychain_done`, `launch_prep_read`, `first_frame_waited`),
-    /// each once, to see which step holds `cef.initialize_start` back; and the first window's steps (see below).
+    /// including the framework, keychain, launch preparation and first-frame wait. Each appears once, alongside
+    /// the first window's steps, to show what held `cef.initialize_start` back.
     ///
     /// - Parameter now: Seconds since the process started, on the caller's clock.
     /// - Returns: Each mark's name and its offset from now.

@@ -31,6 +31,7 @@ struct AgentTabContent {
             focusedDraws: focused.flatMap { key in pane.workspace?.panes.values.first { $0.paneKey == key } }?.showsLiveTerminal ?? false
         ) { [weak pane] in if let pane, pane.currentTabKey == key { pane.showSelected() } }
         if deferred {
+            prepareChromiumForRestoredSelection(key)
             drawLastPage(key, until: nil)
             return nil
         }
@@ -70,6 +71,18 @@ struct AgentTabContent {
         if view.model.hasPainted, view.superview is PageOffscreenParking { coverMove(of: view) }
         AgentReplySites(services: services).wire(view.model.replyLinks)
         return .agent(view)
+    }
+
+    /// The first frame can draw the saved picture while the selected chat's Chromium keychain is prepared.
+    private func prepareChromiumForRestoredSelection(_ key: String) {
+        let services = pane.services
+        guard services.launchReveal.pages.holds, services.daemon.store.isProvisional,
+              let launchWindow = services.windows.launchWindowID, pane.state?.id == launchWindow,
+              pane.isFocusedInWorkspace, pane.stripModel.selectedID?.rawValue == key,
+              services.settings?.snapshot.browserDefaultEngine == .chromium, AgentPaneTunables.chromium.value,
+              !services.crashRecovery.recovery.isSafeRestart,
+              !WebDevOverride.current.isActive, !WebProjection.shared.isActive else { return }
+        services.cache.cef.prepareKeychainForRestoredChat()
     }
 
     /// The tab's page from the last quit, under the pane until `view`'s
