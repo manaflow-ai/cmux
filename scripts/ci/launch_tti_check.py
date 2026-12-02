@@ -177,7 +177,9 @@ PROBE_TOOK_FRONT = ("terminal.probe_app_inactive", "terminal.probe_window_not_ke
 # the page load, the transport or the paint.
 CHAT_PATH_MARKS = ("agent_pane.view_created", "agent_pane.handshake_start", "agent_pane.handshake_end",
                    "agent_pane.transport_open", "agent_pane.ready_received", "agent_pane.page_loaded",
-                   "agent_pane.page_painted", "agent_pane.painted_settled", "agent_pane.newtab_painted")
+                   "agent_pane.page_painted", "agent_pane.painted_settled", "agent_pane.newtab_painted",
+                   "first_frame.open_start", "launch.post_frame_feeds", "launch.deferred_pages_resume",
+                   "agent_pane.page_host_create_start", "first_frame.open_done")
 KEPT_MARKS = ("main_start", "first_window_frame_committed", "reveal.pane", "reveal.home", "agent_pane.painted",
               CHAT_MARK, "first_terminal_surface_created", *TERMINAL_PAINT_MARKS, "terminal_input_accepted",
               "terminal_echo", PROBE_TYPED, PROBE_NO_KEY_WINDOW, *PROBE_TOOK_FRONT, BROWSER_PAINT,
