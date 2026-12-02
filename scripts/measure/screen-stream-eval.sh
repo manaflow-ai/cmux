@@ -492,6 +492,24 @@ else
     { finish "could not build the marker"; exit 4; }
 fi
 granted() { grep -q '"accessibility":true' <<<"$1" && grep -q '"screen_recording":true' <<<"$1"; }
+# launcher_grants_mode: how this run reads CmuxScreenEvalLauncher.app's grants. --status reads them without asking
+# (CGPreflightScreenCaptureAccess, and AXIsProcessTrusted with no prompt option); --request asks macOS for both,
+# which also lists the app under Privacy & Security. A run nobody watches (a fleet step or CI job, by
+# unattended_capture.py's rule; CMUX_CAPTURE_ATTENDED=1 says a person watches) only reads: on 2026-12-01..02 its
+# --request left "CmuxScreenEvalLauncher would like to control this Mac" (on a Mac where seed-grants=1 could not
+# write the grant, so every later run asked again) and "... would like to record this computer's screen" on screens
+# nobody answers, where they stayed for days.
+launcher_grants_mode() {
+  if python3 -I -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("unattended_capture", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+sys.exit(0 if gate.unattended() else 1)' "$root/scripts/measure/unattended_capture.py"; then
+    echo --status
+  else
+    echo --request
+  fi
+}
 # follow_log LOG DONE: print LOG from its start as it grows, and end at its end once the file DONE exists, so the
 # caller waits for the follower itself to have printed every last line.
 follow_log() {
@@ -545,8 +563,8 @@ if ! granted "$grants" && [[ -z "${CMUX_SCREEN_EVAL_IN_LAUNCHER:-}" ]]; then
     fi
   fi
   if [[ "$install_status" == 0 ]]; then
-    # --request also lists the app under Privacy & Security, where the grant is made.
-    open -W -n -g -a "$app" --stdout "$launch/grants.json" --stderr "$launch/grants.err" --args --request \
+    launcher_mode=$(launcher_grants_mode)
+    open -W -n -g -a "$app" --stdout "$launch/grants.json" --stderr "$launch/grants.err" --args "$launcher_mode" \
       >"$launch/open.log" 2>&1 || echo "open exited $?" >>"$launch/open.log"
     grants=$(cat "$launch/grants.json" 2>/dev/null)
     echo "SCREEN-STREAM-EVAL-LAUNCHER app=$app grants=${grants:-none} open=$(tr '\n' ' ' <"$launch/open.log" | cut -c1-300) err=$(tr '\n' ' ' <"$launch/grants.err" 2>/dev/null | cut -c1-300)"
@@ -577,7 +595,11 @@ if ! granted "$grants" && [[ -z "${CMUX_SCREEN_EVAL_IN_LAUNCHER:-}" ]]; then
       fi
       exit "$status"
     fi
-    finish "this worker's step processes lack Screen Recording or Accessibility, and so does $app; grant both to it once at the console (System Settings > Privacy & Security, where it is listed) ($grants)"
+    if [[ "$launcher_mode" == --status ]]; then
+      finish "UNVERIFIED: this worker's step processes lack Screen Recording or Accessibility, and so does $app; not asked, since nobody answers a prompt on this screen (launcher --status only; CMUX_CAPTURE_ATTENDED=1 asks): grant both to it once at the console (System Settings > Privacy & Security) ($grants)"
+    else
+      finish "this worker's step processes lack Screen Recording or Accessibility, and so does $app; grant both to it once at the console (System Settings > Privacy & Security, where it is listed) ($grants)"
+    fi
   else
     finish "the step's processes lack Screen Recording or Accessibility, and the launcher app did not install ($(tail -1 "$launch/install.log" 2>/dev/null))"
   fi

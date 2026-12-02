@@ -585,8 +585,11 @@ since the grant is keyed to that exact binary) and runs the whole eval again ins
 `open`. Every child of the app, the hosts included, then has its grants.
 
 The one manual step per mini: grant Screen Recording and Accessibility to
-CmuxScreenEvalLauncher in System Settings > Privacy & Security. The first run lists it there
-(`launcher --request`). Until then the run writes `run.blocked`, naming the app, and exits 3.
+CmuxScreenEvalLauncher in System Settings > Privacy & Security. A run a person watches lists it there
+(`launcher --request`, which asks macOS for both). A run nobody watches (a fleet step or CI job, by
+`unattended_capture.py`'s rule; `CMUX_CAPTURE_ATTENDED=1` says a person is there) only reads the grants
+(`launcher --status`): an ask on a screen nobody answers stays up for days. Until the grant is made the run
+writes `run.blocked`, naming the app (`UNVERIFIED: ... not asked` when nobody watches), and exits 3.
 macOS 15 and later may ask again, after some weeks, to keep allowing screen capture. A run blocked
 again on a mini that ran before is that prompt waiting at its console.
 
