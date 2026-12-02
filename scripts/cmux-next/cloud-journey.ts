@@ -8323,7 +8323,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           // (machines/Auth.ts), not the Stack session the sign-in holds: run 46159895648 forked every case with that
           // and got 401 "a cmux access token with a team claim is required", so every routed side ran here. The
           // journey's install signs one naming the team, fresh for each case (it lives 600 s).
-          const forkTeam = api.team ?? scopedTeam ?? install.team;
+          // The fork's token names the team the machine was made in (the create's own: --team, the install's, else the
+          // personal team), not the account's shared team: run 46623829893 forked in the shared team (scopedTeam) while
+          // the machine lived in the personal team, so every case got 404 machine.not_found and cmux-platform's
+          // adopt-on-miss logged why=missing (log read run 46648064116).
+          const forkTeam = api.team ?? install.team ?? (String(user?.personal_team ?? user?.team ?? "") || undefined);
           const forkToken = () => teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
           const rows: ReturnType<typeof parseRows> = [];
           for (const name of cases) {

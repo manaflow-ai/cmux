@@ -84,9 +84,8 @@
   // Renders and returns the laid-out height synchronously. With a token, posts `painted` once the frame
   // that draws it has gone by (two animation frames), so the host swaps its fallback out with no blank frame.
   var renders = 0;
-  window.cmuxMobileRender = function (markdown, compact, selectable, token) {
+  window.cmuxMobileRender = function (markdown, compact, token) {
     document.body.className = compact ? 'compact' : '';
-    document.body.classList.toggle('selectable', !!selectable);
     content.innerHTML = markdown ? marked.parse(markdown) : '';
     renderedToken = token === undefined ? 0 : token;
     var render = ++renders;
@@ -106,6 +105,13 @@
       });
     });
     return h;
+  };
+  // Measuring off screen: the height a host's render posts, once the math font has loaded.
+  window.cmuxMobileMeasure = async function (markdown, compact) {
+    window.cmuxMobileRender(markdown, compact);
+    if (fontsLoading()) { await document.fonts.ready; }
+    fitMath();
+    return height();
   };
   // Display math wider than the column scales down to fit (the views are not scrollable).
   function fitMath() {

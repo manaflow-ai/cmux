@@ -2609,6 +2609,7 @@ impl Hub {
             log_deferral: StdMutex::new(Default::default()),
             reply_slot: Default::default(),
             history_fold: StdMutex::new(None),
+            pending_synthetic_full_access: AtomicU64::new(0),
             loading: AtomicBool::new(false),
             replaying: StdMutex::new(Vec::new()),
             caught_up: AtomicBool::new(true),
