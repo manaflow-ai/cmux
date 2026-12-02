@@ -435,11 +435,14 @@ public final class TaskDraftStore {
         try? FileManager.default.removeItem(at: folder)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let now = Date()
-        let drafts = (0..<count).map { index in
-            SavedTaskDraft(TaskDraft(prompt: "Sample task \(count - index): tidy the build scripts and rerun the suite",
-                                     picks: [TaskAgentPick(harness: index % 2 == 0 ? "claude" : "codex")],
-                                     macID: "mac-studio", directory: "~/Development/cmux"),
-                           updatedAt: now.addingTimeInterval(Double(-60 * (index + 1))))
+        let drafts: [SavedTaskDraft] = (0..<count).map { (index: Int) -> SavedTaskDraft in
+            let number: Int = count - index
+            let prompt: String = "Sample task \(number): tidy the build scripts and rerun the suite"
+            let harness: String = index % 2 == 0 ? "claude" : "codex"
+            let picks: [TaskAgentPick] = [TaskAgentPick(harness: harness)]
+            let draft = TaskDraft(prompt: prompt, picks: picks, macID: "mac-studio", directory: "~/Development/cmux")
+            let secondsAgo: Double = Double(index + 1) * -60
+            return SavedTaskDraft(draft, updatedAt: now.addingTimeInterval(secondsAgo))
         }
         try? JSONEncoder().encode(drafts).write(to: folder.appendingPathComponent("index.json"))
         return folder

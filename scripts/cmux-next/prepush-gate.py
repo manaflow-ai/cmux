@@ -352,10 +352,10 @@ SCANNERS = (
     # Leo 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge".
     ("Test arguments read no main-actor value", ["python3", "-I", "{s}/check-test-arguments-isolation.py", "--root", "{root}"],
      (PKG + "/", "Packages/Shared/", "scripts/cmux-next/check-test-arguments-isolation.py")),
-    # Nightly 1.0.0-nightly.4675756871301 (cmux#71504/#72356): MenuFieldEditor trapped in _swift_stdlib_reportUnimplementedInitializer.
+    # Nightly 1.0.0-nightly.4675756871301 (cmux#71504/#72356/#72444): MenuFieldEditor trapped in _swift_stdlib_reportUnimplementedInitializer.
     (APPKIT_INIT_TRAPS_CHECK,
      ["python3", "-I", "{s}/check-appkit-init-traps.py", "--root", "{root}"],
-     ("Packages/macOS/", APPKIT_INIT_TRAPS_CHECKER)),
+     ("Packages/macOS/", "Packages/Shared/", "Packages/iOS/", APPKIT_INIT_TRAPS_CHECKER)),
     ("String tables (21 languages)", ["/bin/bash", "{s}/check-l10n.sh", "{root}"], (PKG + "/",)),
     ("Module resource bundles", ["/bin/bash", "{s}/check-module-resources.sh", "{pkg}"], (PKG + "/",)),
     ("Capability texts never say update the app", ["python3", "-I", "{s}/check-capability-text.py", "--root", "{root}"], ("cmux-tui/",)),
@@ -4064,10 +4064,11 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
             trees_for[SURFACE_MATERIALS_CHECK] = build_trees(repo, base, head, judged, absolute(Path(tmp)) / "materials",
                                                              trusted_scripts, index=False)
         if APPKIT_INIT_TRAPS_CHECK in jobs and APPKIT_INIT_TRAPS_CHECKER in changed:
-            # A checker-only push needs every Packages/macOS Swift file on both sides (not only CONTEXT), so a
-            # rule edit is judged against the whole AppKit source scope.
-            macos_swift = sorted({p for rev in (base, head) for p in ls_tree(repo, rev, "Packages/macOS/")
-                                  if p.endswith(".swift")})
+            # A checker-only push needs every scanned Swift file on both sides (not only CONTEXT), so a
+            # rule edit is judged against the whole AppKit source scope (the checker's SCAN_ROOTS).
+            macos_swift = sorted({p for rev in (base, head)
+                                  for root in ("Packages/macOS/", "Packages/Shared/", "Packages/iOS/")
+                                  for p in ls_tree(repo, rev, root) if p.endswith(".swift")})
             trees_for[APPKIT_INIT_TRAPS_CHECK] = build_trees(repo, base, head, macos_swift,
                                                              absolute(Path(tmp)) / "appkit-init-traps",
                                                              trusted_scripts, index=False)
