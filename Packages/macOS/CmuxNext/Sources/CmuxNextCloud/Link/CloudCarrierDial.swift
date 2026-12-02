@@ -142,9 +142,19 @@ public struct CloudCarrierDial: Equatable, Sendable {
             machineGeneration = streams?.generation(for: dial.machine) ?? 0
         }
 
+        /// Rebinds this machine's serve to the current machine generation after a daemon restart.
+        func refreshed() -> Self {
+            Self(cli: cli, dial: dial, streams: streams, hub: hub, environment: environment)
+        }
+
+        /// An account end is terminal for this connector. A machine end is restartable by a serve,
+        /// which rebuilds its connector before the next socket request.
+        var isAccountFenced: Bool { streams.map { $0.generation != generation } ?? false }
+        var isMachineFenced: Bool { streams.map { $0.generation(for: dial.machine) != machineGeneration } ?? false }
+
         /// An end of ``streams`` came after this connector was made.
         var isFenced: Bool {
-            streams.map { $0.generation != generation || $0.generation(for: dial.machine) != machineGeneration } ?? false
+            isAccountFenced || isMachineFenced
         }
 
         /// The refusal of an open an end of ``streams`` fenced.

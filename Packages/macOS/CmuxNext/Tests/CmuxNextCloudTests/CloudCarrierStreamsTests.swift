@@ -63,6 +63,32 @@ import Testing
         #expect(streams.count == 0)
     }
 
+    /// A machine update fences only that machine's dials. Another machine's stream remains held, and a
+    /// connector made after the update can open the restarted machine again.
+    @Test func aMachineEndFencesOnlyThatMachinesStreams() async throws {
+        let cli = try Self.standIn("printf '{\"ok\":true,\"route\":\"carrier\"}\\n' >&2\nexec cat >/dev/null\n")
+        let folder = cli.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let streams = CloudCarrierStreams()
+        let first = try #require(CloudCarrierDial(machine: "vm_a", service: .desktop))
+        let second = try #require(CloudCarrierDial(machine: "vm_b", service: .desktop))
+        let a = CloudCarrierDial.Connector(cli: cli, dial: first, streams: streams) { [:] }
+        let b = CloudCarrierDial.Connector(cli: cli, dial: second, streams: streams) { [:] }
+        let streamA = try await a.open()
+        let streamB = try await b.open()
+        #expect(streams.count == 2)
+
+        await streams.end(machine: "VM_A").value
+        #expect(streams.count == 1, "the other machine's stream stayed held")
+        await #expect(throws: CloudLinkError.disconnected(reason: "closed")) { _ = try await a.open() }
+        streamB.close()
+
+        let restarted = try await CloudCarrierDial.Connector(cli: cli, dial: first, streams: streams) { [:] }.open()
+        restarted.close()
+        #expect(streams.count == 0)
+        streamA.close()
+    }
+
     /// An end while an open waits for its access token spawns nothing (it would dial for the old account).
     @Test func anEndDuringTheTokenSpawnsNothing() async throws {
         let cli = try Self.standIn("d=$(dirname \"$0\")\necho launched >> \"$d/launches\"\nprintf '{\"ok\":true,\"route\":\"carrier\"}\\n' >&2\nexec cat >/dev/null\n")

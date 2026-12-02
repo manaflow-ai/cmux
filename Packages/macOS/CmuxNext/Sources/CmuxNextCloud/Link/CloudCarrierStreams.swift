@@ -19,6 +19,7 @@ public nonisolated final class CloudCarrierStreams: Sendable {
     private struct Held {
         let machine: String
         let stop: @Sendable () -> Void
+        let machineStop: (@Sendable () async -> Void)?
     }
 
     private let state = Mutex(State())
@@ -69,24 +70,28 @@ public nonisolated final class CloudCarrierStreams: Sendable {
     @discardableResult
     public func end(machine: String) -> Task<Void, Never> {
         let key = Self.key(machine)
-        let stops: [@Sendable () -> Void] = state.withLock { state in
+        let stops: [@Sendable () async -> Void] = state.withLock { state in
             state.machineGenerations[key, default: 0] += 1
             let ids = state.stops.compactMap { id, held in held.machine == key ? id : nil }
-            return ids.compactMap { state.stops.removeValue(forKey: $0)?.stop }
+            return ids.compactMap { state.stops.removeValue(forKey: $0).map { held in
+                held.machineStop ?? { held.stop() }
+            } }
         }
         return Task.detached(priority: .userInitiated) {
-            for stop in stops { stop() }
+            for stop in stops { await stop() }
         }
     }
 
     /// Holds `stop` for an open of `generation` until ``release(_:)``; nil, with `stop` run at once,
     /// when an end came after that generation.
-    func hold(generation: Int, machine: String, machineGeneration: Int, stop: @escaping @Sendable () -> Void) -> Int? {
+    func hold(generation: Int, machine: String, machineGeneration: Int,
+              stop: @escaping @Sendable () -> Void,
+              machineStop: (@Sendable () async -> Void)? = nil) -> Int? {
         let key = Self.key(machine)
         let id: Int? = state.withLock { state in
             guard state.generation == generation, (state.machineGenerations[key] ?? 0) == machineGeneration else { return nil }
             state.nextID += 1
-            state.stops[state.nextID] = Held(machine: key, stop: stop)
+            state.stops[state.nextID] = Held(machine: key, stop: stop, machineStop: machineStop)
             return state.nextID
         }
         if id == nil { stop() }
@@ -98,7 +103,7 @@ public nonisolated final class CloudCarrierStreams: Sendable {
     func replace(_ id: Int, stop: @escaping @Sendable () -> Void) -> Bool {
         let held = state.withLock { state in
             guard let held = state.stops[id] else { return false }
-            state.stops[id] = Held(machine: held.machine, stop: stop)
+            state.stops[id] = Held(machine: held.machine, stop: stop, machineStop: held.machineStop)
             return true
         }
         if !held { stop() }
