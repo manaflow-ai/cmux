@@ -61,25 +61,17 @@ async fn a_registered_chat_whose_inbox_socket_is_gone_fails_and_marks_unreachabl
         for (k, v) in [("bridge", "claude"), (crate::hub::register::REGISTERED_TAG, "true")] {
             meta.tags.insert(k.into(), crate::store::Tag { value: v.into(), expires_at: None });
         }
-        meta.watching = Some(Watching {
-            family: "claude".into(),
-            file: transcript,
-            offset: 0,
-            codex_items: false,
-            open: None,
-            ..Default::default()
-        });
+        meta.watching =
+            Some(Watching { family: "claude".into(), file: transcript, ..Default::default() });
     }
     crate::hub::register::mark_registered_for_test(&session.id);
 
     let acpmux_home = crate::config::home();
-    let kept = crate::claude_peers::ChildToken {
-        pid,
-        socket: sock.clone(),
-        token: "test-child-token".into(),
-        started,
-        ..Default::default()
-    };
+    let mut kept = crate::claude_peers::ChildToken::default();
+    kept.pid = pid;
+    kept.socket = sock.clone();
+    kept.token = "test-child-token".into();
+    kept.started = started;
     crate::claude_peers::save_token(&acpmux_home, &session.id, &kept).unwrap();
     struct CleanToken(PathBuf, String);
     impl Drop for CleanToken {
