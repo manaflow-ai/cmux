@@ -471,7 +471,7 @@
       "id": "workspaces-reader-under-load",
       "title": "Under a busy Mac (rows arriving above, Needs You entries, title churn), the Workspaces row being read never moves in a frame the person does not move the list, at every direction and scroll speed",
       "source": ["aziz:infinite-lists-gap-audit-A#SH-6"],
-      "kit": ["CmuxMobileShellTests/ListReaderWatchTests", "CmuxMobileWorkspacesTests/WorkspacesApplyPerFrameTests"],
+      "kit": ["CmuxMobileShellTests/ListReaderWatchTests", "CmuxMobileWorkspacesTests/WorkspacesApplyPerFrameTests", "CmuxMobileWorkspacesTests/WorkspacesArrivalsUnderFingerTests"],
       "ui": ["WorkspacesStressUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
