@@ -104,7 +104,8 @@ struct PageImageBackgroundTests {
     }
 
     /// The relaunch path end to end for the picture a clear Chromium chat now has: saved, read by the next launch,
-    /// taken at the pane's first frame. Prints the restore-to-content time (`RELAUNCH_FIRST_CONTENT_MS`).
+    /// taken at the pane's first frame. Prints the restore-to-content time (`RELAUNCH_FIRST_CONTENT_MS`). It covers file read,
+    /// decode and take, with no CEF page boot in it.
     @Test func aSavedClearChatPictureIsTheNextLaunchsFirstFrame() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "relaunch-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: directory) }
