@@ -293,7 +293,9 @@ class BuildProfileSourceTest(unittest.TestCase):
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
         calls = {name: job.get("with") or {} for name, job in jobs.items()
                  if isinstance(job, dict) and job.get("uses") == BUILD_PACKAGE}
-        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-windows"])
+        self.assertEqual(sorted(calls), [
+            "build", "build-darwin-fallback", "build-linux", "build-linux-retry", "build-windows",
+        ])
         keyed = profiles()
         for name, inputs in calls.items():
             for key in BUILD_DEFINING:
@@ -304,6 +306,10 @@ class BuildProfileSourceTest(unittest.TestCase):
                     if name == "build-darwin-fallback" and key == "target_set":
                         # The targets `build` left unbuilt, under the same profile.
                         self.assertEqual(value, "${{ needs.darwin-fallback-plan.outputs.target_set }}")
+                        continue
+                    if name == "build-linux-retry" and key == "target_set":
+                        # The retry picks only the lost legs and keeps their shipped profile.
+                        self.assertEqual(value, "${{ needs.linux-retry-plan.outputs.target_set }}")
                         continue
                     if key == "include_windows" and inputs[key] is False:
                         continue  # no Windows leg: those are build-windows' own call

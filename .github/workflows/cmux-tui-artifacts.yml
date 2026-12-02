@@ -1954,14 +1954,9 @@ jobs:
 
 
   # FAST_COMPILE_BESIDE_THE_LEGS (Leo, 2026-12-01: "could we have fail-fast harder on some of these?" and "why
-  # dont we run fast compile checks in PARALLEL to compiles?"): the fleet's warm Linux compile of this commit starts
-  # with the build legs, never before them, from its own warm target (scripts/ci/head-compile.sh; never a leg's
-  # target directory). Green: nothing waited for it. Red (a compile error, exit 1 only): the job below enters
-  # build-linux's concurrency group with cancel-in-progress and so cancels the Linux legs, which build the same
-  # source for 8 to 25 more minutes to reach the same error; the error is named in seconds. No verdict (a busy
-  # fleet, a lost runner) cancels nothing. 2026-12-01 feat-cmux-next's tip did not compile twice (a let-else and an
-  # array length two merges made together) and each tree run spent its legs finding it. The macOS legs are not
-  # cancelled: on feat-cmux-next their group is shared with other pushes. Undo: delete these two jobs.
+  # dont we run fast compile checks in PARALLEL to compiles?"): start the warm check beside the build
+  # legs. A source error in the shipped musl package group means the tree cannot publish. Only that
+  # verdict cancels this run's Linux legs. The macOS group is shared with other pushes.
   # The mac-gateway runner admits thin fleet clients with job IDs ending in -fleet.
   compile-check-fleet:
     name: warm compile check beside the build legs
@@ -1985,12 +1980,14 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
-          fetch-depth: 2
+          fetch-depth: 1
 
       - name: Compile the commit on the fleet's warm target
         id: check
+        env:
+          RELEASE_PROFILE: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
         shell: bash
-        run: bash scripts/ci/cmux-tui-compile-beside.sh "$GITHUB_SHA" "$(git rev-parse HEAD^1)"
+        run: bash scripts/ci/cmux-tui-compile-beside.sh "$GITHUB_SHA" "$RELEASE_PROFILE"
 
   stop-linux-legs-on-compile-red:
     name: "stop the Linux legs: the commit does not compile"
