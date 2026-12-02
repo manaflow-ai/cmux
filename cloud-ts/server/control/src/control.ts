@@ -569,6 +569,7 @@ export class Control {
   }
 
   dropSubscriber(sub: Subscriber) {
+    for (const f of this.features) f.onClientClose?.(sub, this.ctx);
     this.globalSubs.delete(sub);
     for (const set of this.subs.values()) set.delete(sub);
     for (const [termId, o] of this.termOwners) if (o.sub === sub) this.termClose(termId);
