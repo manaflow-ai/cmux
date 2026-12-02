@@ -67,6 +67,9 @@ import Testing
         #expect(resolve(mac(online: true), .failed("Offline")) == .noAnswer(listedOnline: true, lastSeenAt: seen))
         // A new dial under way is connecting, whatever the last one did.
         #expect(resolve(mac(online: true), .connecting, .hostUnreachable) == .connecting)
+        // Unless the service lists it offline: a redial of a Mac that did not answer stays offline
+        // (Leo, 2026-12-01: his signed-out Mac read "Connecting…" while the phone redialed).
+        #expect(resolve(mac(online: false), .connecting, .hostUnreachable) == .offline(lastSeenAt: seen))
     }
 
     @Test func reachedTheMacButCmuxDidNotAnswerIsServiceDown() {
