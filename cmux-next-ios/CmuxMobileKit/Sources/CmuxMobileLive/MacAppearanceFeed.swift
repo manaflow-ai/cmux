@@ -43,11 +43,6 @@ public final class MacAppearanceFeed {
     public init(theme: CmuxMobileMacTheme = .shared, terminalThemes: CmuxMobileTerminalThemes = .shared) {
         self.theme = theme
         self.terminalThemes = terminalThemes
-        // Match Mac theme turned back on: fetch the focused Mac's picture if this phone lacks it.
-        theme.pictureWanted = { [weak self] in
-            guard let self, let macID = self.focusedMacID, let appearance = self.latest[macID] else { return }
-            self.fetchPicture(of: appearance, macID: macID)
-        }
     }
 
     /// The focused Mac changed: its newest theme shows at once, and a chat picture not cached yet
@@ -76,10 +71,10 @@ public final class MacAppearanceFeed {
         fetchPicture(of: appearance, macID: macID)
     }
 
-    /// Fetches `appearance`'s picture (the Mac's wallpaper; the chat shows it when its `chat` names it) when it is not cached, and hands it over if
+    /// Fetches `appearance`'s chat picture when it is not cached, and hands it over if
     /// `appearance` is still `macID`'s newest and `macID` still the focused Mac.
     private func fetchPicture(of appearance: CmuxMobileMacAppearance, macID: String) {
-        let wanted = theme.needsChatWallpaper(appearance) ? appearance.wallpaper : nil
+        let wanted = theme.needsChatWallpaper(appearance) ? appearance.chatWallpaper : nil
         // A frame naming the picture already on its way (a color change, the same frame again)
         // keeps that fetch: one download per content id.
         if let wanted, wanted.id == fetchingID, pictureFetch != nil { return }
@@ -104,7 +99,7 @@ public final class MacAppearanceFeed {
             // Another Mac's focus, or a frame naming another picture, came meanwhile: that one wins.
             // A newer frame naming this same picture (a color change) gets it.
             guard let bytes, !Task.isCancelled, macID == self.focusedMacID,
-                  let newest = self.latest[macID], newest.wallpaper?.id == wallpaper.id else { return }
+                  let newest = self.latest[macID], newest.chatWallpaper?.id == wallpaper.id else { return }
             self.theme.apply(newest, chatWallpaper: bytes)
         }
     }
