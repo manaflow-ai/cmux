@@ -886,6 +886,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `experiments.paletteV2` | string | `"off"` | `off`, `flat`, `rail`, `scoped` | Command Palette v2. Groups results under Workspaces, Sessions, Commands and Agents, regrouping as you type, with the top match selected. |
 | `experiments.palettePreview` | boolean | `false` |  | Command Palette Preview. Shows the selected workspace or session's details beside the results, with its primary action and Actions ⌘K at the bottom. |
 | `experiments.hoverLook` | boolean | `false` |  | Tooltip Refresh. Tooltips and hover cards get a crisper glass, a sharper edge and a softer shadow. |
+| `experiments.jumpLatestLands` | boolean | `false` |  | Jump to Latest Fades on Landing. After you click Jump to latest, the button stays until the chat reaches the bottom, then fades. |
 | `experiments.seeThroughDock` | boolean | `false` |  | See-Through Dock. The conversation stays visible behind the notices and the Needs your input row above the composer. |
 | `experiments.composerCustomizer` | boolean | `false` |  | Customize Button Under the Composer. Point at the chat box for a Customize button that lists every experiment and Labs switch. |
 | `experiments.writtenHTMLOpenBeside` | boolean | `false` |  | Open Written HTML Beside the Chat. A web page the agent writes gets an Open beside chat button that shows the real page, with its styles and images, in a tab. |

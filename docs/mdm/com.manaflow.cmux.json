@@ -5080,6 +5080,12 @@
       "title" : "Intro Walk",
       "type" : "boolean"
     },
+    "experiments.jumpLatestLands" : {
+      "default" : false,
+      "description" : "After you click Jump to latest, the button stays until the chat reaches the bottom, then fades.",
+      "title" : "Jump to Latest Fades on Landing",
+      "type" : "boolean"
+    },
     "experiments.lookDescriptions" : {
       "default" : "phrase",
       "description" : "How each look in the Looks gallery is described.",

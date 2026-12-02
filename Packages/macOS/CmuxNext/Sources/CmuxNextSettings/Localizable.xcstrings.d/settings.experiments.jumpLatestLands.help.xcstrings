@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.experiments.jumpLatestLands.help" : {
+      "comment" : "Settings > Experiments: the Jump to Latest Fades on Landing row",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After you click Jump to latest, the button stays until the chat reaches the bottom, then fades."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بعد النقر على «الانتقال إلى الأحدث»، يبقى الزر حتى تصل المحادثة إلى الأسفل ثم يختفي."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nakon klika na Skok na najnovije, dugme ostaje dok razgovor ne stigne do dna, a zatim nestaje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Når du klikker på Gå til nyeste, bliver knappen, indtil chatten når bunden, og forsvinder så."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nach einem Klick auf „Zum Neuesten“ bleibt die Taste, bis der Chat unten ankommt, und blendet dann aus."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al hacer clic en Ir a lo último, el botón permanece hasta que el chat llega al final y luego se desvanece."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Après un clic sur « Aller au plus récent », le bouton reste jusqu’à ce que la discussion atteigne le bas, puis s’efface."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dopo aver fatto clic su Vai all’ultimo, il pulsante resta finché la chat non arriva in fondo, poi svanisce."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最新へジャンプをクリックすると、チャットが一番下に着くまでボタンが残り、その後消えます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បន្ទាប់ពីចុចលោតទៅថ្មីបំផុត ប៊ូតុងនៅដដែលរហូតដល់ការជជែកទៅដល់ខាងក្រោម រួចបាត់ទៅ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최신으로 이동을 클릭하면 채팅이 맨 아래에 도착할 때까지 버튼이 남아 있다가 사라집니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Når du klikker Gå til nyeste, blir knappen værende til chatten når bunnen, og forsvinner så."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Po kliknięciu Przejdź do najnowszych przycisk zostaje, aż czat dotrze na dół, a potem znika."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Depois de clicar em Ir para o mais recente, o botão fica até o chat chegar ao fim e então some."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "После нажатия «К последнему» кнопка остаётся, пока чат не дойдёт до конца, затем исчезает."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "หลังจากคลิกไปที่ล่าสุด ปุ่มจะอยู่จนกว่าแชทจะถึงด้านล่าง แล้วจึงจางหายไป"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En yeniye git'e tıkladıktan sonra düğme sohbet en alta varana kadar kalır, sonra kaybolur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Після натискання «До останнього» кнопка лишається, доки чат не дійде до кінця, потім зникає."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sau khi bấm Đến mới nhất, nút vẫn hiện cho tới khi cuộc trò chuyện xuống cuối rồi mờ đi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点击跳到最新后，按钮会保留到聊天滚到底部，然后淡出。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點擊跳到最新後，按鈕會保留到聊天捲到底部，然後淡出。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
