@@ -82,9 +82,10 @@ nonisolated struct CEFDevToolsLayout: Hashable, Sendable {
     /// the rest (Chrome's narrow window). A wanted size is kept, so a wider
     /// pane gives it back.
     static func devToolsExtent(wanted: Double, extent: CGFloat, minDevTools: CGFloat) -> CGFloat {
-        let available = max(extent - lineThickness, 0)
-        guard minDevTools + minPage <= available else { return max(available - minPage, 0).rounded() }
-        return min(max(CGFloat(wanted), minDevTools), available - minPage).rounded()
+        // The room left beside the page's minimum, rounded down so a fractional pane never leaves the page under it.
+        let room = (max(extent - lineThickness, 0) - minPage).rounded(.down)
+        guard minDevTools <= room else { return max(room, 0) }
+        return min(max(CGFloat(wanted).rounded(), minDevTools), room)
     }
 
     /// Moves the divider line to `point` (a drag), updating the size of the
@@ -117,12 +118,14 @@ extension CEFDevToolsLayout {
         ], forKey: defaultsKey)
     }
 
+    /// Any stored size from 0 to 10000 is kept (a drag in a narrow pane stores a small one); `frames` clamps it to
+    /// Chrome's minimums, as the frontend's split does.
     static func load(from defaults: UserDefaults) -> CEFDevToolsLayout {
         var layout = CEFDevToolsLayout()
         guard let stored = defaults.dictionary(forKey: defaultsKey) else { return layout }
         if let dock = (stored["dock"] as? String).flatMap(BrowserDevToolsDock.init(rawValue:)) { layout.dock = dock }
-        if let height = stored["height"] as? Double, (Double(Self.minBottomDevTools)...10_000).contains(height) { layout.bottomHeight = height }
-        if let side = stored["side"] as? Double, (Double(Self.minSideDevTools)...10_000).contains(side) { layout.sideWidth = side }
+        if let height = stored["height"] as? Double, (0...10_000).contains(height) { layout.bottomHeight = height }
+        if let side = stored["side"] as? Double, (0...10_000).contains(side) { layout.sideWidth = side }
         return layout
     }
 }
