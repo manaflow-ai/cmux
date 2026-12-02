@@ -7,9 +7,15 @@ filter names, comma-separated, for ACPMUX_TEST_SHARD.
 Each in-crate test module of acpmux is declared under `#[cfg(all(test, acpmux_tests_<shard>))]`.
 For every source file whose test functions' names contain the filter, this finds that gate: on the
 inline `mod tests {` in the file itself, or on the `#[path = "..."]` declaration of the file in
-another source file. It prints nothing when a matching test sits under no shard gate it can read
-(a plain `#[cfg(test)]`), and the caller then compiles every shard, as an unset
-ACPMUX_TEST_SHARD does. It never narrows past a test it cannot place.
+another source file, or the `#![cfg(acpmux_tests_<shard>)]` a file opens with. Where it reads no
+gate (a file declared from another test file, a seam), the file's place names the shard, as
+tests/test_ci_acpmux_test_shards.py holds every module to: its top-level module (hub, server, cli),
+everything else rest. A filter that names no test at all prints `none`.
+
+    acpmux-test-shards.py --each A B   ->  one `FILTER<TAB>SHARDS` line per filter, one tree read
+
+run-v2-gates.sh builds its acpmux-lib gates one shard at a time with --each: the unsharded lib
+test rustc peaks past 19 GiB and a 16 GiB runner killed it (signal 9, run 46511824193).
 """
 
 from __future__ import annotations
@@ -21,13 +27,30 @@ import sys
 GATE = re.compile(r"#\[cfg\(all\(test, acpmux_tests_(\w+)(?:, [^\n]*)?\)\)\]")
 
 
-def shards_for(src: pathlib.Path, needle: str) -> set[str] | None:
+INNER = re.compile(r"\A(?:\s*//[^\n]*\n)*\s*#!\[cfg\(acpmux_tests_(\w+)\)\]")
+SHARDS = ("hub", "server", "cli")
+
+
+def read_tree(src: pathlib.Path) -> dict[pathlib.Path, str]:
+    return {f: f.read_text(encoding="utf-8", errors="replace") for f in sorted(src.rglob("*.rs"))}
+
+
+def place_shard(src: pathlib.Path, f: pathlib.Path) -> str:
+    top = f.relative_to(src).parts[0].removesuffix(".rs")
+    return top if top in SHARDS else "rest"
+
+
+def shards_for(src: pathlib.Path, needle: str, texts: dict[pathlib.Path, str] | None = None) -> set[str] | None:
     test_fn = re.compile(r"\bfn\s+\w*" + re.escape(needle) + r"\w*\s*\(")
-    files = sorted(src.rglob("*.rs"))
-    texts = {f: f.read_text(encoding="utf-8", errors="replace") for f in files}
+    if texts is None:
+        texts = read_tree(src)
     found: set[str] = set()
     for f, text in texts.items():
         if not test_fn.search(text):
+            continue
+        inner = INNER.match(text)
+        if inner:
+            found.add(inner.group(1))
             continue
         # An inline test module: the gate sits in this file, above a `mod ... {` before the test.
         first = test_fn.search(text).start()
@@ -43,7 +66,7 @@ def shards_for(src: pathlib.Path, needle: str) -> set[str] | None:
                     if gates and other_text[gates[-1].end() : m.start()].strip() == "":
                         declared.append(gates[-1].group(1))
                     else:
-                        return None
+                        declared.append(place_shard(src, f))
         # Declared by name (`mod persisted_format_tests;`) in its directory's module file.
         for parent in (f.parent / "mod.rs", f.parent / "lib.rs", f.parent.with_suffix(".rs")):
             if parent == f or parent not in texts:
@@ -53,26 +76,31 @@ def shards_for(src: pathlib.Path, needle: str) -> set[str] | None:
                 texts[parent],
             ):
                 gate = GATE.search(m.group(1))
-                if not gate:
-                    return None
-                declared.append(gate.group(1))
+                declared.append(gate.group(1) if gate else place_shard(src, f))
         if declared:
             found.update(declared)
         elif inline:
             found.update(m.group(1) for m in inline)
         else:
-            return None
+            found.add(place_shard(src, f))
     return found
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    each = bool(args) and args[0] == "--each"
+    if each:
+        args = args[1:]
+    if not args or (not each and len(args) != 1):
         print(__doc__, file=sys.stderr)
         return 2
     root = pathlib.Path(__file__).resolve().parents[2]
-    shards = shards_for(root / "cmux-tui/crates/acpmux/src", sys.argv[1])
-    if shards:
-        print(",".join(sorted(shards)))
+    src = root / "cmux-tui/crates/acpmux/src"
+    texts = read_tree(src)
+    for needle in args:
+        shards = shards_for(src, needle, texts)
+        placed = ",".join(sorted(shards)) if shards else "none"
+        print(f"{needle}\t{placed}" if each else placed)
     return 0
 
 

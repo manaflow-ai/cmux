@@ -222,11 +222,11 @@ export const SCENARIOS: readonly Scenario[] = [
   {
     id: "branch",
     group: "Chief and messages",
-    title: "Edited prompt and chat branches",
+    title: "Edited prompt in forked chat",
     entry: "agent-pane.user-bubble",
     source: `${conversation}UserBubble.gallery.ts`,
     variant: "running-edit-branches",
-    inspect: "Switch prompt branches while one branch runs; inspect the draft and branch spinner.",
+    inspect: "Inspect the edited prompt while its fork runs: no version switcher pill, spinner, or pinned footer.",
   },
   {
     id: "subagent-menu",
