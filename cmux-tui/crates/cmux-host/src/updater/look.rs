@@ -295,6 +295,29 @@ pub fn seen_of(outcome: &super::role::Outcome) -> Seen {
     }
 }
 
+/// Outcome for `update status` and Cloud (`look.rs`); `prefix`: the step.
+pub(super) fn save_outcome(
+    paths: &Paths,
+    outcome: &super::role::Outcome,
+    prefix: &str,
+    offered_commit: Option<&str>,
+) {
+    let mut state = super::load_state(paths);
+    let line = format!("{prefix}{}", outcome.line());
+    if state.last.as_deref() != Some(line.as_str()) {
+        eprintln!("cmux-host: updater: {line}");
+    }
+    state.last = Some(line);
+    state.last_at = super::role::now();
+    state.look = Some(Look::next(
+        state.look.take(),
+        seen_of(outcome),
+        super::role::wall_ms(),
+        offered_commit,
+    ));
+    let _ = super::save_state(paths, &state);
+}
+
 /// The `updater` block of the machine's next status report: the updater's
 /// state plus a pending update's swap (seconds in the pending file, ms
 /// here). None when this machine's updater never checked.

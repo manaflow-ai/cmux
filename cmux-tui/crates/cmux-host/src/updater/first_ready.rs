@@ -111,7 +111,7 @@ impl First {
                 .channel_commit
                 .as_deref()
                 .filter(|_| observation.image_behind == Some(true));
-            role::save_outcome(paths, &outcome, prefix, offered_commit);
+            super::look::save_outcome(paths, &outcome, prefix, offered_commit);
         }
     }
 }

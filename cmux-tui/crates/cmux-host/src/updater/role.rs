@@ -847,7 +847,7 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    fn line(&self) -> String {
+    pub(super) fn line(&self) -> String {
         match self {
             Outcome::Off(why) => format!("off: {why}"),
             Outcome::Current(commit) => format!("current ({commit})"),
@@ -930,31 +930,8 @@ pub fn check(paths: &Paths, honor: Honor) -> (Outcome, Option<HoldKind>) {
     if let Some(kind) = skipped {
         log(&format!("went past a {} hold (--skip-resume-hold): {}", kind.name(), outcome.line()));
     }
-    save_outcome(paths, &outcome, "", offered_commit.as_deref());
+    super::look::save_outcome(paths, &outcome, "", offered_commit.as_deref());
     (outcome, skipped)
-}
-
-/// Outcome for `update status` and Cloud (`look.rs`); `prefix`: the step.
-pub(super) fn save_outcome(
-    paths: &Paths,
-    outcome: &Outcome,
-    prefix: &str,
-    offered_commit: Option<&str>,
-) {
-    let mut state = load_state(paths);
-    let line = format!("{prefix}{}", outcome.line());
-    if state.last.as_deref() != Some(line.as_str()) {
-        log(&line);
-    }
-    state.last = Some(line);
-    state.last_at = now();
-    state.look = Some(super::look::Look::next(
-        state.look.take(),
-        super::look::seen_of(outcome),
-        wall_ms(),
-        offered_commit,
-    ));
-    let _ = save_state(paths, &state);
 }
 
 /// Runs `inner`, then the pause look on every exit but a flip: an early
