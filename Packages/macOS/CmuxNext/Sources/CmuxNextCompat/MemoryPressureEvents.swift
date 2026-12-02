@@ -31,7 +31,7 @@
 /// ```
 public final class MemoryPressureEvents: Sendable {
     private let handlers = MainActorHandlers<MemoryPressureLevel>()
-    private let source: any MemoryPressureSource
+    let source: any MemoryPressureSource
     /// The app's level: the last one read or reported; nil before the first.
     private let current = KeptPressureLevel()
     /// Whether a delivery runs, and whether the level changed during its round.

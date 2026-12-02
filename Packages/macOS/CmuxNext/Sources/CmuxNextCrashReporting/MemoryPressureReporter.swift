@@ -143,6 +143,11 @@ public final class MemoryPressureReporter: Sendable {
     private let limiter: Mutex<MemoryPressureRateLimiter>
     private let highFootprintMegabytes: Int
     private let uptime: @Sendable () -> UInt64
+    // Lock carve-out: counted on the main actor (each level handed out), read by the debug socket. O(1) sections.
+    private let handed = Mutex(0)
+
+    /// How many levels ``follow(_:sample:)`` was handed, each with its one footprint sample (`debug.hibernation.pressure`).
+    public var levelsSampled: Int { handed.withLock { $0 } }
 
     public convenience init(reporter: CrashReporter,
                              limiter: MemoryPressureRateLimiter = MemoryPressureRateLimiter(),
@@ -176,6 +181,7 @@ public final class MemoryPressureReporter: Sendable {
         -> MainActorHandlerRegistration<MemoryPressureLevel> {
         events.observe { [weak self] level in
             guard let self else { return }
+            handed.withLock { $0 += 1 }
             Task.detached(priority: .utility) { self.note(level: level, snapshot: sample()) }
         }
     }

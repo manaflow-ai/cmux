@@ -1,22 +1,22 @@
 import CmuxNextCompat
 import CmuxNextControl
+import CmuxNextSettings
 
 #if DEBUG || CMUX_BENCH_HOOKS
-/// `debug.hibernation.pressure` (DEBUG builds): feeds a memory pressure level to browser tab
-/// hibernation as the dispatch source would, so the fleet bench
-/// (scripts/measure/tab-hibernation.sh) measures pressure without `sudo memory_pressure`.
-/// It stays until the app's real level changes (only changes are handed out) or a call sends `normal`; spares ask the real level.
-@MainActor
-enum DebugHibernationControl {
+/// `debug.hibernation.pressure` (DEBUG and bench builds): sets the level every holder reads (the app's ``MemoryPressureOverride``), as the kernel's would be, so the fleet bench measures pressure
+/// without `sudo memory_pressure`. `level` warning or critical holds until `normal` or null clears it (the kernel's again); `event` (default true) delivers it now (a clear: one kernel read), false at the next read. Answers each holder's state.
+@MainActor enum DebugHibernationControl {
     static func methods(_ services: AppServices) -> [ControlMethod] {
         [
             .mainActor("debug.hibernation.pressure") { [weak services] call in
-                guard let raw = call.params["level"]?.stringValue, let level = MemoryPressureLevel(rawValue: raw) else {
-                    return .value(.object(["error": .string("level must be normal, warning or critical")]))
-                }
-                guard let hibernation = services?.cache.hibernation else { return .value(.null) }
-                hibernation.pressureDidChange(level)
-                return .value(.object(["pressure": .string(hibernation.pressure.rawValue)]))
+                let param = call.params["level"], level = param?.stringValue.flatMap(MemoryPressureLevel.init(rawValue:)), event = call.params["event"]?.boolValue != false
+                guard let services, level != nil || param == JSONValue.null, let override = services.memoryPressure.debugOverride else { return .value(.object(["error": .string("level must be normal, warning, critical or null")])) }
+                override.inject(level == .normal ? nil : level, event: event); if (level ?? .normal) == .normal, event { services.memoryPressure.refresh() } // a clear: one read of the kernel
+                let window = services.windows.active, name = { (level: MemoryPressureLevel?) -> JSONValue in level.map { .string($0.rawValue) } ?? .null }, count = { (value: Int) in JSONValue.number(Double(value)) }
+                return .value(.object(["pressure": name(services.cache.hibernation?.pressure), "level": name(services.memoryPressure.level), "injected": name(override.injected), "reads": count(override.reads),
+                    "reporter_levels_sampled": services.memoryPressureReporter.map { count($0.levelsSampled) } ?? .null, "new_tab_spares": count(services.newTabSpares.spares.count), "webkit_spare": .string(services.cache.webKit.spareTab.state),
+                    "cef_spare_page": .string(services.cache.cef.sparePageState), "page_host_hosts": count(services.pageHostPool.hostCount), "cmd_n_reserved": .bool(window?.reservedContent.ready != nil),
+                    "prewarm_mounts": window.map { count($0.prewarm.budget.mounts) } ?? .null, "workspace_hibernation": name(services.workspaceHibernation.pressure)]))
             },
         ]
     }
