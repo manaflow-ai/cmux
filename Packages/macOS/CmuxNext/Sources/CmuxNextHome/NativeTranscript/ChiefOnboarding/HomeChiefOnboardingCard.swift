@@ -283,8 +283,12 @@ final class HomeChiefOnboardingCard: NSView {
 
     // MARK: Layout
 
+    /// Times the frames were measured (tests read it).
+    private(set) var framesMeasured = 0
+
     /// The frames of everything the card shows, for a card `width` wide, from its top; `height` is the card's.
     private func frames(width: CGFloat) -> (height: CGFloat, place: [(NSView, CGRect)]) {
+        framesMeasured += 1
         let pad = Self.padding * scale, inner = max(0, width - 2 * pad)
         var place: [(NSView, CGRect)] = []
         var y = pad - 4 * scale
