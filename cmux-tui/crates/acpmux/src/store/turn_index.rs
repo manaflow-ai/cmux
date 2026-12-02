@@ -561,8 +561,10 @@ impl LocalStore {
         let mut line = Vec::new();
         let mut reader = BufReader::with_capacity(256 * 1024, first_file);
         // Validate the line at `offset` before trusting the hint: if the segment was rewritten
-        // (compaction/repair), fall back cleanly to `scan_lines` so no record is ever skipped.
-        if offset > 0 {
+        // (compaction/repair), fall back cleanly to `scan_lines` so no record is ever skipped —
+        // including offset 0 of a non-first segment (`pos > 0`), whose first seq could have moved
+        // past `after + 1`.
+        if offset > 0 || pos > 0 {
             line.clear();
             let n = reader.read_until(b'\n', &mut line)?;
             if n == 0 {

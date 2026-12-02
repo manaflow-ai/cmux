@@ -318,3 +318,23 @@ fn turn_index_cuts_forward_seek_bytes_and_lines_on_long_chat() {
         "direct turn seek read {direct_bytes} bytes vs baseline {baseline_bytes} bytes"
     );
 }
+
+#[test]
+fn scan_from_offset_validates_zero_offset_in_non_first_segment() {
+    let home = Home::new();
+    let store = LocalStore::new(home.sessions(), 64 * 1024).unwrap();
+    fill_chat(&store, "c", 20, 12, 0, 512);
+    let segments = store.segments("c").unwrap();
+    assert!(segments.len() >= 2, "expected multi-segment log, got {}", segments.len());
+    let (seg1_index, _) = segments[1];
+    let mut seqs = Vec::new();
+    // Stale hint: byte 0 of segment 1 when `after` lies in segment 0. Without `pos > 0`
+    // validation, `scan_from_offset` would skip segment 0's records after `after`.
+    store
+        .scan_from_offset("c", seg1_index, 0, 2, 15, None, &mut |r| {
+            seqs.push(r.seq);
+            true
+        })
+        .unwrap();
+    assert_eq!(seqs, (3..15).collect::<Vec<_>>());
+}
