@@ -18,8 +18,8 @@ pub mod records;
 pub(crate) mod time;
 
 use crate::ops::{OpError, parse, reply};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// This area's op names (without the `chief_home.` prefix).
@@ -166,6 +166,51 @@ struct AppAcpmuxRequest {
     environment: BTreeMap<String, String>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OwnHomeReply {
+    own_home: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppAcpmuxReply {
+    own_acpmux: bool,
+    uses_app_acpmux: bool,
+}
+
+#[derive(Serialize)]
+struct RootReply {
+    root: String,
+}
+
+#[derive(Serialize)]
+struct ComponentReply {
+    component: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TabHostReply {
+    tab_host: String,
+}
+
+#[derive(Serialize)]
+struct SessionReply {
+    session: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BrainHomeReply {
+    brain_home: String,
+}
+
+#[derive(Serialize)]
+struct NamedChiefReply {
+    chief: Option<String>,
+}
+
 /// Runs `chief_home.NAME`.
 pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
     match name {
@@ -181,42 +226,46 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "has_own_home" => {
             let request: BundleRequest = parse(request)?;
-            Ok(json!({ "ownHome": home::has_own_home(request.bundle_id.as_deref()) }))
+            reply(&OwnHomeReply { own_home: home::has_own_home(request.bundle_id.as_deref()) })
         }
         "uses_app_acpmux" => {
             let request: AppAcpmuxRequest = parse(request)?;
             let own = request.own_acpmux.unwrap_or_else(|| home::own_acpmux(&request.environment));
-            Ok(json!({
-                "ownAcpmux": own,
-                "usesAppAcpmux": home::uses_app_acpmux(request.isolated, request.build_id.as_deref(), own),
-            }))
+            reply(&AppAcpmuxReply {
+                own_acpmux: own,
+                uses_app_acpmux: home::uses_app_acpmux(
+                    request.isolated,
+                    request.build_id.as_deref(),
+                    own,
+                ),
+            })
         }
         "chief_root" => {
             let request: RootRequest = parse(request)?;
-            Ok(json!({ "root": home::chief_root(&request.environment, &request.user_home) }))
+            reply(&RootReply { root: home::chief_root(&request.environment, &request.user_home) })
         }
         "component" => {
             let request: RawRequest = parse(request)?;
-            Ok(json!({ "component": home::component(&request.raw) }))
+            reply(&ComponentReply { component: home::component(&request.raw) })
         }
         "tab_host" => {
             let request: PathRequest = parse(request)?;
-            Ok(json!({ "tabHost": home::tab_host(&request.path) }))
+            reply(&TabHostReply { tab_host: home::tab_host(&request.path) })
         }
         "session_name" => {
             let request: PathRequest = parse(request)?;
-            Ok(json!({ "session": home::session_name(&request.path) }))
+            reply(&SessionReply { session: home::session_name(&request.path) })
         }
         // ChiefHome+NamedChief.swift
         "brain_home" => {
             let request: BrainHomeRequest = parse(request)?;
-            Ok(
-                json!({ "brainHome": home::brain_home(&request.mux_home, request.chief.as_deref()) }),
-            )
+            reply(&BrainHomeReply {
+                brain_home: home::brain_home(&request.mux_home, request.chief.as_deref()),
+            })
         }
         "named_chief" => {
             let request: ParticipantsRequest = parse(request)?;
-            Ok(json!({ "chief": home::named_chief(&request.participants) }))
+            reply(&NamedChiefReply { chief: home::named_chief(&request.participants) })
         }
         _ => calls::call(name, request),
     }

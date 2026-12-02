@@ -65,9 +65,8 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
     /// cmux NEXT's `com.cmuxterm.app.nightly.cmux-next`, RC, release) never
     /// share one Chief (Rust `chief_home.has_own_home`).
     public static func hasOwnHome(bundleID: String?) -> Bool {
-        struct Request: Encodable { let bundleID: String? }
-        struct Reply: Decodable { let ownHome: Bool }
-        return ((try? ChiefHomeRules().call("has_own_home", Request(bundleID: bundleID))) as Reply?)?.ownHome ?? false
+        let reply: HomeRules.ChiefHomeOwnHomeReply? = try? ChiefHomeRules().call("has_own_home", HomeRules.ChiefHomeBundleRequest(bundleId: bundleID))
+        return reply?.ownHome ?? false
     }
 
     /// Whether this home may take in the old per-tag Chiefs (`ChiefMigration`):
@@ -101,26 +100,15 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
     /// error journal and the Chief host, which resolve at different points of the launch, agree.
     private static let ownAcpmuxAtLaunch = ownAcpmux(ProcessInfo.processInfo.environment)
 
-    private struct AppAcpmuxRequest: Encodable {
-        var isolated = false
-        var buildID: String?
-        var ownAcpmux: Bool?
-        var environment: [String: String] = [:]
-    }
-
-    private struct AppAcpmuxReply: Decodable {
-        let ownAcpmux: Bool
-        let usesAppAcpmux: Bool
-    }
-
     static func ownAcpmux(_ environment: [String: String]) -> Bool {
-        let reply: AppAcpmuxReply? = try? ChiefHomeRules().call("uses_app_acpmux", AppAcpmuxRequest(environment: environment))
+        let reply: HomeRules.ChiefHomeAppAcpmuxReply? = try? ChiefHomeRules().call(
+            "uses_app_acpmux", HomeRules.ChiefHomeAppAcpmuxRequest(environment: environment))
         return reply?.ownAcpmux ?? false
     }
 
     static func usesAppAcpmux(isolated: Bool, buildID: String?, ownAcpmux: Bool) -> Bool {
-        let reply: AppAcpmuxReply? = try? ChiefHomeRules().call(
-            "uses_app_acpmux", AppAcpmuxRequest(isolated: isolated, buildID: buildID, ownAcpmux: ownAcpmux))
+        let reply: HomeRules.ChiefHomeAppAcpmuxReply? = try? ChiefHomeRules().call(
+            "uses_app_acpmux", HomeRules.ChiefHomeAppAcpmuxRequest(isolated: isolated, buildId: buildID, ownAcpmux: ownAcpmux))
         return reply?.usesAppAcpmux ?? false
     }
     /// The conversation owner's cmux-tui session (its socket name).
@@ -133,30 +121,8 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
     }
 
     /// The home's rules as Rust derives them (`chief_home.describe`); nil when the call fails.
-    private var described: Described? {
-        struct Request: Encodable { let root: String; let isolated: Bool; let buildID: String? }
-        return try? ChiefHomeRules().call("describe", Request(root: root.path, isolated: isolated, buildID: buildID))
-    }
-
-    private struct Described: Decodable {
-        let root: String
-        let isolated: Bool
-        let buildID: String?
-        let importsOldChiefs: Bool
-    }
-
-    private struct Build: Encodable {
-        let bundleID: String?
-        let tag: String?
-    }
-
-    private struct ResolveRequest: Encodable {
-        let tag: String?
-        let environment: [String: String]
-        let userHome: String
-        let bundleID: String?
-        let appBuild: Build?
-        let isDebugBuild: Bool
+    private var described: HomeRules.ChiefHomeDescribed? {
+        try? ChiefHomeRules().call("describe", HomeRules.ChiefHomeSpec(root: root.path, isolated: isolated, buildId: buildID))
     }
 
     /// The home of this build (rules 1-4 above, Rust `chief_home.resolve`). `appBuild` is the app's build
@@ -169,22 +135,21 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
                                build appBuild: BuildIdentity? = nil,
                                isDebugBuild: Bool = ChiefHome.isDebugBuild) -> ChiefHome {
         let identity = appBuild ?? (bundleID == Bundle.main.bundleIdentifier ? BuildStatePaths.current.build : nil)
-        let request = ResolveRequest(tag: tag, environment: environment, userHome: userHome.path, bundleID: bundleID,
-                                     appBuild: identity.map { Build(bundleID: $0.bundleID, tag: $0.tag) },
-                                     isDebugBuild: isDebugBuild)
-        guard let home: Described = try? ChiefHomeRules().call("resolve", request) else {
+        let request = HomeRules.ChiefHomeResolveRequest(
+            tag: tag, environment: environment, userHome: userHome.path, bundleId: bundleID,
+            appBuild: identity.map { HomeRules.ChiefHomeBuild(bundleId: $0.bundleID, tag: $0.tag) }, isDebugBuild: isDebugBuild)
+        guard let home: HomeRules.ChiefHomeDescribed = try? ChiefHomeRules().call("resolve", request) else {
             return ChiefHome(root: userHome.appendingPathComponent(".cmux/chief/isolated/untagged", isDirectory: true), isolated: true)
         }
-        return ChiefHome(root: URL(fileURLWithPath: home.root, isDirectory: true), isolated: home.isolated, buildID: home.buildID)
+        return ChiefHome(root: URL(fileURLWithPath: home.root, isDirectory: true), isolated: home.isolated, buildID: home.buildId)
     }
 
     /// The directory that holds every Chief home of this user (rules 2 and 4):
     /// `CMUX_NEXT_CHIEF_ROOT`, else `~/.cmux/chief`. Isolated homes are under its `isolated/`.
     public static func chiefRoot(environment: [String: String] = ProcessInfo.processInfo.environment,
                                  userHome: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
-        struct Request: Encodable { let environment: [String: String]; let userHome: String }
-        struct Reply: Decodable { let root: String }
-        guard let reply: Reply = try? ChiefHomeRules().call("chief_root", Request(environment: environment, userHome: userHome.path)) else {
+        let request = HomeRules.ChiefHomeRootRequest(environment: environment, userHome: userHome.path)
+        guard let reply: HomeRules.ChiefHomeRootReply = try? ChiefHomeRules().call("chief_root", request) else {
             return userHome.appendingPathComponent(".cmux/chief", isDirectory: true)
         }
         return URL(fileURLWithPath: reply.root, isDirectory: true)
@@ -208,30 +173,24 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
     /// Every Chief home's agent tab host starts with it: `chief:<home id>`.
     public static let tabHostPrefix = "chief:"
 
-    private struct PathRequest: Encodable { let path: String }
-
     /// `chief:<home id>`, the agent tab host of the Chief home `muxHome`: its subagent tabs record
     /// it. The id is optchat-chief `paths::home_id`: FNV-1a 32 of the path bytes.
     public static func tabHost(muxHome: URL) -> String {
-        struct Reply: Decodable { let tabHost: String }
-        let reply: Reply? = try? ChiefHomeRules().call("tab_host", PathRequest(path: muxHome.path))
+        let reply: HomeRules.ChiefHomeTabHostReply? = try? ChiefHomeRules().call("tab_host", HomeRules.ChiefHomePathRequest(path: muxHome.path))
         return reply?.tabHost ?? tabHostPrefix
     }
 
     /// `cmux-chief-<FNV-1a 32 of the root path>`: one owner per home, short
     /// enough for the socket path; the CLI derives the same name.
     static func sessionName(root: URL) -> String {
-        struct Reply: Decodable { let session: String }
-        let reply: Reply? = try? ChiefHomeRules().call("session_name", PathRequest(path: root.path))
+        let reply: HomeRules.ChiefHomeSessionReply? = try? ChiefHomeRules().call("session_name", HomeRules.ChiefHomePathRequest(path: root.path))
         return reply?.session ?? "cmux-chief-"
     }
 
     /// A path component: runs of anything outside `[A-Za-z0-9._]` become one
     /// `-`; nil when nothing is left.
     static func component(of raw: String) -> String? {
-        struct Request: Encodable { let raw: String }
-        struct Reply: Decodable { let component: String? }
-        let reply: Reply? = try? ChiefHomeRules().call("component", Request(raw: raw))
+        let reply: HomeRules.ChiefHomeComponentReply? = try? ChiefHomeRules().call("component", HomeRules.ChiefHomeRawRequest(raw: raw))
         return reply?.component
     }
 }
