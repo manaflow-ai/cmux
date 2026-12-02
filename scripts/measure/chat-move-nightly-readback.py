@@ -129,6 +129,15 @@ def attempt_line(receipt: dict) -> str:
     return ", ".join(f"attempt {a['attempt']} {a['ms']} ms exit {a['exit']}" for a in tries) or "no attempt"
 
 
+def _drop_flag(words: list[str], flag: str) -> bool:
+    """Removes `flag` and its value from `words` in place; returns True when removed."""
+    if flag not in words:
+        return False
+    idx = words.index(flag)
+    del words[idx:idx + 2]
+    return True
+
+
 def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> str:
     """Start the journey's chat here. Every attempt is saved (start-N.json) and timed (receipt start_attempts)."""
     words = ["chat", "--on", "here", "--cwd", folder, "--name", CHAT_NAME, "--json",
@@ -162,14 +171,24 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
                 first = attempts[0]
                 print(f"CMV start: attempt 1 timed out after {first['ms'] / 1000:.0f}s but created {sid}")
                 return sid
+        adjusted = False
         if "no harnesses configured" in text and "--harness" not in words:
             # A runner Mac with no Claude Code or Codex has no default harness (default_harness.rs: Chief is never
-            # one), so a plain `chat` refuses (run 46490762267, 96 tries). Chief is built into the copy: name it.
+            # one), so a plain `chat` refuses (run 46490762267, 96 tries). Chief is built into the copy: name it,
+            # and drop --mode since acpmux refuses non-person bypassPermissions on chief ("start without --mode").
             words += ["--harness", "chief"]
+            _drop_flag(words, "--mode")
+            adjusted = True
             print("CMV start: the copy has no default harness (no Claude/Codex on this Mac); starting with --harness chief")
+        elif "start without --mode" in text and _drop_flag(words, "--mode"):
+            adjusted = True
+            print("CMV start: the copy refused --mode; retrying with the default start mode")
         first_text = first_text or text
         last = text if n == 1 else f"try 1: {first_text[-280:]} | try {n}: {text[-280:]}"
-        time.sleep(3)  # the copy's daemon may still be starting
+        if not adjusted and answer.get("code") == "chat.create_failed" and answer.get("retryable") is False:
+            break
+        if not adjusted:
+            time.sleep(3)  # the copy's daemon may still be starting
     diagnose(cli, env, out)
     raise NoChat(last[-600:])
 
