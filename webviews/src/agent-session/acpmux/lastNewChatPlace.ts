@@ -8,7 +8,6 @@
 /// from a folder's history or an automation's run mode never is. Sandboxed is a one-off run, never
 /// a place, so it leaves what is kept as it was. Auto (autoWhereModel.ts) is kept as itself: the next
 /// new chat is Auto too, and its Send asks where.
-import { useMemo, useSyncExternalStore } from "react";
 import type { RunLocation } from "./runLocationDefault";
 
 export type PickedPlace = { kind: "local" } | { kind: "cloud" } | { kind: "auto" } | { kind: "machine"; peer: string };
@@ -19,22 +18,6 @@ export type PlaceStore = {
 };
 
 const KEY = "cmux.agentPane.lastNewChatPlace";
-
-const listeners = new Set<() => void>();
-function emit(): void {
-  for (const listener of listeners) listener();
-}
-function onStorage(event: StorageEvent): void {
-  if (event.key === KEY || event.key === null) emit();
-}
-function subscribe(listener: () => void): () => void {
-  if (listeners.size === 0) globalThis.addEventListener?.("storage", onStorage);
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) globalThis.removeEventListener?.("storage", onStorage);
-  };
-}
 
 function pageStore(): PlaceStore | undefined {
   try {
@@ -64,18 +47,6 @@ export function rememberNewChatPlace(place: PickedPlace, store: PlaceStore | und
   } catch {
     // A full or refused store: the pick still holds on this page, only not on the next.
   }
-  if (store === pageStore()) emit();
-}
-
-/// `lastNewChatPlace()`, updated when this page or another workspace's page writes a place
-/// (the `storage` event, matching `useLastPick` and `useCloudLastPick`).
-export function useLastNewChatPlace(): PickedPlace | undefined {
-  const raw = useSyncExternalStore(
-    subscribe,
-    () => JSON.stringify(lastNewChatPlace() ?? null),
-    () => "null",
-  );
-  return useMemo(() => (JSON.parse(raw) as PickedPlace | null) ?? undefined, [raw]);
 }
 
 /// The run mode a pick names (sandboxRun.ts RunMode): Cloud, or This Mac for This Mac and any other

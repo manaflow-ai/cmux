@@ -1590,7 +1590,6 @@ public final class MacConversationViewController: NSViewController, NSTableViewD
 
     private func showRetryMenu(_ model: MacMessageRowModel, at point: NSPoint, in view: NSView) {
         let menu = NSMenu()
-        // retry-prompt-ok: re-sends a failed message
         menu.addItem(MacClosureMenuItem(title: String(localized: "conversation.retry.tryAgain", defaultValue: "Try Again", bundle: .module)) { [weak self] in
             self?.store.retry(rowID: model.rowID)
         })
