@@ -2227,17 +2227,27 @@ export function ModelPicker(props: ModelPickerProps) {
           )}
           <div className="acpmux-mp-content flex min-w-0 flex-1 flex-col">
             {!cloudServed && sessionAuthText && (
-              <output className="acpmux-mp-auth flex flex-none items-center gap-2 border-b-[0.5px] border-edge px-3 py-2 text-detail text-muted">
-                <span className="min-w-0 flex-1">{sessionAuthText}</span>
-                {canSessionLogin(props.sessionAuth) && props.onSessionLogin && (
-                  <Button bare type="button" className="acpmux-mp-auth-action" onClick={() => props.onSessionLogin?.()}>
-                    {authLoginText(props.sessionAuth, t)}
-                  </Button>
-                )}
-                {props.onSessionAuthRefresh && (
-                  <Button bare type="button" className="acpmux-mp-auth-action" onClick={props.onSessionAuthRefresh}>
-                    {t("harnesses.checkAgain")}
-                  </Button>
+              <output className="acpmux-mp-auth flex flex-none flex-wrap items-center gap-2 border-b-[0.5px] border-edge px-3 py-2 text-detail text-muted">
+                <span className="min-w-[min(12em,100%)] flex-auto">{sessionAuthText}</span>
+                {/* The actions move as one group: beside the words when they fit, else on their own line. */}
+                {((canSessionLogin(props.sessionAuth) && props.onSessionLogin) || props.onSessionAuthRefresh) && (
+                  <div className="flex max-w-full flex-none flex-wrap items-center gap-2 [&>button]:min-w-0 [&>button]:max-w-full">
+                    {canSessionLogin(props.sessionAuth) && props.onSessionLogin && (
+                      <Button
+                        bare
+                        type="button"
+                        className="acpmux-mp-auth-action"
+                        onClick={() => props.onSessionLogin?.()}
+                      >
+                        {authLoginText(props.sessionAuth, t)}
+                      </Button>
+                    )}
+                    {props.onSessionAuthRefresh && (
+                      <Button bare type="button" className="acpmux-mp-auth-action" onClick={props.onSessionAuthRefresh}>
+                        {t("harnesses.checkAgain")}
+                      </Button>
+                    )}
+                  </div>
                 )}
               </output>
             )}
