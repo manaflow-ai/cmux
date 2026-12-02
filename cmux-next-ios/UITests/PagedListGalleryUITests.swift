@@ -25,7 +25,7 @@ final class PagedListGalleryUITests: XCTestCase {
         func shot(_ lab: PagedLabDriver, _ state: String, when element: XCUIElement, timeout: TimeInterval = 10) {
             if element.waitForExistence(timeout: timeout) {
                 lab.settle(element)
-                lab.attach("gallery-\(state)-\(look)")
+                if element.exists { lab.attach("gallery-\(state)-\(look)") } else { missing.append("\(state) (gone before the shot)") }
             } else {
                 missing.append(state)
             }
@@ -36,8 +36,9 @@ final class PagedListGalleryUITests: XCTestCase {
         var lab = open("down:slow")
         shot(lab, "first-loading", when: any(lab.app, "lab.list.loading"), timeout: 5)
         lab.app.terminate()
-        lab = open("down:firstfail")
-        // The failure shows past the quiet bound (10 s; the list reads the page again on its own meanwhile).
+        lab = open("down:firstfailstays")
+        // The failure shows past the quiet bound (10 s; the list reads the page again on its own meanwhile) and
+        // stays: with `firstfail` a retry after 12 s took it away, as soon as 2 s after it showed.
         shot(lab, "first-failed", when: any(lab.app, "lab.list.failed"), timeout: 20)
         lab.app.terminate()
         for direction in ["down", "up"] {

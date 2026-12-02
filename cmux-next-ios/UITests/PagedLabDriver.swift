@@ -94,11 +94,14 @@ struct PagedLabDriver {
         XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: timeout), .completed, "timed out waiting for \(what)")
     }
 
-    /// Waits until the element's frame stops changing (three equal reads in a row), at most 3 s.
+    /// Waits until the element's frame stops changing (three equal reads in a row), at most 3 s. An element
+    /// that goes away meanwhile ends the wait (reading a gone element's frame fails the test).
     func settle(_ element: XCUIElement) {
+        guard element.exists else { return }
         var last = element.frame
         var still = 0
         let steady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard element.exists else { return true }
             let now = element.frame
             still = now == last ? still + 1 : 0
             last = now
