@@ -78,11 +78,15 @@ import Testing
         // Install an Earlier Nightly… (Leo 2026-11-02); Customize… beside Settings… (#43304, Leo 2026-11-15); one Quit
         // (CMUX-630, Leo 2026-11-15); Set Up cmux… (#46793, Leo 2026-11-18).
         #expect(counts[.app] == 11)
-        #expect(counts[.file] == 16) // Screen Sharing, beside Connect to Machine… and Add Device…
+        // Screen Sharing, beside Connect to Machine… and Add Device…; New Terminal Tab (`newSurface`, Leo #60727).
+        #expect(counts[.file] == 17)
         #expect(counts[.edit] == 7)
-        #expect(counts[.view] == 10) // the right sidebar and Feed rows left with #41025
+        // The right sidebar and Feed rows left with #41025; Split Right and Split Down (Leo #60854).
+        #expect(counts[.view] == 12)
         #expect(counts[.server] == 2)
-        #expect(counts[.window] == 13) // Merge All Windows (Leo 2026-10-29); New / Previous / Next Space (2026-11-15)
+        // Merge All Windows (Leo 2026-10-29); New / Previous / Next Space (2026-11-15); Go to Longest-Waiting Agent and
+        // Allow and Go to Next Waiting Agent (`agent.triage.next`, `agent.triage.answer`, Leo #63099).
+        #expect(counts[.window] == 15)
         #expect(counts[.help] == 5)
     }
 

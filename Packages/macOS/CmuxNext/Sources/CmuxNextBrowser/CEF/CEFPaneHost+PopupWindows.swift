@@ -103,7 +103,7 @@ extension CEFPaneHost {
             popupAttachDeadline?.cancel()
             popupAttachDeadline = nil
             lastActivated = browser
-            _ = shim.tabActivate(browser)
+            hostView.inTree.movingPage { _ = shim.tabActivate(browser) }
             hostView.postGeometryChange()
             lifecycleTrace.record(tab.id, "popup-window-attached")
             runtime.notePopupWindow("window=\(popupWindow) attached")

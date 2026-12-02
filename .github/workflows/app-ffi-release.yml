@@ -115,6 +115,7 @@ on:
       - "cmux-tui/crates/cmux-feed-push-core/**"
       - "cmux-tui/bindings/rust/**"
       - "cmux-tui/crates/cmux-remote-browser/**"
+      - "cmux-tui/crates/cmux-rollout/**"
       - "cmux-tui/crates/cmux-tasks-core/**"
       - "cmux-tui/crates/cmux-terminal-prediction/**"
       - "cmux-tui/crates/cmux-url-input/**"
@@ -150,6 +151,9 @@ on:
       - "cmux-tui/crates/cmux-rd-proto/tests/**"
       # cmux-wallpaper's lottie code includes tests/fixtures/lottie/orbs.json (include_bytes!).
       - "cmux-tui/crates/cmux-wallpaper/tests/**"
+      # cmux-cloud-start-core's client_ops_catalog_tests.rs names "/tests/" (a path filter), which check-app-ffi-pin.sh
+      # --list-excluded reads as naming its tests/ (app_ffi_pin.py not_built), so that directory stays an input.
+      - "cmux-tui/crates/cmux-cloud-start-core/tests/**"
   workflow_dispatch:
     inputs:
       universal:

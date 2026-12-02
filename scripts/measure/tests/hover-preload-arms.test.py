@@ -22,6 +22,7 @@ from real_git import real_git, run_bounded  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.normpath(os.path.join(HERE, "..", "hover-preload.sh"))
+HELPER = os.path.normpath(os.path.join(HERE, "..", "arm-derived-data.sh"))
 SETTING_FILE = "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/BrowserHibernationSetting.swift"
 
 RELOAD = """#!/usr/bin/env bash
@@ -71,6 +72,9 @@ class Arms(unittest.TestCase):
         self.git("init", "-q")
         with open(SCRIPT) as handle:
             write(os.path.join(self.repo, "scripts/measure/hover-preload.sh"), handle.read(), 0o755)
+        # The script sources its per-arm DerivedData helper from the checkout (#71494).
+        with open(HELPER) as handle:
+            write(os.path.join(self.repo, "scripts/measure/arm-derived-data.sh"), handle.read())
         write(os.path.join(self.repo, "scripts/reload.sh"), RELOAD, 0o755)
         write(os.path.join(self.repo, "scripts/cmux-next/bench_hover_preload.py"), BENCH)
         self.commit("base")

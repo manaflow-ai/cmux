@@ -65,4 +65,13 @@ for f in scripts/sign-cmux-bundle.sh scripts/sign-cmux-bundle-helpers.sh scripts
   fi
 done
 
+# 6. Every Developer ID signature that asks for a secure timestamp, in any script or workflow, goes through the
+#    wrapper. A list of scripts (5.) missed the DMG's signature in scripts/ci/notarize-nightly-dmg.sh: nightly-next
+#    run 46975378741 (2026-12-02) lost it to one failed timestamp after its app had been signed on the second try.
+bad="$(cd "$ROOT" && grep -rnE --include='*.sh' --include='*.yml' -e '--timestamp([[:space:]]|\\|"|$)' scripts .github/workflows \
+  | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -vE '^[^:]*/tests/' \
+  | grep -vE 'codesign-retry\.sh|"\$CODESIGN_RETRY_TOOL"' || true)"
+[[ -z "$bad" ]] || fail "these ask for a timestamp outside scripts/codesign-retry.sh, so one failed timestamp fails them:
+$bad"
+
 echo "codesign timestamp retry tests: ok"
