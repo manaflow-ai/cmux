@@ -730,8 +730,8 @@ CMUX_SHIM_EXPORT int cmux_shim_download_continue(int download_id, const char* pa
 CMUX_SHIM_EXPORT int cmux_shim_download_control(int download_id, int command);
 // Answers PERMISSION_PROMPT (prompt_token = its token): result 1 allows,
 // 2 denies (Chromium remembers both for the origin, except an Allow of
-// location, camera or microphone with cmux_shim_capture_use_helper_location,
-// applied once); any other value drops
+// location, camera or microphone with cmux_shim_capture_use_helper_location
+// or cmux_shim_capture_use_helper_devices, applied once); any other value drops
 // it unanswered (no dismissal is recorded; Chromium ends it with the page).
 // Returns 0 when the prompt is not waiting.
 CMUX_SHIM_EXPORT int cmux_shim_permission_continue(int prompt_token, int result);
@@ -764,9 +764,10 @@ CMUX_SHIM_EXPORT int cmux_shim_capture_ask(int what, int request);
 // (video only). Returns 0, leaving the request waiting, when the prompt is not waiting, the source
 // is not one of those forms, no worker is attached or the engine refused the source.
 CMUX_SHIM_EXPORT int cmux_shim_display_capture_allow(int prompt_token, const char* source, const char* label);
-// Stops the screen captures of browser_id: for the host's Stop control, which is not built yet (no caller; the
-// capture indicator and Stop are plans/cmux-next/browser-permissions-shared-helper.md §9).
-CMUX_SHIM_EXPORT void cmux_shim_browser_stop_capture(int browser_id);
+// Stops browser_id's captures of `kinds`: 1 its screen shares, 2 its cameras, 4 its microphones (the devices the
+// helper serves). For the host's Stop control, which is not built yet (no caller; the capture indicator and Stop are
+// plans/cmux-next/browser-permissions-shared-helper.md §9).
+CMUX_SHIM_EXPORT void cmux_shim_browser_stop_capture(int browser_id, int kinds);
 // Before cmux_shim_initialize: pages' location comes from the helper's worker instead of Chromium's
 // CoreLocation in cmux's process (CEFShim/src/shim_location.mm; fork API 42; a host whose build has the
 // helper). Chromium's own location source is never made; every Allow of a page's location, camera or
@@ -778,6 +779,18 @@ CMUX_SHIM_EXPORT void cmux_shim_browser_stop_capture(int browser_id);
 // ({"location":..}, {"position":..}, {"location_error":..}, {"location_refused":..}) reach the
 // engine and the host's line callback. Returns 1 when it will, 0 with a shim or engine without it.
 CMUX_SHIM_EXPORT int cmux_shim_capture_use_helper_location(void);
+// Before cmux_shim_initialize: pages' cameras and microphones are opened by the helper's worker instead of Chromium
+// in cmux's process (CEFShim/src/shim_devices.mm; fork API 42 with the external device handler; a host whose build has
+// the helper). Chromium still lists the devices but opens none itself; every Allow of a camera or microphone is
+// applied once (cmux-capture-grants-once). When cmux_shim_permission_continue allows a page's camera or microphone,
+// the shim records the tab's allowance (its kinds and the main frame's origin then) and starts nothing; the host
+// starts the worker before it allows. Each device Chromium then opens for that tab starts in the worker under its own
+// single-use consent; without the allowance, or with no worker, it fails (NotReadableError). The allowance ends when
+// the main frame loads another origin, the renderer crashes or the tab closes. When the helper may not use a device
+// (the worker answered its start needs_grant) or no worker ran, the host's line callback also gets
+// {"device_off":{"browser":B,"kind":"camera"|"microphone","origin":"..","reason":"needs_grant"|"not_running"}}.
+// Returns 1 when it will, 0 with a shim or engine without it.
+CMUX_SHIM_EXPORT int cmux_shim_capture_use_helper_devices(void);
 // Answers AUTH_PROMPT (token): a non-NULL user continues with user and password;
 // NULL cancels (the server's 401 page loads). Returns 0 when it is not waiting.
 CMUX_SHIM_EXPORT int cmux_shim_auth_continue(int token, const char* user, const char* password);

@@ -433,6 +433,8 @@ class Client : public CefClient,
     if (DropBeforeUnload(id)) Emit(CMUX_SHIM_BEFORE_UNLOAD_DISMISSED, id);
     CancelFileDialogs(id);
     DropDisplayCaptures(id);
+    // The crashed page's camera and microphone allowance goes with it: the reloaded page asks again.
+    ForgetPageDevices(id);
     Emit(CMUX_SHIM_RENDER_TERMINATED, id, 0, status, error_code, error_string.ToString());
   }
 
@@ -633,6 +635,7 @@ class Client : public CefClient,
     ForgetDevTools(id);
     ForgetPopups(id);
     ForgetPageLocation(id);
+    ForgetPageDevices(id);
     Emit(CMUX_SHIM_BEFORE_CLOSE, id);
   }
 
@@ -697,6 +700,9 @@ class Client : public CefClient,
       ForgetCertificateState(browser->GetIdentifier());
       // A screen share the old page asked for (and may still wait on the helper's grant) goes with it.
       DropDisplayCaptures(browser->GetIdentifier());
+      // So does the camera and microphone allowance, unless the new document has the same origin (as Chromium's
+      // one-time grant keeps it).
+      PageDevicesNavigated(browser->GetIdentifier(), frame->GetURL().ToString());
       // a = 1 when the committed entry came from a POST (a form; a 303 after
       // it is a GET entry): such a page never hibernates (BR-R1).
       CefRefPtr<CefNavigationEntry> entry = browser->GetHost()->GetVisibleNavigationEntry();

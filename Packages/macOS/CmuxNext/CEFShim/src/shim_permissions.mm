@@ -5,8 +5,9 @@
 // with cmux_shim_permission_continue; every other kind keeps Chromium's default
 // (permission_prompt_policy.h).
 // Chromium persists Accept and Deny in its own content settings, except an Accept of location,
-// camera or microphone while the helper serves location (shim_location.mm): the fork applies those
-// once, and an allowed location opens the tab's session in the helper's worker first.
+// camera or microphone while the helper serves location (shim_location.mm) or devices
+// (shim_devices.mm): the fork applies those once, an allowed location opens the tab's session in
+// the helper's worker first, and an allowed camera or microphone records the tab's allowance.
 
 #include <map>
 #include <string>
@@ -238,6 +239,12 @@ int cmux_shim_permission_continue(int prompt_token, int result) {
   // unavailable (shim_location.mm); the Allow is still applied once, never a Deny Chromium would keep.
   if (result == 1 && (prompt.requested & kPermissionGeolocation) && LocationInHelper()) {
     AllowPageLocation(prompt.browser_id, prompt.origin);
+  }
+  // The helper serves cameras and microphones: the tab's page may open the kinds allowed, each device under its own
+  // consent when Chromium opens it (shim_devices.mm). Nothing starts here.
+  constexpr uint32_t kDevices = kPermissionCamera | kPermissionCameraPanTiltZoom | kPermissionMicrophone;
+  if (result == 1 && (prompt.requested & kDevices) && DevicesInHelper()) {
+    AllowPageDevices(prompt.browser_id, prompt.requested);
   }
   switch (result) {
     case 1: callback->Continue(CEF_PERMISSION_RESULT_ACCEPT); break;

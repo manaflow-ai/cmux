@@ -7,6 +7,10 @@
 // request's capture source, and feeds the device Chromium opens for it with the worker's
 // IOSurfaces. Chromium never calls ScreenCaptureKit for it.
 //
+// Pages' cameras and microphones (shim_devices.mm) run on the same worker: their devices are
+// registered here too, camera frames come as display frames do, and microphone audio arrives on
+// the client's audio thread and goes straight to the fork.
+//
 // Threads: the fork calls start and stop on a Chromium device thread; frames arrive on the
 // client's frame thread and go straight to the fork; the worker's lines are handled on the UI
 // thread, which passes them to the host's line callback. `state()` is guarded by `lock()`.
@@ -22,6 +26,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "capture_client.h"
 #include "include/base/cef_callback.h"
@@ -41,6 +46,14 @@ struct LineSink {
   void* context = nullptr;
 };
 
+// A page's camera or microphone streaming from the worker (shim_devices.mm): what the host is told
+// when the helper may not use it.
+struct MediaDevice {
+  std::string kind;  // "camera" or "microphone"
+  int browser = 0;
+  std::string origin;
+};
+
 struct ExternalCapture {
   std::unique_ptr<cmux_capture::Client> client;
   // Which client the threads' posts belong to: a post of a replaced client is dropped.
@@ -51,6 +64,8 @@ struct ExternalCapture {
   std::map<std::string, cmux_capture::Consent> consents;
   // Devices streaming from the worker; a device's id is its worker stream id.
   std::set<uint64_t> devices;
+  // Those of them that are a page's camera or microphone.
+  std::map<uint64_t, MediaDevice> media;
   // The id of the last location_open (shim_location.mm), for the worker's refusal.
   uint64_t location_requests = 0;
 };
@@ -101,8 +116,29 @@ std::unique_ptr<cmux_capture::Client> DetachClient(std::set<uint64_t>* devices) 
   ExternalCapture& s = state();
   *devices = std::move(s.devices);
   s.devices.clear();
+  s.media.clear();
   s.consents.clear();
   return std::move(s.client);
+}
+
+// The host's line saying the helper may not use a page's camera or microphone: `reason` is
+// "needs_grant" (macOS keeps the helper's access off) or "not_running" (no worker ran).
+std::string DeviceOffLine(const MediaDevice& device, const char* reason) {
+  return "{\"device_off\":{\"browser\":" + std::to_string(device.browser) + ",\"kind\":" +
+         cmux_capture::JsonString(device.kind) + ",\"origin\":" + cmux_capture::JsonString(device.origin) +
+         ",\"reason\":" + cmux_capture::JsonString(reason) + "}}";
+}
+
+// UI thread: a line of the shim's own to the host's line callback of `generation`, unless a later
+// worker replaced it.
+void SendHostLine(uint64_t generation, std::string line) {
+  LineSink sink;
+  {
+    std::lock_guard<std::mutex> hold(lock());
+    if (state().generation != generation) return;
+    sink = state().sink;
+  }
+  if (sink.on_line) sink.on_line(sink.context, line.c_str());
 }
 
 // The fork keeps a track label of at most 256 bytes of UTF-8 and refuses a longer one
@@ -164,6 +200,7 @@ void StopDevice(void*, uint64_t device) {
   if (ShuttingDown()) return;
   std::lock_guard<std::mutex> hold(lock());
   ExternalCapture& s = state();
+  s.media.erase(device);
   if (s.devices.erase(device) && s.client) s.client->Stop(device);
 }
 
@@ -180,6 +217,8 @@ void HandleLine(uint64_t generation, std::string line) {
   if (!object) return;
   std::set<uint64_t> ended;
   std::string reason;
+  // Pages' cameras and microphones the helper may not use: the host tells the person.
+  std::vector<std::string> off;
   LineSink sink;
   {
     std::lock_guard<std::mutex> hold(lock());
@@ -199,13 +238,21 @@ void HandleLine(uint64_t generation, std::string line) {
       ended.insert(id);
       reason = body->HasKey("reason") ? body->GetString("reason").ToString()
                                       : body->GetString("code").ToString() + ": " + body->GetString("message").ToString();
+      auto media = s.media.find(id);
+      if (media == s.media.end()) continue;
+      if (std::string(key) == "error" && body->GetString("code").ToString() == "needs_grant") {
+        off.push_back(DeviceOffLine(media->second, "needs_grant"));
+      }
+      s.media.erase(media);
     }
   }
   EndDevices(ended, reason.c_str());
   // Location lines go to Chromium's location source (shim_location.mm).
   LocationLine(object);
   // The sink is released only by a later UI-thread task (prepare, ForgetCaptures), never during this one.
-  if (sink.on_line) sink.on_line(sink.context, line.c_str());
+  if (!sink.on_line) return;
+  sink.on_line(sink.context, line.c_str());
+  for (const std::string& device_off : off) sink.on_line(sink.context, device_off.c_str());
 }
 
 // UI thread: the worker of `generation` closed its channel (it exited or refused this process).
@@ -229,6 +276,54 @@ void WorkerGone(uint64_t generation) {
 
 bool CaptureShuttingDown() {
   return ShuttingDown();
+}
+
+bool CaptureSupported() {
+  return Supported();
+}
+
+void FailCaptureDevice(uint64_t device, const std::string& reason) {
+  FailDevice(device, reason);
+}
+
+bool StartMediaInCaptureWorker(uint64_t device, const std::string& kind, const std::string& device_id, int browser_id,
+                               const std::string& origin, const cmux_capture::StartOptions& options,
+                               bool* not_running, std::string* reason) {
+  *not_running = false;
+  if (ShuttingDown()) {
+    *reason = "cmux is quitting";
+    return false;
+  }
+  std::lock_guard<std::mutex> hold(lock());
+  ExternalCapture& s = state();
+  if (!s.client || !s.client->pid()) {
+    *not_running = true;
+    *reason = "the capture helper is not running";
+    return false;
+  }
+  // The consent never leaves this lock: minted for this device start, sent once.
+  const cmux_capture::Consent consent = s.client->Mint(kind, kind + ":" + device_id, browser_id, origin);
+  if (!s.client->Start(device, consent, options)) {
+    *reason = "the capture helper's channel closed";
+    return false;
+  }
+  s.devices.insert(device);
+  s.media[device] = MediaDevice{kind, browser_id, origin};
+  return true;
+}
+
+void StopCaptureDevice(uint64_t device) {
+  StopDevice(nullptr, device);
+}
+
+void TellHostDeviceOff(int browser_id, const std::string& kind, const std::string& origin, const char* reason) {
+  if (ShuttingDown()) return;
+  uint64_t generation;
+  {
+    std::lock_guard<std::mutex> hold(lock());
+    generation = state().generation;
+  }
+  CefPostTask(TID_UI, base::BindOnce(&SendHostLine, generation, DeviceOffLine(MediaDevice{kind, browser_id, origin}, reason)));
 }
 
 bool SendToCaptureWorker(const std::string& line) {
@@ -297,6 +392,15 @@ int cmux_shim_capture_prepare(cmux_shim_capture_line_fn on_line, void* context) 
     fork_api().external_capture_frame(info.stream, surface, info.x, info.y, info.width, info.height, info.scale,
                                       info.timestamp_us);
   };
+  // Pages' microphones (shim_devices.mm): each quantum, and silence for a gap, straight to the device; the fork
+  // copies it and refuses a stopped device or a wrong format.
+  if (DevicesInHelper()) {
+    delegate.audio = [](const float* samples, const cmux_capture::AudioInfo& info) {
+      if (ShuttingDown() || !fork_api().external_audio_data) return;
+      fork_api().external_audio_data(info.stream, samples, static_cast<int>(info.frames), static_cast<int>(info.channels),
+                                     static_cast<int>(info.rate), info.timestamp_us);
+    };
+  }
   delegate.line = [generation](const std::string& line) {
     CefPostTask(TID_UI, base::BindOnce(&HandleLine, generation, line));
   };
@@ -384,8 +488,12 @@ int cmux_shim_display_capture_allow(int prompt_token, const char* source, const 
   return ContinueDisplayCapture(prompt_token, kMediaDesktopVideoCapture) ? 1 : 0;
 }
 
-void cmux_shim_browser_stop_capture(int browser_id) {
-  if (Supported() && !ShuttingDown() && fork_api().browser_stop_capture) fork_api().browser_stop_capture(browser_id, 1);
+void cmux_shim_browser_stop_capture(int browser_id, int kinds) {
+  // 1 the screen, 2 the camera, 4 the microphone (cef_cmux.h's kinds).
+  kinds &= 1 | 2 | 4;
+  if (kinds && Supported() && !ShuttingDown() && fork_api().browser_stop_capture) {
+    fork_api().browser_stop_capture(browser_id, kinds);
+  }
 }
 
 }  // extern "C"

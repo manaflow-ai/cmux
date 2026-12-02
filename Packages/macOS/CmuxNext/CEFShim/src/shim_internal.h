@@ -18,9 +18,14 @@
 #include "include/cef_unresponsive_process_callback.h"
 #include "cmux_cef_shim.h"  // Sources/CmuxNextBrowser/CEF/Shim
 
+namespace cmux_capture {
+struct StartOptions;
+}  // namespace cmux_capture
+
 namespace cmux_shim {
 
 struct ForkExternalCaptureHandler;
+struct ForkExternalDeviceHandler;
 struct ForkGeolocationHandler;
 
 // Fork C API resolved with dlsym (include/cef_cmux.h in the artifact).
@@ -153,6 +158,9 @@ struct ForkApi {
   void (*geolocation_permission)(int) = nullptr;
   void (*geolocation_position)(double, double, double, double, double, double, double, double) = nullptr;
   void (*geolocation_error)(int, const char*) = nullptr;
+  // API 42 camera and microphone (shim_devices.mm): the helper's worker opens the devices pages use.
+  void (*set_external_device_handler)(const ForkExternalDeviceHandler*, void*) = nullptr;
+  int (*external_audio_data)(uint64_t, const float*, int, int, int, int64_t) = nullptr;
 };
 
 // cef_cmux.h's cmux_external_capture_handler_t: the fork calls start on a Chromium device thread for
@@ -160,6 +168,16 @@ struct ForkApi {
 // the device stops.
 struct ForkExternalCaptureHandler {
   void (*start)(void* ctx, uint64_t device, const char* grant, int kind, int width, int height, double frame_rate);
+  void (*stop)(void* ctx, uint64_t device);
+};
+
+// cef_cmux.h's cmux_external_device_handler_t: with it installed, Chromium opens no camera or microphone input
+// itself. The fork calls start on a Chromium device thread (never blocking; the embedder answers later, with frames,
+// audio or cmux_external_capture_error) for each camera (kind 3) or microphone (kind 4) a page opens, naming the
+// requesting browser (0 when the fork cannot tell) and Chromium's own id of the device; stop once per started device.
+struct ForkExternalDeviceHandler {
+  void (*start)(void* ctx, uint64_t device, int browser_id, int kind, const char* device_id, int width, int height,
+                double frame_rate, int sample_rate, int channels);
   void (*stop)(void* ctx, uint64_t device);
 };
 
@@ -406,6 +424,22 @@ void ForgetCaptures();
 bool SendToCaptureWorker(const std::string& line);
 bool OpenLocationInCaptureWorker(int browser_id, const std::string& origin);
 bool CaptureShuttingDown();
+// The engine takes captures from the host (the fork's external capture API at 42).
+bool CaptureSupported();
+
+// The capture worker, for the devices module (shim_capture.mm; any thread, never blocking on the UI thread).
+// StartMediaInCaptureWorker mints a consent for `kind` ("camera" or "microphone"), source "<kind>:<device_id>",
+// `browser_id` and `origin`, and sends the worker's start for `device` (false with `reason`, and `not_running` when no
+// worker is attached). The device is then the worker's like a screen capture: its frames and ends reach Chromium, and
+// a `needs_grant` refusal of its start also reaches the host's line callback as {"device_off":..}. StopCaptureDevice:
+// Chromium stopped it. FailCaptureDevice: ends it with `reason` on a later UI turn. TellHostDeviceOff: the host's
+// line callback gets {"device_off":..} with `reason` on a later UI turn.
+bool StartMediaInCaptureWorker(uint64_t device, const std::string& kind, const std::string& device_id, int browser_id,
+                               const std::string& origin, const cmux_capture::StartOptions& options,
+                               bool* not_running, std::string* reason);
+void StopCaptureDevice(uint64_t device);
+void FailCaptureDevice(uint64_t device, const std::string& reason);
+void TellHostDeviceOff(int browser_id, const std::string& kind, const std::string& origin, const char* reason);
 
 // Pages' location in the helper's worker (shim_location.mm), UI thread. InstallExternalLocation: before
 // CefInitialize, when the host asked (cmux_shim_capture_use_helper_location) and the fork has the API;
@@ -419,6 +453,18 @@ void LocationLine(CefRefPtr<CefDictionaryValue> line);
 void LocationWorkerGone();
 void ForgetPageLocation(int browser_id);
 void ForgetLocation();
+
+// Pages' cameras and microphones in the helper's worker (shim_devices.mm). InstallExternalDevices: before
+// CefInitialize, when the host asked (cmux_shim_capture_use_helper_devices) and the fork has the API; DevicesInHelper:
+// it did. AllowPageDevices: the person allowed `browser`'s page the camera or microphone bits of `requested` (UI
+// thread); the page's allowance lasts until PageDevicesNavigated sees its main frame load another origin, its renderer
+// crashes or the tab closes (ForgetPageDevices). ForgetDevices: shutdown.
+void InstallExternalDevices();
+bool DevicesInHelper();
+bool AllowPageDevices(int browser_id, uint32_t requested);
+void PageDevicesNavigated(int browser_id, const std::string& url);
+void ForgetPageDevices(int browser_id);
+void ForgetDevices();
 
 // Before CefShutdown: page requests waiting for their frame's URL (DeferredPageResource) stop
 // polling and are judged at once.
