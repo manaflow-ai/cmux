@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = 'b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a'
+IR_SHA256 = '28cd374471c0cb2385349d82a6c6f4d6ae26be9ed61abd0a91f98f8e50c14006'
 
 
 @dataclass(frozen=True)
@@ -2410,6 +2410,7 @@ COMMANDS = {
             'agent_session': CommandFieldMetadata(None, 'agent-session-tabs-v1'),
             'cols': CommandFieldMetadata(None, None),
             'conversation': CommandFieldMetadata(None, None),
+            'dock': CommandFieldMetadata(None, 'conversation-tab-dock-v1'),
             'mutation_id': CommandFieldMetadata(None, None),
             'origin': CommandFieldMetadata(None, None),
             'owner': CommandFieldMetadata(None, None),
@@ -2420,6 +2421,7 @@ COMMANDS = {
             'rows': CommandFieldMetadata(None, None),
             'split': CommandFieldMetadata(None, 'conversation-tab-split-v1'),
             'transaction': CommandFieldMetadata(None, 'conversation-tab-transaction-v1'),
+            'width': CommandFieldMetadata(None, 'conversation-tab-dock-v1'),
             'workspace': CommandFieldMetadata(None, None),
         },
     ),

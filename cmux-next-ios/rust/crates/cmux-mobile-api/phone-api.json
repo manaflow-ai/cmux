@@ -5922,6 +5922,17 @@
               }
             ]
           },
+          "dock": {
+            "anyOf": [
+              {
+                "$ref": "#/types/daemon.ColumnPin"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-capability": "conversation-tab-dock-v1"
+          },
           "mutation_id": {
             "anyOf": [
               {
@@ -6029,6 +6040,18 @@
             ],
             "x-capability": "conversation-tab-transaction-v1"
           },
+          "width": {
+            "anyOf": [
+              {
+                "format": "float32",
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-capability": "conversation-tab-dock-v1"
+          },
           "workspace": {
             "anyOf": [
               {
@@ -6057,6 +6080,9 @@
           },
           "conversation": {
             "$ref": "#/types/daemon.ConversationTabRecord"
+          },
+          "docked": {
+            "type": "boolean"
           },
           "replayed": {
             "type": "boolean"
@@ -17319,6 +17345,18 @@
         },
         "mode": {
           "type": "string"
+        },
+        "pinned": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-capability": "pinned-dock-v1",
+          "x-since": 12
         },
         "role": {
           "anyOf": [

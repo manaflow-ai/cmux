@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a";
+inline constexpr std::string_view kProtocolIrSha256 = "28cd374471c0cb2385349d82a6c6f4d6ae26be9ed61abd0a91f98f8e50c14006";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -2214,6 +2214,7 @@ enum class ColumnMoveDirection {
 struct ColumnPin {
     std::string edge{};
     std::string mode{};
+    Field<bool> pinned{};
     Field<std::string> role{};
     friend bool operator==(const ColumnPin&, const ColumnPin&) = default;
 };
@@ -4465,6 +4466,7 @@ struct NewConversationTabRequest {
     Field<AgentSessionSource> agent_session{};
     Field<std::uint16_t> cols{};
     Field<std::string> conversation{};
+    Field<ColumnPin> dock{};
     Field<std::string> mutation_id{};
     Field<std::string> origin{};
     Field<std::string> owner{};
@@ -4475,6 +4477,7 @@ struct NewConversationTabRequest {
     Field<std::uint16_t> rows{};
     Field<ConversationTabSplit> split{};
     Field<std::string> transaction{};
+    Field<float> width{};
     Field<Id> workspace{};
     friend bool operator==(const NewConversationTabRequest&, const NewConversationTabRequest&) = default;
 };
@@ -4482,6 +4485,7 @@ struct NewConversationTabRequest {
 struct NewConversationTabResult {
     std::optional<std::string> content_resource_id{};
     ConversationTabRecord conversation{};
+    std::optional<bool> docked{};
     bool replayed{};
     Id surface{};
     std::optional<std::string> tab_resource_id{};
