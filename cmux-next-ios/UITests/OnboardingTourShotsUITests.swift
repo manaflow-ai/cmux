@@ -6,6 +6,9 @@ import XCTest
 /// asset catalog), so the intro shows what the person will get. The browser's page is
 /// cmux.com, live (Aziz 2026-12-02: "use cmux.com for the browser website"). The terminal's
 /// picture is not taken here: it is a real Codex session on a Mac, opened from a simulator.
+/// The asset catalog's copies have the clean 9:41 status bar, which a UI test can't set: the same
+/// scene as a fleet `shots` step, e.g. `cmux-next-ios-sim.sh shots statusbar=clean
+/// browser=SHOT_WAIT=15,CMUX_MOBILE_DEMO_BROWSER_URL=https://cmux.com,-cmux-mobile-demo,ws-browser-idle`.
 final class OnboardingTourShotsUITests: UIStateCaptureCase {
     @MainActor
     func testTourScreens() {
