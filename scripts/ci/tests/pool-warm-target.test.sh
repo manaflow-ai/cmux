@@ -103,7 +103,7 @@ rm -rf "$repo/ws/target"
 # An empty pool tree with the R2 fallback on: not linked, so the R2 cargo restore runs.
 rm -rf "$TMP/home/.cache"; : > "$TMP/out"; TARGET=""
 CMUX_POOL_WARM_TARGET_MISS_R2=1 pool restore > "$TMP/restore.log"
-grep -q "R2 cargo build restores instead" "$TMP/restore.log" || fail "an empty pool tree defers to R2"
+grep -q "miss (nothing kept for this VM yet); R2 restore" "$TMP/restore.log" || fail "an empty pool tree defers to R2"
 [[ ! -s "$TMP/env" && ! -s "$TMP/out" ]] || fail "a deferred miss links nothing"
 
 # Anywhere else: nothing linked, nothing recorded.
