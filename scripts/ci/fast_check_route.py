@@ -388,7 +388,10 @@ def check(root: Path = ROOT, files: list[str] | None = None) -> list[str]:
         if route_block is None:
             problems.append(f"{where}: {workflow} has no {route_job} job")
         else:
-            if f"{output_key(job_id)}: ${{{{ steps.route.outputs.{output_key(job_id)} }}}}" not in route_block:
+            # The resolve job may normalize a skipped dispatch (for example, a closed PR) before forwarding the
+            # route result. Keep the detector focused on the actual contract, that the job output reads the route
+            # step's value, instead of requiring a particular expression wrapper around that value.
+            if not re.search(rf"steps\.route\.outputs\.{re.escape(output_key(job_id))}(?![A-Za-z0-9_-])", route_block):
                 problems.append(f"{where}: {route_job} does not output {output_key(job_id)}")
             if job_field(route_block, "runs-on").strip() != ROUTE_RUNS_ON:
                 problems.append(f"{where}: {route_job} runs on {job_field(route_block, 'runs-on').strip()!r}, "
