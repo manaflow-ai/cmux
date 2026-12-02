@@ -49,6 +49,13 @@ class ClippyPoolWarmTest(unittest.TestCase):
             self.assertLess(step(self.steps, before)[0], link, before)
         self.assertLess(link, step(self.steps, "clippy")[0])
 
+    def test_first_pool_restore_still_seeds_clippy(self) -> None:
+        _, link = step(self.steps, "pool-link")
+        _, seed = step(self.steps, "clippy-seed")
+        self.assertIn("POOL_WARM_HIT", link["env"])
+        self.assertIn("steps.pool-warm.outputs.hit", link["env"]["POOL_WARM_HIT"])
+        self.assertIn("steps.pool-link.outputs.reused != 'true'", seed["if"])
+
     def test_linked_run_never_saves_to_r2(self) -> None:
         _, strip = step(self.steps, "r2-cargo-strip")
         self.assertIn("steps.pool-link.outputs.linked != 'true'", strip["if"])
