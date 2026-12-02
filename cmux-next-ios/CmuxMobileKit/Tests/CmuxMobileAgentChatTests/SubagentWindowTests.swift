@@ -68,6 +68,30 @@ import UIKit
         #expect(Self.shape(agent.items) == Array(Self.expected(2000).suffix(agent.items.count)), "memory holds the newest items, in order")
     }
 
+    /// A page of earlier history is built in a store of its own and moved in: a subagent past the
+    /// window in that page keeps every item (a window there spilled into a folder that went with
+    /// that store).
+    @Test func aHistoryPageKeepsEverySubagentItem() throws {
+        let at = ChatTranscriptSourceTests.at
+        let store = AgentChatStore(source: PagingSource())
+        store.nextFrame = nil
+        store.apply(.userMessage(text: "newest", promptId: "p2", turnId: "t2", attachments: [], at: at))
+        var events: [AgentSessionEvent] = [.userMessage(text: "older", promptId: "p1", turnId: "t1", attachments: [], at: at),
+                                           .subagent(AgentSubagentChange(id: "old", name: "Old", task: "task", state: .completed, at: at))]
+        events += (0..<500).map { .subagentUpdate(subagentID: "old", Self.item($0)) }
+        events.append(.turnResult(turnId: "t1", status: .completed, errorText: nil, at: at))
+        store.apply(.earlierPage(events, hasEarlier: false))
+        let agent = try #require(store.subagent("old"), "the page's subagent came in")
+        let onDisk = store.subagentItemsOnDisk("old")
+        #expect(agent.items.count + onDisk == 500, "\(agent.items.count) in memory, \(onDisk) on disk, of 500")
+    }
+
+    final class PagingSource: AgentSessionSource {
+        let summary = AgentSessionSummary(id: "s", name: "S", harness: "claude", agentName: "Claude", cwd: "~", workspaceTitle: "w", macName: "m")
+        func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { _ in } }
+        func send(_ intent: AgentClientIntent) {}
+    }
+
     @Test func aRunOfCallsIsNeverSplitAndARunningCallStays() {
         // A run of calls is one row: the window cuts at a row's start.
         let items: [TurnItem] = (0..<10).map { .tool(ACPToolCall(id: "c\($0)", title: "Read", kind: .read, status: .completed)) }
