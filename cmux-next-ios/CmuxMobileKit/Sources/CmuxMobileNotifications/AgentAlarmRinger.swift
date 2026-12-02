@@ -123,7 +123,7 @@ public struct AgentAlarmRinger: AgentAlarmRinging {
 
     public func authorization() -> AgentAlarmAuthorization {
         if Self.devDenied { return .denied }
-        switch AlarmManager.shared.authorizationState {
+        return switch AlarmManager.shared.authorizationState {
         case .authorized: .authorized
         case .denied: .denied
         case .notDetermined: .notDetermined
