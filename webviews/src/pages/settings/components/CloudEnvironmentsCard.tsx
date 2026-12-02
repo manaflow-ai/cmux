@@ -227,7 +227,7 @@ export function EnvironmentForm({
     { value: "secret", label: t("settingsPage.cloudEnvironments.variableSecret") },
   ];
   return (
-    <div className="host-form environment-form" data-environments-form={row?.id ?? "new"}>
+    <div className="host-form environment-form" data-environments-form={row?.id ?? "new"} data-cmux-sensitive="">
       <label className="host-field">
         <span className="row-help">{t("settingsPage.cloudEnvironments.name")}</span>
         <Input
