@@ -121,7 +121,6 @@ export type NativeSessionInfoProps = {
   /// the composer chip's own.
   peerResources?: Readonly<Record<string, MachineResources>>;
   peerConnected?: Readonly<Record<string, boolean>>;
-| "cloud">>;
   /// The page's route to the chat (chatMachine.ts `chatPlace`).
   place?: ChatPlace;
   repository?: string;
