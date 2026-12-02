@@ -23,6 +23,32 @@ describe("the first-text window holds only what a person's chat waits on", () =>
   });
 });
 
+describe("the optional guest restart watch", () => {
+  test("saves the process ancestry once before deleting a machine whose agent failed to start", () => {
+    const { steps, probe, log } = runJourney({ restartWatch: "recorded", failAgentStart: true });
+    expect(probe.outcome).toBe("fail");
+    expect(steps.find((s) => s.step === "start agent (claude)")?.status).toBe("fail");
+    expect(log.filter((line) => line.startsWith("restart watch"))).toEqual(["restart watch start", "restart watch read"]);
+    expect(log.indexOf("restart watch read")).toBeGreaterThan(log.indexOf("start agent fails"));
+    expect(log.indexOf("restart watch read")).toBeLessThan(log.indexOf("delete"));
+    expect(steps.find((s) => s.step === "guest restart watch")).toMatchObject({
+      status: "skip",
+      detail: "123 1700000000000 <- 123:acpmux <- 42:worker",
+    });
+  });
+
+  test("a watcher read failure stays out of the chat verdict", () => {
+    const { steps, probe, log } = runJourney({ restartWatch: "unreadable" });
+    expect(probe.outcome).toBe("ok");
+    expect(log.filter((line) => line.startsWith("restart watch"))).toEqual(["restart watch start", "restart watch read"]);
+    expect(log.indexOf("restart watch read")).toBeLessThan(log.indexOf("delete"));
+    expect(steps.find((s) => s.step === "guest restart watch")).toMatchObject({
+      status: "skip",
+      detail: "watcher results could not be read",
+    });
+  });
+});
+
 describe("a new machine at the default size is recorded at 2 vCPU / 4096 MB / 20480 MB", () => {
   test("the chat start size is the platform's spare size (cmux-platform#1756)", () => {
     expect({ ...CHAT_START_SIZE }).toEqual({ cpu: 2, memory_mb: 4096, disk_mb: 20480 });
