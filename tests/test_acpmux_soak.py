@@ -5,22 +5,60 @@ threads taken while the call still waits, the call's stderr, and daemon.log's ta
 4687915490001's soak said only which 8 sends hung)."""
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SOAK = ROOT / "scripts" / "ci" / "acpmux_soak.py"
 
+
+def load_soak_module():
+    spec = importlib.util.spec_from_file_location("acpmux_soak_under_test", SOAK)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# A macOS `sample` file, cut down: header, call graph, the recursive totals, the top-of-stack sort, the
+# binary images. Only the top-of-stack sort and the call graph reach the step log.
+SAMPLE = """Analysis of sampling acpmux (pid 4242) every 1 millisecond
+Process:         acpmux [4242]
+Path:            /tmp/bin/acpmux
+
+Call graph:
+    2000 Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 2000 start  (in dyld) + 1  [0x1]
+    + ! 2000 main  (in acpmux) + 2  [0x2]
+    2000 Thread_2: tokio-runtime-worker
+    + 2000 inbox_load  (in acpmux) + 3  [0x3]
+
+Total number in stack (recursive counted multiple, when >=5):
+        5       __psynch_mutexwait  (in libsystem_kernel.dylib) + 0  [0x4]
+
+Sort by top of stack, same collapsed (when >= 5):
+        __psynch_cvwait  (in libsystem_kernel.dylib)        2000
+        __psynch_mutexwait  (in libsystem_kernel.dylib)        2000
+
+Binary Images:
+       0x100000000 -        0x100ffffff +acpmux (0) <00000000-0000-0000-0000-000000000000> /tmp/bin/acpmux
+"""
+
 # STUB_MODE: ok (every call answers), hang (a history read after a restart never answers, as
 # NIGHTLY 4614691423701's acpmux did), sendhang (a send after a restart never answers, as NIGHTLY
-# 4687915490001's soak saw), stall (answers, and its runtime stall recorder wrote a file), down (the
-# daemon never starts). A started daemon is a sleeping process of its own session, its pid in
-# daemon.pid, as acpmux writes it; a stop ends it.
+# 4687915490001's soak saw), cancelhang (a `session cancel`, sent only in the load phase, never
+# answers), stall (answers, and its runtime stall recorder wrote a file), down (the daemon never
+# starts). A started daemon is a sleeping process of its own session, its pid in daemon.pid, as
+# acpmux writes it; a stop ends it.
 STUB = r'''#!/usr/bin/env python3
 import os, signal, subprocess, sys, time
 mode = os.environ["STUB_MODE"]
@@ -47,7 +85,7 @@ if args[:2] == ["daemon", "stop"]:
             pass
         os.remove(pidfile)
     open(os.path.join(home, "restarted"), "w").close(); sys.exit(0)
-hung = {"hang": "history", "sendhang": "send"}.get(mode)
+hung = {"hang": "history", "sendhang": "send", "cancelhang": "session"}.get(mode)
 if args[:1] == [hung] and os.path.exists(os.path.join(home, "restarted")):
     sys.stderr.write("stub: waiting on the daemon\n"); sys.stderr.flush()
     time.sleep(30)
@@ -125,6 +163,79 @@ class AcpmuxSoakTests(unittest.TestCase):
         status, report, _ = self.soak("down")
         self.assertEqual(status, 3, report)
         self.assertEqual(report["verdict"], "cannot-run")
+
+
+class SampleSummaryTests(unittest.TestCase):
+    """What of a macOS `sample` file reaches the step log: the only copy of the stacks after the job ends."""
+
+    def test_the_top_of_stack_sort_comes_first_then_the_call_graph_and_no_images(self) -> None:
+        lines = load_soak_module().sample_summary(SAMPLE, 1500)
+        self.assertTrue(lines[0].startswith("Sort by top of stack"), lines)
+        self.assertIn("__psynch_mutexwait", "\n".join(lines[:3]))
+        graph = lines.index("Call graph:")
+        self.assertGreater(graph, 0)
+        self.assertIn("inbox_load", "\n".join(lines[graph:]))
+        text = "\n".join(lines)
+        for left_out in ("Binary Images", "0x100000000", "Process:", "Total number in stack"):
+            self.assertNotIn(left_out, text)
+
+    def test_the_summary_keeps_to_its_limit(self) -> None:
+        self.assertEqual(len(load_soak_module().sample_summary(SAMPLE, 3)), 3)
+
+    def test_a_file_without_those_sections_keeps_its_first_lines(self) -> None:
+        self.assertEqual(load_soak_module().sample_summary("one\ntwo\nthree\n", 2), ["one", "two"])
+
+
+class SlowCaptureTests(unittest.TestCase):
+    """A capture can take longer than the load phase's joins and than the other hung calls' deadlines: the
+    hang still fails the soak, and every hung client stays until the capture ends."""
+
+    def run_soak(self, mode: str, capture_seconds: float, **kwargs) -> tuple[int, dict, list[float], float]:
+        module = load_soak_module()
+        tmp = Path(tempfile.mkdtemp())
+        stub = tmp / "acpmux"
+        stub.write_text(STUB)
+        stub.chmod(0o755)
+        out = tmp / "out"
+        ended: list[float] = []
+
+        def slow_capture(soak, capture: dict) -> None:
+            time.sleep(capture_seconds)
+            capture["error"] = "slowed by the test"
+            ended.append(time.monotonic())
+
+        kills: list[float] = []
+        real_kill = subprocess.Popen.kill
+
+        def kill(proc) -> None:
+            kills.append(time.monotonic())
+            real_kill(proc)
+
+        with mock.patch.dict(os.environ, {"STUB_MODE": mode}), \
+                mock.patch.object(module.Soak, "_capture", slow_capture), \
+                mock.patch.object(subprocess.Popen, "kill", kill), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            status = module.soak(str(stub), out, call_seconds=2, **kwargs)
+        report = json.loads((out / "report.json").read_text())
+        self.assertEqual(len(ended), 1, "one capture per soak")
+        return status, report, kills, ended[0]
+
+    def test_a_load_phase_hang_whose_capture_outlasts_the_joins_still_fails(self) -> None:
+        # The cancel hangs 2 s into the load phase and its capture takes 12 s: the phase ends at 3 s and its
+        # joins give up at 10. Recorded only after the capture, this hang came out a pass.
+        status, report, _, _ = self.run_soak("cancelhang", 12, chats=2, rounds=1, load=3)
+        self.assertEqual(status, 1, report)
+        self.assertEqual(report["verdict"], "stall")
+        hang = next(h for h in report["hangs"] if h["call"].startswith("session cancel "))
+        self.assertIn("stub: waiting on the daemon", hang["stderr"])
+        self.assertEqual(report["capture"]["error"], "slowed by the test")
+
+    def test_calls_that_hang_together_are_held_until_the_capture_ends(self) -> None:
+        status, report, kills, capture_ended = self.run_soak("sendhang", 4, chats=3, rounds=1, load=0)
+        self.assertEqual(status, 1, report)
+        self.assertGreaterEqual(len([h for h in report["hangs"] if h["call"].startswith("send ")]), 3, report)
+        self.assertTrue(kills, "the hung clients were killed")
+        self.assertGreaterEqual(min(kills), capture_ended, "a hung client was killed while the capture ran")
 
 
 if __name__ == "__main__":
