@@ -106,7 +106,7 @@ public final class AndroidEmulatorPaneCoordinator {
 
     public func refreshDevices() {
         availableDevices = AndroidVirtualDevice.list()
-        runningEmulators = RunningEmulator.discover()
+        runningEmulators = RunningEmulator.discover().filter { !Self.isShuttingDown(pid: $0.pid) }
     }
 
     /// Shows `avdID`: reconnects to this pane's own instance, attaches to someone else's
@@ -154,6 +154,12 @@ public final class AndroidEmulatorPaneCoordinator {
 
     /// Mirrors a running emulator. Ownership is kept only when it is this pane's own instance.
     public func attach(to running: RunningEmulator) {
+        // An emulator that is being shut down must not be reattached: the pending kill
+        // would end the new session.
+        guard !Self.isShuttingDown(pid: running.pid) else {
+            refreshDevices()
+            return
+        }
         if let owned, owned.emulator.pid != running.pid {
             shutDownOwnedEmulator()
         }
@@ -235,8 +241,34 @@ public final class AndroidEmulatorPaneCoordinator {
         }
     }
 
+    private static let log = Logger(subsystem: "com.cmuxterm.app", category: "android-emulator")
+
     private func fail(_ error: any Error) {
-        status = .failed(message: String(describing: error))
+        // Implementation detail (NIO, HTTP/2, process stderr) goes to the log, not the pane.
+        Self.log.error("Android Emulator pane failed: \(String(describing: error), privacy: .private)")
+        status = .failed(message: Self.userMessage(for: error))
+    }
+
+    static func userMessage(for error: any Error) -> String {
+        switch error {
+        case let error as OperationError:
+            return error.description
+        case let error as AndroidEmulatorLauncher.LaunchError:
+            switch error {
+            case .sdkNotFound:
+                return OperationError.sdkNotFound.description
+            case .noFreePorts:
+                return String(localized: "androidEmulator.error.noFreePorts", defaultValue: "No free ports are available to start the emulator.", bundle: .main)
+            case let .exitedEarly(status, _):
+                return String(localized: "androidEmulator.error.launchExited", defaultValue: "The emulator exited while starting (status \(Int(status))).", bundle: .main)
+            case let .timedOut(avd):
+                return String(localized: "androidEmulator.error.launchTimedOut", defaultValue: "Timed out waiting for \(avd) to start.", bundle: .main)
+            }
+        case is EmulatorGRPCError:
+            return String(localized: "androidEmulator.error.connectionLost", defaultValue: "Lost the connection to the emulator.", bundle: .main)
+        default:
+            return String(localized: "androidEmulator.error.unknown", defaultValue: "The Android Emulator could not be reached.", bundle: .main)
+        }
     }
 
     // MARK: Streaming
@@ -465,18 +497,60 @@ public final class AndroidEmulatorPaneCoordinator {
         }
     }
 
+    /// Starts shutting down the emulator this pane booted, if any. The emulator stays
+    /// unattachable until the process is gone; see `pendingShutdownTasks`.
     private func shutDownOwnedEmulator() {
         guard let owned else { return }
         self.owned = nil
-        guard let sdk, canAddressOwnedEmulatorBySerial(owned) else {
-            Self.terminate(owned)
-            return
-        }
-        let bridge = AndroidDebugBridge(sdk: sdk, serial: owned.emulator.adbSerial)
-        Task.detached {
-            if (try? await bridge.killEmulator()) == nil {
-                Self.terminate(owned)
-            }
+        let bridge = canAddressOwnedEmulatorBySerial(owned)
+            ? sdk.map { AndroidDebugBridge(sdk: $0, serial: owned.emulator.adbSerial) }
+            : nil
+        Self.beginShutdown(of: owned, using: bridge)
+    }
+
+    /// Quit-time entry point: begins the shutdown without blocking, so the app can await
+    /// `pendingShutdownTasks` in its terminate-later phase.
+    public func beginApplicationTerminationShutdown() {
+        shutDownOwnedEmulator()
+        disconnect()
+    }
+
+    // MARK: Pending shutdowns
+
+    private struct PendingShutdown: Sendable {
+        let pid: Int32
+        let task: Task<Void, Never>
+    }
+
+    /// Shutdowns in flight across all panes, including panes already closed.
+    private nonisolated static let pendingShutdowns = OSAllocatedUnfairLock(initialState: [UUID: PendingShutdown]())
+
+    /// Every shutdown still running, so quitting can wait for them.
+    public static var pendingShutdownTasks: [Task<Void, Never>] {
+        pendingShutdowns.withLock { $0.values.map(\.task) }
+    }
+
+    public static func isShuttingDown(pid: Int32) -> Bool {
+        pendingShutdowns.withLock { $0.values.contains { $0.pid == pid } }
+    }
+
+    private nonisolated static func beginShutdown(of owned: OwnedEmulator, using bridge: AndroidDebugBridge?) {
+        let key = UUID()
+        // The task removes itself on completion; creating it under the lock guarantees the
+        // entry exists before that removal can run.
+        pendingShutdowns.withLock { pending in
+            pending[key] = PendingShutdown(pid: owned.emulator.pid, task: Task.detached {
+                if let bridge {
+                    if (try? await bridge.killEmulator(timeout: .seconds(5))) == nil { terminate(owned) }
+                } else {
+                    terminate(owned)
+                }
+                // Hold the "shutting down" mark until the process is gone, bounded.
+                for _ in 0..<30 where kill(owned.emulator.pid, 0) == 0 {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                pendingShutdowns.withLock { $0[key] = nil }
+            })
         }
     }
 }

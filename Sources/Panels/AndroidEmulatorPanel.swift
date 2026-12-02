@@ -13,8 +13,18 @@ import Observation
 final class AndroidEmulatorPanel: Panel {
     private static let livePanels = NSHashTable<AndroidEmulatorPanel>.weakObjects()
 
-    /// Shuts down every emulator an Android pane booted. Called as cmux quits so headless
-    /// VMs never outlive the app; emulators the user started elsewhere keep running.
+    /// Starts shutting down every emulator an Android pane booted, and returns the tasks to
+    /// await, including shutdowns begun earlier by panes that already closed. Quit awaits
+    /// these in its terminate-later phase so headless VMs never outlive the app; emulators
+    /// the user started elsewhere keep running.
+    static func beginApplicationTerminationCleanup() -> [Task<Void, Never>] {
+        for panel in livePanels.allObjects {
+            panel.coordinator.beginApplicationTerminationShutdown()
+        }
+        return AndroidEmulatorPaneCoordinator.pendingShutdownTasks
+    }
+
+    /// Blocking backstop for terminate paths that skipped the deferred phase.
     static func shutDownOwnedEmulatorsForApplicationTermination() {
         for panel in livePanels.allObjects {
             panel.coordinator.shutDownForApplicationTermination()

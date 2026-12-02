@@ -101,8 +101,8 @@ public struct AndroidDebugBridge: Sendable {
     }
 
     /// Asks the emulator to shut down cleanly.
-    public func killEmulator() async throws {
-        _ = try await run(["emu", "kill"], timeout: .seconds(10))
+    public func killEmulator(timeout: Duration = .seconds(10)) async throws {
+        _ = try await run(["emu", "kill"], timeout: timeout)
     }
 
     /// Blocking variant for app termination, when there is no run loop left to await on.
