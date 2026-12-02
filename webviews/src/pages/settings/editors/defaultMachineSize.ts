@@ -8,6 +8,7 @@ export type CloudMachineSizeSpec = {
   readonly label: string;
   readonly cpu: number;
   readonly memoryMb: number;
+  /** The smallest cmux NEXT plan that makes it. */
   readonly minPlan: "Plus" | "Pro" | "Max";
 };
 

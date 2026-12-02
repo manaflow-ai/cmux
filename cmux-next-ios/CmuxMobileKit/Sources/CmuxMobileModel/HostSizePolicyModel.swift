@@ -92,8 +92,7 @@ public final class HostSizePolicyModel {
             }
             load = .loaded(fresh)
         } catch {
-            // The page reads again on its own: the load copy names no Try Again.
-            if info == nil { load = .failed(UserFacingError.message(error, fallback: "Can't reach your Mac right now.")) }
+            if info == nil { load = .failed(Self.message(error)) }
         }
     }
 
