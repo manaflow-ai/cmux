@@ -3082,6 +3082,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if pins, let pinned = hostLayout.pinnedBottomInset(pageHeight: bounds.height, top: top) {
             bottom = max(bottom, pinned)
         }
+        // Whole rows (flagged): the page between the insets holds whole
+        // rows; the leftover goes above the composer, not under the bar
+        // (`TerminalWholeRows`). A pinned grid already starts on the inset.
+        if TerminalWholeRows.isEnabled, !pins, !model.isTUI {
+            bottom = TerminalWholeRows.bottomInset(viewportHeight: bounds.height, topInset: top, bottomInset: bottom,
+                                                   rowHeight: cellHeight)
+        }
         if pins != documentPinsHostGrid {
             // The pin came or went (the Mac's rows, the keyboard): measure the document again now.
             documentPinsHostGrid = pins
@@ -3151,7 +3158,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let top = embeddedInsets.top
         let shape = TerminalStatusScrim.shape(
             topInset: top, contentYAtInset: scrollView.contentOffset.y + top, rowHeight: cell.height,
-            resting: !model.isTUI && scrollView.contentOffset.y >= maxOffsetY - 0.5)
+            resting: !model.isTUI && scrollView.contentOffset.y >= maxOffsetY - 0.5, wholeRows: TerminalWholeRows.isEnabled)
         let locations = shape.locations.map { NSNumber(value: $0) }
         guard heightConstraint.constant != shape.height || statusScrim.gradient.locations != locations else { return }
         heightConstraint.constant = shape.height
@@ -3961,7 +3968,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
                                    targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         // No fling away from the prompt after a pinned dismissal.
-        if dragPinsToComposer { targetContentOffset.pointee = scrollView.contentOffset }
+        if dragPinsToComposer { targetContentOffset.pointee = scrollView.contentOffset; return }
+        // Whole rows (flagged): a fling comes to rest on a row edge, so the
+        // row under the bar is never cut (line-by-line scroll).
+        if TerminalWholeRows.isEnabled, !model.isTUI, cell.height > 0 {
+            targetContentOffset.pointee.y = TerminalWholeRows.snappedOffset(
+                targetContentOffset.pointee.y, topInset: scrollView.contentInset.top, rowHeight: cell.height, maxOffsetY: maxOffsetY)
+        }
     }
 
     private func setScrollButton(visible requested: Bool) {
