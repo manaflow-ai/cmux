@@ -22,8 +22,14 @@ open class LiveResizeHoldingView: NSView {
     private var isHoldingSize = false
     /// The view's live resize ended (`viewDidEndLiveResize`) and no new one started: a later layout holds nothing.
     private var liveResizeEnded = false
-    /// The autoresizing mask the hold emptied at the drag's start, to give back at its end; nil outside a hold.
+    /// The autoresizing mask the hold emptied at the drag's start, to give back at its end; nil outside a hold, and
+    /// once anyone else sets the mask in the drag (`WindowRootView.show`, `withdraw`, `arrangeOnScreen`): theirs stays,
+    /// empty included (#72708 review).
     private var heldMask: AutoresizingMask?
+
+    override open var autoresizingMask: AutoresizingMask {
+        didSet { heldMask = nil }
+    }
 
     override open func resize(withOldSuperviewSize oldSize: NSSize) {
         guard holdsSizeInLiveResize else {
@@ -43,8 +49,9 @@ open class LiveResizeHoldingView: NSView {
         super.viewWillStartLiveResize()
         liveResizeEnded = false
         guard holdsSizeInLiveResize, heldMask == nil else { return }
-        heldMask = autoresizingMask
+        let mask = autoresizingMask
         autoresizingMask = []
+        heldMask = mask
     }
 
     override open func viewDidEndLiveResize() {
@@ -67,11 +74,10 @@ open class LiveResizeHoldingView: NSView {
         giveMaskBack()
     }
 
-    /// The emptied mask back, unless someone set the view's mask since (`WindowRootView.show` gives a shown view
-    /// its own).
+    /// The emptied mask back; nothing when anyone else set the mask since (``heldMask`` is nil then).
     private func giveMaskBack() {
         guard let mask = heldMask else { return }
         heldMask = nil
-        if autoresizingMask.isEmpty { autoresizingMask = mask }
+        autoresizingMask = mask
     }
 }
