@@ -943,7 +943,7 @@ class RunnerTest(unittest.TestCase):
         job = "advisory"
         blocks = false
         class = "idle"
-        run = "echo three-ran"
+        run = "echo three-ran named=${CI_STEP_NAMED:-}."
     '''
 
     def test_only_runs_the_named_subset(self) -> None:
@@ -982,12 +982,14 @@ class RunnerTest(unittest.TestCase):
             path = Path(tmp, "steps.toml")
             path.write_text('[jobs]\nadvisory = "a"\n' + textwrap.dedent(self.ONLY))
             env = {k: v for k, v in os.environ.items() if k != "GITHUB_STEP_SUMMARY"}
+            # A routed run names no step, even when a step run by name (CI_STEP_NAMED) starts it.
+            env["CI_STEP_NAMED"] = "three"
             run = subprocess.run(
                 [sys.executable, str(ROOT / "scripts/ci/ci_steps.py"), "--table", str(path), "run", "--job", "advisory",
                  "--only", "three gone"], env=env, capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            self.assertIn("three-ran", run.stdout)
+            self.assertIn("three-ran named=.", run.stdout)
             self.assertNotIn("one-ran", run.stdout)
             self.assertIn("no step gone", run.stdout)
 
@@ -1004,7 +1006,7 @@ class NamedStepTest(unittest.TestCase):
         [step.lint]
         job = "linux"
         inputs = ["never/matched/**"]
-        run = "echo lint-ran"
+        run = "echo lint-ran named=${CI_STEP_NAMED:-}."
         [step.other]
         job = "linux"
         run = "echo other-ran"
@@ -1027,11 +1029,12 @@ class NamedStepTest(unittest.TestCase):
     def step(self, name: str, system: str = "Linux") -> tuple[int, str]:
         t = table(self.TABLE, jobs='linux = "l"\nadvisory = "a"\nmac = "m"')
         out = io.StringIO()
-        env = {k: v for k, v in os.environ.items() if k != "GITHUB_STEP_SUMMARY"}
+        env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_STEP_SUMMARY", "CI_STEP_NAMED")}
         old = os.environ
         os.environ = env
         try:
             code = ci_steps.run_named_step(t, name, out, system=system)
+            self.assertNotIn("CI_STEP_NAMED", os.environ, "the step's name stays with the step")
         finally:
             os.environ = old
         return code, out.getvalue()
@@ -1039,7 +1042,8 @@ class NamedStepTest(unittest.TestCase):
     def test_it_runs_only_that_step_whatever_its_inputs(self) -> None:
         code, out = self.step("lint")
         self.assertEqual(code, 0, out)
-        self.assertIn("lint-ran", out)
+        # The step sees its own name (CI_STEP_NAMED: a step that runs only by name, lifecycle-accounts-walk, reads it).
+        self.assertIn("lint-ran named=lint.", out)
         self.assertNotIn("other-ran", out)
 
     def test_a_non_blocking_step_that_fails_fails_the_run(self) -> None:
@@ -2847,7 +2851,16 @@ class MacJobTest(unittest.TestCase):
 
     def test_each_step_asks_the_router_first(self) -> None:
         steps = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
-        self.assertEqual(sorted(s.name for s in steps), ["mac-fast-tier"])
+        # The accounts walk (#70592) checks the published NIGHTLY, not the change: it runs only by name (`ci/run step`
+        # sets CI_STEP_NAMED), so a routed mac job (a pipeline change, an unknown diff) skips it on its first line.
+        named_only = {"lifecycle-accounts-walk"}
+        self.assertEqual(sorted(s.name for s in steps), ["lifecycle-accounts-walk", "mac-fast-tier"])
+        for step in [s for s in steps if s.name in named_only]:
+            with self.subTest(step=step.name):
+                first = step.run.strip().splitlines()[0]
+                self.assertTrue(first.startswith(f'[ "${{CI_STEP_NAMED:-}}" = {step.name} ] || '), first)
+                self.assertTrue(first.endswith("exit 0; }"), first)
+        steps = [s for s in steps if s.name not in named_only]
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
