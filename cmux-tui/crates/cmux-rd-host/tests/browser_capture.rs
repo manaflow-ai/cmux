@@ -447,7 +447,9 @@ fn browser_capture_sends_each_frame_as_a_surface_from_the_worker_and_stops_on_st
 
     let mut last = 0;
     let mut version = None;
-    for _ in 0..5 {
+    // More frames than the worker's ring has surfaces (5): a surface the app let go is painted
+    // again, with that later frame's picture.
+    for _ in 0..12 {
         let message = app.frames.receive(ANSWER).expect("a frame");
         assert_eq!(message.pid, pid, "every frame's audit trailer names the worker");
         assert_eq!(*version.get_or_insert(message.pid_version), message.pid_version);
@@ -468,6 +470,30 @@ fn browser_capture_sends_each_frame_as_a_surface_from_the_worker_and_stops_on_st
     // Frames sent before the stop may still be queued; after them, nothing more comes.
     while app.frames.receive(Duration::ZERO).is_some() {}
     assert!(app.frames.receive(Duration::from_millis(500)).is_none(), "no frame after stop");
+}
+
+/// A frame waiting on the frame port is not painted over until the app takes it: the app, busy
+/// for three turns of the worker's ring (5 surfaces at 30 fps), still reads each frame's own
+/// picture.
+#[test]
+fn browser_capture_never_paints_over_a_frame_still_on_its_way() {
+    let mut app = App::start();
+    app.hello();
+    let ask = Ask::synthetic(31);
+    let token = ask.token(&app.key);
+    app.send(&ask.line(&token));
+    assert!(app.answer()["started"].is_object());
+    // The app is busy: the first frame waits on the port, and every later one finds it full.
+    std::thread::sleep(Duration::from_millis(500));
+    for _ in 0..3 {
+        let frame = app.frames.receive(ANSWER).expect("a frame").frame();
+        assert_eq!(
+            frame.marker,
+            Some((frame.sequence & 0xffff) as u32),
+            "frame {}'s surface holds its own picture",
+            frame.sequence
+        );
+    }
 }
 
 #[test]
