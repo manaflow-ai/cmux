@@ -17,7 +17,8 @@ import Testing
         return registry
     }()
 
-    /// 0 web page, 1 address bar, 2 terminal, 3 agent chat, 4 sidebar.
+    /// 0 web page, 1 address bar, 2 terminal, 3 agent chat, 4 sidebar, 5 an internal page (App Store, Settings,
+    /// a Files tab: pages with their own history).
     static func focus(_ pane: Int) -> FocusState {
         var focus = FocusState()
         switch pane {
@@ -33,6 +34,8 @@ import Testing
         case 3:
             focus.resolved = .agentPage(pane: "pane_agent", tab: "tab_agent")
             focus.context = FocusState.Context(agent: true)
+        case 5:
+            focus.resolved = .page(pane: "pane_store", tab: "tab_store")
         default:
             focus.resolved = .sidebar
         }
@@ -51,12 +54,12 @@ import Testing
     }
 
     /// Opt-Cmd-, on a US layout: the page sees "≤", the key router reads the unmodified ",".
-    @Test(arguments: 0...4) func optCmdCommaGoesBackInEveryPane(_ pane: Int) throws {
+    @Test(arguments: 0...5) func optCmdCommaGoesBackInEveryPane(_ pane: Int) throws {
         let result = Self.decision(try Self.key("≤", ",", [.command, .option], 43), in: pane)
         #expect(result.contains("focusHistoryBack"), "pane \(pane): \(result)")
     }
 
-    @Test(arguments: 0...4) func optCmdPeriodGoesForwardInEveryPane(_ pane: Int) throws {
+    @Test(arguments: 0...5) func optCmdPeriodGoesForwardInEveryPane(_ pane: Int) throws {
         let result = Self.decision(try Self.key("≥", ".", [.command, .option], 47), in: pane)
         #expect(result.contains("focusHistoryForward"), "pane \(pane): \(result)")
     }
@@ -72,9 +75,9 @@ import Testing
         #expect(Self.decision(try Self.key("[", "[", [.command], 33), in: 0).contains("browserBack"))
     }
 
-    /// The old keys still work where they did: Cmd-[ outside a web page, Ctrl-- outside a terminal.
-    @Test func theOlderKeysStillWork() throws {
-        #expect(Self.decision(try Self.key("[", "[", [.command], 33), in: 2).contains("focusHistoryBack"))
+    /// Ctrl-- (VS Code's Go Back) still works outside a terminal. Cmd-[ / Cmd-] are no Go Back /
+    /// Go Forward keys any more (Lawrence 2026-12-02; cmux-action-catalog tests/history_keys.rs).
+    @Test func ctrlMinusStillGoesBackOutsideATerminal() throws {
         let ctrlMinus = try Self.key("\u{1F}", "-", [.control], 27)
         #expect(Self.decision(ctrlMinus, in: 4).contains("focusHistoryBack"))
         #expect(!Self.decision(ctrlMinus, in: 2).contains("focusHistoryBack"), "Ctrl-- must stay readline undo in a terminal")
