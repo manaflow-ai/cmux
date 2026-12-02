@@ -78,7 +78,12 @@ public struct AndroidDebugBridge: Sendable {
     public func uiHierarchyXML() async throws -> String {
         let data = try await run(["exec-out", "uiautomator", "dump", "/dev/tty"])
         var text = String(decoding: data, as: UTF8.self)
-        if let range = text.range(of: "UI hierchary dumped to:") ?? text.range(of: "UI hierarchy dumped to:") {
+        // uiautomator appends a diagnostic after the closing tag. Strip it there, never from
+        // inside the document, where an element label could contain the same words.
+        if let close = text.range(of: "</hierarchy>", options: .backwards) {
+            text = String(text[..<close.upperBound])
+        } else if let range = text.range(of: "UI hierchary dumped to:") ?? text.range(of: "UI hierarchy dumped to:") {
+            // A self-closing root has no end tag to anchor on.
             text = String(text[..<range.lowerBound])
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -118,6 +118,9 @@ public final class EmulatorGRPCChannel: Sendable {
             group.addTask {
                 var response: Response?
                 try await self.call(method, request) { payload in
+                    guard response == nil else {
+                        throw EmulatorGRPCError(code: 13, message: "\(method) returned more than one message")
+                    }
                     response = try Response(serializedBytes: payload)
                 }
                 guard let response else {
@@ -198,6 +201,10 @@ public final class EmulatorGRPCChannel: Sendable {
                     continue
                 }
             }
+            // A stream that ends mid-message is a failure even with OK trailers.
+            guard !deframer.hasPendingBytes else {
+                throw EmulatorGRPCError(code: 13, message: "\(method) ended inside a message")
+            }
             try trailers.check(method: method)
         }
     }
@@ -263,6 +270,8 @@ enum GRPCMessageFraming {
         init(maxMessageBytes: Int) {
             self.maxMessageBytes = maxMessageBytes
         }
+
+        var hasPendingBytes: Bool { pending.readableBytes > 0 }
 
         mutating func append(_ buffer: ByteBuffer) {
             var buffer = buffer
