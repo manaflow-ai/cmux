@@ -1,0 +1,53 @@
+#if DEBUG
+import AppKit
+
+/// `debug.browser.bubbles`: Chrome's find bar and zoom bubble in a pane (captures and live checks of the Chrome parity
+/// program). `action` runs first, through the same path as a key or a click: `find` (Cmd-F), `find_type` (types
+/// `text` into the field as the user does), `find_next`, `find_previous` (Return, Shift-Return), `find_close`
+/// (Escape), `zoom_in`, `zoom_out`, `zoom_reset` (Cmd-+, Cmd--, Cmd-0 with the bubble), `bubble_in`, `bubble_out`,
+/// `bubble_reset` (the bubble's own buttons, clicked). Frames are window points from the top left (`x,y,w,h`).
+@MainActor
+public struct BrowserBubblesDebug {
+    public let fields: [String: String]
+
+    public init(_ chrome: BrowserChromeView, action: String? = nil, text: String? = nil) {
+        switch action {
+        case "find": chrome.perform(.findInPage)
+        case "find_type": chrome.shownFindBar?.simulateTyping(text ?? "")
+        case "find_next": _ = chrome.shownFindBar?.handleFieldCommand(#selector(NSResponder.insertNewline(_:)), shift: false)
+        case "find_previous": _ = chrome.shownFindBar?.handleFieldCommand(#selector(NSResponder.insertNewline(_:)), shift: true)
+        case "find_close": _ = chrome.shownFindBar?.handleFieldCommand(#selector(NSResponder.cancelOperation(_:)), shift: false)
+        case "zoom_in", "zoom_out", "zoom_reset":
+            chrome.perform(action == "zoom_in" ? .zoomIn : action == "zoom_out" ? .zoomOut : .resetZoom)
+            chrome.showZoomBubble()
+        case "bubble_in": chrome.shownZoomBubble?.zoomInButton.performClick(nil)
+        case "bubble_out": chrome.shownZoomBubble?.zoomOutButton.performClick(nil)
+        case "bubble_reset": chrome.shownZoomBubble?.resetButton.performClick(nil)
+        default: break
+        }
+        chrome.layoutSubtreeIfNeeded()
+        let find = chrome.shownFindBar
+        let zoom = chrome.shownZoomBubble
+        fields = [
+            "find_shown": find == nil ? "0" : "1",
+            "find_query": find?.query ?? "",
+            "find_count": find?.countText ?? "",
+            "find_steps_enabled": find.map { $0.nextButton.isEnabled ? "1" : "0" } ?? "",
+            "find_field_focused": find.map { $0.field.currentEditor() != nil ? "1" : "0" } ?? "",
+            "find_frame": find.map(Self.frame) ?? "",
+            "omnibox_frame": Self.frame(chrome.addressBar.pill),
+            "zoom_shown": zoom == nil ? "0" : "1",
+            "zoom_level": zoom?.levelText ?? "",
+            "zoom_frame": zoom.map(Self.frame) ?? "",
+            "page_zoom": "\(Int((chrome.tab.state.zoom * 100).rounded()))",
+        ]
+    }
+
+    /// `view`'s frame in its window, from the top left (`x,y,w,h`).
+    static func frame(_ view: NSView) -> String {
+        let rect = view.convert(view.bounds, to: nil)
+        let height = view.window?.contentView?.bounds.height ?? 0
+        return [rect.minX, height - rect.maxY, rect.width, rect.height].map { String(format: "%.1f", $0) }.joined(separator: ",")
+    }
+}
+#endif
