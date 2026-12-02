@@ -22,6 +22,7 @@ import os
 import shlex
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 
 def jobs(path):
@@ -134,12 +135,8 @@ def main():
         argv, _ = item
         return subprocess.run(argv, cwd=a.work, capture_output=True, text=True)
 
-    if len(run) == 1:  # the usual patch, one edited file: no thread pool to import and start
-        results = [one(run[0])]
-    else:
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=len(run)) as pool:
-            results = list(pool.map(one, run))
+    with ThreadPoolExecutor(max_workers=max(1, len(run))) as pool:
+        results = list(pool.map(one, run))
     for (argv, mine), done in zip(run, results):
         if done.returncode:
             sys.stderr.write(done.stderr)

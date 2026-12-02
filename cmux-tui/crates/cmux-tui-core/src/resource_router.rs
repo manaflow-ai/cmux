@@ -1196,5 +1196,3 @@ mod terminal_after_tests;
 mod terminal_get_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod version_skew_contract_tests;

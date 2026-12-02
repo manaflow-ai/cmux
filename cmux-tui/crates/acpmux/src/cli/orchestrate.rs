@@ -275,7 +275,7 @@ async fn wait_inner(
         }
     }
     if code != 0 {
-        crate::cli::errors::exit_code(code);
+        std::process::exit(code);
     }
     Ok(())
 }
@@ -794,13 +794,6 @@ pub(crate) async fn history(
     if turns.is_empty() {
         println!("no turns yet");
         return Ok(());
-    }
-    // Its peer did not answer: the turns this machine kept of the chat.
-    if v.get("stale").and_then(Value::as_bool) == Some(true) {
-        println!(
-            "peer {} did not answer: turns from this machine's copy of the chat",
-            v.get("peer").and_then(Value::as_str).unwrap_or("?")
-        );
     }
     let secs = |t: &Value, k: &str| {
         t.get(k)

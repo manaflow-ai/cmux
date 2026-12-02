@@ -10,7 +10,7 @@ public struct PageClaimOutcome: Sendable, Equatable {
         case acknowledged
         /// The document answered that it was not parked (it already ran): reloaded at once.
         case refused
-        /// No answer to any send of the claim (``PageWebView/claimResendDelays``): reloaded.
+        /// No answer within ``PageWebView/claimAcknowledgementBudget``: reloaded.
         case timedOut
         /// Another page origin, or a document that had not loaded: a plain load.
         case loaded
@@ -29,18 +29,12 @@ final class PageClaimState {
     var pending = false
     var start = ContinuousClock.now
     var outcome: PageClaimOutcome?
-    /// Deadlines passed for the pending claim (``PageWebView/claimResendDelays``).
-    var attempt = 0
     /// The fallback deadline's clock (tests inject a manual one).
     var clock: any Clock<Duration> = ContinuousClock() {
         didSet { deadline = DemandTimer(owner: "PageWebView.claim", clock: clock) }
     }
     private(set) var deadline = DemandTimer(owner: "PageWebView.claim")
     var budget: Duration = PageWebView.claimAcknowledgementBudget
-    /// Tests answer the claim themselves (nil: the document answers through the router).
-    var call: (@MainActor (JSONValue) async throws -> JSONValue)?
-    /// Tests count the fallback reloads (nil: the document reloads).
-    var reloadOverride: (@MainActor () -> Void)?
 
     /// Ends the pending claim; true when it was pending.
     func end() -> Bool {
@@ -51,19 +45,6 @@ final class PageClaimState {
     }
 }
 
-/// What a claim sent to the document came back with.
-enum PageClaimAnswer: Equatable {
-    /// `{claimed: true}`.
-    case claimed
-    /// `cmux.page.not_parked` to a claim sent again: an earlier send reached the document and its reply
-    /// was lost (the transport dropped it), so the document already shows the claim.
-    case claimedEarlier
-    /// The document answered that it already ran (`{claimed: false}`, or `not_parked` to the first send).
-    case refused
-    /// No answer: the router reset or closed, or the page host's sender failed (a transport reconnect).
-    case failed
-}
-
 /// Claiming the parked spare's document without a reload (cx-5vg7).
 ///
 /// A pooled host loads its document parked: a document-start script sets `__cmuxPageParked`, and
@@ -71,14 +52,8 @@ enum PageClaimAnswer: Equatable {
 /// subscription, so the spare never reads through its empty router and never shows a failed read.
 /// A claim of the same page binds the claim's routes, then calls `cmux.page.claim {route}` on the
 /// document: the client shows the route, sends what it held and acknowledges. Only when the
-/// document refuses (it already ran: a released host parked again), or stays silent through every
-/// send of the claim (``claimResendDelays``), does the host reload it, under a picture of itself.
-///
-/// A live document that does not answer in time is not reloaded under the person. Leo's NIGHTLY,
-/// 2026-11-30 02:18:57Z: a transport reconnect dropped the page host's sends ("Cannot find context"), the
-/// claim of a new tab went unanswered for 250 ms, and the host reloaded the visible page with no cover;
-/// three more new tabs reloaded the same way within 30 min (Leo: "every now and then the entire chat
-/// re-renders... we can't be having these weird intermittent refreshes").
+/// document refuses (it already ran: a released host parked again) or does not answer within
+/// ``claimAcknowledgementBudget`` does the host reload it, as every claim did before.
 extension PageWebView {
     /// The fallback deadline for the claim acknowledgement: 250 ms. The acknowledgement is one script
     /// evaluation and one reply, but on the first open after launch the parked document answered 45-88 ms
@@ -113,64 +88,19 @@ extension PageWebView {
         applyLanguage()
         applyLiveDocumentAttributes()
         let params: JSONValue = route.map { ["route": .string($0)] } ?? .object([:])
-        state.attempt = 0
-        sendClaim(generation, params, resent: false)
-        state.deadline.schedule(after: state.budget) { @MainActor [weak self] in
-            self?.claimUnanswered(generation, params)
-        }
-    }
-
-    /// The waits after ``claimAcknowledgementBudget`` before the claim is sent again: the document is
-    /// asked at 250 ms, 1 s, 2 s and 4 s, and reloaded only when nothing answered by 8 s.
-    static let claimResendDelays: [Duration] = [.milliseconds(750), .seconds(1), .seconds(2), .seconds(4)]
-    static let notParkedCode = "cmux.page.not_parked"
-
-    private func sendClaim(_ generation: UInt64, _ params: JSONValue, resent: Bool) {
         let router = router
-        let call = claimState.call ?? { params in try await router.callPage(Self.claimOp, params: params) }
-        // task-owner: one send of the claim; it ends with the document's answer or the router's reset.
         Task { @MainActor [weak self] in
-            let answer: PageClaimAnswer
+            let path: PageClaimOutcome.Path
             do {
-                let reply = try await call(params)
-                answer = reply["claimed"]?.boolValue == true ? .claimed : .refused
-            } catch let error as PageError where error.code == Self.notParkedCode {
-                answer = resent ? .claimedEarlier : .refused
+                let reply = try await router.callPage(Self.claimOp, params: params)
+                path = reply["claimed"]?.boolValue == true ? .acknowledged : .refused
             } catch {
-                answer = .failed
+                path = .refused
             }
-            self?.claimAnswered(generation, answer, route: params["route"]?.stringValue)
+            self?.finishClaim(generation, path)
         }
-    }
-
-    private func claimAnswered(_ generation: UInt64, _ answer: PageClaimAnswer, route: String?) {
-        guard claimState.generation == generation, claimState.pending else { return }
-        switch answer {
-        case .claimed:
-            finishClaim(.acknowledged)
-        case .claimedEarlier:
-            // The lost reply's claim showed the route; a document that ran before it is moved to the route here.
-            if let route { webView.evaluateJavaScript("if (location.hash !== \(JSONValue.string(route).compactText)) location.replace(\(JSONValue.string(route).compactText));", completionHandler: nil) }
-            finishClaim(.acknowledged)
-        case .refused:
-            finishClaim(.refused)
-        case .failed:
-            // A document that ended or navigated meanwhile is loading again on its own: nothing to reload.
-            if !loaded { finishClaim(.timedOut) }
-            // A live one is asked again at the next deadline (``claimUnanswered(_:_:)``).
-        }
-    }
-
-    private func claimUnanswered(_ generation: UInt64, _ params: JSONValue) {
-        let state = claimState
-        guard state.generation == generation, state.pending else { return }
-        guard loaded else { return finishClaim(.timedOut) }
-        state.attempt += 1
-        guard state.attempt <= Self.claimResendDelays.count else { return finishClaim(.timedOut) }
-        logger.notice("page \(self.descriptor.id, privacy: .public) claim unanswered after \(state.attempt) deadline(s); sending it again")
-        sendClaim(generation, params, resent: true)
-        state.deadline.schedule(after: Self.claimResendDelays[state.attempt - 1]) { @MainActor [weak self] in
-            self?.claimUnanswered(generation, params)
+        state.deadline.schedule(after: state.budget) { @MainActor [weak self] in
+            self?.finishClaim(generation, .timedOut)
         }
     }
 
@@ -182,9 +112,9 @@ extension PageWebView {
         claimState.outcome = PageClaimOutcome(path: .loaded, milliseconds: 0)
     }
 
-    private func finishClaim(_ path: PageClaimOutcome.Path) {
+    private func finishClaim(_ generation: UInt64, _ path: PageClaimOutcome.Path) {
         let state = claimState
-        guard state.end() else { return }
+        guard state.generation == generation, state.end() else { return }
         let (seconds, attoseconds) = (ContinuousClock.now - state.start).components
         state.outcome = PageClaimOutcome(path: path,
                                          milliseconds: Double(seconds) * 1_000 + Double(attoseconds) / 1e15)
@@ -193,23 +123,10 @@ extension PageWebView {
             resumeLoadWaiters()
             return
         }
-        // A document that ended or navigated during the claim loads again on its own (the crash path's reload).
-        guard loaded else { return }
         // The reloaded document reports its own first paint.
         repaintsAtNextLayout = false
-        logger.notice("page \(self.descriptor.id, privacy: .public) claim \(path.rawValue, privacy: .public) after \(Int(state.outcome?.milliseconds ?? 0)) ms; reloading (cause claim, covered \(self.isShownForHealth))")
-        if let reloadOverride = state.reloadOverride { return reloadOverride() }
-        guard isShownForHealth else {
-            loaded = false
-            return reloadDocument()
-        }
-        // In sight: the route goes into the URL first, then the document reloads under a picture of itself.
-        let fragment = route ?? "/"
-        // retry-prompt-ok: page script setting its own URL before a covered reload, not text a person reads
-        webView.evaluateJavaScript("history.replaceState(null, \"\", \(JSONValue.string(fragment).compactText));") { [weak self] _, _ in
-            guard let self, !self.isClosed else { return }
-            WebDevOverrideWatcher.shared.pageReload.reloadUnderCover(self)
-        }
+        loaded = false
+        reloadDocument()
     }
 
     /// Loads the current page URL again (a plain load of the same URL with another fragment is only

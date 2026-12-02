@@ -98,9 +98,6 @@ cache_dirs() { # W: build/dependency dirs relative to the checkout
 
 echo "== seed: clone at $(git -C "$repo" rev-parse HEAD)"
 t="$(timed "$work/seed.log" git clone -q --shared "$repo" "$work/seed")"
-# shellcheck source=../cmux-next/lib/clone-keeps-promisor.sh
-source "$repo/scripts/cmux-next/lib/clone-keeps-promisor.sh"
-clone_keeps_promisor "$repo" "$work/seed" # a blobless step checkout's clone lacks its blobs
 git -C "$work/seed" checkout -q --detach "$(git -C "$repo" rev-parse HEAD)" >> "$work/seed.log" 2>&1
 row "seed" "git clone --shared" "${t}s" "rc=$last_rc"
 for w in $WORKLOADS; do

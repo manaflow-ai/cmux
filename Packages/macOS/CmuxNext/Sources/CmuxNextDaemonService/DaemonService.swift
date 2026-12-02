@@ -56,8 +56,6 @@ public final class DaemonService {
     /// (the app starts it for `machines.local`; CMUX-570).
     @ObservationIgnored public private(set) lazy var languagePacks = LanguagePackService(daemon: self)
     public private(set) var connection: DaemonConnection?
-    /// The connection for Cloud API calls off the main actor (no `cmux cloud api` child per call); set at connect.
-    public nonisolated let cloudAPILink = CloudAPIDaemonLink()
     /// The app's `client-hello` proof, as the control connection sends it: a side connection that
     /// carries only the person's own actions proves itself with it (`AgentPaneGitLink.userMutate`).
     public private(set) var clientHello: ClientHelloIdentity?
@@ -71,7 +69,10 @@ public final class DaemonService {
     /// The running push of `terminalDefaultColors`, and whether a newer value waits for it.
     @ObservationIgnored var terminalColorsPush: Task<Void, Never>?
     @ObservationIgnored var terminalColorsPending = false
-    @ObservationIgnored var compatibilityMemo = DaemonCompatibilityMemo() // `compatibility(notNeeded:)`
+    /// The current (or last) daemon's identity. The store owns it and
+    /// replaces it on every handshake, so capabilities follow a daemon that
+    /// restarted or was handed off to a newer build after the first connect.
+    public var identity: DaemonIdentity? { store.identity }
     /// The generation of the local daemon the launch check is replacing with the bundled build (an
     /// older build's, after an update): the app attaches to it while the bundled build premigrates,
     /// then hands it off. Its server-update toast is not shown, since the app restarts it already.
@@ -559,7 +560,7 @@ public final class DaemonService {
     private func didConnect(_ connection: DaemonConnection, identity: DaemonIdentity) {
         Self.launchMark("daemon_connected")
         launchEndpoint.set(nil)
-        self.connection = connection; if isLocal { cloudAPILink.set(connection) }
+        self.connection = connection
         let recovery = recovery
         connection.observeAnswering { [weak connection] answering in
             // task-owner: one hop to main per heartbeat edge or unanswered ask; nothing to cancel. On main it reads the
@@ -810,7 +811,7 @@ public final class DaemonService {
         keptLayoutRelaunch?.cancel()
         keptLayoutRelaunch = nil
         let connected = connection
-        connection = nil; cloudAPILink.set(nil)
+        connection = nil
         // No first connection follows a teardown: whoever waits for one goes on without it.
         resumeConnectionWaiters()
         return connected

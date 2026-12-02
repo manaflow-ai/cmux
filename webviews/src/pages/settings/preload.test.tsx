@@ -39,22 +39,23 @@ async function until(done: () => boolean): Promise<void> {
 
 test("hovering a section link reads that section's host data before any click", async () => {
   page = await renderPage({ path: "/settings/general" });
-  expect(actionReads(page, "keyboard")).toBe(0);
-  await hover(link(page, "keyboard"));
-  await until(() => actionReads(page!, "keyboard") === 1);
+  expect(actionReads(page, "advanced")).toBe(0);
+  await hover(link(page, "advanced"));
+  await until(() => actionReads(page!, "advanced") === 1);
   // A preload changes nothing on screen.
   expect(shown(page)).toBe("general");
 });
 
-test("a click on a hovered section draws its data with no second read", async () => {
+test("a click on a hovered section draws its buttons with no second read", async () => {
   page = await renderPage({ path: "/settings/general" });
-  expect(ops(page.provider, "cmux.settings.keys.list").length).toBe(0);
-  await hover(link(page, "developer"));
-  await until(() => ops(page!.provider, "cmux.settings.keys.list").length === 1);
-  await click(link(page, "developer"));
-  expect(shown(page)).toBe("developer");
-  expect(page.container.querySelector('[data-card="keys"]')).not.toBeNull();
-  expect(ops(page.provider, "cmux.settings.keys.list").length).toBe(1);
+  await hover(link(page, "advanced"));
+  await until(() => actionReads(page!, "advanced") === 1);
+  await click(link(page, "advanced"));
+  expect(shown(page)).toBe("advanced");
+  expect(
+    page.container.querySelector('[data-section-actions="advanced"] [data-action="reloadConfiguration"]'),
+  ).not.toBeNull();
+  expect(actionReads(page, "advanced")).toBe(1);
 });
 
 test("a section opened by its route draws its buttons from the route's loader", async () => {

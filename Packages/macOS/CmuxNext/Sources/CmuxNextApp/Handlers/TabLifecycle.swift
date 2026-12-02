@@ -54,13 +54,13 @@ enum TabLifecycle {
         let tabCwd = cwd ?? NewTerminalStart.uninherited(.tab, services: ctx.services, daemon: ctx.services.daemon(for: pane),
                                                           besides: ctx.services.paneController(for: pane)?.selectedTab)
         if let controller = ctx.services.paneController(for: pane) {
-            // From the docked agent chat, a tab in the strip; a lone chat stays a tab in its pane (matching Shift-Cmd-L, #49625).
-            // Its cwd is the explicit one, else the chat's, else nil for the daemon's resolver (NEW-TERMINAL-INHERITS-CWD).
+            // From the docked agent chat, a tab in the strip (ChatColumnPlacement). Its
+            // cwd is the explicit one, else the chat's, else nil for the daemon's resolver (NEW-TERMINAL-INHERITS-CWD).
             // The chat's folder here, not the daemon's: its resolver skips chats (the strip, the dock's respawn).
             let chatStart = tabCwd ?? NewTerminalStart.inherited(besides: controller.selectedTab, in: pane, services: ctx.services)
             let spawn = SpawnOptions(cwd: chatStart, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
             var target: PaneController? = controller
-            if invocation.origin == .user, ChatColumnPlacement.resolve(from: controller, services: ctx.services) != .dockChat { target = ChatColumnPlacement.route(from: controller, respawn: .terminal(spawn), services: ctx.services) }
+            if invocation.origin == .user { target = ChatColumnPlacement.route(from: controller, respawn: .terminal(spawn), services: ctx.services) }
             // A pinned dock taking no tab (Home's before its `allow_tabs`, FC-1) refuses one: a column right of it (H1, H5).
             if let closed = target, closed.isClosedPinnedDockPane { return ChatColumnPlacement.openBesideDock(closed, respawn: .terminal(spawn), services: ctx.services) }
             // A script's tab aimed at Home's dock opens beside it (HomeDockOpens), in its slot or not.
@@ -260,7 +260,9 @@ enum TabLifecycle {
             pane = invoked
         }
         if docked { return }
-        let scripted = invocation.isScripted // an agent's tab (ActionInvocation.isScripted)
+        // A tab the CLI, MCP or a script opens is an agent's: no saved password fills in it (plans/cmux-next/browser.md). Whether it opens
+        // behind: Rust's (cmux-window-rules `tabs::browser_placement`); never over the person's page (agent-browser-passkey-DESIGN.md 3.1).
+        let scripted = [.cli, .mcp, .script].contains(invocation.origin)
         let placement = WindowRules().browserPlacement(WindowRules.BrowserPlacementFacts(
             scripted: scripted, allowsViewChange: invocation.allowsViewChange,
             focusedHere: ctx.services.windows.active?.focusedPane?.pane.id == pane.id, besideCaller: invocation.besideCaller,
@@ -289,7 +291,6 @@ enum TabLifecycle {
             homePlacement = HomeDockOpens.opensBeside(pane, services: ctx.services)
             agentTab = HomeDockOpens.placing(pane, services: ctx.services, focus: !background,
                                              target: url == nil ? .addressBar : .content, then: agentTab)
-            if !homePlacement, slot == nil, let id = invocation.agentTabAnchorID, let anchor = pane.tabs.first(where: { $0.id == id }) { agentTab = NewTabSlot.placing(after: anchor, services: ctx.services, then: agentTab) } // right after its own tab (ActionInvocation.agentTabAnchorID)
         }
         switch profileRequest {
         case .cascade: break

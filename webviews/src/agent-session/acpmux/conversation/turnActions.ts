@@ -11,8 +11,6 @@ export type QueuedActions = { retry?: ReactNode; fork?: ReactNode };
 // in acpmux support or hunk decisions reach memoized rows without changing their versions.
 import type { AnswerBlock } from "../subagents/restart";
 import { createContext, type ReactNode } from "react";
-import { agentName } from "../agents";
-import type { FailureRoute } from "../failureCopy";
 import type { HunkReview } from "../changes/hunkReview";
 import type { AccessOffer } from "../accessOffer";
 import type { GitHubConnectOffer } from "./githubConnect";
@@ -20,11 +18,15 @@ import type { HarnessHealth } from "../harnessHealthNoticeModel";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import type { Subagent } from "../subagents/subagentFold";
 import type { RetryNote, RetryTarget } from "../subagents/retryState";
+import type { MessageBranch } from "./branches";
 import type { SlashCommand } from "../slashCommands";
 import type { RetryModel } from "./retryModelSections";
 import type { QueuedMessageActionsValue } from "./QueuedMessageCard";
 
 export type TurnActions = {
+  /// Cloud chats fork their current machine and transcript into one sibling; latest-turn-only until
+  /// platform checkpoint inputs exist.
+  tryAnotherApproach?: (throughSeq: number) => Promise<void>;
   /// Rewind to before this turn (MessageActions.tsx RewindButton): `ready` is the prompt row ids whose
   /// turn has a Cloud checkpoint taken before it; `before` restores it, settling with the seconds taken.
   /// Absent for non-Cloud chats or hosts without rewind (App.tsx `cloudTurnRewind`).
@@ -42,6 +44,13 @@ export type TurnActions = {
   edit?: {
     seqs: ReadonlyMap<string, number>;
     send: (rowId: string, throughSeq: number, text: string) => Promise<boolean>;
+  };
+  /// Prompt versions (cx-ncc.61): prompts an edit replaced or made, with sibling chats, and the open
+  /// that shows one in this pane.
+  branches?: {
+    of: ReadonlyMap<string, MessageBranch>;
+    running?: ReadonlySet<string>;
+    open: (sessionId: string) => void;
   };
   /// Data URL of image `id` a prompt sent (its `images`); undefined when acpmux has none.
   promptImage?: (id: string) => Promise<string | undefined>;
@@ -105,9 +114,7 @@ export type TurnActions = {
   /// the agent reads it (cloudAgentLogin.ts `localApiKeyLogin`). Absent for Cloud chats.
   apiKeySignIn?: import("../cloudAgentLogin").CloudSignIn;
   /// Who serves this chat's turns, for failure copy (cx-w10a): harness profile display name and id.
-  route?: FailureRoute;
-  /// Display name for a historical turn's harness profile id (when it differs from `route.harness`).
-  harnessName?: (harness: string) => string | undefined;
+  route?: import("../failureCopy").FailureRoute;
   /// Opens the model and harness picker (a failure's "Switch model" action).
   switchModel?: () => void;
   /// Add Credits… on a turn the cmux model router refused for lack of a plan or credits
@@ -127,22 +134,6 @@ export type TurnActions = {
 };
 
 export const TurnActionsContext = createContext<TurnActions>({});
-
-/// The route that ran a turn: the chat's current route when the turn ran on the same harness (or
-/// named none), else a route for the turn's own harness so a copied failure from before a
-/// cross-harness fork or failover names that harness rather than the chat's new one.
-export function failureRouteForTurn(
-  route: FailureRoute | undefined,
-  turnHarness: string | undefined,
-  harnessName?: (harness: string) => string | undefined,
-): FailureRoute | undefined {
-  if (!turnHarness || turnHarness === route?.harness) return route;
-  return {
-    ...route,
-    harness: turnHarness,
-    name: harnessName?.(turnHarness) ?? agentName(turnHarness),
-  };
-}
 
 /// The transcript's one Retry target (turns.ts retryTargetIn), provided by VirtualTranscript (App.tsx).
 /// Unset where a footer or prompt draws alone (test, gallery): a footer offering Retry draws it; a
@@ -178,8 +169,6 @@ export const answerThrough =
       () => undefined,
       (error: unknown) => {
         if ((error as { taken?: unknown } | null)?.taken === true) return;
-        // Its row sends it again by itself (direct.ts `resendItself`): on its way, not "Not sent".
-        if ((error as { resending?: unknown } | null)?.resending === true) return;
         throw error;
       },
     );

@@ -15,7 +15,6 @@ use super::agent_session_attach::agent_session_link::AcpmuxLink;
 use super::{ClientTransport, MessageWriter, Mux, Response, send_response};
 use crate::chief_registry::{ChiefStore, DEFAULT_CHIEF};
 use crate::conversation_store::LOCAL_USER;
-use crate::server::remote_relay::MuxRemoteRelayExt;
 
 pub(super) const CAPABILITY: &str = "chief-work-v1";
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -496,9 +495,7 @@ fn chief_plans(sessions: &[&Value], children: &HashSet<String>) -> Vec<Value> {
             let plan = plan(s);
             (!plan.is_null()).then(|| {
                 let mut row = agent(s);
-                if let Some(fields) = row.as_object_mut() {
-                    fields.insert("plan".into(), plan);
-                }
+                row["plan"] = plan;
                 row
             })
         })

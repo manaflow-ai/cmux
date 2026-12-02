@@ -113,7 +113,7 @@ public final class RemoteViewPageSession {
         keepsSessionWhenHidden = record.cloudDesktop
         pane = RemoteDesktopPane(hostName: displayName ?? record.host, source: rdSource,
                                  inputSink: RemoteRdDebugInputSink(source: rdSource),
-                                 initialMode: Self.startsInControl(record) ? .control : .view, scaling: Self.scaling(record),
+                                 initialMode: Self.startsInControl(record) ? .control : .view,
                                  viaCloudTunnel: record.cloudDesktop, modeControl: record.cloudDesktop ? .takeOver : .toggle)
         pane.handlers.stop = { [weak self] in
             self?.rdStopped = true

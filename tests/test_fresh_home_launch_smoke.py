@@ -513,21 +513,6 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         finally:
             subprocess.run(["rm", "-rf", str(root)], check=False)
 
-    def test_a_bench_arm_sets_only_allowlisted_app_variables(self):
-        """A bench arm (beachball-long-chat.sh arm-env=) names app variables in CMUX_FRESH_HOME_ARM_ENV: an
-        allowlisted one reaches the app, any other name is refused rather than passed or dropped."""
-        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
-        try:
-            with mock.patch.dict(os.environ, {smoke.ARM_ENV_VARIABLE: "CMUX_NEXT_LARGE_CHAT_RENDERERS=0"}):
-                self.assertEqual(smoke.fresh_env(root, root / "s.sock", 3)["CMUX_NEXT_LARGE_CHAT_RENDERERS"], "0")
-            with mock.patch.dict(os.environ, {smoke.ARM_ENV_VARIABLE: ""}):
-                self.assertNotIn("CMUX_NEXT_LARGE_CHAT_RENDERERS", smoke.fresh_env(root, root / "s.sock", 3))
-            for bad in ("GITHUB_TOKEN=x", "CMUX_NEXT_LARGE_CHAT_RENDERERS", "CMUX_NEXT_LARGE_CHAT_RENDERERS=1+PATH=/x"):
-                with self.subTest(bad), self.assertRaises(ValueError):
-                    smoke.arm_env(bad)
-        finally:
-            subprocess.run(["rm", "-rf", str(root)], check=False)
-
     def test_only_a_warm_launch_asks_for_stage_zero(self):
         """Stage 0 (the saved image of the last window) runs in a no-activate launch only when the harness asks
         (CMUX_NEXT_LAUNCH_SHELL, AppEnvironment.launchShellKey): the warm launches do, so the board's saved-image row

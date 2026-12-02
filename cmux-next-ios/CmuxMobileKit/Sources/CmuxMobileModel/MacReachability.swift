@@ -14,22 +14,6 @@ public enum MacLinkFailure: Equatable, Sendable {
     case authRequired
     /// The Mac refused this iPhone.
     case notAllowed
-    /// Tailscale only: the dial could not use the tailnet, and why.
-    case tailscale(TailscaleProblem)
-}
-
-/// Why a Tailscale-only dial could not reach a Mac (PROTOCOL.md "Tailscale-only links").
-public enum TailscaleProblem: Equatable, Sendable {
-    /// The Tailscale app is off or not connected on this iPhone.
-    case phoneOff
-    /// Tailscale is not running on the Mac.
-    case macOff
-    /// The Mac is on the tailnet, but its address did not answer.
-    case unreachable
-    /// The Mac never answered the dial: an older cmux on it, or it is asleep.
-    case noAnswer
-    /// The cmux service does not relay the dial yet.
-    case unsupported
 }
 
 /// What a Mac's own view says about it: the presence the cmux service reports, this phone's
@@ -52,8 +36,6 @@ public enum MacReachability: Equatable, Sendable {
     case serviceDown
     case authRequired
     case notAllowed
-    /// Tailscale only: the tailnet could not carry the dial.
-    case tailscale(TailscaleProblem)
     /// This iPhone has no network: nothing about the Mac is known.
     case phoneOffline
 
@@ -97,12 +79,6 @@ public enum MacReachability: Equatable, Sendable {
         #endif
     }
 
-    /// Tailscale only, this iPhone off its tailnet: the view leads with Open Tailscale, then Retry.
-    public var opensTailscale: Bool {
-        if case .tailscale(.phoneOff) = self { return true }
-        return false
-    }
-
     /// The SF Symbol of the state.
     public var symbol: String {
         switch self {
@@ -115,7 +91,6 @@ public enum MacReachability: Equatable, Sendable {
         case .authRequired: "person.crop.circle.badge.exclamationmark"
         case .notAllowed: "hand.raised"
         case .phoneOffline: "wifi.slash"
-        case .tailscale: "network.slash"
         }
     }
 
@@ -133,11 +108,6 @@ public enum MacReachability: Equatable, Sendable {
         case .authRequired: "Signed out"
         case .notAllowed: "Didn't allow this iPhone"
         case .phoneOffline: "This iPhone is offline"
-        case .tailscale(.phoneOff): "Tailscale is off on this iPhone"
-        case .tailscale(.macOff): "Tailscale is off on the Mac"
-        case .tailscale(.unreachable): "Not reachable on your tailnet"
-        case .tailscale(.noAnswer): "Mac needs a cmux update for Tailscale"
-        case .tailscale(.unsupported): "Tailscale Only unavailable"
         }
     }
 
@@ -155,11 +125,6 @@ public enum MacReachability: Equatable, Sendable {
         case .authRequired: "Sign in again"
         case .notAllowed: "\(macName) didn't allow this iPhone"
         case .phoneOffline: "This iPhone is offline"
-        case .tailscale(.phoneOff): "Tailscale isn't connected"
-        case .tailscale(.macOff): "Tailscale isn't running on \(macName)"
-        case .tailscale(.unreachable): "\(macName) isn't reachable on your tailnet"
-        case .tailscale(.noAnswer): "Update cmux on \(macName) for Tailscale Only"
-        case .tailscale(.unsupported): "Tailscale Only isn't available yet"
         }
     }
 
@@ -187,16 +152,6 @@ public enum MacReachability: Equatable, Sendable {
         case .authRequired: "The cmux service refused this iPhone's session. Sign in again to reach \(macName)."
         case .notAllowed: "Allow this iPhone on \(macName), then retry."
         case .phoneOffline: "Connect to Wi-Fi or cellular. \(macName) reconnects on its own when the network is back."
-        case .tailscale(.phoneOff):
-            "Connect Tailscale to reach \(macName), or turn on Fall back to WireGuard in Settings."
-        case .tailscale(.macOff):
-            "Connect Tailscale on \(macName), then retry."
-        case .tailscale(.unreachable):
-            "Put this iPhone and \(macName) on the same tailnet and make sure the Mac is awake."
-        case .tailscale(.noAnswer):
-            "Update cmux on \(macName), then retry."
-        case .tailscale(.unsupported):
-            "Choose WireGuard in Settings → Transport for now."
         }
     }
 
@@ -213,11 +168,6 @@ public enum MacReachability: Equatable, Sendable {
         case .authRequired: "Signed out"
         case .notAllowed: "Not allowed"
         case .phoneOffline: "iPhone offline"
-        case .tailscale(.phoneOff): "Tailscale off"
-        case .tailscale(.macOff): "Tailscale off on Mac"
-        case .tailscale(.unreachable): "Not on tailnet"
-        case .tailscale(.noAnswer): "Mac needs cmux update"
-        case .tailscale(.unsupported): "Tailscale unavailable"
         }
     }
 
@@ -345,29 +295,6 @@ extension MacLinkFailure {
         case .serviceDown: .serviceDown
         case .authRequired: .authRequired
         case .notAllowed: .notAllowed
-        case .tailscale(let problem): .tailscale(problem: problem.ffi)
-        }
-    }
-}
-
-extension TailscaleProblem {
-    init(_ failure: TailnetFailure) {
-        self = switch failure {
-        case .phoneOff: .phoneOff
-        case .macOff: .macOff
-        case .unreachable: .unreachable
-        case .noAnswer: .noAnswer
-        case .serviceTooOld: .unsupported
-        }
-    }
-
-    var ffi: TailnetFailure {
-        switch self {
-        case .phoneOff: .phoneOff
-        case .macOff: .macOff
-        case .unreachable: .unreachable
-        case .noAnswer: .noAnswer
-        case .unsupported: .serviceTooOld
         }
     }
 }
@@ -394,7 +321,6 @@ extension MacReachability {
         case .serviceDown: .serviceDown
         case .authRequired: .authRequired
         case .notAllowed: .notAllowed
-        case .tailscale(let problem): .tailscale(TailscaleProblem(problem))
         case .phoneOffline: .phoneOffline
         }
     }
@@ -410,7 +336,6 @@ extension MacReachability {
         case .serviceDown: .serviceDown
         case .authRequired: .authRequired
         case .notAllowed: .notAllowed
-        case .tailscale(let problem): .tailscale(problem: problem.ffi)
         case .phoneOffline: .phoneOffline
         }
     }

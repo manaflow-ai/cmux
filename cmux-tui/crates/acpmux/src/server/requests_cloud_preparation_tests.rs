@@ -29,16 +29,14 @@ async fn cloud_prepare_timeout_drops_waiter_without_a_background_task() {
         let _guard = guard;
         std::future::pending::<Result<(), RpcError>>().await
     };
-    assert!(
-        bounded_preparation(
-            wait,
-            tokio::time::Instant::now() + Duration::from_secs(1),
-            receiver,
-            cancel.clone()
-        )
-        .await
-        .is_err()
-    );
+    assert!(bounded_preparation(
+        wait,
+        tokio::time::Instant::now() + Duration::from_secs(1),
+        receiver,
+        cancel.clone()
+    )
+    .await
+    .is_err());
     assert!(dropped.load(Ordering::SeqCst));
     drop((ended, cancel_sender));
 }
@@ -97,15 +95,13 @@ async fn cloud_prepare_rechecks_disconnect_after_ready_result() {
         ended.send_replace(true);
         Ok("ready but disconnected")
     };
-    assert!(
-        bounded_preparation(
-            wait,
-            tokio::time::Instant::now() + Duration::from_secs(1),
-            receiver,
-            cancel.clone()
-        )
-        .await
-        .is_err()
-    );
+    assert!(bounded_preparation(
+        wait,
+        tokio::time::Instant::now() + Duration::from_secs(1),
+        receiver,
+        cancel.clone()
+    )
+    .await
+    .is_err());
     drop(cancel_sender);
 }

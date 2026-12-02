@@ -337,44 +337,6 @@ out="$(env GRAPH=false FMT=true CLIPPY=true CLIPPY_CHANGED="$tmp/changed.txt" FA
 grep -qF 'printf '"'"'%s\n'"'"' "$changed" > "$RUNNER_TEMP/changed.txt"' "$workflow" \
   || fail "the autofix job's Changed areas step does not save the changed paths"
 
-# The clippy-fix job's result (CLIPPY_FIX_DIR): made on a cmux-linux pool runner, where the base's clippy build is warm,
-# because this job's one-shot VM built it cold past the 900 s budget (run 46337547931). Its patch is applied and its
-# lines printed, and clippy does not run here; a patch that does not apply, or a round on a moved tip, runs it here.
-git init -q "$tmp/cfrepo"
-mkdir -p "$tmp/cfrepo/cmux-tui" "$tmp/cf"
-echo 'let x = 1;' > "$tmp/cfrepo/cmux-tui/lib.rs"
-git -C "$tmp/cfrepo" add -A && git -C "$tmp/cfrepo" -c user.name=t -c user.email=t@t commit -qm base
-echo 'let x = 2;' > "$tmp/cfrepo/cmux-tui/lib.rs"
-git -C "$tmp/cfrepo" diff --binary -- cmux-tui > "$tmp/cf/clippy.patch"
-git -C "$tmp/cfrepo" checkout -q -- cmux-tui
-echo "fixed: cargo clippy --fix cmux-tui/lib.rs" > "$tmp/cf/clippy.txt"
-clippy_fix_run() { # [env...]
-  rm -f "$tmp/clippy"; : > "$tmp/args"
-  env GRAPH=false FMT=true CLIPPY=true CLIPPY_CHANGED="$tmp/changed.txt" FAKE_CLIPPY="$tmp/clippy" \
-    CMUX_BASE_AUTOFIX_CLIPPY="$tmp/fake-clippy.sh" CMUX_BASE_AUTOFIX_SCRIPT="$tmp/fake-autofix.sh" FAKE_ARGS="$tmp/args" "$@" \
-    bash "$repair_script" "$tmp/cfrepo"
-}
-out="$(clippy_fix_run CLIPPY_FIX_DIR="$tmp/cf")" || fail "a clippy-fix result failed the repair: $out"
-[[ -e "$tmp/clippy" ]] && fail "clippy ran here though the clippy-fix job's result was handed in"
-[[ "$(cat "$tmp/cfrepo/cmux-tui/lib.rs")" == 'let x = 2;' ]] || fail "the clippy-fix job's patch was not applied"
-[[ "$out" == *"fixed: cargo clippy --fix cmux-tui/lib.rs"* ]] || fail "the clippy-fix job's lines are not printed: $out"
-[[ -s "$tmp/args" ]] || fail "base-autofix.sh did not run after the clippy-fix patch"
-# The patch no longer applies (already applied): clippy runs here.
-out="$(clippy_fix_run CLIPPY_FIX_DIR="$tmp/cf" 2>&1)" || fail "a clippy-fix patch that does not apply failed the repair: $out"
-[[ -s "$tmp/clippy" ]] || fail "clippy did not run here when the clippy-fix job's patch did not apply"
-git -C "$tmp/cfrepo" checkout -q -- cmux-tui
-out="$(clippy_fix_run CLIPPY_FIX_DIR="$tmp/cf" CMUX_BASE_AUTOFIX_AGAIN=1)" || fail "a round on a moved tip failed: $out"
-[[ -s "$tmp/clippy" ]] || fail "a round on a moved tip took the older commit's clippy-fix result"
-[[ "$(cat "$tmp/cfrepo/cmux-tui/lib.rs")" == 'let x = 1;' ]] || fail "a round on a moved tip applied the older commit's clippy-fix patch"
-# An empty patch (nothing to fix, or clippy skipped there): its lines, and no clippy here.
-: > "$tmp/cf/clippy.patch"
-out="$(clippy_fix_run CLIPPY_FIX_DIR="$tmp/cf")" || fail "an empty clippy-fix patch failed the repair: $out"
-[[ -e "$tmp/clippy" ]] && fail "clippy ran here though the clippy-fix job had nothing to fix"
-grep -qF "CLIPPY_FIX_DIR: \${{ runner.temp }}/clippy-fix" "$workflow" || fail "the Repair step does not hand in the clippy-fix job's result"
-grep -qF "needs: [window, push-preflight, action-areas, webviews-fmt, clippy-fix," "$workflow" || fail "the autofix job does not wait for the clippy-fix job"
-grep -qxF "    runs-on: cmux-linux" <(awk '/^  clippy-fix:/{f=1} f&&/runs-on:/{print; exit}' "$workflow") \
-  || fail "the clippy-fix job does not run on cmux-linux, where the clippy base seed is keyed"
-
 # autofix-clippy.sh itself, with a fake cargo: fixes that break a crate's tests (a test-only import deleted)
 # are applied again without unused_imports. It starts cargo (cargo-locks.py), so it runs here, in this
 # whole-tree test, not as a pool command of its own.
@@ -550,7 +512,4 @@ for other_repair in no yes; do
     [[ "$(remote_show cmux-tui/bindings/rust/src/generated/api.rs)" == bindings-for-tip ]] || fail "refusal stopped an independent repair"
   fi
 done
-# The cargo-repairs job's hand-off (CARGO_REPAIRS_DIR), on its own fixture. It runs base-autofix.sh, which reads the
-# whole tree, so it runs from here rather than as a pool command of its own.
-bash "$here/base-autofix-cargo-repairs.test.sh" || fail "base-autofix-cargo-repairs.test.sh"
 echo "PASS: base autofix makes a held repair again on the moved tip and lands it, a bounded number of times, without the push token"

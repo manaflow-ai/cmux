@@ -107,9 +107,7 @@ way, every step held on an `update-failed` in either ring. The inventory may cou
 
 `first-pct` is the fast-head rule: the channel moves on every merge, so a new commit starts at the share its
 predecessor reached (never under --first) when the predecessor's inventory shows machines on it and no
-`update-failed`, else at --first; the same commit keeps its own share. With the internal ring on, only the internal
-share inherits (and not from a one-ring file); the customer share of a new commit starts at --first
-(--internal-ring), so customers wait for each build's internal 100%. .github/workflows/cmux-machine-channel.yml
+`update-failed`, else at --first; the same commit keeps its own share. .github/workflows/cmux-machine-channel.yml
 asks it only when vars.CLOUD_MACHINE_FIRST_PCT is set (unset: no rollout field, every machine, as before), and
 .github/workflows/cloud-machine-rollout-step.yml runs `step` on a schedule behind the same variable.
 
@@ -675,12 +673,6 @@ def first_pct(args):
                 counts = [ring["updated"], max(counts[1], any_ring_failed(inventory))]
             if current.get("commit") == args.commit:
                 pct, why = reached, "this build's own share"
-            elif args.ring == "customer" and args.internal_ring:
-                # Internal-first: customers take a build only after the internal ring reached 100% on it (step).
-                why = "with the internal ring, customers wait for each build's internal 100%"
-            elif args.ring == "internal" and internal_pct(current) is None:
-                # A one-ring file's share is no evidence for the internal ring: it starts at its first share.
-                why = f"{str(current.get('commit'))[:12]} has no internal ring"
             elif inventory.get("commit") != current.get("commit") or not counted:
                 why = f"no inventory of {str(current.get('commit'))[:12]}"
             elif counts[1]:
@@ -773,8 +765,6 @@ def main(argv):
     fp.add_argument("--current", help="the channel's current signed file; missing starts at --first")
     fp.add_argument("--inventory", help="the version inventory of the current file's commit")
     fp.add_argument("--min-updated", type=int, default=1)
-    fp.add_argument("--internal-ring", action="store_true",
-                    help="--ring customer with the internal ring on: a new build starts at --first, never inherited")
     fp.add_argument("--ring", choices=("customer", "internal"), default="customer",
                     help="the ring whose share to inherit (internal: rollout.rings.internal.pct)")
     a = sub.add_parser("alias", help="the release.json payload of a commit that shares a published tree")

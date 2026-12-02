@@ -1,4 +1,5 @@
 import CmuxNextBrowser
+import CmuxNextBrowserImport
 import Foundation
 import CmuxNextAccounts
 
@@ -13,18 +14,10 @@ struct BrowserProfileLinkSession {
 
     /// The wire id of the profile a new tab of the focused pane gets
     /// (the same one `LinkRouter.open(_:in: .cmuxBrowser)` uses).
-    func profileForNewTab(source: String? = nil) -> String {
-        guard let controller = services.linkOpener.source(tab: source) else { return BrowserProfileRecord.defaultID }
+    func profileForNewTab() -> String {
+        guard let controller = services.linkOpener.source(tab: nil) else { return BrowserProfileRecord.defaultID }
         return services.browserProfiles.profileForNewTab(in: controller.pane.handle, on: services.machines.daemon(forPane: controller.pane),
                                                          explicit: nil)
-    }
-
-    /// LinkRouter's `prepareCmuxPage`: a page of cmux's own site gets the app's session in its tab's profile (``SignedInWebPage``), then opens.
-    func openSignedIn(_ url: URL, source: String?, open: @escaping () -> Void) {
-        let page = SignedInWebPage.live(auth: services.cloud.auth, write: { [cef = services.cache.cef] in _ = try await cef.importCookies($0, into: $1) })
-        guard page.mayHandOff(url) else { return open() }
-        let profile = services.browserProfiles.book.engineProfile(for: profileForNewTab(source: source))
-        Task { _ = await page.prepare(url, profile: profile); open() } // task-owner: one handoff before the page opens; the CLI bounds each call
     }
 
     /// Whether profile `wireID` holds a Link session cookie at `now`.
@@ -45,5 +38,14 @@ struct BrowserProfileLinkSession {
 
     /// Domain and expiry of every cookie in a Chromium `Cookies` database;
     /// empty when the file is missing or unreadable.
-    nonisolated static func chromiumCookies(_ file: URL) -> [(String, Date?)] { ChromiumCookieRows.read(file).map { ($0.host, $0.expires) } }
+    nonisolated static func chromiumCookies(_ file: URL) -> [(String, Date?)] {
+        guard FileManager.default.fileExists(atPath: file.path), let db = try? SQLiteSnapshot(copying: file) else { return [] }
+        var rows: [(String, Date?)] = []
+        try? db.query("SELECT host_key, has_expires, expires_utc FROM cookies") { row in
+            let expires = row.int64(1) != 0 ? StripeLinkCookieRule.chromiumDate(row.int64(2)) : nil
+            rows.append((row.string(0) ?? "", expires))
+            return true
+        }
+        return rows
+    }
 }

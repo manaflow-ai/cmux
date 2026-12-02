@@ -927,31 +927,6 @@ class SeedRoot(unittest.TestCase):
         scratch.release_holders()
         self.assertEqual(self.seed_lease(), self.seed)
 
-    def test_the_seed_job_builds_in_a_provisioned_root_not_beside_its_checkout(self):
-        # 2026-11-30: the seed jobs moved to owned Macs, whose checkout is under the runner's own _work, and the
-        # seed job's mirror refused every pool ("not beside"). seed-build holds the root as the fast tier does.
-        env = {"CMUX_FAST_TIER_SEED_WORKSPACE": str(self.seed), "RUNNER_NAME": RUNNER}
-        self.assertEqual(scratch.seed_build(self.workspace, self.seed, env, store=self.store), self.seed)
-        self.assertEqual((self.seed / "Packages/macOS/B/Sources/b.swift").read_text(), "let b = 1\n")
-        # Held: a fast-tier job (or a second seed job) on this mini takes no root, and the seed job seeds nothing.
-        self.assertIsNone(scratch.seed_build(self.workspace, self.seed, env, store=self.store))
-
-    def test_the_seed_job_seeds_nothing_in_an_unknown_or_unprovisioned_root(self):
-        env = {"CMUX_FAST_TIER_SEED_WORKSPACE": str(self.seed), "RUNNER_NAME": RUNNER}
-        other = Path(self.tmp.name) / "runner/_work/elsewhere/cmux"
-        self.assertIsNone(scratch.seed_build(self.workspace, other, env, store=self.store))
-        (self.seed.parent / SEED_MARKER).unlink()
-        self.assertIsNone(scratch.seed_build(self.workspace, self.seed, env, store=self.store))
-
-    def test_the_seed_workflow_takes_the_root_and_gates_its_build_on_it(self):
-        text = (ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text()
-        self.assertIn('owned_spm_scratch.py seed-build "$POOL_WORKSPACE"', text)
-        self.assertNotIn("exit 1\n          fi\n          rm -rf \"$POOL_WORKSPACE\"", text)
-        for step in ("Compute fast-tier cache keys", "Record the build's input times", "Run the fast tier",
-                     "Check that every build passed"):
-            block = text.split(f"- name: {step}\n", 1)[1].split("- name:", 1)[0]
-            self.assertIn("steps.root.outputs.root != ''", block, step)
-
     PREFIX = "cmux-next-fast-v3-swift-macOS-ARM64-aaaa-bbbb-cccc-"
 
     def build_seed_root(self):
