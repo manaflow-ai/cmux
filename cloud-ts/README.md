@@ -14,6 +14,56 @@ bun bench/bench.ts --agent claude --model claude-haiku-5-5 -n 5 --paths pool,war
 bun bench/baseline-current.ts --target vm:vm_… -n 3   # the same marks on the current Cloud
 ```
 
+## CLI and MCP in two lines
+
+```sh
+env -u BUN_OPTIONS bun run start                                    # the control plane: http://127.0.0.1:4780, local driver, data in ~/.cloud-ts
+claude mcp add cloud-ts -- bun /path/to/cloud-ts/apps/cli/src/main.ts mcp   # its tools in Claude Code (stdio)
+```
+
+`bun apps/cli/src/main.ts` is the CLI (`bun run cli -- --help`); `bun build --compile apps/cli/src/main.ts --outfile cloud-ts`
+makes it one binary, and then the MCP command is `cloud-ts mcp`. The MCP server has one tool per CLI verb
+(`chat_start`, `chat_send`, `chat_state`, `machine_exec`, `file_read`, `environment_create`, ...), each the same
+function as the verb.
+
+The same server as a JSON config (Claude Code's `.mcp.json`, Cursor's `mcp.json`, cmux's MCP settings):
+
+<!-- mcp-stdio-config -->
+```json
+{
+  "mcpServers": {
+    "cloud-ts": {
+      "command": "bun",
+      "args": ["/path/to/cloud-ts/apps/cli/src/main.ts", "mcp"],
+      "env": { "CLOUD_TS_URL": "http://127.0.0.1:4780" }
+    }
+  }
+}
+```
+
+Over HTTP there is nothing to run: the control plane serves MCP itself at `/mcp` (Streamable HTTP).
+
+```sh
+claude mcp add --transport http cloud-ts http://127.0.0.1:4780/mcp
+claude mcp add --transport http cloud-ts https://cloud.example.com/mcp --header "Authorization: Bearer $CLOUD_TS_TOKEN"
+codex mcp add cloud-ts -- bun /path/to/cloud-ts/apps/cli/src/main.ts mcp
+```
+
+```json
+{ "mcpServers": { "cloud-ts": { "type": "http", "url": "http://127.0.0.1:4780/mcp", "headers": { "Authorization": "Bearer cmux_pat_..." } } } }
+```
+
+A local control plane with no `CLOUD_TS_API_TOKEN` takes anyone on this computer, so no token is needed. One
+that wants a sign-in: `cloud-ts signup` or `cloud-ts login` saves a token the stdio server then uses by itself;
+for HTTP, or for a server started without a saved login, mint one with `cloud-ts token create NAME --email YOU
+--password-stdin` and pass it as `CLOUD_TS_TOKEN` (stdio `env`) or the `Authorization` header (HTTP). A tool
+call that waits (`wait: true`) is held open for up to `CLOUD_TS_MCP_MAX_WAIT_S` seconds (default 900) over HTTP.
+
+`env -u BUN_OPTIONS bun run e2e` proves all of it end to end: it starts a real control plane on a random port
+with a temp data folder and drives the whole product through the compiled CLI binary and through MCP (stdio
+and HTTP), including the stdio config above exactly as written. `-- --only NAME` runs some steps, `-- --claude`
+adds one chat on the real Claude harness.
+
 Environment: `CLOUD_TS_POOL` (`sm:1`), `CLOUD_TS_WARM` (`claude:1`: warm harnesses per machine),
 `CLOUD_TS_IDLE_PAUSE_MS`, `CLOUD_TS_API_TOKEN`, `CLOUD_TS_DATA` (`~/.cloud-ts`), `CLOUD_TS_CLAUDE_ACP` and
 `CLOUD_TS_CODEX_ACP` (adapter commands on the machine).

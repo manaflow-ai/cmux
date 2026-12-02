@@ -4,7 +4,7 @@
 // and the agent's late binding and clone check run too. No memory snapshots: a "clone" is a new
 // process over a copy of the source's files, including the source's boot file.
 
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { ProviderVm, VmState } from "../freestyle-api.ts";
 
@@ -204,9 +204,16 @@ export class FakeFreestyle {
       const b = (await req.json().catch(() => ({}))) as { slug?: string };
       if (b.slug && this.snapshotSlugs.has(b.slug)) return err(409, "CONFLICT", "slug is taken");
       const id = `sh-${hex(16)}`;
-      if (b.slug) this.snapshotSlugs.set(b.slug, id);
       const dir = join(this.root, "_snapshots", id);
-      cpSync(vm.dir, dir, { recursive: true });
+      // A disk snapshot holds files only: the machine's extensions keep live sockets in its
+      // home (host calls, the GitHub credential helper), which cpSync cannot copy.
+      const plain = (src: string) => {
+        const st = lstatSync(src, { throwIfNoEntry: false });
+        return !st || !(st.isSocket() || st.isFIFO());
+      };
+      cpSync(vm.dir, dir, { recursive: true, filter: plain });
+      // Only a snapshot that exists holds its slug.
+      if (b.slug) this.snapshotSlugs.set(b.slug, id);
       rmSync(join(dir, "rootfs/run"), { recursive: true, force: true });
       this.snapshots.set(id, { id, dir, resources: { ...vm.resources } });
       return Response.json({ snapshotId: id, sourceVmId: vm.id, snapshot: { id } });

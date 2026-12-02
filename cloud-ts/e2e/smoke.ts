@@ -1,0 +1,955 @@
+#!/usr/bin/env bun
+// End-to-end smoke of cloud-ts: a real control plane (local driver, a random port, a temp data
+// folder) driven ONLY the way a person or an agent drives it: the compiled `cloud-ts` binary as
+// a subprocess, and the MCP server as a real MCP client (stdio and HTTP). The only other
+// processes are fixtures a real deployment has outside itself: a fake GitHub (API + git over
+// HTTP), a fake model upstream, and a local harness session to move.
+//
+//   env -u BUN_OPTIONS bun run e2e                 everything
+//   env -u BUN_OPTIONS bun run e2e -- --only chat  steps whose name contains "chat" (setup always runs)
+//   env -u BUN_OPTIONS bun run e2e -- --claude     also one chat on the real claude harness (uses this computer's Claude login)
+//   env -u BUN_OPTIONS bun run e2e -- --keep       leave the temp folder for a look
+//
+// To add a step: `step("name", async () => { ... })` below. A step throws to fail; `skip("why")`
+// marks it skipped. Steps share what earlier ones made through `S` and say what they need
+// with `need(...)`, so one failure reads as its own line, not as a cascade of crashes.
+
+import { createVerify, generateKeyPairSync } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { newId } from "@cloud-ts/protocol";
+import { RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
+import { AcpHost } from "../apps/machine/src/agents/acp.ts";
+
+const ROOT = resolve(import.meta.dir, "..");
+const argv = process.argv.slice(2);
+const flag = (n: string) => argv.includes(`--${n}`);
+const only = argv.includes("--only") ? argv[argv.indexOf("--only") + 1]! : null;
+const TMP = realpathSync(mkdtempSync(join(tmpdir(), "cloud-ts-smoke-")));
+const BIN = join(TMP, "bin", "cloud-ts");
+const OPERATOR = `op-${newId("t")}`;
+const PLATFORM_KEY = "sk-platform-anthropic-SMOKE-SECRET";
+const FAKE_ACP = `bun ${join(ROOT, "test", "fake-acp-session.ts")}`;
+const PW = { alice: "correct horse battery", bob: "staple battery horse" };
+
+// ---------- small helpers ----------
+
+class Skip extends Error {}
+const skip = (why: string): never => {
+  throw new Skip(why);
+};
+function assert(cond: unknown, msg: string): asserts cond {
+  if (!cond) throw new Error(msg);
+}
+const eq = (got: unknown, want: unknown, what: string) => assert(JSON.stringify(got) === JSON.stringify(want), `${what}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
+const has = (text: string, part: string | RegExp, what: string) =>
+  assert(typeof part === "string" ? text.includes(part) : part.test(text), `${what}: expected ${part} in ${JSON.stringify(text.slice(0, 400))}`);
+function need<T>(v: T | undefined | null, what: string): T {
+  if (v === undefined || v === null) throw new Error(`needs ${what} from an earlier step`);
+  return v;
+}
+async function until<T>(f: () => T | undefined | null | false | Promise<T | undefined | null | false>, what: string, ms = 30_000): Promise<T> {
+  for (const end = Date.now() + ms; ; await Bun.sleep(50)) {
+    const v = await f();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+  }
+}
+async function freePort(): Promise<number> {
+  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
+  const port = s.port!;
+  await s.stop(true);
+  return port;
+}
+function git(cwd: string, ...args: string[]): string {
+  const r = Bun.spawnSync(["git", "-c", "user.name=smoke", "-c", "user.email=smoke@example.invalid", ...args], { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" } });
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+  return r.stdout.toString().trim();
+}
+function makeRepo(dir: string, files: Record<string, string>): string {
+  mkdirSync(dir, { recursive: true });
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "uploadpack.allowFilter", "true");
+  git(dir, "config", "uploadpack.allowAnySHA1InWant", "true");
+  for (const [f, c] of Object.entries(files)) writeFileSync(join(dir, f), c);
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "first");
+  return dir;
+}
+
+// ---------- processes (all killed at the end) ----------
+
+const procs = new Set<Bun.Subprocess>();
+const stops: (() => unknown)[] = [];
+function spawn(cmd: string[], o: { env?: Record<string, string | undefined>; cwd?: string; stdin?: "pipe" | "ignore" } = {}) {
+  const p = Bun.spawn(cmd, { cwd: o.cwd ?? ROOT, env: { ...process.env, BUN_OPTIONS: "", ...o.env }, stdin: o.stdin ?? "ignore", stdout: "pipe", stderr: "pipe" });
+  procs.add(p);
+  void p.exited.then(() => procs.delete(p));
+  return p;
+}
+/** Collects a stream as text while it is read; `seen(re)` waits for a match. */
+function tail(stream: ReadableStream<Uint8Array>) {
+  const t = { text: "" };
+  void (async () => {
+    const dec = new TextDecoder();
+    const r = stream.getReader();
+    for (;;) {
+      const { value, done } = await r.read();
+      if (done) break;
+      t.text += dec.decode(value, { stream: true });
+    }
+  })();
+  return Object.assign(t, { seen: (re: RegExp, what: string, ms = 30_000) => until(() => re.exec(t.text), what, ms) });
+}
+
+type Plane = { url: string; port: number; stop(): Promise<void> };
+/** A control plane as its own process: `bun server/control/src/main.ts`. */
+async function startPlane(name: string, env: Record<string, string>): Promise<Plane> {
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}`;
+  const p = spawn(["bun", "server/control/src/main.ts"], {
+    env: {
+      PORT: String(port),
+      NODE_ENV: "production",
+      CLOUD_TS_DATA: join(TMP, name),
+      CLOUD_TS_WARM: "",
+      CLOUD_TS_IDLE_PAUSE_MS: "0",
+      CLOUD_TS_PUBLIC_URL: url,
+      CLOUD_TS_API_TOKEN: undefined,
+      CLOUD_TS_TOKEN: undefined,
+      CLOUD_TS_CLAUDE_ACP: undefined,
+      ...env,
+    },
+  });
+  const out = tail(p.stdout);
+  const errs = tail(p.stderr);
+  await Promise.race([out.seen(/control plane on http/, `${name} to start`), p.exited.then(() => Promise.reject(new Error(`${name} exited: ${errs.text.slice(-400)}`)))]);
+  return {
+    url,
+    port,
+    async stop() {
+      p.kill("SIGTERM");
+      await Promise.race([p.exited, Bun.sleep(5000)]);
+      p.kill("SIGKILL");
+    },
+  };
+}
+
+type Ran = { code: number; stdout: string; stderr: string; json: <T = Record<string, any>>() => T };
+type CliOpts = { who?: string; stdin?: string; url?: string; token?: string; env?: Record<string, string>; ok?: boolean; cmd?: string[] };
+const cfgDir = (who: string) => join(TMP, "config", who);
+/** The compiled CLI, as a subprocess. `who` picks the config folder (one per person and computer). */
+async function cli(args: string[], o: CliOpts = {}): Promise<Ran> {
+  const p = Bun.spawn([...(o.cmd ?? [BIN]), ...args], {
+    cwd: TMP,
+    env: {
+      ...process.env,
+      BUN_OPTIONS: "",
+      CLOUD_TS_URL: o.url ?? S.main?.url ?? "http://127.0.0.1:9",
+      CLOUD_TS_CONFIG_DIR: cfgDir(o.who ?? "alice"),
+      CLOUD_TS_TOKEN: o.token ?? "",
+      CLOUD_TS_API_TOKEN: "",
+      CLOUD_TS_LOGIN_POLL_MS: "100",
+      ...o.env,
+    },
+    stdin: o.stdin === undefined ? "ignore" : new Response(o.stdin).body!,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  procs.add(p);
+  const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  procs.delete(p);
+  if (o.ok !== false && code !== 0) throw new Error(`cloud-ts ${args.join(" ")} exited ${code}: ${stderr.trim() || stdout.trim()}`);
+  return {
+    code,
+    stdout,
+    stderr,
+    json: () => {
+      try {
+        return JSON.parse(stdout);
+      } catch {
+        throw new Error(`cloud-ts ${args.join(" ")} printed no JSON: ${JSON.stringify(stdout.slice(0, 300))} ${stderr.trim()}`);
+      }
+    },
+  };
+}
+/** `cloud-ts … --json`, parsed. */
+const j = async <T = Record<string, any>>(args: string[], o: CliOpts = {}) => (await cli([...args, "--json"], o)).json<T>();
+
+// ---------- fixtures: a fake GitHub (API and git over HTTP) and a fake model upstream ----------
+
+function fakeGithub(bareRoot: string) {
+  const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const minted = new Map<string, string[] | null>();
+  const seen = { appJwt: 0, minted: [] as (string[] | null)[], gitDenied: 0, gitServed: 0, gitTokens: new Set<string>() };
+  const appAuth = (h: Headers) => {
+    const [head, payload, sig] = (h.get("authorization") ?? "").replace("Bearer ", "").split(".");
+    if (!head || !payload || !sig) return false;
+    const ok = createVerify("RSA-SHA256").update(`${head}.${payload}`).verify(keys.publicKey, Buffer.from(sig, "base64url"));
+    if (ok) seen.appJwt++;
+    return ok && (JSON.parse(Buffer.from(payload, "base64url").toString()) as { iss: string }).iss === "4242";
+  };
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const url = new URL(req.url);
+      const bearer = (req.headers.get("authorization") ?? "").replace(/^(Bearer|token) /i, "");
+      let m: RegExpExecArray | null;
+      if (url.pathname.startsWith("/api/")) {
+        const path = url.pathname.slice(4);
+        if (path === "/app") return appAuth(req.headers) ? Response.json({ slug: "cloud-ts-smoke" }) : Response.json({}, { status: 401 });
+        if (path === "/app/installations/101")
+          return appAuth(req.headers) ? Response.json({ id: 101, account: { login: "acme", type: "Organization" }, repository_selection: "all", suspended_at: null }) : Response.json({}, { status: 401 });
+        if (path === "/app/installations/101/access_tokens" && req.method === "POST") {
+          if (!appAuth(req.headers)) return Response.json({}, { status: 401 });
+          const repos = ((await req.json().catch(() => ({}))) as { repositories?: string[] }).repositories ?? null;
+          if (repos?.some((r) => r !== "app")) return Response.json({ message: "not accessible" }, { status: 422 });
+          const token = `ghs_smoke_${minted.size + 1}_${newId("x")}`;
+          minted.set(token, repos);
+          seen.minted.push(repos);
+          return Response.json({ token, expires_at: new Date(Date.now() + 3600_000).toISOString() }, { status: 201 });
+        }
+        if (path === "/installation/repositories")
+          return minted.has(bearer)
+            ? Response.json({ total_count: 1, repositories: [{ name: "app", full_name: "acme/app", private: true, default_branch: "main", owner: { login: "acme" }, permissions: { push: true } }] })
+            : Response.json({}, { status: 401 });
+        return Response.json({ message: `fake GitHub has no ${path}` }, { status: 404 });
+      }
+      // git over (dumb) HTTP: only with a token this fake minted for the repo.
+      if ((m = /^\/([\w.-]+)\/([\w.-]+?)\.git\/(.+)$/.exec(url.pathname))) {
+        const basic = /^Basic (.+)$/.exec(req.headers.get("authorization") ?? "");
+        const pass = basic ? Buffer.from(basic[1]!, "base64").toString().split(":").slice(1).join(":") : "";
+        const repos = minted.get(pass);
+        if (!minted.has(pass) || (repos && !repos.includes(m[2]!))) {
+          seen.gitDenied++;
+          return new Response("auth required", { status: 401, headers: { "www-authenticate": 'Basic realm="fake github"' } });
+        }
+        seen.gitTokens.add(pass);
+        const file = join(bareRoot, m[1]!, `${m[2]}.git`, m[3]!);
+        if (!file.startsWith(bareRoot) || !existsSync(file)) return new Response("not found", { status: 404 });
+        seen.gitServed++;
+        return new Response(Bun.file(file));
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+  const origin = `http://127.0.0.1:${server.port}`;
+  return { origin, api: `${origin}/api`, pem: keys.privateKey.export({ type: "pkcs1", format: "pem" }) as string, seen, stop: () => server.stop(true) };
+}
+
+function fakeModel() {
+  const seen: { path: string; key: string | null; auth: string | null }[] = [];
+  const sse = [
+    { type: "message_start", message: { id: "msg_1", model: "claude-smoke-1", usage: { input_tokens: 25, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 1 } } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "hello from the fake model" } },
+    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 42 } },
+    { type: "message_stop" },
+  ]
+    .map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`)
+    .join("");
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (req.method === "HEAD") return new Response(null, { status: 404 });
+      await req.text();
+      seen.push({ path: url.pathname, key: req.headers.get("x-api-key"), auth: req.headers.get("authorization") });
+      return url.pathname === "/v1/messages" ? new Response(sse, { headers: { "content-type": "text/event-stream" } }) : new Response("no such fake route", { status: 404 });
+    },
+  });
+  return { url: `http://127.0.0.1:${server.port}`, seen, stop: () => server.stop(true) };
+}
+
+// ---------- MCP clients ----------
+
+type Rpc = { id?: number; result?: Record<string, any>; error?: { code: number; message: string } };
+type ToolAnswer = { structuredContent: Record<string, any>; isError?: boolean; content: { type: string; text: string }[] };
+const INIT = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "cloud-ts-smoke", version: "0" } };
+
+/** An MCP client on a server's stdio (newline-delimited JSON-RPC). */
+function mcpStdio(cmd: string[], env: Record<string, string>, cwd = TMP) {
+  const p = spawn(cmd, { env, cwd, stdin: "pipe" });
+  const waiting = new Map<number, (m: Rpc) => void>();
+  let buf = "";
+  let id = 0;
+  void (async () => {
+    const dec = new TextDecoder();
+    for await (const chunk of p.stdout as unknown as AsyncIterable<Uint8Array>) {
+      buf += dec.decode(chunk, { stream: true });
+      for (let nl: number; (nl = buf.indexOf("\n")) >= 0; buf = buf.slice(nl + 1)) {
+        const line = buf.slice(0, nl).trim();
+        if (!line) continue;
+        const m = JSON.parse(line) as Rpc;
+        if (m.id !== undefined) waiting.get(m.id)?.(m);
+      }
+    }
+  })();
+  const send = (o: object) => {
+    (p.stdin as import("bun").FileSink).write(`${JSON.stringify(o)}\n`);
+    (p.stdin as import("bun").FileSink).flush();
+  };
+  const request = (method: string, params?: object) =>
+    new Promise<Rpc>((res, rej) => {
+      const n = ++id;
+      const t = setTimeout(() => rej(new Error(`MCP ${method}: no answer in 60 s`)), 60_000);
+      waiting.set(n, (m) => (clearTimeout(t), res(m)));
+      send({ jsonrpc: "2.0", id: n, method, params });
+    });
+  return {
+    request,
+    notify: (method: string) => send({ jsonrpc: "2.0", method }),
+    tool: async (name: string, args: object = {}) => (await request("tools/call", { name, arguments: args })).result as ToolAnswer,
+    async close() {
+      (p.stdin as import("bun").FileSink).end();
+      return Promise.race([p.exited, Bun.sleep(3000).then(() => (p.kill(), -1))]);
+    },
+  };
+}
+
+/** An MCP client on the control plane's Streamable HTTP endpoint. */
+function mcpHttp(url: string, token: string) {
+  let id = 0;
+  const post = (body: object) =>
+    fetch(`${url}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+  const request = async (method: string, params?: object) => (await (await post({ jsonrpc: "2.0", id: ++id, method, params })).json()) as Rpc;
+  return { post, request, tool: async (name: string, args: object = {}) => (await request("tools/call", { name, arguments: args })).result as ToolAnswer };
+}
+
+// ---------- shared state and the step list ----------
+
+const S: {
+  main?: Plane;
+  gh?: ReturnType<typeof fakeGithub>;
+  model?: ReturnType<typeof fakeModel>;
+  alice?: { user_id: string; team_id: string; token: string };
+  bob?: { user_id: string };
+  team?: { team_id: string };
+  dev?: { machine_id: string; name: string };
+  snap?: string;
+  thread?: { thread_id: string; machine_id: string };
+  repoUrl?: string;
+  env?: { name: string };
+} = {};
+
+type Step = { name: string; fn: () => Promise<void>; always?: boolean };
+const steps: Step[] = [];
+const step = (name: string, fn: () => Promise<void>, always = false) => void steps.push({ name, fn, always });
+const savedToken = (who: string, url: string) => (JSON.parse(readFileSync(join(cfgDir(who), "config.json"), "utf8")) as { servers: Record<string, { token: string }> }).servers[url]!.token;
+const LONG = Array.from({ length: 1500 }, (_, i) => `w${i}`).join(" ");
+
+// ----- setup -----
+
+step(
+  "setup: compile the CLI to one binary; it runs",
+  async () => {
+    const b = Bun.spawnSync(["bun", "build", "--compile", "apps/cli/src/main.ts", "--outfile", BIN], { cwd: ROOT, env: { ...process.env, BUN_OPTIONS: "" } });
+    assert(b.exitCode === 0, `bun build --compile failed: ${b.stderr.toString().slice(-400)}`);
+    has((await cli(["--version"])).stdout, /^cloud-ts \d+\.\d+\.\d+/, "--version");
+    has((await cli(["--help"])).stdout, "start-chat", "--help");
+  },
+  true,
+);
+
+step(
+  "setup: control plane on a random port, temp data, local driver; fake GitHub and model upstream",
+  async () => {
+    const bare = join(TMP, "github");
+    const src = makeRepo(join(TMP, "github-src", "app"), { "README.md": "# acme/app from the fake GitHub\n" });
+    mkdirSync(join(bare, "acme"), { recursive: true });
+    git(TMP, "clone", "-q", "--bare", src, join(bare, "acme", "app.git"));
+    git(join(bare, "acme", "app.git"), "repack", "-adq");
+    git(join(bare, "acme", "app.git"), "update-server-info");
+    S.gh = fakeGithub(bare);
+    S.model = fakeModel();
+    stops.push(S.gh.stop, S.model.stop);
+    S.main = await startPlane("main", {
+      CLOUD_TS_API_TOKEN: OPERATOR,
+      CLOUD_TS_POOL: "sm:1",
+      CLOUD_TS_LIFECYCLE_SWEEP_MS: "200",
+      ECHO_TOKEN_MS: "10", // a long prompt is a turn long enough to interrupt
+      CLOUD_TS_CLAUDE_ACP: FAKE_ACP, // the "claude" harness here is the repo's fake ACP agent
+      CLOUD_TS_GITHUB_APP_ID: "4242",
+      CLOUD_TS_GITHUB_APP_PRIVATE_KEY: S.gh.pem.replace(/\n/g, "\\n"),
+      CLOUD_TS_GITHUB_API_URL: S.gh.api,
+      CLOUD_TS_GITHUB_WEB_URL: S.gh.origin,
+      CLOUD_TS_REPO_URL_TEMPLATE: `${S.gh.origin}/{owner}/{name}.git`,
+      CLOUD_TS_ANTHROPIC_API_KEY: PLATFORM_KEY,
+      CLOUD_TS_ANTHROPIC_UPSTREAM: S.model.url,
+    });
+    stops.push(() => S.main!.stop());
+    const health = await fetch(`${S.main.url}/v1/health`);
+    assert(health.ok, `health answered ${health.status}`);
+  },
+  true,
+);
+
+// ----- accounts -----
+
+step(
+  "sign up; whoami says who; no credential exits 4",
+  async () => {
+    const out = await cli(["whoami", "--json"], { who: "nobody", ok: false });
+    assert(out.code === 4 || out.json().signed_in === false, `whoami without a login: exit ${out.code} ${out.stdout}`);
+    eq((await cli(["machine", "ls"], { who: "nobody", ok: false })).code, 4, "machine ls without a login exits");
+    const a = await j(["signup", "--email", "alice@example.com", "--name", "Alice", "--password-stdin"], { stdin: `${PW.alice}\n` });
+    eq([a.signed_in, a.email, a.method, a.role], [true, "alice@example.com", "signup", "admin"], "signup");
+    const who = await j(["whoami"]);
+    eq([who.user_id, who.email, who.via, who.token], [a.user_id, "alice@example.com", "token", "saved"], "whoami");
+    S.alice = { user_id: a.user_id, team_id: who.team_id, token: savedToken("alice", S.main!.url) };
+    eq((await cli(["login", "--email", "alice@example.com", "--password-stdin"], { who: "wrong", stdin: "not the password\n", ok: false })).code, 4, "wrong password exits");
+  },
+  true,
+);
+
+step("device-code login: one terminal shows a code, another approves it", async () => {
+  const p = spawn([BIN, "login", "--device", "--no-browser", "--json"], {
+    cwd: TMP,
+    env: { CLOUD_TS_URL: S.main!.url, CLOUD_TS_CONFIG_DIR: cfgDir("alice-laptop"), CLOUD_TS_TOKEN: "", CLOUD_TS_API_TOKEN: "", CLOUD_TS_LOGIN_POLL_MS: "100" },
+  });
+  const out = tail(p.stdout);
+  const shown = await tail(p.stderr).seen(/the code ([A-Z]{4}-[A-Z]{4})/, "the device code");
+  const ok = await j(["login", "--approve", shown[1]!, "--email", "alice@example.com", "--password-stdin"], { stdin: `${PW.alice}\n` });
+  eq(ok.approved, true, "approve");
+  eq(await p.exited, 0, "the waiting login exits");
+  const got = JSON.parse(out.text) as { method: string; user_id: string };
+  eq([got.method, got.user_id], ["device", S.alice!.user_id], "device login");
+  eq((await j(["whoami"], { who: "alice-laptop" })).user_id, S.alice!.user_id, "whoami on the second computer");
+});
+
+step("API token: create, use, revoke", async () => {
+  eq((await cli(["token", "create", "ci", "--json"], { ok: false })).code, 4, "a token cannot mint a token");
+  const tok = await j(["token", "create", "ci", "--email", "alice@example.com", "--password-stdin"], { stdin: `${PW.alice}\n` });
+  has(tok.token, /^cmux_pat_/, "the token");
+  eq((await j(["whoami"], { who: "ci", token: tok.token })).user_id, S.alice!.user_id, "whoami with the token");
+  assert(((await j(["token", "ls"])).tokens as { name: string }[]).some((t) => t.name === "ci"), "token ls lists it");
+  eq((await j(["token", "revoke", "ci"])).revoked, true, "revoke");
+  eq((await cli(["whoami", "--json"], { who: "ci", token: tok.token, ok: false })).code, 4, "the revoked token exits");
+});
+
+step("team: a second user is denied, then added, then sees the team's machine", async () => {
+  const team = await j(["team", "create", "Crew", "--email", "alice@example.com", "--password-stdin"], { stdin: `${PW.alice}\n` });
+  eq([team.name, team.role], ["Crew", "admin"], "team create");
+  S.team = { team_id: team.team_id };
+  // Alice's second computer works in the team.
+  eq((await j(["login", "--email", "alice@example.com", "--password-stdin", "--team", "Crew"], { who: "alice-crew", stdin: `${PW.alice}\n` })).team_id, team.team_id, "login --team");
+  const m = await j(["machine", "new", "--name", "shared"], { who: "alice-crew" });
+  const bob = await j(["signup", "--email", "bob@example.com", "--password-stdin"], { who: "bob", stdin: `${PW.bob}\n` });
+  S.bob = { user_id: bob.user_id };
+  eq((await cli(["machine", "status", m.machine_id, "--json"], { who: "bob", ok: false })).code, 5, "bob sees no such machine");
+  eq((await cli(["team", "members", team.team_id, "--json"], { who: "bob", ok: false })).code, 5, "bob sees no such team");
+  eq((await cli(["login", "--email", "bob@example.com", "--password-stdin", "--team", team.team_id], { who: "bob-crew", stdin: `${PW.bob}\n`, ok: false })).code, 5, "bob cannot sign in to the team");
+  eq((await j(["team", "add", "--user", bob.user_id], { who: "alice-crew" })).added, true, "team add");
+  eq(((await j(["team", "members"], { who: "alice-crew" })).members as { email: string }[]).map((x) => x.email), ["alice@example.com", "bob@example.com"], "members");
+  eq((await j(["login", "--email", "bob@example.com", "--password-stdin", "--team", "Crew"], { who: "bob-crew", stdin: `${PW.bob}\n` })).role, "member", "bob's role");
+  eq((await j(["machine", "status", "shared"], { who: "bob-crew" })).machine_id, m.machine_id, "bob sees the team's machine");
+  eq((await cli(["team", "add", "--invite", "eve@example.com"], { who: "bob-crew", ok: false })).code, 4, "a member cannot invite");
+  await cli(["machine", "rm", "shared", "--yes"], { who: "alice-crew" });
+});
+
+// ----- machines -----
+
+step("machine new, ls, status, exec", async () => {
+  const m = await j(["machine", "new", "--name", "dev"]);
+  has(m.machine_id, /^m_/, "machine id");
+  S.dev = { machine_id: m.machine_id, name: "dev" };
+  assert(((await j(["machine", "ls"])).machines as { name: string }[]).some((x) => x.name === "dev"), "machine ls lists dev");
+  eq((await j(["machine", "status", "dev"])).state, "ready", "status");
+  const r = await cli(["machine", "exec", "dev", "--", "echo $((6*7)); echo oops >&2; exit 3"], { ok: false });
+  eq([r.code, r.stdout, r.stderr], [3, "42\n", "oops\n"], "exec passes output and exit code");
+  eq((await cli(["machine", "status", "no-such", "--json"], { ok: false })).code, 5, "an unknown machine exits");
+});
+
+step("machine shell: a PTY over binary frames, piped input, its exit code", async () => {
+  const m = need(S.dev, "the dev machine");
+  const r = await cli(["machine", "shell", m.name], { stdin: "echo marker-$((40+2))\nexit 7\n", ok: false });
+  has(r.stdout, "marker-42", "the shell's output");
+  eq(r.code, 7, "the shell's exit code");
+  const terms = (await j(["machine", "term", "ls", "--machine", m.name])).terminals as { exited: boolean }[];
+  assert(Array.isArray(terms), "term ls answers a list");
+});
+
+step("machine files: put, ls, cat, mv, get, rm", async () => {
+  const m = need(S.dev, "the dev machine");
+  const at = ["--machine", m.name];
+  eq((await j(["machine", "files", "put", "notes/a.txt", ...at], { stdin: "hello file\n" })).size, 11, "put");
+  const big = join(TMP, "big.bin");
+  writeFileSync(big, Buffer.alloc(3 * 1024 * 1024, 7));
+  eq((await j(["machine", "files", "put", big, "notes/big.bin", ...at])).size, 3 * 1024 * 1024, "put a 3 MiB file");
+  eq(((await j(["machine", "files", "ls", "notes", ...at])).entries as { name: string }[]).map((e) => e.name).sort(), ["a.txt", "big.bin"], "ls");
+  eq((await cli(["machine", "files", "cat", "notes/a.txt", ...at])).stdout, "hello file\n", "cat");
+  await j(["machine", "files", "mv", "notes/a.txt", "notes/b.txt", ...at]);
+  const back = join(TMP, "big.back");
+  eq((await j(["machine", "files", "get", "notes/big.bin", back, ...at])).size, 3 * 1024 * 1024, "get");
+  assert(Buffer.compare(readFileSync(back), readFileSync(big)) === 0, "the downloaded file differs from the uploaded one");
+  eq((await cli(["machine", "exec", m.name, "--", "cat notes/b.txt"])).stdout, "hello file\n", "the file is really on the machine");
+  await j(["machine", "files", "rm", "notes", "--recursive", ...at]);
+  eq((await cli(["machine", "files", "stat", "notes/b.txt", "--json", ...at], { ok: false })).code, 5, "a deleted file exits");
+});
+
+step("machine ssh: through the CLI's own proxy, and through apps/tunnel", async () => {
+  const m = need(S.dev, "the dev machine");
+  if (!Bun.which("sshd") && !existsSync("/usr/sbin/sshd")) skip("no sshd on this computer");
+  const s = await j(["machine", "ssh", m.name, "--print"]);
+  eq(s.command, `ssh -F ${s.config} ${s.host}`, "the printed command");
+  assert(!readFileSync(s.config, "utf8").includes(S.alice!.token), "the ssh config holds the API token");
+  const ssh = Bun.spawnSync(["ssh", "-F", s.config, "-o", "BatchMode=yes", s.host, "echo ssh-$((40+2)); pwd"], { env: { ...process.env, CLOUD_TS_TOKEN: "", CLOUD_TS_API_TOKEN: "" } });
+  has(ssh.stdout.toString(), "ssh-42", `ssh through the CLI proxy (exit ${ssh.exitCode}: ${ssh.stderr.toString().trim()})`);
+  // scp over the same config.
+  const local = join(TMP, "scp.txt");
+  writeFileSync(local, "copied by scp\n");
+  const scp = Bun.spawnSync(["scp", "-F", s.config, "-o", "BatchMode=yes", local, "m:scp.txt"], { env: { ...process.env, CLOUD_TS_TOKEN: "", CLOUD_TS_API_TOKEN: "" } });
+  eq(scp.exitCode, 0, `scp (${scp.stderr.toString().trim()})`);
+  eq((await cli(["machine", "files", "cat", "scp.txt", "--machine", m.name])).stdout, "copied by scp\n", "the scp'd file");
+  // The standalone tunnel app.
+  const t = spawn(["bun", "apps/tunnel/src/main.ts", "ssh", m.machine_id, "-o", "BatchMode=yes", "echo tunnel-$((40+2))"], {
+    env: { CLOUD_TS_URL: S.main!.url, CLOUD_TS_API_TOKEN: S.alice!.token, CLOUD_TS_SSH_DIR: join(TMP, "tunnel-ssh") },
+  });
+  const [out, errs, code] = await Promise.all([new Response(t.stdout).text(), new Response(t.stderr).text(), t.exited]);
+  has(out, "tunnel-42", `ssh through apps/tunnel (exit ${code}: ${errs.trim()})`);
+});
+
+step("machine pause, resume, rename, keep, resize", async () => {
+  const m = need(S.dev, "the dev machine");
+  await cli(["machine", "exec", m.name, "--", "echo v1 > note.txt"]);
+  eq((await j(["machine", "pause", m.name])).state, "paused", "pause");
+  eq((await j(["machine", "resume", m.name])).state, "ready", "resume");
+  eq((await cli(["machine", "exec", m.name, "--", "cat note.txt"])).stdout, "v1\n", "the disk after resume");
+  eq((await j(["machine", "rename", m.name, "dev2"])).name, "dev2", "rename");
+  m.name = "dev2";
+  const kept = await j(["machine", "keep", "dev2", "--for", "1h"]);
+  assert(kept.keep === true && kept.keep_until > Date.now() + 3_000_000, `keep --for 1h: ${JSON.stringify(kept)}`);
+  eq((await j(["machine", "keep", "dev2", "--off"])).keep, false, "keep --off");
+  const r = await j(["machine", "resize", "dev2", "--size", "lg"]);
+  eq([r.size, r.resized_from], ["lg", "sm"], "resize");
+});
+
+step("machine snapshot, fork, restore, rm", async () => {
+  const m = need(S.dev, "the dev machine");
+  const snap = await j(["machine", "snapshot", m.name, "--name", "before"]);
+  has(snap.snapshot_id, /^snap_/, "snapshot id");
+  await cli(["machine", "exec", m.name, "--", "echo v2 > note.txt"]);
+  const fork = await j(["machine", "fork", m.name, "--name", "dev-fork"]);
+  eq(fork.forked_from, m.machine_id, "fork");
+  eq((await cli(["machine", "exec", "dev-fork", "--", "cat note.txt"])).stdout, "v2\n", "the fork has the disk as it is now");
+  const restored = await j(["machine", "restore", m.name, "before"]);
+  eq([restored.name, restored.replaced, restored.restored_from], [m.name, m.machine_id, snap.snapshot_id], "restore");
+  assert(restored.machine_id !== m.machine_id, "a restore answers a new machine id");
+  m.machine_id = restored.machine_id;
+  eq((await cli(["machine", "exec", m.name, "--", "cat note.txt"])).stdout, "v1\n", "the restored disk");
+  eq((await j(["machine", "rm", "dev-fork", "--yes"])).name, "dev-fork", "rm");
+  eq((await cli(["machine", "status", "dev-fork", "--json"], { ok: false })).code, 5, "the deleted machine exits");
+  eq((await j(["machine", "snapshot", "rm", "before", "--yes"])).deleted, true, "snapshot rm");
+});
+
+step("caps: a team at its machine limit is refused, and the limit lifts", async () => {
+  const a = need(S.alice, "alice");
+  const before = await j(["limits"]);
+  eq((await cli(["limits", "set", "--team", a.team_id, "--max-machines", "0", "--json"], { ok: false })).code, 4, "a team admin cannot set its own caps");
+  const set = await j(["limits", "set", "--team", a.team_id, "--max-machines", String(before.machines)], { who: "operator", token: OPERATOR });
+  eq(set.max_machines, before.machines, "limits set by the operator");
+  const refused = await cli(["machine", "new", "--name", "over", "--json"], { ok: false });
+  assert(refused.code !== 0, "a machine over the cap was created");
+  has(refused.stderr, /limit/, "the refusal says why");
+  const chat = await cli(["start-chat", "--agent", "echo", "--no-pool", "-p", "x", "--json"], { ok: false });
+  assert(chat.code !== 0 || chat.json().state === "failed", `a chat that needs a new machine over the cap: ${chat.stdout}`);
+  eq((await j(["limits", "set", "--team", a.team_id, "--max-machines", "none"], { who: "operator", token: OPERATOR })).max_machines, null, "the cap lifts");
+  const m = await j(["machine", "new", "--name", "under"]);
+  await cli(["machine", "rm", m.machine_id, "--yes"]);
+});
+
+// ----- chats -----
+
+step("start-chat --wait --timings with the echo agent; send, read, state, ls", async () => {
+  const r = await cli(["start-chat", "--agent", "echo", "--prompt", "Reply with exactly: ok", "--wait", "--timings", "--json"]);
+  const c = r.json();
+  eq([c.reply, c.state], ["ok", "ended"], "the first reply");
+  for (const k of ["request", "machine_ready", "session_ready", "prompt_sent", "first_text", "turn_end", "total"]) assert(typeof c.stages[k] === "number", `--timings has no ${k}`);
+  assert(["pool", "cold", "warm"].includes(c.path), `path ${c.path}`);
+  has(r.stderr, "session_ready", "--timings on stderr");
+  S.thread = { thread_id: c.thread_id, machine_id: c.machine_id };
+  eq((await cli(["chat", "send", "-w", "hello there"])).stdout, "echo: hello there\n", "send -w prints the reply");
+  const state = await j(["chat", "state"]);
+  eq([state.thread_id, state.state, state.reply], [c.thread_id, "ended", "echo: hello there"], "state");
+  const read = (await cli(["chat", "read", c.thread_id])).stdout;
+  has(read, "> Reply with exactly: ok\nok\n", "read");
+  has(read, "> hello there\necho: hello there\n", "read");
+  assert(((await j(["chat", "ls"])).chats as { thread_id: string }[]).some((x) => x.thread_id === c.thread_id), "chat ls lists it");
+});
+
+step("chat interrupt ends a running turn", async () => {
+  const started = await j(["start-chat", "--agent", "echo", "--prompt", LONG]);
+  await until(async () => (await j(["chat", "state", started.thread_id])).state === "running", "the turn to run");
+  eq((await cli(["chat", "state", started.thread_id, "--wait", "300ms", "--json"], { ok: false })).code, 3, "a wait that runs out exits");
+  eq((await j(["chat", "interrupt", started.thread_id])).interrupted, true, "interrupt");
+  const end = (await cli(["chat", "state", started.thread_id, "--wait", "20s", "--json"], { ok: false })).json();
+  assert(end.state !== "running", `still running after interrupt: ${JSON.stringify(end).slice(0, 200)}`);
+  assert(!String(end.reply ?? "").includes("w1499"), "the turn ran to its end although interrupted");
+});
+
+step("chat permission: the card shows, the answer reaches the agent", async () => {
+  const t = need(S.thread, "the echo chat");
+  const asked = await cli(["chat", "send", t.thread_id, "-w", "Ask permission: Deploy to production", "--json"], { ok: false });
+  eq(asked.code, 2, "a turn waiting on a permission exits");
+  const card = asked.json();
+  eq([card.state, card.permission?.title], ["permission_waiting", "Deploy to production"], "the card");
+  const opts = (card.permission.options as { id: string }[]).map((o) => o.id);
+  assert(opts.includes("allow") && opts.includes("deny"), `options ${opts}`);
+  await j(["chat", "permission", t.thread_id, card.permission.request_id, "allow"]);
+  const done = await j(["chat", "state", t.thread_id, "--wait", "20s"]);
+  eq([done.state, done.reply], ["ended", "allowed"], "after allow");
+});
+
+step("start-chat in a repo (local file:// git), then chat cd to another", async () => {
+  const one = makeRepo(join(TMP, "repos", "one"), { "one.txt": "first repo\n" });
+  const two = makeRepo(join(TMP, "repos", "two"), { "two.txt": "second repo\n" });
+  S.repoUrl = `file://${one}`;
+  const c = await j(["start-chat", "--agent", "echo", "--repo", S.repoUrl, "-p", "Reply with exactly: in repo", "-w"]);
+  eq([c.reply, c.state], ["in repo", "ended"], "the reply");
+  has(String(c.cwd), /repos\/.*one$/, "the chat's folder");
+  eq((await cli(["machine", "exec", c.machine_id, "--cwd", c.cwd, "--", "cat one.txt && git rev-parse --abbrev-ref HEAD"])).stdout, "first repo\nmain\n", "the clone on the machine");
+  assert(((await j(["repo", "ls", c.machine_id])).repos as { cwd: string }[]).some((r) => r.cwd === c.cwd), "repo ls lists the checkout");
+  const cd = await j(["chat", "cd", c.thread_id, `file://${two}`, "--prompt", "Reply with exactly: moved"]);
+  has(String(cd.cwd), /two$/, "chat cd");
+  const after = await j(["chat", "state", c.thread_id, "--wait", "20s"]);
+  eq(after.reply, "moved", "the reply after cd");
+  eq((await cli(["machine", "exec", c.machine_id, "--cwd", cd.cwd, "--", "cat two.txt"])).stdout, "second repo\n", "the second clone");
+});
+
+step("environment: create, build, start-chat from its snapshot; setup did not run again", async () => {
+  const url = need(S.repoUrl, "the repo");
+  const made = await cli(["env", "new", "web", "--repo", url, "--setup", 'echo ran >> "$HOME/setup-runs"; echo deps > deps.txt', "--wait", "--timeout", "120s", "--json"], { ok: false });
+  assert(made.code === 0, `env new --wait exited ${made.code}: ${made.stderr.trim()} ${made.stdout.slice(0, 300)}`);
+  const env = await j(["env", "show", "web"]);
+  assert(env.status === "ready" && env.snapshot_id, `env show: ${JSON.stringify(env).slice(0, 300)}`);
+  has((await cli(["env", "log", "web"])).stdout, /./, "the build log");
+  S.env = { name: "web" };
+  for (const n of [1, 2]) {
+    const c = await j(["start-chat", "--agent", "echo", "--environment", "web", "-p", `Reply with exactly: env ${n}`, "-w"]);
+    eq(c.reply, `env ${n}`, "the reply");
+    const seen = (await cli(["machine", "exec", c.machine_id, "--cwd", c.cwd, "--", 'cat deps.txt; wc -l < "$HOME/setup-runs"'])).stdout.replace(/ /g, "");
+    eq(seen, "deps\n1\n", `chat ${n}: the snapshot holds the setup's work, and setup ran exactly once`);
+    eq((await j(["machine", "status", c.machine_id])).environment_id, env.environment_id, "the machine's environment");
+  }
+});
+
+step("GitHub: connect the App, list repos, start a chat in a private repo with a minted token", async () => {
+  const gh = need(S.gh, "the fake GitHub");
+  const before = await j(["github", "status"]);
+  eq([before.configured, before.connected], [true, false], "status before");
+  const c = await j(["github", "connect", "--no-browser"]);
+  has(c.url, `${gh.origin}/apps/cloud-ts-smoke/installations/new?state=`, "the connect page");
+  // The person installs the App on GitHub's page; GitHub sends the browser back here.
+  const state = new URL(c.url).searchParams.get("state")!;
+  const back = await fetch(`${S.main!.url}/v1/github/callback?installation_id=101&setup_action=install&state=${state}`, { headers: { accept: "application/json" } });
+  eq([(await back.json()).result, back.status], ["connected", 200], "the callback");
+  const st = await j(["github", "status"]);
+  eq([st.connected, st.installations[0]?.account], [true, "acme"], "status after");
+  eq(((await j(["github", "repos"])).repos as { repo: string }[]).map((r) => r.repo), ["acme/app"], "repos");
+  const chat = await j(["start-chat", "--agent", "echo", "--repo", "acme/app", "-p", "Reply with exactly: from github", "-w"]);
+  eq(chat.reply, "from github", "the reply");
+  eq((await cli(["machine", "exec", chat.machine_id, "--cwd", chat.cwd, "--", "cat README.md"])).stdout, "# acme/app from the fake GitHub\n", "the private repo's file on the machine");
+  assert(gh.seen.gitDenied > 0, "git was never asked for a credential");
+  assert(gh.seen.gitServed > 0 && gh.seen.gitTokens.size > 0, "git was not served with a minted token");
+  assert(gh.seen.minted.some((r) => r?.length === 1 && r[0] === "app"), `no token was minted for this one repo: ${JSON.stringify(gh.seen.minted)}`);
+  const th = await j(["github", "thread", chat.thread_id]);
+  assert(typeof th === "object", "github thread answers");
+});
+
+step("model route: a machine reaches the model with no key in its env; usage is recorded", async () => {
+  const model = need(S.model, "the fake model upstream");
+  const m = need(S.dev, "the dev machine");
+  const env = (await cli(["machine", "exec", m.name, "--", "env"])).stdout;
+  assert(!env.includes(PLATFORM_KEY), "the platform key is in the machine's environment");
+  has(env, `ANTHROPIC_BASE_URL=${S.main!.url}/v1/model/anthropic`, "the machine's model route");
+  const call =
+    'curl -sS -N "$ANTHROPIC_BASE_URL/v1/messages" -H "authorization: Bearer $ANTHROPIC_AUTH_TOKEN" -H "content-type: application/json" -d \'{"model":"claude-smoke-1","stream":true,"messages":[]}\'';
+  has((await cli(["machine", "exec", m.name, "--", call])).stdout, "hello from the fake model", "the streamed answer on the machine");
+  const up = model.seen.at(-1)!;
+  assert(up.key === PLATFORM_KEY || up.auth === `Bearer ${PLATFORM_KEY}`, `the upstream did not get the platform key: ${JSON.stringify({ ...up, key: up.key ? "set" : null })}`);
+  const u = await until(async () => {
+    const x = await j(["usage", "--by", "machine", "--rows"]);
+    return x.requests > 0 && x;
+  }, "a usage row");
+  assert(u.output_tokens >= 42 && u.input_tokens >= 25, `usage totals ${JSON.stringify({ in: u.input_tokens, out: u.output_tokens })}`);
+  assert((u.rows as { machine_id: string; model: string }[]).some((r) => r.machine_id === m.machine_id && r.model === "claude-smoke-1"), "no usage row for this machine and model");
+  const stolen = `curl -s -o /dev/null -w '%{http_code}' "${S.main!.url}/v1/model/anthropic/v1/messages" -H 'authorization: Bearer not-a-token' -d '{}'`;
+  eq((await cli(["machine", "exec", m.name, "--", stolen])).stdout, "401", "a made-up route token");
+});
+
+// ----- this computer and Cloud -----
+
+step("Move to Cloud and Bring Back: a local git folder and harness session", async () => {
+  const repo = makeRepo(join(TMP, "local", "proj"), { "a.txt": "a1\n" });
+  writeFileSync(join(repo, "a.txt"), "a2 unstaged\n");
+  writeFileSync(join(repo, "new.txt"), "untracked\n");
+  // The fixture: a harness session on "this computer" (the repo's fake ACP agent keeps a transcript as Claude Code does).
+  const home = join(TMP, "local", "home");
+  const local = new AcpHost("claude", join(home, "chats"), { ...process.env, CLOUD_TS_HOME: home, CLOUD_TS_CLAUDE_ACP: FAKE_ACP });
+  let said = "";
+  const { session } = await local.start({ sessionId: newId("s"), cwd: repo }, (e) => void (e.t === "text" && (said += e.text)));
+  await session.prompt("hello from here");
+  eq(said, "turn 1: hello from here", "the local turn");
+  const sid = need(session.agentSessionId, "the local session id");
+  session.close();
+  local.shutdown?.();
+
+  const up = await j(["move", "to-cloud", "--agent", "claude", "--session", sid, "--cwd", repo, "--home", home, "--host-id", "smoke-mac"]);
+  eq(up.place, "cloud", "the chat's place");
+  has(up.thread_id, /^th_/, "the Cloud thread");
+  eq((await cli(["machine", "exec", up.machine_id, "--cwd", up.cwd, "--", "cat a.txt new.txt"])).stdout, "a2 unstaged\nuntracked\n", "the folder on the machine");
+  // The same harness session goes on in Cloud: its turn counter continues.
+  eq((await cli(["chat", "send", up.thread_id, "-w", "and now in cloud"])).stdout, "turn 2: and now in cloud\n", "the session continues in Cloud");
+  await cli(["machine", "exec", up.machine_id, "--cwd", up.cwd, "--", "echo made-in-cloud > cloud.txt"]);
+  assert(((await j(["move", "ls"])).chats as { chat_id: string; place: string }[]).some((c) => c.chat_id === up.chat_id && c.place === "cloud"), "move ls");
+
+  const back = await j(["move", "back", up.thread_id, "--cwd", repo, "--home", home]);
+  eq(back.place, "local", "the chat's place after Bring Back");
+  eq(readFileSync(join(repo, "cloud.txt"), "utf8"), "made-in-cloud\n", "the Cloud's file in the local folder");
+  eq(readFileSync(join(repo, "a.txt"), "utf8"), "a2 unstaged\n", "the local change");
+  assert((back.transcript as string[]).length > 0 && (back.transcript as string[]).every((f) => existsSync(f)), "the transcript came back");
+  // The local harness resumes the session with the Cloud turn in it.
+  const again = new AcpHost("claude", join(home, "chats"), { ...process.env, CLOUD_TS_HOME: home, CLOUD_TS_CLAUDE_ACP: FAKE_ACP });
+  let said2 = "";
+  const r = await again.start({ sessionId: newId("s"), cwd: repo, load: { agentSessionId: sid } }, (e) => void (e.t === "text" && (said2 += e.text)));
+  said2 = "";
+  await r.session.prompt("home again");
+  has(said2, "turn 3: home again", "the session continues at home");
+  r.session.close();
+  again.shutdown?.();
+});
+
+step("host call: an agent in a Cloud chat reaches an allowed operation on this computer", async () => {
+  const chat = await j(["start-chat", "--agent", "claude", "-p", "hello", "-w"]);
+  eq(chat.reply, "turn 1: hello", "the fake harness");
+  const offline = (await cli(["chat", "send", chat.thread_id, "-w", 'hostcall notification.create {"title":"nobody home"}'])).stdout;
+  has(offline, "host.offline", "with no host connected");
+  const host = spawn([BIN, "host", "serve", "--id", "smoke-mac", "--name", "Smoke Mac", "--json"], {
+    cwd: TMP,
+    env: { CLOUD_TS_URL: S.main!.url, CLOUD_TS_CONFIG_DIR: cfgDir("alice"), CLOUD_TS_TOKEN: "", CLOUD_TS_API_TOKEN: "" },
+  });
+  const out = tail(host.stdout);
+  await out.seen(/"event":"serving"/, "the host to register");
+  eq(((await j(["host", "ls"])).hosts as { host_id: string }[]).map((h) => h.host_id), ["smoke-mac"], "host ls");
+  const reply = (await cli(["chat", "send", chat.thread_id, "-w", 'hostcall notification.create {"title":"build done","body":"all green"}'])).stdout;
+  eq(JSON.parse(reply), { shown: true }, "the operation's answer, in the agent's reply");
+  const line = await out.seen(/\{"event":"notification".*\}/, "the notification on this computer");
+  eq(JSON.parse(line[0]), { event: "notification", thread_id: chat.thread_id, title: "build done", body: "all green" }, "the notification");
+  // A command-bearing field is refused on every operation.
+  has((await cli(["chat", "send", chat.thread_id, "-w", 'hostcall notification.create {"title":"x","command":"rm -rf /"}'])).stdout, /^error: host\./, "a call that carries a command");
+  const calls = (await j(["host", "calls", "--thread", chat.thread_id])).calls as { operation: string; status: string }[];
+  assert(calls.some((c) => c.operation === "notification.create" && c.status === "ok"), `host calls: ${JSON.stringify(calls)}`);
+  host.kill("SIGTERM");
+  await host.exited;
+});
+
+// ----- MCP -----
+
+const WANT_TOOLS = ["machine_list", "machine_create", "machine_exec", "chat_start", "chat_send", "chat_state", "chat_read", "chat_interrupt", "environment_list", "github_status", "team_list", "token_list", "file_read", "file_write"];
+
+step("MCP over stdio (`cloud-ts mcp`): initialize, tools/list, drive a chat and a machine", async () => {
+  const a = need(S.alice, "alice");
+  const mcp = mcpStdio([BIN, "mcp"], { CLOUD_TS_URL: S.main!.url, CLOUD_TS_TOKEN: a.token, CLOUD_TS_CONFIG_DIR: cfgDir("mcp") });
+  try {
+    const init = await mcp.request("initialize", INIT);
+    eq(init.result?.serverInfo?.name, "cloud-ts", "initialize");
+    mcp.notify("notifications/initialized");
+    const names = ((await mcp.request("tools/list")).result!.tools as { name: string }[]).map((t) => t.name);
+    for (const t of WANT_TOOLS) assert(names.includes(t), `tools/list has no ${t}`);
+    const started = (await mcp.tool("chat_start", { agent: "echo", prompt: "Reply with exactly: from mcp", wait: true })).structuredContent;
+    eq([started.state, started.reply], ["ended", "from mcp"], "chat_start");
+    eq((await mcp.tool("chat_send", { thread: started.thread_id, text: "next", wait: true })).structuredContent.reply, "echo: next", "chat_send");
+    eq((await mcp.tool("machine_exec", { machine: started.machine_id, command: ["echo $((6*7))"] })).structuredContent.stdout, "42\n", "machine_exec");
+    await mcp.tool("file_write", { machine: started.machine_id, path: "mcp/note.txt", content: "written over mcp\n" });
+    eq((await mcp.tool("file_read", { machine: started.machine_id, path: "mcp/note.txt" })).structuredContent.content, "written over mcp\n", "file_read");
+    const bad = await mcp.tool("machine_status", { machine: "no-such-machine" });
+    eq([bad.isError, bad.structuredContent.error.code], [true, "machine.not_found"], "a tool error");
+    eq((await mcp.tool("whoami")).structuredContent.user_id, a.user_id, "whoami");
+  } finally {
+    await mcp.close();
+  }
+});
+
+step("MCP over HTTP (/mcp): the same tools, a wait longer than 10 s, and no token is refused", async () => {
+  const a = need(S.alice, "alice");
+  const mcp = mcpHttp(S.main!.url, a.token);
+  eq((await mcp.request("initialize", INIT)).result?.serverInfo?.name, "cloud-ts", "initialize");
+  eq((await mcp.post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202, "the initialized notification");
+  const names = ((await mcp.request("tools/list")).result!.tools as { name: string }[]).map((t) => t.name);
+  for (const t of WANT_TOOLS) assert(names.includes(t), `tools/list has no ${t}`);
+  const started = (await mcp.tool("chat_start", { agent: "echo", prompt: "Reply with exactly: over http", wait: true })).structuredContent;
+  eq(started.reply, "over http", "chat_start");
+  eq((await mcp.tool("machine_exec", { machine: started.machine_id, command: ["echo $((6*7))"] })).structuredContent.stdout, "42\n", "machine_exec");
+  // A turn of about 15 s (1500 words at 10 ms): the call waits for it, with no short cap on the wait.
+  const t0 = Date.now();
+  const long = (await mcp.tool("chat_send", { thread: started.thread_id, text: LONG, wait: true, timeout_s: 120 })).structuredContent;
+  const took = Date.now() - t0;
+  assert(long.state === "ended" && String(long.reply).endsWith("w1499"), `the long turn: ${JSON.stringify(long).slice(0, 200)}`);
+  assert(took > 10_000, `the turn took ${took} ms: too short to show the wait is not capped`);
+  const anon = await fetch(`${S.main!.url}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  eq(anon.status, 401, "tools/list without a token");
+});
+
+step("README: the documented stdio command starts an MCP server that lists and calls tools", async () => {
+  const a = need(S.alice, "alice");
+  const readme = readFileSync(join(ROOT, "README.md"), "utf8");
+  const block = /<!-- mcp-stdio-config -->\s*```json\n([\s\S]*?)```/.exec(readme);
+  assert(block, "README.md has no <!-- mcp-stdio-config --> JSON block");
+  const conf = (JSON.parse(block[1]!) as { mcpServers: Record<string, { command: string; args: string[]; env?: Record<string, string> }> }).mcpServers["cloud-ts"]!;
+  // Exactly the documented command; only the checkout path, the address and the token are this run's.
+  const args = conf.args.map((x) => x.replace("/path/to/cloud-ts", ROOT));
+  const mcp = mcpStdio([conf.command, ...args], { ...conf.env, CLOUD_TS_URL: S.main!.url, CLOUD_TS_TOKEN: a.token, CLOUD_TS_CONFIG_DIR: cfgDir("mcp-readme") });
+  try {
+    eq((await mcp.request("initialize", INIT)).result?.serverInfo?.name, "cloud-ts", "initialize");
+    assert(((await mcp.request("tools/list")).result!.tools as unknown[]).length >= WANT_TOOLS.length, "tools/list");
+    assert(Array.isArray((await mcp.tool("machine_list")).structuredContent.machines), "machine_list");
+  } finally {
+    await mcp.close();
+  }
+});
+
+// ----- the cmux composer bridge -----
+
+step("cmux bridge over ACP stdio: start with a prompt, stream, follow up, cancel, reload history", async () => {
+  const a = need(S.alice, "alice");
+  const open = () => {
+    const p = spawn(["bun", "apps/cmux-bridge/src/main.ts"], {
+      stdin: "pipe",
+      env: { CMUX_CLOUD_V2_URL: S.main!.url, CMUX_CLOUD_V2_TOKEN: a.token, CMUX_CLOUD_V2_AGENT: "echo", CMUX_CLOUD_V2_STATE: join(TMP, "bridge-state") },
+    });
+    const sink = p.stdin as import("bun").FileSink;
+    const peer = new RpcPeer((line) => {
+      sink.write(line);
+      sink.flush();
+    });
+    const updates: { sessionUpdate: string; content?: { text?: string } }[] = [];
+    peer.onNotify = (method, params) => void (method === "session/update" && updates.push(params.update as (typeof updates)[number]));
+    void (async () => {
+      const dec = new TextDecoder();
+      for await (const c of p.stdout as unknown as AsyncIterable<Uint8Array>) peer.feed(dec.decode(c, { stream: true }));
+      peer.closed();
+    })();
+    const text = (kind = "agent_message_chunk") => updates.filter((u) => u.sessionUpdate === kind).map((u) => u.content?.text ?? "").join(""); // prettier-ignore
+    return { peer, updates, text, stop: () => p.kill() };
+  };
+  const prompt = (b: ReturnType<typeof open>, sessionId: string, text: string) =>
+    b.peer.request<{ stopReason: string; _meta: Record<string, { threadId: string }> }>("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+
+  const b = open();
+  await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+  const { sessionId } = await b.peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
+  const first = await prompt(b, sessionId, "one two three four five six");
+  eq(first.stopReason, "end_turn", "the first turn");
+  eq(b.text(), "echo: one two three four five six", "the streamed reply");
+  assert(b.updates.filter((u) => u.sessionUpdate === "agent_message_chunk").length > 1, "the reply came as one chunk, not a stream");
+  const threadId = first._meta["cmux.cloud"]!.threadId;
+  b.updates.length = 0;
+  eq((await prompt(b, sessionId, "Reply with exactly: second")).stopReason, "end_turn", "the follow-up");
+  eq(b.text(), "second", "the follow-up's reply");
+  const running = prompt(b, sessionId, LONG);
+  await until(() => b.text().includes("w3"), "the long turn to stream");
+  b.peer.notify("session/cancel", { sessionId });
+  eq((await running).stopReason, "cancelled", "cancel");
+  b.stop();
+  // A new bridge process, with no state of its own (another computer): the history replays, the thread is the same.
+  rmSync(join(TMP, "bridge-state"), { recursive: true, force: true });
+  const again = open();
+  await again.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+  const loaded = await again.peer.request<{ _meta: Record<string, { threadId: string }> }>("session/load", { sessionId, cwd: "/tmp", mcpServers: [] });
+  eq(loaded._meta["cmux.cloud"]!.threadId, threadId, "the reloaded chat's thread");
+  has(again.text("user_message_chunk"), "one two three four five six", "the replayed history (the person's words)");
+  has(again.text(), "echo: one two three four five six", "the replayed history (the agent's words)");
+  again.stop();
+});
+
+// ----- other control planes -----
+
+step("paused spare: a new chat claims it instead of booting a machine", async () => {
+  const plane = await startPlane("spares", { CLOUD_TS_POOL: "", CLOUD_TS_PAUSED_POOL: "sm:1", CLOUD_TS_LIFECYCLE_SWEEP_MS: "100", CLOUD_TS_SPARE_SETTLE_MS: "200" });
+  try {
+    const o = { url: plane.url, who: "spares" };
+    await until(async () => ((await j(["machine", "spares"], o)).spares as { size: string; paused: number }[]).find((s) => s.size === "sm" && s.paused === 1), "a paused spare");
+    eq(((await j(["machine", "ls"], o)).machines as unknown[]).length, 0, "a spare is nobody's machine yet");
+    const c = (await cli(["start-chat", "--agent", "echo", "-p", "Reply with exactly: from a spare", "-w", "--timings", "--json"], o)).json();
+    eq(c.reply, "from a spare", "the reply");
+    assert(c.path !== "cold" || c.stages.machine_ready < 2000, `the chat booted cold: ${JSON.stringify(c.stages)}`);
+    const mine = (await j(["machine", "ls"], o)).machines as { machine_id: string; name: string }[];
+    eq(mine.map((m) => m.machine_id), [c.machine_id], "the chat's machine is the claimed spare");
+    has(mine[0]!.name, /spare/, "the claimed machine");
+    await until(async () => ((await j(["machine", "spares"], o)).spares as { paused: number; warming: number }[])[0]!.paused === 1, "the spare pool to refill");
+  } finally {
+    await plane.stop();
+  }
+});
+
+step("edge build in the local simulator: a chat through the CLI", async () => {
+  const { startEdge } = await import("../server/edge/scripts/stack.ts");
+  const edge = await startEdge({ dataDir: join(TMP, "edge"), quiet: true, vars: { CLOUD_TS_POOL: "sm:1", CLOUD_TS_WARM: "echo:0", CLOUD_TS_IDLE_PAUSE_MS: "0" } });
+  try {
+    const o = { url: edge.url, who: "edge" };
+    const status = (await (await fetch(`${edge.url}/v1/edge/status`)).json()) as { features: string[]; instance: string };
+    assert(status.features.includes("projects") && status.features.includes("machines-lifecycle"), `edge features: ${status.features}`);
+    assert(!status.features.includes("accounts") && !status.features.includes("mcp"), `a Bun-only feature runs on the edge: ${status.features}`);
+    const c = await j(["start-chat", "--agent", "echo", "-p", "Reply with exactly: on the edge", "-w"], o);
+    eq([c.reply, c.state], ["on the edge", "ended"], "the reply");
+    eq((await cli(["chat", "send", c.thread_id, "-w", "again"], o)).stdout, "echo: again\n", "the follow-up");
+    eq((await cli(["machine", "exec", c.machine_id, "--", "echo $((6*7))"], o)).stdout, "42\n", "exec");
+    eq((await cli(["machine", "ssh", c.machine_id, "--print", "--json"], { ...o, ok: false })).code, 6, "a feature the edge build leaves out says so");
+  } finally {
+    await edge.stop();
+  }
+});
+
+if (flag("claude"))
+  step("real claude harness (claude-haiku-5-5): a real reply streams", async () => {
+    // No fake harness, no model route: the machine runs the real Claude Code ACP agent with this computer's login.
+    const plane = await startPlane("claude", { CLOUD_TS_POOL: "", CLOUD_TS_MODEL_ROUTE: "off" });
+    try {
+      const o = { url: plane.url, who: "claude" };
+      const r = await cli(["start-chat", "--agent", "claude", "--model", "claude-haiku-5-5", "-p", "Reply with exactly the word: pineapple", "-w", "--timings", "--timeout", "180s", "--json"], { ...o, ok: false });
+      const c = r.json();
+      assert(r.code === 0 && c.state === "ended", `the turn did not end: exit ${r.code}, ${JSON.stringify(c).slice(0, 400)} ${r.stderr.slice(-300)}`);
+      has(String(c.reply).toLowerCase(), "pineapple", "the real reply");
+      console.log(`      real claude: first text after ${Math.round(c.stages.first_text)} ms, turn end after ${Math.round(c.stages.turn_end)} ms, path ${c.path}`);
+      const next = await cli(["chat", "send", c.thread_id, "-w", "--timeout", "120s", "What word did I ask you for? One word."], o);
+      has(next.stdout.toLowerCase(), "pineapple", "the follow-up remembers the first turn");
+      has((await cli(["chat", "read", c.thread_id], o)).stdout, "pineapple", "read");
+    } finally {
+      await plane.stop();
+    }
+  });
+
+// ---------- run ----------
+
+type Row = { name: string; result: "PASS" | "FAIL" | "SKIP"; ms: number; note?: string };
+const rows: Row[] = [];
+const t00 = Date.now();
+try {
+  for (const s of steps) {
+    if (only && !s.always && !s.name.toLowerCase().includes(only.toLowerCase())) continue;
+    const t0 = Date.now();
+    try {
+      await s.fn();
+      rows.push({ name: s.name, result: "PASS", ms: Date.now() - t0 });
+    } catch (e) {
+      const skipped = e instanceof Skip;
+      rows.push({ name: s.name, result: skipped ? "SKIP" : "FAIL", ms: Date.now() - t0, note: (e as Error).message });
+    }
+    const r = rows.at(-1)!;
+    console.log(`${r.result}  ${String(r.ms).padStart(6)} ms  ${r.name}${r.note ? `\n      ${r.note.split("\n").join("\n      ")}` : ""}`);
+  }
+} finally {
+  for (const stop of stops.reverse()) await Promise.resolve(stop()).catch(() => {});
+  for (const p of procs) p.kill("SIGKILL");
+  if (flag("keep")) console.log(`kept ${TMP}`);
+  else rmSync(TMP, { recursive: true, force: true });
+}
+
+const w = Math.max(...rows.map((r) => r.name.length));
+console.log(`\n${"STEP".padEnd(w)}  RESULT  ${"MS".padStart(7)}`);
+for (const r of rows) console.log(`${r.name.padEnd(w)}  ${r.result.padEnd(6)}  ${String(r.ms).padStart(7)}`);
+const failed = rows.filter((r) => r.result === "FAIL").length;
+console.log(`\n${rows.filter((r) => r.result === "PASS").length} passed, ${failed} failed, ${rows.filter((r) => r.result === "SKIP").length} skipped in ${((Date.now() - t00) / 1000).toFixed(1)} s`);
+process.exit(failed ? 1 : 0);

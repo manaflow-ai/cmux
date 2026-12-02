@@ -681,7 +681,7 @@ const top: Record<string, Cmd> = {
             hostId: str(f["host-id"]),
           });
           if (r.thread) setLastChat(c.cfg.url, r.thread.id);
-          return { ...moveView(r.chat), machine_id: r.thread?.machineId ?? null, skipped: r.skipped, bundle_bytes: r.bundleBytes };
+          return { ...moveView(r.chat), machine_id: r.thread?.machineId ?? null, cwd: r.thread?.cwd ?? null, skipped: r.skipped, bundle_bytes: r.bundleBytes };
         }
         if (sub === "back" || sub === "down") {
           if (!id) throw usage("usage: cloud-ts move back CHAT|THREAD [--cwd DIR] [--force] [--interrupt]");

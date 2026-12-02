@@ -12,6 +12,8 @@
     "start": "bun server/control/src/main.ts",
     "machine": "bun apps/machine/src/main.ts",
     "test": "bun test",
+    "e2e": "bun e2e/smoke.ts",
+    "cli": "bun apps/cli/src/main.ts",
     "typecheck": "tsc --noEmit -p .",
     "bench": "bun bench/bench.ts"
   },

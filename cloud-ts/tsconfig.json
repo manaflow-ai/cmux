@@ -37,6 +37,7 @@
     "apps",
     "server",
     "bench",
-    "test"
+    "test",
+    "e2e"
   ]
 }
