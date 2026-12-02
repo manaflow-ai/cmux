@@ -126,13 +126,19 @@ struct CommandPaletteSearchFieldRepresentable: NSViewRepresentable {
         }
     }
 
-    func makeCoordinator() -> Coordinator {
+    /// The field's font at the magnification in the environment, so a change to it
+    /// reaches the field through ``updateNSView(_:context:)``.
+    private var fieldFont: NSFont {
+        NSFont.systemFont(ofSize: GlobalFontMagnification.scaledSize(13, percent: globalFontPercent))
+    }
+
+        func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
     }
 
     func makeNSView(context: Context) -> CommandPaletteNativeTextField {
         let field = CommandPaletteNativeTextField(frame: .zero)
-        field.font = GlobalFontMagnification.systemFont(ofSize: 13)
+        field.font = fieldFont
         field.placeholderString = placeholder
         field.setAccessibilityIdentifier("CommandPaletteSearchField")
         field.delegate = context.coordinator
@@ -152,7 +158,7 @@ struct CommandPaletteSearchFieldRepresentable: NSViewRepresentable {
         context.coordinator.parentField = nsView
         nsView.appearance = WindowAppearanceSnapshot.appKitAppearance(for: context.environment.colorScheme)
         nsView.placeholderString = placeholder
-        nsView.font = GlobalFontMagnification.systemFont(ofSize: 13)
+        nsView.font = fieldFont
 
         if let editor = nsView.currentEditor() as? NSTextView {
             context.coordinator.attachEditorTextDidChangeObserverIfNeeded(editor)
