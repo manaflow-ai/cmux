@@ -20,15 +20,14 @@ pub struct TurnWindow {
 impl Hub {
     /// The newest `turns` turns of chat `id` before seq `before`, as one page of `filter`'s
     /// records, oldest first: what a chat shows when it opens, and each older window as the
-    /// person scrolls up. It reads the newest records before `before` that `max_bytes` allows, a
-    /// few at first and twice as many until they hold `turns` turns or reach `limit`, reads the
-    /// log's copies of the prompts in that span (`store/kind_index.rs`, as [`Hub::prompt_index`]
-    /// does), and starts the window at the
-    /// `turns`-th prompt that opens a turn, so one read costs the window, never the chat:
-    /// opening a chat of 7.5M records read and sent the same newest page as one of a thousand
-    /// only after the app had walked back turn by turn, page by page (Leo, 2026-11-30: "the
-    /// mango gui chat is just insanely slow"). A turn bigger than the page bounds allow splits;
-    /// such a window ends at its oldest record, and the next read goes on from there.
+    /// person scrolls up.
+    ///
+    /// Uses the per-segment turn-to-byte-offset index ([`Store::turn_offsets_before`],
+    /// `store/turn_index.rs`) to find the exact opening prompt `seq` of the `turns`-th newest turn
+    /// before `before` in O(1) over the index, then reads only that span in one [`Hub::events_page`]
+    /// call (no overshoot on short turns, no doubling retries on long turns, no `scan_back_indexed`
+    /// rescan). A turn bigger than `limit` or `max_bytes` splits; such a window ends at its oldest
+    /// record, and the next read continues from there.
     pub fn turn_window(
         &self,
         id: &str,
@@ -40,49 +39,39 @@ impl Hub {
     ) -> Result<TurnWindow> {
         let turns = turns.clamp(1, MAX_WINDOW_TURNS);
         let before_seq = before.unwrap_or(u64::MAX);
-        // The newest records before `before`, a few at first and twice as many each time the
-        // span holds fewer than `turns` turn starts, up to `limit`: a read costs the window it
-        // returns (at most twice it), never `limit` records or the chat.
-        let skip = |dir: &[u8], kind: &[u8]| dir != b"mux" || kind != b"user_message";
-        let mut take = (turns * 64).clamp(64, limit.max(1));
-        let (page, opened, start) = loop {
-            let page = self.events_page(id, 0, before, take, max_bytes, true, filter)?;
-            let Some(oldest) = page.events.first().map(|rec| rec.seq) else {
-                return Ok(TurnWindow::default());
-            };
-            // The prompts that open a turn in the page's span, newest first, from the log's
-            // copies of them: the `turns`-th is where the window starts.
-            let mut opened = 0usize;
-            let mut start: Option<u64> = None;
-            self.store.scan_back_indexed(id, oldest - 1, before_seq, &skip, &mut |rec| {
-                if rec.seq >= before_seq || rec.seq < oldest {
-                    return rec.seq >= oldest;
-                }
-                if rec.dir != "mux" || rec.kind != "user_message" {
-                    return true;
-                }
-                if rec.msg.get("steer") == Some(&Value::Bool(true)) {
-                    return true;
-                }
-                opened += 1;
-                start = Some(rec.seq);
-                opened < turns
-            })?;
-            // Enough turns, the log's start, the byte bound, or `limit`: this page is the window.
-            let bounded = page.events.len() < take;
-            if opened >= turns || !page.has_more || bounded || take >= limit {
-                break (page, opened, start);
-            }
-            take = (take * 2).min(limit);
+        // Ask for `turns + 1` turn openers so we also know immediately whether an older turn
+        // precedes the window without reading past `start`.
+        let offsets = self.store.turn_offsets_before(id, before_seq, turns.saturating_add(1))?;
+        let has_earlier_turns = offsets.len() > turns;
+        let start = if offsets.len() >= turns {
+            offsets.get(offsets.len() - turns).map(|entry| entry.seq)
+        } else {
+            None
         };
+        // When an older turn precedes `start`, stop the backward read right at `start - 1` so we
+        // never read or parse records from earlier turns. When this is the oldest window
+        // (`!has_earlier_turns`), read down to seq 0 so any pre-first-prompt records keep the
+        // exact `has_more` behavior of cutting at `start`.
+        let after =
+            if has_earlier_turns { start.map_or(0, |seq| seq.saturating_sub(1)) } else { 0 };
+        let page = self.events_page(id, after, before, limit.max(1), max_bytes, true, filter)?;
         let mut events = page.events;
-        let mut has_more = page.has_more;
-        if let Some(seq) = start.filter(|_| opened >= turns) {
+        if events.is_empty() {
+            return Ok(TurnWindow::default());
+        }
+        let mut has_more = page.has_more || has_earlier_turns;
+        if let Some(seq) = start {
             let cut = events.partition_point(|rec| rec.seq < seq);
             has_more |= cut > 0;
             events.drain(..cut);
         }
-        let next = events.first().map(|rec| rec.seq).filter(|seq| has_more && *seq > 1);
+        let Some(oldest) = events.first().map(|rec| rec.seq) else {
+            return Ok(TurnWindow::default());
+        };
+        // Count how many turn-opening prompts lie inside the returned window `[oldest, before_seq)`.
+        let opened =
+            offsets.len().saturating_sub(offsets.partition_point(|entry| entry.seq < oldest));
+        let next = Some(oldest).filter(|seq| has_more && *seq > 1);
         let page = EventPage { events, has_more: next.is_some() };
         Ok(TurnWindow { page, before: next, turns: opened.min(turns) })
     }

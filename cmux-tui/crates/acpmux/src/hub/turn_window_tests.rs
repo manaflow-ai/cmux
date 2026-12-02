@@ -299,3 +299,42 @@ fn cpu_ms() -> f64 {
 fn cpu_ms() -> f64 {
     0.0
 }
+
+/// With the per-segment turn-to-byte-offset index wired into `Hub::turn_window`, a window read
+/// parses only its own window's lines: no 64-records-per-turn overshoot on short turns and no
+/// doubling retries on long turns. Fails before wiring `turn_offsets_before` (short turns parsed
+/// `20 * 64 = 1280` lines instead of `200`, and long turns doubled `320 -> 640 -> 1280`, parsing
+/// ~1960 lines instead of `1000`).
+#[test]
+fn turn_window_reads_only_window_lines_for_short_and_long_turns() {
+    let measure = |turns_total: u64, per_turn: u64, ask_turns: usize| -> (u64, usize) {
+        let path =
+            std::env::temp_dir().join(format!("acpmux-turn-window-index-{}", uuid::Uuid::now_v7()));
+        let hub = filled(&path, &chat(turns_total, per_turn, 0), 64 << 10);
+        // Warm segment starts and turn indexes, as a running daemon has.
+        hub.turn_window("c", None, ask_turns, 5000, None, &transcript()).unwrap();
+        let before = PARSED_LINES.with(|n| n.get());
+        let w = hub.turn_window("c", None, ask_turns, 5000, None, &transcript()).unwrap();
+        let parsed = PARSED_LINES.with(|n| n.get()) - before;
+        let _ = std::fs::remove_dir_all(&path);
+        (parsed, w.page.events.len())
+    };
+    // Short turns: 20 turns × 10 records = 200 records (before: take = 20 * 64 = 1280 lines parsed).
+    let (short_parsed, short_len) = measure(200, 10, 20);
+    assert_eq!(short_len, 200);
+    assert!(
+        short_parsed <= short_len as u64 + 16,
+        "short-turn window parsed {short_parsed} lines for {short_len} records"
+    );
+
+    // Long turns: 5 turns × 200 records = 1000 records (before: 320 + 640 + 1000 ≈ 1960 lines parsed).
+    let (long_parsed, long_len) = measure(40, 200, 5);
+    assert_eq!(long_len, 1000);
+    assert!(
+        long_parsed <= long_len as u64 + 16,
+        "long-turn window parsed {long_parsed} lines for {long_len} records"
+    );
+    eprintln!(
+        "TURN_WINDOW_INDEX_BENCH short_parsed={short_parsed}/{short_len} long_parsed={long_parsed}/{long_len}"
+    );
+}
