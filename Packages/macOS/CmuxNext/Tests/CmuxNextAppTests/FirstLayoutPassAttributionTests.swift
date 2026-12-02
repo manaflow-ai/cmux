@@ -20,7 +20,7 @@ struct FirstLayoutPassAttributionTests {
 
     final class SlowChild: NSView {
         override func layout() {
-            super.layout()
+            // This override is invisible to the base implementation's layout counter.
             usleep(20_000)
         }
     }
@@ -54,5 +54,6 @@ struct FirstLayoutPassAttributionTests {
         #expect(childMs >= 18)
         #expect(parentMs >= 6 && parentMs < 18) // its child's 20 ms is not counted twice
         #expect(times["layout.(outside view layout)"] != nil)
+        #expect(!guardian.passesByClass.contains { $0.viewClass == "SlowChild" })
     }
 }
