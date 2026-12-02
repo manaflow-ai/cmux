@@ -2052,6 +2052,10 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
             isScrollingToTop = false
         }
         maybeLoadOlder()
+        #if DEBUG
+        // Red graft (ChiefTranscriptWindowUITests): the window's size, as the head's probe reads it.
+        collectionView.accessibilityValue = "held=\(store.messages.count) detached=false unseen=0 away=false"
+        #endif
         // A finger that moved back below the top lets a waiting page land.
         scheduleHeldPageLanding()
         prefetchAroundVisibleRows()
