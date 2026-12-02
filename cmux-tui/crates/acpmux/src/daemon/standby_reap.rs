@@ -22,10 +22,14 @@
 //! A job of the current build (a standby that keeps launchd supervising the home when the app quits)
 //! is left alone, and an executable that cannot be read is never reaped on a guess.
 
-use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", test))]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(target_os = "macos")]
 use std::time::Duration;
 
 /// The file a home's login job starts from (`login_session.rs` writes it at each command start).
+#[cfg(any(target_os = "macos", test))]
 const PLIST: &str = "daemon-login-session.plist";
 
 /// How long one `launchctl` call may take.
