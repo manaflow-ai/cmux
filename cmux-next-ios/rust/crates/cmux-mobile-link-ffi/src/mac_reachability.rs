@@ -17,9 +17,7 @@ pub enum MacLinkFailureKind {
     /// The Mac refused this iPhone.
     NotAllowed,
     /// Tailscale only: the tailnet could not carry the dial, and why.
-    Tailscale {
-        problem: crate::TailnetFailure,
-    },
+    Tailscale { problem: crate::TailnetFailure },
 }
 
 /// This phone's link to the Mac.
@@ -232,7 +230,8 @@ pub fn mac_recovery_advanced(
         }
         // A Tailscale-only dial that the tailnet could not carry never reached the Mac.
         O::Offline
-        | O::Failed { failure: MacLinkFailureKind::HostUnreachable | MacLinkFailureKind::Tailscale { .. } } => {
+        | O::Failed { failure: MacLinkFailureKind::HostUnreachable | MacLinkFailureKind::Tailscale { .. } } =>
+        {
             next.result = failed(MacRecoveryStep::Mac);
         }
         O::Failed { failure: MacLinkFailureKind::ServiceDown } => {

@@ -277,6 +277,14 @@ public final class SettingsStore {
     /// Settings → Transport → Align Keepalives (off by default): every keepalive goes out on
     /// one 10 s beat. Read by the dial and by the app's timers (`KeepaliveBeat`) through the same key.
     public var alignKeepalives: Bool { didSet { save(alignKeepalives, "alignKeepalives") } }
+    /// Settings → Transport → Fast Relay Failover (off by default until tested on a real phone):
+    /// a dead relay server is found as soon as the Mac's route to it goes quiet. Read at each dial
+    /// (`FFIMacLinkDialer.applyLinkSwitchesToCore`) through the same key.
+    public var fastRelayFailover: Bool { didSet { save(fastRelayFailover, "fastRelayFailover") } }
+    /// Settings → Transport → Warm Relay (off by default until tested on a real phone): the relay
+    /// stays joined beside a direct path, so a direct path that dies needs no fresh join. Read at
+    /// each dial (`FFIMacLinkDialer.applyLinkSwitchesToCore`) through the same key.
+    public var warmRelay: Bool { didSet { save(warmRelay, "warmRelay") } }
     /// Settings → Transport → Direct on Wi-Fi (on by default): talk to a Mac directly when the
     /// phone and the Mac share a network. Off: always the relay. Read at each dial
     /// (`FFIMacLinkDialer`) through the same key.
@@ -365,6 +373,8 @@ public final class SettingsStore {
         // Saved now: the dial reads this key, and the earlier switch is retired below.
         defaults.set(ultra.rawValue, forKey: "cmuxMobile.settings.ultra")
         alignKeepalives = bool("alignKeepalives", false)
+        fastRelayFailover = bool("fastRelayFailover", false)
+        warmRelay = bool("warmRelay", false)
         lanDirect = bool("lanDirect", true)
         tailnetCarrier = string("tailnetCarrier").flatMap(TailnetCarrier.init(rawValue:)) ?? .off
         quietCloudConnect = bool("quietCloudConnect", false)

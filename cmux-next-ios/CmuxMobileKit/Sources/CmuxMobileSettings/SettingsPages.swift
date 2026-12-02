@@ -661,6 +661,20 @@ struct TransportPage: View {
                 Text("Sends every connection's keepalive at the same moments, every 10 seconds, so the radio wakes once for all of them instead of for each. Applies at the next connection.")
             }
             Section {
+                Toggle(isOn: $settings.fastRelayFailover) {
+                    Text("Fast relay failover")
+                }
+                .accessibilityIdentifier("settings.transport.fastRelayFailover")
+                Toggle(isOn: $settings.warmRelay) {
+                    Text("Warm relay")
+                }
+                .accessibilityIdentifier("settings.transport.warmRelay")
+            } header: {
+                Text("Testing")
+            } footer: {
+                Text("Fast relay failover moves to another path about a second after a relay stops answering, instead of about ten. Warm relay keeps the relay joined beside a direct connection, so losing the direct path needs no new join. Turn them on on your Mac too. Apply at the next connection.")
+            }
+            Section {
                 Toggle(isOn: $settings.lanDirect) {
                     Text("Direct on Wi-Fi")
                 }

@@ -2239,6 +2239,26 @@ pub fn set_keepalive_alignment(on: bool) {
     cmux_mobile_link::keepalive::set_aligned(on);
 }
 
+/// Settings → Transport → Fast Relay Failover (off by default until tested
+/// on a real phone): a dead TURN server is checked as soon as the Mac's
+/// route to it goes quiet, instead of after this side's own idle probe
+/// (`cmux_mobile_link::dial::wireguard::fast_failover`). Off falls back to
+/// `CMUX_FAST_RELAY_FAILOVER`, which a phone never has. Read by each dial.
+#[uniffi::export]
+pub fn set_fast_relay_failover(on: bool) {
+    cmux_mobile_link::dial::wireguard::set_fast_failover(on.then_some(true));
+}
+
+/// Settings → Transport → Warm Relay (off by default until tested on a real
+/// phone): the relay stays joined beside a direct path, so a direct path
+/// that dies needs no fresh join (`DialOptions::warm_relay`, RFD 0229 Next
+/// 4). Off falls back to `CMUX_LINK_WARM_RELAY`, which a phone never has.
+/// Read by each dial made from now on.
+#[uniffi::export]
+pub fn set_warm_relay(on: bool) {
+    cmux_mobile_link::dial::set_warm_relay(on.then_some(true));
+}
+
 /// Milliseconds from now until the next keepalive beat of `period_ms`, for
 /// the app's own timers (presence, Cloud Chief, the link heartbeat), so
 /// they share the Rust keepalives' instants.

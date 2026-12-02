@@ -24936,6 +24936,19 @@ public func setCellularPath(cellular: Bool)  {try! rustCall() {
 }
 }
 /**
+ * Settings → Transport → Fast Relay Failover (off by default until tested
+ * on a real phone): a dead TURN server is checked as soon as the Mac's
+ * route to it goes quiet, instead of after this side's own idle probe
+ * (`cmux_mobile_link::dial::wireguard::fast_failover`). Off falls back to
+ * `CMUX_FAST_RELAY_FAILOVER`, which a phone never has. Read by each dial.
+ */
+public func setFastRelayFailover(on: Bool)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_set_fast_relay_failover(
+        FfiConverterBool.lower(on),$0
+    )
+}
+}
+/**
  * Settings → Transport → Align Keepalives (off by default): every
  * keepalive of the phone goes out on the same beats
  * (`cmux_mobile_link::keepalive`). Read by each dial and by the signaling
@@ -24969,6 +24982,19 @@ public func setRouteLiteralsPath(path: String) -> UInt32  {
         FfiConverterString.lower(path),$0
     )
 })
+}
+/**
+ * Settings → Transport → Warm Relay (off by default until tested on a real
+ * phone): the relay stays joined beside a direct path, so a direct path
+ * that dies needs no fresh join (`DialOptions::warm_relay`, RFD 0229 Next
+ * 4). Off falls back to `CMUX_LINK_WARM_RELAY`, which a phone never has.
+ * Read by each dial made from now on.
+ */
+public func setWarmRelay(on: Bool)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_set_warm_relay(
+        FfiConverterBool.lower(on),$0
+    )
+}
 }
 /**
  * The Tailscale-only failure `message` (a dial error's text) names, if any.
@@ -26482,6 +26508,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_cellular_path() != 4068) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_set_fast_relay_failover() != 7164) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_keepalive_alignment() != 23404) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -26489,6 +26518,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_route_literals_path() != 31443) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_set_warm_relay() != 26121) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_tailnet_failure() != 62433) {
