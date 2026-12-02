@@ -181,6 +181,18 @@ import Testing
         await serve.stop()
     }
 
+    @Test func aMachineEndBeforeFirstConnectKeepsTheServeUsable() async throws {
+        let cli = try Self.standIn()
+        let folder = cli.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let streams = CloudCarrierStreams()
+        let serve = CloudCarrierServe(connector: try Self.connector(cli, streams: streams), socket: Self.socket)
+        await streams.end(machine: "vm_abc123").value
+        #expect(try await serve.socketPath() == Self.socket)
+        #expect(Self.text(folder, "launches").split(separator: "\n").count == 1)
+        await serve.stop()
+    }
+
     /// A token read the connector fences (the account switched during it) is answered `fenced`.
     @Test func aFencedTokenReadIsAnsweredFenced() async throws {
         let cli = try Self.standIn()

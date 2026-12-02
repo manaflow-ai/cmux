@@ -105,6 +105,9 @@ public struct CloudCarrierDial: Equatable, Sendable {
         let streams: CloudCarrierStreams?
         let generation: Int
         let machineGeneration: Int
+        /// Rebuilds the token environment after a machine-only carrier fence. The original environment
+        /// closure captures the generation it was created with, so retaining it would fence every reconnect.
+        private let environmentFactory: @Sendable (Int, Int) -> @Sendable () async throws -> [String: String]
         /// The `carrier supervise-hub` a serve opens its supervisor's session on (``CloudCarrierStreams``
         /// owns it); nil: the serve starts its own `carrier supervise`.
         let hub: CloudCarrierHub?
@@ -119,32 +122,49 @@ public struct CloudCarrierDial: Equatable, Sendable {
                      streams: CloudCarrierStreams? = nil) {
             guard let cli, let dial = CloudCarrierDial(machine: machine, service: service) else { return nil }
             let (generation, machineGeneration, account) = (streams?.generation ?? 0, streams?.generation(for: machine) ?? 0, auth.accountKey)
-            (self.cli, self.dial, self.streams, self.generation, self.machineGeneration) = (cli, dial, streams, generation, machineGeneration)
-            hub = streams?.hub(cli: cli)
-            environment = {
-                let current: @Sendable () async -> Bool = {
-                    await auth.accountKey == account && (streams?.generation ?? 0) == generation &&
-                        (streams?.generation(for: machine) ?? 0) == machineGeneration
+            let factory: @Sendable (Int, Int) -> @Sendable () async throws -> [String: String] = { generation, machineGeneration in
+                {
+                    let current: @Sendable () async -> Bool = {
+                        await auth.accountKey == account && (streams?.generation ?? 0) == generation &&
+                            (streams?.generation(for: machine) ?? 0) == machineGeneration
+                    }
+                    guard await current() else { throw Self.fenced }
+                    let access: String
+                    do { access = try await auth.tokens().access } catch { if await current() { throw error }; throw Self.fenced }
+                    // Checked again after the read: a switch during it hands the token to no one.
+                    guard await current() else { throw Self.fenced }
+                    return CloudCarrierDial.environment(platform: platform, accessToken: access, team: team, stateDirectory: stateDirectory)
                 }
-                guard await current() else { throw Self.fenced }
-                let access: String
-                do { access = try await auth.tokens().access } catch { if await current() { throw error }; throw Self.fenced }
-                // Checked again after the read: a switch during it hands the token to no one.
-                guard await current() else { throw Self.fenced }
-                return CloudCarrierDial.environment(platform: platform, accessToken: access, team: team, stateDirectory: stateDirectory)
             }
+            (self.cli, self.dial, self.streams, self.generation, self.machineGeneration, self.environmentFactory) =
+                (cli, dial, streams, generation, machineGeneration, factory)
+            hub = streams?.hub(cli: cli)
+            environment = factory(generation, machineGeneration)
         }
 
         init(cli: URL, dial: CloudCarrierDial, streams: CloudCarrierStreams? = nil, hub: CloudCarrierHub? = nil,
              environment: @escaping @Sendable () async throws -> [String: String]) {
-            (self.cli, self.dial, self.streams, self.hub, self.environment) = (cli, dial, streams, hub, environment)
-            generation = streams?.generation ?? 0
-            machineGeneration = streams?.generation(for: dial.machine) ?? 0
+            let generation = streams?.generation ?? 0
+            let machineGeneration = streams?.generation(for: dial.machine) ?? 0
+            (self.cli, self.dial, self.streams, self.hub, self.environment, self.generation, self.machineGeneration) =
+                (cli, dial, streams, hub, environment, generation, machineGeneration)
+            environmentFactory = { _, _ in environment }
         }
 
         /// Rebinds this machine's serve to the current machine generation after a daemon restart.
         func refreshed() -> Self {
-            Self(cli: cli, dial: dial, streams: streams, hub: hub, environment: environment)
+            let machineGeneration = streams?.generation(for: dial.machine) ?? self.machineGeneration
+            return Self(cli: cli, dial: dial, streams: streams, hub: hub,
+                        environment: environmentFactory(generation, machineGeneration), generation: generation,
+                        machineGeneration: machineGeneration, environmentFactory: environmentFactory)
+        }
+
+        private init(cli: URL, dial: CloudCarrierDial, streams: CloudCarrierStreams?, hub: CloudCarrierHub?,
+                     environment: @escaping @Sendable () async throws -> [String: String], generation: Int,
+                     machineGeneration: Int,
+                     environmentFactory: @escaping @Sendable (Int, Int) -> @Sendable () async throws -> [String: String]) {
+            (self.cli, self.dial, self.streams, self.hub, self.environment, self.generation, self.machineGeneration,
+             self.environmentFactory) = (cli, dial, streams, hub, environment, generation, machineGeneration, environmentFactory)
         }
 
         /// An account end is terminal for this connector. A machine end is restartable by a serve,

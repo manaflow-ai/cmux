@@ -214,7 +214,12 @@ extension AppServices {
             RemoteDesktopWatchFeed.logger.error("computer live: no transport")
             return nil
         }
-        return RemoteDesktopWatchFeed(name: name, agentActs: agentActs, connect: connect)
+        let streams = cloud.desktopStreams
+        let generation = streams.generation
+        return RemoteDesktopWatchFeed(name: name, agentActs: agentActs) {
+            guard streams.generation == generation else { return nil }
+            return connect(false)
+        }
     }
 
     /// Draws the branded agent cursor over a Chief's screen: a Linux screen capture does not include it.
