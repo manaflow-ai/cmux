@@ -68,9 +68,9 @@ import {
   type AgentsRun,
   type AgentsState,
   type AppUpdateAction,
-  type ChannelsState,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
+  type ChannelsState,
   type LibraryListing,
   type LibraryRun,
   type SharesState,
@@ -141,6 +141,7 @@ import {
   type VaultRun,
   type VaultRunReply,
   type VaultState,
+  type CloudEnvironmentMethod,
 } from "./ops";
 
 /** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
@@ -1117,6 +1118,14 @@ export class SettingsStore {
     const reply = await this.request("cmux.settings.harnesses.run", run);
     await this.fetchNative(settingsKeys.harnesses);
     return reply;
+  }
+
+  /** Settings > Cloud > Cloud Environments: one request of the shared Cloud environment editor. Rejects
+   * with the host's `{code, message}`, which the editor maps to its own sentences. */
+  async cloudEnvironment<T>(method: CloudEnvironmentMethod, params: Record<string, unknown> = {}): Promise<T> {
+    const reply = await this.request("cmux.settings.cloud_environment", { method, params });
+    if (!reply.ok) throw reply.error;
+    return reply.value as T;
   }
 
   /** Settings > Accounts > Cloud Environments: the host's state (null when the host has none). */

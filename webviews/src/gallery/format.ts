@@ -23,12 +23,12 @@ import type { MockOptions } from "../pages/settings/mockProvider";
 import type { MockEndpoint } from "../pages/settings/mockAgents";
 import type { BranchPickerGroup } from "../diff/generated/protocol";
 import type { SourceOption } from "../toolbar-model";
+import type { CloudEnvironment } from "../pages/cloud/environmentModel";
 import type {
   AccountsState,
   AgentsState,
   ChannelSwitch,
   ChannelsState,
-  CloudEnvironmentsState,
   DevicesState,
   HarnessesState,
   HostLists,
@@ -60,9 +60,9 @@ export type SettingsPageVariant = VariantBase & {
   options?: MockOptions;
   host?: Partial<HostLists>;
   accounts?: AccountsState;
-  environments?: CloudEnvironmentsState;
-  /** The first `reads` environment refreshes find the list unread (`environments` as given); the next serves `then`. */
-  environmentsLate?: { reads: number; then: CloudEnvironmentsState };
+  /** Settings > Cloud > Cloud Environments: the account's environments the platform lists. */
+  environments?: CloudEnvironment[];
+  /** Settings > Privacy and Security > Shared Links fixture state; default the mock's shares. */
   sharedLinks?: SharesState;
   library?: LibraryListing;
   /** The CLI refuses every library change with this text (a preview is open). */

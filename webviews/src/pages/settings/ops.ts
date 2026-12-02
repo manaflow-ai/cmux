@@ -1304,6 +1304,18 @@ export type CloudEnvironmentsRun =
     }
   | { action: "build"; id: string }
   | { action: "delete"; id: string };
+/** Settings > Cloud > Cloud Environments (`cmux.settings.cloud_environment`): one request of the shared
+ * Cloud environment editor, the composer's (pages/cloud/environmentModel.ts `EnvironmentClient`). The app
+ * forwards it to the platform's `/v1/cloud-environments` for the signed-in account; the answer is the
+ * platform's (secret values never included), a refusal the editor's codes (`cloud_disabled` while Cloud is off
+ * or signed out). `update` and `create` take only the person's own click or key. */
+export type CloudEnvironmentMethod =
+  | "cloud.environment.list"
+  | "cloud.environment.get"
+  | "cloud.environment.update"
+  | "cloud.environment.create"
+  | "cloud.environment.derive";
+export type CloudEnvironmentCall = { method: CloudEnvironmentMethod; params: Record<string, unknown> };
 
 /** Settings > Cloud > Environment (RFD 0222 (c)1, `cmux.settings.vault.state`): the person's vault through
  * the daemon's `vault-env`. `proxy` entries reach agents as a placeholder the egress proxy fills in only
@@ -2801,7 +2813,9 @@ export type SettingsOps = {
   "cmux.settings.vault.state": [Record<string, never>, VaultState];
   /** Native: one vault write (set, policy, rm); a refusal answers `error` and `code`. */
   "cmux.settings.vault.run": [VaultRun, VaultRunReply];
-  /** Native: this Mac's tailnet node; null when acpmux has no tailnet or didn't take the person's proof. */
+  /** Native: Settings > Cloud > Cloud Environments, one editor request (`CloudEnvironmentCall`). */
+  "cmux.settings.cloud_environment": [CloudEnvironmentCall, unknown];
+  /** Native: this Mac's tailnet node; null when acpmux has no tailnet or did not take the person's proof. */
   "cmux.settings.tailnet.state": [Record<string, never>, TailnetState | null];
   /** Native, person's click: starts the node; a saved login resumes, else `needs_login`. */
   "cmux.settings.tailnet.start": [Record<string, never>, TailnetState | null];

@@ -17,6 +17,7 @@ import { mockBilling } from "./mockBilling";
 import { createMockPair } from "../../protocol/adapters/mock";
 import { updatable } from "./harnesses";
 import { MockTeams } from "./mockTeams";
+import { MockCloudEnvironments } from "./mockCloudEnvironments";
 import { ACCOUNT_ACTIONS } from "../shared/signIn/accountSignIn";
 import { MockAccountSignIn } from "../shared/signIn/mockSignIn";
 import { mockContextMenus, setMockMenuLayout } from "./mockMenus";
@@ -38,8 +39,6 @@ import {
   type AccountsState,
   type DevicesJoinState,
   type DevicesRelay,
-  type CloudEnvironmentsRun,
-  type CloudEnvironmentsState,
   type SharesState,
   type TailnetState,
   type DevicesRun,
@@ -108,6 +107,9 @@ import {
   type VaultRun,
   type VaultRunReply,
   type VaultState,
+  type CloudEnvironmentCall,
+  type CloudEnvironmentsRun,
+  type CloudEnvironmentsState,
 } from "./ops";
 import { mockLooks, previewLook, runLooks } from "./mockLooks";
 import { rowsByKey, schema, hostRowsByKey } from "./schema";
@@ -917,6 +919,8 @@ export class MockSettingsProvider {
       "cmux.settings.environments.run": (params) => this.runEnvironments(params as unknown as CloudEnvironmentsRun),
       "cmux.settings.vault.state": () => this.vault,
       "cmux.settings.vault.run": (params) => this.runVault(params as unknown as VaultRun),
+      "cmux.settings.cloud_environment": (params) =>
+        this.cloudEnvironments.run(params as unknown as CloudEnvironmentCall),
       // Settings > Extensions: the daemon's apps.settings.list / apps.settings.set.
       "cmux.settings.extensions.list": () => {
         if (this.extensionsUnsupported)
@@ -1346,6 +1350,7 @@ export class MockSettingsProvider {
       "cmux.settings.environments.run",
       "cmux.settings.vault.state",
       "cmux.settings.vault.run",
+      "cmux.settings.cloud_environment",
       "cmux.settings.customize.run",
       "cmux.settings.shares.list",
       "cmux.settings.customize.library",
@@ -1969,6 +1974,9 @@ export class MockSettingsProvider {
         return {};
     }
   }
+
+  /** Settings > Cloud > Cloud Environments: the account's environments as the platform answers them. */
+  cloudEnvironments = new MockCloudEnvironments();
 
   /** What the app's devices model does to the state (enough for the page and the gallery). A
    * relay's secret is never part of the state: only `hasSecret` says this Mac holds one. */
