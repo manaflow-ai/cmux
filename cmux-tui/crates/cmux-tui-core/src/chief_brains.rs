@@ -15,7 +15,9 @@
 //! with a token minted in process (`agent-token`, 0600). The directory is
 //! short because a Unix socket lives under it (optchat/tools.sock) and a
 //! socket path has at most 103 bytes; `<home>/chiefs/<id>` was 120 and more
-//! on a DEV build (2026-10-14, cmux-lawrence-2).
+//! on a DEV build (2026-10-14, cmux-lawrence-2). A longer home (a capture
+//! lease home) still starts: its host binds the socket's short alias
+//! (`cmux_unix_socket::chief_host_socket`), where clients connect.
 //!
 //! One acpmux per Chief home (hq-6d 2026-10-14): every brain uses the Chief
 //! home's acpmux, `<home>/acpmux`, the default Chief's (one config, one
@@ -172,10 +174,21 @@ pub fn tools_socket(chief: &str) -> Result<PathBuf, (&'static str, String)> {
 }
 
 /// The longest socket path under a brain directory (the Chief home's acpmux
-/// has its own, the default Chief's). A home whose socket does not fit
-/// starts no brain.
+/// has its own, the default Chief's). A home whose socket is reached at no
+/// path that fits starts no brain.
 const LONGEST_SOCKET: &str = "optchat/tools.sock";
 
+/// Whether the brain's sockets are reached at a path that fits: the host
+/// binds a path past 103 bytes at its short alias (the one rule of the host
+/// and every client, `cmux_unix_socket::chief_host_socket`), so a long home
+/// fits too.
+#[cfg(unix)]
+fn sockets_fit(mux_home: &Path) -> bool {
+    cmux_unix_socket::chief_host_socket(&mux_home.join(LONGEST_SOCKET)).as_os_str().len()
+        <= cmux_unix_socket::PORTABLE_MAX_PATH_BYTES
+}
+
+#[cfg(not(unix))]
 fn sockets_fit(mux_home: &Path) -> bool {
     mux_home.join(LONGEST_SOCKET).as_os_str().len() <= cmux_unix_socket::PORTABLE_MAX_PATH_BYTES
 }
