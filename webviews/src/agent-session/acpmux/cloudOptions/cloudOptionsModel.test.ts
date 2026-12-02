@@ -26,12 +26,11 @@ test("sizes past the plan's largest are locked and name the smallest plan that i
     { size: "md", locked: false },
     { size: "lg", locked: true, upgradePlan: "next_pro" },
     { size: "xl", locked: true, upgradePlan: "next_max" },
-    { size: "2xl", locked: true },
+    { size: "2xl", locked: true, upgradePlan: "next_max" },
   ]);
   expect(upgradePlanFor("md")).toBe("next_plus");
-  // cmux NEXT Max stops at 16 vCPU (cmux-platform PAID_PLAN_LIMITS): no plan the card offers makes 2XL.
   expect(upgradePlanFor("xl")).toBe("next_max");
-  expect(upgradePlanFor("2xl")).toBeUndefined();
+  expect(upgradePlanFor("2xl")).toBe("next_max");
 });
 
 test("no Cloud plan locks every size, each naming the smallest plan that includes it", () => {
@@ -40,7 +39,7 @@ test("no Cloud plan locks every size, each naming the smallest plan that include
     { size: "md", locked: true, upgradePlan: "next_plus" },
     { size: "lg", locked: true, upgradePlan: "next_pro" },
     { size: "xl", locked: true, upgradePlan: "next_max" },
-    { size: "2xl", locked: true },
+    { size: "2xl", locked: true, upgradePlan: "next_max" },
   ]);
 });
 
