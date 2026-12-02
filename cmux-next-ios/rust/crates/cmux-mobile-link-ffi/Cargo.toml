@@ -22,6 +22,7 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+cmux-auth-coordinator.workspace = true
 cmux-local-url.workspace = true
 async-trait = "0.1"
 cmux-auto-session.workspace = true
