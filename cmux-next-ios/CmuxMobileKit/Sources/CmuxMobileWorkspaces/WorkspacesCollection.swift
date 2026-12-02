@@ -95,6 +95,9 @@ struct WorkspacesCollectionActions {
     var swipe: (String, WorkspacesListItem) -> UISwipeActionsConfiguration?
     /// Pull to refresh (live only).
     var refresh: (() async -> Void)?
+    /// The item ids of every workspace in the store, shown or not (a search, the Mac filter or a
+    /// folded Mac hides rows the person brings back): the heights the list keeps when rows go.
+    var storeRowIDs: (() -> Set<String>)? = nil
 }
 
 /// Scrolls the Workspaces list from its owner (the close popover, a fold
@@ -149,6 +152,8 @@ struct WorkspacesCollection: UIViewRepresentable {
             view.contentInset.bottom = bottomRoom
             view.verticalScrollIndicatorInsets.bottom = bottomRoom
         }
+        // Room at the top for the connection banner, which floats over the list's top under the bars.
+        context.coordinator.setTopRoom(context.environment.cmuxMobileTopBannerRoom)
     }
 }
 
@@ -563,8 +568,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         items = next.items
         lastReconfigured = plan.reconfigure
-        // Rows came or went: the heights of rows the list no longer has go, at every text size.
-        if plan.membershipChanged { heights.prune(keeping: Set(next.items.keys)) }
+        // Rows came or went: the heights of workspaces the store no longer has go, at every text
+        // size. A row a search, the Mac filter or a fold hides keeps its height: clearing the search
+        // measures nothing again (WS-18, WS-5).
+        if plan.membershipChanged {
+            heights.prune(keeping: Set(next.items.keys).union(actions?.storeRowIDs?() ?? []))
+        }
         let now = CACurrentMediaTime()
         // A live reorder while the person scrolls (finger down or coasting) waits for the scroll
         // to rest: the rows update in place, and the order catches up in one apply at rest
@@ -998,6 +1007,25 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     // MARK: Scrolling
+
+    /// The connection banner's height the rows are inset by (``setTopRoom(_:)``).
+    private(set) var topRoom: CGFloat = 0
+
+    /// Insets the rows by the connection banner over the list's top. At rest at the top, the list
+    /// stays at its new top: the banner covers no row, and the rows move down by its height as rows
+    /// arriving at the top do. Anywhere else (scrolled, or a finger on the list) nothing moves: the
+    /// banner covers what scrolled under it, and the rows being read stay put (SH-11). The inset
+    /// changes by the difference alone, so pull to refresh's own top inset stays.
+    func setTopRoom(_ room: CGFloat) {
+        guard let view = collectionView, room != topRoom else { return }
+        let atTop = view.window != nil && !fingerMoves(view)
+            && view.contentOffset.y + view.adjustedContentInset.top <= 0.5
+        let change = room - topRoom
+        topRoom = room
+        view.contentInset.top += change
+        view.verticalScrollIndicatorInsets.top += change
+        if atTop { view.contentOffset.y = -view.adjustedContentInset.top }
+    }
 
     var visibleBottom: CGFloat {
         guard let collectionView else { return .infinity }

@@ -231,15 +231,41 @@ extension View {
     /// Shows `state` as a banner under the top safe area, entering from
     /// y - 12. It takes its own room: the content below (a list) is inset
     /// by the banner's height at every text size, so it covers nothing (R2-4).
+    /// A list that draws under the bars (it ignores the safe area) reads the banner's height from
+    /// `cmuxMobileTopBannerRoom` and insets its rows itself: at its top it stays at its new top,
+    /// below it the rows being read stay put (SH-11).
     /// A swipe up or sideways, or a tap, hides it until the state changes.
     public func cmuxMobileBanner(_ state: ConnectionBannerState?, retry: (() -> Void)? = nil) -> some View {
-        safeAreaInset(edge: .top, spacing: 0) { BannerHost(state: state, retry: retry) }
+        modifier(BannerSlot(state: state, retry: retry))
     }
 
     /// Shows a toast under the top safe area for 3 s. One at a time; newest replaces.
     public func cmuxMobileToast(_ toast: Binding<CmuxMobileToast?>) -> some View {
         overlay(alignment: .top) { ToastHost(toast: toast) }
     }
+}
+
+/// The banner in the top safe area, its height handed to the content below
+/// (`cmuxMobileTopBannerRoom`).
+private struct BannerSlot: ViewModifier {
+    let state: ConnectionBannerState?
+    let retry: (() -> Void)?
+    @State private var room: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.cmuxMobileTopBannerRoom, room)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                BannerHost(state: state, retry: retry)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
+            }
+    }
+}
+
+extension EnvironmentValues {
+    /// The connection banner's height over the content (0: none): a list that draws under the
+    /// bars insets its rows by it (`cmuxMobileBanner`).
+    @Entry public var cmuxMobileTopBannerRoom: CGFloat = 0
 }
 
 /// The connection banner's slot: dismissible like every toast (`cmuxMobileDismissibleToast`); a

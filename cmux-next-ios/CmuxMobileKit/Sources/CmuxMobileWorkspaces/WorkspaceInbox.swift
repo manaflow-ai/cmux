@@ -610,6 +610,8 @@ extension WorkspaceInbox {
         private var order: [String: Int]?
         private var lastIDs: [String] = []
         private var lastIDSet: Set<String> = []
+        /// Every workspace id of the last input (the store's, whatever the search or filter shows).
+        public var workspaceIDs: Set<String> { lastIDSet }
         private var lastNeedsYou: [String] = []
         /// How many inboxes this memo built or updated: the list's model follows it.
         public private(set) var builds = 0

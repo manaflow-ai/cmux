@@ -715,7 +715,8 @@ public struct WorkspacesList: View {
             content: { _, item in host.content(item) },
             menu: { _, item in host.menu(item) },
             swipe: { _, item in host.swipeActions(item) },
-            refresh: refresh
+            refresh: refresh,
+            storeRowIDs: { Set(host.inboxMemo.workspaceIDs.map(WorkspacesListModel.rowID)) }
         )
     }
 

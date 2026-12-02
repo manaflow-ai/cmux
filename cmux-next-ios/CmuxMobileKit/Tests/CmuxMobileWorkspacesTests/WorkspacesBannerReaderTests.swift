@@ -8,10 +8,11 @@ import Testing
 import UIKit
 @testable import CmuxMobileWorkspaces
 
-/// The connection banner coming and going over the Workspaces list (gap audit A, SH-11): the rows
-/// the person reads stay where they are on screen, at the top of the list and below it. The page
-/// is built as the shell builds it (`Screens.swift`): the banner on the list inside its
-/// navigation stack.
+/// The connection banner coming and going over the Workspaces list (gap audit A, SH-11, R2-4): below
+/// the top the rows the person reads stay where they are on screen; at the top, at rest, the banner
+/// is like a row arriving at the top: the list stays at its new top and the banner covers no row
+/// (the rows move down by its height, and back up when it goes). The page is built as the shell
+/// builds it (`Screens.swift`): the banner on the list inside its navigation stack, inline title.
 @MainActor
 @Suite(.serialized) struct WorkspacesBannerReaderTests {
     @Observable final class Banner {
@@ -26,6 +27,7 @@ import UIKit
         var body: some View {
             NavigationStack {
                 WorkspacesList(store: store, creator: creator, open: { _ in })
+                    .navigationBarTitleDisplayMode(.inline)
                     .cmuxMobileBanner(banner.state)
             }
         }
@@ -90,18 +92,38 @@ import UIKit
                 "\(step): the row being read moved from \(top) to \(now.map { "\($0)" } ?? "off screen") pt")
     }
 
-    @Test func theBannerComingAndGoingAtTheTopLeavesTheRowsInPlace() throws {
+    /// Where the list's visible content starts, under the bars and the banner (window coordinates).
+    private func contentTop(_ host: Host) -> CGFloat {
+        host.list.convert(CGPoint(x: 0, y: host.list.contentOffset.y + host.list.adjustedContentInset.top), to: host.window).y
+    }
+
+    private func atTop(_ host: Host) -> Bool {
+        host.list.contentOffset.y + host.list.adjustedContentInset.top <= 0.5
+    }
+
+    @Test func theBannerComingAndGoingAtTheTopKeepsTheListAtItsTopAndCoversNoRow() throws {
         let host = try host()
         defer { host.window.isHidden = true }
+        #expect(atTop(host), "the list opens at its top")
         let before = tops(host)
-        let barBottom = host.list.adjustedContentInset.top
-        let reader = try #require(reader(before, below: barBottom), "no row under the bars: \(before)")
+        let insetBefore = host.list.adjustedContentInset.top
+        let firstTop = contentTop(host)
+        let reader = try #require(reader(before, below: firstTop), "no row under the bars: \(before)")
         let top = try #require(before[reader])
         host.banner.state = .offline
         settle()
-        expectStill(host, reader: reader, at: top, "banner shown")
+        // The banner showed: the list's rows are inset by its height.
+        let room = host.list.adjustedContentInset.top - insetBefore
+        #expect(room > 20, "the banner never took room over the list (inset \(insetBefore) -> \(host.list.adjustedContentInset.top))")
+        #expect(atTop(host), "the list left its top when the banner came")
+        let shown = tops(host)[reader]
+        #expect(shown.map { $0 >= contentTop(host) - 0.5 } == true,
+                "the banner covers the first row: its top \(shown.map { "\($0)" } ?? "off screen"), the banner's bottom \(contentTop(host))")
+        #expect(shown.map { abs($0 - (top + room)) <= 0.5 } == true, "the first row did not move down by the banner's height")
         host.banner.state = nil
         settle()
+        #expect(abs(host.list.adjustedContentInset.top - insetBefore) <= 0.5, "the banner's room stayed after it went")
+        #expect(atTop(host), "the list left its top when the banner went")
         expectStill(host, reader: reader, at: top, "banner gone")
     }
 
@@ -111,13 +133,17 @@ import UIKit
         host.list.contentOffset.y = 1200
         settle(0.2)
         let before = tops(host)
+        let insetBefore = host.list.adjustedContentInset.top
         let reader = try #require(reader(before, below: host.list.adjustedContentInset.top + 120), "no row on screen: \(before)")
         let top = try #require(before[reader])
         host.banner.state = .offline
         settle()
+        #expect(host.list.adjustedContentInset.top - insetBefore > 20,
+                "the banner never took room over the list (inset \(insetBefore) -> \(host.list.adjustedContentInset.top))")
         expectStill(host, reader: reader, at: top, "banner shown")
         host.banner.state = nil
         settle()
+        #expect(abs(host.list.adjustedContentInset.top - insetBefore) <= 0.5, "the banner's room stayed after it went")
         expectStill(host, reader: reader, at: top, "banner gone")
     }
 }
