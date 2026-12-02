@@ -78,6 +78,20 @@ class LintTests(unittest.TestCase):
         })
         self.assertEqual(code, 1)
 
+    def test_a_named_script_that_only_mentions_a_dispatch_in_comments_passes(self):
+        steps = """
+      - name: Unpack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: git archive HEAD scripts/ci/wait.sh scripts/ci/wait.cjs | tar -x
+"""
+        code, out = self.check({
+            ".github/workflows/a.yml": workflow("schedule:\n  - cron: '0 4 * * *'", steps),
+            "scripts/ci/wait.sh": "# 2026-11-20: `gh workflow run` answered HTTP 500\nsleep 1\n",
+            "scripts/ci/wait.cjs": "  // retries /dispatches on a 5xx\nmodule.exports = {};\n",
+        })
+        self.assertEqual(code, 0, out)
+
     def test_app_token_with_fallback_passes(self):
         steps = MINT + """
       - name: Dispatch

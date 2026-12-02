@@ -188,6 +188,42 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(MODULE.latest_tested_run(runs)["id"], 2)
         self.assertIsNone(MODULE.latest_tested_run([run(conclusion="cancelled")]))
 
+    def test_a_transient_gh_read_failure_is_retried(self):
+        # Run 46295286884: one `connection reset by peer` failed the whole issue sync.
+        calls, pauses = [], []
+        reset = subprocess.CalledProcessError(1, ["gh"], stderr='Get "https://api.github.com/...": read tcp: read: connection reset by peer')
+        real = MODULE.subprocess.run
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+            if len(calls) < 3:
+                raise reset
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"id": 7}\n', stderr="")
+
+        MODULE.subprocess.run = fake
+        try:
+            self.assertEqual(MODULE.gh_json_lines(["x"], sleep=pauses.append), [{"id": 7}])
+        finally:
+            MODULE.subprocess.run = real
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(pauses, list(MODULE.READ_BACKOFF_S[:2]))
+
+    def test_a_permanent_gh_read_failure_is_not_retried(self):
+        calls = []
+        real = MODULE.subprocess.run
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+            raise subprocess.CalledProcessError(1, cmd, stderr="gh: Not Found (HTTP 404)")
+
+        MODULE.subprocess.run = fake
+        try:
+            with self.assertRaises(subprocess.CalledProcessError):
+                MODULE.gh_json_lines(["x"], sleep=lambda _s: None)
+        finally:
+            MODULE.subprocess.run = real
+        self.assertEqual(len(calls), 1)
+
     def test_issue_plan(self):
         plan = MODULE.issue_plan
         self.assertEqual(plan("failure", False, False), "open")
@@ -389,6 +425,8 @@ class WorkflowWiringTests(unittest.TestCase):
 
     def test_actions_are_pinned_by_sha(self):
         for ref in re.findall(r"uses:\s*(\S+)", self.text):
+            if ref.startswith("./"):
+                continue  # an action in this repo, read at the checked-out commit
             self.assertRegex(ref, r"@[0-9a-f]{40}$")
 
     def test_report_only_follows_dispatched_ci_on_main(self):
