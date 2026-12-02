@@ -48,6 +48,8 @@ public nonisolated struct MenuBarMenuSpec: Sendable {
         case computerUseShowCursor(String)
         /// Shows (true) or hides (false) the floating live preview panel (`computerUse.floatingPreview`).
         case computerUseFloatingPreview(Bool)
+        /// Brings cmux to the front and reveals the active Computer Use session's calling terminal or chat.
+        case focusCmux
     }
 
     /// The most Computer Use sessions the row's submenu names.

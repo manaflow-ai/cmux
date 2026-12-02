@@ -160,7 +160,7 @@ public import AppKit
         self.run = run
     }
 
-    func item(_ command: MenuBarMenuSpec.Command, title: String) -> NSMenuItem {
+    public func item(_ command: MenuBarMenuSpec.Command, title: String) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: #selector(runCommand(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = command
