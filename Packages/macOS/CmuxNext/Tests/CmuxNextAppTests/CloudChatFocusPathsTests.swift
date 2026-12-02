@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
 @testable import CmuxNextApp
-import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextCloud
 import CmuxNextDaemon

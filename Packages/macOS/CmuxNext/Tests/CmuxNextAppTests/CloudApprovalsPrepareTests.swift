@@ -1,5 +1,4 @@
 import CmuxNextAgentPane
-@testable import CmuxNextApp
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextRemote
