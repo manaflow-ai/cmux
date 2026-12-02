@@ -30,7 +30,8 @@
 //! failure is explained before the command's own output; `--public-egress` and
 //! `--egress-allow` ask for one, and a key without `vm:network` is refused
 //! before any VM exists. A create that does not confirm the asked network
-//! runs nothing and ends its VM.
+//! (in its answer, or in its creation receipt when the answer was lost) runs
+//! nothing and deletes its VM, with `--keep` too.
 //!
 //! The exit status is the command's; 124 when `--timeout` killed it and 130
 //! when the run was interrupted. The last stderr line names the VM and what
@@ -284,7 +285,7 @@ pub async fn run(
         // The command may need the network it asked for: never run it
         // on a VM whose network the API did not confirm.
         Some(Err(CliError::unexpected(
-            "the cmux VM API did not confirm the network --public-egress or --egress-allow asked for, so the command did not run; update cmux and retry",
+            "the cmux VM API did not confirm the network --public-egress or --egress-allow asked for, so the command did not run and its VM is deleted (with --keep too); run it again",
         )))
     } else {
         tokio::select! {
@@ -310,9 +311,13 @@ pub async fn run(
     if staged.load(Ordering::SeqCst) {
         remove_archives(client, &vm_id, args.keep, stderr).await;
     }
-    let ended = finish(client, vm, args.keep).await;
+    // A VM whose network was not confirmed never ran the command, so there is
+    // nothing to keep: it is deleted even with --keep (a kept one would sit
+    // "starting", unpaused, until the service's run cap).
+    let keep = args.keep && network != Network::Unconfirmed;
+    let ended = finish(client, vm, keep).await;
     let p = crate::error::program();
-    let recovery = if args.keep {
+    let recovery = if keep {
         format!("{p} pause {vm_id}")
     } else {
         format!("{p} delete {vm_id} --yes")
@@ -397,7 +402,7 @@ impl Network {
                 format!(" reaching only {} HTTPS names: {shown}", names.len())
             }
             Self::Unconfirmed => {
-                " without the network it asked for confirmed; the command will not run".to_owned()
+                " without the network it asked for confirmed; the command will not run and the VM is deleted".to_owned()
             }
         }
     }
@@ -420,6 +425,13 @@ fn confirmed_network(args: &RunArgs, created: &Value) -> Network {
             Some(true) => Network::Public,
             _ => Network::Unconfirmed,
         };
+    }
+    if created
+        .pointer("/initialNetwork/publicEgress")
+        .and_then(Value::as_bool)
+        != Some(false)
+    {
+        return Network::Unconfirmed;
     }
     let names: Vec<String> = created
         .pointer("/initialNetwork/allowedDomains")
@@ -479,9 +491,10 @@ async fn create(
     }))?;
     let key_text = new_idempotency_key();
     let key = parse_key::<types::VmsCreateVmIdempotencyKey>(&key_text)?;
-    // A VM read back by its key carries no create answer, so no receipt.
-    let recovered = |id: String| {
-        let network = confirmed_network(args, &Value::Null);
+    // A VM read back by its key: its creation status's receipt says which
+    // network the create was accepted with.
+    let recovered = |id: String, receipt: Value| {
+        let network = confirmed_network(args, &receipt);
         (provisioning_vm(id), network)
     };
     let created =
@@ -493,7 +506,7 @@ async fn create(
                 return match recover_creation(client, &key_text).await {
                     // The create committed and only its answer was lost: run on
                     // that VM, which every exit path below then ends.
-                    Recovered::Vm(id) => Ok(recovered(id)),
+                    Recovered::Vm(id, receipt) => Ok(recovered(id, receipt)),
                     Recovered::Settled(what) => Err(error.with_recovery(what)),
                     Recovered::Open(what) => Err(error.with_recovery(&what)),
                 };
@@ -511,7 +524,7 @@ async fn create(
         None => {
             let error = CliError::unexpected("the create response named no VM");
             match recover_creation(client, &key_text).await {
-                Recovered::Vm(id) => Ok(recovered(id)),
+                Recovered::Vm(id, receipt) => Ok(recovered(id, receipt)),
                 Recovered::Settled(what) => Err(error.with_recovery(what)),
                 Recovered::Open(what) => Err(error.with_recovery(&what)),
             }
@@ -539,8 +552,10 @@ fn unconfirmed(error: &CliError) -> bool {
 /// What an unconfirmed create left behind, read back by its idempotency key.
 #[derive(Debug, PartialEq, Eq)]
 enum Recovered {
-    /// The create committed: this VM exists and the run goes on with it.
-    Vm(String),
+    /// The create committed: this VM exists and the run goes on with it. The
+    /// second field is the creation's receipt (`initialNetwork` included), or
+    /// null when the status carried none.
+    Vm(String, Value),
     /// Nothing is left running (never created, cancelled or deleted).
     Settled(&'static str),
     /// Cleanup is not confirmed; the text names the command that finishes it.
@@ -607,7 +622,9 @@ async fn recover_creation(client: &Client, key_text: &str) -> Recovered {
 /// A creation state that needs nothing more: committed (with its VM), or gone.
 fn settled(status: &Value) -> Option<Recovered> {
     match status["state"].as_str() {
-        Some("committed") => status["id"].as_str().map(|id| Recovered::Vm(id.to_owned())),
+        Some("committed") => status["id"]
+            .as_str()
+            .map(|id| Recovered::Vm(id.to_owned(), status["receipt"].clone())),
         Some("cancelled") => Some(Recovered::Settled(
             "the create was not confirmed, and its VM was cancelled",
         )),
@@ -2061,7 +2078,14 @@ mod tests {
     fn a_recovered_creation_is_run_on_or_reported_by_its_state() {
         assert_eq!(
             settled(&json!({"state": "committed", "id": "vm_1"})),
-            Some(Recovered::Vm("vm_1".to_owned()))
+            Some(Recovered::Vm("vm_1".to_owned(), Value::Null))
+        );
+        // The receipt comes along: it confirms (or not) the network the create asked for.
+        let receipt =
+            json!({"id": "vm_1", "initialNetwork": {"publicEgress": true, "httpsProxyHosts": []}});
+        assert_eq!(
+            settled(&json!({"state": "committed", "id": "vm_1", "receipt": receipt})),
+            Some(Recovered::Vm("vm_1".to_owned(), receipt))
         );
         assert!(matches!(
             settled(&json!({"state": "cancelled", "id": "vm_1"})),

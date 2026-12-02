@@ -2880,8 +2880,8 @@ async fn run_fails_fast_and_deletes_a_vm_whose_answer_has_no_state() {
 }
 
 /// A server for a run that is created with `created` as its answer, boots,
-/// runs a command that exits 0 (`execs` times: the work directory, the launch
-/// and the poll) and is deleted (`deletes` times).
+/// runs a command whose every exec answers exit status 0 (at least `execs`
+/// exec calls; 0 when none may come) and is deleted (`deletes` times).
 async fn network_run_server(created: Value, execs: u64, deletes: u64) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -3080,6 +3080,11 @@ async fn run_never_runs_the_command_on_an_unconfirmed_network() {
             json!({ "id": VM_ID, "initialNetwork": { "publicEgress": false, "httpsProxyHosts": [] } }),
         ),
         (vec!["--egress-allow", "npm"], json!({ "id": VM_ID })),
+        (
+            vec!["--egress-allow", "npm"],
+            json!({ "id": VM_ID, "initialNetwork": { "publicEgress": true, "httpsProxyHosts": [],
+                "allowedDomains": ["registry.npmjs.org"] } }),
+        ),
     ] {
         let server = network_run_server(created, 0, 1).await;
         let mut args = vec!["run"];
@@ -3106,6 +3111,81 @@ async fn run_never_runs_the_command_on_an_unconfirmed_network() {
             out.stderr
         );
     }
+}
+
+/// With --keep too: the command never ran, so the VM is deleted, not left
+/// "starting" and unpaused.
+#[tokio::test]
+async fn a_kept_run_deletes_a_vm_whose_network_was_not_confirmed() {
+    let server = network_run_server(json!({ "id": VM_ID }), 0, 1).await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/vms/{VM_ID}/pause")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(vm("paused")))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let out = cli(&server, &["run", "--keep", "--public-egress", "--", "true"]).await;
+    assert_eq!(out.code, exit::UNEXPECTED, "{}", out.stderr);
+    assert!(
+        out.stderr
+            .trim_end()
+            .ends_with(&format!("vm {VM_ID} deleted")),
+        "{}",
+        out.stderr
+    );
+}
+
+/// A create whose answer was lost is read back by its key; the creation's
+/// receipt confirms the network it was accepted with, so the run goes on.
+#[tokio::test]
+async fn a_recovered_create_confirms_its_network_from_the_creation_receipt() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/vms"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/vm-creations/by-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "state": "committed", "id": VM_ID,
+            "receipt": { "id": VM_ID, "displayName": null, "labels": {}, "idleTimeoutSeconds": 300,
+                "initialNetwork": { "publicEgress": true, "httpsProxyHosts": [] } },
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/vms/{VM_ID}")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "id": VM_ID, "state": "running" })),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/vms/{VM_ID}/exec")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "exitCode": 0, "stdout": "0\n\n\n", "stderr": "" })),
+        )
+        .expect(1..)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("/v1/vms/{VM_ID}")))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let out = cli(&server, &["run", "--public-egress", "--", "true"]).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains(&format!("vm {VM_ID} created with public internet access")),
+        "{}",
+        out.stderr
+    );
 }
 
 #[tokio::test]
