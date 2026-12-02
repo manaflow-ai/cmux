@@ -385,9 +385,11 @@ extension RemoteTmuxControlConnection {
         }
         // Raw-line queries share the stream's fate: fail them here too so a
         // coordinator awaiting a reorder/quit verification never hangs on reset.
-        if !rawQueryCompletions.isEmpty || !rawQueryTimeoutTasks.isEmpty {
-            for task in rawQueryTimeoutTasks.values { task.cancel() }
-            rawQueryTimeoutTasks.removeAll()
+        if !rawQueryCompletions.isEmpty || !rawQueryTimeouts.isEmpty || rawQueryTimer != nil {
+            rawQueryTimer?.cancel()
+            rawQueryTimer = nil
+            rawQueryTimerDeadline = nil
+            rawQueryTimeouts.removeAll()
             let completions = Array(rawQueryCompletions.values)
             rawQueryCompletions.removeAll()
             for completion in completions { completion(.unanswered) }
@@ -426,48 +428,60 @@ extension RemoteTmuxControlConnection {
                 rawQueryCompletions.removeValue(forKey: token)?(.unanswered)
                 return
             }
-            rawQueryTimeoutTasks[token] = RemoteTmuxRawQueryTimeout(
+            rawQueryTimeouts[token] = RemoteTmuxRawQueryTimeout(
                 sentAt: rawQueryTimeoutClock.now(),
                 window: .seconds(max(0, timeout)),
                 reconnectOnTimeout: reconnectOnTimeout
             )
-            armRawQueryTimeout(token)
+            scheduleRawQueryTimer()
         }
     }
 
-    /// Starts `token`'s timeout task, or replaces it when the query's deadline has moved.
+    /// Makes sure the raw-query timer waits for the earliest deadline of the queries waiting now.
     ///
-    /// The task waits once, for the deadline as of now. A later answer from tmux moves the
-    /// deadline and calls this again (``rearmRawQueryTimeouts()``), which cancels the old wait
-    /// and starts one for the new deadline, so no task ever wakes early to look for progress.
-    func armRawQueryTimeout(_ token: UUID) {
-        guard var timeout = rawQueryTimeoutTasks[token] else { return }
-        let deadline = Self.rawQueryDeadline(
-            sentAt: timeout.sentAt, lastReplyAt: lastCommandReplyAt, timeout: timeout.window)
-        guard deadline != timeout.deadline else { return }
-        timeout.cancel()
-        let clock = rawQueryTimeoutClock
-        timeout.deadline = deadline
-        timeout.task = Task { @MainActor [weak self] in
-            await clock.sleepUntil(deadline)
-            guard !Task.isCancelled, let self else { return }
-            self.rawQueryTimedOut(token)
+    /// A timeout needs a deadline timer because tmux going quiet produces no event of its own:
+    /// the only sign is that no answer arrives. Answers only move deadlines later, so an answer
+    /// records ``lastCommandReplyAt`` and touches no timer. When the timer wakes it settles the
+    /// queries whose deadline, counted from tmux's latest answer, has passed, and sets itself
+    /// once for the next deadline. While tmux keeps answering, that is one wake per timeout
+    /// period, however many answers arrive in it.
+    func scheduleRawQueryTimer() {
+        let deadlines = rawQueryTimeouts.values.map {
+            Self.rawQueryDeadline(sentAt: $0.sentAt, lastReplyAt: lastCommandReplyAt, timeout: $0.window)
         }
-        rawQueryTimeoutTasks[token] = timeout
+        guard let next = deadlines.min() else { return }
+        // A timer already set for this deadline or an earlier one wakes in time and reschedules.
+        if rawQueryTimer != nil, let current = rawQueryTimerDeadline, current <= next { return }
+        rawQueryTimer?.cancel()
+        let clock = rawQueryTimeoutClock
+        rawQueryTimerDeadline = next
+        rawQueryTimer = Task { @MainActor [weak self] in
+            await clock.sleepUntil(next)
+            guard !Task.isCancelled, let self else { return }
+            self.rawQueryTimerFired()
+        }
     }
 
-    /// Moves every waiting raw query's timeout to its deadline after tmux's latest answer.
-    func rearmRawQueryTimeouts() {
-        guard !rawQueryTimeoutTasks.isEmpty else { return }
-        for token in Array(rawQueryTimeoutTasks.keys) { armRawQueryTimeout(token) }
-    }
-
-    /// Settles a raw query whose deadline passed with no answer from tmux.
-    private func rawQueryTimedOut(_ token: UUID) {
-        guard let timeout = rawQueryTimeoutTasks.removeValue(forKey: token),
-              let completion = rawQueryCompletions.removeValue(forKey: token) else { return }
-        if timeout.reconnectOnTimeout { beginReconnecting() }
-        completion(.unanswered)
+    /// Settles every raw query whose deadline has passed with no answer from tmux, then sets the
+    /// timer for the queries still waiting.
+    private func rawQueryTimerFired() {
+        rawQueryTimer = nil
+        rawQueryTimerDeadline = nil
+        let now = rawQueryTimeoutClock.now()
+        var expired: [(RemoteTmuxRawQueryOutcome) -> Void] = []
+        var reconnect = false
+        for (token, timeout) in rawQueryTimeouts {
+            let deadline = Self.rawQueryDeadline(
+                sentAt: timeout.sentAt, lastReplyAt: lastCommandReplyAt, timeout: timeout.window)
+            guard deadline <= now else { continue }
+            rawQueryTimeouts[token] = nil
+            guard let completion = rawQueryCompletions.removeValue(forKey: token) else { continue }
+            expired.append(completion)
+            reconnect = reconnect || timeout.reconnectOnTimeout
+        }
+        scheduleRawQueryTimer()
+        if reconnect { beginReconnecting() }
+        for completion in expired { completion(.unanswered) }
     }
 
     /// When a raw query sent at `sentAt` gives up: `timeout` after the later of its send and

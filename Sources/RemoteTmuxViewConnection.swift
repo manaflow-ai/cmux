@@ -125,18 +125,12 @@ struct RemoteTmuxTimeoutClock {
     }
 }
 
-/// A waiting raw query's timeout: what it needs to restart, and the task waiting for it.
-///
-/// The task waits once, for `deadline`. Each answer from tmux replaces it with a task waiting for
-/// the new deadline (see ``RemoteTmuxControlConnection/armRawQueryTimeout(_:)``).
+/// A waiting raw query's timeout: when it was sent, how long tmux may stay silent, and what to do
+/// when it does.
 struct RemoteTmuxRawQueryTimeout {
     let sentAt: Duration
     let window: Duration
     let reconnectOnTimeout: Bool
-    var deadline: Duration?
-    var task: Task<Void, Never>?
-
-    func cancel() { task?.cancel() }
 }
 
 /// Live coordinator for the multiplexer (`remoteTmux.multiplexer.beta.enabled`).
