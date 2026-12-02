@@ -235,10 +235,14 @@ start card's steps and the terminal button are covered by unit tests only.
 | Follow-up after the machine paused | works | The control plane resumes on prompt. No "waking" line is drawn. |
 | Cloud terminals | works in tests; not seen in the app | `cmux-cloud-v2 term --thread ID` opens the machine's shell in any terminal. The chat's terminal button opens a terminal tab running the command the bridge names for the thread (no token in it; a bridge given a fixed token names none unless `CMUX_CLOUD_V2_TERM_COMMAND` is set). |
 | Auto (AutoCloud) placement at Send | untested | Auto's Cloud answer goes through the same start call, so it reaches v2. |
-| Move to Cloud, Bring Back, AutoCloud moves | not yet | They run in acpmux's Rust transfer code against the current Cloud (need 9). |
-| GitHub login card | not yet | The existing card signs in on the chat's machine through acpmux, which for a v2 chat is this computer (need 10). |
-| Folder on the machine | partial | A GitHub checkout is named as `repo`; nothing clones it until the repos feature lands. Uncommitted work and non-GitHub folders are not carried (need 8). |
-| Environments, snapshots, variables, hosted tool servers of the Cloud options | not yet | Not passed on (need 8). |
+| Move to Cloud, Bring Back | works at the bridge and daemon; page route untested in the app | The bridge moves the chat (Moves, below). The same conversation goes on: the harness's own session travels with the folder. |
+| AutoCloud moves at sleep and wake | partial | The bridge reports presence and acts on the answer; `cmux-cloud-v2 presence --state sleeping` is the app's call at sleep. The app does not make it yet (At merge). |
+| Use my GitHub login | works | Rides in the start and to a running thread, by `cloud.useMyGitHubLogin`. |
+| GitHub login card | partial | Its Connect opens Cloud v2's connect page for a v2 chat. The card does not appear by itself: a v2 machine's refusal does not read like the one the page looks for. No device sign-in (need 10). |
+| Folder on the machine | partial | A GitHub checkout is named as `repo`, and so is a repository picked with no folder here. A move carries uncommitted work; a start does not. |
+| Environments, snapshots, variables of the Cloud options | works at the bridge; page route untested in the app | Sent as the bridge's `cloud_environment`, `cloud_snapshot`, `cloud_env` options (need 8). A variable that names a vault secret is left out. |
+| Hosted tool servers of the Cloud options | not yet | Not passed on. |
+| Host calls | one operation | `chat.read`, read-only (move-and-host-calls.md). |
 | Attachments (images, pasted files) | works | Images and embedded files ride in the prompt; a harness that takes no images says so in the chat. A link to a file on this computer stays a mention. |
 | Chat shown as a Cloud chat (machine chip, model name, picker) | works in tests; not seen in the app | The page reads a `cloud-v2` chat's summary as a Cloud chat's (machine chip "Cloud", every "is this chat on this Mac" check), names the model without the bridge's `<agent>/` prefix, and never lists the bridge as an agent: a new chat's picker hides it, a v2 chat's picker shows its own entry under the agent's name. |
 | Wake card, "waking" line after a pause | not yet | The control plane resumes on prompt; nothing is drawn for it. |
@@ -275,17 +279,93 @@ covers each against the fake adapters in `test/`). The others are open.
    thread's status, machine and terminal command) as `session_info_update` `_meta["cmux.cloud"]`, and the page feeds
    its start card from it (`cloudV2.ts` `cloudV2StartPush`). acpmux drops the `_meta` of `session/new` and prompt
    results, so only the notification reaches the page.
-8. **Repo, folder and start options.** `repo` is sent today. Still to carry: a repository picked with no folder on
-   this computer, `environmentId`, `snapshot`, variables, tool servers. These need a channel from the page to the
-   bridge that acpmux forwards for an unknown harness; a config option per value works for the enumerable ones
-   (the bridge would list environments and snapshots from v2 in `configOptions`).
-9. **Moves.** For Move to Cloud and Bring Back: create a thread from a transcript
-   (`CreateThreadRequest.history?: StoredEvent[]`) and upload or download the folder (the files feature). The
-   nearest thing that exists is the page's Continue In another harness, which starts a `cloud-v2` chat from a
-   handoff message without the folder.
-10. **GitHub.** A device sign-in the bridge can relay: `POST /v1/github/device` → `{ userCode, verificationUri,
-    expiresIn, pollId }`, `GET /v1/github/device/:pollId` → `{ state: "pending" | "done" | "expired" }`. The bridge
-    would offer it as an ACP auth method.
+8. **Repo, folder and start options.** Done for a repository picked with no folder on this computer
+   (`cloud_repo`), `environmentId` (`cloud_environment`), a snapshot (`cloud_snapshot`: the bridge creates a
+   machine from it and starts the thread there) and variables (`cloud_env`, a JSON object;
+   `CreateThreadRequest.env`). Not done: tool servers, and a variable that names a vault secret.
+9. **Moves.** Done, see Moves below.
+10. **GitHub.** Done for the carried login and the connect page (GitHub below). Still open: a device sign-in the
+    bridge can relay: `POST /v1/github/device` → `{ userCode, verificationUri, expiresIn, pollId }`,
+    `GET /v1/github/device/:pollId` → `{ state: "pending" | "done" | "expired" }`.
+
+## Moves, GitHub and start options through the bridge
+
+The page has one request that acpmux passes on to a harness: `session/set_config_option`. So everything here is
+an option of the chat named `cloud_...` (`apps/cmux-bridge/src/extras.ts`, `CLOUD`), and the answer's
+`_meta["cmux.cloud"]` says where things stand. acpmux refuses an option it does not know from a script on its
+socket (only the person's page may set one), so scripts and the app use the bridge's own commands, which talk to
+acpmux's socket themselves. No Rust changed.
+
+| Option | Values | Meaning |
+| --- | --- | --- |
+| `cloud_move_from` | a local chat's id | Set on a new `cloud-v2` chat: move that local chat into it. |
+| `cloud_move` | `cloud`, `here`, `here_force`, `here_interrupt`, `status` | Move a moved chat again, bring it back, or ask how the move stands. |
+| `cloud_policy` | `here`, `auto`, `cloud` | The chat's placement policy. |
+| `cloud_github` | `status`, `connect`, `carry`, `forget` | The GitHub card's calls. |
+| `cloud_environment`, `cloud_snapshot`, `cloud_repo`, `cloud_env` | an id, an id, `owner/name`, a JSON object | Picks of the start, before the first prompt. |
+
+A move answers at once and runs on. `_meta["cmux.cloud"].move` is `{ state: "moving" | "returning" | "done" |
+"failed", to, code, message, files, backupRef, skipped }`; `moved` is `{ chatId, local, place, policy }`.
+
+**Move to Cloud** (`moves.ts` `toCloud`): the bridge stops the local chat's harness through acpmux
+(`_acpmux/pause`; the chat stays), uploads the working tree and the harness session with `moveToCloud`
+(`packages/client/src/move.ts`), and binds the thread to the `cloud-v2` chat, which replays it. If the upload
+fails the local harness is started again. **Bring Back** (`comeBack`): `bringBack` writes the folder and the
+session back, then `_acpmux/wake` starts the local harness, which loads its own session with what Cloud added.
+A folder that changed here is refused with code `conflict` and its files; `here_force` replaces it and keeps the
+old state under the backup ref the answer names. While a chat runs here its `cloud-v2` face refuses prompts.
+
+A moved chat has two faces, the local chat and the `cloud-v2` chat. `moves.json` beside the bridge's
+`sessions.json` records the pair.
+
+**AutoCloud** (`moves.ts` `AutoCloud`): one bridge process per computer (a lock file) reports presence for chats
+with policy `auto` and does what the control plane answers (`move_to_cloud`, `bring_back`, `stop_local`), and
+stores a checkpoint of a working chat. It stops the local Auto chats itself after 35 s of failed presence calls.
+
+```sh
+cmux-cloud-v2 move --session CHAT --on cloud|local|auto [--force] [--interrupt] [--json]
+cmux-cloud-v2 presence --state sleeping|awake     # the app's call at sleep and wake
+cmux-cloud-v2 auto                                 # the presence loop, in the foreground
+cmux-cloud-v2 github --session CHAT [status|connect|carry|forget]
+```
+
+**GitHub** (`github.ts`). When `cloud.useMyGitHubLogin` is on (the default; read from cmux's settings file), the
+bridge reads this computer's `gh auth token` and sends it as `github: { token }` in `POST /v1/threads`. Before
+each later prompt it sends the token again with `PUT /v1/github/threads/:id/login` when it changed, and
+`DELETE`s it when the setting was turned off. The token is never logged or stored; a fingerprint decides
+"changed". `cloud_github status` is `GET /v1/github/threads/:id`; `connect` is `POST /v1/github/connect` and
+answers `connectUrl`, which the page opens.
+
+| Environment | Meaning |
+| --- | --- |
+| `CMUX_CLOUD_V2_GITHUB_LOGIN` | `on` or `off`: overrides the setting. |
+| `CMUX_CLOUD_V2_GH` | The `gh` program to ask. |
+| `CMUX_NEXT_CONFIG_FILE` | The settings file to read. |
+| `CMUX_CLOUD_V2_HARNESS_HOME` | Where the local harness keeps its sessions, when not the home folder. |
+| `CMUX_CLOUD_V2_LOCAL_AGENTS` | `profile=agent,...`: which Cloud v2 agent a local harness profile moves to. |
+| `CMUX_CLOUD_V2_AUTO` | `off`: no presence loop. `CMUX_CLOUD_V2_AUTO_RENEW_MS`: its period. |
+| `CMUX_CLOUD_V2_HOST` | `off`: do not register this computer for host calls. `CMUX_CLOUD_V2_HOST_ID`: its id. |
+
+**Page** (`webviews/src/agent-session/acpmux/cloudV2Moves.ts`). With the `cloud-v2` harness in the catalog, the
+chat's Move to Cloud opens a `cloud-v2` chat in the same folder and sets `cloud_move_from`; Bring Back sets
+`cloud_move here`, and a Bring Back repeated after a conflict sets `here_force`. A move that is not Cloud v2's
+(Bring Back of a chat on the current Cloud) runs the app's action as before, and with the harness absent nothing
+here runs.
+
+Verified, 2026-12-02, local driver, no cmux app launched:
+
+- `test/cmux-moves.test.ts` (5 pass): the bridge as a process with real git folders and the fake ACP agent on both
+  sides: move, the same session continuing in Cloud, bring back, the conflict refusal, the forced bring back with
+  its backup ref, a second move; AutoCloud at sleep and wake; the GitHub login at the start, to a running thread
+  and off, against the fake GitHub; the start options; the host call and its default-deny allowlist.
+- `test/cmux-daemon-moves.test.ts`: the same move both ways through a real acpmux (`CMUX_ACPMUX_BIN`), with the
+  `cmux-cloud-v2 move` command.
+- `e2e/claude-move.ts`, once, with a real Claude on its cheapest model: a local Claude chat was told a word and
+  moved; in Cloud it recalled the word and changed a file; brought back, the local Claude recalled both words and
+  the file was changed here.
+- `e2e/smoke.ts`: the two `cmux bridge:` steps (a move both ways with the conflict refusal; the GitHub login).
+- Page: `cloudV2Moves.test.ts` (7 pass). The call sites in `App.tsx` and `pane/useTurnActions.ts` were not run in
+  an app.
 
 ## At merge
 
@@ -302,3 +382,9 @@ covers each against the fake adapters in `test/`). The others are open.
 - **Modes and the daemon's rules.** acpmux lets only the person set a mode it has not reviewed for a harness, and
   refuses such a harness to web-origin (paired device) connections. The app's own page is not such a connection.
   If v2 chats should be reachable from a phone, the harness needs a reviewed asking mode in acpmux.
+- **Sleep and wake.** The app should run `cmux-cloud-v2 presence --state sleeping` before the computer sleeps and
+  `--state awake` after it wakes; until then AutoCloud acts on the bridge's own presence loop and on a lapsed
+  lease. `cmux chat move --on` still runs the current Cloud's transfer; `cmux-cloud-v2 move` is its v2 form.
+- **GitHub card trigger.** The page shows the card when a tool call's output reads like the current Cloud's
+  refusal. A v2 machine's refusal needs to be recognised too, or the bridge should say `github.needs` in the
+  chat's meta and the page read it.

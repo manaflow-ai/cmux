@@ -584,7 +584,11 @@ export class Control {
     this.mark(t.id, "machine_ready");
     m.lastActiveAt = Date.now();
     let cwd = req.cwd;
+    // The person's own variables first: what a feature sets (a repo token) wins over them.
     let env: Record<string, string> | undefined;
+    for (const [k, v] of Object.entries(req.env && typeof req.env === "object" ? req.env : {})) {
+      if (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === "string" && v.length <= 32_768) env = { ...env, [k]: v };
+    }
     const context: string[] = [];
     if (t.repo) stage("clone");
     for (const f of this.features) {

@@ -19,6 +19,8 @@ import type {
 } from "@cloud-ts/protocol";
 import { SIZES } from "@cloud-ts/protocol";
 import { type AccountAuth, accountAuth } from "./auth.ts";
+import type { LocalChats } from "./acpmux.ts";
+import { type ExtSession, Extras } from "./extras.ts";
 import { type Json, RpcError, type RpcPeer } from "./rpc.ts";
 import { type SessionRecord, SessionStore } from "./state.ts";
 
@@ -62,6 +64,10 @@ export type BridgeOptions = {
   /** How long a pick sent to a running thread waits for the machine to say what is in effect. */
   configWaitMs?: number;
   log?: (line: string) => void;
+  /** The chats of this computer a move stops and resumes; default cmux's agent daemon (acpmux.ts). */
+  localChats?: LocalChats;
+  /** The environment extras.ts reads its settings from; default this process's. */
+  env?: Record<string, string | undefined>;
 };
 
 const MODES: { id: PermissionMode; name: string; description: string }[] = [
@@ -139,6 +145,8 @@ export class Bridge {
   private readonly probed = new Set<string>();
   /** Whether cmux shows form questions (ACP `elicitation/create`). */
   private elicitation = false;
+  /** Moves, GitHub, host calls and the start's Cloud options (extras.ts). */
+  private readonly extras: Extras;
 
   constructor(
     private readonly peer: RpcPeer,
@@ -148,6 +156,23 @@ export class Bridge {
     this.auth = accountAuth(opts, o.tokenCommand, { log: o.log });
     this.client = new CloudClient(opts);
     this.store = new SessionStore(o.statePath);
+    this.extras = new Extras(
+      {
+        client: this.client,
+        store: this.store,
+        statePath: o.statePath,
+        size: o.size,
+        log: (line) => this.log(line),
+        persist: (s) => this.persist(s as Session),
+        busy: (s) => Boolean((s as Session).turn),
+        bind: (s, thread, from) => {
+          this.bindThread(s as Session, thread);
+          return this.replay(s as Session, from);
+        },
+      },
+      o.env ?? process.env,
+      o.localChats,
+    );
     peer.onRequest = (method, params) => this.onRequest(method, params);
     peer.onNotify = (method, params) => this.onNotify(method, params);
     peer.onClose = () => this.close();
@@ -157,6 +182,7 @@ export class Bridge {
     this.auth.close();
     this.live?.close();
     this.live = null;
+    this.extras.close();
     for (const s of this.sessions.values()) {
       if (s.turn?.timer) clearTimeout(s.turn.timer);
       if (s.configuring) clearTimeout(s.configuring.timer);
@@ -263,6 +289,13 @@ export class Bridge {
     };
     this.store.put(id, rec);
     const s = this.adopt(id, rec);
+    // A chat that moved to Cloud by itself (AutoCloud, `cmux-cloud-v2 move`) waits for this one to show it.
+    const moved = await this.extras.adopt(s as ExtSession).catch((e) => void this.log(`adopt: ${(e as Error).message}`));
+    if (moved) {
+      this.bindThread(s, moved);
+      // Its history is drawn once cmux knows the chat (after this answer).
+      setTimeout(() => void this.replay(s, 0).catch((e) => this.log(`replay: ${(e as Error).message}`)), 0);
+    }
     return { sessionId: id, ...(await this.sessionState(s)), _meta: this.meta(s) };
   }
 
@@ -342,6 +375,7 @@ export class Bridge {
         stage: s.stage ?? null,
         status: s.thread?.status ?? null,
         terminal: s.threadId && this.o.terminalCommand ? `${this.o.terminalCommand} --thread ${s.threadId}` : null,
+        ...this.extras.meta(s as ExtSession),
       },
     };
   }
@@ -425,8 +459,40 @@ export class Bridge {
     if (id === "mode") return this.setOption(p, "mode", value);
     if (id === "model") return this.setOption(p, "model", value);
     if (!id) throw new RpcError(-32602, "no option given");
+    if (this.extras.handles(id)) return this.setExtra(p, id, value);
     // Any other id is one of the harness's own settings; the machine refuses what it does not have.
     return this.setOption(p, "config", value, id);
+  }
+
+  /** A `cloud_...` option (extras.ts): a move, a policy, the GitHub card, a pick of the start. */
+  private async setExtra(p: Json, id: string, value: string) {
+    const s = this.session(p);
+    try {
+      await this.extras.setOption(s as ExtSession, id, value);
+    } catch (e) {
+      throw e instanceof RpcError ? e : new RpcError(-32602, cloudMessage(e, this.o.baseUrl));
+    }
+    return { ...(await this.sessionState(s)), _meta: this.meta(s) };
+  }
+
+  /** The chat now shows `thread`. */
+  private bindThread(s: Session, thread: ThreadInfo) {
+    s.threadId = thread.id;
+    s.thread = thread;
+    s.agent = thread.agent;
+    this.byThread.set(thread.id, s);
+    this.persist(s);
+  }
+
+  /** Draw the thread's log after `from` as the chat's history, and stay subscribed. */
+  private replay(s: Session, from: number): Promise<void> {
+    const loaded = new Promise<void>((resolve, reject) => {
+      s.loading = { resolve, reject, replay: true };
+    });
+    s.lastSeq = from;
+    if (!from) s.tools.clear();
+    this.subscribe(s, from);
+    return loaded;
   }
 
   private persist(s: Session) {
@@ -454,7 +520,9 @@ export class Bridge {
     });
     const turn = s.turn!;
     try {
+      await this.extras.beforePrompt(s as ExtSession);
       if (!s.threadId) {
+        const extra = await this.extras.startFields(s as ExtSession);
         const req: CreateThreadRequest = {
           prompt: text,
           agent: s.agent,
@@ -468,8 +536,10 @@ export class Bridge {
           ...(s.repo ? { repo: s.repo } : {}),
           // The chat's own id: another computer, or this one without its state file, finds the thread by it.
           clientRef: s.id,
+          ...extra,
         };
         const thread = await this.client.createThread(req);
+        this.extras.started(thread, extra);
         s.threadId = thread.id;
         s.thread = thread;
         s.agent = thread.agent;
@@ -661,7 +731,9 @@ export class Bridge {
       case "user":
         if (ev.steer && ev.id && live && s.turn) s.steers.add(ev.id);
         // cmux drew the prompt it sent; only a replayed log needs it said again.
-        if (how !== "replay") return;
+        // Words that came with no prompt of cmux's running (a turn made on this computer and
+        // carried up by a second move, another client's prompt) were not drawn here either.
+        if (how !== "replay" && s.turn) return;
         if (ev.text) this.update(s, { sessionUpdate: "user_message_chunk", content: { type: "text", text: ev.text } });
         for (const c of ev.content ?? []) {
           if (c.type === "image") this.update(s, { sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: c.mimeType, data: c.data } });

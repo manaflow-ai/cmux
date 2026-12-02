@@ -597,6 +597,7 @@ import {
   type CloudServed,
 } from "./cloudServed";
 import {
+  CLOUD_V2_HARNESS,
   cloudV2On,
   cloudV2Start,
   cloudV2StartHeld,
@@ -604,6 +605,7 @@ import {
   cloudV2Summary,
   cloudV2Terminal,
 } from "./cloudV2";
+import { cloudV2Meta, cloudV2Offload, splitCloudV2Options } from "./cloudV2Moves";
 import { type QuickActionMode } from "./header/quickActions";
 import {
   useAutoCloudKey,
@@ -4556,6 +4558,28 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       notices.transient(notRunText());
       return;
     }
+    // Cloud v2 (cloudV2Moves.ts): the bridge moves the chat; a move that is not its own runs as before.
+    if (cloudV2On(snapshotRef.current?.catalog)) {
+      void cloudV2Offload(kind, {
+        on: () => true,
+        chat: () => {
+          const summary = snapshotRef.current?.summary;
+          return { sessionId: directClient.current?.selectedSession, harness: summary?.harness, cwd: summary?.cwd };
+        },
+        open: (folder) => harnessSwitch.switchTo(CLOUD_V2_HARNESS, folder),
+        set: async (configId, value) => cloudV2Meta(await directClient.current?.setCloudV2Option(configId, value)),
+        show: (sessionId) => void directClient.current?.select(sessionId),
+        notice: notices.transient,
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      }).then((took) => {
+        if (took) return;
+        void callNative("action.run", {
+          id: CONNECT_ACTIONS[kind],
+          ...(session !== undefined ? { session } : {}),
+        }).catch(sayActionRefusal(notices.transient, notRunText));
+      });
+      return;
+    }
     void callNative("action.run", { id: CONNECT_ACTIONS[kind], ...(session !== undefined ? { session } : {}) }).catch(
       sayActionRefusal(notices.transient, notRunText),
     );
@@ -4999,13 +5023,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       on: () => cloudV2On(catalogRef.current),
       family: (harness) => catalogRef.current.find((entry) => entry.id === harness)?.family,
       open: async (harness, folder, picks) => {
+        // The bridge's own start options (environment, snapshot, variables, repository) are set on the opened chat.
+        const { held, direct } = splitCloudV2Options(picks.options);
         const opening = harnessSwitch.switchTo(harness, folder, {
           ...(picks.model ? { model: picks.model } : {}),
-          options: picks.options,
+          options: held,
         });
         if (picks.mode) harnessSwitch.pickMode(picks.mode);
         const sessionId = await opening;
-        if (sessionId) return { sessionId };
+        if (sessionId) {
+          for (const [configId, value] of direct) await directClient.current?.setCloudV2Option(configId, value);
+          return { sessionId };
+        }
         // The switch's failed card would repeat the Cloud start's: its words go to that card, and it goes.
         const error = harnessSwitch.view().intent?.error;
         harnessSwitch.cancel();

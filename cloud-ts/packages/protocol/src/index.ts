@@ -276,6 +276,11 @@ export type CreateThreadRequest = {
   clientRef?: string;
   content?: PromptPart[]; // images and files of the first prompt
   config?: Record<string, string>; // other harness settings by config id
+  /**
+   * Variables for the session's environment (the composer's Cloud variables). Names are
+   * letters, digits and `_`; a feature's own variable of the same name wins. Not kept on the thread.
+   */
+  env?: Record<string, string>;
 };
 export type CreateThreadResponse = { thread: ThreadInfo };
 

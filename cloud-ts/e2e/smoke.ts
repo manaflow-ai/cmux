@@ -35,6 +35,7 @@ const FAKE_RICH_ACP = `bun ${join(ROOT, "test", "fake-acp.ts")}`;
 // AcpHost reads its adapter command from this process's env: the local harness session the Move
 // step makes must be the fake, never the real Claude Code.
 process.env.CLOUD_TS_CLAUDE_ACP = FAKE_ACP;
+const PERSON_TOKEN = "ghp_smoke_person_login";
 const STEP_MS = 180_000;
 const PW = { alice: "correct horse battery", bob: "staple battery horse" };
 
@@ -189,7 +190,7 @@ const j = async <T = Record<string, any>>(args: string[], o: CliOpts = {}) => (a
 function fakeGithub(bareRoot: string) {
   const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const minted = new Map<string, string[] | null>();
-  const seen = { appJwt: 0, minted: [] as (string[] | null)[], gitDenied: 0, gitServed: 0, gitTokens: new Set<string>() };
+  const seen = { appJwt: 0, person: 0, minted: [] as (string[] | null)[], gitDenied: 0, gitServed: 0, gitTokens: new Set<string>() };
   const appAuth = (h: Headers) => {
     const [head, payload, sig] = (h.get("authorization") ?? "").replace("Bearer ", "").split(".");
     if (!head || !payload || !sig) return false;
@@ -222,6 +223,9 @@ function fakeGithub(bareRoot: string) {
           return minted.has(bearer)
             ? Response.json({ total_count: 1, repositories: [{ name: "app", full_name: "acme/app", private: true, default_branch: "main", owner: { login: "acme" }, permissions: { push: true } }] })
             : Response.json({}, { status: 401 });
+        // A person's own login (what `gh auth token` gives on their computer).
+        if (path === "/user") return bearer === PERSON_TOKEN ? (seen.person++, Response.json({ login: "octocat" })) : Response.json({ message: "Bad credentials" }, { status: 401 });
+        if (path === "/repos/acme/app") return bearer === PERSON_TOKEN ? Response.json({ full_name: "acme/app", permissions: { pull: true, push: true } }) : Response.json({}, { status: 401 });
         return Response.json({ message: `fake GitHub has no ${path}` }, { status: 404 });
       }
       // git over (dumb) HTTP: only with a token this fake minted for the repo.
@@ -229,7 +233,7 @@ function fakeGithub(bareRoot: string) {
         const basic = /^Basic (.+)$/.exec(req.headers.get("authorization") ?? "");
         const pass = basic ? Buffer.from(basic[1]!, "base64").toString().split(":").slice(1).join(":") : "";
         const repos = minted.get(pass);
-        if (!minted.has(pass) || (repos && !repos.includes(m[2]!))) {
+        if (pass !== PERSON_TOKEN && (!minted.has(pass) || (repos && !repos.includes(m[2]!)))) {
           seen.gitDenied++;
           return new Response("auth required", { status: 401, headers: { "www-authenticate": 'Basic realm="fake github"' } });
         }
@@ -926,6 +930,159 @@ step("cmux bridge over ACP stdio: start with a prompt, stream, follow up, cancel
   has(again.text("user_message_chunk"), "one two three four five six", "the replayed history (the person's words)");
   has(again.text(), "echo: one two three four five six", "the replayed history (the agent's words)");
   again.stop();
+});
+
+/** The bridge as cmux starts it (ACP on stdio), with the cmux side of its ACP. */
+function openBridge(env: Record<string, string>) {
+  const a = need(S.alice, "alice");
+  const p = spawn(["bun", "apps/cmux-bridge/src/main.ts"], {
+    stdin: "pipe",
+    env: { CMUX_CLOUD_V2_URL: S.main!.url, CMUX_CLOUD_V2_TOKEN: a.token, CMUX_CLOUD_V2_AGENT: "claude", CMUX_CLOUD_V2_AUTO: "off", CMUX_CLOUD_V2_HOST: "off", CMUX_CLOUD_V2_GITHUB_LOGIN: "off", ...env },
+  });
+  const sink = p.stdin as import("bun").FileSink;
+  const peer = new RpcPeer((line) => {
+    sink.write(line);
+    sink.flush();
+  });
+  const updates: { sessionUpdate: string; content?: { text?: string } }[] = [];
+  peer.onNotify = (method, params) => void (method === "session/update" && updates.push(params.update as (typeof updates)[number]));
+  void (async () => {
+    const dec = new TextDecoder();
+    for await (const c of p.stdout as unknown as AsyncIterable<Uint8Array>) peer.feed(dec.decode(c, { stream: true }));
+    peer.closed();
+  })();
+  type Meta = { threadId?: string; move?: { state: string; to: string; code?: string; message?: string; files?: string[] }; moved?: { place: string }; github?: Record<string, unknown> };
+  const option = async (sessionId: string, configId: string, value: string) =>
+    ((await peer.request<{ _meta: Record<string, Meta> }>("session/set_config_option", { sessionId, configId, value }))._meta["cmux.cloud"] ?? {}) as Meta;
+  const moved = (sessionId: string) => until(async () => ((m) => (m.move && !["moving", "returning"].includes(m.move.state) ? m : undefined))(await option(sessionId, "cloud_move", "status")), "the move to end", 120_000);
+  const ask = async (sessionId: string, text: string) => {
+    const n = updates.length;
+    const r = await peer.request<{ stopReason: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+    eq(r.stopReason, "end_turn", `the turn of ${JSON.stringify(text)}`);
+    return updates.slice(n).filter((u) => u.sessionUpdate === "agent_message_chunk").map((u) => u.content?.text ?? "").join(""); // prettier-ignore
+  };
+  const text = (kind: string) => updates.filter((u) => u.sessionUpdate === kind).map((u) => u.content?.text ?? "").join("|"); // prettier-ignore
+  return { peer, option, moved, ask, text, stop: () => p.kill() };
+}
+
+step("cmux bridge: Move to Cloud and Bring Back a local chat of the agent daemon, both ways, with the conflict refusal", async () => {
+  // Fixtures: a git folder, a harness session on "this computer", and the cmux agent daemon's socket
+  // (the part of cmux the bridge asks to stop and resume a local chat; test/cmux-daemon-moves.test.ts uses a real one).
+  const repo = makeRepo(join(TMP, "bridge-move", "proj"), { "a.txt": "a1\n" });
+  writeFileSync(join(repo, "a.txt"), "a2 unstaged\n");
+  const home = join(TMP, "bridge-move", "home");
+  const host = () => new AcpHost("claude", join(home, "chats"), { ...process.env, CLOUD_TS_HOME: home, CLOUD_TS_CLAUDE_ACP: FAKE_ACP });
+  let said = "";
+  let session: Awaited<ReturnType<AcpHost["start"]>>["session"] | null = (await host().start({ sessionId: newId("s"), cwd: repo }, (e) => void (e.t === "text" && (said += e.text)))).session;
+  await session.prompt("the word is heron");
+  eq(said, "turn 1: the word is heron", "the local turn");
+  const sid = need(session.agentSessionId, "the local session id");
+  const sockPath = join(TMP, "bridge-move", "acpmux.sock");
+  const calls: string[] = [];
+  const daemon = Bun.listen<{ buf: string }>({
+    unix: sockPath,
+    socket: {
+      open: (s) => void (s.data = { buf: "" }),
+      async data(s, d) {
+        s.data.buf += d.toString();
+        for (let i = s.data.buf.indexOf("\n"); i >= 0; i = s.data.buf.indexOf("\n")) {
+          const m = JSON.parse(s.data.buf.slice(0, i)) as { id: number; method: string };
+          s.data.buf = s.data.buf.slice(i + 1);
+          calls.push(m.method);
+          let result: unknown = {};
+          if (m.method === "_acpmux/sessions") result = { sessions: [{ sessionId: "local-1", harness: "claude", family: "claude", agentSessionId: sid, cwd: repo, lane: { state: "idle" }, queued: 0 }] };
+          else if (m.method === "_acpmux/pause") {
+            session?.close();
+            session = null;
+          } else if (m.method === "_acpmux/wake") {
+            said = "";
+            session = (await host().start({ sessionId: newId("s"), cwd: repo, load: { agentSessionId: sid } }, (e) => void (e.t === "text" && (said += e.text)))).session;
+          }
+          s.write(`${JSON.stringify({ jsonrpc: "2.0", id: m.id, result })}\n`);
+        }
+      },
+    },
+  });
+  const b = openBridge({ CMUX_CLOUD_V2_STATE: join(TMP, "bridge-move", "state"), CMUX_CLOUD_V2_HARNESS_HOME: home, ACPMUX_SOCKET: sockPath });
+  try {
+    await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    // Move to Cloud, as the composer asks: a chat on the bridge in the folder, told which local chat it continues.
+    const { sessionId } = await b.peer.request<{ sessionId: string }>("session/new", { cwd: repo, mcpServers: [] });
+    await b.option(sessionId, "cloud_move_from", "local-1");
+    const up = await b.moved(sessionId);
+    eq([up.move!.state, up.moved?.place], ["done", "cloud"], `Move to Cloud (${up.move!.message ?? ""})`);
+    assert(calls.includes("_acpmux/pause") && session === null, "the local harness was not stopped");
+    eq([b.text("user_message_chunk"), b.text("agent_message_chunk")], ["the word is heron", "turn 1: the word is heron"], "the Cloud chat shows the conversation so far");
+    const chat = ((await (await fetch(`${S.main!.url}/v1/threads/${need(up.threadId, "the thread")}`, { headers: { authorization: `Bearer ${S.alice!.token}` } })).json()) as { thread: { machineId: string; cwd: string } }).thread;
+    eq((await cli(["machine", "exec", chat.machineId, "--cwd", chat.cwd, "--", "cat a.txt"])).stdout, "a2 unstaged\n", "the folder on the machine");
+    eq(await b.ask(sessionId, "and now in cloud"), "turn 2: and now in cloud", "the same session continues in Cloud");
+    eq(await b.ask(sessionId, "write cloud.txt made in cloud"), "wrote cloud.txt", "a change made in Cloud");
+    // Bring Back: refused while the folder here changed, then forced.
+    writeFileSync(join(repo, "a.txt"), "edited here meanwhile\n");
+    await b.option(sessionId, "cloud_move", "here");
+    const refused = await b.moved(sessionId);
+    eq([refused.move!.state, refused.move!.code, refused.move!.files], ["failed", "conflict", ["a.txt"]], "the conflict refusal");
+    assert(!existsSync(join(repo, "cloud.txt")), "a refused Bring Back changed the folder");
+    await b.option(sessionId, "cloud_move", "here_force");
+    const back = await b.moved(sessionId);
+    eq([back.move!.state, back.moved?.place], ["done", "local"], `Bring Back (${back.move!.message ?? ""})`);
+    eq([readFileSync(join(repo, "cloud.txt"), "utf8"), readFileSync(join(repo, "a.txt"), "utf8")], ["made in cloud\n", "a2 unstaged\n"], "the Cloud's files in the local folder");
+    // The daemon resumed the local chat; its harness has the turns made in Cloud.
+    assert(calls.includes("_acpmux/wake") && session !== null, "the local harness was not resumed");
+    said = "";
+    await (session as unknown as { prompt(t: string): Promise<unknown> }).prompt("home again");
+    eq(said, "turn 4: home again", "the session continues at home");
+    assert(((await j(["move", "ls"])).chats as { thread_id: string; place: string }[]).some((c) => c.thread_id === up.threadId && c.place === "local"), "move ls");
+  } finally {
+    b.stop();
+    session?.close();
+    daemon.stop(true);
+  }
+});
+
+step("cmux bridge: use my GitHub login rides at the start of a chat and to a running one, by the cmux setting", async () => {
+  const gh = need(S.gh, "the fake GitHub");
+  // Fixtures: this computer's `gh` with a login, and cmux's settings file.
+  const dir = join(TMP, "bridge-github");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "gh"), `#!/bin/sh\n[ "$1 $2" = "auth token" ] && echo ${PERSON_TOKEN} && exit 0\nexit 1\n`, { mode: 0o755 });
+  const settings = join(dir, "cmux-next.json");
+  writeFileSync(settings, '{ "cloud.useMyGitHubLogin": false }');
+  const b = openBridge({ CMUX_CLOUD_V2_AGENT: "echo", CMUX_CLOUD_V2_STATE: join(dir, "state"), CMUX_CLOUD_V2_GITHUB_LOGIN: "", CMUX_CLOUD_V2_GH: join(dir, "gh"), CMUX_NEXT_CONFIG_FILE: settings });
+  try {
+    await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const start = async (repo?: string) => {
+      const { sessionId } = await b.peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
+      // A repository picked with no folder on this computer: the machine clones it with the carried login.
+      if (repo) await b.option(sessionId, "cloud_repo", repo);
+      eq(await b.ask(sessionId, "Reply with exactly: started"), "started", "the chat's first turn");
+      return sessionId;
+    };
+    // Setting off: nothing is carried, and the thread says so.
+    const off = await start();
+    const before = gh.seen.person;
+    const st = (await b.option(off, "cloud_github", "status")).github!;
+    eq([st.login, st.repo], ["not_carried", null], "with the setting off");
+    eq(gh.seen.person, 0, "the person's token reached GitHub with the setting off");
+    // Turned on: the next prompt carries the login to the running thread.
+    writeFileSync(settings, "{}");
+    await b.ask(off, "Reply with exactly: again");
+    const later = (await b.option(off, "cloud_github", "status")).github!;
+    eq([later.login, later.user], ["carried", "octocat"], "carried to the running thread");
+    assert(gh.seen.person > before, "GitHub was never asked who the token is");
+    const th = await j(["github", "thread", need((await b.option(off, "cloud_move", "status")).threadId, "the thread")]);
+    has(JSON.stringify(th), "octocat", "the CLI sees the carried login");
+    // On from the start: the token rides in the thread's start.
+    const on = await start("acme/app");
+    const first = (await b.option(on, "cloud_github", "status")).github!;
+    eq([first.login, first.user, first.repo], ["carried", "octocat", "acme/app"], "carried at the start");
+    assert(first.source === "login" || first.source === "app", `no credential serves the repo: ${JSON.stringify(first)}`);
+    // The card's Connect button gets the App's install page from v2.
+    has(String((await b.option(on, "cloud_github", "connect")).github!.connectUrl), `${gh.origin}/apps/cloud-ts-smoke/installations/new?state=`, "the connect page");
+    assert(!readFileSync(join(dir, "state", "sessions.json"), "utf8").includes(PERSON_TOKEN), "the token was written to the bridge's state");
+  } finally {
+    b.stop();
+  }
 });
 
 // ----- other control planes -----

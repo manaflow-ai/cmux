@@ -227,11 +227,23 @@ Unlike the current Cloud, an offline host is an error: nothing falls back to run
    socket the call went to.
 6. Every call and how it ended is logged (`GET /v1/host/calls`).
 
-cloud-ts ships no operation. Whoever adds one (the composer integration) must answer the three questions of
-the relay rules for it: can it run a command or open content on the computer, can it change or close
-something the chat does not own, does it show local state the chat has no business seeing. An operation
-with a yes is reshaped until every answer is no. The current Cloud's allowlist above is the reviewed
-starting set.
+The packages ship no operation. Whoever adds one must answer the three questions of the relay rules for it:
+can it run a command or open content on the computer, can it change or close something the chat does not own,
+does it show local state the chat has no business seeing. An operation with a yes is reshaped until every
+answer is no. The current Cloud's allowlist above is the reviewed starting set.
+
+The cmux bridge (`apps/cmux-bridge/src/host.ts`) registers the computer as a host while it runs and serves one
+operation, `chat.read`. It takes no fields and answers what cmux here knows about the calling thread's chat:
+`{ chat, folder, place, policy }`, where `folder` is the last name of the chat's folder, not its path.
+
+1. Run a command or open content here: no. It reads two of the bridge's own files and takes no input.
+2. Change or close something the chat does not own: no. It writes nothing, and the chat is found from the
+   thread id the control plane attached to the call, never from a field the caller sends.
+3. Show local state the chat has no business seeing: no. It answers only for the calling chat, with no path,
+   no other chat and no file content. A thread this computer has no chat for gets an error.
+
+Every other operation name is refused by the allowlist (`test/cmux-moves.test.ts`). `CMUX_CLOUD_V2_HOST=off`
+keeps the computer from registering.
 
 ### What is not done
 

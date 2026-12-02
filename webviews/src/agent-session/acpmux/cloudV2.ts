@@ -7,6 +7,7 @@
 
 import type { ComposerAttachment } from "./attachments";
 import type { CloudStart, CloudStartAnswer } from "./cloudRun";
+import { cloudV2StartOptions } from "./cloudV2Moves";
 import { isCloneFolder } from "./githubRepos";
 
 /// The harness id the bridge's profile carries (cloud-ts/apps/cmux-bridge/src/config.ts `HARNESS_ID`).
@@ -71,7 +72,7 @@ export function cloudV2Start(start: StartCloud, port: CloudV2Port): StartCloud {
 }
 
 async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<CloudStartAnswer> {
-  const options: Record<string, string> = {};
+  const options: Record<string, string> = cloudV2StartOptions(request);
   if (request.effort) options[CLOUD_V2_EFFORT_OPTION] = request.effort;
   if (request.size) options[CLOUD_V2_SIZE_OPTION] = request.size;
   const model = cloudV2Model(

@@ -66,6 +66,9 @@ function bridge(env: Record<string, string> = {}) {
       CMUX_CLOUD_V2_TOKEN: "tok-test",
       CMUX_CLOUD_V2_AGENT: "echo",
       CMUX_CLOUD_V2_STATE: `${dir}/state`,
+      // This computer's own GitHub login never rides into a test (test/cmux-moves.test.ts covers the ride).
+      CMUX_CLOUD_V2_GITHUB_LOGIN: "off",
+      CMUX_CLOUD_V2_HOST: "off",
       ...env,
     },
   });
