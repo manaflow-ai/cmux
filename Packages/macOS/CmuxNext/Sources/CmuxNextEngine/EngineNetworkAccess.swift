@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Darwin
 public import Foundation
 import Network
@@ -65,18 +66,18 @@ nonisolated struct EngineNetworkSettings: Sendable, Equatable, Codable {
 
     static func load(stateDirectory: URL) -> EngineNetworkSettings {
         let url = stateDirectory.appendingPathComponent(fileName, isDirectory: false)
-        guard let data = try? Data(contentsOf: url),
+        guard let data = try? Data(blockingContentsOf: url),
               let settings = try? JSONDecoder().decode(EngineNetworkSettings.self, from: data) else { return EngineNetworkSettings() }
         return settings
     }
 
     func save(stateDirectory: URL) throws {
-        try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true,
+        try FileManager.checked.createDirectory(at: stateDirectory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let url = stateDirectory.appendingPathComponent(Self.fileName, isDirectory: false)
         let data = try JSONEncoder().encode(self)
-        try data.write(to: url, options: [.atomic])
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try data.blockingWrite(to: url, options: [.atomic])
+        try FileManager.checked.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     /// A TCP port no socket of this Mac uses now: bind 0.0.0.0:0 and read the port the kernel gave.
@@ -84,6 +85,9 @@ nonisolated struct EngineNetworkSettings: Sendable, Equatable, Codable {
         let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard socket >= 0 else { throw EngineNetworkAccessError.system("socket: \(String(cString: strerror(errno)))") }
         defer { Darwin.close(socket) }
+        // Never connected or written; no SIGPIPE either way.
+        var noSignal: Int32 = 1
+        _ = setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
@@ -154,7 +158,7 @@ public actor EngineNetworkAccess {
             // task-owner: one hop onto the sidecar actor per path update; it only sends SIGHUP
             Task { await sidecar.refreshNetworkListeners() }
         }
-        monitor.start(queue: DispatchQueue(label: "com.cmuxterm.next.engine-network"))
+        monitor.start(queue: DispatchQueue(label: "com.cmuxterm.next.engine-network", qos: .utility))
     }
 
     deinit {
