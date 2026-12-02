@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cmux_process::{Command, Stdio};
@@ -49,83 +49,10 @@ pub fn git() -> Command {
     isolated(Command::new("git"))
 }
 
-fn executable_on_path_in(name: &str, path_env: Option<&std::ffi::OsStr>) -> bool {
-    let Some(path_env) = path_env else {
-        return false;
-    };
-    std::env::split_paths(path_env).any(|dir| {
-        let candidate = dir.join(name);
-        let Ok(meta) = std::fs::metadata(&candidate) else {
-            return false;
-        };
-        if !meta.is_file() {
-            return false;
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            meta.permissions().mode() & 0o111 != 0
-        }
-        #[cfg(not(unix))]
-        {
-            true
-        }
-    })
-}
-
-fn nice_available() -> bool {
-    static HAS_NICE: OnceLock<bool> = OnceLock::new();
-    *HAS_NICE.get_or_init(|| {
-        #[cfg(unix)]
-        {
-            executable_on_path_in("nice", std::env::var_os("PATH").as_deref())
-        }
-        #[cfg(not(unix))]
-        {
-            false
-        }
-    })
-}
-
-fn ionice_available() -> bool {
-    static HAS_IONICE: OnceLock<bool> = OnceLock::new();
-    *HAS_IONICE.get_or_init(|| {
-        #[cfg(target_os = "linux")]
-        {
-            executable_on_path_in("ionice", std::env::var_os("PATH").as_deref())
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            false
-        }
-    })
-}
-
-fn low_priority_git_with(has_nice: bool, has_ionice: bool) -> Command {
-    let cmd = if has_nice {
-        let mut c = Command::new("nice");
-        c.args(["-n", "19"]);
-        if has_ionice {
-            c.args(["ionice", "-c", "2", "-n", "7"]);
-        }
-        c.arg("git");
-        c
-    } else if has_ionice {
-        let mut c = Command::new("ionice");
-        c.args(["-c", "2", "-n", "7", "git"]);
-        c
-    } else {
-        Command::new("git")
-    };
-    isolated(cmd)
-}
-
-/// `git` under `nice -n 19` (plus `ionice -c 2 -n 7` on Linux when `ionice` is on `PATH`):
-/// background work yields CPU and disk to clones and the chats on the machine (`exec` chains, so
-/// a timeout's kill still reaches git). macOS and minimal containers ship no `ionice`, so
-/// wrapping unconditionally in `ionice` fails every background fill and repack with exit 127.
+/// `git` under `nice -n 19` (plus `ionice -c 2 -n 7` on Linux when present): background work yields
+/// CPU and disk to clones and chats (`exec` chains, so a timeout's kill still reaches git).
 fn low_priority_git() -> Command {
-    low_priority_git_with(nice_available(), ionice_available())
+    isolated(crate::low_priority::command())
 }
 
 fn isolated(mut cmd: Command) -> Command {
@@ -886,7 +813,7 @@ impl Mirrors {
     }
 
     /// One background full fill of the mirror from upstream at the lowest CPU and I/O priority
-    /// (`nice -n 19`, plus `ionice -c 2 -n 7` when present), bounded by `FILL_TIMEOUT`, at most one per mirror and
+    /// (`nice -n 19`, `ionice -c 2 -n 7`), bounded by `FILL_TIMEOUT`, at most one per mirror and
     /// one start per `FILL_RETRY`. Resumable: the fill negotiates from every pack the mirror
     /// already kept or fetched, so a cut fill's next start fetches only what is still missing.
     /// The clone that asked never waits on it.
@@ -1630,63 +1557,5 @@ mod tests {
         .await;
         assert_eq!(got.err().as_deref(), Some("under the floor"));
         assert!(started.elapsed() < Duration::from_secs(10));
-    }
-
-    #[tokio::test]
-    async fn low_priority_git_runs_with_and_without_ionice() {
-        for (label, mut cmd) in [
-            ("detected", low_priority_git()),
-            ("nice-only", low_priority_git_with(true, false)),
-            ("bare-git", low_priority_git_with(false, false)),
-        ] {
-            cmd.arg("--version");
-            let ran = run(cmd, None, SHORT_TIMEOUT).await.expect(label);
-            assert!(
-                ran.success,
-                "{label} failed ({}): {}",
-                ran.status,
-                String::from_utf8_lossy(&ran.stderr)
-            );
-            assert!(
-                String::from_utf8_lossy(&ran.stdout).contains("git version"),
-                "{label} stdout: {}",
-                String::from_utf8_lossy(&ran.stdout)
-            );
-        }
-    }
-
-    #[test]
-    fn executable_on_path_in_checks_exec_bit_and_missing_dirs() {
-        let dir = tempfile::tempdir().unwrap();
-        let non_exec = dir.path().join("noexec-tool");
-        std::fs::write(
-            &non_exec,
-            b"#!/bin/sh
-",
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&non_exec, std::fs::Permissions::from_mode(0o644)).unwrap();
-        }
-        let exec = dir.path().join("exec-tool");
-        std::fs::write(
-            &exec,
-            b"#!/bin/sh
-",
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&exec, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        let path = std::ffi::OsString::from(dir.path().as_os_str());
-        assert!(!executable_on_path_in("missing-tool", Some(path.as_os_str())));
-        assert!(!executable_on_path_in("exec-tool", None));
-        #[cfg(unix)]
-        assert!(!executable_on_path_in("noexec-tool", Some(path.as_os_str())));
-        assert!(executable_on_path_in("exec-tool", Some(path.as_os_str())));
     }
 }
