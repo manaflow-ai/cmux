@@ -25,6 +25,7 @@ wait_mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wait_mod)
 
 JOB = "cmux-next fast gates / compile (changed cmux-tui crates)"
+WAIT_STEP = "Wait for an older run's compile of this head"
 
 
 def api(runs, jobs, job_states=None):
@@ -72,12 +73,13 @@ class InFlightTest(unittest.TestCase):
         primary = completed_step("Compile the changed cmux-tui crates and their dependents", "success")
         jobs = {
             10: [running_job(100, primary)],
-            11: [running_job(110, {"name": wait_mod.WAIT_STEP, "status": "in_progress"})],
+            11: [running_job(110, {"name": WAIT_STEP, "status": "in_progress"})],
             12: [running_job(120, primary, completed_step("Finish the compile at -j1 after a memory kill", "failure"))],
             13: [running_job(130, primary, completed_step(wait_mod.LAST_RECEIPT_STEP, "success"))],
         }
         get, _ = api(runs, jobs)
-        self.assertEqual([job["id"] for job in wait_mod.in_flight("o/r", "a" * 40, 20, wait_mod.JOB, get)], [100])
+        # An in-progress wait step can still be inspecting peers before compiling.
+        self.assertEqual([job["id"] for job in wait_mod.in_flight("o/r", "a" * 40, 20, wait_mod.JOB, get)], [100, 110])
 
 
 class WaitTest(unittest.TestCase):
@@ -117,7 +119,7 @@ class WorkflowTest(unittest.TestCase):
         job = doc["jobs"]["compile-rust"]
         steps = job["steps"]
         names = [s.get("name") for s in steps]
-        at = names.index(wait_mod.WAIT_STEP)
+        at = names.index(WAIT_STEP)
         self.assertLess(at, names.index("Reuse a green compile of this merged tree"))
         compile_names = {s["name"] for s in steps if s.get("id") in {"compile", "compile-serial"}}
         self.assertEqual(compile_names, wait_mod.COMPILE_STEPS)

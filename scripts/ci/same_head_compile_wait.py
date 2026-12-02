@@ -8,11 +8,10 @@ the push run had saved one, missed, and compiled the same crates a second time: 
 landing tier's next job, waited behind the second compile (the head landable at 41 min instead of about 22).
 
 So before the job keys and looks up its result, this finds the same job of an OLDER run on the same head that is
-still producing a result and waits for it to publish (bounded). A job already waiting on another compile is not
-a producer. Stop when the compile fails or the receipt step finishes, even while the job is still cleaning up.
-The lookup after the wait still verifies the green result's key; a miss compiles as before.
-Only an older run is waited for, so two runs never wait on each other. A failed read is no wait. pr_router.py's same-head rule (and
-same_head_job.py) keep a job off only after an earlier run at the head FINISHED green; this is the in-flight case.
+still producing a result and waits for it to publish (bounded). Stop when the compile fails or the receipt
+step finishes, even while the job is still cleaning up. The lookup after the wait verifies the result's key
+and compiles on a miss. Only older runs are eligible, so two runs never wait on each other. A failed read is
+no wait. The completed-job checks in pr_router.py and same_head_job.py reuse earlier green runs at the head.
 
     same_head_compile_wait.py --repo OWNER/NAME --sha HEAD_SHA --run-id RUN_ID [--job-suffix NAME]
                               [--max-wait SECONDS] [--interval SECONDS]
@@ -37,7 +36,6 @@ import gh_http  # noqa: E402
 
 JOB = "compile (changed cmux-tui crates)"
 API = "https://api.github.com"
-WAIT_STEP = "Wait for an older run's compile of this head"
 COMPILE_STEPS = {
     "Compile the changed cmux-tui crates and their dependents",
     "Finish the compile at -j1 after a memory kill",
@@ -68,8 +66,6 @@ def producer_stop(job: dict | None) -> str:
         return job.get("conclusion") or "completed"
     for step in job.get("steps") or []:
         name = step.get("name")
-        if name == WAIT_STEP and step.get("status") == "in_progress":
-            return "waiting on another compile"
         if step.get("status") != "completed":
             continue
         conclusion = step.get("conclusion")
