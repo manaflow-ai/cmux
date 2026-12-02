@@ -79,7 +79,10 @@ def red_fix_pairs(root: Path, ref: str, since: str, pattern: str) -> list[tuple[
     for fix in fixes:
         message = git(root, "show", "-s", "--format=%B", fix)
         own = re.findall(r"\(#(\d+)\)", message.splitlines()[0])
-        for number in dict.fromkeys(re.findall(r"#(\d+)", message)):
+        numbers = list(dict.fromkeys(re.findall(r"#(\d+)", message)))
+        if len(numbers) > 6:
+            continue  # a sweep message names many PRs: which one broke which suite is unknowable
+        for number in numbers:
             if number in own:
                 continue
             # The squash commit whose subject ends in (#N); a message that only

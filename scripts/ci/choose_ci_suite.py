@@ -334,6 +334,9 @@ def reverse_unit_selectors(
         return []
 
 
+SWEEP_APP_FILES = 8
+
+
 def reverse_unsure_names(root: Path, paths: Iterable[str] | None, app_diff: str | None) -> list[str]:
     """Changed names the reverse search gave up on because too many tests mention them.
 
@@ -347,8 +350,12 @@ def reverse_unsure_names(root: Path, paths: Iterable[str] | None, app_diff: str 
     try:
         import reverse_test_impact as reverse
 
-        if not any(reverse.is_app_path(path.strip()) for path in paths):
+        app_files = [path for path in paths if reverse.is_app_path(path.strip()) or path.strip().startswith("CLI/")]
+        if not app_files:
             return []
+        if len(app_files) > SWEEP_APP_FILES:
+            # A sweep reaches behavior no name search follows (replayed misses: 11 to 29 files).
+            return [f"{len(app_files)} app files (more than {SWEEP_APP_FILES})"]
         selection = reverse.select(reverse.read_root(root), app_diff)
         return [f"{reverse.seed_label(seed)} ({reason})" for seed, reason in selection.dropped if reason.startswith("hot")]
     except Exception as error:  # unsure means more tests, never fewer
