@@ -159,6 +159,12 @@ pub(super) fn gate(inputs: &Gate<'_>) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// A refusal of [`gate`] that holds for this process's whole life: its bundle, build stamp, session and environment
+/// never change while it runs (red stub).
+pub(super) fn lasting_refusal(_inputs: &Gate<'_>) -> Option<&'static str> {
+    None
+}
+
 /// The commit a check takes, or why it takes none.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Look {
