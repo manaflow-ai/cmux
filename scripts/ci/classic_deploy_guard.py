@@ -34,9 +34,10 @@ newer than the green baseline, the green baseline stays. Only the push run reads
 Vercel token, since a commit live on cmux.com has not shipped to the docs projects, and judges from its own last
 green docs-channels run (`--baseline-workflow`), which the push run's live skip cannot move. Anyone who can set it
 can deploy production directly, so trusting it grants nothing new; it also means a hand deploy of a main commit
-approves every commit up to it. While the live commit's own push run has not finished (it may still refuse it),
-the green baseline stays. Accepted trade-off: a refused commit whose deploy went live before the cancel step
-reached it passes the next push unless production is rolled back first (the cancel step's failure says so).
+approves every commit up to it (a CLI deploy names its checkout's commit, prebuilt or not). While the live
+commit's own push run has not finished (it may still refuse it), the green baseline stays. Accepted trade-off: a
+refused commit whose deploy went live before the cancel step reached it passes the next push unless production is
+rolled back first (the cancel step's failure says so).
 
 A push that does not contain the baseline (a history rewrite) is refused, since its commits cannot all be listed.
 
@@ -361,6 +362,17 @@ class GitFiles:
         return [line for line in out.splitlines() if line]
 
 
+def deployment_commit(deployment: dict) -> str | None:
+    """The commit a Vercel deployment names: githubCommitSha from the Git integration, or gitCommitSha from
+    `vercel deploy` run in a checkout (the CLI sets only that one). The first well-formed one wins."""
+    meta = deployment.get("meta") or {}
+    for key in ("githubCommitSha", "gitCommitSha"):
+        sha = str(meta.get(key) or "")
+        if re.fullmatch(r"[0-9a-f]{40}", sha):
+            return sha
+    return None
+
+
 def live_production_sha(config: dict, token: str, team: str,
                         request: Callable[..., object] | None = None) -> str | None:
     """The commit the production domain serves now (its READY production deployment), or None."""
@@ -379,8 +391,7 @@ def live_production_sha(config: dict, token: str, team: str,
     meta = live.get("meta") or {}
     if any(str(meta.get(key, "")).lower() in ("1", "true") for key in ("gitDirty", "githubCommitDirty")):
         return None  # deployed from an edited tree: it does not serve the commit it names
-    sha = str(meta.get("githubCommitSha") or "")
-    return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
+    return deployment_commit(live)
 
 
 def _no_wait(seconds: float) -> None:
@@ -426,7 +437,7 @@ def cancel_deploy(config: dict, sha: str, token: str, team: str, wait_s: float, 
     while True:
         listed = request(f"{VERCEL_API}/v6/deployments?{query}", token, accept="application/json")
         deployments = [d for d in (listed or {}).get("deployments", [])
-                       if (d.get("meta") or {}).get("githubCommitSha") == sha]
+                       if deployment_commit(d) == sha]
         live = [d for d in deployments if (d.get("state") or d.get("readyState")) == "READY"]
         pending = [d for d in deployments if (d.get("state") or d.get("readyState")) in CANCELLABLE]
         for d in pending:
