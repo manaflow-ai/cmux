@@ -3,12 +3,7 @@ import { useRef } from "react";
 import { type DeferredDiffReason } from "../deferred-diffs";
 import { fileName, fileStats, type DiffItem } from "../diff-stream";
 import { DiffHeaderMetadata } from "../diff-metadata";
-import {
-  HEADER_DRAG_THRESHOLD_PX,
-  isHeaderToggleKey,
-  shouldToggleFromHeaderClick,
-  type HeaderPress,
-} from "../file-header-toggle";
+import { HEADER_DRAG_THRESHOLD_PX, shouldToggleFromHeaderClick, type HeaderPress } from "../file-header-toggle";
 import { FileIcon } from "../file-icons";
 import { diffStatParts } from "../file-tree-stats";
 import { Icon } from "../icons";
@@ -168,19 +163,18 @@ export function FileHeader({
     </>
   );
   return (
-    // The bar holds its own buttons (Viewed, Load diff), which a <button>
-    // cannot contain, so the toggle is a focusable element with the button role.
+    // The bar holds its own buttons (open file, Stage, Revert, the "..." menu, Viewed, Load diff). A click on
+    // the bar toggles the file, but the bar has no button role: WebKit makes a role="button"'s children
+    // presentational, so every one of those buttons was missing from the accessibility tree (VoiceOver,
+    // and the feature-flow walk's "0 elements match AXButton 'More actions for'"). The caret is the
+    // toggle a keyboard or assistive technology reaches.
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div
       className="file-header ui-reveal-host"
       data-reveal-overlap=""
       data-viewed-state={viewedState}
       data-collapsed={collapsed}
       data-change-type={fileDiff.type}
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
-      role="button"
-      tabIndex={0}
-      aria-expanded={!collapsed}
-      aria-label={caretLabel}
       onMouseDown={(event) => {
         press.current = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
       }}
@@ -188,12 +182,6 @@ export function FileHeader({
         const start = press.current;
         press.current = null;
         if (shouldToggleFromHeaderClick(event, start)) {
-          onToggleCollapsed();
-        }
-      }}
-      onKeyDown={(event) => {
-        if (isHeaderToggleKey(event)) {
-          event.preventDefault();
           onToggleCollapsed();
         }
       }}
@@ -238,9 +226,18 @@ export function FileHeader({
           <span className="file-header-name">{baseName}</span>
         )}
       </span>
-      <span className="file-header-caret" aria-hidden="true">
+      <button
+        type="button"
+        className="file-header-caret"
+        aria-expanded={!collapsed}
+        aria-label={caretLabel}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggleCollapsed();
+        }}
+      >
         <Icon name="chevronDown" />
-      </span>
+      </button>
       <span className="file-header-spacer" />
       {/* The bar's buttons lie over the end of the path, in a zero-width slot of their own (only a
           viewed file's eye keeps a slot): they take no width the path could use (Leo, 2026-11-24). */}
