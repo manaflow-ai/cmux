@@ -94,6 +94,18 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     var followsBottom: () -> Bool = { true }
     /// Rows measured by a cell (tests and the rig's log).
     private(set) var measurements = 0
+    /// The list (PagedList) this layout lays out for: told every size a cell gave and every offset
+    /// move for a row above the reader, so its shift measure tells them from a scroll.
+    weak var link: PagedListEngineLink?
+    /// The rows the list gives next (`ChatTranscriptList.reload`), installed when it applies them.
+    var staged: [Item]?
+
+    /// Installs the staged rows (``PagedListRowEngine/willApply()``).
+    func installStaged() {
+        guard let staged else { return }
+        self.staged = nil
+        setItems(staged)
+    }
 
     // MARK: Rows
 
@@ -397,10 +409,12 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         let delta = preferred.size.height - heights[row]
         heights[row] = preferred.size.height
         markDirty(row)
+        link?.sized(original, preferred.size.height)
         // A row above what the reader sees grew or shrank: keep what they see in place.
         let visibleTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         if !followsBottom(), row < tops.count, tops[row] + heights[row] - delta <= visibleTop {
             context.contentOffsetAdjustment = CGPoint(x: 0, y: delta)
+            link?.corrected(delta, original)
         }
         return context
     }
@@ -432,40 +446,16 @@ final class ChatRowAttributes: UICollectionViewLayoutAttributes {
     }
 }
 
-/// The transcript's collection view: reports each finished layout pass, where the
-/// controller places the content against the composer (rows measured in that pass
-/// changed the content height).
-@MainActor
-final class ChatTranscriptCollectionView: UICollectionView {
-    var didLayout: (() -> Void)?
+/// The transcript's collection view: PagedList's (`PagedListEngineList`), which keeps the reader in
+/// place and reads older pages ahead of them; its `edgeTopInset` is the header's bottom for the
+/// system's top edge effect.
+typealias ChatTranscriptCollectionView = PagedListCollectionView
 
-    /// Content insets are manual; the system top edge effect needs the same top
-    /// boundary as the transcript content, even when the workspace host consumes
-    /// the UIKit safe area.
-    var edgeTopInset: CGFloat = 0 {
-        didSet {
-            if edgeTopInset != oldValue { safeAreaInsetsDidChange() }
-        }
-    }
-
-    override var safeAreaInsets: UIEdgeInsets {
-        var insets = super.safeAreaInsets
-        insets.top = max(insets.top, edgeTopInset)
-        return insets
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        didLayout?()
-        // A composer can be ready while the transcript is still empty. Mark the
-        // first frame with an actual visible transcript cell instead.
-        if visibleCells.contains(where: { cell in
-            guard cell is ChatRowCell || cell is ChatNativeRowCell else { return false }
-            return !cell.isHidden && cell.bounds.width > 0 && cell.bounds.height > 0
-        }) {
-            LaunchMarks.shared.markNextFrame("chat_first_row_frame")
-        }
-    }
+/// A transcript row as PagedList's list holds it: its id, and a stamp that changes when the row is
+/// to be drawn again (its content changed, or it was forced).
+struct ChatTranscriptRowItem: Identifiable, Equatable, Sendable {
+    let id: String
+    let stamp: Int
 }
 
 /// A transcript row's cell: SwiftUI content (`ChatRowView`) that measures its own height.
@@ -563,17 +553,29 @@ enum ChatRowCost {
 /// (`ChatTranscriptBuilder`), a diffable snapshot of stable row ids, and a reconfigure of
 /// only the rows whose content changed (the streaming block, a finished tool call).
 @MainActor
-final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
+final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching, PagedListRowEngine {
     private static let launchLog = Logger(subsystem: "dev.cmux.mobile", category: "timing")
-    let collectionView: ChatTranscriptCollectionView
+    /// PagedList's list under the transcript (`.up`): the snapshot, the reader kept in place through
+    /// pages, live rows and rows that change height above them, the older page read ahead, rows that
+    /// arrive while the reader is away counted. This list is its row engine: its layout and cells.
+    private(set) var paged: PagedListEngineList<ChatTranscriptRowItem>!
+    var collectionView: ChatTranscriptCollectionView { paged.collectionView }
     let layout: ChatTranscriptLayout
+    var pagedLayout: UICollectionViewLayout { layout }
     private(set) var store: AgentChatStore
     let surface: AgentChatSurface
     /// What the list shows: the store's turns, or a subagent's transcript.
     private(set) var source: ChatTranscriptSource
     var context: ChatRowContext { lookup.context }
     private(set) var builder: ChatTranscriptBuilder
-    private let dataSource: UICollectionViewDiffableDataSource<Int, String>
+    private let hosted: ChatHostedRegistrations
+    /// Each row's draw stamp (``ChatTranscriptRowItem``).
+    private var stamps: [String: Int] = [:]
+    /// What the next apply does for rows whose content changed (``redraw(_:)``).
+    private var pendingRedraw = PagedListRedraw<String>()
+    private var pendingInPlace: [String] = []
+    /// The layout pass's hook for the host (the chat's dock, the subagent host).
+    var didLayout: (() -> Void)?
     /// The rows by id and their environment, for the cells.
     private let lookup: ChatRowLookup
     private var rows: [String: ChatRow] {
@@ -628,7 +630,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The main actor's time in `reload`, in all (the scroll-up bench, `chat_scroll_fill_ui`: a
     /// page that lands between two frames costs the frame after it).
     private(set) var reloadTime: Duration = .zero
-    /// Older history is read ahead as the reader scrolls (`readAheadIfNear`). Off, only the oldest
+    /// Older history is read ahead as the reader scrolls (PagedList's `loadMore`). Off, only the oldest
     /// row coming into view asks (`willDisplay`): the trigger before the read-ahead, which the
     /// scroll-up bench measures as its before.
     var readsAhead = true
@@ -638,8 +640,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private(set) var rowsWeighed = 0
     /// Rows offered to the warm-up (tests: once each, not every row on every reload).
     private(set) var warmUpOffers = 0
-    /// Snapshot applies by `reload` (tests: a token whose rows keep their ids applies none).
-    private(set) var snapshotApplies = 0
+    /// Snapshot applies (tests: a token whose rows keep their ids applies none).
+    var snapshotApplies: Int { paged.snapshotApplies }
     /// Native layouts made on the main thread (tests: none for a streaming row off screen).
     var layoutsMadeNow: Int { lookup.layouts.madeNow }
     /// Native layouts made off the main thread, wanted or not when they landed (tests, the resize bench).
@@ -663,19 +665,20 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let layout = ChatTranscriptLayout()
         self.layout = layout
         lookup.layout = layout
-        let collectionView = ChatTranscriptCollectionView(frame: .zero, collectionViewLayout: layout)
-        self.collectionView = collectionView
         // Native rows (markdown blocks, the session line) are UIKit cells laid out off the main
         // thread. The rest keep SwiftUI, in one reuse pool per kind, so a reused cell's SwiftUI
         // tree is updated in place instead of built again.
-        let hosted = ChatHostedRegistrations(lookup: lookup)
-        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { [lookup] view, indexPath, id in
-            if lookup.isNative(id) { return hosted.dequeueNative(view, indexPath, id) }
-            return hosted.dequeue(view, indexPath, id)
-        }
+        hosted = ChatHostedRegistrations(lookup: lookup)
         super.init()
+        paged = PagedListEngineList(direction: .up, engine: self)
+        let collectionView = paged.collectionView
+        paged.delegate = self
+        paged.follows = { [weak surface] in surface?.following ?? true }
+        // The store reads one more page ahead of this (`AgentChatStore.readAheadScreens`).
+        paged.readAheadScreens = CGFloat(AgentChatStore.readAheadScreens)
+        paged.loadMore = { [weak self] in self?.loadOlder() }
+        collectionView.onLayout = { [weak self] in self?.laidOut() }
         lookup.showAll = { [weak self] id in self?.showAll(id) }
-        collectionView.prefetchDataSource = self
         layout.followsBottom = { [weak surface] in surface?.following ?? true }
         layout.measuresSettle = { [weak self] item in self?.measureSettles(item) ?? true }
         if heightMemory != nil {
@@ -694,7 +697,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         #endif
         collectionView.backgroundColor = .clear
-        collectionView.delegate = self
+        // A tap on the status bar goes to the transcript's top, as before PagedList (an `.up` list's
+        // default goes nowhere).
+        collectionView.scrollsToTop = true
         collectionView.selfSizingInvalidation = .enabledIncludingConstraints
         collectionView.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (_: ChatTranscriptCollectionView, _: UITraitCollection) in
             self?.layout.forgetHeights()
@@ -734,12 +739,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        let shownID = dataSource.itemIdentifier(for: indexPath)
+        let shownID = paged.rowID(at: indexPath)
         // A cell made ahead (prefetched) before its row changed shows the row as it is now.
         if let id = shownID, lookup.stale.contains(id) { redraw(cell, id) }
         // The oldest turn shown came into view (the reader scrolled up, or the first page is
-        // shorter than the screen): read the page before it. The list keeps the reader's rows
-        // in place as it lands (`reload`'s anchor).
+        // shorter than the screen): read the page before it. PagedList keeps the reader's rows
+        // in place as it lands.
         if shownID == "session-start", source.pagesHistory, store.hasEarlierHistory { store.loadEarlier() }
         // A subagent's oldest row in memory came into view: its newest page on disk comes back.
         if indexPath.item == 0, let earlier = source.earlier, earlier.canLoad() { earlier.load() }
@@ -755,26 +760,30 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         scrollDelegate?.scrollViewDidScroll?(scrollView)
-        readAheadIfNear()
     }
 
-    /// Older history is read well before the top shows: within `AgentChatStore.readAheadScreens`
-    /// screens of the oldest row, on every scroll step and after every reload (a page that
-    /// landed and still leaves the reader near the top asks for the next). The source holds one
-    /// more page ahead, so a fling up meets rows, never an empty top. Not on the tab grid's
-    /// card, which holds its transcript.
-    private func readAheadIfNear() {
-        // A subagent's window reads its pages off disk the same way (`SubagentWindow`).
-        if readsAhead, loaded, !surface.holdsTranscript, let earlier = source.earlier, earlier.canLoad() {
-            let screensAbove = collectionView.pagedScreensToEdge(.up)
-            if screensAbove.isFinite, screensAbove < AgentChatStore.readAheadScreens { earlier.load() }
+    /// The older edge's state for PagedList: `.more` while older history waits (on the Mac, on
+    /// disk, or a subagent's on disk) and the list reads ahead, `.loading` while a page is on its
+    /// way, `.end` otherwise. The tab grid's card holds its transcript: it reads nothing.
+    private var olderEdge: PagedListEdge {
+        guard readsAhead, !surface.holdsTranscript else { return .end }
+        if let earlier = source.earlier { return earlier.canLoad() ? .more : .end }
+        guard source.pagesHistory, store.hasEarlierHistory else { return .end }
+        return store.isLoadingEarlier ? .loading : .more
+    }
+
+    /// PagedList asks for the older page: the reader is within `AgentChatStore.readAheadScreens`
+    /// screens of the oldest row (on every scroll step and after every update, so a page that
+    /// landed and still leaves the reader near the top asks for the next). The source holds one more
+    /// page ahead, so a fling up meets rows, never an empty top.
+    private func loadOlder() {
+        guard loaded, olderEdge == .more else { return }
+        // A subagent's window reads its pages off disk (`SubagentWindow`).
+        if let earlier = source.earlier {
+            earlier.load()
             return
         }
-        guard readsAhead, source.pagesHistory, loaded, !surface.holdsTranscript, store.hasEarlierHistory, !store.isLoadingEarlier else { return }
-        // The shared paged-list measure (`PagedList`'s `.up` edge): screens of history above the reader.
-        let screensAbove = collectionView.pagedScreensToEdge(.up)
-        guard screensAbove.isFinite else { return }
-        store.readAhead(screensAbove: screensAbove)
+        store.loadEarlier()
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { scrollDelegate?.scrollViewWillBeginDragging?(scrollView) }
@@ -815,7 +824,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     // MARK: Native rows
 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-        let ids = indexPaths.compactMap { dataSource.itemIdentifier(for: $0) }
+        let ids = indexPaths.compactMap { paged.rowID(at: $0) }
         prepare(ids, urgent: true)
     }
 
@@ -1054,7 +1063,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var onScreen: Set<String>?
         func streamsOffScreen(_ row: ChatRow) -> Bool {
             guard loaded, row.turnID == runningTurn, !surface.following else { return false }
-            if onScreen == nil { onScreen = Set(collectionView.indexPathsForVisibleItems.compactMap { dataSource.itemIdentifier(for: $0) }) }
+            if onScreen == nil { onScreen = Set(collectionView.indexPathsForVisibleItems.compactMap { paged.rowID(at: $0) }) }
             return onScreen?.contains(row.id) == false
         }
         var missing: [String] = []
@@ -1178,8 +1187,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         applies += 1
         lastReconfigured = changed.count
-        let anchor = surface.following || !loaded ? nil : layout.firstRow(below: collectionView.contentOffset.y + collectionView.adjustedContentInset.top)
-        layout.setItems(items)
         // A row whose cell type changes (native and SwiftUI) is reloaded; reconfiguring one
         // must dequeue the same cell type.
         var reconfigure: [String] = []
@@ -1195,43 +1202,34 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             // and SwiftUI, or a streaming block that became a list) is reloaded.
             if let was = lookup.shownPool[id], was != lookup.pool(for: id) { reloadIDs.append(id) } else { reconfigure.append(id) }
         }
-        if ids != shownIDs {
-            var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
-            snapshot.appendSections([0])
-            snapshot.appendItems(ids)
-            // Only rows in both the old and the new snapshot: a reconfigure or reload of one the new
-            // snapshot leaves out traps. `session-start` is the first turn's row, so when an older
-            // page lands it moves into that page's first turn, which may be held until its rows are
-            // laid out (`holdable`): it was shown and changed, and is not in `ids` this time.
-            let both = Set(shownIDs).intersection(ids)
-            snapshot.reconfigureItems(reconfigure.filter { both.contains($0) })
-            snapshot.reloadItems(reloadIDs.filter { both.contains($0) })
-            shownIDs = ids
-            snapshotApplies += 1
-            dataSource.apply(snapshot, animatingDifferences: false)
-        } else if !changed.isEmpty, reloadIDs.isEmpty, reconfigure.allSatisfy(redrawsInPlace) {
+        // Each changed row gets a new stamp: PagedList sees it as changed and asks `redraw` what to do.
+        for id in changed { stamps[id, default: 0] &+= 1 }
+        if ids == shownIDs, !changed.isEmpty, reloadIDs.isEmpty, reconfigure.allSatisfy(redrawsInPlace) {
             // The same rows, only content changed (a streamed token): the cell on screen for each
-            // is drawn again in place, and a row with none is drawn when it comes into view
-            // (`willDisplay` draws again a cell made ahead for its old state). A snapshot apply here
-            // ran UIKit's batch update over every visible cell on every token, the changed row on
-            // screen or not.
-            for id in reconfigure {
-                lookup.stale.insert(id)
-                if let cell = cell(for: id) { redraw(cell, id) }
-            }
-            layout.invalidateLayout()
-        } else if !changed.isEmpty {
-            var snapshot = dataSource.snapshot()
-            snapshot.reconfigureItems(reconfigure)
-            snapshot.reloadItems(reloadIDs)
-            snapshotApplies += 1
-            dataSource.apply(snapshot, animatingDifferences: false)
+            // is drawn again in place once the layout has the new items (`willApply`), and a row with
+            // none is drawn when it comes into view (`willDisplay` draws again a cell made ahead for
+            // its old state). A snapshot apply here ran UIKit's batch update over every visible cell
+            // on every token, the changed row on screen or not.
+            pendingRedraw = .inPlace
+            pendingInPlace = reconfigure
         } else {
+            pendingRedraw = PagedListRedraw(reconfigure: reconfigure, reload: reloadIDs)
+            pendingInPlace = []
+        }
+        shownIDs = ids
+        // PagedList keeps a reader away from the newest row in place through the rows that came, went
+        // or changed height above them (its anchor, taken before the layout takes `items`).
+        layout.staged = items
+        paged.update(items: ids.map { ChatTranscriptRowItem(id: $0, stamp: stamps[$0] ?? 0) }, edge: olderEdge)
+        if layout.staged != nil {
+            // Nothing PagedList shows changed (a native layout landed with the row's real height):
+            // the layout takes the items, and the next pass keeps the reader where they were.
+            layout.installStaged()
             layout.invalidateLayout()
         }
-        // Rows inserted or resized above a reader scrolled up do not move what they read.
-        if let anchor, let top = layout.top(of: anchor.id), abs(top - anchor.top) > 0.5 {
-            collectionView.contentOffset.y += top - anchor.top
+        if !pendingInPlace.isEmpty {
+            // PagedList applied nothing for them (no change it saw): drawn here all the same.
+            willApply()
         }
         loaded = true
         // Launch to the chat's latest output on screen (LaunchMarks `chat_latest_output_frame`): the
@@ -1261,10 +1259,58 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         reflowShown = []
         queueWarmUp(weighed)
         spillIfResting()
-        // After the layout pass that places what this reload put in.
-        if (source.pagesHistory && store.hasEarlierHistory && !store.isLoadingEarlier) || source.earlier?.canLoad() == true {
-            Task { @MainActor [weak self] in self?.readAheadIfNear() }
+    }
+
+    /// The host moved the rows on purpose (the keyboard, a jump, Find, its first placement): the
+    /// reader's place is kept from where they are now.
+    func readerMoved() { paged.readerMoved() }
+
+    /// While set (a disclosure's line held as its body opens), the host moves the rows and no place
+    /// is kept; cleared, it is taken where they are.
+    var holdsPlace: Bool {
+        get { paged.holdsPlace }
+        set { paged.holdsPlace = newValue }
+    }
+
+    /// Rows that arrived at the newest end while the reader was away, and whether they are away.
+    var newest: PagedListNewest { paged.newest }
+
+    /// After each layout pass: the host's hook, then the first frame with a transcript row on it.
+    private func laidOut() {
+        didLayout?()
+        // A composer can be ready while the transcript is still empty. Mark the first frame with an
+        // actual visible transcript cell instead.
+        if !LaunchMarks.shared.has("chat_first_row_frame"), collectionView.visibleCells.contains(where: { cell in
+            guard cell is ChatRowCell || cell is ChatNativeRowCell else { return false }
+            return !cell.isHidden && cell.bounds.width > 0 && cell.bounds.height > 0
+        }) {
+            LaunchMarks.shared.markNextFrame("chat_first_row_frame")
         }
+    }
+
+    // MARK: PagedList's row engine
+
+    func attach(_ link: PagedListEngineLink) {
+        layout.link = link
+    }
+
+    func cell(for id: String, at indexPath: IndexPath, in collectionView: UICollectionView) -> UICollectionViewCell {
+        if lookup.isNative(id) { return hosted.dequeueNative(collectionView, indexPath, id) }
+        return hosted.dequeue(collectionView, indexPath, id)
+    }
+
+    func willApply() {
+        layout.installStaged()
+        let inPlace = pendingInPlace
+        pendingInPlace = []
+        for id in inPlace {
+            lookup.stale.insert(id)
+            if let cell = cell(for: id) { redraw(cell, id) }
+        }
+    }
+
+    func redraw(_ changed: [String]) -> PagedListRedraw<String> {
+        pendingRedraw
     }
 
     /// A subagent frame row's generation: the same while its content is (negative, so never one
@@ -1318,7 +1364,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // Where the rows around the screen are before the spring (two screens each way).
         let around = collectionView.bounds.insetBy(dx: 0, dy: -2 * collectionView.bounds.height)
         layout.springFrom = Dictionary((layout.layoutAttributesForElements(in: around) ?? []).compactMap { attributes in
-            dataSource.itemIdentifier(for: attributes.indexPath).map { ($0, attributes.frame.minY) }
+            paged.rowID(at: attributes.indexPath).map { ($0, attributes.frame.minY) }
         }, uniquingKeysWith: { first, _ in first })
         var resized = false
         for case let cell as ChatRowCell in cells {
@@ -1360,7 +1406,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private var foldSprings = 0
 
     private func rowID(of cell: UICollectionViewCell) -> String? {
-        collectionView.indexPath(for: cell).flatMap { dataSource.itemIdentifier(for: $0) }
+        collectionView.indexPath(for: cell).flatMap { paged.rowID(at: $0) }
     }
 
     /// Whether a measurement of `item`'s row is of the state its item records
@@ -1394,12 +1440,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     func cell(for id: String) -> UICollectionViewCell? {
-        dataSource.indexPath(for: id).flatMap { collectionView.cellForItem(at: $0) }
+        paged.indexPath(of: id).flatMap { collectionView.cellForItem(at: $0) }
     }
 
     /// The rows whose cells are on screen, top first.
     var visibleRowIDs: [String] {
-        collectionView.indexPathsForVisibleItems.sorted().compactMap { dataSource.itemIdentifier(for: $0) }
+        collectionView.indexPathsForVisibleItems.sorted().compactMap { paged.rowID(at: $0) }
     }
 
     func row(_ id: String) -> ChatRow? { rows[id] }
@@ -1436,7 +1482,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private func probeRows() -> [(String, CGRect)] {
         let offset = collectionView.contentOffset
         return collectionView.indexPathsForVisibleItems.compactMap { indexPath in
-            guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath) else { return nil }
+            guard let id = paged.rowID(at: indexPath), let cell = collectionView.cellForItem(at: indexPath) else { return nil }
             return (id, cell.frame.offsetBy(dx: -offset.x, dy: -offset.y))
         }
     }
