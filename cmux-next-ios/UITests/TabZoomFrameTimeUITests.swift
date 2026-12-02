@@ -30,8 +30,7 @@ final class TabZoomFrameTimeUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
         app.launch()
 
-        // The terminal page is up when its composer is: the key row shows only over the
-        // soft keyboard (#53325), so it is not on screen here.
+        // The terminal page is up when its composer is.
         let field = app.textViews["terminal.composer.field"]
         XCTAssertTrue(field.waitForExistence(timeout: 30), "the terminal's composer\n\(app.debugDescription)")
         let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch

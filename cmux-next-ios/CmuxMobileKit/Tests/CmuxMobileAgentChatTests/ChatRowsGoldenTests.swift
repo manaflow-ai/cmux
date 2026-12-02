@@ -46,19 +46,19 @@ import UIKit
     }
 
     /// Each row the list shows: its id, its kind and a hash of what it holds (its text, a tool's name
-    /// and state, a fold's state, its gap) and of the text it draws that depends on time (a fold's
-    /// "Worked for …" line, a tool's duration), compared exactly. Left out of the first part only:
+    /// and state, its gap) and of the text it draws that depends on time (a tool's duration),
+    /// compared exactly. Left out of the first part only:
     /// the store stamps a tool call's start and end with the time it applied the record, and a
     /// thought gets a random id, both of which differ per run (the store has no clock seam).
     static func rows(_ list: ChatTranscriptList) -> String {
         shown(list).map { id in
             guard let row = list.row(id) else { return "\(id)|missing" }
             let held = withoutRunValues(String(reflecting: row.kind)) + " gap \(row.gap)"
-            return "\(id)|\(row.hostedReuseKey)|\(fnv(held + " drawn " + drawnTimes(row.kind)))"
+            return "\(withoutRunValues(id))|\(row.hostedReuseKey)|\(fnv(held + " drawn " + drawnTimes(row.kind)))"
         }.joined(separator: ";")
     }
 
-    /// The time-dependent text a row draws: a fold's line, a tool's or a group's duration.
+    /// The time-dependent text a row draws: a tool's or a group's duration.
     static func drawnTimes(_ kind: ChatRow.Kind) -> String {
         let wording = ToolWording()
         func time(_ calls: [ACPToolCall]) -> String {
@@ -67,7 +67,6 @@ import UIKit
             return wording.duration(seconds)
         }
         switch kind {
-        case .worked(let fold): return fold.label + " [" + fold.rows.map { drawnTimes($0.kind) }.joined(separator: ",") + "]"
         case .tool(let call): return time([call])
         case .toolGroup(let calls, _): return time(calls)
         default: return ""
@@ -114,12 +113,12 @@ import UIKit
     /// feat-cmux-next 0ddeae6e): fleet step bf7445f4 (cmux23), equal row for row to the seam's
     /// c45eb3c6 (an M4 Pro). The `actions` rows read again at 2ebc0c3f (fleet step 04658352,
     /// cmux9s), after the merge of feat-cmux-next 5700025e: an actions row holds its whole turn, and
-    /// `AgentTurn` gained `localSend` (#57933), nil on every turn here. The
-    /// `actions` rows read again when #56958's undo took `localKey` back out of `AgentTurn` (fleet
-    /// pr pipeline run 46256027817 at d18bac3322b5); ids, kinds and order unchanged.
-    /// The `actions` rows read again after the merge of feat-cmux-next 1101850a (pr pipeline ios fast
-    /// verdict job 141923324795 at faea9dd27f9e); ids, kinds and order unchanged.
-    /// Every other row, and every row's id, kind and order, is as it was at 0ddeae6e.
+    /// `AgentTurn` gained `localSend` (#57933) and `localKey` (#56958), nil on every turn here.
+    /// Every other row, and every row's id, kind and order, was as it was at 0ddeae6e. Read again on
+    /// 2026-11-28 after Aziz undid Leo's iPhone UI/UX PRs (cmux#66923): no "Worked for" fold
+    /// (#45282), so each turn's edit, thought and tool rows show in place of its `worked` row, and
+    /// the `actions` rows change with `AgentTurn` (no `localSend`, `localKey`). A thought's id is
+    /// random per run, so ids go through `withoutRunValues` like the rows' contents.
     static let golden: [String: String] = [
         "open": [
             "session-start|other|1c4218c70a24b51c",
@@ -132,7 +131,7 @@ import UIKit
             "m-m1#0|block|fdce16b5b0a09c17",
             "m-m1#1|block|a729456754b4ac01",
             "m-m1#2|block|2a80a48cdb204d7b",
-            "wk-t1|worked|892794efa0b3eb42",
+            "e-c1|edit|dabafd77786ea175",
             "a-t1|actions|2a41f28352166525",
             "u-t2|prompt|13af67ce73347557",
             "m-m2#0|block|6ff6902577470b91",
@@ -140,7 +139,8 @@ import UIKit
             "m-m2#2|block|1c3ed6bfe689c82f",
             "a-t2|actions|e7bd6006878a4a32",
             "u-t3|prompt|f5319198ea837374",
-            "wk-t3|worked|26a8ea390a4b8617",
+            "t-uuid|thought|5e36d51df2569806",
+            "c-c3a|tool|d52c467a58243bab",
             "x-t3|failed|85237c66ad111166",
             "u-t4|prompt|ef5c62eedfb47df7",
             "c-c4a|tool|2a0b043869026af4",
@@ -157,7 +157,7 @@ import UIKit
             "m-m1#0|block|fdce16b5b0a09c17",
             "m-m1#1|block|a729456754b4ac01",
             "m-m1#2|block|2a80a48cdb204d7b",
-            "wk-t1|worked|892794efa0b3eb42",
+            "e-c1|edit|dabafd77786ea175",
             "a-t1|actions|2a41f28352166525",
             "u-t2|prompt|13af67ce73347557",
             "m-m2#0|block|6ff6902577470b91",
@@ -165,7 +165,8 @@ import UIKit
             "m-m2#2|block|1c3ed6bfe689c82f",
             "a-t2|actions|e7bd6006878a4a32",
             "u-t3|prompt|f5319198ea837374",
-            "wk-t3|worked|26a8ea390a4b8617",
+            "t-uuid|thought|5e36d51df2569806",
+            "c-c3a|tool|d52c467a58243bab",
             "x-t3|failed|85237c66ad111166",
             "u-t4|prompt|ef5c62eedfb47df7",
             "c-c4a|tool|2a0b043869026af4",

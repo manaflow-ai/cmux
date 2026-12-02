@@ -92,6 +92,7 @@ use zeroize::Zeroizing;
 
 mod cursor_keychain;
 mod device_flow;
+pub(crate) use device_flow::pending;
 use device_flow::{device_stop_error, output_text};
 pub mod github;
 mod hot;

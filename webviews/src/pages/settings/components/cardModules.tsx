@@ -122,6 +122,8 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
           </>
         ),
     ),
+  accountDelete: () =>
+    import("./AccountDeleteCard").then(({ AccountDeleteCard }) => () => <AccountDeleteCard />),
   looksGallery: () =>
     import("./LooksGalleryCard").then(({ LooksGalleryCard }) => (_focus, _workspace, reveal) => (
       <LooksGalleryCard reveal={reveal} />

@@ -680,6 +680,14 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         composerText.value?.becomeFirstResponder()
     }
 
+    #if DEBUG
+    /// DEBUG: the open reply field (its capsule), for the list's frame recorder; nil when no reply is open.
+    var shownComposer: UIView? { composerMade && !composer.isHidden ? composer : nil }
+    #endif
+
+    /// The reply field has the keyboard.
+    var replyFocused: Bool { composerText.value?.isFirstResponder == true }
+
     private func applyFooter(_ layout: FeedRowLayout) {
         let styles = NativeTextStyles(category: traitCollection.preferredContentSizeCategory)
         let font = styles.font(.footnote)
@@ -1309,7 +1317,7 @@ final class FeedQuestionCardView: UIView, UITextFieldDelegate {
             let before = row.chosen
             self.onInput?(.click(row: row.row))
             // The selection haptic as a row's choice changes (QuestionCard's `.sensoryFeedback(.selection)`).
-            if before != row.chosen || !before { CmuxMobileTheme.standard.haptics.selectionChanged() }
+            if before != row.chosen || !before { UISelectionFeedbackGenerator().selectionChanged() }
         }, for: .touchUpInside)
         row.isHidden = true
         rows.append(row)
@@ -1369,7 +1377,7 @@ final class FeedQuestionCardView: UIView, UITextFieldDelegate {
             button.addAction(UIAction { [weak self, weak button] _ in
                 guard let self, let id = button?.actionID else { return }
                 if id == "answer" {
-                    CmuxMobileTheme.standard.haptics.impact(.light, intensity: 1)
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     self.onInput?(.submit)
                 } else {
                     self.onInput?(.nextItem)

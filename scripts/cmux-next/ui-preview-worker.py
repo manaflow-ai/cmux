@@ -106,6 +106,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = Path(__file__).resolve().parent
 SCHEMA_REQUEST = "ui-preview-request/v1"
@@ -234,6 +235,10 @@ SHALLOW_FETCH_SECONDS = 60  # a depth-1 fetch by id is about 1 s; past this the 
 SHALLOW_FETCH = os.environ.get("UI_PREVIEW_SHALLOW_FETCH", "1") != "0"
 COLD_BUILD_SECONDS = 45 * 60
 BUILD_SECONDS = 15 * 60
+# No index store: a preview build is never opened in an editor, and Apple clang 21 segfaults in the index writer
+# (ModuleMap::addHeader under writeUnitData) on swift-atomics' _AtomicsShims module, leaving a crash reproducer
+# (.c/.sh/.cache) in the account's TMPDIR on every look.
+SWIFT_BUILD_FLAGS = ("--disable-index-store",)
 SHOOT_SECONDS = 180
 # A peer's /shoot: its fetch, checkout, incremental build and shoot of one side (a cold build answers past it, and that
 # look names the timeout; the next push finds the Mac's .build warm).
@@ -1202,7 +1207,7 @@ class Worker:
     # The Swift shell.
     def shell_binary(self, product: str = SHELL_PRODUCT) -> Path:
         pkg = self.swift_tree / SHELL_PACKAGE
-        out = run(["swift", "build", "--product", product, "--show-bin-path"], cwd=pkg, timeout=120,
+        out = run(["swift", "build", *SWIFT_BUILD_FLAGS, "--product", product, "--show-bin-path"], cwd=pkg, timeout=120,
                   what="swift build --show-bin-path")
         return Path(out.strip().splitlines()[-1]) / product
 
@@ -1215,7 +1220,7 @@ class Worker:
             raise LookError(f"{SHELL_PACKAGE} has no {product} at this commit")
         if product in GHOSTTY_PRODUCTS:
             self.ensure_ghosttykit()
-        run(["swift", "build", "--product", product], cwd=pkg,
+        run(["swift", "build", *SWIFT_BUILD_FLAGS, "--product", product], cwd=pkg,
             timeout=COLD_BUILD_SECONDS if cold else BUILD_SECONDS, what=f"the {product} swift build")
 
     def ensure_ghosttykit(self) -> None:

@@ -180,13 +180,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
                        pinned: pinnedCount, columns: overviewColumns)
     }
 
-    /// The top bar's band: to the content inset with the bar expanded, to just under the
-    /// pill collapsed (the page's rows show from there, never under the glass).
-    private var topBandHeight: CGFloat {
-        if chrome.bar == .collapsed, !chrome.editing { return toolbarLayout.capsule.maxY + 4 }
-        return ToolbarLayout.barInset(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom)
-    }
-
     private var toolbarLayout: ToolbarLayout {
         ToolbarLayout.make(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard, bar: chrome.bar,
                            editing: chrome.editing, splitBack: activeTab?.navigation.canGoForward == true, labelWidth: 69,
@@ -249,7 +242,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var trackedScreen: some View {
         screen
         .onChange(of: size.width, initial: true) { _, w in zoomDriver.span = Double(w - overviewLayout.cardWidth) }
-        .onChange(of: GridShape(width: size.width, columns: overviewColumns)) { old, _ in keepGridPlace(from: old) }
         .onChange(of: overviewVisible) { _, visible in source.overviewVisibilityChanged(visible) }
         // Leaving the foreground cancels the touches without ending their
         // gestures: a swipe up left part-way would keep the bar untouchable.
@@ -325,17 +317,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 .frame(width: size.width, height: size.height)
             }
 
-            // A top bar is its own layer over the page: an opaque band from the screen's
-            // top to the bar's bottom edge (the pill's, collapsed), so scrolled rows never
-            // show between the status bar and the bar, nor under its glass (Leo,
-            // 2026-11-24: "fix the screens splitting between scrolling and whatnot").
-            if zoomState.phase != .overview, theme.metrics.barEdge == .top {
-                TopBarBand(height: topBandHeight, pageSize: size,
-                           ground: activeTab.flatMap { source.topBarGround(for: $0) }
-                               ?? AnyView(activeTab?.statusBarStyle == .lightContent ? Color.black : theme.colors.pageBackground))
-                    .opacity(1 - overviewShown)
-            }
-
             // Out of the hierarchy on the settled grid (invisible there, and
             // accessibility tools list hidden views too).
             if zoomState.phase != .overview {
@@ -350,7 +331,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
                         onLeave: { if let id = activeID { source.leave(id) } },
                         onPageBack: { if let id = activeID { source.goBackInPage(id) } },
                         onReload: { if let id = activeID { source.reloadOrStop(id) } },
-                        titleAction: activeTab.flatMap { source.titleAction(for: $0) },
                         onMenu: openMenu, onTabs: openOverview, onBeginEditing: beginEditing,
                         onEndEditing: { endEditing() }, onGo: go,
                         onSwipeChanged: swipeChanged, onSwipeEnded: swipeEnded,
@@ -446,18 +426,15 @@ struct TabsScreen<Source: TabsDataSource>: View {
     // MARK: Page
 
     private var contentContext: TabsKitContentContext {
+        let barInset = ToolbarLayout.barInset(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom)
+        let top = theme.metrics.barEdge == .top
         let chrome = chrome, theme = theme
-        let insets = ToolbarLayout.pageInsets(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom,
-                                              bar: chrome.bar)
         return TabsKitContentContext(
             pageSize: size,
-            safeAreaInsets: EdgeInsets(top: insets.resting.top, leading: 0, bottom: insets.resting.bottom, trailing: 0),
-            chromeInsets: EdgeInsets(top: insets.live.top, leading: 0, bottom: insets.live.bottom, trailing: 0),
+            safeAreaInsets: EdgeInsets(top: top ? barInset : safeTop, leading: 0, bottom: top ? safeBottom : barInset, trailing: 0),
             isInteractive: zoomState.pageInteractive && !chrome.swiping && !chrome.editing && !chrome.menuOpen,
-            isOnPage: zoomState.pageInteractive,
             isZoomGestureActive: zoomPinchActive,
             isToolbarCollapsed: chrome.bar == .collapsed,
-            toolbarEdge: theme.metrics.barEdge,
             onScroll: { dy in chrome.pageDragged(dy, theme) })
     }
 
@@ -694,26 +671,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // The zoom aims at the new slot from its first frame.
             gridScroll.offset = offset
         }
-    }
-
-    /// A foldable folding or unfolding under the settled grid changes its
-    /// width and column count: the card that led the screen leads it again,
-    /// instead of the old scroll offset landing on other tabs in the reflowed
-    /// grid. Every shape change keeps the place, so a host that changes the
-    /// width and the column count in two updates still lands on the same card.
-    /// (Off the grid, `prepareOverview` reveals the active card on the way in.)
-    private func keepGridPlace(from old: GridShape) {
-        guard zoomState.phase == .overview else { return }
-        let resized = overviewLayout
-        var before = resized
-        before.size.width = old.width
-        before.columns = old.columns
-        let offset = before.offset(keepingPlace: overviewScroll, in: resized)
-        guard abs(offset - overviewScroll) > 0.5 else { return }
-        var t = Transaction()
-        t.disablesAnimations = true
-        withTransaction(t) { overviewPosition = ScrollPosition(y: offset) }
-        gridScroll.offset = offset
     }
 
     /// Tabs button: page -> grid, or reverse a zoom that is heading to the page.
@@ -1036,30 +993,6 @@ struct BarCutout: View {
                 .blendMode(.destinationOut)
         }
         .compositingGroup()
-    }
-}
-/// The grid's width and column count, which change together when a foldable folds or unfolds.
-private struct GridShape: Equatable {
-    var width: CGFloat
-    var columns: Int
-}
-/// The opaque band behind a top bar (``TabsView/topBandHeight``): never hit-tested,
-/// never read by accessibility; it rides the bar's own collapse and expand animation.
-private struct TopBarBand: View {
-    var height: CGFloat
-    /// The page's size: the ground is laid out over the whole page and cut to the band, so a
-    /// picture in it lines up with the same picture under the page.
-    var pageSize: CGSize
-    var ground: AnyView
-
-    var body: some View {
-        ground
-            .frame(width: pageSize.width, height: pageSize.height)
-            .frame(height: max(0, height), alignment: .top)
-            .clipped()
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 }
 #endif
