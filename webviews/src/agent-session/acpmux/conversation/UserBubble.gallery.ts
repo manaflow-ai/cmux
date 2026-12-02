@@ -233,6 +233,18 @@ export default agentPaneEntry({
       snapshot: turns(claude),
       play: async (ctx) => ctx.hover({ text: "Now cover it with a test that fakes two timeouts" }),
     },
+    "prompt-awaiting-turn": {
+      note: "A prompt whose turn has not ended, hovered: its age and Copy end on the bubble's right edge (no empty Edit or Fork slots after Copy).",
+      snapshot: claude(
+        chat([
+          user("Add retry with backoff to the uploader", 9, { seq: 1 }),
+          assistant("Done: three tries, doubling from 200 ms, only on 5xx and timeouts.", 8.5),
+          summary(8.5, { seq: 3, status: "completed" }),
+          user("Now cover it with a test that fakes two timeouts", 0.2, { seq: 4 }),
+        ]),
+      ),
+      play: async (ctx) => ctx.hover({ text: "Now cover it with a test that fakes two timeouts" }),
+    },
     "running-edit-branches": {
       note: "An edited prompt runs in its sibling while the original branch finishes: no version switcher pill, spinner, or permanently pinned footer renders.",
       snapshot: runningEditBranches(),
