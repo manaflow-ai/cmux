@@ -22,6 +22,8 @@ extension HomeProjection {
               let card = HomeTurnFailureRowProvider.payload(custom) else { return }
         var local = turnFailureCards[ref.messageId] ?? .init()
         switch action {
+        case .signIn:
+            onChiefSignIn?(HomeTurnFailure.agent(card.detail))
         case .retry:
             if let target = turnFailureRetryTarget(ref.messageId) { retryChiefTurn(target) }
         case .copy:
@@ -42,8 +44,9 @@ extension HomeProjection {
                 guard case .custom(let custom) = part, let card = HomeTurnFailureRowProvider.payload(custom) else { continue }
                 var local = turnFailureCards[message.id] ?? .init()
                 local.retry = turnFailureRetryTarget(message.id) != nil
+                local.signIn = onChiefSignIn != nil && card.signedOut
                 guard local != card.local,
-                      let next = HomeTurnFailureRowProvider.custom(.init(title: card.title, detail: card.detail, local: local))
+                      let next = HomeTurnFailureRowProvider.custom(.init(title: card.title, detail: card.detail, local: local, signedOut: card.signedOut, expired: card.expired))
                 else { continue }
                 controller.dispatch(.setCustomPart(message.id, index, next))
             }

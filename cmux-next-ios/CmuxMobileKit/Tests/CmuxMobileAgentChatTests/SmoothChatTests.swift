@@ -12,8 +12,10 @@ import Testing
 @Suite struct SmoothChatTests {
     final class Silent: AgentSessionSource {
         let summary = AgentSessionSummary(id: "s", name: "S", harness: "codex", agentName: "Codex", cwd: "~", workspaceTitle: "w", macName: "m")
+        var earlierHistoryRequests = 0
         func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { _ in } }
         func send(_ intent: AgentClientIntent) {}
+        func loadEarlierHistory() { earlierHistoryRequests += 1 }
     }
 
     static let at = Date(timeIntervalSince1970: 1_700_000_000)
@@ -74,7 +76,7 @@ import Testing
         for index in 0..<50 { store.receive(.update(.agentMessageChunk(text: "w\(index) ", messageId: "m0"))) }
         await Task.yield()
         #expect(store.turns[0].lastAnswerMarkdown?.hasSuffix("w49 ") == false, "chunks wait for the frame")
-        while frames.count == 0 { await Task.yield() }
+        await yieldUntil { !(frames.count == 0) }
         frames.fire()
         for _ in 0..<5 { await Task.yield() }
         #expect(store.chunkFlushes == 1)
@@ -131,7 +133,7 @@ import Testing
         let changes = Changes()
         changes.watch {
             _ = (store.hasTurns, store.isRunning, store.pendingPermission, store.pendingQuestion, store.firstPrompt,
-                 store.hasAgentEdits, store.runningPlanEntries)
+                 store.hasAgentEdits)
         }
         store.apply(.update(.agentMessageChunk(text: "more", messageId: "m0")))
         await Task.yield()
@@ -369,6 +371,7 @@ import UIKit
 /// reconfigures only rows in both snapshots. Found by `chat_scroll_fill_ui`.
 @MainActor
 @Suite struct HeldOlderPageTests {
+
     @Test func anOlderPageHeldForLayoutTakesSessionStartWithoutATrap() {
         let store = AgentChatStore(source: SmoothChatTests.Silent())
         store.nextFrame = nil

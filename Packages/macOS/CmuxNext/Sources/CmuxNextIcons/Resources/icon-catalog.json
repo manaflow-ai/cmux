@@ -1061,7 +1061,10 @@
    "name": "git.branch",
    "meaning": "Session is on a git branch.",
    "sf": "questionmark.square.dashed",
-   "family": "git"
+   "family": "git",
+   "overrides": [
+    "arrow.triangle.branch"
+   ]
   },
   {
    "name": "git.issue",
@@ -1762,6 +1765,12 @@
    "meaning": "Space (room) / folder of bookmarks",
    "sf": "person.2",
    "family": "space"
+  },
+  {
+   "name": "sparkles",
+   "meaning": "Sparkles (Chief Activity and other AI actions).",
+   "sf": "sparkles",
+   "family": "sparkles"
   },
   {
    "name": "state.changed",

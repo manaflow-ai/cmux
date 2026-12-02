@@ -69,7 +69,7 @@ eval "$("$side" env "$name")"
 export CMUX_NEXT_CONFIG_FILE CMUX_CUSTOMIZE_DIR CMUX_WEB_OVERLAY_DIR CMUX_WEB_SLOT_STATE_DIR
 cli="$app/Contents/Resources/bin/cmux"
 web_dev="$(dirname "$CMUX_NEXT_CONFIG_FILE")/web-dev.json"
-"$side" launch "$name" >&2 || exit 3
+"$side" launch "$name" -- --skip-onboarding >&2 || exit 3
 
 results=()
 step() { # step NAME ok|fail DETAIL
@@ -166,7 +166,7 @@ else step off fail "exit $code, web-dev.json back to base: $same; $(tail -c 1500
 status_json >"$out/status-after-off.json"
 
 failed=0
-printf '%s\n' "${results[@]}" >"$out/steps.jsonl"
+printf '%s\n' ${results[@]+"${results[@]}"} >"$out/steps.jsonl"
 grep -q '"outcome": "fail"' "$out/steps.jsonl" && failed=1
 echo "CLW_RESULT $(python3 -c 'import json,sys; print(json.dumps({"dmg": sys.argv[1], "pr": sys.argv[2], "abi": sys.argv[3], "steps": [json.loads(l) for l in open(sys.argv[4])]}))' "$dmg" "${pr:-}" "${abi:-}" "$out/steps.jsonl")"
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true

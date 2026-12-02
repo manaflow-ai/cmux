@@ -467,6 +467,16 @@ fn run_tag() -> String {
     format!("jr-{}", out.iter().rev().collect::<String>())
 }
 
+/// The client the journey's machine file writes, session mints and execs go out on.
+fn exec_client(ua: &str) -> Result<reqwest::Client, String> {
+    cmux_egress::client_builder("cmux_tui::cli::cloud_journey")
+        .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(ua)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
 /// One machine's exec, through a client session minted once and reused, or through the cmux API's
 /// exec route on a provider with no client sessions (cloud_client_session.rs's two routes).
 struct Exec<'a> {
@@ -576,6 +586,15 @@ pub(super) fn run(global: &GlobalArgs, args: &Args) -> i32 {
     }
 }
 
+/// Lets the API past the egress gate when the person named it (`--api` or
+/// `CMUX_CLOUD_API_URL`); a `--backend` name resolves to a listed host, and a redirect
+/// off either is still checked.
+fn allow_named_api(args: &Args, api: &str) {
+    if args.api.is_some() || args.backend.is_empty() {
+        cmux_egress::allow_named(api);
+    }
+}
+
 async fn journey(global: &GlobalArgs, args: &Args) -> Result<i32, String> {
     let json_out = matches!(global.output, OutputMode::Json | OutputMode::JsonLines);
     let (backend_api, stack_project, stack_key) = match (&args.api, args.backend.as_str()) {
@@ -599,6 +618,7 @@ async fn journey(global: &GlobalArgs, args: &Args) -> Result<i32, String> {
         (None, name) => resolve_backend(name)?,
     };
     let api = cmux_cloud_api::session::secure_origin(backend_api.trim())?;
+    allow_named_api(args, &api);
     let name = if args.backend.is_empty() { "custom".to_owned() } else { args.backend.clone() };
     let stub_nonce = random_hex(6);
     let login = match &args.model_stub {
@@ -694,12 +714,7 @@ async fn journey(global: &GlobalArgs, args: &Args) -> Result<i32, String> {
         Duration::from_secs(120),
     )
     .map_err(|e| e.to_string())?;
-    let exec_client = cmux_egress::client_builder("cmux_tui::cli::cloud_journey")
-        .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(ua)
-        .build()
-        .map_err(|e| e.to_string())?;
+    let exec_client = exec_client(ua)?;
     let scope = Scope::new(&api, args.team.as_deref()).map_err(|e| e.to_string())?;
 
     sweep_step(&mut j, &http, &base).await;
@@ -765,7 +780,7 @@ async fn journey(global: &GlobalArgs, args: &Args) -> Result<i32, String> {
         return Ok(finish(&j, json_out));
     };
     let machine_id = machine.id.clone();
-    j.pass("create machine", t0, &format!("{machine_id} status {}", machine.status.as_str()));
+    j.pass("create machine", t0, &sweep::created_detail(&machine));
 
     // A failed step is recorded; the machine is deleted either way.
     let _ = chat_steps(
@@ -1201,13 +1216,14 @@ async fn start_stub(
         (shq(STUB_LOG), shq(STUB_READY), shq(STUB_FILE), shq(STUB_SCRIPT));
     let command = format!(
         "rm -f {log} {ready}; (nohup python3 {file} --port 0 --script {script} --nonce {n} --log {log} --ready-file {ready} >{log}.out 2>&1 &); \
-         for i in $(seq 50); do [ -s {ready} ] && break; sleep 0.2; done; \
+         for i in $(seq 300); do [ -s {ready} ] && break; sleep 0.2; done; \
          port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[\"port\"])' {ready} 2>/dev/null); \
-         [ -n \"$port\" ] && curl -fsS -m 2 \"http://127.0.0.1:$port/__stub/info\" | grep -q {n} || {{ echo stub-down; tail -5 {log}.out; exit 1; }}; \
+         [ -n \"$port\" ] && curl -fsS -m 2 \"http://127.0.0.1:$port/__stub/info\" | grep -q {n} || {{ echo stub-down after 60 s; pgrep -af {file} || echo stub process exited; tail -5 {log}.out; exit 1; }}; \
          echo \"@@port $port\"; {point}",
         n = shq(nonce)
     );
-    let r = exec.run(&command, 60_000).await?;
+    // A cold 2-vCPU machine took 33 s for its first exec (cloud-chaos 46229505919); 10 s was too short.
+    let r = exec.run(&command, 120_000).await?;
     if !r.stdout.contains("stub-ready") {
         return Err(format!(
             "exit {} {} {}",
@@ -1247,3 +1263,7 @@ fn finish(j: &Journey, json_out: bool) -> i32 {
 #[cfg(test)]
 #[path = "cloud_journey_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cloud_journey_seeded_tests.rs"]
+mod seeded_tests;

@@ -201,7 +201,8 @@ impl Rig {
         let clock = ManualClock::new(T0);
         let importer = Arc::new(StubImporter::default());
         let me = Holder::device(device);
-        let options = HolderOptions { clock: clock.clone(), network: None, new_chats: None };
+        let options =
+            HolderOptions { clock: clock.clone(), network: None, new_chats: None, live: None };
         let chosen: Arc<dyn SessionImporter> = match make {
             Some(make) => make(hub.clone(), cloud.clone(), root.path().join("imports")),
             None => importer.clone(),
@@ -356,7 +357,9 @@ async fn an_auto_chat_renews_and_keeps_a_whole_copy_in_the_cloud() {
     let id = rig.auto_chat().await;
     assert_eq!(
         rig.row(&id),
-        json!({"auto": true, "state": "local", "here": true, "keepInCloud": false})
+        json!({
+            "auto": true, "mode": "auto", "state": "local", "here": true, "keepInCloud": false,
+        })
     );
     assert_eq!(rig.view(&id).epoch, 1);
     assert_eq!(rig.holder.holder(), &rig.me);

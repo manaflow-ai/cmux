@@ -293,6 +293,12 @@ CMUX_SHIM_EXPORT void cmux_shim_set_default_search(const char* template_url_json
 // Call before cmux_shim_initialize; later calls do nothing.
 // plans/cmux-next/chrome-enterprise-policy-DESIGN.md.
 CMUX_SHIM_EXPORT void cmux_shim_set_chrome_policy_id(const char* policy_id);
+// Where Chromium looks first for locale paks (CefSettings.locales_dir_path): a folder of
+// "<catalog>.lproj/locale.pak" outside the signed framework, the person's language pack
+// downloaded on first use (CMUX-570). A catalog missing there is read from the framework,
+// whose "en" always stays. NULL or "" reads the framework only. Call before
+// cmux_shim_initialize; later calls do nothing.
+CMUX_SHIM_EXPORT void cmux_shim_set_locales_dir(const char* dir);
 // The keychain item Chromium keeps its cookie and password key in (fork API 25,
 // cmux_set_keychain_item): cmux's own item, never the "Chromium Safe Storage"
 // item every Chromium build shares, which belongs to whichever app made it first
@@ -527,6 +533,14 @@ CMUX_SHIM_EXPORT int cmux_shim_before_unload_reply(int token, int accept);
 // (always below 2^30). Returns 0 when the browser is gone, params_json is not
 // a JSON object, or the browser used up its internal ids.
 CMUX_SHIM_EXPORT int cmux_shim_devtools_call(int browser_id, const char* method, const char* params_json);
+// Calls `declaration` (a JavaScript function text) in the main frame's main
+// world with one argument, the array of texts packed in `texts` (each a
+// 32-bit little-endian byte length, then its UTF-8 bytes), as a process
+// message to the page's renderer (CEFShim/src/page_call.h): Chromium parses
+// no DevTools envelope on this thread. Its answer is a DEVTOOLS_RESULT with
+// the returned id (from the internal id space above): success when the
+// function ran. Returns 0 when the browser or its main frame is gone.
+CMUX_SHIM_EXPORT int cmux_shim_page_call(int browser_id, const char* declaration, const void* texts, size_t texts_size);
 // enabled != 0: DevTools protocol events of browser_id go to the host as
 // CMUX_SHIM_DEVTOOLS_EVENT (raw JSON); 0 stops them. Events flow only for
 // domains the host turned on (with cmux_shim_devtools_send or
@@ -813,6 +827,12 @@ CMUX_SHIM_EXPORT int cmux_shim_set_password_fill(int browser_id, int enabled);
 // NotAllowedError. Its popups start in its mode. Returns 0 when the fork
 // lacks the call or the tab is gone.
 CMUX_SHIM_EXPORT int cmux_shim_tab_set_webauthn_mode(int browser_id, int refuse);
+// Records the tab's later visits as an agent's (is_agent 1) or the person's (0)
+// (fork API 37, cmux_tab_set_history_actor; RFD 0125 D5): an agent's visits stay
+// in history but add no visited link and never count for Most Visited, so a
+// link only the agent opened keeps its unvisited color in the person's pages.
+// Its popups start marked. Returns 0 when the fork lacks the call or the tab is gone.
+CMUX_SHIM_EXPORT int cmux_shim_tab_set_history_actor(int browser_id, int is_agent);
 // Profile (Touch ID) passkeys of profile_cache_path (fork API 18,
 // cmux_profile_passkeys_list / cmux_profile_passkey_delete; the Passwords
 // page, plans/cmux-next/passwords.md 1.4). Metadata only, never key
@@ -1012,6 +1032,11 @@ CMUX_SHIM_EXPORT int cmux_shim_page_resource_respond_page(int token, int status,
 // CMUX_SHIM_PAGE_RESOURCE, as a dynamic path does, instead of being read from the page's folder
 // (the live web loop, web-dev.json). Any thread; applies to the next request.
 CMUX_SHIM_EXPORT void cmux_shim_page_scheme_set_live(int live);
+// The browser whose agent chat (cmux-page://cmux.agent/) top document is answered with
+// `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` (cross-
+// origin isolated), which puts that document in the chat site's one isolated renderer instead of the renderer every other chat shares
+// (OwnRendererHeaders, cmux_page_path.h). 0 for none. Main thread; applies to the next load.
+CMUX_SHIM_EXPORT void cmux_shim_page_own_renderer(int browser_id);
 
 #ifdef __cplusplus
 }

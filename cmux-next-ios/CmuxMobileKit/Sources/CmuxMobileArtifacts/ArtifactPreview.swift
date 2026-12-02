@@ -1,10 +1,12 @@
 #if os(iOS)
 import AVKit
 import CmuxMobileDesign
+import CmuxMobileTransport
 import CmuxSpinner
 import PDFKit
 import QuickLook
 import SwiftUI
+import Synchronization
 import WebKit
 
 /// The best preview for each kind: rendered HTML and Markdown with a Source
@@ -16,8 +18,10 @@ public struct ArtifactPreview: View {
     let source: any ArtifactSource
     @Binding var showSource: Bool
     @State private var content: Result<ArtifactContent, any Error>?
-    /// Bumped by Try Again: reloads the artifact.
-    @State private var attempt = 0
+    /// A failed read that can pass (no link yet, a stall) is read again on its own.
+    @State private var autoRetry = AutoRetry()
+    /// The newest load: an older one (another artifact, an earlier retry) writes nothing.
+    @State private var loadToken = UUID()
     /// A local file (or the link) Share hands to the share sheet: Save to
     /// Files, Save Image, AirDrop, Open In.
     @State private var shareItem: URL?
@@ -77,17 +81,18 @@ public struct ArtifactPreview: View {
             case nil:
                 CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("artifact.loading")
+            case .failure(let error) where Self.isTransient(error) && !autoRetry.isQuietLineShown:
+                // Read again on its own (AutoRetry): the spinner stays until the quiet bound.
+                CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("artifact.loading")
             case .failure(let error):
-                // Never a blank page: what the Mac said, and a way to try again.
+                // Never a blank page: what the Mac said. A passing failure keeps being read
+                // again (one quiet line says so); a refusal is not, and needs no button.
                 ArtifactDeadEnd(
                     headline: artifact.kind == .directory ? "Can't open this folder" : "Can't open this file",
                     systemImage: "exclamationmark.triangle", name: artifact.name, message: error.localizedDescription
                 ) {
-                    RetryButton("Try Again") {
-                        content = nil
-                        attempt += 1
-                    }
-                    .accessibilityIdentifier("artifact.retry")
+                    if Self.isTransient(error) { AutoRetryQuietLine(autoRetry) }
                     if let storage = error as? PreviewInsufficientSpace {
                         // The file stays on the Mac: share its reference, never
                         // pretend that a failed download produced a local file.
@@ -173,34 +178,51 @@ public struct ArtifactPreview: View {
                 }
             }
         }
-        .task(id: ArtifactLoad(artifact: artifact, attempt: attempt)) {
-            // A load replaced by another (a new artifact, a retry) is cancelled: after each
-            // wait it writes nothing, so it never overwrites the newer preview.
-            do {
-                let loaded = try await source.load(artifact)
-                guard !Task.isCancelled else { return }
-                if case .image(let data) = loaded {
-                    let image = await Task.detached(priority: .userInitiated) {
-                        UIImage(data: data).map { $0.preparingForDisplay() ?? $0 }
-                    }.value
-                    guard !Task.isCancelled else { return }
-                    decodedImage = image
-                } else {
-                    decodedImage = nil
-                }
-                content = .success(loaded)
-                // The share copy (up to the preview limit) is written off the main actor.
-                let artifact = artifact
-                let item = await Task.detached(priority: .utility) { Self.shareItem(for: loaded, artifact: artifact) }.value
-                guard !Task.isCancelled else { return }
-                shareItem = item
-            } catch {
-                guard !Task.isCancelled else { return }
-                content = .failure(error)
-                shareItem = nil
-            }
-        }
+        .task(id: artifact) { await load() }
+        .autoRetry(autoRetry, failing: isRetrying) { await load() }
         .offset(y: dismissDrag)
+    }
+
+    /// A failure the preview reads again on its own: the link was down or stalled, or the
+    /// file changed mid-read. A refusal, a missing file or too little space is not.
+    static func isTransient(_ error: any Error) -> Bool {
+        if let unavailable = error as? ArtifactUnavailable { return unavailable.isTransient }
+        return error is LinkError || error is URLError
+    }
+
+    private var isRetrying: Bool {
+        if case .failure(let error) = content { return Self.isTransient(error) }
+        return false
+    }
+
+    /// Reads the artifact. A load replaced by another (a new artifact, a retry) writes
+    /// nothing after its waits, so it never overwrites the newer preview.
+    private func load() async {
+        let token = UUID()
+        loadToken = token
+        do {
+            let loaded = try await source.load(artifact)
+            guard !Task.isCancelled, loadToken == token else { return }
+            if case .image(let data) = loaded {
+                let image = await Task.detached(priority: .userInitiated) {
+                    UIImage(data: data).map { $0.preparingForDisplay() ?? $0 }
+                }.value
+                guard !Task.isCancelled, loadToken == token else { return }
+                decodedImage = image
+            } else {
+                decodedImage = nil
+            }
+            content = .success(loaded)
+            // The share copy (up to the preview limit) is written off the main actor.
+            let artifact = artifact
+            let item = await Task.detached(priority: .utility) { Self.shareItem(for: loaded, artifact: artifact) }.value
+            guard !Task.isCancelled, loadToken == token else { return }
+            shareItem = item
+        } catch {
+            guard !Task.isCancelled, loadToken == token else { return }
+            content = .failure(error)
+            shareItem = nil
+        }
     }
 
     @ViewBuilder
@@ -391,12 +413,6 @@ struct SheetDetentExpander: UIViewRepresentable {
     }
 }
 
-/// What `ArtifactPreview` loads: the artifact, again for each Try Again.
-private struct ArtifactLoad: Hashable {
-    let artifact: TerminalArtifact
-    let attempt: Int
-}
-
 /// A video that starts playing when it opens (system controls on tap).
 struct AutoplayVideo: View {
     let url: URL
@@ -434,21 +450,29 @@ struct PDFPreview: UIViewRepresentable {
 /// WKWebView for HTML artifacts (JavaScript off) and links.
 public struct WebPreview: UIViewRepresentable {
     public enum Mode: Equatable { case html(String), url(URL) }
+    static let maxIdlePerKind = 2
+    nonisolated static let aliveWebViews = Atomic<Int>(0)
+    nonisolated static let madeWebViews = Atomic<Int>(0)
+    nonisolated static var liveWebViewCount: Int { aliveWebViews.load(ordering: .relaxed) }
+    nonisolated static var webViewsCreated: Int { madeWebViews.load(ordering: .relaxed) }
+    @MainActor static var idleWebViewCount: Int { WebPreviewPool.shared.idleCount }
     let mode: Mode
 
     public init(mode: Mode) { self.mode = mode }
 
+    private var isHTML: Bool {
+        if case .html = mode { return true }
+        return false
+    }
+
     public func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        if case .html = mode {
-            configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-        }
-        let web = WKWebView(frame: .zero, configuration: configuration)
+        let web = WebPreviewPool.shared.checkout(isHTML: isHTML)
         web.isOpaque = false
         web.backgroundColor = .systemBackground
         web.scrollView.contentInsetAdjustmentBehavior = .automatic
         load(web)
         context.coordinator.mode = mode
+        context.coordinator.isHTML = isHTML
         return web
     }
 
@@ -458,9 +482,16 @@ public struct WebPreview: UIViewRepresentable {
         load(web)
     }
 
+    public static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+        WebPreviewPool.shared.giveBack(web, isHTML: coordinator.isHTML)
+    }
+
     public func makeCoordinator() -> Coordinator { Coordinator() }
 
-    public final class Coordinator { var mode: Mode? }
+    public final class Coordinator {
+        var mode: Mode?
+        var isHTML = false
+    }
 
     private func load(_ web: WKWebView) {
         switch mode {
@@ -839,6 +870,71 @@ struct MarkdownHTML {
             out = out.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
         }
         return out
+    }
+}
+
+
+/// Bounded pool of reusable `WKWebView`s for `WebPreview`, segregated by JavaScript policy
+/// (HTML artifacts stay JS-off with a non-persistent store; URL previews keep default navigation).
+@MainActor
+final class WebPreviewPool {
+    static let shared = WebPreviewPool()
+    private var idleHTML: [PreviewWebView] = []
+    private var idleURL: [PreviewWebView] = []
+
+    var idleCount: Int { idleHTML.count + idleURL.count }
+
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.trim() }
+        }
+    }
+
+    func checkout(isHTML: Bool) -> WKWebView {
+        if isHTML, let web = idleHTML.popLast() { return web }
+        if !isHTML, let web = idleURL.popLast() { return web }
+        let configuration = WKWebViewConfiguration()
+        if isHTML {
+            configuration.websiteDataStore = .nonPersistent()
+            configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        }
+        return PreviewWebView(frame: .zero, configuration: configuration)
+    }
+
+    func giveBack(_ web: WKWebView, isHTML: Bool) {
+        web.stopLoading()
+        web.navigationDelegate = nil
+        web.loadHTMLString("", baseURL: nil)
+        guard let pooled = web as? PreviewWebView else { return }
+        if isHTML {
+            if idleHTML.count < WebPreview.maxIdlePerKind { idleHTML.append(pooled) }
+        } else {
+            if idleURL.count < WebPreview.maxIdlePerKind { idleURL.append(pooled) }
+        }
+    }
+
+    func trim() {
+        idleHTML.removeAll()
+        idleURL.removeAll()
+    }
+}
+
+private final class PreviewWebView: WKWebView {
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        WebPreview.aliveWebViews.add(1, ordering: .relaxed)
+        WebPreview.madeWebViews.add(1, ordering: .relaxed)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    deinit {
+        WebPreview.aliveWebViews.subtract(1, ordering: .relaxed)
     }
 }
 #endif

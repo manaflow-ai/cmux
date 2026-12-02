@@ -38,10 +38,23 @@ print(json.dumps(a))'; cua_win() { j=$(cua list_windows '{"on_screen_only":true}
         case let .type(text):
             step = onWindow("", "type_text", ["text": text])
         case let .key(keys):
-            let parts = keys.split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            let parts = keys.split(separator: "+").map { machineKey($0.trimmingCharacters(in: .whitespaces)) }
             step = parts.count == 1 ? onWindow("", "press_key", ["key": parts[0]]) : onWindow("", "hotkey", ["keys": parts])
         }
         return machineDesktopPrelude + step
+    }
+
+    /// A key name of ``HomeChiefComputerKeys`` (xdotool's) as `cmux-cua` names it: lower case, Page Up and Down as
+    /// `pageup` and `pagedown`, and a punctuation keysym it does not know (`apostrophe`, `question`) as its character.
+    static func machineKey(_ name: String) -> String {
+        switch name {
+        case "Prior": return "pageup"
+        case "Next": return "pagedown"
+        case "space": return "space"
+        default:
+            if let character = HomeChiefComputerKeys.punctuation.first(where: { $0.value == name })?.key { return String(character) }
+            return name.lowercased()
+        }
     }
 
     private static func onWindow(_ at: String, _ tool: String, _ arguments: [String: Any]) -> String {
@@ -49,6 +62,8 @@ print(json.dumps(a))'; cua_win() { j=$(cua list_windows '{"on_screen_only":true}
     }
 
     private static func json(_ value: [String: Any]) -> String {
+        // main-actor-ok: one input's args (a point, a key chord or a typed text); the order is read: sorted keys
+        // write the same command bytes as Rust's desktop_step (serde_json's sorted map).
         (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
     }
 

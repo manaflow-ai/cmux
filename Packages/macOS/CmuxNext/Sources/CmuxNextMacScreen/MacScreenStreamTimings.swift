@@ -60,8 +60,25 @@ nonisolated struct MacScreenFrameTimings: Equatable, Sendable {
     private(set) var decode = MacScreenRollingSamples(capacity: window)
     private(set) var glass = MacScreenRollingSamples(capacity: window)
     private(set) var decodePresent = MacScreenRollingSamples(capacity: window)
+    /// Frames whose presented handler ran with no presented time from macOS (the window hidden or
+    /// off screen): never on the glass, so left out of Present and Decode + Present.
+    private(set) var unpresented = 0
+    /// The decoded picture's luma (Y plane) variance: of the first frame sampled, and of the newest one
+    /// (sampled every ``lumaEvery`` frames). Zero is a flat picture (all black or one colour); a real
+    /// screen reads well above it. The same measure `cmux-rd view` reports (`lumaVariance`).
+    private(set) var firstLumaVariance: Double?
+    private(set) var lumaVariance: Double?
+    /// Sample luma on the first frame and every this many after it: cheap (a 64 x 64 grid) and fresh.
+    static let lumaEvery = 30
+    var wantsLuma: Bool { total % Self.lumaEvery == 0 }
     private var lastPresentedNanos: UInt64?
     private var lastFrame: UInt32?
+
+    /// One luma sample of the picture about to be presented.
+    mutating func sampledLuma(_ variance: Double) {
+        if firstLumaVariance == nil { firstLumaVariance = variance }
+        lumaVariance = variance
+    }
 
     /// A frame (`frame`, the host's number for it, released at `releasedAtNanos` and decoded at
     /// `decodedAtNanos`) reached the presenter at `nowNanos` (all `DispatchTime` uptime) and `now`.
@@ -82,8 +99,10 @@ nonisolated struct MacScreenFrameTimings: Equatable, Sendable {
 
     /// A frame reached the glass: its Present stage and Decode + Present (Decode came with
     /// ``presented(frame:releasedAtNanos:decodedAtNanos:nowNanos:now:)``). Out-of-order times
-    /// (a clock that is not the decoder's) are left out.
+    /// (a clock that is not the decoder's) are left out, and a frame macOS gave no presented time
+    /// is counted in ``unpresented``: the handler's own time is not the glass.
     mutating func shown(_ times: RemoteViewerFrameTimes) {
+        guard times.onGlass else { unpresented += 1; return }
         guard times.releasedAtNanos > 0, times.releasedAtNanos <= times.decodedAtNanos,
               times.decodedAtNanos <= times.presentedAtNanos else { return }
         glass.add(Double(times.presentedAtNanos - times.decodedAtNanos) / 1e6)

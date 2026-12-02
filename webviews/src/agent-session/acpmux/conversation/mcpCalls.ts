@@ -31,13 +31,44 @@ export type McpCall = {
 };
 
 /// Claude Code's MCP tool name: `mcp__<server>__<tool>`.
-const CLAUDE_NAME = /^mcp__(.+?)__(.+)$/;
+const CLAUDE_NAME = /^(?:Run\s+)?mcp__(.+?)__(.+)$/;
+/// Antigravity / Gemini single-underscore MCP names for known cmux/acpmux servers
+/// (`Run mcp_cmux_cmux_exec`, `mcp_cmux_cu_click`, `mcp_cmux_computer_use_screenshot`).
+const ANTIGRAVITY_NAME =
+  /^(?:Run\s+)?mcp_(cmux[-_]computer[-_]use|cmux[-_]subsessions|cmux[-_]forum|cmux[-_]cloud[-_]repos|cmux[-_]sessions|cmux(?:[-_](?:next|app|dev))?|acpmux)_(.+)$/i;
 
 /// The MCP server and tool a call ran, or nil for any other call. Claude Code names the call
 /// `mcp__<server>__<tool>` with the arguments as its input; Codex nests them under
 /// `{server, tool, arguments}`.
 export function mcpCall(tool: Tool): McpCall | undefined {
-  const name = CLAUDE_NAME.exec(tool.title.trim());
+  // Asked of every tool row on every reshape of the running turn, by several readers each; a row
+  // that did not change keeps its object, so its input is parsed once, not on every record.
+  // The key is every field readMcpCall reads, so an edited row is read again.
+  const kept = mcpCalls.get(tool);
+  if (
+    kept &&
+    kept.title === tool.title &&
+    kept.inputSummary === tool.inputSummary &&
+    kept.command === tool.command &&
+    kept.description === tool.description &&
+    kept.kind === tool.kind &&
+    kept.provenance === tool.provenance
+  )
+    return kept.call;
+  const call = readMcpCall(tool);
+  const { title, inputSummary, command, description, kind, provenance } = tool;
+  mcpCalls.set(tool, { title, inputSummary, command, description, kind, provenance, call });
+  return call;
+}
+
+type KeptCall = Pick<Tool, "title" | "inputSummary" | "command" | "description" | "kind" | "provenance"> & {
+  call: McpCall | undefined;
+};
+const mcpCalls = new WeakMap<Tool, KeptCall>();
+
+function readMcpCall(tool: Tool): McpCall | undefined {
+  const title = tool.title.trim();
+  const name = CLAUDE_NAME.exec(title) ?? ANTIGRAVITY_NAME.exec(title);
   if (name)
     return { server: name[1]!, tool: name[2]!, args: parseJSON(tool.inputSummary), description: tool.description };
   const input = parseJSON(tool.inputSummary);
@@ -216,8 +247,18 @@ export function mcpNames(items: readonly AcpmuxActivity[] | undefined): McpNames
     }
     for (const [id, title] of found) if (!names.has(id)) names.set(id, title);
   }
+  // A run whose names did not change gets the same map back: a chunk streamed to one call leaves
+  // the context every MCP row reads (McpNamesContext) as it was, so no other row draws again.
+  for (const prior of recentNames) if (sameNames(prior, names)) return prior;
+  recentNames.unshift(names);
+  if (recentNames.length > RECENT_NAMES) recentNames.pop();
   return names;
 }
+
+/// The last maps `mcpNames` handed out, newest first: one per row whose calls change at a time.
+const RECENT_NAMES = 8;
+const recentNames: McpNames[] = [];
+const sameNames = (a: McpNames, b: McpNames) => a.size === b.size && [...a].every(([id, title]) => b.get(id) === title);
 
 /// What a call acts on: a name among its arguments, or an id the run's names resolve.
 export function mcpTarget(call: McpCall, names: McpNames): string | undefined {
@@ -236,7 +277,7 @@ export function mcpTarget(call: McpCall, names: McpNames): string | undefined {
 /// `<server>.<tool>`. Rows keep it in their opened details.
 export function mcpRawName(tool: Tool, call: McpCall): string {
   const title = tool.title.trim();
-  return CLAUDE_NAME.test(title) ? title : `${call.server}.${call.tool}`;
+  return CLAUDE_NAME.test(title) || ANTIGRAVITY_NAME.test(title) ? title : `${call.server}.${call.tool}`;
 }
 
 /// An MCP server's name in plain words: `codex_apps` reads "codex apps".
