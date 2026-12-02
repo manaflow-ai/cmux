@@ -18,8 +18,10 @@
 # So:
 #   linux (`cmux-ci run ... feat-parity-check.sh head-check BASE`): red only when this run's log holds the script's own
 #     verdict, finish's "feat-parity-check: RED (first red step exit 1)", whatever cmux-ci's exit; else no verdict. A
-#     step spilled to the overflow pool is read from its GitHub job log (`cmux-ci log ID`). A RED whose log names a
-#     runner fault (a killed or out-of-memory rustc, a full disk) and no source error is no verdict too.
+#     step spilled to the overflow pool is read from its GitHub job log (`cmux-ci wait ID --full-log`, else
+#     `cmux-ci log ID`). A RED with no source error and no stale Cargo.lock is no verdict too when its log names a
+#     runner fault (a killed or out-of-memory rustc, a full disk, a broken build cache) or the only failed step is the
+#     lock check that could not judge (cargo-locks' exit 2).
 #   app (`cmux-ci compile-check`, which prints its own verdict and turns a refused submit into 69 itself): exit 1 is
 #     red unless the log ends on cmux-ci's "Repair: " line or holds a Python traceback.
 # On 2026-12-02 from 17:04Z the controller refused every `feat-parity-check.sh head-check BASE` at the submit (HTTP
@@ -55,18 +57,28 @@ if [[ ",$checks," == *,linux,* ]]; then
 fi
 [ "${#pids[@]}" -gt 0 ] || { echo "head-compile: no check named in '$checks'"; exit 2; }
 # linux_verdict LOG: feat-parity-check.sh head-check's verdict in LOG, from cmux-ci's last "the step restarted" line
-# on (a GitHub job log's timestamps stripped). 0 red: finish's "feat-parity-check: RED (...)". 1 no verdict line. 2 RED
-# that is a runner fault, not a compile error: the log names a killed or out-of-memory rustc or a full disk (the
-# build legs' RUNNER_FAULT, cmux_tui_linux_retry_plan.py) and no source error (cargo --message-format=short:
-# "path:line:col: error...") and the Cargo.lock step passed.
+# on (a GitHub job log's timestamps stripped). Exit 10: red, finish's "feat-parity-check: RED (...)". 11: no RED line.
+# 12: a RED that is a runner fault, not a compile error: no source error (cargo --message-format=short's
+# "path:line:col: error...") and no stale lock (cargo-locks' "stale: ...Cargo.lock: does not match its manifests"),
+# and either the log names a runner fault (the build legs' RUNNER_FAULT and RUNNER_CODES,
+# cmux_tui_linux_retry_plan.py; rustc's "memory allocation of N bytes failed") or the only failed step is
+# cargo-locks' could-not-judge exit 2. Any other exit (awk's own 2) is an unreadable log.
 linux_verdict() {
   awk '{ sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]*Z /, "") }
-    /^cmux-ci: the step restarted; its log starts again$/ { red = fault = source = lock = 0 }
+    /^cmux-ci: the step restarted; its log starts again$/ { red = fault = source = stale = unjudged = cargo = 0 }
     /^feat-parity-check: RED / { red = 1 }
-    /signal: 9([^0-9]|$)|SIGKILL|SIGSEGV|out of memory|No space left on device|(^|[^A-Za-z0-9_])Killed([^A-Za-z0-9_]|$)/ { fault = 1 }
+    /signal: 9([^0-9]|$)|SIGKILL|SIGSEGV|out of memory|No space left on device|(^|[^A-Za-z0-9_])Killed([^A-Za-z0-9_]|$)|memory allocation of [0-9]+ bytes failed/ { fault = 1 }
+    /error\[E0(46[0-4]|514|519|523|786)\]/ { fault = 1; next }
     /^[^ :]+:[0-9]+:[0-9]+: error/ { source = 1 }
-    /^every Cargo\.lock matches its manifests +FAIL / { lock = 1 }
-    END { if (!red) exit 1; if (fault && !source && !lock) exit 2; exit 0 }' "$1"
+    /^stale: ([^ ]*\/)?Cargo\.lock: does not match its manifests/ { stale = 1 }
+    /^every Cargo\.lock matches its manifests +FAIL \(exit 2\)/ { unjudged = 1 }
+    /^cargo check --workspace --all-targets --locked \(cmux-tui\) +FAIL / { cargo = 1 }
+    END {
+      if (!red) exit 11
+      if (source || stale) exit 10
+      if (fault || (unjudged && !cargo)) exit 12
+      exit 10
+    }' "$1"
 }
 red=0 unknown=0
 for i in "${!pids[@]}"; do
@@ -85,21 +97,29 @@ for i in "${!pids[@]}"; do
     # a refusal, a give-up, a cancel, a worker fault and a setup failure (exit 3, before finish) never print it.
     log="$dir/$leg.log" v=0
     linux_verdict "$log" || v=$?
-    # A step spilled to the overflow pool streams only the controller's lines: its output is the GitHub job log
-    # that `cmux-ci log ID` prints.
+    # A step spilled to the overflow pool streams only the controller's lines: its output is its GitHub job log,
+    # which `cmux-ci wait ID --full-log` writes once the controller has stored it (no gh needed; up to 600 s), else
+    # `cmux-ci log ID` prints or reads through gh.
     spill="$(grep -oE 'cmux-ci: step [^ ]+ [a-z_]+ on (pool|blacksmith)-step-overflow' "$log" | tail -n 1 | cut -d' ' -f3)"
-    if [[ "$v" == 1 && -n "$spill" ]]; then
-      "$client" log "$spill" > "$dir/$leg.spill.log" 2>&1 || true
+    if [[ "$v" == 11 && -n "$spill" ]]; then
+      "$client" wait "$spill" --full-log "$dir/$leg.spill.log" > /dev/null 2>&1 || true
+      [[ -s "$dir/$leg.spill.log" ]] || "$client" log "$spill" > "$dir/$leg.spill.log" 2>&1 || true
       echo "=== ${leg}: step ${spill} ran on the overflow pool; its log"
       cat "$dir/$leg.spill.log"
       v=0
       linux_verdict "$dir/$leg.spill.log" || v=$?
     fi
     case "$v" in
-      0) red=1; echo "head-compile: ${leg} red at ${sha}"; continue ;;
-      2)
+      10) red=1; echo "head-compile: ${leg} red at ${sha}"; continue ;;
+      11) ;;
+      12)
         unknown=1
-        echo "head-compile: ${leg} gave no verdict at ${sha}: feat-parity-check said RED, but its log names a runner fault (a killed or out-of-memory rustc, a full disk) and no source error; a runner fault is never a compile error"
+        echo "head-compile: ${leg} gave no verdict at ${sha}: feat-parity-check said RED, but with no source error or stale lock its log names a runner fault (a killed or out-of-memory rustc, a full disk, a broken build cache, a lock check that could not judge); a runner fault is never a compile error"
+        continue
+        ;;
+      *)
+        unknown=1
+        echo "head-compile: ${leg} gave no verdict at ${sha}: its log could not be read (awk exit ${v})"
         continue
         ;;
     esac
