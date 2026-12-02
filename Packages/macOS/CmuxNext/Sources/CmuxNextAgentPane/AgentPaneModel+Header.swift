@@ -327,6 +327,13 @@ extension AgentPaneModel {
                 return AgentPaneReply.failure(code: "unavailable", message: "No customizations menu")
             }
             return AgentPaneReply.success()
+        case .newTabToolbarMenu(let button, let x, let y, let width, let height):
+            guard newTab != nil else { return Self.unsupported("newTab.toolbarMenu") }
+            guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+            guard onNewTabToolbarMenuRect?(button, CGRect(x: x, y: y, width: width, height: height)) == true else {
+                return AgentPaneReply.failure(code: "unavailable", message: "No toolbar menu")
+            }
+            return AgentPaneReply.success()
         case .tabRowToolsOpenMenu(let id, let menuItemID):
             guard tabRow.nativeToolsEnabled else { return AgentPaneReply.success() }
             onTabRowToolMenuRequested?(id, menuItemID)
