@@ -57,6 +57,7 @@ one after the other, so a capture mid-motion would compare two different frames 
 import argparse, json, os, plistlib, socket, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from state_wait import wait_stable  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--app", required=True)
@@ -206,6 +207,9 @@ ENV = {
     "CMUX_NEXT_CONFIG_FILE": config, "CMUX_NEXT_GHOSTTY_CONFIG": ghostty,
     "CMUX_NEXT_CHIEF_ISOLATED": "1", "CMUX_NEXT_CHIEF_HOME": os.path.join(SCRATCH, "chief"),
     "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,900,600", "ACPMUX_AGENT_LAUNCH": "deny", "NX_REMOTE": "1"}
+# The Chromium column's capture is checked for the page's child window (below): in-tree pages, on by default, draw the
+# page in the App's window with no child window, so this run keeps them off (in_tree_mode.py) and checks it did.
+in_tree_mode.apply("off", ENV)
 if opts.activate:
     del ENV["CMUX_NEXT_NO_ACTIVATE"]
 app = subprocess.Popen([BINARY], env=ENV,
@@ -248,6 +252,9 @@ def measure_frames(appearance, scale):
 try:
     if not wait(lambda: os.path.exists(SOCKET) and not (rpc("debug.window_frame") or {}).get("error"), 180):
         sys.exit("the tagged app did not come up")
+    in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+    if in_tree_problem:
+        sys.exit(in_tree_problem)
     # The first window settles: its frame and the app's surfaces stop changing.
     wait_stable(lambda: (rpc("debug.window_frame"), rpc("debug.surfaces")), "the first window", timeout=20,
                 interval=0.2, reads=5, raise_on_timeout=False)

@@ -1,7 +1,7 @@
 # In-tree Chromium pages
 
-Status: behind a switch, off by default. Needs the cmux CEF fork's in-tree API (`cmux_cef_api_version() >= 39`,
-manaflow-ai/cef `cmux/in-tree-pages`, `include/cef_cmux.h` "In-tree pages").
+Status: on by default, behind a switch (`CMUX_IN_TREE_PAGES=0` turns it off). Needs the cmux CEF fork's in-tree
+API (`cmux_cef_api_version() >= 39`, manaflow-ai/cef `cmux/in-tree-pages`, `include/cef_cmux.h` "In-tree pages").
 
 ## What it is
 
@@ -59,23 +59,23 @@ headless and its compositor is stopped. So:
 before the first window:
 
 1. `CMUX_IN_TREE_PAGES=1|0` in the environment (benches and harnesses);
-2. else `browser.inTreePages` in the build's `debug-tunables.json`;
-3. else on for a dev build whose tag starts with `in-tree-pages`;
-4. else off.
+2. else `browser.inTreePages` in the build's `debug-tunables.json` (DEV and NIGHTLY: the Debug Settings switch);
+3. else on.
 
-Release and RC builds read no file: only the environment variable can turn it on. At CEF ready the engine is checked
-(`CEFInTreeCalls.support`): without the three shim symbols or with a fork API below 39 the mode turns off
-(`unsupported_fork: ...` in `debug.cef in_tree`), pages stay child windows and overlays go back to the panel
-(`InTreePages.activeDidChange`).
+Release and RC builds read no file and have no Debug Settings: only `CMUX_IN_TREE_PAGES=0` in the app's environment
+turns the mode off there. There is no remote or in-app kill switch; taking the default back is a release.
+
+At CEF ready the engine is checked (`CEFInTreeCalls.support`): without the three shim symbols or with a fork API
+below 39 the mode turns off (`unsupported_fork: ...` in `debug.cef in_tree`), pages stay child windows and overlays go
+back to the panel (`InTreePages.activeDidChange`).
 
 With the switch off every changed path takes today's branch: no in-tree call is made, overlays use the panel, the
 divider catchers and cross-window guards run as before.
 
-## Defaults chosen (Aziz asleep, 2026-11-18)
+## Defaults chosen (2026-11-18, the default 2026-12-01)
 
-- Off everywhere except dev builds tagged `in-tree-pages...`, where it is on unless the file says false. The tag
-  default makes the dogfood build show the mode without a settings step; OFF vs IN on that build is one file value or
-  `CMUX_IN_TREE_PAGES=0` plus a relaunch.
+- On everywhere (Aziz, 2026-12-01; until then off except dev builds tagged `in-tree-pages...`). OFF vs IN on one
+  build is the Debug Settings switch (DEV, NIGHTLY) or `CMUX_IN_TREE_PAGES=0`, plus a relaunch.
 - Applies at the next launch only: one process never mixes child-window and in-tree pages.
 - The fence deadline is `max(8 ms, one refresh interval)`, overridable with the existing resize-fence timeout override.
 - Two refusals by the fork fall back to layer hosting for that page only.
