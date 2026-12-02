@@ -7,6 +7,7 @@
 # directory under them and the disk the run used (df before minus df after). One line per mode:
 #   mode=1|0 secs=N exit=N target_gib=N incremental_gib=N used_gib=N
 # Usage (repository root, on a CI runner): scripts/measure/cargo-incremental-disk.sh
+# bash32-parse: skip (Linux only (GNU df -B1, du -b); mapfile)
 set -uo pipefail
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
