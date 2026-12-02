@@ -157,6 +157,143 @@ def suites_in(text: str) -> set[str]:
 
 CAMEL = re.compile(r"[A-Z][a-z0-9]+|[A-Z]+(?![a-z])")
 
+# A suite whose every test needs an environment variable the gate step never sets (`.enabled(if:
+# ProcessInfo.processInfo.environment["CMUX_TEST_REQUIRE_GUI"] == "1")`: galleries, benches) or is
+# `.disabled("...")` runs nothing on a step host. package-test-lane.sh reads a named suite that ran none
+# of its tests as "no result" and fails the step, so naming one made every gate that reached it red
+# (lane C's 4f799fa8 gate, 2026-12-02: 52 of 81 suites). Such a suite is SKIPPED in the plan, never a gate unit.
+TOP_DECL = re.compile(r"\b(struct|class|enum|actor|extension)\s+([A-Za-z_]\w*)")
+NESTED_DECL = re.compile(r"^\s+(?:\S.*?\s)?(?:struct|class|enum|actor)\s+([A-Za-z_]\w*)")
+HELPER = re.compile(r"\bstatic\s+(?:var|let)\s+(\w+)\s*(?::\s*Bool)?\s*(?:=\s*(.*)|\{(.*))$")
+ENV_ALIAS = re.compile(r"\blet\s+(\w+)\s*=\s*ProcessInfo\.processInfo\.environment\b")
+
+
+def _balanced(text: str, start: int) -> str:
+    """text[start:] up to the parenthesis that closes the first one opened at or after start."""
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+    return text[start:]
+
+
+def _split_top(text: str, separator: str) -> list[str]:
+    parts, depth, last, i = [], 0, 0, 0
+    while i < len(text):
+        if text[i] in "([{":
+            depth += 1
+        elif text[i] in ")]}":
+            depth -= 1
+        elif depth == 0 and text.startswith(separator, i):
+            parts.append(text[last:i])
+            last = i + len(separator)
+            i += len(separator) - 1
+        i += 1
+    return parts + [text[last:]]
+
+
+def _needs_env(condition: str, helpers: dict[str, str], aliases: set[str], depth: int = 0) -> bool:
+    """True when `condition` is false whenever the variables it reads are unset: each `||` branch needs one
+    (`environment["X"] == "1"`, `!= nil`, `?.contains(...) == true`, a helper of this file that does). A
+    branch with anything else (`!NSScreen.screens.isEmpty`, `env["X"] == nil`) can pass on a step host."""
+    readers = ("environment[",) + tuple(f"{alias}[" for alias in aliases)
+    for branch in _split_top(condition, "||"):
+        needed = False
+        for term in _split_top(branch, "&&"):
+            term = term.strip().strip("()").strip()
+            name = term.rsplit(".", 1)[-1]
+            if re.fullmatch(r"[A-Za-z_][\w.]*", term) and name in helpers and depth < 2:
+                needed = needed or _needs_env(helpers[name], helpers, aliases, depth + 1)
+            elif any(r in term for r in readers) and not term.startswith("!") and "== nil" not in term:
+                needed = True
+        if not needed:
+            return False
+    return True
+
+
+def _gates_every_run(attribute: str, helpers: dict[str, str], aliases: set[str]) -> bool:
+    """An @Test/@Suite attribute whose trait keeps it from running on a step host."""
+    if re.search(r"\.disabled\(\s*\"", attribute):
+        return True
+    for match in re.finditer(r"\.enabled\(\s*if:", attribute):
+        call = _balanced(attribute, match.start() + len(".enabled"))[1:-1]
+        condition = _split_top(call.split(":", 1)[1], ",")[0]
+        if _needs_env(condition, helpers, aliases):
+            return True
+    return False
+
+
+def skip_only_suites(files: list[Path]) -> set[str]:
+    """The suites of `files` none of whose tests can run on a step host (see TOP_DECL above): the suite's own
+    @Suite trait needs an unset variable, or it has tests and every one's @Test trait does. A nested type is
+    skip-only with the top-level type that holds it."""
+    gated: dict[str, bool] = {}
+    tests: dict[str, list[bool]] = {}
+    nested: dict[str, set[str]] = {}
+    for file in files:
+        text = file.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
+        aliases = set(ENV_ALIAS.findall(text))
+        helpers: dict[str, str] = {}
+        for i, line in enumerate(lines):
+            match = HELPER.search(line)
+            if match:
+                body = match.group(2) if match.group(2) is not None else "\n".join(lines[i + 1:i + 8])
+                ret = re.search(r"\breturn\s+(.*)", body)
+                helpers[match.group(1)] = (ret.group(1) if ret else body).split("\n")[0]
+        current, pending = None, ""
+        for i, line in enumerate(lines):
+            stripped = line.strip()
+            if stripped.startswith("//"):
+                continue
+            top = line[:1] not in ("", " ", "\t", "}", "/", "#")
+            decl = TOP_DECL.search(line) if top else None
+            if top and line.startswith("@") and not decl:
+                pending += _balanced("\n".join(lines[i:i + 12]), 0) if "(" in line else line
+                continue
+            if decl:
+                current = decl.group(2)
+                tests.setdefault(current, [])
+                attributes = pending + line[:decl.start()]
+                if decl.group(1) != "extension" and "@Suite" in attributes and _gates_every_run(attributes, helpers, aliases):
+                    gated[current] = True
+                pending = ""
+                continue
+            if top:
+                current, pending = None, ""
+                continue
+            if current is None:
+                continue
+            inner = NESTED_DECL.match(line)
+            if inner:
+                nested.setdefault(current, set()).add(inner.group(1))
+            at = line.find("@Test")
+            if at >= 0 and re.match(r"@Test\b", line[at:]):
+                attribute = _balanced("\n".join(lines[i:i + 12])[at:], 0) if line[at + 5:at + 6] == "(" else "@Test"
+                tests[current].append(_gates_every_run(attribute, helpers, aliases))
+    skip = {name for name, runs in tests.items() if gated.get(name) or (runs and all(runs))}
+    for parent in list(skip):
+        skip |= nested.get(parent, set())
+    return skip
+
+
+def drop_skip_only(suites: list[str], files: list[Path]) -> tuple[list[str], list[str]]:
+    """(suites a step host can run, suites it skips whole), each sorted."""
+    skip = skip_only_suites(files)
+    return sorted(s for s in suites if s not in skip), sorted(s for s in suites if s in skip)
+
+
+def skipped_note(skipped: list[str]) -> str:
+    if not skipped:
+        return ""
+    return (f"; SKIPPED {len(skipped)} suites whose every test needs a variable the step does not set or is disabled"
+            f" (a gallery or bench; run it with its variable, e.g. CMUX_TEST_REQUIRE_GUI=1 on a display step):"
+            f" {', '.join(skipped)}")
+
 
 def suite_filters(graph: dict, target: str, changed: list[str], every: bool = False) -> tuple[list[str], str]:
     """Suites (test type names) of a big test target that the change names, and why.
@@ -170,7 +307,8 @@ def suite_filters(graph: dict, target: str, changed: list[str], every: bool = Fa
     if every:
         # A change every test reads (Package.swift, the graph): each suite is its own filter, under the limit.
         suites = sorted(set().union(*(suites_in(f.read_text(encoding="utf-8", errors="replace")) for f in files)))
-        return suites, f"every suite ({len(suites)}), each its own filter"
+        suites, skipped = drop_skip_only(suites, files)
+        return suites, f"every suite ({len(suites)}), each its own filter" + skipped_note(skipped)
     names: set[str] = set()
     prefixes: set[str] = set()
     for path in changed:
@@ -190,9 +328,10 @@ def suite_filters(graph: dict, target: str, changed: list[str], every: bool = Fa
     suites = sorted(set().union(*(suites_in(text) for text in picked)))
     if not suites:
         return [target], f"whole target: no test file of its {len(files)} names the change (may pass the 900 s limit)"
+    suites, skipped = drop_skip_only(suites, files)
     total = len(set().union(*(suites_in(f.read_text(encoding="utf-8", errors="replace")) for f in files)))
     return suites, (f"{len(picked)} of {len(files)} test files name the change: {len(suites)} of {total} suites;"
-                    " the other suites run in the feat-cmux-next push's CI")
+                    " the other suites run in the feat-cmux-next push's CI" + skipped_note(skipped))
 
 
 def pushed(head: str) -> bool:
