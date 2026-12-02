@@ -1,23 +1,27 @@
+import CmuxNextCompat
 import Darwin
 import Dispatch
+import Foundation
 import os
 
 /// The live-resize log's lines (``ResizeStepLog``), written to the unified log off the main thread.
 ///
 /// A `log stream` client makes each debug line a write the logging daemon has to take. On a loaded Mac the daemon
-/// falls behind, and a write then waits for it: the main thread's own log calls took 20 ms and more in a step (f4m on
-/// the other Mac, 2026-12-02: 55 of a 108 ms step), so every streamed run measured the rig as well as the app, and
-/// NIGHTLY, which streams nothing, did not pay it. Now the main thread only queues a line's fields (no formatting, no
-/// write), and one serial queue writes them in order. A line that waits there keeps its own time: each one ends in
-/// ` at=<ticks>`, its `mach_continuous_time` when the main thread queued it (the clock `log stream` gives as
-/// `machTimestamp`), which a reader takes as the line's time.
+/// falls behind, and a write then waits for it: a resize bench measured the main thread spending most of a long step
+/// inside its own step-log calls, about 20 ms a call, so every streamed run measured the logging as well as the app.
+/// Now the main thread only queues a line's fields (its `detail` text is still built there; the line itself is
+/// formatted and written here), and one serial queue writes the lines in order. A line that waits keeps its own time:
+/// each one ends in ` at=<ticks>`, its `mach_continuous_time` when the main thread queued it (the clock `log stream`
+/// gives as `machTimestamp`), which a reader takes as the line's time.
 ///
-/// The queue holds at most ``capacity`` lines. Past that, a line is dropped and counted, and the next write says how
-/// many went (`log_dropped lines=<n>`), so a reader sees a hole rather than a short step. Queuing never waits on the
-/// writer: the lock is held only to append a line or to take the whole batch.
+/// At most ``capacity`` lines wait to be taken (and one batch of as many can be in the writer's hands, so at most twice
+/// that is held). Past that a line is dropped and counted; the dropped lines all came after the batch then waiting,
+/// so right after that batch the writer says how many went and which steps they spanned
+/// (`log_dropped lines=<n> first_step=<s> last_step=<s> first_at=<ticks> at=<ticks>`, `at` the last one's). Queuing
+/// waits at most for the writer's O(1) swap of the batch: the lock is held only to append one line or to take them all.
 nonisolated final class ResizeStepLines: Sendable {
     /// One line's fields, as ``ResizeStepLog/log(_:_:_:step:detail:)`` had them.
-    nonisolated struct Line: Sendable {
+    nonisolated struct Line: Sendable, Equatable {
         let kind: String
         let step: UInt64
         let phase: String
@@ -25,32 +29,68 @@ nonisolated final class ResizeStepLines: Sendable {
         let detail: String
         /// `mach_continuous_time()` when it was queued.
         let at: UInt64
+
+        /// The log line: `<kind> step=<n> <phase> ms=<ms>[ detail] at=<ticks>`.
+        var text: String {
+            "\(kind) step=\(step) \(phase) ms=\(String(format: "%.3f", ms))\(detail) at=\(at)"
+        }
+    }
+
+    /// The lines dropped since the last batch was taken: how many, and the first and last one's step and time.
+    nonisolated struct Dropped: Sendable, Equatable {
+        var lines = 0
+        var firstStep: UInt64 = 0
+        var firstAt: UInt64 = 0
+        var lastStep: UInt64 = 0
+        var lastAt: UInt64 = 0
+
+        var text: String {
+            "log_dropped lines=\(lines) first_step=\(firstStep) last_step=\(lastStep) first_at=\(firstAt) at=\(lastAt)"
+        }
+
+        mutating func count(_ line: Line) {
+            if lines == 0 { (firstStep, firstAt) = (line.step, line.at) }
+            (lastStep, lastAt) = (line.step, line.at)
+            lines += 1
+        }
     }
 
     private nonisolated struct Queued: Sendable {
         var lines: [Line] = []
-        var dropped = 0
+        var dropped = Dropped()
         /// A drain is scheduled or running: the next line rides on it.
         var draining = false
     }
 
-    /// Lines waiting at most: about 7 s of a window drag's lines (about 1,200 a second).
-    static let capacity = 8_192
+    /// Lines waiting at most, by default: about 7 s of a window drag's lines (about 1,200 a second).
+    static let defaultCapacity = 8_192
 
-    private let logger: Logger
-    private let queued = OSAllocatedUnfairLock(initialState: Queued())
-    private let writer = DispatchQueue(label: "com.cmuxterm.next.live-resize-log", qos: .utility)
+    let capacity: Int
+    private let queued = Mutex(Queued())
+    private let writer: DispatchQueue
+    private let sink: @Sendable (String) -> Void
 
-    init(logger: Logger) {
-        self.logger = logger
+    /// - Parameters:
+    ///   - capacity: Lines waiting at most before one is dropped.
+    ///   - writer: The serial queue the lines are written on (a test passes its own, to hold it).
+    ///   - sink: Writes one line.
+    init(capacity: Int = ResizeStepLines.defaultCapacity, writer: DispatchQueue? = nil, sink: @escaping @Sendable (String) -> Void) {
+        self.capacity = capacity
+        self.writer = writer ?? DispatchQueue(label: "com.cmuxterm.next.live-resize-log", qos: .utility)
+        self.sink = sink
+    }
+
+    /// The lines written as `logger`'s debug messages.
+    static func logging(to logger: Logger) -> ResizeStepLines {
+        ResizeStepLines { text in logger.debug("\(text, privacy: .public)") }
     }
 
     /// Queues one line, stamped now. Returns at once: the write happens on the writer queue.
     func post(kind: String, step: UInt64, phase: String, ms: Double, detail: String) {
         let line = Line(kind: kind, step: step, phase: phase, ms: ms, detail: detail, at: mach_continuous_time())
         let schedule = queued.withLock { state -> Bool in
-            guard state.lines.count < Self.capacity else {
-                state.dropped += 1
+            guard state.lines.count < capacity else {
+                state.dropped.count(line)
                 return false
             }
             state.lines.append(line)
@@ -65,21 +105,19 @@ nonisolated final class ResizeStepLines: Sendable {
     /// of its own.
     private func drain() {
         while true {
-            let (lines, dropped) = queued.withLock { state -> ([Line], Int) in
+            let (lines, dropped) = queued.withLock { state -> ([Line], Dropped) in
                 guard !state.lines.isEmpty else {
                     state.draining = false
-                    return ([], 0)
+                    return ([], Dropped())
                 }
                 let taken = (state.lines, state.dropped)
                 state.lines = []
-                state.dropped = 0
+                state.dropped = Dropped()
                 return taken
             }
             guard !lines.isEmpty else { return }
-            if dropped > 0 { logger.debug("log_dropped lines=\(dropped, privacy: .public)") }
-            for line in lines {
-                logger.debug("\(line.kind, privacy: .public) step=\(line.step, privacy: .public) \(line.phase, privacy: .public) ms=\(line.ms, format: .fixed(precision: 3), privacy: .public)\(line.detail, privacy: .public) at=\(line.at, privacy: .public)")
-            }
+            for line in lines { sink(line.text) }
+            if dropped.lines > 0 { sink(dropped.text) }
         }
     }
 }

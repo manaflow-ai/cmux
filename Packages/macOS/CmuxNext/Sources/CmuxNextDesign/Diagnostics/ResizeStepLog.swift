@@ -29,6 +29,8 @@ import os
 /// - `turn`: every main run-loop turn's busy time while a gesture is on (a step in the last 250 ms), `stepped=1` for the
 ///   turn of a step: the other turns are the work between steps (Chromium's tasks, timers);
 /// - facts reported later for a step (``ResizeStepTimes/note(_:ms:step:value:detail:)``: the resize fence's outcome).
+/// - `log_dropped` when more lines waited for the writer than it holds (``ResizeStepLines``): how many went, and the
+///   steps and times of the first and last.
 ///
 /// DEBUG and bench builds also keep every step, phase and gesture in the flight recorder (`PerfRecorder`), streamed or
 /// not, with each step a `motion.resize_step` signpost and each gesture's display ticks (``ResizeGestureTicks``); the
@@ -37,7 +39,7 @@ import os
 enum ResizeStepLog {
     static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "live-resize")
     /// Writes the lines off the main thread, in order.
-    static let writer = ResizeStepLines(logger: logger)
+    static let writer = ResizeStepLines.logging(to: logger)
 
     /// Someone streams the log's debug messages.
     static var isStreaming: Bool { logger.isEnabled(type: .debug) }
