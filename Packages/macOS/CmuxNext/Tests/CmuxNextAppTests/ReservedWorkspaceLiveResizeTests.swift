@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextDesign
+import CmuxNextSidebar
 import CmuxNextTabs
 import CmuxNextTestSupport
 import Testing
@@ -149,24 +150,127 @@ import Testing
         #expect(rig.reserved.frame.size == rig.host.bounds.size, "the second end left the reserved workspace off size")
     }
 
-    /// Shown while it holds an older size (a hold whose end has not come), the reserved workspace still shows at once,
-    /// as it did when it followed every step: `show` gives it the window's size and its pages catch up in place. The
-    /// hold adds no wait (the user, 2026-11-28: "Resizing windows or panes should never be blocked by waiting for
-    /// something for any reason"; a short page size staleness is fine).
-    @Test func theReservedWorkspaceShowsAtOnceEvenWhileItHoldsAnOlderSize() {
+    /// Held through a real live resize in the app's window root (its content host sized by constraints), then shown
+    /// before the drag ends (a socket or agent command; keys wait for the mouse-up): `WindowRootView.show` shows it at
+    /// once, at the window's size, with no wait for its page (the user, 2026-11-28: "Resizing windows or panes should
+    /// never be blocked by waiting for something for any reason"), and the drag's end leaves it alone.
+    @Test func aReservedViewHeldInTheWindowRootShowsAtOnceAtTheWindowsSize() throws {
+        _ = NSApplication.shared
+        let root = WindowRootView(sidebar: SidebarContainerView(model: SidebarModel()))
+        let window = LiveResizeWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+                                      styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered,
+                                      defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = root
+        WorkspaceSwitchRedrawHoldTests.settle(root)
+        let old = WorkspaceSwitchRedrawHoldTests.workspace(NSView())
+        WorkspaceSwitchRedrawHoldTests.show(old, in: root)
+        let page = WorkspaceSwitchRedrawHoldTests.DrawnPage()
+        let reserved = WorkspaceSwitchRedrawHoldTests.workspace(page)
+        reserved.setParked(true) // as `WindowController.reservedContent` mounts it
+        root.contentHost.addPrewarmedSubview(reserved)
+        let parked = reserved.frame.size
+
+        window.isLive = true
+        Self.tellEveryView(in: window) { $0.viewWillStartLiveResize() }
+        window.setContentSize(NSSize(width: 1240, height: 640))
+        WorkspaceSwitchRedrawHoldTests.settle(root)
+        try #require(root.contentHost.bounds.size != parked, "SETUP: the drag left the content host at \(parked)")
+        try #require(reserved.frame.size == parked, "no hold in the window root: it followed to \(reserved.frame.size)")
+
+        root.show(reserved)
+        let host = root.contentHost.bounds.size
+        #expect(reserved.alphaValue == 1, "the held reserved view waited for its page")
+        #expect(page.asked == 0, "the show asked the held reserved view's page to redraw before it showed")
+        #expect(old.isHidden, "the outgoing workspace stayed after the show")
+        #expect(reserved.frame.size == host, "shown at \(reserved.frame.size), not the window's \(host)")
+
+        window.isLive = false
+        Self.tellEveryView(in: window) { $0.viewDidEndLiveResize() }
+        WorkspaceSwitchRedrawHoldTests.settle(root)
+        #expect(reserved.frame.size == root.contentHost.bounds.size, "the end moved the shown view")
+    }
+
+    static func tellEveryView(in window: NSWindow, _ call: (NSView) -> Void) {
+        func tell(_ view: NSView) {
+            call(view)
+            view.subviews.forEach(tell)
+        }
+        window.contentView.map(tell)
+    }
+
+    /// The hold gives the view flexible margins only (``LiveResizeHoldingView/maskWhileHeld``) from the drag's start to
+    /// its end: in a window whose layout engine sizes its views (every app window), the superview's layout pass also
+    /// sets the view's frame from its autoresizing-mask constraints, which declining `resize(withOldSuperviewSize:)`
+    /// does not stop (#72708 review). The end gives the mask back; a view shown in the drag keeps its shower's mask.
+    @Test func theHoldKeepsOnlyFlexibleMarginsUntilTheEnd() {
         let rig = makeRig()
         defer { rig.window.close() }
-        #expect(!rig.reserved.awaitsFirstPaint, "the reserved workspace at the window's size did not show at once")
+        let mask = rig.reserved.autoresizingMask
+        let held = LiveResizeHoldingView.maskWhileHeld
         rig.startLiveResize()
+        #expect(rig.reserved.autoresizingMask == held, "held with mask \(rig.reserved.autoresizingMask.rawValue)")
         rig.step(width: 1500)
-        #expect(!rig.reserved.awaitsFirstPaint,
-                "held at \(rig.reserved.frame.size) in a 1500 wide window, it waited for its pages")
+        #expect(rig.reserved.autoresizingMask == held)
         rig.endLiveResize()
-        #expect(!rig.reserved.awaitsFirstPaint, "after the end, at the window's size, it did not show at once")
+        #expect(rig.reserved.autoresizingMask == mask, "the end left mask \(rig.reserved.autoresizingMask.rawValue)")
+
+        rig.startLiveResize()
+        rig.step(width: 1400)
+        rig.reserved.setParked(false)
+        rig.reserved.frame = rig.host.bounds
+        rig.reserved.autoresizingMask = [.width]
+        rig.step(width: 1380)
+        rig.endLiveResize()
+        #expect(rig.reserved.autoresizingMask == [.width], "the end replaced the shower's mask")
+    }
+
+    /// A mask set in the drag stays, empty included: the hold gives back only the mask it replaced itself. Shown, then
+    /// withdrawn before the drag ends, a hidden workspace keeps `withdraw`'s empty mask, so it does not follow later
+    /// resizes while hidden and its next show still waits for a redraw at the new size; shown into a card arrangement
+    /// (`arrangeOnScreen` empties the mask, `arrangeContent` sizes it), it keeps that arrangement's (#72708 review).
+    @Test func aMaskSetInTheDragStaysEvenWhenEmpty() throws {
+        let rig = makeRig()
+        defer { rig.window.close() }
+        rig.startLiveResize()
+        let held = LiveResizeHoldingView.maskWhileHeld
+        try #require(rig.reserved.autoresizingMask == held, "SETUP: the first drag held nothing")
+        rig.step(width: 1500)
+        // `WindowRootView.show`, then `withdraw` before another step reaches it.
+        rig.reserved.setParked(false)
+        rig.reserved.frame = rig.host.bounds
+        rig.reserved.autoresizingMask = [.width, .height]
+        rig.reserved.isHidden = true
+        rig.reserved.setParked(true)
+        rig.reserved.autoresizingMask = []
+        rig.endLiveResize()
+        #expect(rig.reserved.autoresizingMask == [],
+                "the end gave a withdrawn workspace mask \(rig.reserved.autoresizingMask.rawValue)")
+
+        // Mounted as the reserved workspace again (unhiding a parked one unparks it), as `addPrewarmedSubview` does.
+        rig.reserved.isHidden = false
+        rig.reserved.setParked(true)
+        rig.reserved.autoresizingMask = [.width, .height]
+        rig.startLiveResize()
+        try #require(rig.reserved.autoresizingMask == held, "SETUP: the second drag held nothing")
+        rig.step(width: 1400)
+        // `WindowRootView.show`, then `arrangeOnScreen`.
+        rig.reserved.setParked(false)
+        rig.reserved.frame = NSRect(x: 0, y: 0, width: 700, height: 860)
+        rig.reserved.autoresizingMask = [.width, .height]
+        rig.reserved.autoresizingMask = []
+        rig.step(width: 1380)
+        #expect(rig.reserved.autoresizingMask == [],
+                "the next step gave an arranged workspace mask \(rig.reserved.autoresizingMask.rawValue)")
+        rig.endLiveResize()
+        #expect(rig.reserved.autoresizingMask == [],
+                "the end gave an arranged workspace mask \(rig.reserved.autoresizingMask.rawValue)")
     }
 
     /// A live resize whose end never reaches the view: the next resize gives it the window's whole size, not its own
-    /// change added to the held size.
+    /// change added to the held size. This rig's host has no layout engine, where AppKit calls
+    /// `resize(withOldSuperviewSize:)` only on a subview with a mask: the hold's mask is never empty (#72708 review).
     @Test func aResizeAfterAHoldWithNoEndTakesTheWindowsWholeSize() {
         let rig = makeRig()
         defer { rig.window.close() }
