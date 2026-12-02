@@ -23,7 +23,8 @@ struct InTreeFocusBlursFallenBackPageTests {
             services.keyWindowSource = { nil }
             defer { services.keyWindowSource = previousKeySource }
 
-            func page(_ presentation: BrowserPresentation) async throws -> (String, FakePage) {
+            // On the main actor like the test: a local async function in the body closure is not isolated otherwise.
+            @MainActor func page(_ presentation: BrowserPresentation) async throws -> (String, FakePage) {
                 let created = try await connection.newFrontendBrowserTab(url: "about:blank", engine: .webkit, in: pane.pane.handle, activate: false)
                 try await PinnedPageTests.until({ services.daemon.store.tab(surface: created.surface) != nil })
                 let browser = try #require(services.daemon.store.tab(surface: created.surface)?.id)
