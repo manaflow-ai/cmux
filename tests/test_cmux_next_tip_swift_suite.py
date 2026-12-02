@@ -251,11 +251,13 @@ def bring_back_test_ids() -> list[str]:
 
 class BringBackRun:
     """One run of the CloudBringBack step: exit status, stdout and stderr, the wrapper's calls, the pin-cmux-tui.sh
-    commands it ran (from the checkout's root) and the step summary."""
+    commands it ran (from the checkout's root), the step summary and whether the cmux-tui is still there after it."""
 
-    def __init__(self, status: int, out: str, calls: list[dict], pins: list[str], summary: str, cmux_tui: str):
+    def __init__(self, status: int, out: str, calls: list[dict], pins: list[str], summary: str, cmux_tui: str,
+                 cmux_tui_left: bool):
         self.status, self.out, self.calls, self.pins, self.summary, self.cmux_tui = (
             status, out, calls, pins, summary, cmux_tui)
+        self.cmux_tui_left = cmux_tui_left
 
 
 def run_bring_back_step(listed: list[str], list_status: int = 0, tree: str = "published", red: str = "",
@@ -309,7 +311,7 @@ def run_bring_back_step(listed: list[str], list_status: int = 0, tree: str = "pu
         records = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
         pin_runs = [line.replace(str(root.resolve()), "ROOT") for line in pins.read_text().splitlines()] if pins.exists() else []
         return BringBackRun(done.returncode, done.stdout + done.stderr, records, pin_runs,
-                            summary.read_text() if summary.exists() else "", str(cmux_tui))
+                            summary.read_text() if summary.exists() else "", str(cmux_tui), cmux_tui.exists())
 
 
 class CloudBringBackCases(unittest.TestCase):
@@ -349,6 +351,7 @@ class CloudBringBackCases(unittest.TestCase):
         self.assert_one_process_per_test(tests, run, listed)
         self.assertIn(f"CloudBringBack cases: {len(tests)} from swift test list, each in its own process", run.out)
         self.assertEqual(run.pins, ["path wait=0 cwd=ROOT"], "a cmux-tui already here is not fetched again")
+        self.assertTrue(run.cmux_tui_left, "a cmux-tui the step did not fetch stays")
         self.assertIn(f"{len(tests)} from swift test list: {len(tests)} ran, 0 skipped, 0 red.", run.summary)
         self.assertNotIn("no same-tree cmux-tui", run.summary)
 
@@ -360,12 +363,16 @@ class CloudBringBackCases(unittest.TestCase):
         self.assertEqual(run.pins, ["path wait=0 cwd=ROOT", "fetch wait=0 cwd=ROOT"], "looked once, never waiting")
         self.assert_one_process_per_test(tests, run, tests)
         self.assertIn(f"{len(tests)} ran, 0 skipped, 0 red.", run.summary)
+        # The job's later steps resolve the tree themselves (the main-thread-heavy suites), and in this job the
+        # live-daemon suites skip by design (the broad pass, #29490): they must not find the one fetched here.
+        self.assertFalse(run.cmux_tui_left, "the step removes the cmux-tui it fetched when it ends")
 
     def test_a_caller_s_cmux_tui_is_used_with_no_lookup(self):
         tests = bring_back_test_ids()
         run = run_bring_back_step(tests, preset=True)
         self.assertEqual(run.status, 0, run.out)
         self.assertEqual(run.pins, [])
+        self.assertTrue(run.cmux_tui_left, "a caller's cmux-tui stays")
         self.assert_one_process_per_test(tests, run, tests)
 
     def test_with_no_published_cmux_tui_one_process_runs_them_all_and_there_is_no_verdict(self):

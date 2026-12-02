@@ -16,7 +16,9 @@
 # skipped. So the step fetches the published tree once, while the tests are listed: the tree of this commit's
 # cmux-tui inputs (a content key, so the commit's own or that of the nearest ancestor with the same sources),
 # looking once and never waiting (CMUX_TUI_TREE_WAIT_SECONDS=0, as the fleet suite lanes do). It never takes a tree
-# built from other sources. The processes read CMUX_NEXT_TUI_TREE_PATH and never look again.
+# built from other sources. The processes read CMUX_NEXT_TUI_TREE_PATH and never look again. A cmux-tui the step
+# fetched is removed when it ends, so the job's later steps see what they saw before: the main-thread-heavy suites
+# resolve the tree themselves, and in this job the live-daemon suites skip by design (the broad pass, #29490).
 #
 # With the cmux-tui, each test runs in its own `swift test` process: a round trip launches two daemons and can
 # starve the next test's 60-second action deadline (docs/ci/cmux-next-workflow-notes.md#note-232). Without it, the
@@ -29,8 +31,9 @@
 set -euo pipefail
 list="$(mktemp -t cloud-bring-back-list.XXXXXX)" list_errors="$(mktemp -t cloud-bring-back-list-errors.XXXXXX)"
 log="$(mktemp -t cloud-bring-back-case.XXXXXX)" tree_file="$(mktemp -t cloud-bring-back-tree.XXXXXX)"
-tree_job=""
-trap 'rm -f "$list" "$list_errors" "$log" "$log.skips" "$tree_file"; [[ -z "$tree_job" ]] || kill "$tree_job" 2>/dev/null || true' EXIT
+tree_job="" fetched_tui=""
+trap 'rm -f "$list" "$list_errors" "$log" "$log.skips" "$tree_file"; [[ -z "$tree_job" ]] || kill "$tree_job" 2>/dev/null || true
+  [[ -z "$fetched_tui" ]] || rm -f "$fetched_tui"' EXIT
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 tree_path="${CMUX_NEXT_TUI_TREE_PATH:-}"
@@ -39,14 +42,16 @@ if [[ -z "$tree_path" ]]; then
     cd ../../.. || exit 0
     export CMUX_TUI_TREE_WAIT_SECONDS=0
     found="$(bash scripts/cmux-next/pin-cmux-tui.sh path 2>/dev/null)" || exit 0
+    fetched=""
     if [[ -n "$found" && ! -x "$found" ]]; then
       if bash scripts/cmux-next/pin-cmux-tui.sh fetch >&2; then
         echo "CloudBringBack: fetched the same-tree cmux-tui $found" >&2
+        fetched=fetched
       else
         echo "CloudBringBack: this tree's cmux-tui is not published; the cases skip" >&2
       fi
     fi
-    printf '%s' "$found" > "$tree_file"
+    printf '%s\n%s\n' "$found" "$fetched" > "$tree_file"
   ) &
   tree_job=$!
 fi
@@ -74,7 +79,9 @@ fi
 if [[ -n "$tree_job" ]]; then
   wait "$tree_job" || true
   tree_job=""
-  tree_path="$(cat "$tree_file")"
+  fetched=""
+  { IFS= read -r tree_path || true; IFS= read -r fetched || true; } < "$tree_file"
+  [[ "$fetched" != fetched ]] || fetched_tui="$tree_path"
 fi
 if [[ -n "$tree_path" && -x "$tree_path" ]]; then
   groups=("${cases[@]}")
