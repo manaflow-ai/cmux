@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -264,6 +265,19 @@ class PendingPopups {
 
   std::vector<Entry> entries_;
 };
+
+// A tab Chromium made with no opener and no URL yet at its AFTER_CREATED (a
+// Command-click's tab: Chromium starts its navigation only after it made the
+// tab) gets its link open when Chromium inserts it into a window, where its
+// URL is known: AFTER_CREATED's packing for the link open whose URL is
+// `visible`, else 0 (nothing to change). Only a tab noted at its creation
+// (`unmatched`, which it leaves) is matched, and only once. Not yet: no tab
+// takes its link open at its insertion.
+inline int64_t TakeInsertedLinkOpen(PendingPopups&, std::set<int>& unmatched, int browser, const std::string&,
+                                    int64_t, std::string*) {
+  unmatched.erase(browser);
+  return 0;
+}
 
 // What a tab Chromium created itself says at its AFTER_CREATED: b's packing,
 // opener << 32 | user_gesture << 16 | disposition, with the popup's window

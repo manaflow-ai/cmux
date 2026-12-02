@@ -2,6 +2,7 @@
 // (CEFShim/src/download_state.h, no CEF needed;
 // scripts/cmux-next/test-shim-downloads-cpp.sh).
 #include <cstdio>
+#include <set>
 #include <string>
 
 #include "../src/download_state.h"
@@ -11,6 +12,7 @@ using cmux_shim::IsDownloadableUrl;
 using cmux_shim::PendingPopup;
 using cmux_shim::PendingPopups;
 using cmux_shim::TakeCreatedBy;
+using cmux_shim::TakeInsertedLinkOpen;
 
 static int failures = 0;
 static int cases = 0;
@@ -226,6 +228,39 @@ static void ALinkOpenTakesNoOtherTab() {
   Check(link == 0, "a link open past its lifetime is gone");
 }
 
+// Measured on cmux-lawrence-2 (2026-12-02): a Command-click's tab has no opener and no URL yet at its
+// AFTER_CREATED (Chromium starts its navigation after it made the tab). It takes its link open when the fork
+// inserts it into a window, by its URL then.
+static void ACommandClicksTabTakesItsLinkOpenAtItsInsertion() {
+  PendingPopups popups;
+  std::set<int> unmatched;
+  popups.Remember(5, Popup(PendingPopups::kLinkOpen, "https://mail.example/2", 4, true, 1000));
+  std::string features, url;
+  Check(TakeCreatedBy(popups, 0, "", 1010, &features, &url) == 0, "no URL at its creation: nothing yet");
+  unmatched.insert(8);
+  const int64_t packed = TakeInsertedLinkOpen(popups, unmatched, 8, "https://mail.example/2", 1050, &url);
+  Check(packed >> 32 == 5 && (packed & 0xffff) == 4 && ((packed >> 16) & 1) == 1,
+        "inserted, it names its page, the background-tab disposition and the gesture");
+  Check(url == "https://mail.example/2", "with the link's URL");
+  Check(unmatched.empty(), "and leaves the noted tabs");
+}
+
+// Only a tab noted at its creation, once, and only by its own URL.
+static void OnlyANotedTabTakesALinkOpenAtItsInsertion() {
+  PendingPopups popups;
+  std::set<int> unmatched;
+  popups.Remember(5, Popup(PendingPopups::kLinkOpen, "https://mail.example/3", 4, true, 0));
+  std::string url;
+  Check(TakeInsertedLinkOpen(popups, unmatched, 9, "https://mail.example/3", 10, &url) == 0,
+        "a tab not noted at its creation takes nothing");
+  unmatched.insert(9);
+  Check(TakeInsertedLinkOpen(popups, unmatched, 9, "https://other.example/", 10, &url) == 0, "another URL takes nothing");
+  Check(TakeInsertedLinkOpen(popups, unmatched, 9, "https://mail.example/3", 10, &url) == 0, "only its first insertion counts");
+  unmatched.insert(10);
+  Check(TakeInsertedLinkOpen(popups, unmatched, 10, "https://mail.example/3", 10, &url) >> 32 == 5,
+        "the link open is still there for its own tab");
+}
+
 int main() {
   TokensAreUniqueAcrossProfiles();
   TokensAreNeverReused();
@@ -241,6 +276,8 @@ int main() {
   StalePopupsExpire();
   ALinkOpenGoesWithTheTabItMade();
   ALinkOpenTakesNoOtherTab();
+  ACommandClicksTabTakesItsLinkOpenAtItsInsertion();
+  OnlyANotedTabTakesALinkOpenAtItsInsertion();
   std::printf("%d/%d cases passed\n", cases - failures, cases);
   return failures == 0 ? 0 : 1;
 }
