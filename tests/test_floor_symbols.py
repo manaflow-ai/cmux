@@ -2,8 +2,11 @@
 """scripts/ci/floor_symbols.py: which imports it checks, and its lookup on this host (cmux#72783)."""
 from __future__ import annotations
 
+import gzip
 import importlib.util
+import json
 import platform
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -45,6 +48,39 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(paths[-1], "/usr/lib/swift/libswiftos.dylib")
         self.assertIn("@rpath/Sentry.framework/Versions/A/Sentry", paths)
         self.assertEqual([floor.leaf(p) for p in paths], ["SwiftUI", "Sentry", "libz", "libswiftos"])
+
+
+EXPORTS = """\
+/usr/lib/swift/libswiftos.dylib [arm64e]:
+    -exports:
+        offset      symbol
+        0x00001234  _$s2os6LoggerV5debugyyAA14OSLogMessageVF
+        0x00005678  _os_log_type_enabled
+    -linked_dylibs:
+        attributes       load path
+        re-export        /usr/lib/libobjc.A.dylib
+"""
+
+
+class SnapshotTests(unittest.TestCase):
+    def test_parse_exports(self) -> None:
+        self.assertEqual(floor.parse_exports(EXPORTS),
+                         {"_$s2os6LoggerV5debugyyAA14OSLogMessageVF", "_os_log_type_enabled"})
+
+    def test_against_a_record(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = f"{tmp}/r.json.gz"
+            with gzip.open(path, "wt") as f:
+                json.dump({"os": "26.3", "dylibs": {"/usr/lib/swift/libswiftos.dylib": [
+                    "_$s2os6LoggerV5debugyyAA14OSLogMessageVF"]}}, f)
+            snap = floor.Snapshot(path)
+        self.assertEqual(snap.os, "26.3")
+        self.assertTrue(snap.handle("/usr/lib/swift/libswiftos.dylib"))
+        self.assertTrue(snap.has("/usr/lib/swift/libswiftos.dylib", "_$s2os6LoggerV5debugyyAA14OSLogMessageVF"))
+        # The crash of cmux#72783: the 26.3 record has no Logger.isEnabled(type:).
+        self.assertFalse(snap.has("/usr/lib/swift/libswiftos.dylib", "_$s2os6LoggerV9isEnabled4typeSbSo0a5_log_E2_ta_tF"))
+        self.assertIsNone(snap.handle("/System/Library/Frameworks/New.framework/Versions/A/New"))
+        self.assertEqual(snap.unknown, {"/System/Library/Frameworks/New.framework/Versions/A/New"})
 
 
 @unittest.skipUnless(platform.system() == "Darwin", "dlsym of macOS dylibs")
