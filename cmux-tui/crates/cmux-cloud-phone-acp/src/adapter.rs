@@ -11,6 +11,7 @@
 
 use cmux_deadline::IdleDeadline;
 use serde_json::{Value, json};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -46,7 +47,10 @@ struct Tab {
 }
 
 enum Reply {
-    Directory,
+    Directory(DirectoryPage),
+    FindInfo {
+        session: String,
+    },
     Page {
         session: String,
         surface: u64,
@@ -74,6 +78,73 @@ enum Reply {
     },
 }
 
+#[derive(Default)]
+struct DirectoryPage {
+    limit: Option<usize>,
+    after: Option<(Reverse<u64>, String)>,
+}
+
+impl DirectoryPage {
+    fn from_params(params: &Value) -> Result<Self, &'static str> {
+        let limit = match params.get("limit") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|&n| n > 0)
+                    .ok_or("Cloud session page limit must be a positive integer")?
+                    .min(MAX_SESSIONS),
+            ),
+        };
+        let after = match params.get("cursor") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .and_then(|cursor| cursor.strip_prefix("cloud:"))
+                    .and_then(|key| key.split_once(':'))
+                    .and_then(|(time, session)| {
+                        Some((Reverse(time.parse::<u64>().ok()?), session.to_owned()))
+                    })
+                    .filter(|(_, session)| !session.is_empty() && session.len() <= 160)
+                    .ok_or("Invalid Cloud session page cursor")?,
+            ),
+        };
+        Ok(Self { limit, after })
+    }
+
+    fn result(self, tabs: &BTreeMap<String, Tab>) -> Value {
+        let limit = self.limit.unwrap_or(MAX_SESSIONS);
+        let mut rows: Vec<_> = tabs
+            .iter()
+            .filter_map(|(session, tab)| {
+                let key = (Reverse(activity(&tab.summary)), session.as_str());
+                self.after
+                    .as_ref()
+                    .is_none_or(|(time, id)| key > (*time, id.as_str()))
+                    .then_some((key, tab))
+            })
+            .collect();
+        rows.sort_unstable_by_key(|&(key, _)| key);
+        let sessions: Vec<_> = rows.iter().take(limit).map(|&(_, tab)| &tab.summary).collect();
+        let mut result = json!({"sessions":sessions});
+        if let Some(&((Reverse(time), id), _)) = rows.get(limit - 1).filter(|_| rows.len() > limit)
+        {
+            set_field(&mut result, "nextCursor", json!(format!("cloud:{time}:{id}")));
+        }
+        result
+    }
+}
+
+fn activity(summary: &Value) -> u64 {
+    summary
+        .get("updatedAt")
+        .or_else(|| summary.get("lastTurnEndedAt"))
+        .and_then(Value::as_u64)
+        .unwrap_or_default()
+}
+
 #[derive(Clone, Copy)]
 enum Simple {
     Prompt,
@@ -91,6 +162,7 @@ struct Pending {
 
 pub struct Adapter {
     next: u64,
+    directory_floor: u64,
     pending: HashMap<u64, Pending>,
     tabs: BTreeMap<String, Tab>,
     surface_sessions: HashMap<u64, String>,
@@ -103,6 +175,7 @@ impl Adapter {
     pub fn new(_machine: String, _team: String) -> Self {
         Self {
             next: 0,
+            directory_floor: 0,
             pending: HashMap::new(),
             tabs: BTreeMap::new(),
             surface_sessions: HashMap::new(),
@@ -162,10 +235,11 @@ impl Adapter {
                 ));
             }
             "_acpmux/watch" | "_acpmux/sessions" => {
-                if params.get("cursor").is_some() {
-                    return Ok(error(id, -32602, "Cloud session list has no continuation cursor"));
-                }
-                return Ok(self.call(json!({"cmd":"list-workspaces"}), id, Reply::Directory));
+                let page = match DirectoryPage::from_params(params) {
+                    Ok(page) => page,
+                    Err(message) => return Ok(error(id, -32602, message)),
+                };
+                return Ok(self.call(json!({"cmd":"list-workspaces"}), id, Reply::Directory(page)));
             }
             "session/new" => {
                 if let Some(refusal) = new_session_refusal(params) {
@@ -187,6 +261,13 @@ impl Adapter {
             return Ok(error(id, -32602, "sessionId is required"));
         };
         let Some(tab) = self.tabs.get(session) else {
+            if method == "_acpmux/info" {
+                return Ok(self.call(
+                    json!({"cmd":"list-workspaces"}),
+                    id,
+                    Reply::FindInfo { session: session.into() },
+                ));
+            }
             return Ok(error(
                 id,
                 -32000,
@@ -310,32 +391,38 @@ impl Adapter {
         let data = response.get("data").cloned().unwrap_or_else(|| json!({}));
         let phone = pending.phone_id;
         match pending.reply {
-            Reply::Directory => {
-                let tabs = discover(&data)?;
-                let summaries = tabs.values().map(|t| t.summary.clone()).collect::<Vec<_>>();
-                let next: HashMap<_, _> =
-                    tabs.iter().map(|(session, tab)| (tab.surface, session.clone())).collect();
-                let stale: Vec<_> = self
-                    .attached
-                    .iter()
-                    .copied()
-                    .filter(|surface| self.surface_sessions.get(surface) != next.get(surface))
-                    .collect();
-                let mut reply = answer(phone, json!({"sessions":summaries}));
-                for surface in stale {
-                    self.attached.remove(&surface);
-                    reply.to_native.push(json!({"cmd":"agent-session-detach","surface":surface}));
-                }
-                self.surface_sessions = next;
-                self.tabs = tabs;
+            Reply::Directory(page) => {
+                let mut reply = self.refresh_directory(id, &data)?;
+                reply.to_phone.extend(answer(phone, page.result(&self.tabs)).to_phone);
+                Ok(reply)
+            }
+            Reply::FindInfo { session } => {
+                let superseded = id <= self.directory_floor;
+                let mut reply = self.refresh_directory(id, &data)?;
+                let found = match self.tabs.get(&session) {
+                    Some(tab) => self.call_at(
+                        now,
+                        json!({"cmd":"agent-session-attach","surface":tab.surface,"limit":1}),
+                        phone,
+                        Reply::Page { session, surface: tab.surface, info: true },
+                    ),
+                    None if superseded => {
+                        error(phone, -32000, "Cloud chat directory changed; try again")
+                    }
+                    None => error(phone, -32002, "Cloud chat is not in this machine's directory"),
+                };
+                reply.to_native.extend(found.to_native);
+                reply.to_phone.extend(found.to_phone);
                 Ok(reply)
             }
             Reply::Page { session, surface, info } => {
+                let returned = data.pointer("/session/sessionId").and_then(Value::as_str);
                 if self.surface_sessions.get(&surface) != Some(&session)
-                    || data.pointer("/session/sessionId").and_then(Value::as_str)
-                        != Some(session.as_str())
+                    || returned != Some(session.as_str())
                 {
-                    return Ok(error(phone, -32000, "Cloud tab no longer names the selected chat"));
+                    let code =
+                        if info && !self.tabs.contains_key(&session) { -32002 } else { -32000 };
+                    return Ok(error(phone, code, "Cloud tab no longer names the selected chat"));
                 }
                 self.attached.insert(surface);
                 if let Some(tab) = self.tabs.get_mut(&session) {
@@ -412,6 +499,7 @@ impl Adapter {
                 }
                 let summary = json!({"sessionId":session,"name":"","harness":PHONE_START_HARNESS,
                     "updatedAt":now_ms()});
+                self.directory_floor = self.next;
                 self.tabs.insert(session.to_owned(), Tab { surface, summary: summary.clone() });
                 self.surface_sessions.insert(surface, session.to_owned());
                 // The phone lists the chat now, before its next directory read.
@@ -439,6 +527,38 @@ impl Adapter {
         }
     }
 
+    fn refresh_directory(&mut self, id: u64, data: &Value) -> Result<Effects, String> {
+        if id <= self.directory_floor {
+            return Ok(Effects::default());
+        }
+        let mut tabs = discover(data)?;
+        for (session, tab) in &mut tabs {
+            if let Some(old) = self.tabs.get(session).filter(|old| old.surface == tab.surface) {
+                if let Some(updated) =
+                    old.summary.get("updatedAt").or_else(|| old.summary.get("lastTurnEndedAt"))
+                {
+                    set_field(&mut tab.summary, "updatedAt", updated.clone());
+                }
+            }
+        }
+        let next: HashMap<_, _> =
+            tabs.iter().map(|(session, tab)| (tab.surface, session.clone())).collect();
+        let mut reply = Effects::default();
+        for (session, old) in &self.tabs {
+            if !tabs.contains_key(session) {
+                reply.to_phone.push(json!({"jsonrpc":"2.0","method":"_acpmux/session_changed",
+                    "params":{"sessionId":session,"session":old.summary,"kind":"purged"}}));
+            }
+            if next.get(&old.surface) != Some(session) && self.attached.remove(&old.surface) {
+                reply.to_native.push(json!({"cmd":"agent-session-detach","surface":old.surface}));
+            }
+        }
+        self.surface_sessions = next;
+        self.tabs = tabs;
+        self.directory_floor = id;
+        Ok(reply)
+    }
+
     fn event(&mut self, now: Instant, event: Value) -> Result<Effects, String> {
         let Some(surface) = event.get("surface").and_then(Value::as_u64) else {
             return Ok(Effects::default());
@@ -461,6 +581,9 @@ impl Adapter {
             Some("agent-session-changed") => ("_acpmux/session_changed", "change"),
             Some("agent-session-closed") => {
                 self.attached.remove(&surface);
+                if event.get("reason").and_then(Value::as_str) == Some("detached") {
+                    return Ok(Effects::default());
+                }
                 return Ok(Effects {
                     to_phone: vec![json!({"jsonrpc":"2.0","method":"_acpmux/lagged","params":{}})],
                     ..Effects::default()
@@ -477,6 +600,13 @@ impl Adapter {
             .and_then(Value::as_str);
         if event_session != Some(session.as_str()) {
             return Ok(Effects::default());
+        }
+        if method == "_acpmux/session_changed" {
+            if let Some(summary) = params.get("session") {
+                if let Some(tab) = self.tabs.get_mut(session) {
+                    tab.summary = summary.clone();
+                }
+            }
         }
         Ok(Effects {
             to_phone: vec![json!({"jsonrpc":"2.0","method":method,"params":params})],
@@ -715,6 +845,77 @@ mod tests {
         );
         assert_eq!(out.to_phone[0]["result"]["sessions"].as_array().unwrap().len(), 1);
         assert_eq!(out.to_phone[0]["result"]["sessions"][0]["sessionId"], "sess_a");
+    }
+
+    fn tree(sessions: std::ops::Range<u64>) -> Value {
+        let tabs: Vec<_> = sessions
+            .map(|surface| {
+                json!({"surface":surface,"conversation":{"agent_session":{
+                    "session":format!("sess_{surface:02}"),"harness":"claude"
+                }}})
+            })
+            .collect();
+        json!({"workspaces":[{"screens":[{"panes":[{"tabs":tabs}]}]}]})
+    }
+
+    #[test]
+    fn cloud_watch_is_bounded_and_an_older_id_opens_without_reading_its_page() {
+        let mut adapter = adapter();
+        let watch = phone(&mut adapter, 1, "_acpmux/watch", json!({"limit":12}));
+        let first = respond(&mut adapter, &watch.to_native[0], tree(1..16));
+        assert_eq!(first.to_phone[0]["result"]["sessions"].as_array().unwrap().len(), 12);
+
+        let info = phone(&mut adapter, 2, "_acpmux/info", json!({"sessionId":"sess_15"}));
+        assert_eq!(info.to_native[0]["cmd"], "agent-session-attach");
+        assert_eq!(info.to_native[0]["surface"], 15);
+        let opened =
+            respond(&mut adapter, &info.to_native[0], json!({"session":{"sessionId":"sess_15"}}));
+        assert_eq!(opened.to_phone[0]["result"]["sessionId"], "sess_15");
+
+        let cursor = &first.to_phone[0]["result"]["nextCursor"];
+        let older = phone(&mut adapter, 3, "_acpmux/sessions", json!({"limit":12,"cursor":cursor}));
+        let last = respond(&mut adapter, &older.to_native[0], tree(1..16));
+        let rows = last.to_phone[0]["result"]["sessions"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["sessionId"], "sess_13");
+        assert!(last.to_phone[0]["result"].get("nextCursor").is_none());
+    }
+
+    #[test]
+    fn cloud_info_refreshes_unknown_ids_and_distinguishes_missing_from_native_failure() {
+        let mut adapter = adapter();
+        let target = json!({"sessionId":"sess_03"});
+        let lookup = phone(&mut adapter, 1, "_acpmux/info", target.clone());
+        assert_eq!(lookup.to_native[0]["cmd"], "list-workspaces");
+        let failed = refuse(&mut adapter, &lookup.to_native[0], "VM unavailable");
+        assert_eq!(failed.to_phone[0]["error"]["code"], -32000);
+
+        let lookup = phone(&mut adapter, 2, "_acpmux/info", target.clone());
+        let absent = respond(&mut adapter, &lookup.to_native[0], tree(1..3));
+        assert_eq!(absent.to_phone[0]["error"]["code"], -32002);
+
+        let lookup = phone(&mut adapter, 3, "_acpmux/info", target);
+        let found = respond(&mut adapter, &lookup.to_native[0], tree(1..4));
+        assert_eq!(found.to_native[0]["cmd"], "agent-session-attach");
+        assert_eq!(found.to_native[0]["surface"], 3);
+    }
+
+    #[test]
+    fn cloud_older_page_cannot_resurrect_an_id_purged_by_a_newer_reply() {
+        let mut adapter = adapter();
+        let watch = phone(&mut adapter, 1, "_acpmux/watch", json!({"limit":12}));
+        let first = respond(&mut adapter, &watch.to_native[0], tree(1..16));
+        let cursor = &first.to_phone[0]["result"]["nextCursor"];
+        let older = phone(&mut adapter, 2, "_acpmux/sessions", json!({"limit":12,"cursor":cursor}));
+        let refresh = phone(&mut adapter, 3, "_acpmux/sessions", json!({"limit":12}));
+        let fresh = respond(&mut adapter, &refresh.to_native[0], tree(1..15));
+        assert_eq!(fresh.to_phone[0]["params"]["kind"], "purged");
+        assert_eq!(fresh.to_phone[0]["params"]["sessionId"], "sess_15");
+
+        let late = respond(&mut adapter, &older.to_native[0], tree(1..16));
+        let rows = late.to_phone[0]["result"]["sessions"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(!adapter.tabs.contains_key("sess_15"));
     }
 
     #[test]
