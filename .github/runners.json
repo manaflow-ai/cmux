@@ -648,7 +648,7 @@
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next-head-compile.yml#compile": {
+    "cmux-next-head-compile.yml#compile-fleet": {
       "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
     },
