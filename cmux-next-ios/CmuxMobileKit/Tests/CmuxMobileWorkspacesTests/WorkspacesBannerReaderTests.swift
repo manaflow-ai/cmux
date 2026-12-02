@@ -95,7 +95,7 @@ import UIKit
         defer { host.window.isHidden = true }
         let before = tops(host)
         let barBottom = host.list.adjustedContentInset.top
-        let reader = try #require(reader(before, below: barBottom), "no row under the bars: \(before)")
+        let reader = try #require(self.reader(before, below: barBottom), "no row under the bars: \(before)")
         let top = try #require(before[reader])
         host.banner.state = .offline
         settle()
@@ -111,7 +111,7 @@ import UIKit
         host.list.contentOffset.y = 1200
         settle(0.2)
         let before = tops(host)
-        let reader = try #require(reader(before, below: host.list.adjustedContentInset.top + 120), "no row on screen: \(before)")
+        let reader = try #require(self.reader(before, below: host.list.adjustedContentInset.top + 120), "no row on screen: \(before)")
         let top = try #require(before[reader])
         host.banner.state = .offline
         settle()
