@@ -12,6 +12,14 @@ import Testing
                                       characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: keyCode))
     }
 
+    /// A window the test holds and closes. AppKit must not release it on close too: a second release
+    /// crashed the suite (signal 11) when the test let it go.
+    private static func window(_ frame: NSRect) -> NSWindow {
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        return window
+    }
+
     /// A text view that reports `item` as its menu item. Only the open menu's own window keeps a view's
     /// `enclosingMenuItem`; a test window takes the view out of its item (measured on macOS 26.7 and 27.0).
     private class MenuItemEditor: NSTextView {
@@ -34,7 +42,7 @@ import Testing
         editor.isFieldEditor = true
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 30))
         container.addSubview(editor)
-        let window = NSWindow(contentRect: container.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        let window = Self.window(container.frame)
         window.contentView = container
         window.makeFirstResponder(editor)
         editor.item = NSMenuItem()
@@ -74,7 +82,7 @@ import Testing
         editor.isFieldEditor = true
         editor.allowsUndo = true
         editor.item = NSMenuItem()
-        let window = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        let window = Self.window(editor.frame)
         defer { window.close() }
         window.contentView = editor
         window.makeFirstResponder(editor)
@@ -88,7 +96,7 @@ import Testing
 
     @Test func aFieldOutsideAMenuIsLeftToTheMainMenu() throws {
         let editor = RecordingEditor(frame: NSRect(x: 0, y: 0, width: 200, height: 22))
-        let window = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        let window = Self.window(editor.frame)
         defer { window.close() }
         window.contentView = editor
         window.makeFirstResponder(editor)
