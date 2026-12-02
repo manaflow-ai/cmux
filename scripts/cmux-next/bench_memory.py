@@ -1019,35 +1019,50 @@ def parse_open_for_write(out: str, kinds: dict[int, str]) -> dict[str, list[str]
     return {kind: sorted(paths) for kind, paths in sorted(found.items())}
 
 
-def keep_daemon_logs(bundle: str, out: str | None) -> None:
-    """Copies acpmux's daemon.log (scratch HOME and the saved state) beside --out before the scratch goes, and
-    prints how often its sessions hibernated and woke: a wake and hibernate cycle is the idle disk suspect."""
+def keep_daemon_logs(bundle: str, out: str | None, *, samples=()) -> None:
+    """Archive logs from the scratch, saved state and sampled isolated DEV daemons before cleanup."""
     if not out:
         return
-    dest = os.path.join(os.path.dirname(os.path.abspath(out)), "acpmux-logs")
-    counts = {"hibernated": 0, "woke": 0, "causes": {}}
-    for root in store_roots(bundle):
-        if not (STORE_HOME and root.startswith(os.path.realpath(os.path.dirname(STORE_HOME)))) and root != os.path.realpath(saved_state_dir(bundle) or "/nonexistent"):
-            continue
+    saved = saved_state_dir(bundle)
+    scratch = os.path.dirname(STORE_HOME) if STORE_HOME else None
+    paths = set()
+    for root in {os.path.realpath(path) for path in (scratch, saved) if path}:
         for top, _, names in os.walk(root):
             for name in names:
-                if not name.startswith("daemon.log"):
-                    continue
-                path = os.path.join(top, name)
-                os.makedirs(dest, exist_ok=True)
-                shutil.copy2(path, os.path.join(dest, path.replace(os.sep, "_").strip("_")[-150:]))
-                try:
-                    with open(path, errors="replace") as handle:
-                        for line in handle:
-                            if "hibernated:" in line:
-                                counts["hibernated"] += 1
-                            elif " woke" in line:
-                                counts["woke"] += 1
-                                cause = re.search(r"cause=(\S+)", line)
-                                key = cause.group(1) if cause else "?"
-                                counts["causes"][key] = counts["causes"].get(key, 0) + 1
-                except OSError:
-                    pass
+                if name.startswith("daemon.log"):
+                    paths.add(os.path.join(top, name))
+    if scratch and saved and samples:
+        # A synthetic DEV launch can use the account's real home. Archive only logs held by the
+        # measured daemons in isolated build/Chief homes. The shared acpmux and Chief homes can hold user chats.
+        import pwd
+        real_home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+        prefixes = (os.path.join(real_home, ".acpmux", "builds") + os.sep,
+                    os.path.join(real_home, ".cmux", "chief", "isolated") + os.sep)
+        for sample in samples:
+            held = sample.get("files_written", {}).get("open_for_write", {})
+            for path in held.get("acpmux-daemon", []):
+                resolved = os.path.realpath(path)
+                if resolved.startswith(prefixes) and os.path.basename(resolved) in ("daemon.log", "daemon.log.1"):
+                    paths.add(resolved)
+    dest = os.path.join(os.path.dirname(os.path.abspath(out)), "acpmux-logs")
+    counts = {"hibernated": 0, "woke": 0, "causes": {}}
+    for path in sorted(paths):
+        if not os.path.isfile(path):  # a daemon can rotate or remove it between the window and cleanup
+            continue
+        os.makedirs(dest, exist_ok=True)
+        shutil.copy2(path, os.path.join(dest, path.replace(os.sep, "_").strip("_")[-150:]))
+        try:
+            with open(path, errors="replace") as handle:
+                for line in handle:
+                    if "hibernated:" in line:
+                        counts["hibernated"] += 1
+                    elif " woke" in line:
+                        counts["woke"] += 1
+                        cause = re.search(r"cause=(\S+)", line)
+                        key = cause.group(1) if cause else "?"
+                        counts["causes"][key] = counts["causes"].get(key, 0) + 1
+        except OSError:
+            pass
     print(f"PERF-IDLE-WAKES {json.dumps(counts)} logs={dest}", flush=True)
 
 
@@ -3387,7 +3402,7 @@ def main():
                 json.dump(report, handle, indent=2)
             print(f"bench-memory: wrote {args.out}")
         if scratch and SAMPLE_GPU:
-            keep_daemon_logs(bundle, args.out)
+            keep_daemon_logs(bundle, args.out, samples=report["samples"] if args.fake_agent else ())
         if scratch:
             shutil.rmtree(scratch, ignore_errors=True)
         if diff_scratch and diff_scratch != scratch:
