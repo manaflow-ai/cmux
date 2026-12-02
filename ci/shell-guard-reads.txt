@@ -416,6 +416,7 @@ scripts/lib/dev-sign-identity.sh
 scripts/lib/fleet-signin-session.sh
 scripts/lib/ios-tagged-device-entitlements.test.mjs
 scripts/lib/mobile-attach.sh
+scripts/lib/reload-log-path.sh
 scripts/lib/rust-targets.sh
 scripts/lib/stop-app-instances.sh
 scripts/lib/swiftpm-seed.sh
@@ -559,6 +560,7 @@ tests/test_install_zig_ci_tree_cache.sh
 tests/test_ios_live_lease_owner.py
 tests/test_ios_live_person_slot.sh
 tests/test_ios_sim_set_volume.py
+tests/test_ios_sim_warm_dd.py
 tests/test_nightly_cmux_tui_resolve.py
 tests/test_nightly_mini_gate_timeouts.py
 tests/test_nightly_never_blacksmith.py
@@ -577,6 +579,7 @@ tests/test_reload_app_module_emission.sh
 tests/test_reload_build_only_keeps_tagged_app.sh
 tests/test_reload_dev_sign_identity.sh
 tests/test_reload_local_backend_mode.sh
+tests/test_reload_log_per_account.sh
 tests/test_reload_refuses_shipped_tags.sh
 tests/test_reload_release_configuration.sh
 tests/test_reload_shared_derived_data.sh
