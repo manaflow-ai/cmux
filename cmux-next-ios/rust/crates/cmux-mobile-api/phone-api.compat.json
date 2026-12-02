@@ -2,5 +2,25 @@
   "protocol": "cmux-mobile-api",
   "base": 1,
   "base_date": "2026-11-27",
-  "revisions": []
+  "revisions": [
+    {
+      "rev": 2,
+      "date": "2026-12-02",
+      "note": "The direct LAN path (lan-direct-v1, #55792) and answering pairing requests from another paired device (pair-requests-v1) are undone (2026-12-01): this Mac lists neither capability, so a phone never opens either service; an older phone that opens one anyway is refused unknown_service and keeps the relay/WireGuard path and the Mac's Allow prompt.",
+      "changes": [
+        {
+          "message": "request:link/lan",
+          "op": "remove",
+          "path": "/*untyped*",
+          "default": null
+        },
+        {
+          "message": "request:link/pair-requests",
+          "op": "remove",
+          "path": "/*untyped*",
+          "default": null
+        }
+      ]
+    }
+  ]
 }

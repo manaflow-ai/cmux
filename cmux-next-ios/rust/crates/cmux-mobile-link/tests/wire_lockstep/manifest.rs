@@ -328,6 +328,50 @@ pub(super) fn manifest() -> Manifest {
             "parked link undone 2026-12-01; a park is refused as unknown_service".into(),
         );
     }
+    // The peer relay offered over hub presence (#69256, #69450; flagged off) is undone: no Mac
+    // lists `peer-relay-v1`, so no phone asks for one, and a wg-relay's `peerRelay` is ignored.
+    for name in ["peer-relay-v1", "field:wg-relay#peerRelay"] {
+        manifest.retired.insert(
+            name.into(),
+            "peer relay undone 2026-12-01; no Mac lists it, a wg-relay's peerRelay is ignored".into(),
+        );
+    }
+    // The early relay ticket (#56608) is undone: the hub no longer answers `ticketEarly` with
+    // `wg-ticket`, so a phone that asks reads it as an older hub and takes wg-resp's ticket.
+    for name in ["event:wg-ticket", "field:wg-init#ticketEarly"] {
+        manifest.retired.insert(
+            name.into(),
+            "early relay ticket undone 2026-12-01; the ticket comes with wg-resp, as from an older hub"
+                .into(),
+        );
+    }
+    // The hop/1 PoP beside TURN (#54390) is undone: no endpoint or link_stat names a hop, and an
+    // old peer's `hop` fields are ignored (its plain WireGuard and TURN paths stay).
+    for name in ["field:endpoints#hop", "field:wg-endpoints#hop", "field:wg-init#hop", "field:link_stat#hop"]
+    {
+        manifest.retired.insert(
+            name.into(),
+            "hop PoP undone 2026-12-01; an old peer's hop fields are ignored, TURN stays".into(),
+        );
+    }
+    // The class 3 background tier (#65944) is undone: an open no longer says `background`; a
+    // Mac that reads it runs the open in the normal class.
+    manifest.retired.insert(
+        "field:open#background".into(),
+        "background tier undone 2026-12-01; every open runs in the normal class".into(),
+    );
+    // The direct LAN path (#55792) is undone: no Mac lists `lan-direct-v1`, and an older phone
+    // that opens `lan` anyway is refused `unknown_service` and keeps its other paths.
+    manifest.retired.insert(
+        "service:lan".into(),
+        "direct LAN path undone 2026-12-01; an open is refused as unknown_service".into(),
+    );
+    // The hub's 90 s silent-Mac close (#55281) is undone, so the hub never closes with 4005;
+    // hostd still reconnects on a 4005 from a hub that runs it (#68835).
+    manifest.retired.insert(
+        "control:ws-close#4005".into(),
+        "silent-Mac reaper undone 2026-12-01; hostd still reconnects on a 4005 (#68835)".into(),
+    );
     // Answering a pairing request from another paired device (2026-11-22 to 2026-12-01) is
     // undone: this Mac no longer lists `pair-requests-v1`, and an older peer that opens the
     // service anyway is refused `unknown_service`.

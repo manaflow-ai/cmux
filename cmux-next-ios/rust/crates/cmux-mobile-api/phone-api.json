@@ -11416,14 +11416,6 @@
       "service": "file-preview"
     },
     {
-      "capability": "lan-direct-v1",
-      "description": "Enroll for the LAN direct path.",
-      "kind": "request",
-      "name": "link/lan",
-      "params": true,
-      "service": "lan"
-    },
-    {
       "description": "Swift live code patches (cmux Dev phones).",
       "kind": "request",
       "name": "link/live-code",
@@ -11452,14 +11444,6 @@
       "name": "link/needs-you",
       "params": true,
       "service": "needs-you"
-    },
-    {
-      "capability": "pair-requests-v1",
-      "description": "Other devices asking to pair.",
-      "kind": "request",
-      "name": "link/pair-requests",
-      "params": true,
-      "service": "pair-requests"
     },
     {
       "capability": "phone-frames-v1",
