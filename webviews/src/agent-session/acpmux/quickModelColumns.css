@@ -605,9 +605,14 @@ button.acpmux-cols-profile:hover,
   font-size: var(--text-caption);
 }
 .acpmux-cols-auth > span { flex: 1 1 14em; min-width: 0; overflow-wrap: break-word; }
-.acpmux-cols-auth > button { flex: none; }
-/* Wrapped under the words, the actions keep to the end. */
-.acpmux-cols-auth > span + button { margin-inline-start: auto; }
+/* The actions wrap as one group: under the words they keep to the end, side by side. Beside the
+   words its auto margin takes no room: the words grow into all of it first. */
+.acpmux-cols-auth-actions {
+  display: flex;
+  flex: none;
+  gap: var(--ds-space-2);
+  margin-inline-start: auto;
+}
 .acpmux-cols-update-action {
   height: var(--ds-control-icon);
   padding: 0 var(--ds-space-2);

@@ -930,7 +930,15 @@ export default componentEntry<GalleryProps>({
     "quick-auth-expired": {
       props: {
         ...quick,
-        sessionAuth: { state: "expired", source: "authCheck", evidenceAt: 1, harness: "claude" },
+        // A local terminal login, so the strip offers Sign in as well as Check again (canSessionLogin).
+        sessionAuth: {
+          state: "expired",
+          source: "authCheck",
+          evidenceAt: 1,
+          harness: "claude",
+          host: null,
+          login: { kind: "terminal", command: "claude /login", host: null },
+        },
         onSessionLogin: () => undefined,
         onSessionAuthRefresh: () => undefined,
       },

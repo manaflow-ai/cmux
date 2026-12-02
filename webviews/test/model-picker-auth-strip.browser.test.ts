@@ -18,6 +18,9 @@ import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserL
 
 await requireBrowserLane("model-picker-auth-strip.browser.test.ts", async () => {
   if (!(await probeEngineOrSkip("model picker auth strip", "chromium", chromium))) return;
+  // WebKit too where it launches; where the lane is required (Actions) a missing engine fails here.
+  const engines: ("chromium" | "webkit")[] = ["chromium"];
+  if (await probeEngineOrSkip("model picker auth strip (webkit)", "webkit", webkit)) engines.push("webkit");
   setDefaultTimeout(600_000);
   const ENTRY = "agent-pane.model-picker";
   const VARIANT = "quick-auth-expired";
@@ -33,7 +36,7 @@ await requireBrowserLane("model-picker-auth-strip.browser.test.ts", async () => 
     });
     await vite.listen();
     browsers.set("chromium", await chromium.launch({ headless: true }));
-    browsers.set("webkit", await webkit.launch({ headless: true }));
+    if (engines.includes("webkit")) browsers.set("webkit", await webkit.launch({ headless: true }));
     await warmGalleryFrame(vite, ENTRY, { browser: browsers.get("chromium")!, params: { variant: VARIANT } });
   });
   afterAll(async () => {
@@ -43,7 +46,7 @@ await requireBrowserLane("model-picker-auth-strip.browser.test.ts", async () => 
 
   type Box = { top: number; bottom: number; left: number; right: number; height: number; width: number };
 
-  for (const engine of ["chromium", "webkit"] as const)
+  for (const engine of engines)
     test(`${engine}: the sign-in strip wraps its buttons and the lists stay in the menu`, async () => {
       const port = (vite!.httpServer!.address() as { port: number }).port;
       const page = await browsers.get(engine)!.newPage({ viewport: { width: 760, height: 640 } });
@@ -62,6 +65,7 @@ await requireBrowserLane("model-picker-auth-strip.browser.test.ts", async () => 
             return { top, bottom, left, right, height, width };
           };
           const strip = document.querySelector(".acpmux-cols-auth")!;
+          // The words are the strip's own span; the actions sit in their group.
           const words = strip.querySelector(":scope > span")!;
           const style = getComputedStyle(strip);
           return {
@@ -71,7 +75,8 @@ await requireBrowserLane("model-picker-auth-strip.browser.test.ts", async () => 
               strip.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
             words: box(words)!,
             lineHeight: parseFloat(getComputedStyle(words).lineHeight) || parseFloat(style.fontSize) * 1.4,
-            buttons: strip.querySelectorAll("button").length,
+            buttons: [...strip.querySelectorAll("button")].map((button) => box(button)!),
+            stripEnd: strip.getBoundingClientRect().right - parseFloat(style.paddingRight),
             tab: box(document.querySelector(".acpmux-cols-tab")),
             rail: box(document.querySelector(".acpmux-cols-rail")),
             model: box(document.querySelector(".acpmux-cols [role=listbox] [role=option]")),
@@ -79,7 +84,15 @@ await requireBrowserLane("model-picker-auth-strip.browser.test.ts", async () => 
           };
         });
         const wrong: string[] = [];
-        if (m.buttons !== 2) wrong.push(`${m.buttons} strip buttons, expected Sign in and Check again`);
+        if (m.buttons.length !== 2) wrong.push(`${m.buttons.length} strip buttons, expected Sign in and Check again`);
+        // Both actions on the wrapped line under the words, the last one at the strip's end.
+        m.buttons.forEach((button, index) => {
+          if (button.top < m.words.bottom - 0.5)
+            wrong.push(`button ${index} starts at ${button.top}, beside the words (they end at ${m.words.bottom})`);
+        });
+        const last = m.buttons.at(-1);
+        if (last && Math.abs(last.right - m.stripEnd) > 0.75)
+          wrong.push(`the last button ends at ${last.right}, the strip's end is ${m.stripEnd}`);
         if (m.words.width < m.stripInner * 0.6)
           wrong.push(`the words take ${m.words.width}px of the strip's ${m.stripInner}px`);
         if (m.words.height > m.lineHeight * 3.5) wrong.push(`the words run ${m.words.height / m.lineHeight} lines`);
