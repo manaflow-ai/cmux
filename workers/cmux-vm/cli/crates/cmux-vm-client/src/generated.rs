@@ -7759,6 +7759,49 @@ pub mod types {
                 })
         }
     }
+    ///an integer
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(transparent)]
+    pub struct NonNegativeInt(pub u64);
+    impl ::std::ops::Deref for NonNegativeInt {
+        type Target = u64;
+        fn deref(&self) -> &u64 {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<NonNegativeInt> for u64 {
+        fn from(value: NonNegativeInt) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<u64> for NonNegativeInt {
+        fn from(value: u64) -> Self {
+            Self(value)
+        }
+    }
+    impl ::std::fmt::Display for NonNegativeInt {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            self.0.fmt(f)
+        }
+    }
+    impl ::std::str::FromStr for NonNegativeInt {
+        type Err = <u64 as ::std::str::FromStr>::Err;
+        fn from_str(value: &str) -> ::std::result::Result<Self, Self::Err> {
+            Ok(Self(value.parse()?))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for NonNegativeInt {
+        type Error = <u64 as ::std::str::FromStr>::Err;
+        fn try_from(value: &str) -> ::std::result::Result<Self, Self::Error> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<String> for NonNegativeInt {
+        type Error = <u64 as ::std::str::FromStr>::Err;
+        fn try_from(value: String) -> ::std::result::Result<Self, Self::Error> {
+            value.parse()
+        }
+    }
     ///`NotFound`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct NotFound {
@@ -10722,6 +10765,18 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none"
         )]
         pub pending_snapshot_id: ::std::option::Option<ServiceUnavailablePendingSnapshotId>,
+        ///With retryAfterMs: how many creates are ahead of this one in that queue.
+        #[serde(
+            rename = "queueAhead",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub queue_ahead: ::std::option::Option<NonNegativeInt>,
+        ///Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried.
+        #[serde(
+            rename = "retryAfterMs",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub retry_after_ms: ::std::option::Option<NonNegativeInt>,
         #[serde(rename = "_tag")]
         pub tag: ServiceUnavailableTag,
     }

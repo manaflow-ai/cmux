@@ -59,21 +59,7 @@ export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
       data-card="github-connection"
       aria-busy={github?.busy || undefined}
     >
-      <div className="accounts-sec-head">
-        <h3 className="group-title">{github?.title ?? "GitHub"}</h3>
-        {github && !signedOutOfCmux && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="accounts-sec-action"
-            disabled={github.busy}
-            onClick={() => void store.runAccounts({ action: "githubRefresh" })}
-          >
-            {github.refresh}
-          </Button>
-        )}
-      </div>
+      <h3 className="group-title">{github?.title ?? "GitHub"}</h3>
 
       <div className="rows">
         {github && !signedOutOfCmux && github.connections.length === 0 && (

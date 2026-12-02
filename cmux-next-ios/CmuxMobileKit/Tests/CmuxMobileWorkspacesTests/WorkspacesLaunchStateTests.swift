@@ -68,4 +68,12 @@ import Testing
         #expect(!WorkspacesLaunchState.noMacs.showsPlaceholderRows(hasMacs: false, listLoading: false, hasMacLines: false))
         #expect(!WorkspacesLaunchState.failed(offline: true).showsPlaceholderRows(hasMacs: false, listLoading: false, hasMacLines: false))
     }
+
+    @Test func updatingSubtitleOnlyOverRows() {
+        #expect(!WorkspacesLaunchState.firstLoad(offline: false).allowsUpdatingSubtitle)
+        #expect(!WorkspacesLaunchState.failed(offline: false).allowsUpdatingSubtitle)
+        #expect(!WorkspacesLaunchState.noMacs.allowsUpdatingSubtitle)
+        #expect(!WorkspacesLaunchState.content(refreshFailed: true).allowsUpdatingSubtitle)
+        #expect(WorkspacesLaunchState.content(refreshFailed: false).allowsUpdatingSubtitle)
+    }
 }
