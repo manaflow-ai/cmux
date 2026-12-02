@@ -455,7 +455,6 @@ function sameDrawn(old: DrawnHeight | undefined, entry: DrawnHeight): boolean {
     old.sessionId === entry.sessionId &&
     old.width === entry.width &&
     old.height === entry.height &&
-    Boolean(old.actions) === Boolean(entry.actions) &&
     old.status === entry.status &&
     Boolean(old.collapsing) === Boolean(entry.collapsing) &&
     (old.open ?? "") === (entry.open ?? "")
@@ -2647,7 +2646,7 @@ function TranscriptView({
   const onOlderShown = useCallback((id: string) => olderRows.shown(id), [olderRows]);
   useEffect(() => () => olderRows.disconnect(), [olderRows]);
   const reportDrawn = useCallback<ReportDrawn>(
-    (id, version, drawnHeight, actions, status, collapsing, row) => {
+    (id, version, drawnHeight, status, collapsing, row) => {
       // A flowing drag's rows are at a width they were not placed at: read nothing until it holds.
       if (liveResize.current.flow !== undefined || renderedFlowing.current) return;
       // A row not laid out (hidden) has no height yet; 0 is one (drawnHeightOf).
@@ -2658,7 +2657,6 @@ function TranscriptView({
         version,
         width: rowWidthRef.current,
         height: drawnHeight,
-        ...(actions ? { actions } : {}),
         ...(status ? { status } : {}),
         ...(collapsing ? { collapsing: true as const } : {}),
         ...(open ? { open } : {}),
@@ -2667,16 +2665,15 @@ function TranscriptView({
     [sessionId],
   );
   const queueDrawn = useCallback<QueueDrawn>(
-    (node, id, version, actions, status, versionOnly, row) => {
+    (node, id, version, status, defer, row) => {
       // A streamed token: no height read in the commit (a forced layout after React's writes, the top one per
       // token in a long chat). The row's observer reports a resized row before paint (`observer` below); one
       // left at its height keeps the placed height. Read here only when no height is kept for the row as drawn.
-      // A fling's row (`flingMount`) is also read by its observer (first size on mount, or a change from the
-      // placed height). Read here only when the placed entry is for another width or footer, which the
-      // observer's size alone does not change.
+      // The reply-room hook also adds no height in the shipped styles. A fling's row (`flingMount`)
+      // is read by its observer, from its first size on mount or when it grows.
       const fling = flingMount.current;
       if (
-        (fling || (versionOnly && tokenRows.get(rowsRef.current) === true)) &&
+        (fling || defer === "reply-room" || (defer === "token" && tokenRows.get(rowsRef.current) === true)) &&
         typeof ResizeObserver !== "undefined"
       ) {
         const known = drawnRef.current.get(id);
@@ -2685,7 +2682,6 @@ function TranscriptView({
           known &&
           known.sessionId === sessionId &&
           known.width === rowWidthRef.current &&
-          Boolean(known.actions) === Boolean(actions) &&
           known.status === (status || undefined) &&
           (row === undefined || (known.open ?? "") === rowOpenState(sessionId, row))
         ) {
@@ -2699,7 +2695,6 @@ function TranscriptView({
           id,
           version,
           acpmuxPerf.timed("row.measure", () => drawnHeightOf(node)),
-          actions,
           status,
           collapsingRow(node),
           row,
@@ -2879,14 +2874,13 @@ function TranscriptView({
       const shown = rowsRef.current;
       const index = Number(target.getAttribute("aria-posinset")) - 1;
       const row = shown[index];
-      // With the frame's own flag: a height reported without it is taken for a stale one.
+      // Report the frame's current status edge with the height it draws.
       if (row && row.id === target.dataset.rowId) {
         const measured = drawnHeightOf(target);
         reportDrawn(
           row.id,
           row.version,
           measured,
-          keepsReplyRoom(row, nextDrawnRow(shown, index)),
           statusEdge(row, nextDrawnRow(shown, index), prevDrawnRow(shown, index)),
           collapsingRow(target),
           row,
@@ -2897,7 +2891,6 @@ function TranscriptView({
           !drawnRef.current.has(row.id) &&
           estimate === measured &&
           pending !== undefined &&
-          pending.actions === undefined &&
           pending.status === undefined &&
           pending.collapsing === undefined &&
           pending.open === undefined
@@ -4100,14 +4093,8 @@ function TranscriptView({
               const row = rows[index]!;
               const known = drawn.get(row.id);
               if (!known || known.sessionId !== sessionId || known.width !== rowWidth) return undefined;
-              // A reply drawn before (or after) the row that gives it its own action row keeps its estimate until
-              // drawn again (`hasReplyActions` reads only the next drawn row).
               const next = nextDrawnRow(rows, index);
-              if (
-                (row.kind === "assistant" && Boolean(known.actions) !== keepsReplyRoom(row, next)) ||
-                known.status !== statusEdge(row, next, prevDrawnRow(rows, index))
-              )
-                return undefined;
+              if (known.status !== statusEdge(row, next, prevDrawnRow(rows, index))) return undefined;
               // A row drawn in another open state while outside the mounted range, where nothing re-measures it, is
               // placed by its estimate, which reads the same stores (rowOpenState.ts). A mounted row is measured in its
               // drawn state before the frame paints.
