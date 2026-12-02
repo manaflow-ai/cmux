@@ -527,7 +527,7 @@ several models), `fork-run` (fork a Cloud machine N ways, keep one), `continue`
 groups), `account` (sign the Codex, Claude and GitHub accounts in or out, add,
 switch, remove, list; `account readiness` says which still need installing or a
 sign-in), `harness`, `capabilities`,
-`machine-auth`, `machine-logout` (break-glass provider sign-out), `audit-export` (the audit log as JSON lines), `hand`, `share-host`, `router`, `web`, `board`, `attach`, `resume-here`,
+`machine-auth`, `hand`, `share-host`, `router`, `web`, `board`, `attach`, `resume-here`,
 `stdio`, `cli-agent`, `uniichat-agent`, `pr-wait` and `ci` (wait on a pull request's checks or a
 workflow run with one shared poller), `gh-read` (one GitHub read through that poller), `gh-write` (one GitHub write, metered with every other agent's here), `care`
 (keep this machine's disk under budget: `care status`, `care why`, `care clean`), `scorecard` (tokens and steering per settled pull request),

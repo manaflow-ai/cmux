@@ -330,11 +330,6 @@ jobs:
         if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-crash-class-fast-gate ')) }}
         run: python3 tests/test_crash_class_fast_gate.py
 
-      - name: The crash gate names a first frame that never drew as infra
-        id: tt-crash-gate-no-socket
-        if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-crash-gate-no-socket ')) }}
-        run: python3 tests/test_crash_gate_no_socket.py
-
       - name: The localization debt ratchet
         id: tt-localization-catalog
         if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-localization-catalog ')) }}

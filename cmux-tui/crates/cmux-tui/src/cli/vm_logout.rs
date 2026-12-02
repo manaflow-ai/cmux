@@ -216,7 +216,7 @@ fn run(global: &GlobalArgs, output: OutputMode, request: &Ask) -> i32 {
             } else {
                 println!("{report}");
             }
-            if report.get("ok").and_then(Value::as_bool) == Some(true) { 0 } else { 1 }
+            if report["ok"] == true { 0 } else { 1 }
         }
     }
 }

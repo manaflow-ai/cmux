@@ -203,12 +203,8 @@ impl Pool {
                 .ok_or_else(|| format!("no copy {name} in the pool"));
         }
         let leased: Vec<usize> = (0..self.slots.len())
-            .filter(|&index| {
-                self.slots.get(index).is_some_and(|slot| {
-                    slot.state == State::Leased
-                        && (holder.is_none() || slot.holder.as_deref() == holder)
-                })
-            })
+            .filter(|&index| self.slots[index].state == State::Leased)
+            .filter(|&index| holder.is_none() || self.slots[index].holder.as_deref() == holder)
             .collect();
         match leased.as_slice() {
             [one] => Ok(*one),
@@ -672,7 +668,7 @@ fn human_status(value: &Value) -> String {
             "{}  {}  {}  launches {}  live swaps {}{}",
             slot.get("name").and_then(Value::as_str).unwrap_or("?"),
             slot.get("state").and_then(Value::as_str).unwrap_or("?"),
-            commit.get(..10).unwrap_or(commit),
+            &commit[..commit.len().min(10)],
             slot.get("launches").and_then(Value::as_u64).unwrap_or(0),
             slot.get("live_swaps").and_then(Value::as_u64).unwrap_or(0),
             slot.get("holder")
@@ -760,15 +756,15 @@ pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {
             match action {
                 Action::Lease { .. } => println!(
                     "{} at {} ({} ms)\n  cmux --app-socket {} ...\n  give it back: cmux app try tip --drop {}",
-                    value.get("copy").and_then(Value::as_str).unwrap_or("?"),
-                    value.get("commit").and_then(Value::as_str).unwrap_or("?"),
+                    value["copy"].as_str().unwrap_or("?"),
+                    value["commit"].as_str().unwrap_or("?"),
                     value.pointer("/lease/phases_ms/total").unwrap_or(&Value::Null),
-                    value.get("socket").and_then(Value::as_str).unwrap_or("?"),
-                    value.get("copy").and_then(Value::as_str).unwrap_or("?"),
+                    value["socket"].as_str().unwrap_or("?"),
+                    value["copy"].as_str().unwrap_or("?"),
                 ),
                 Action::Drop { .. } => println!(
                     "{} given back; the keeper resets it",
-                    value.get("copy").and_then(Value::as_str).unwrap_or("?")
+                    value["copy"].as_str().unwrap_or("?")
                 ),
                 Action::Status => println!("{}", human_status(&value)),
                 Action::Keep { .. } => println!("{value}"),

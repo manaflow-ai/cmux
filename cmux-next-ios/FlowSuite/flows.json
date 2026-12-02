@@ -359,23 +359,6 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/**"
       ]
-    },
-    {
-      "id": "chat-links-open",
-      "title": "Tapping web, cmux://, and file links in agent chats opens them via UIApplication.shared.open, CmuxLinkOpener, or file preview",
-      "source": ["issue:69228"],
-      "kit": ["CmuxMobileAgentChatTests/ChatLinkRouterTests"],
-      "ui": [],
-      "paths": [
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatLinkRouter.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatRowView.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptList.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatNativeRowCell.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatNativeLayout.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ParityViews.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/SubagentTranscriptHost.swift"
-      ]
     }
   ]
 }

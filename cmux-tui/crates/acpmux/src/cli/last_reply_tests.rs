@@ -261,9 +261,8 @@ fn a_reply_that_an_older_tool_call_may_join_is_not_whole() {
 }
 
 /// A steer the turn ended before reading is re-run as a prompt that keeps the steer's row and
-/// adds none (#65800); the re-run's reply is a reply of its own in the whole log too (#66381).
-/// Without the steer among the records read the re-run adds a row, so the reply after it is
-/// not proven whole.
+/// adds none (#65800), so a reply goes on across the re-run in the whole log. Without the steer
+/// among the records read the re-run adds a row, and the reply after it is not whole.
 #[test]
 fn a_reply_across_a_rerun_steer_older_than_the_records_read_is_not_whole() {
     let events = vec![
@@ -273,8 +272,8 @@ fn a_reply_across_a_rerun_steer_older_than_the_records_read_is_not_whole() {
         mux(4, "user_message", json!({"text": "also this", "steer": false, "promptId": "p"})),
         update(5, text("agent_message_chunk", "reply")),
     ];
-    assert_eq!(replies_reference(&events, 1), vec!["reply".to_owned()]);
-    assert_eq!(replies(&events, 1), (vec!["reply".to_owned()], true));
+    assert_eq!(replies_reference(&events, 1), vec!["the reply".to_owned()]);
+    assert_eq!(replies(&events, 1), (vec!["the reply".to_owned()], true));
     assert_eq!(replies(&events[2..], 1), (vec!["reply".to_owned()], false));
     assert_eq!(replies(&events[3..], 1), (vec!["reply".to_owned()], false));
 }

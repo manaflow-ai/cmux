@@ -614,7 +614,7 @@ impl<F: Fetch> Poller<F> {
             lock(&self.counters).short_circuits += 1;
             let why = format!(
                 "not read: the pull request is {}",
-                state.get("state").and_then(Value::as_str).unwrap_or("closed").to_ascii_lowercase()
+                state["state"].as_str().unwrap_or("closed").to_ascii_lowercase()
             );
             for part in ["checks", "comments"] {
                 unread.insert(part.to_owned(), json!(why));

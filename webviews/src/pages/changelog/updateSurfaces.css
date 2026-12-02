@@ -953,7 +953,7 @@
   width: fit-content;
   margin: var(--ds-space-1) var(--ds-space-2) 0 auto;
   padding: calc(var(--grid-base, 4px) / 2) var(--ds-space-2);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--composer-material-tint, var(--page-hover));
   box-shadow: var(--composer-material-ring, none);
   color: var(--page-text-2);
@@ -1018,7 +1018,7 @@
   gap: var(--ds-space-1);
   padding: calc(var(--grid-base, 4px) / 2) var(--ds-space-2);
   border: 0;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--page-separator);
   color: var(--page-text-2);
@@ -1180,7 +1180,7 @@
 .wn-goback-build-date { color: var(--page-text-3); white-space: nowrap; }
 .wn-goback-build-tag {
   padding: 0 var(--ds-space-1);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--page-hover);
   color: var(--page-text-2);
   white-space: nowrap;
