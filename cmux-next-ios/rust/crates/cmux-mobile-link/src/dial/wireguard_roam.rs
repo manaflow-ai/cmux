@@ -2353,14 +2353,12 @@ async fn run_relay_watch(session: Weak<Session>) {
         let joined = match early {
             Some(carrier) => carrier,
             None => {
-                // The rung, so a join races our own relays when there are some (RFD 0164 CF3).
-                super::super::relay::RelayRung {
-                    endpoint: &plan.endpoint,
-                    session_id: &session.session_id,
-                    peer_device: &session.peer,
-                    ticket: plan.ticket.as_deref(),
-                }
-                .join()
+                super::super::relay::RelayCarrier::join(
+                    &plan.endpoint,
+                    &session.session_id,
+                    &session.peer,
+                    plan.ticket.as_deref(),
+                )
                 .await
             }
         };
