@@ -12,7 +12,10 @@ name: classic deploy guard
 #
 # Each run judges every commit since the last green push run of this workflow (the last deploy it passed; before
 # the first one, deploy_guard.seed_baseline), so a refused commit stays refused on later pushes until its pull
-# request is approved; a push that rewrote history past that baseline is refused. workflow_dispatch judges one
+# request is approved; a push that rewrote history past that baseline is refused. The push run starts later
+# when cmux.com already serves a newer main commit before the push: commits production serves have shipped and
+# are not judged again, so a refused commit that went live before its cancel passes the next push unless
+# production is rolled back first. The docs caller keeps the green baseline. workflow_dispatch judges one
 # commit and never cancels anything (a dry run).
 on:
   push:
@@ -34,7 +37,7 @@ on:
         description: "the cmux bot App key: the guard's reads go out on the App's own hour, not the job token's shared pool"
         required: false
       VERCEL_TOKEN:
-        description: "the check reads the live production commit with it; only the push run's cancel step cancels"
+        description: "the push run's check reads the live production commit with it and its cancel step cancels; the docs caller passes none"
         required: false
       VERCEL_ORG_ID:
         description: "as VERCEL_TOKEN"

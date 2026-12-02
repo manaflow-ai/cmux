@@ -29,7 +29,9 @@ A commit production already serves has shipped, so the baseline moves up to the 
 commit when that commit is on main strictly between the green baseline and the push (2026-12-02, run 46811508130:
 refused commits that were already live on cmux.com cancelled every later push, an approved teammate merge
 included). The live commit is read from Vercel (`deploy_guard.production_domain`); when it cannot be read, is
-not READY, is older than the green baseline, or is not in the push's history, the green baseline stays. Anyone
+not READY, was deployed from an edited tree, belongs to another Vercel project, is not older than the push, or
+is not newer than the green baseline, the green baseline stays. Only the push run reads it: the docs caller
+passes no Vercel token, since a commit live on cmux.com has not shipped to the docs projects. Anyone
 who can set it can deploy production directly, so trusting it grants nothing new. Accepted trade-off: a refused
 commit whose deploy went live before the cancel step reached it passes the next push unless production is rolled
 back first (the cancel step's failure says so). A push that does not contain
@@ -364,7 +366,10 @@ def live_production_sha(config: dict, token: str, team: str,
         return None  # the domain moved to another project: its commit says nothing about classic's deploys
     if (live.get("readyState") or live.get("state")) != "READY":
         return None
-    sha = str((live.get("meta") or {}).get("githubCommitSha") or "")
+    meta = live.get("meta") or {}
+    if any(str(meta.get(key, "")).lower() in ("1", "true") for key in ("gitDirty", "githubCommitDirty")):
+        return None  # deployed from an edited tree: it does not serve the commit it names
+    sha = str(meta.get("githubCommitSha") or "")
     return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
 
 

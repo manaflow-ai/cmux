@@ -32,10 +32,6 @@ jobs:
       role: docs
     secrets:
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
-      # The docs role never cancels; the check uses this token only to read the live production deploy, so it
-      # judges from the same commit as the push run.
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
 
   nightly:
     if: github.ref == 'refs/heads/main'
