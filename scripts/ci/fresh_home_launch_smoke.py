@@ -1206,7 +1206,12 @@ def screenshot_refusal(gate: Path = UNATTENDED_CAPTURE) -> str | None:
         spec.loader.exec_module(module)
     except (OSError, ImportError, AttributeError):
         return f"no capture gate at {gate} (a sparse checkout): not shot, as on any screen nobody watches"
-    return module.capture_refusal()
+    except Exception as error:  # a broken gate never fails a good launch, and never shoots
+        return f"the capture gate at {gate} did not load ({type(error).__name__}): not shot"
+    try:
+        return module.capture_refusal()
+    except Exception as error:
+        return f"the capture gate failed ({type(error).__name__}): not shot"
 
 
 def screenshot(out: Path, refusal: Callable[[], str | None] = screenshot_refusal) -> str | None:

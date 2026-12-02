@@ -601,7 +601,7 @@ if ! granted "$grants" && [[ -z "${CMUX_SCREEN_EVAL_IN_LAUNCHER:-}" ]]; then
       exit "$status"
     fi
     if [[ "$launcher_mode" == --status ]]; then
-      finish "UNVERIFIED: this worker's step processes lack Screen Recording or Accessibility, and so does $app; not asked, since nobody answers a prompt on this screen (launcher --status only; CMUX_CAPTURE_ATTENDED=1 asks): grant both to it once at the console (System Settings > Privacy & Security) ($grants)"
+      finish "UNVERIFIED: this worker's step processes lack Screen Recording or Accessibility, and so does $app; not asked, since nobody answers a prompt on this screen (launcher --status only): at the console, run open -n -a \"$app\" --args --request once (it lists the app and asks), then grant both in System Settings > Privacy & Security ($grants)"
     else
       finish "this worker's step processes lack Screen Recording or Accessibility, and so does $app; grant both to it once at the console (System Settings > Privacy & Security, where it is listed) ($grants)"
     fi

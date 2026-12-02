@@ -31,10 +31,12 @@ done
 # The launcher is opened with that mode, and --request appears nowhere else in the harness.
 grep -q -- '--args "\$launcher_mode"' "$harness" ||
   { echo "FAIL: the launcher's grant read is not opened with \$launcher_mode"; fail=1; }
-asks=$(grep -n -- '--request' "$harness" | grep -v '^[0-9]*:#' | grep -v 'echo --request' || true)
+# (The blocked message names the command a person runs at the console; that line asks nothing.)
+asks=$(grep -n -- '--request' "$harness" | grep -v '^[0-9]*:#' | grep -v 'echo --request' |
+  grep -v 'finish "UNVERIFIED: ' || true)
 [[ -z "$asks" ]] || { echo "FAIL: screen-stream-eval.sh asks with --request outside launcher_grants_mode: $asks"; fail=1; }
-grep -q 'UNVERIFIED: .*not asked' "$harness" ||
-  { echo "FAIL: an unattended run with no grant does not say UNVERIFIED and that it did not ask"; fail=1; }
+grep -q 'UNVERIFIED: .*not asked.*at the console, run open -n -a .* --args --request' "$harness" ||
+  { echo "FAIL: an unattended run with no grant does not say UNVERIFIED, that it did not ask, and what to run at the console"; fail=1; }
 
 [[ "$fail" == 0 ]] && echo "PASS: screen-stream-eval asks for no grant unattended"
 exit "$fail"

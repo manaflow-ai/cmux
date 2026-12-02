@@ -2103,6 +2103,14 @@ class ScreenshotTest(unittest.TestCase):
         with mock.patch.dict(os.environ, attended):
             self.assertIsNone(smoke.screenshot_refusal())
 
+    def test_a_broken_gate_refuses_and_never_raises(self):
+        broken = self.dir / "broken.py"
+        for body in ("def capture_refusal(:\n", "def capture_refusal():\n    raise KeyError('x')\n"):
+            with self.subTest(body.splitlines()[-1]):
+                broken.write_text(body)
+                why = smoke.screenshot_refusal(broken)
+                self.assertTrue(why and "not shot" in why, why)
+
     def test_the_real_gate_is_found_and_a_missing_one_refuses(self):
         self.assertTrue(smoke.UNATTENDED_CAPTURE.is_file(), smoke.UNATTENDED_CAPTURE)
         why = smoke.screenshot_refusal(self.dir / "absent.py")
