@@ -17,6 +17,7 @@ import { newId } from "@cloud-ts/protocol";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient } from "./features/types.ts";
+import { processRuntime, type Runtime } from "./runtime.ts";
 
 export type Subscriber = LiveClient;
 type Link = { send(m: ToMachine): void; warm: Partial<Record<AgentKind, number>>; connectedAt: number };
@@ -32,6 +33,8 @@ export type ControlOpts = {
   idlePauseMs: number; // pause a non-pooled machine idle this long; 0: never
   features?: Feature[];
   env?: Record<string, string | undefined>;
+  /** Timers and keep-alive of the host runtime. Default: a long-lived process. */
+  runtime?: Runtime;
 };
 
 export type CreateMachineOpts = {
@@ -66,12 +69,14 @@ export class Control {
   private t0 = new Map<string, number>(); // threadId -> start time (performance.now)
   private termOwners = new Map<string, { machineId: string; sub: Subscriber }>();
   private extWaiters = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
-  private idleTimer: Timer | null = null;
+  private idleTimer: (() => void) | null = null;
+  private readonly rt: Runtime;
   readonly features: Feature[];
   readonly ctx: FeatureCtx;
 
   constructor(private readonly o: ControlOpts) {
     this.features = o.features ?? [];
+    this.rt = o.runtime ?? processRuntime;
     for (const m of o.store.machines()) if (m.state !== "deleted") this.machines.set(m.id, m as Machine);
     for (const t of o.store.threads(1000)) {
       this.threads.set(t.id, t);
@@ -83,6 +88,8 @@ export class Control {
       sql: o.store.sql,
       driver: o.driver,
       env: o.env ?? process.env,
+      timers: this.rt.timers,
+      waitUntil: (p) => this.rt.waitUntil(p),
       sendToMachine: (id, m) => {
         const l = self.links.get(id);
         if (!l) return false;
@@ -94,7 +101,10 @@ export class Control {
         for (const s of self.globalSubs) s.send(m);
       },
     };
-    if (o.idlePauseMs) this.idleTimer = setInterval(() => void this.pauseIdle(), Math.min(o.idlePauseMs, 30_000));
+    if (o.idlePauseMs)
+      this.idleTimer = this.rt.timers.every(Math.min(o.idlePauseMs, 30_000), () => this.pauseIdle(), {
+        when: () => [...this.machines.values()].some((m) => m.state === "ready" && !m.pooled && !m.keep),
+      });
   }
 
   /** Runs every feature's init. Call once after construction, before serving. */
@@ -349,6 +359,25 @@ export class Control {
     if (this.links.get(machineId) === link) this.links.delete(machineId);
   }
 
+  // ---------- re-attach after a memory drop (edge hibernation keeps the sockets) ----------
+
+  /** A machine socket that had said hello before memory was dropped: its link, without a new hello. */
+  adoptLink(machineId: string, link: Link, warm: Link["warm"]) {
+    link.warm = warm;
+    if (this.machines.has(machineId)) this.links.set(machineId, link);
+  }
+
+  /** A client socket's subscriptions, without sending a snapshot again. */
+  adoptSubscriber(sub: Subscriber, a: { all?: boolean; threads?: string[]; terms?: { termId: string; machineId: string }[] }) {
+    if (a.all) this.globalSubs.add(sub);
+    for (const id of a.threads ?? []) {
+      let set = this.subs.get(id);
+      if (!set) this.subs.set(id, (set = new Set()));
+      set.add(sub);
+    }
+    for (const t of a.terms ?? []) this.termOwners.set(t.termId, { machineId: t.machineId, sub });
+  }
+
   private execWaiters = new Map<string, (r: Extract<FromMachine, { op: "exec.result" }>) => void>();
   async exec(machineId: string, cmd: string[], cwd?: string) {
     const link = await this.waitLink(machineId);
@@ -440,10 +469,12 @@ export class Control {
     if (req.prompt) this.append(id, { t: "user", text: req.prompt });
     for (const s of this.globalSubs) if (visibleTo(s.principal, t.teamId)) s.send({ op: "thread", thread: t });
     for (const f of this.features) f.onThreadCreated?.(t, principal, this.ctx);
-    void this.place(t, req, principal).catch((e) => {
-      this.append(id, { t: "error", message: (e as Error).message });
-      this.setThread(t, { status: "error" });
-    });
+    this.rt.waitUntil(
+      this.place(t, req, principal).catch((e) => {
+        this.append(id, { t: "error", message: (e as Error).message });
+        this.setThread(t, { status: "error" });
+      }),
+    );
     return t;
   }
 
@@ -573,7 +604,7 @@ export class Control {
   }
 
   shutdown() {
-    if (this.idleTimer) clearInterval(this.idleTimer);
+    this.idleTimer?.();
     for (const f of this.features) f.shutdown?.();
     this.o.store.flush();
   }

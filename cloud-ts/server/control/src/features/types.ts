@@ -10,6 +10,7 @@ import type {
 } from "@cloud-ts/protocol";
 import type { Control } from "../control.ts";
 import type { MachineDriver } from "../drivers/types.ts";
+import type { RuntimeName, Timers } from "../runtime.ts";
 import type { SqlDb } from "../sql.ts";
 
 // The control plane's extension seam. Each parity workstream is one Feature in its own file
@@ -36,10 +37,20 @@ export interface FeatureCtx {
   requestMachine<T = unknown>(machineId: string, ns: string, type: string, body?: unknown, timeoutMs?: number): Promise<T>;
   /** To every live client subscribed to everything ("*"). */
   broadcast(m: FromControl): void;
+  /**
+   * Periodic sweeps (TTL, pool upkeep, billing ticks). Use this instead of setInterval: on the
+   * edge runtime it is the only timer that survives the control plane sleeping, and with
+   * `when` it lets an idle team sleep (see ../runtime.ts).
+   */
+  readonly timers: Timers;
+  /** Keep the control plane in memory until `p` settles (work that outlives its request). */
+  waitUntil(p: Promise<unknown>): void;
 }
 
 export interface Feature {
   readonly name: string;
+  /** Runtimes this feature can run on. Absent: all. `["bun"]` for one that needs child processes, the file system or bun:* modules. */
+  readonly runtimes?: readonly RuntimeName[];
   init?(ctx: FeatureCtx): void | Promise<void>;
   routes?(ctx: FeatureCtx): Routes;
   /** First non-null principal wins; the built-in token auth runs last. */
