@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -99,6 +100,7 @@ sys.exit(0)
 class AcpmuxSoakTests(unittest.TestCase):
     def soak(self, mode: str) -> tuple[int, dict, Path]:
         tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
         stub = tmp / "acpmux"
         stub.write_text(STUB)
         stub.chmod(0o755)
@@ -186,6 +188,41 @@ class SampleSummaryTests(unittest.TestCase):
         self.assertEqual(load_soak_module().sample_summary("one\ntwo\nthree\n", 2), ["one", "two"])
 
 
+class EvidenceTests(unittest.TestCase):
+    """What a failed soak prints into the step log, the only copy left after the job."""
+
+    def evidence(self, platform: str) -> str:
+        module = load_soak_module()
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        soak = module.Soak("/nonexistent/acpmux", root, 2, root / "out")
+        stalls = soak.home / "stalls"
+        stalls.mkdir()
+        (stalls / "stall-1.txt").write_text(SAMPLE)
+        (soak.home / "daemon.log").write_text("::error::a daemon line that looks like a workflow command\n")
+        said = io.StringIO()
+        with mock.patch.object(module.sys, "platform", platform), contextlib.redirect_stderr(said):
+            soak.evidence(soak.stalls())
+        return said.getvalue()
+
+    def test_a_macos_stall_capture_prints_its_stuck_threads_not_its_header(self) -> None:
+        text = self.evidence("darwin")
+        stall = text[text.index("stall capture stall-1.txt"):]
+        self.assertLess(stall.index("Sort by top of stack"), stall.index("Call graph:"))
+        self.assertNotIn("Process:", stall)
+        self.assertNotIn("Binary Images", stall)
+
+    def test_a_linux_stall_capture_prints_its_raw_lines(self) -> None:
+        self.assertIn("Process:", self.evidence("linux"))
+
+    def test_workflow_commands_are_off_while_the_evidence_prints(self) -> None:
+        lines = self.evidence("linux").splitlines()
+        self.assertTrue(lines[0].startswith("::stop-commands::"), lines[0])
+        token = lines[0].split("::")[2]
+        self.assertEqual(lines[-1], f"::{token}::")
+        self.assertIn("  ::error::a daemon line that looks like a workflow command", lines)
+
+
 class SlowCaptureTests(unittest.TestCase):
     """A capture can take longer than the load phase's joins and than the other hung calls' deadlines: the
     hang still fails the soak, and every hung client stays until the capture ends."""
@@ -193,6 +230,7 @@ class SlowCaptureTests(unittest.TestCase):
     def run_soak(self, mode: str, capture_seconds: float, **kwargs) -> tuple[int, dict, list[float], float]:
         module = load_soak_module()
         tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
         stub = tmp / "acpmux"
         stub.write_text(STUB)
         stub.chmod(0o755)

@@ -50,6 +50,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 
 # The harness: an ACP agent over stdio (JSON-RPC, one object per line) that answers every prompt with
@@ -170,11 +171,14 @@ class Soak:
                    HOME=str(root / "home"), XDG_CONFIG_HOME=str(root / "xdg"))
         self.env = env
 
-    def cli(self, *args: str, seconds: float | None = None) -> subprocess.CompletedProcess | None:
+    def cli(self, *args: str, seconds: float | None = None, capture: bool = True) -> subprocess.CompletedProcess | None:
+        """One CLI call with a deadline; a call that misses it is a hang (None). `capture=False` takes no stacks:
+        the closing stop comes after the verdict, and its capture would go in no report."""
         started = time.monotonic()
         call = " ".join(args)[:200]
+        # errors="replace": a client killed mid-character must not lose its hang's stderr, or the report.
         proc = subprocess.Popen([self.bin, *args], env=self.env, cwd=self.root / "proj", stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
+                                stderr=subprocess.PIPE, text=True, errors="replace", stdin=subprocess.DEVNULL)
         try:
             stdout, stderr = proc.communicate(timeout=seconds or self.call_seconds)
         except subprocess.TimeoutExpired:
@@ -187,7 +191,8 @@ class Soak:
             # Before the kill: what holds the call may let go once its client is gone, and a stall
             # with no evidence names no cause (NIGHTLY 4687915490001: 8 sends hung, nothing kept).
             try:
-                self.capture_hang(call)
+                if capture:
+                    self.capture_hang(call)
             except Exception as e:  # noqa: BLE001 - evidence only: the hang is recorded and the client still goes
                 with self.lock:
                     if self.capture is not None:
@@ -251,6 +256,9 @@ class Soak:
                 if not path.is_file():
                     capture["error"] = f"sample exit {done.returncode}: {(done.stderr or done.stdout).strip()[-300:]}"
                     return
+                if done.returncode != 0:
+                    # A file `sample` wrote before it failed may be cut short: kept, and said.
+                    capture["sample_exit"] = done.returncode
             elif Path(f"/proc/{pid}").is_dir():
                 path.write_text(linux_threads(pid))
             else:
@@ -261,16 +269,34 @@ class Soak:
             return
         capture["file"] = path.name
         # What the home held then: a journal or snapshot that grew without bound points at the store.
+        home: dict[str, int] = {}
         try:
-            capture["home"] = {p.name: p.stat().st_size for p in sorted(self.home.iterdir())[:60] if p.is_file()}
+            entries = sorted(self.home.iterdir())[:60]
         except OSError:
-            pass
+            entries = []
+        for p in entries:
+            try:
+                if p.is_file():
+                    home[p.name] = p.stat().st_size
+            except OSError:
+                continue  # a temporary file the daemon removed meanwhile
+        capture["home"] = home
 
     def evidence(self, stalls: list[Path]) -> None:
         """A failed soak's evidence, printed into the step log: the runner's temp folder goes at the job's
-        end, so the log is the only copy anyone reads later."""
+        end, so the log is the only copy anyone reads later. Workflow commands are off while it prints: a
+        daemon.log line that starts with `::` is text here, not a command to the runner."""
         def say(line: str) -> None:
             print(line, file=sys.stderr)
+        token = uuid.uuid4().hex
+        say(f"::stop-commands::{token}")
+        try:
+            self._evidence(say, stalls)
+        finally:
+            say(f"::{token}::")
+            sys.stderr.flush()
+
+    def _evidence(self, say, stalls: list[Path]) -> None:
         capture = self.capture or {}
         if capture.get("file"):
             text = (self.out / capture["file"]).read_text(errors="replace")
@@ -282,8 +308,12 @@ class Soak:
         elif capture:
             say(f"acpmux-soak: no stacks at the hang of `{capture['call']}`: {capture.get('error')}")
         for p in stalls[:2]:
+            # On macOS the stall recorder's file is `sample` output too: its first lines are the header and the
+            # main thread, so the stuck workers come from its top-of-stack sort and call graph.
+            text = p.read_text(errors="replace")
+            body = sample_summary(text, 400) if sys.platform == "darwin" else text.splitlines()[:120]
             say(f"acpmux-soak: the daemon's own stall capture {p.name}:")
-            for line in p.read_text(errors="replace").splitlines()[:120]:
+            for line in body:
                 say("  " + line)
         log = self.home / "daemon.log"
         if log.exists():
@@ -397,7 +427,7 @@ def soak(acpmux: str, out: Path, chats: int, rounds: int, load: float, call_seco
         return 1 if failed else 0
     finally:
         s.settle()
-        s.cli("daemon", "stop", "--end-agents", seconds=60)
+        s.cli("daemon", "stop", "--end-agents", seconds=60, capture=False)
         out.mkdir(parents=True, exist_ok=True)
         (out / "report.json").write_text(json.dumps(report, indent=1))
         print(json.dumps({k: report.get(k) for k in ("verdict", "version", "calls", "hangs", "stall_files",
