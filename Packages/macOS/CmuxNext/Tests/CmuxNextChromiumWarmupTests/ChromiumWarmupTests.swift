@@ -61,6 +61,15 @@ import Testing
         #expect(ChromiumWarmup.makesSpare(webTabsOpen: false, webTabIntent: true))
     }
 
+    /// A Chromium-default launch has cmux pages before any page host can register the pages' profile.
+    @Test func onlyAChromiumDefaultLaunchMakesThePageSpare() {
+        #expect(ChromiumWarmup.makesPageSpare(reason: .launch))
+        for reason in [ChromiumWarmup.Reason.restoredTab, .newTabMenu, .palette, .defaultEngine] {
+            #expect(!ChromiumWarmup.makesPageSpare(reason: reason))
+        }
+        #expect(!ChromiumWarmup.makesPageSpare(reason: nil))
+    }
+
     /// The load and start steps the warm-up ran, in order.
     final class Steps {
         var log: [String] = []
