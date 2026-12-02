@@ -159,8 +159,10 @@ final class FeedReplyKeyboardUITests: XCTestCase {
     /// that text up by the line's height.
     @MainActor
     func testRowUnderTheBarKeepsItsTextWhenRefusedLater() {
-        // The refusal comes 4 s after the send: after the field has closed and the row has settled.
-        let (app, list) = launch(env: ["CMUX_MOBILE_FEED_REPLY_REFUSAL_DELAY": "4"])
+        // The refusal comes when the test signals it, once the field has closed and the closed row is read
+        // (`FeedScreenRig.replyRefusal`). A timer from the send raced the close: on a slow simulator the line
+        // had come before the row was read, and the row had nothing left to grow (654cd906).
+        let (app, list) = launch(env: ["CMUX_MOBILE_FEED_REPLY_REFUSAL": "signal"])
         guard let opened = openUnderBar(app, list, "refused") else { return }
         let (row, rowTop, _, _) = opened
         list.cells[row.id].textViews.firstMatch.typeText("ok")
@@ -172,6 +174,7 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         attach(app, "refused-sent")
         let sentHeight = list.cells[row.id].frame.height
         let traced = Set(trace(list))
+        RigSignal.post("feed-reply-refuse")
         // The refusal's line grows the row. Read from the row's frame and the list's trace: the cell's own
         // accessibility children were still the open field's after it closed (the app's UI hierarchy).
         let grows = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in list.cells[row.id].frame.height > sentHeight + 10 }, object: nil)
