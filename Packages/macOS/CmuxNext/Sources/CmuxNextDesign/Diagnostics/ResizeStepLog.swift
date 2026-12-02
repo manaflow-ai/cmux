@@ -33,10 +33,13 @@ import os
 /// `turn` lines stay log-only (the recorder has its own busy spans).
 @MainActor
 enum ResizeStepLog {
-    static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "live-resize")
+    static let osLog = OSLog(subsystem: "com.cmuxterm.app.next", category: "live-resize")
+    static let logger = Logger(osLog)
 
-    /// Someone streams the log's debug messages.
-    static var isStreaming: Bool { logger.isEnabled(type: .debug) }
+    /// Someone streams the log's debug messages. `OSLog.isEnabled(type:)` is `os_log_type_enabled` (macOS 10.12), never
+    /// `Logger.isEnabled(type:)`: the SDK declares that one with Logger's macOS 11 availability, but libswiftos exports it
+    /// only from macOS 26, so a strong reference stops dyld before main on macOS 14 and 15 (`macho_minos.py` checks).
+    static var isStreaming: Bool { osLog.isEnabled(type: .debug) }
 
     /// The step being timed: from its start until its run-loop turn has committed (``committed(_:)``).
     struct Step {

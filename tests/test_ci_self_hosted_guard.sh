@@ -594,7 +594,7 @@ check_dmg_signing_uses_build_keychain() {
   for needle in \
     'CODESIGN_TOOL="${CMUX_CODESIGN_TOOL:-/usr/bin/codesign}"' \
     '"$CREATE_DMG_TOOL" --no-code-sign "$app" "$work"' \
-    '"$CODESIGN_TOOL" --force --timestamp --keychain build.keychain' \
+    '"$CODESIGN_RETRY_TOOL" --force --timestamp --keychain build.keychain' \
     '--sign "$APPLE_SIGNING_IDENTITY"' \
     '"$CODESIGN_TOOL" --verify --verbose=2 "$out"' \
     'package_signed_dmg "$APP_PATH" "$DMG_RELEASE" "$DMG_TMP_DIR"' \
@@ -614,7 +614,7 @@ check_dmg_signing_uses_build_keychain() {
   if ! awk '
     /create-dmg[[:space:]]*\\/ { in_dmg=1; next }
     in_dmg && /--no-code-sign[[:space:]]*\\/ { saw_no_code_sign=1 }
-    in_dmg && /\/usr\/bin\/codesign --force --timestamp --keychain build\.keychain/ { saw_keychain=1 }
+    in_dmg && /\.\/scripts\/codesign-retry\.sh --force --timestamp --keychain build\.keychain/ { saw_keychain=1 }
     in_dmg && /--sign "\$APPLE_SIGNING_IDENTITY"/ { saw_identity=1 }
     in_dmg && /\/usr\/bin\/codesign --verify --verbose=2 "\$(DMG_RELEASE|dmg_release)"/ { saw_verify=1 }
     in_dmg && /xcrun notarytool submit "\$(DMG_RELEASE|dmg_release)"/ { saw_notary=1 }
