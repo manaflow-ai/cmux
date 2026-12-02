@@ -2641,25 +2641,64 @@ struct MenuBarIconRendererTests {
     func badgeRemainsSeparateFromGlyph(unreadCount: Int) throws {
         let unbadged = try bitmap(unreadCount: 0)
         let badged = try bitmap(unreadCount: unreadCount)
-        var badgePixels = 0
+        let pixels = try badgePixels(in: badged, comparedTo: unbadged)
         var touchesGlyph = false
+        for (x, y) in pixels {
+            for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let neighborX = x + dx, neighborY = y + dy
+                guard (0..<unbadged.pixelsWide).contains(neighborX),
+                      (0..<unbadged.pixelsHigh).contains(neighborY) else { continue }
+                let alpha = try #require(unbadged.colorAt(x: neighborX, y: neighborY)).alphaComponent
+                touchesGlyph = touchesGlyph || alpha > 0.3
+            }
+        }
+        #expect(!pixels.isEmpty)
+        #expect(!touchesGlyph)
+    }
+
+    @Test
+    func badgePixelDetectionIncludesOpaqueOverlap() throws {
+        func makeBitmap() throws -> NSBitmapImageRep {
+            let bitmap = try #require(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 3, pixelsHigh: 1,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+            ))
+            bitmap.setColor(NSColor(deviceRed: 0, green: 0, blue: 0, alpha: 1), atX: 0, y: 0)
+            for x in 1...2 {
+                bitmap.setColor(NSColor(deviceRed: 0, green: 0, blue: 0, alpha: 0), atX: x, y: 0)
+            }
+            return bitmap
+        }
+        let unbadged = try makeBitmap()
+        let badged = try makeBitmap()
+        let ink = NSColor(deviceRed: 0, green: 0, blue: 1, alpha: 1)
+        badged.setColor(ink, atX: 0, y: 0)
+        badged.setColor(ink, atX: 2, y: 0)
+
+        let pixels = try badgePixels(in: badged, comparedTo: unbadged)
+        #expect(pixels.contains { $0.x == 0 && $0.y == 0 })
+        #expect(pixels.contains { $0.x == 2 && $0.y == 0 })
+        #expect(pixels.count == 2)
+    }
+
+    private func badgePixels(
+        in badged: NSBitmapImageRep,
+        comparedTo unbadged: NSBitmapImageRep
+    ) throws -> [(x: Int, y: Int)] {
+        try #require(badged.pixelsWide == unbadged.pixelsWide)
+        try #require(badged.pixelsHigh == unbadged.pixelsHigh)
+        var pixels: [(x: Int, y: Int)] = []
         for y in 0..<badged.pixelsHigh {
             for x in 0..<badged.pixelsWide {
                 let before = try #require(unbadged.colorAt(x: x, y: y)).alphaComponent
                 let after = try #require(badged.colorAt(x: x, y: y)).alphaComponent
-                guard after - before > 0.3 else { continue }
-                badgePixels += 1
-                for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
-                    let neighborX = x + dx, neighborY = y + dy
-                    guard (0..<unbadged.pixelsWide).contains(neighborX),
-                          (0..<unbadged.pixelsHigh).contains(neighborY) else { continue }
-                    let alpha = try #require(unbadged.colorAt(x: neighborX, y: neighborY)).alphaComponent
-                    touchesGlyph = touchesGlyph || alpha > 0.3
+                if after - before > 0.3 {
+                    pixels.append((x, y))
                 }
             }
         }
-        #expect(badgePixels > 0)
-        #expect(!touchesGlyph)
+        return pixels
     }
 
     private func bitmap(unreadCount: Int) throws -> NSBitmapImageRep {
