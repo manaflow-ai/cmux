@@ -8,14 +8,50 @@
 # tools/teammate_optin.py, core-team.json).
 #
 # Minor and major versions are ignored here; security updates are a separate repository setting.
+#
+# The cargo workspaces are one entry each, not one entry with three `directories`. A grouped cargo
+# update over several directories fails on the last directory with "No Cargo.toml!" (see
+# dependabot/dependabot-core#15936), so every workspace runs as its own job. Each entry keeps the
+# limit of 1 open pull request, so up to three Rust pull requests can be open at once.
 version: 2
 updates:
   - package-ecosystem: cargo
     target-branch: feat-cmux-next
-    directories:
-      - /cmux-tui
-      - /cmux-next-ios/rust
-      - /cmux-screen
+    directory: /cmux-tui
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      cargo-patch:
+        applies-to: version-updates
+        update-types: [patch]
+        patterns: ["*"]
+    commit-message:
+      prefix: "deps(cargo)"
+
+  - package-ecosystem: cargo
+    target-branch: feat-cmux-next
+    directory: /cmux-next-ios/rust
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      cargo-patch:
+        applies-to: version-updates
+        update-types: [patch]
+        patterns: ["*"]
+    commit-message:
+      prefix: "deps(cargo)"
+
+  - package-ecosystem: cargo
+    target-branch: feat-cmux-next
+    directory: /cmux-screen
     schedule:
       interval: weekly
     open-pull-requests-limit: 1
