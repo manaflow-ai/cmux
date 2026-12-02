@@ -1558,7 +1558,7 @@ fn machine_gone(error: &Value) -> bool {
 
 fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
     let deadline = Deadline::of(request, runner.now());
-    let mut progress = Progress::default();
+    let (mut progress, began) = (Progress::default(), stage_marks::Began::now());
     let mut timed = Timed::new(runner);
     let mut outcome = steps(&mut timed, request, deadline, &mut progress);
     // Rollback follows a definitive refusal. Its receipt must survive a deadline crossed
@@ -1596,16 +1596,7 @@ fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
     // The stage trace (cmuxterm-hq#7415): each step's start and length, on a reply and on a failure alike.
     let stages = timed.stages();
     match &mut outcome {
-        Outcome::Done(answer) => {
-            // The named marks, as cloud-journey.ts names them (start_stages.rs); `reply` once a turn's end was read.
-            let mut marks = super::start_stages::chat(&stages, &timed.marks, answer);
-            let now = timed.now();
-            if answer.get("turn").is_some() || answer.get("reply").is_some() {
-                marks.mark("reply", now);
-            }
-            answer.set("stages", marks.finish(now));
-            answer.set("stages_ms", stages);
-        }
+        Outcome::Done(answer) => stage_marks::finish(&mut timed, request, answer, stages, &began),
         Outcome::Failed { error, .. } => {
             if let Some(details) = error.get_mut("details").and_then(Value::as_object_mut) {
                 details.insert("stages_ms".to_owned(), stages);
@@ -2855,7 +2846,7 @@ fn turn_failure_message(turn: &Turn) -> String {
         message.push_str(if message.ends_with(['.', '!', '?']) { " " } else { ". " });
         message.push_str(&super::wire::sanitize_remote_text(recovery));
     }
-    message
+    direct::with_login_hint(message)
 }
 
 /// Stop reasons of a turn that ended without its reply (as the history's failed statuses).
@@ -2920,8 +2911,7 @@ fn pushed_turn(
     }
 }
 
-/// The turn outlived `--timeout`: wait on with `cloud chat status`, after `baseline` (the newest turn before the
-/// send) when the send answered it.
+/// The turn outlived `--timeout`: wait on with `cloud chat status`, after `baseline`.
 fn wait_timeout(
     request: &Request,
     machine_id: &str,
@@ -2933,7 +2923,7 @@ fn wait_timeout(
     failed(
         "chat.wait_timeout",
         format!(
-            "the turn is still running after {}s; wait on with: cmux cloud chat status \
+            "the turn is still running after {}s of --timeout (machine start counts); wait on with: cmux cloud chat status \
              --target machine:{machine_id} --session {}{after} --wait {WAIT_SLICE_SECONDS}",
             request.timeout.as_secs(),
             shell_quote(session)
@@ -3600,6 +3590,7 @@ use chat_name::{name_refused, name_script};
 mod start_fault;
 use folder::local_folder;
 use internal::link_wait;
+mod stage_marks;
 mod support;
 mod timed;
 use timed::Timed;
