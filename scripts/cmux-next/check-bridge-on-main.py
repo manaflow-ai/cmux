@@ -23,7 +23,8 @@ Rules (grep level, by name; the scope tracking and masking are check-main-actor-
    bridge request. Send only the keys the rule reads.
 
 A name declared AMBIGUOUS_AT times or more, or one the standard library also declares (NOT_FOLLOWED), is not followed, so a common name does not
-spread reach to every caller; such a call is missed, not flagged.
+spread reach to every caller; such a call is missed, not flagged. Nor is an unqualified call to a parameter of the
+declaration that makes it (a closure argument such as `limits: (Int) -> Bool`): it calls what the caller passed.
 
 A reviewed exception carries `// bridge-ok: <reason>` on the line or in the comment block directly above.
 The check is a ratchet like check-main-actor-work.py: scripts/cmux-next/bridge-on-main-baseline.json holds the
@@ -182,7 +183,8 @@ def _params(signature: str) -> list:
         c = signature[k]
         if c in "([<":
             depth += 1
-        elif c in ")]>":
+        # A closure type's `->` closes nothing: counted, it cut the list at the first closure parameter.
+        elif c in ")]>" and not (c == ">" and signature[k - 1] == "-"):
             depth -= 1
             if depth == 0 and c == ")":
                 parts = [signature[segment:k]]
@@ -370,9 +372,14 @@ def _reach(sources: list[Source], toks: dict[str, tuple], local: dict[str, set[s
         for d in s.decls:
             if not followed(d.name):
                 continue
+            # An unqualified call to one of the declaration's own parameters is the closure its caller passed, not
+            # a declaration elsewhere of that name: SidebarLayout.foldingDone's `limits` closure is not
+            # ChiefAvatarUploads.limits (a Rust call), which once made every sidebar layout a bridge caller.
+            bound = {local_name for _, local_name, _ in d.params}
             for o, n in _slice(toks[s.path], d.open, d.end):
-                if not local_call(s, o, n, local):
-                    callers.setdefault(n, set()).add(d.name)
+                if local_call(s, o, n, local) or (n in bound and s.masked[o] != "." and _unqualified(s.masked, o)):
+                    continue
+                callers.setdefault(n, set()).add(d.name)
         for m in SEED.finditer(s.masked):
             d = _innermost(s.decls, m.start())
             if d is not None and followed(d.name) and d.name not in via:
