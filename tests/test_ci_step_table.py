@@ -528,9 +528,14 @@ class NightlyGateTest(unittest.TestCase):
         steps = ci_steps.load().steps
         # scripts/cmux-next/* also feeds the pre-push hook's fixtures (web-lint-hook-tests, whose nightly twin is the
         # webview checks), so a script there names both causes.
+        # #70993's paths linked three crates OWN_CRATES did not name into cmux-rd, and release.py is the gate
+        # rust-notices runs for it (cmux-rd's license gate).
         for name, paths in ((["rust-notices"], ["cmux-tui/Cargo.lock"]),
                             (["web-lint-hook-tests", "rust-notices"],
-                             ["scripts/cmux-next/generate-third-party-notices.sh"])):
+                             ["scripts/cmux-next/generate-third-party-notices.sh"]),
+                            (["rust-notices"], ["cmux-tui/crates/cmux-hub-host/Cargo.toml",
+                                                "cmux-tui/crates/cmux-rd-host/Cargo.lock"]),
+                            (["rust-notices"], ["cmux-tui/crates/cmux-rd-host/scripts/release.py"])):
             with self.subTest(paths[0]):
                 self.assertTrue(all(steps[n].nightly for n in name))
                 # The land_gate steps a path also routes run beside the nightly's (next-state-roots scans
@@ -538,6 +543,11 @@ class NightlyGateTest(unittest.TestCase):
                 # the steps with a nightly twin are the nightly's causes.
                 self.assertEqual([n for n in ci_steps.nightly_gate_steps(ci_steps.load(), paths)
                                   if steps[n].nightly], name)
+        # The step those paths route runs cmux-rd's license gate for both Linux targets.
+        run = steps["rust-notices"].run
+        self.assertIn("crates/cmux-rd-host/scripts/release.py license-gate", run)
+        for target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"):
+            self.assertIn(target, run)
 
     def test_a_storage_key_change_runs_the_persisted_formats_registry_on_the_pr_and_the_landing_head(self) -> None:
         # cmux#57474 (cmux.acpmux.modelPickerOrder), #62806 (two newTab keys) and #54956 added a webviews storage key

@@ -44,14 +44,14 @@ extension Strings {
     static func helperCaptureSteps(helper: String) -> String {
         let app = systemCaptureAppName
         return String(localized: "browser.screenShare.helperSteps",
-                      defaultValue: "Allow \(helper) to record the screen:\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on \(helper).\n2. Come back to \(app) and choose what to share.",
+                      defaultValue: "1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on \(helper).\n2. Come back to \(app) and choose what to share.",
                       bundle: .localizedModule)
     }
 
-    static func helperCaptureStepsStillOff(helper: String, origin: String) -> String {
+    static func helperCaptureStepsStillOff(helper: String) -> String {
         let app = systemCaptureAppName
         return String(localized: "browser.screenShare.helperStepsStillOff",
-                      defaultValue: "\(helper) still can’t record the screen, so \(origin) is waiting to share it:\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on \(helper).\n2. Come back to \(app) and choose what to share.",
+                      defaultValue: "\(helper) still can’t record the screen.\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on \(helper).\n2. Come back to \(app).",
                       bundle: .localizedModule)
     }
 

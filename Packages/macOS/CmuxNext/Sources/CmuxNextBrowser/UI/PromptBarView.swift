@@ -272,7 +272,7 @@ final class PromptBarView: NSView {
         case .needed, .stillOff:
             messageLabel.stringValue = stage == .needed
                 ? Strings.helperCaptureSteps(helper: helper)
-                : Strings.helperCaptureStepsStillOff(helper: helper, origin: origin)
+                : Strings.helperCaptureStepsStillOff(helper: helper)
             addButton(Strings.systemCaptureNotNow, prominent: false, response: .cancel)
             addButton(Strings.systemCaptureOpenSettings, prominent: true, response: .accept)
         case .notRunning:
