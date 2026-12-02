@@ -95,13 +95,15 @@ struct NewTabSparePressureTests {
         try await body(pool, source, cmdT, record)
     }
 
-    /// The kernel signals the warning, then goes back to normal with no event to the app. The next Cmd-T finds no spare
-    /// (it opens cold), but the pool must make one again, and the Cmd-T after it adopts that spare.
-    @Test func aSpareComesBackWhenTheKernelNeverSignalsNormal() async throws {
+    /// The kernel signals `level`, then goes back to normal with no event to the app. The next Cmd-T finds no spare (it
+    /// opens cold), but its warm reads the level again and finds normal: the pool must make a spare, and the Cmd-T after it
+    /// adopts that spare.
+    @Test(arguments: [MemoryPressureLevel.warning, .critical])
+    func aSpareComesBackWhenTheKernelNeverSignalsNormal(level: MemoryPressureLevel) async throws {
         try await Self.withParkedSpare { pool, source, cmdT, record in
-            source.level = .warning
-            source.send(.warning)
-            try #require(pool.spares.isEmpty && pool.pressured, "fixture: memory pressure did not drop the spare")
+            source.level = level
+            source.send(level)
+            try #require(pool.spares.isEmpty && pool.pressured, "fixture: memory pressure (\(level)) did not drop the spare")
             source.level = .normal // and no event: the kernel's normal event never comes
 
             let cold = cmdT()
@@ -109,7 +111,7 @@ struct NewTabSparePressureTests {
             let made = record.made.count
             await Self.until { pool.spare != nil }
             #expect(pool.spare != nil, """
-                no spare came back after memory pressure ended: the pool still holds the warning (memory_pressure \
+                no spare came back after memory pressure (\(level)) ended: the pool still holds it (memory_pressure \
                 \(pool.pressured)) and every Cmd-T of the run opens cold; levels handed out: \(record.levels)
                 """)
             #expect(record.levels.last == .normal, "the other subscribers never got the normal level: \(record.levels)")
@@ -119,22 +121,33 @@ struct NewTabSparePressureTests {
         }
     }
 
-    /// While the level stays at warning, a Cmd-T that finds no spare makes the pool read the level again, and it still
-    /// makes no spare. The kernel's normal event then brings it back as before.
-    @Test func noSpareIsMadeWhileThePressureLasts() async throws {
+    /// While the level stays at `level`, each Cmd-T finds no spare and makes the pool read the level once more, and
+    /// nothing warms after that read: past several quiet-input windows and a second Cmd-T, no spare was made and the
+    /// pool still holds the pressure. Only a normal reading brings the spare back, here the kernel's normal event (the
+    /// other route, a read that finds normal, is ``aSpareComesBackWhenTheKernelNeverSignalsNormal(level:)``).
+    @Test(arguments: [MemoryPressureLevel.warning, .critical])
+    func noSpareIsMadeWhileThePressureLasts(level: MemoryPressureLevel) async throws {
         try await Self.withParkedSpare { pool, source, cmdT, record in
-            source.level = .warning
-            source.send(.warning)
-            try #require(pool.spares.isEmpty && pool.pressured, "fixture: memory pressure did not drop the spare")
+            source.level = level
+            source.send(level)
+            try #require(pool.spares.isEmpty && pool.pressured, "fixture: memory pressure (\(level)) did not drop the spare")
             let made = record.made.count, delivered = record.levels.count
+            let quiet = pool.idleInput * 3 + .milliseconds(100) // three quiet-input windows: a warm the pool armed would run in the first
 
-            let cold = cmdT()
-            #expect(cold == nil, "a Cmd-T under memory pressure found a spare")
-            await Self.until { record.levels.count > delivered }
-            let reread = Array(record.levels.dropFirst(delivered))
-            #expect(reread == [.warning], "the pool did not read the level again after the Cmd-T: \(record.levels)")
-            #expect(pool.spares.isEmpty && pool.pressured && record.made.count == made,
-                    "a spare was made while the level was still warning (\(record.made.count - made) made)")
+            for press in 1...2 {
+                let cold = cmdT()
+                #expect(cold == nil, "Cmd-T \(press) under memory pressure (\(level)) found a spare")
+                await Self.until { record.levels.count >= delivered + press }
+                let reread = Array(record.levels.dropFirst(delivered))
+                #expect(reread == Array(repeating: level, count: press), "Cmd-T \(press) did not make the pool read the level once: \(record.levels)")
+                // A condition that must stay false: the wait runs its whole bound.
+                await Self.until({ record.made.count > made || pool.spare != nil }, within: quiet)
+                #expect(record.made.count == made && pool.spares.isEmpty && pool.pressured, """
+                    after Cmd-T \(press) a spare was made, or the pool let go of the pressure, while the level was still \
+                    \(level) (\(record.made.count - made) made, memory_pressure \(pool.pressured))
+                    """)
+            }
+            #expect(record.levels.count == delivered + 2, "the pool read the level with no Cmd-T asking for a page: \(record.levels)")
 
             source.level = .normal
             source.send(.normal)
