@@ -77,7 +77,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("backend", mod.INPUTS)
         self.assertIn(".github/workflows/backend.yml", mod.INPUTS)
         self.assertIn(f'bun-version: "{mod.BUN_VERSION}"', self.job("api-workerd"))
-        self.assertIn(f'node-version: "{mod.NODE_VERSION}"', self.job("api-workerd"))
+        # The job reads Node from .node-version (one pin for every workflow); the key's version is that file's.
+        self.assertIn("node-version-file: .node-version", self.job("api-workerd"))
+        self.assertEqual((ROOT / ".node-version").read_text().strip(), mod.NODE_VERSION)
         self.assertIn(f'api-workerd-shard.sh" ${{{{ matrix.shard }}}} {mod.SHARDS}', self.job("api-workerd"))
         self.assertIn("scripts/ci/api-workerd-shard.sh", mod.INPUTS)
 

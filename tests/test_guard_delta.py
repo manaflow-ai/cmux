@@ -299,8 +299,18 @@ class EgressGate(Case):
 
     def test_an_entry_edited_for_an_untouched_file_is_checked(self):
         self.check({LIST: listed({R: {"reqwest-client": 1}}), R: NEW}, {LIST: listed({})}, 1)
-        self.check({LIST: listed({R: {"reqwest-client": 1}}), R: NEW, S: NEW},
-                   {LIST: listed({R: {"reqwest-client": 1}, S: {"reqwest-client": 1}})}, 0)
+
+    def test_listing_a_site_the_base_left_unlisted_is_list_growth(self):
+        # The list only shrinks (#66960): a new entry fails on the change even for a site the base already had, so
+        # the change-only answer is the whole tree's plus that growth.
+        repo = self.repo({LIST: listed({R: {"reqwest-client": 1}}), R: NEW, S: NEW})
+        repo.write({LIST: listed({R: {"reqwest-client": 1}, S: {"reqwest-client": 1}})})
+        paths = guard_delta.changed(egress.RULES, repo.root, repo.base)
+        now = egress.load(repo.root / LIST)
+        got = egress.change_problems(repo.base, paths, now, repo.root)
+        self.assertEqual(egress.problems(egress.scan(repo.root), now), [])
+        self.assertEqual(len(got), 1, got)
+        self.assertIn(f"{S}: the change lists 1 more reqwest-client site(s) than the base does", got[0])
 
     def test_a_deleted_file_with_an_entry_fails_until_the_entry_goes(self):
         self.check({LIST: listed({R: {"reqwest-client": 1}}), R: NEW}, {R: None}, 1)

@@ -350,7 +350,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(jobs["find"]["permissions"], {"contents": "read"})
         self.assertNotIn("environment", jobs["find"])
         self.assertIn("(vars.FIXIT_HANDOFF || '1') != '0'", jobs["find"]["if"])
-        self.assertEqual(jobs["land"]["environment"], "ci-routing-agent")
+        self.assertEqual(jobs["land"]["environment"], {"name": "ci-routing-agent", "deployment": False})
         self.assertIn("GLAEDA_ROUTE_APP_KEY", json.dumps(jobs["land"]))
         self.assertIn("feat-cmux-next", jobs["land"]["if"])
 

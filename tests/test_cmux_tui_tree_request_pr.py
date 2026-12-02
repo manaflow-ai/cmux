@@ -24,7 +24,8 @@ SHA = "b" * 40
 
 def run_step(pr: str, pulls: str, live: bool, limited: str = "") -> tuple[int, list[str], str]:
     job = WORKFLOW["jobs"]["request-pr"]
-    script = job["steps"][0]["run"]
+    # The dispatch step by name: the job records its deadline in a step before it.
+    [script] = [s["run"] for s in job["steps"] if s.get("name", "").startswith("Dispatch cmux-tui artifacts")]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         calls = root / "calls"
@@ -83,13 +84,19 @@ class TreeRequestPr(unittest.TestCase):
         self.assertIn("nothing is built", summary)
 
     def test_refusals_dispatch_nothing(self) -> None:
-        for pr, pulls in (("abc", open_pr()), ("123", open_pr(state="closed")),
+        for pr, pulls in (("abc", open_pr()),
                           ("123", open_pr(repo="someone/fork")), ("123", open_pr(branch="cmux-tui-pin-x")),
                           ("123", open_pr(branch="feat-cmux-next"))):
             with self.subTest(pr=pr, pulls=pulls):
                 code, calls, _ = run_step(pr, pulls, live=False)
                 self.assertNotEqual(code, 0)
                 self.assertFalse([c for c in calls if "workflow run" in c])
+
+    def test_a_closed_pr_builds_nothing_and_does_not_fail(self) -> None:
+        # A PR merged or closed before its request ran has no head left to build: nothing, and no red.
+        code, calls, _ = run_step("123", open_pr(state="closed"), live=False)
+        self.assertEqual(code, 0)
+        self.assertFalse([c for c in calls if "workflow run" in c])
 
     def test_the_commit_job_and_the_pr_job_never_both_run(self) -> None:
         jobs = WORKFLOW["jobs"]

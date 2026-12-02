@@ -194,7 +194,9 @@ class RollWiringTest(unittest.TestCase):
 
     def test_qcow2_job_uses_the_bakes_environment_and_the_shared_script(self) -> None:
         job = self.roll["qcow2"]
-        self.assertIn(job["environment"], self.bake["bake"]["environment"])
+        # An environment that records no deployment is a mapping; its name is what the bake shares.
+        self.assertEqual(job["environment"].get("deployment"), False)
+        self.assertIn(job["environment"]["name"], self.bake["bake"]["environment"])
         runs = [step.get("run", "") for step in job["steps"]]
         self.assertTrue(any("scripts/ci/vm-image-qcow2-publish.sh" in r for r in runs))
         bake_runs = [step.get("run", "") for step in self.bake["bake"]["steps"]]
