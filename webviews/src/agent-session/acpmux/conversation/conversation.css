@@ -7304,7 +7304,7 @@ a.cv-sha:focus-visible {
      again on every style pass while a reply streams, which held WebKit's typed key behind the stream.
      The fade ends at opacity 1, the row's own rest, so nothing on screen changes. */
   .acpmux-row__message-presentation {
-    animation: cv-message-enter var(--agent-motion-fresh, 400ms) var(--agent-ease-out, ease-out) backwards;
+    animation: cv-message-enter var(--agent-motion-fresh, 400ms) var(--agent-ease-out, ease-out) backwards; /* motion-allow: Claude Code's data-transcript-new fade, 400 ms (composerStates.css CLAUDE-CODE-FADES) */
   }
 }
 @media (prefers-reduced-motion: reduce) {
