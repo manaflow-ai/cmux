@@ -60,7 +60,7 @@ jobs:
   guard:
     name: classic-deploy-guard
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
-    timeout-minutes: 10
+    timeout-minutes: 15 # the check, then up to 180 s waiting for Vercel's own deployment
     permissions:
       actions: read # the last green push run: the baseline every later commit is judged from
       contents: read
@@ -116,6 +116,9 @@ jobs:
       # push run, wait for Vercel's own production deployment of the push and create it from Git when none came.
       - name: Make sure Vercel deploys the approved push
         if: ${{ success() && github.event_name == 'push' && inputs.role != 'docs' }}
+        # The push is approved either way: an unreadable Vercel or GitHub answer here warns, and the run stays green
+        # (a green push run is the next run's baseline).
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           REPOSITORY: ${{ github.repository }}

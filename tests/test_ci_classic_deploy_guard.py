@@ -654,10 +654,11 @@ class EnsureDeployTests(unittest.TestCase):
         self.assertFalse([c for c in api.calls if c[0] == "POST"])
         self.assertIn("dpl_1", lines[-1])
 
-    def test_a_skipped_ignore_step_build_counts_as_deployed(self) -> None:
+    def test_a_cancelled_deployment_does_not_count(self) -> None:
+        # The guard's own cancel of a refused run that was approved later: deploy it now.
         code, lines, api = self.run_ensure([[CancelTests.dep("CANCELED")]])
         self.assertEqual(code, 0, lines)
-        self.assertFalse([c for c in api.calls if c[0] == "POST"])
+        self.assertEqual(len([c for c in api.calls if c[0] == "POST"]), 1)
 
     def test_no_deployment_creates_one_from_git(self) -> None:
         code, lines, api = self.run_ensure([[CancelTests.dep("READY", sha="f" * 40, uid="older")]], wait=60)
@@ -672,11 +673,21 @@ class EnsureDeployTests(unittest.TestCase):
         self.assertIn("dpl_new", lines[-1])
         self.assertEqual(len([c for c in api.calls if "/v6/deployments" in c[1]]), 5)  # waited 60 s first
 
-    def test_main_moved_on_creates_nothing(self) -> None:
-        code, lines, api = self.run_ensure([], head="b" * 40)
+    def test_main_moved_on_to_a_deployed_head_creates_nothing(self) -> None:
+        code, lines, api = self.run_ensure([[CancelTests.dep("BUILDING", sha="b" * 40)]], head="b" * 40)
         self.assertEqual(code, 0, lines)
         self.assertFalse([c for c in api.calls if c[0] == "POST"])
         self.assertIn("bbbbbbbbbbbb", lines[-1])
+
+    def test_main_moved_on_to_an_undeployed_head_deploys_the_approved_commit(self) -> None:
+        # The newer head may be a push this workflow never runs for, or one not judged yet: build SHA, not it.
+        code, lines, api = self.run_ensure([], head="b" * 40)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual([b["gitSource"]["sha"] for b in api.bodies], [SHA])
+
+    def test_an_unreadable_head_raises(self) -> None:
+        with self.assertRaises(guard.Unreadable):
+            self.run_ensure([], head="")
 
 
 class WiringTests(unittest.TestCase):
@@ -714,6 +725,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("success()", ensure)
         self.assertIn("github.event_name == 'push'", ensure)
         self.assertIn("inputs.role != 'docs'", ensure)
+        self.assertIn("continue-on-error: true", ensure)
 
     def test_docs_deploy_waits_for_the_guard(self) -> None:
         text = DOCS.read_text()

@@ -476,16 +476,22 @@ def ensure_deploy(config: dict, sha: str, token: str, team: str, repo_id: int, h
     From 2026-11-22 Vercel's Git integration created no deployment at all for about two of three main pushes, in
     both projects linked to main; closing an open pull request whose head was main (#50837) and reconnecting the
     Git links did not bring them back (#72717). This waits up to WAIT_S for Vercel's own production deployment of
-    SHA (any state: an ignore-step skip counts). With none, and main still at SHA (a later push's run deploys that
-    one, which holds this), it creates the same build Vercel would: production, from Git, ref BRANCH at SHA, so
-    the ignore step and the migration gate run as usual."""
+    SHA that is queued, building, ready or failed. A CANCELED one does not count: it may be this guard's own cancel
+    of a refused run that was approved later (an ignore-step skip then costs one more skipped build). With none, it
+    creates the same build Vercel would: production, from Git, ref BRANCH at SHA, so the ignore step and the
+    migration gate (a read-only wait) run as usual. When BRANCH moved on and its head already has a deployment,
+    that one holds SHA and nothing is created; otherwise SHA, which the guard approved, is built (never the newer
+    head, which no run has judged yet). Only deploy_guard.vercel_project (cmux.com) is covered: cmux-staging's
+    production target takes hand deploys of branches and is not this guard's."""
     request = request or _request
     project = config["deploy_guard"]["vercel_project"]
     query = urllib.parse.urlencode({"projectId": project, "teamId": team, "target": "production", "limit": 50})
     deadline = clock() + wait_s
     while True:
-        listed = request(f"{VERCEL_API}/v6/deployments?{query}", token, accept="application/json")
-        ours = [d for d in (listed or {}).get("deployments", []) if deployment_commit(d) == sha]
+        listed = (request(f"{VERCEL_API}/v6/deployments?{query}", token, accept="application/json") or {})
+        deployments = [d for d in listed.get("deployments", [])
+                       if (d.get("state") or d.get("readyState")) != "CANCELED"]
+        ours = [d for d in deployments if deployment_commit(d) == sha]
         if ours:
             d = ours[0]
             return 0, [f"::notice::Vercel is deploying {sha[:12]} on its own: {d.get('uid')} "
@@ -494,9 +500,11 @@ def ensure_deploy(config: dict, sha: str, token: str, team: str, repo_id: int, h
             break
         sleep(step_s)
     now = head()
-    if now != sha:
+    if not re.fullmatch(r"[0-9a-f]{40}", now or ""):
+        raise Unreadable(f"the head of {branch} could not be read ({now!r})")
+    if now != sha and any(deployment_commit(d) == now for d in deployments):
         return 0, [f"::notice::No Vercel deployment of {sha[:12]} within {int(wait_s)} s, but {branch} moved on to "
-                   f"{now[:12]}; that push's run deploys it"]
+                   f"{now[:12]}, which Vercel deploys and which holds it"]
     body = {"name": project, "project": project, "target": "production",
             "gitSource": {"type": "github", "repoId": repo_id, "ref": branch, "sha": sha}}
     created = request(f"{VERCEL_API}/v13/deployments?{urllib.parse.urlencode({'teamId': team})}", token,
@@ -587,7 +595,7 @@ def main(argv: list[str] | None = None) -> int:
                 lambda: str((github.get(f"git/ref/heads/{args.branch}") or {}).get("object", {}).get("sha", "")),
                 args.wait, args.branch)
         except Exception as exc:  # noqa: BLE001
-            print(f"::error::Could not make sure Vercel deploys {args.sha[:12]} ({exc}); cmux.com may not have it")
+            print(f"::warning::Could not make sure Vercel deploys {args.sha[:12]} ({exc}); cmux.com may not have it")
             return 1
         for line in lines:
             print(line)
