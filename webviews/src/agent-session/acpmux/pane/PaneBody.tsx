@@ -505,8 +505,11 @@ export type PaneBodyDeps = NewTabShown &
 /// `display: contents` elsewhere, so the stage's PARKED_STYLE (absolute, inset 0) placed no box
 /// here: its hidden composer flowed under the page and moved 406 px when the page's chunk drew
 /// (gallery-health `agent-pane.new-tab` undeclared layout move).
+/// `opacity: 0` as App.tsx PARKED_STYLE has it: a descendant with `visibility: visible` (the composer's fit
+/// labels, composerLocation.css) draws through a hidden parent; #68235 dropped it from the dock's park style.
 const PARKED_DOCK_STYLE = {
   visibility: "hidden",
+  opacity: 0,
   position: "absolute",
   right: 0,
   bottom: 0,
