@@ -120,7 +120,7 @@ enum AppActions {
         // Last: a catalog row with a daemon request and no handler above sends it (cmux-action-catalog `Action::request`); deferring, a fallback the deferred binder replaces.
         registry.bindingFallbacks(deferring) { CatalogRequestHandlers(host: services).bind(into: registry); laps.lap("CatalogRequestHandlers"); HandlerPlaceholders.bind(into: registry); laps.lap("HandlerPlaceholders.bind") }
         IconMenuVisibility.install(registry, context: context); laps.lap("IconMenuVisibility.install")
-        SpacesMenuVisibility { [weak services] in services.map { SidebarSpaceBar.profiles($0.machines.local, window: $0.windows.active?.state.id ?? "", windows: $0.windows).count } ?? 0 }.install(in: registry); laps.lap("SpacesMenuVisibility")
+        SpacesMenuVisibility(switcherShown: { [weak services] in services?.windows.spacesShown ?? true }) { [weak services] in services.map { SidebarSpaceBar.profiles($0.machines.local, window: $0.windows.active?.state.id ?? "", windows: $0.windows).count } ?? 0 }.install(in: registry); laps.lap("SpacesMenuVisibility")
         TabSelectionTitles(context: context).install(in: registry); laps.lap("TabSelectionTitles")
         TopPages.installActionRules(services); laps.lap("TopPages.installActionRules")
         ActionTargetReasons.refuseHeadlessNameEditors(in: registry) { RefusalStrings.nameArgumentRequired }; laps.lap("ActionTargetReasons.refuseHeadlessNameEditors")
