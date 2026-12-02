@@ -164,8 +164,8 @@ CAMEL = re.compile(r"[A-Z][a-z0-9]+|[A-Z]+(?![a-z])")
 # (lane C's 4f799fa8 gate, 2026-12-02: 52 of 81 suites). Such a suite is SKIPPED in the plan, never a gate unit.
 TOP_DECL = re.compile(r"\b(struct|class|enum|actor|extension)\s+([A-Za-z_]\w*)")
 HELPER = re.compile(r"\bstatic\s+(?:var|let)\s+(\w+)\s*(?::\s*Bool)?\s*(?:=\s*(.*)|\{(.*))$")
-ENV_ALIAS = re.compile(r"\blet\s+(\w+)\s*=\s*ProcessInfo\.processInfo\.environment\b")
-ENV = r"(?:ProcessInfo\.processInfo\.environment|environment{aliases})"
+ENV_ALIAS = re.compile(r"\blet\s+(\w+)\s*=\s*ProcessInfo\.processInfo\.environment\s*$", re.M)
+ENV = r"(?:ProcessInfo\.processInfo\.environment{aliases})"
 # The only forms that are false while the variable is unset: `env["X"] == "1"`, `env["X"] != nil`,
 # `env["X"]?.contains("Y") == true`, `["X", "Y"].contains { env[$0] == "1" }`. Anything else can pass.
 ENV_TERMS = (r"{env}\[[^\]]+\]\s*(?:==\s*\"[^\"]+\"|!=\s*nil)",
@@ -188,17 +188,19 @@ def _swift_code(text: str) -> str:
             for j in range(i, end):
                 out[j] = out[j] if text[j] == "\n" else " "
             i = end
-        elif text[i] == '"':
-            quote = '"""' if text.startswith('"""', i) else '"'
-            j = i + len(quote)
+        elif text[i] == '"' or (text[i] == "#" and re.match(r'#+"', text[i:])):
+            hashes = len(text[i:]) - len(text[i:].lstrip("#"))
+            i += hashes
+            quote = ('"""' if text.startswith('"""', i) else '"') + "#" * hashes
+            j = i + len(quote) - hashes
             while j < n and not text.startswith(quote, j):
-                if text[j] == "\\":
+                if text[j] == "\\" and not hashes:
                     out[j] = "x"
                     j += 1
                 if j < n and text[j] != "\n":
                     out[j] = "x"
                 j += 1
-                if quote == '"' and j < n and text[j] == "\n":
+                if quote.rstrip("#") == '"' and j < n and text[j] == "\n":
                     break
             i = j + len(quote)
         else:
@@ -303,7 +305,13 @@ def skip_only_suites(files: list[Path]) -> set[str]:
                 else:
                     body = "\n".join(raw_lines[i + 1:i + 8])
                 ret = re.search(r"\breturn\s+(.*)", body)
-                helpers[match.group(1)] = (ret.group(1) if ret else body).split("\n")[0].strip()
+                expression = (ret.group(1) if ret else body).split("\n")
+                continued = len(expression) > 1 and expression[1].strip().startswith(("||", "&&", "?", ":"))
+                if match.group(2) is not None and i + 1 < len(lines):
+                    continued = continued or lines[i + 1].strip().startswith(("||", "&&", "?", ":"))
+                name = match.group(1)
+                # A helper defined twice in the file, or whose expression goes on past its line, may run: no gate.
+                helpers[name] = "" if name in helpers or continued else expression[0].strip()
         current, header, raw_header, depth = None, "", "", 0
         for i, line in enumerate(lines):
             at_depth = depth
@@ -333,8 +341,9 @@ def skip_only_suites(files: list[Path]) -> set[str]:
                 inner = re.match(r"^\s*(?:@\S+\s+|\w+\s+)*(?:struct|class|enum|actor)\s+([A-Za-z_]\w*)", line)
                 if inner:
                     nested.setdefault(current, set()).add(inner.group(1))
-            at = line.find("@Test")
-            if at >= 0 and re.match(r"@Test\b", line[at:]):
+            found = re.search(r"@Test\b", line)
+            at = found.start() if found else -1
+            if found:
                 code_span, raw_span = "\n".join(lines[i:i + 12]), "\n".join(raw_lines[i:i + 12])
                 attribute = _balanced(code_span, at) if line[at + 5:at + 6] == "(" else "@Test"
                 tests[current].append(_gates_every_run(attribute, raw_span[at:at + len(attribute)], helpers, aliases))
