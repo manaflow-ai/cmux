@@ -25,6 +25,15 @@ struct AgentPaneAttachmentViewSettingTests {
         }
     }
 
+    @Test func legacyBothNormalizesToInlineWithoutDiagnostic() {
+        let root = JSONValue.object(["agentPane": .object(["attachmentView": .string("both"), "spellChecking": .bool(true)])])
+        let snapshot = CmuxConfigSnapshot.parse(root, validDensities: [], validMetrics: [])
+        #expect(snapshot.agentPaneComposer.attachmentView == .inline)
+        #expect(snapshot.agentPaneComposer.pageValue.value(at: ["attachmentView"])?.stringValue == "inline")
+        #expect(snapshot.agentPaneComposer.spellChecking == true)
+        #expect(!snapshot.diagnostics.contains { $0.path == "agentPane.attachmentView" })
+    }
+
     @Test func aBadValueIsInlineWithADiagnostic() {
         for bad: JSONValue in [.string("row"), .string("Strip"), .bool(true), .number(1)] {
             let root = JSONValue.object(["agentPane": .object(["attachmentView": bad, "spellChecking": .bool(true)])])

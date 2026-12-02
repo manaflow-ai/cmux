@@ -6,8 +6,7 @@
       "description" : "How pictures and files show in the composer and in sent messages.",
       "enum" : [
         "inline",
-        "strip",
-        "both"
+        "strip"
       ],
       "title" : "Attachment View",
       "type" : "string"

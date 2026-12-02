@@ -31,8 +31,8 @@ import CmuxNextDesign
 /// w, b, e, 0, $, x, dd, u). It is off by default and never steals a key when off
 /// (webviews composer/vimKeys.ts).
 /// `attachmentView`: how pictures and files show in every composer and in sent messages, `inline`
-/// (each in the text where it was added, as Messages does; the default), `strip` (in a row) or
-/// `both` (an older value; the page reads it as `inline`). The last write wins, from Settings, the
+/// (each in the text where it was added, as Messages does; the default) or `strip` (in a row).
+/// Legacy `both` is aliased to `inline` without a diagnostic. The last write wins, from Settings, the
 /// composer's right-click or a sent message's (webviews composerSettings.ts). Only the look: a
 /// draft's text, its attachments and their order are the same in all.
 /// `scrollToBottomOnSend`: when enabled, sending while reading up jumps to the newest row (the
@@ -122,6 +122,10 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
         for descriptor in AgentPaneComposerSettingsSchema.descriptors {
             guard let value = root.value(at: descriptor.path) else { continue }
             if descriptor.path == attachmentViewPath {
+                if let legacy = value.stringValue.flatMap({ AgentPaneAttachmentView.legacyValues[$0] }) {
+                    setting.attachmentView = legacy
+                    continue
+                }
                 guard descriptor.accepts(value), let view = value.stringValue.flatMap(AgentPaneAttachmentView.init(rawValue:)) else {
                     diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: descriptor.id, message: OmnibarSettingsSchema.expectation(descriptor)))
                     continue
