@@ -219,7 +219,8 @@
     "footer": "Erişim cmux tarafından yönetilir."
   },
   "common": {
-    "downloadForMac": "Mac için İndir",
+    "downloadAccessibleName": "Mac için İndir",
+    "download": "İndir",
     "viewOnGitHub": "GitHub'da Görüntüle",
     "closeMenu": "Menüyü kapat",
     "openMenu": "Menüyü aç",
@@ -5774,13 +5775,5 @@
     "unavailableTitle": "Oturum açmanız doğrulanamadı",
     "unavailableBody": "Oturum açma sağlayıcımız yoğun. Birkaç saniye bekleyin, ardından daveti yeniden açın. Yeniden oturum açmanız gerekmez.",
     "retry": "Tekrar dene"
-  },
-  "analyticsConsent": {
-    "label": "Analiz",
-    "message": "Sitenin nasıl kullanıldığını görmek için analiz kullanabilir miyiz? İzin vermediğiniz sürece hiçbir şey toplanmaz ve analiz çerezi ayarlanmaz.",
-    "privacy": "Gizlilik politikası",
-    "accept": "İzin ver",
-    "decline": "Hayır, teşekkürler",
-    "settings": "Analiz ayarları"
   }
 }

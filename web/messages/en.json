@@ -439,7 +439,8 @@
     "footer": "Access is managed by cmux."
   },
   "common": {
-    "downloadForMac": "Download for Mac",
+    "downloadAccessibleName": "Download for Mac",
+    "download": "Download",
     "viewOnGitHub": "View on GitHub",
     "closeMenu": "Close menu",
     "openMenu": "Open menu",
@@ -1875,7 +1876,7 @@
     "free": {
       "name": "Free",
       "price": "$0",
-      "cta": "Download for Mac",
+      "cta": "Download",
       "featuresLead": "Includes:",
       "features": [
         "Native macOS terminal built on Ghostty, fully open source",
@@ -7898,13 +7899,5 @@
     "linkErrorNoMarker": "No manifest at the root of {repo}: add cmux-app.json (a plugin), cmux-theme.json, cmux-snippet.json or cmux-setup.json, then press Link again.",
     "linkErrorNotOwner": "{repo} is not one cmux can see through your GitHub connection, or it is private.",
     "linkErrorUnavailable": "The extension registry could not be reached. Try again in a minute."
-},
-  "analyticsConsent": {
-    "label": "Analytics",
-    "message": "May we use analytics to see how the site is used? Nothing is collected and no analytics cookie is set unless you allow it.",
-    "privacy": "Privacy policy",
-    "accept": "Allow",
-    "decline": "No thanks",
-    "settings": "Analytics settings"
-  }
+}
 }
