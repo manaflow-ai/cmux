@@ -565,11 +565,44 @@ class NightlyGateTest(unittest.TestCase):
         # (web-lint) stays off.
         # The idle daemon tests (cmux-next-idle-wakeups) read Cargo.lock but are tier B since 2026-11-28: post-merge.
         # The iPhone link's key-to-echo budget (ios-link-echo-budget, #68345) is land_gate and reads the cmux-tui crates.
-        self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "ios-link-echo-budget", "phone-speed-icount"])
+        # The lock routes the landing-head cmux-tui clippy (cmux-tui-clippy-landing, a land_gate step) too.
+        self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4",
+                                "rust-notices", "cmux-tui-clippy-landing", "ios-link-echo-budget", "phone-speed-icount"])
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
         self.assertIn("nightly gate: runs only next-state-roots, web-lint-hook-tests, rust-notices", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices"]))
+
+    def test_a_cmux_tui_rust_change_runs_clippy_on_its_landing_head_only(self) -> None:
+        """11-21..27: 16 of 63 compile-or-lint-slip base-red fixes were the cmux-tui workspace, the compile ones merge
+        races the PR head's clippy (against its own base) could not see: #38502 vs #54423 (fix #58983), #55736 vs
+        #55583 (#56292), #48844 vs #51551 (#52503), #56697 (#56980). The landing head is merged onto the live base."""
+        t = ci_steps.load()
+        name = "cmux-tui-clippy-landing"
+        step = t.steps[name]
+        self.assertTrue(step.land_gate)
+        self.assertEqual(step.tier, "push", "a PR head runs the fleet's clippy-changed; this is the landing head's")
+        self.assertIn("cmux-tui-clippy-changed.py", step.run)
+        self.assertIn("HEAD^1", step.run, "it lints against the base the head was merged onto")
+        self.assertNotIn("--panic-ratchet", step.run, "the PR head's run judges panics; this one stays bounded")
+        for paths, routed in (
+            (["cmux-tui/crates/acpmux/src/hub.rs"], True),
+            (["cmux-tui/crates/acpmux/tests/hub_integration/kept.rs"], True),
+            (["cmux-tui/crates/cmux-terminal-projection/Cargo.toml"], True),
+            (["cmux-tui/Cargo.lock"], True),
+            (["cmux-tui/src/main.rs"], True),
+            (["cmux-tui/bindings/rust/src/lib.rs"], True),
+            (["cmux-tui/crates/acpmux/README.md"], False),
+            (["cmux-tui/crates/cmux-rd-host/src/main.rs"], False),
+            (["cmux-tui/vendor/crossterm/src/lib.rs"], False),
+            (["web/app/page.tsx"], False),
+            (["docs/x.md"], False),
+        ):
+            with self.subTest(paths=paths):
+                self.assertEqual(name in ci_steps.nightly_gate_steps(t, paths), routed)
+                self.assertNotIn(name, ci_steps.route(t, paths, pr_scope=True, tier="pr").get("linux", []))
+        _, _, (jobs, only) = self.landing(["cmux-tui/crates/acpmux/tests/hub_integration/kept.rs"])
+        self.assertEqual(jobs, ["linux"])
+        self.assertIn(name, only)
 
     def test_a_webviews_only_landing_head_runs_the_webviews_checks(self) -> None:
         # cmux#57668's files (2026-11-28 00:10Z): a webviews-only landing head on the affected tier. Before, it routed
@@ -677,8 +710,8 @@ class NightlyGateTest(unittest.TestCase):
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
                                 ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
-                                 "ios-link-echo-budget", "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",
+                                 "cmux-tui-clippy-landing", "ios-link-echo-budget", "phone-speed-icount"],
+                            "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "cmux-tui-clippy-landing", "ios-link-echo-budget",
                                                     "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
