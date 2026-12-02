@@ -29,28 +29,31 @@ use std::process::Output;
 use std::time::{Duration, Instant};
 
 fn scratch(tag: &str) -> PathBuf {
-    // Short: the socket path must stay under the macOS limit.
-    let dir = std::env::temp_dir().join(format!("amx-oj-{tag}-{}", std::process::id()));
+    // Short: the socket path must stay under the Unix limit. The chat's folder sits beside the
+    // home, never in it (the daemon refuses its own state folder as a session's).
+    let dir = PathBuf::from("/tmp").join(format!("amx-oj-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("p")).unwrap();
+    fs::create_dir_all(dir.join("h")).unwrap();
     // The daemon refuses a state folder others may write to.
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(dir.join("h"), fs::Permissions::from_mode(0o700)).unwrap();
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     fs::write(
-        dir.join("config.json"),
+        dir.join("h/config.json"),
         json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake",
                "permissionPolicy": "approve-all"})
         .to_string(),
     )
     .unwrap();
-    fs::set_permissions(dir.join("config.json"), fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(dir.join("h/config.json"), fs::Permissions::from_mode(0o600)).unwrap();
     dir
 }
 
 fn cli(dir: &Path, args: &[&str]) -> Output {
     daemon_env::command(dir, daemon_env::Agents::StandIn, &[])
         .args(args)
-        .env("ACPMUX_HOME", dir)
+        .env("ACPMUX_HOME", dir.join("h"))
         .env("ACPMUX_LOGIN_ENV", "0")
         // The store's debug disk switch (`store/disk_fault.rs`): no file, a healthy disk. The
         // daemon a CLI call starts inherits it.
@@ -66,12 +69,12 @@ fn text(dir: &Path, o: &Output) -> String {
         o.status,
         String::from_utf8_lossy(&o.stdout),
         String::from_utf8_lossy(&o.stderr),
-        fs::read_to_string(dir.join("daemon.log")).unwrap_or_default()
+        fs::read_to_string(dir.join("h/daemon.log")).unwrap_or_default()
     )
 }
 
 fn daemon_pid(dir: &Path) -> i32 {
-    let raw = fs::read_to_string(dir.join("daemon.pid")).expect("the daemon writes daemon.pid");
+    let raw = fs::read_to_string(dir.join("h/daemon.pid")).expect("the daemon writes daemon.pid");
     raw.trim().parse().expect("daemon.pid holds a pid")
 }
 
