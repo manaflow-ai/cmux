@@ -17,7 +17,11 @@ private let theme = CmuxMobileTheme.standard
 ///   once), `live` (a new row arrives every 1.5 s), `stall` (the first page at once, then a read
 ///   that doesn't answer for 10 minutes: the edge's spinner stays, for a screenshot).
 /// `-cmux-mobile-gallery-appearance light|dark` picks the scheme; `-cmux-mobile-paged-lab-clean`
-/// hides the measurement line for screenshots.
+/// hides the measurement line for screenshots. `-cmux-mobile-paged-lab-sections` (or the stress
+/// load `sections`) shows the rows in sections with headers (a `.down` list grouped, with footers),
+/// under a header above every section whose height changes every 1.5 s. `grouped:paged` and
+/// `grouped:form` draw one Settings page as a grouped ``PagedList`` and as a SwiftUI `Form`, for
+/// screenshots side by side (``PagedListGroupedGallery``).
 public struct PagedListLabRoot: View {
     public static var isRequested: Bool {
         ProcessInfo.processInfo.arguments.contains("-cmux-mobile-paged-lab")
@@ -29,6 +33,12 @@ public struct PagedListLabRoot: View {
     let clean: Bool
     /// `agentchats:SCENARIO`: the Chats list itself (``AgentChatsGallery``) instead of the lab's rows.
     let agentChats: String?
+    /// `grouped:paged|form`: the grouped look's gallery instead of the lab's rows.
+    let grouped: String?
+    /// The rows in sections, under a header that changes height.
+    let sectioned: Bool
+    /// The header's height (tiles that come and go above every section).
+    @State private var tilesHeight: CGFloat = 96
     @State private var model: PagedListModel<PagedLabItem>
     /// The lab's source (held here: the model keeps it weakly). Its edits go out as changes, as a
     /// live backend's would, so a first page read again agrees with them.
@@ -47,6 +57,8 @@ public struct PagedListLabRoot: View {
         }
         let parts = (value("-cmux-mobile-paged-lab") ?? "down:normal").split(separator: ":").map(String.init)
         agentChats = parts.first == "agentchats" ? (parts.count > 1 ? parts[1] : "pages") : nil
+        grouped = parts.first == "grouped" ? (parts.count > 1 ? parts[1] : "paged") : nil
+        sectioned = arguments.contains("-cmux-mobile-paged-lab-sections") || value("-cmux-mobile-paged-lab-stress") == "sections"
         let direction = PagedListDirection(rawValue: parts.first ?? "down") ?? .down
         let scenario = PagedLabScenario(rawValue: parts.count > 1 ? parts[1] : "normal") ?? .normal
         self.direction = direction
@@ -70,17 +82,48 @@ public struct PagedListLabRoot: View {
     public var body: some View {
         if let agentChats {
             AgentChatsGallery(scenario: agentChats).preferredColorScheme(scheme)
+        } else if let grouped {
+            PagedListGroupedGallery(form: grouped == "form").preferredColorScheme(scheme)
         } else {
             lab
         }
     }
 
     private var list: PagedList<PagedLabItem, AnyView, AnyView> {
-        PagedList(model) { [direction] item in
+        let row: (PagedLabItem) -> AnyView = { [direction] item in
             direction == .up ? AnyView(PagedLabBubble(item: item)) : AnyView(PagedLabRow(item: item))
-        } empty: {
-            AnyView(ContentUnavailableView("Nothing Here Yet", systemImage: "tray", description: Text("New items show here.")))
         }
+        let empty = { AnyView(ContentUnavailableView("Nothing Here Yet", systemImage: "tray", description: Text("New items show here."))) }
+        guard sectioned else { return decorate(PagedList(model, row: row, empty: empty)) }
+        // Sections of up to 8 generated rows (live rows at the newest end are one "New" section; a
+        // row inserted mid-list joins the run it lands in), so every change can add, split, empty or
+        // retitle a section above the reader. A `.down` list is grouped, with a footer on every
+        // third section (some long enough to wrap).
+        let grouped = direction == .down
+        let tilesHeight = tilesHeight
+        let sectioned = PagedList(model, sections: { items in
+            var current = "new"
+            return PagedListSection.runs(of: items, key: { item in
+                if item.id < 0 { current = "new" } else if item.id < 1_000_000 { current = String(item.id / 8) }
+                return current
+            }, header: { key in key == "new" ? "New" : "Group \(key)" }, footer: { key in
+                guard grouped, let n = Int(key), n % 3 == 0 else { return nil }
+                return n % 2 == 0 ? "A footer under group \(n)." : "A longer footer under group \(n), long enough to wrap onto a second and a third line on a phone."
+            })
+        }, row: row, empty: empty)
+        .pagedAppearance(grouped ? .insetGrouped : .plain)
+        .pagedHeader {
+            // Tiles above every section, as Home's pinned grid: their height changes as the reader scrolls.
+            RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.25))
+                .frame(height: tilesHeight)
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .accessibilityIdentifier("lab.tiles")
+        }
+        return decorate(sectioned)
+    }
+
+    private func decorate(_ list: PagedList<PagedLabItem, AnyView, AnyView>) -> PagedList<PagedLabItem, AnyView, AnyView> {
+        list
         .pagedSwipeActions { [source] item in
             [PagedListAction("Archive", systemImage: "archivebox", tint: .indigo, removesRow: true) { source.remove(item.id) }]
         }
@@ -113,7 +156,7 @@ public struct PagedListLabRoot: View {
                         .accessibilityIdentifier("lab.banner")
                 }
             }
-            .background(theme.colors.bg.color.ignoresSafeArea())
+            .background((sectioned && direction == .down ? theme.colors.bgGrouped.color : theme.colors.bg.color).ignoresSafeArea())
             .navigationTitle(direction == .up ? "Chat" : "Feed")
             .navigationBarTitleDisplayMode(.inline)
         }
@@ -140,6 +183,15 @@ public struct PagedListLabRoot: View {
                 }
                 // motion: not an animation; the HUD's memory line refreshes twice a second.
                 try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        .task {
+            guard sectioned else { return }
+            // The header above every section grows and shrinks (a row of tiles comes and goes).
+            while !Task.isCancelled {
+                // motion: not an animation; the lab's header changes height every 1.5 s.
+                try? await Task.sleep(for: .seconds(1.5))
+                tilesHeight = tilesHeight > 100 ? 96 : 184
             }
         }
         .task {
@@ -173,12 +225,11 @@ public struct PagedListLabRoot: View {
             operation("Move", "move") {
                 if let id = probe.readingID?.base as? Int { source.moveToNewest(id) }
             }
-            operation("Grow", "grow") {
-                let items = model.items
-                if let id = probe.readingID?.base as? Int, let index = items.firstIndex(where: { $0.id == id }), index > 0 {
-                    source.grow(items[index - 1].id)
-                }
-            }
+            // The row right above the reading row: the row the top edge cuts, when one is cut.
+            operation("Grow", "grow") { growAbove(by: 1) }
+            // A row above that, out of view (what Grow grew before the reading row became the first
+            // whose top is in view; review r2 of #71347, L4).
+            operation("Above", "above") { growAbove(by: 2) }
             operation("Insert", "insert") { source.insertNewest() }
             // A newest row 2.5 s from now: a test rests a finger on the list before it lands.
             operation("Later", "later") {
@@ -195,6 +246,14 @@ public struct PagedListLabRoot: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("lab.ops")
+    }
+
+    /// Grows the row `rows` rows above the reading row.
+    private func growAbove(by rows: Int) {
+        let items = model.items
+        if let id = probe.readingID?.base as? Int, let index = items.firstIndex(where: { $0.id == id }), index >= rows {
+            source.grow(items[index - rows].id)
+        }
     }
 
     private func operation(_ title: String, _ id: String, _ action: @escaping () -> Void) -> some View {

@@ -82,10 +82,10 @@ struct TaskComposerScreen: View {
                     }
                     ToolbarItem(placement: .primaryAction) {
                         Button { showsDrafts = true } label: {
-                            Image(systemName: creator.otherTaskDrafts.isEmpty ? "tray" : "tray.full")
+                            Image(systemName: creator.otherTaskDraftCount == 0 ? "tray" : "tray.full")
                         }
                         .accessibilityLabel("Drafts")
-                        .accessibilityValue(creator.otherTaskDrafts.isEmpty ? "" : "\(creator.otherTaskDrafts.count)")
+                        .accessibilityValue(creator.otherTaskDraftCount == 0 ? "" : "\(creator.otherTaskDraftCount)")
                         .accessibilityIdentifier("taskComposer.drafts")
                     }
                 }

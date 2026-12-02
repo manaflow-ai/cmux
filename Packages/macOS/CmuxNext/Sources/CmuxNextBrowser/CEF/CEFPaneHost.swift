@@ -227,16 +227,15 @@ final class CEFPaneHost {
     func createDeferred() {
         let waiting = deferredCreations.compactMap(\.tab)
         deferredCreations.removeAll()
-        for tab in waiting where !tab.isClosed && tabs.contains(where: { $0 === tab }) {
-            // Joined a live window while still shown (`tab_add` activated it and returned the browser):
-            // present's page-shown and geometry steps, which it skipped for a tab with no browser.
-            // A window still being built shows its shown tab in `windowCreated`.
-            if ensureCreated(tab), visibleTab === tab, !tab.awaitsWindowMove { showBrowser(of: tab, activate: false) }
-        }
+        // A tab an agent's command made meanwhile (`CEFAgentRelay.createBrowser`) was shown by that creation.
+        for tab in waiting where !tab.isClosed && tabs.contains(where: { $0 === tab }) { ensureCreated(tab) }
     }
 
     /// Starts `tab`'s browser: a new Chromium window, or a tab of this host's live or coming one.
-    /// True when it joined the live window as Chromium's active tab (`tab_add` with activate).
+    /// True when it joined the live window as Chromium's active tab (`tab_add` with activate). A shown tab that joins a
+    /// live window gets present's page-shown and geometry steps here, whoever made it: the creation after the frame
+    /// (`createDeferred`), or an agent's command in the turn the page showed (`CEFAgentRelay.createBrowser`, before that
+    /// creation, which then finds the browser made). A window still being built shows its shown tab in `windowCreated`.
     @discardableResult
     func ensureCreated(_ tab: CEFTab) -> Bool { // perf-hot: 10ms new-tab (a new Chromium tab's browser)
         guard tab.browserID == nil, tab.isCreationPending == false, runtime.acceptsNewBrowsers, let shim = runtime.shim else { return false }
@@ -304,7 +303,9 @@ final class CEFPaneHost {
             tab.isCreationPending = true
             return false
         case .live:
-            return addToWindow(tab)
+            let joined = addToWindow(tab)
+            if joined, visibleTab === tab, !tab.awaitsWindowMove { showBrowser(of: tab, activate: false) }
+            return joined
         }
     }
 
@@ -397,9 +398,7 @@ final class CEFPaneHost {
         let open = waiting.filter { tab in !tab.isClosed && tabs.contains(where: { $0 === tab }) }
         // The first creates the window; the rest join it when it comes up (`windowCreated`). A
         // window that came up since (a tab shown meanwhile) takes them now, as `createDeferred` does.
-        for tab in open.filter({ $0 === visibleTab }) + open.filter({ $0 !== visibleTab }) {
-            if ensureCreated(tab), visibleTab === tab, !tab.awaitsWindowMove { showBrowser(of: tab, activate: false) }
-        }
+        for tab in open.filter({ $0 === visibleTab }) + open.filter({ $0 !== visibleTab }) { ensureCreated(tab) }
         // A popup still in its opener's window waited for this window too (`ensureOwnWindow`).
         if case .none = window, let popup = tabs.first(where: \.awaitsWindowMove) { ensureOwnWindow(for: popup) }
     }
