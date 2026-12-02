@@ -27,6 +27,7 @@
 //   orchestrator.c<N>.idle_frame_ms_p99 the same page with nothing streaming: the fixed floor of a frame here
 //   orchestrator.c<N>.long_task_ms     the long tasks' sum over the window
 // Raw: RUN_DIR (ORCH_RUN_DIR, default a temp dir)/orchestrator-c<N>/summary.json and frames.json.
+// On Linux, summary.json also pairs each idle and streaming window with CPU pressure and throttling deltas.
 //   bun bench/orchestrator-16.bench.ts [children=16] [seconds=30]
 // Env: PARENT_RATE (default 20), CHILD_RATE (default 8), CHANGE_RATE (default 2), HISTORY (default 2000), CLOUD (how
 // many children are on Cloud, default half), UNTHROTTLED=1 turns the frame limit off.
@@ -75,6 +76,46 @@ if (!(CHILDREN >= 1 && SECONDS > 0)) {
 const webviews = path.resolve(import.meta.dir, "..");
 const TAG = `c${CHILDREN}`;
 const ROW = `orchestrator.${TAG}`;
+
+function readCpuFile(file: string): string {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return ""; // Some runners expose no PSI or cgroup v2 counters.
+  }
+}
+
+const cgroup = process.platform === "linux" ? readCpuFile("/proc/self/cgroup").match(/^0::(\/.*)$/m)?.[1] : undefined;
+const cpuCgroup = cgroup === undefined ? undefined : path.join("/sys/fs/cgroup", cgroup);
+
+function cpuSnapshot() {
+  if (process.platform !== "linux") return undefined;
+  const hostPressure = readCpuFile("/proc/pressure/cpu");
+  const groupPressure = cpuCgroup === undefined ? "" : readCpuFile(path.join(cpuCgroup, "cpu.pressure"));
+  const groupStat = cpuCgroup === undefined ? "" : readCpuFile(path.join(cpuCgroup, "cpu.stat"));
+  return {
+    at: performance.now(),
+    counters: {
+      host_some_us: Number(hostPressure.match(/^some .*\btotal=(\d+)/m)?.[1]),
+      cgroup_some_us: Number(groupPressure.match(/^some .*\btotal=(\d+)/m)?.[1]),
+      cgroup_full_us: Number(groupPressure.match(/^full .*\btotal=(\d+)/m)?.[1]),
+      cgroup_throttled_periods: Number(groupStat.match(/^nr_throttled (\d+)$/m)?.[1]),
+      cgroup_throttled_us: Number(groupStat.match(/^throttled_usec (\d+)$/m)?.[1]),
+    },
+  };
+}
+
+type CpuSnapshot = ReturnType<typeof cpuSnapshot>;
+
+function cpuDelta(start: CpuSnapshot, end: CpuSnapshot) {
+  if (!start || !end) return undefined;
+  const keys = Object.keys(start.counters) as (keyof typeof start.counters)[];
+  const counters = keys
+    .map((key) => [key, end.counters[key] - start.counters[key]] as const)
+    .filter(([, delta]) => Number.isFinite(delta) && delta >= 0);
+  if (counters.length === 0) return undefined;
+  return { elapsed_ms: end.at - start.at, ...Object.fromEntries(counters) };
+}
 
 type Rec = {
   sessionId: string;
@@ -520,6 +561,7 @@ try {
   await Bun.sleep(2000);
 
   const frames = async (seconds: number) => {
+    const cpuBefore = cpuSnapshot();
     await page.evaluate(() => {
       const w = window as unknown as {
         __frames: number[];
@@ -560,6 +602,7 @@ try {
       work: got.work,
       intervals: got.frames.slice(1).map((t, i) => t - got.frames[i]!),
       longTasks: got.longTasks,
+      cpu: cpuDelta(cpuBefore, cpuSnapshot()),
     };
   };
 
@@ -632,7 +675,11 @@ try {
     events_per_s: streamed.events / SECONDS,
     changes_per_s: streamed.changes / SECONDS,
     children_named_on_page: trayChildren,
-    rounds: rounds.map((r) => ({ frame_ms_p99: roundP99(r), idle_frame_ms_p99: roundIdleP99(r) })),
+    rounds: rounds.map((r) => ({
+      frame_ms_p99: roundP99(r),
+      idle_frame_ms_p99: roundIdleP99(r),
+      ...(r.idle.cpu || r.busy.cpu ? { cpu_pressure: { idle: r.idle.cpu, streaming: r.busy.cpu } } : {}),
+    })),
     round_picked: {
       index: rounds.indexOf(picked),
       quiet_rounds: quiet.length,
