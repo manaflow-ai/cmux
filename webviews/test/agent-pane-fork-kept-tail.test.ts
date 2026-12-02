@@ -186,8 +186,11 @@ function page(pages: Map<string, Page>, fork: Record<string, unknown>, sessionId
   const daemon = new Daemon(pages, fork);
   if (hold) daemon.hold = sessionId;
   const drawn: AcpmuxSnapshot[] = [];
+  // A loopback endpoint, as this Mac's acpmux is: since #55175 (3723aa10f18) the attach rides with
+  // `initialize` on the origin guessed from it (`guessLocalOrigin`), and a missed guess asks again,
+  // past the held one.
   const client = AcpmuxDirectClient.connect(
-    { protocolVersion: 1, transport: "acpmux-websocket", endpoint: "ws://fork.invalid/", token: "t", sessionId },
+    { protocolVersion: 1, transport: "acpmux-websocket", endpoint: "ws://127.0.0.1:1/", token: "t", sessionId },
     (snapshot) => {
       if (snapshot.type === "snapshot") drawn.push(snapshot);
     },

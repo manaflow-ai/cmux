@@ -143,10 +143,11 @@ test("the link is up for every emit reason but a lost or opening connection", as
 });
 
 // A Cloud chat whose open failed on a socket that stayed open (direct.ts emits "failed", with no
-// rows and no `unavailable`: that is set only while no chat is selected) still reads its machine,
-// and a paused machine shows the Resume card. "failed" is not a lost link, but the chat was never
-// read, so cloud recovery treats it as one (#27031).
-test("a Cloud chat whose open failed on an open socket shows its paused machine's Resume card", async () => {
+// rows and no `unavailable`: that is set only while no chat is selected) still reads its machine.
+// "failed" is not a lost link, but the chat was never read, so cloud recovery treats it as one
+// (#27031). A paused machine shows no "Machine is paused" card or Resume button since #69359
+// (fb378358ae5, "never show Machine is paused screen and wake silently on composer focus").
+test("a Cloud chat whose open failed on an open socket reads its paused machine, with no paused card", async () => {
   const { chat } = fixtures;
   const base = chat([]);
   const snapshot: Snapshot = {
@@ -195,12 +196,13 @@ test("a Cloud chat whose open failed on an open socket shows its paused machine'
   const resume = () => dom.window.document.querySelector('[data-action="resumeMachine"]');
   try {
     await act(async () => root.render(<AcpmuxApp />));
-    // The paused card shows once the pause has lasted RESUME_NOTE_DELAY_MS (afterDelay.ts): wait
-    // for it, with a cap well past that threshold.
-    const deadline = Date.now() + 5_000;
-    while (!resume() && Date.now() < deadline) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    // A paused card would show once the pause lasted RESUME_NOTE_DELAY_MS (afterDelay.ts): wait
+    // past that threshold, then none is there.
+    const deadline = Date.now() + 2_500;
+    while (Date.now() < deadline) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
     expect(reads.length).toBeGreaterThan(0);
-    expect(resume()).not.toBeNull();
+    expect(resume()).toBeNull();
+    expect(dom.window.document.body.textContent ?? "").not.toContain("Machine is paused");
   } finally {
     await act(async () => root.unmount());
   }

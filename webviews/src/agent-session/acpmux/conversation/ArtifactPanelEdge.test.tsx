@@ -88,9 +88,12 @@ const place = (element: Element, left: number, right: number) => {
   element.getBoundingClientRect = () =>
     ({ left, right, width: right - left, top: 0, bottom: 600, height: 600, x: left, y: 0 }) as DOMRect;
 };
+// The button is down from the press until its release, as a real drag's events say: since #47611 a
+// move with no button down (`buttons === 0`) ends the press (ui/pressRelease.ts).
 const pointer = (target: Element, type: string, clientX: number) =>
   act(() => {
-    target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }));
+    const buttons = type === "pointerup" ? 0 : 1;
+    target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons, clientX }));
   });
 
 test("the side panel a table opens in drags from its left edge, sizing everything beside the chat", () => {
