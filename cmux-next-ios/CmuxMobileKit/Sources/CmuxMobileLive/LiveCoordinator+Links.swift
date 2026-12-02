@@ -1368,14 +1368,20 @@ extension LiveCoordinator {
     /// A Mac's terminal tabs say it is offline once its link has been down
     /// for a bounded time, or at once when presence says so (T-LIFE-13:
     /// offline label ≤ 5 s), never "Reattaching…" for 20 minutes (D4).
-    func updateTerminalsOffline(_ session: MacSession) {
+    private func updateTerminalsOffline(_ session: MacSession) {
         let phase = session.link.phase
-        let down = session.outage.follow(phase, at: instants.now())
+        let now = instants.now()
+        if phase.isConnected || phase == .idle {
+            session.linkDownSince = nil
+        } else if session.linkDownSince == nil {
+            session.linkDownSince = now
+        }
+        let down = session.linkDownSince.map { now - $0 } ?? .zero
         updateMacStalled(session, down: down)
         // A closed (idle) link cannot reattach: its terminals say so until it opens again.
         // Not while the team is still starting (a cold launch before its first list):
         // nothing has dialed yet, so nothing has failed.
-        let offline = LinkOutageClock.terminalsOffline(phase, down: down, teamStarted: registeredTeamID != nil)
+        let offline = (phase == .idle && registeredTeamID != nil) || phase.showsTerminalsOffline(notConnectedFor: down)
         session.terminalsOffline = offline
         session.terminals.removeAll { $0.session == nil }
         for terminal in session.terminals { terminal.session?.setMacOffline(offline) }
@@ -1390,21 +1396,6 @@ extension LiveCoordinator {
             guard let self, let session else { return }
             self.updateTerminalsOffline(session)
         }
-    }
-
-    /// The app is in front again with `session`'s link down: its outage counts from `now`
-    /// (``LinkOutageClock/foregrounded(at:)``), and what the old count put up while the app was
-    /// away comes down: terminals offline (Send refused, "Mac offline"), the stall's "Not
-    /// responding", the banner. Each shows again only once the outage, from now, lasts its bound.
-    func outageRestarted(_ session: MacSession, at now: ContinuousClock.Instant) {
-        session.outage.foregrounded(at: now)
-        let macID = session.macID
-        if store.macConnection[macID] == .failed(Self.stalledLine) {
-            store.macConnection[macID] = .connecting
-            if store.macFailure[macID] == .hostUnreachable { store.macFailure[macID] = nil }
-        }
-        if session === focused { bannerHold.show(nil) }
-        phaseChanged(session)
     }
 
     /// The stall's line (``updateMacStalled(_:down:)``).

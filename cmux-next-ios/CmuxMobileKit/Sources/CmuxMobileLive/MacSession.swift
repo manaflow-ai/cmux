@@ -64,11 +64,8 @@ final class MacSession {
     var terminals: [WeakTerminal] = []
     /// Whether this Mac's terminal tabs say it is offline (termfix-r13 D4).
     var terminalsOffline = false
-    /// How long this link has been down as the person saw it (``LinkOutageClock``).
-    var outage = LinkOutageClock()
-    /// When this link last stopped being connected, or the app came back while it was down
-    /// (nil: connected or idle).
-    var linkDownSince: ContinuousClock.Instant? { outage.since }
+    /// When this link last stopped being connected (nil: connected or idle).
+    var linkDownSince: ContinuousClock.Instant?
     var offlineTask: Task<Void, Never>?
     /// Looks again when a redial reaches ``LiveCoordinator/macStallAfter`` (cmux#52200).
     var stallTask: Task<Void, Never>?
