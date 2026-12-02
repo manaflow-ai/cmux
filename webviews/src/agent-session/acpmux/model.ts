@@ -1446,6 +1446,8 @@ export type AcpmuxSnapshot = {
     /// Plan the person approved, kept while the agent builds it (acpmux `approvedPlan`,
     /// approvedPlan.ts). Unset until a plan approval is allowed.
     approvedPlan?: ApprovedPlan;
+    /// A Cloud v2 chat's thread as its bridge last said it (cloudV2.ts `cloudV2Meta`); unset for every other chat.
+    cloudV2?: import("./cloudV2").CloudV2Meta;
     harness?: string;
     /// Harness family acpmux files the session under (`codex`, `opencode`, ...), if stated.
     family?: string;

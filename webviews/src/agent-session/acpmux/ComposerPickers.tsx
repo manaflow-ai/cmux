@@ -78,6 +78,7 @@ import {
   pickerOnCloud,
   useCloudFamilies,
 } from "./cloudPickerEntries";
+import { cloudV2On, cloudV2PickerEntries, isCloudV2Chat } from "./cloudV2";
 import { dropHandedCloudStart, handCloudStart, handoffStore } from "./commandPlace";
 import { defaultModel } from "./harnessSwitch";
 import { catalogRow } from "./catalogRow";
@@ -306,13 +307,22 @@ export function ComposerPickers({
   const cloudServed = cloudSetup?.served;
   const cloudSwitch = onCloud && locked && !forks;
   // On Cloud, never this Mac's list: no listed machine agents leaves the picker empty.
-  const legacyCloud = onCloud && !cloudServed;
+  // Cloud v2 on (cloudV2.ts): its bridge harness is no agent to pick, on Cloud or on this Mac. A Cloud picker then lists the machine's agents, each pickable (v2's machines carry them; this Cloud's connections say nothing about v2), and a chat already on v2 lists its own entry under its agent's name.
+  const v2 = cloudV2On(snapshot.catalog);
+  const v2Entries = v2
+    ? cloudV2PickerEntries(allEntries, summary, (agent) => allEntries.find((entry) => entry.id === agent)?.name)
+    : allEntries;
+  const legacyCloud = onCloud && !cloudServed && !v2;
   // A Cloud picker lists only the Cloud machine's agents; this Mac's launch profiles (claude-sr2) stay out, served or not (cmux#66503).
-  const pickerEntries = legacyCloud
-    ? cloudPickerEntries(allEntries)
-    : onCloud && cloudServed
-      ? cloudServedEntries(allEntries, cloudServed)
-      : allEntries;
+  const pickerEntries = v2
+    ? onCloud && !isCloudV2Chat(summary)
+      ? cloudPickerEntries(v2Entries)
+      : v2Entries
+    : legacyCloud
+      ? cloudPickerEntries(allEntries)
+      : onCloud && cloudServed
+        ? cloudServedEntries(allEntries, cloudServed)
+        : allEntries;
   // On Cloud, Claude Code and Codex are pickable once a connection serves their family; the rest show signed out with Cloud's set up button (cloudPickerEntries.ts `useCloudFamilies`).
   const cloudFamilies = useCloudFamilies(legacyCloud && !cloudSetup);
   const cloudSetUpNeeded = legacyCloud ? cloudSignedOut(pickerEntries, cloudFamilies.families) : undefined;

@@ -577,7 +577,13 @@ import {
   placeOfRunMode,
   rememberNewChatPlace,
 } from "./lastNewChatPlace";
-import { cloudStartStalled, heldCloudSetup, watchCloudStartStall, type CloudStartProgress } from "./cloudStartProgress";
+import {
+  cloudStartPushed,
+  cloudStartStalled,
+  heldCloudSetup,
+  watchCloudStartStall,
+  type CloudStartProgress,
+} from "./cloudStartProgress";
 import { createCloudPlanSubscribe } from "./cloudPlanSubscribe";
 import { type CloudSignInWait } from "./cloudSignIn";
 import { connectHeldCloudSend, retryWithSetUpPick, type CloudSetupAction, type CloudSetupNeed } from "./cloudSetup";
@@ -590,7 +596,14 @@ import {
   selectFamilyOnReturn,
   type CloudServed,
 } from "./cloudServed";
-import { cloudV2On, cloudV2Start } from "./cloudV2";
+import {
+  cloudV2On,
+  cloudV2Start,
+  cloudV2StartHeld,
+  cloudV2StartPush,
+  cloudV2Summary,
+  cloudV2Terminal,
+} from "./cloudV2";
 import { type QuickActionMode } from "./header/quickActions";
 import {
   useAutoCloudKey,
@@ -1529,6 +1542,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// (cloudStartOpened.ts `withCloudStartClock`): read on the hand-off render itself (no 0s flash), persisted as the
   /// start's card settles, and dropped when that turn ends.
   const [cloudStartClock, setCloudStartClock] = useState<CloudStartClock>();
+  /// A Cloud v2 chat (cloudV2.ts) is a session of the bridge harness in this computer's acpmux: every pane view
+  /// reads it as the Cloud chat it is. Any other chat's summary is the client's own object, untouched.
+  const cloudV2Label = t("composer.cloud");
+  const cloudV2Shown = useMemo(() => {
+    const summary = cloudV2Summary(clientSnapshot.summary, cloudV2Label);
+    return summary === clientSnapshot.summary ? clientSnapshot : { ...clientSnapshot, summary };
+  }, [clientSnapshot, cloudV2Label]);
   // The client's snapshot never carries the catalog: all pane views read the fetched one from here.
   const baseSnapshot = useMemo(
     () =>
@@ -1537,7 +1557,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           withOfflineSends(
             withStartingPrompt(
               applySwitch(
-                catalog === clientSnapshot.catalog ? clientSnapshot : { ...clientSnapshot, catalog },
+                catalog === cloudV2Shown.catalog ? cloudV2Shown : { ...cloudV2Shown, catalog },
                 switchView,
                 catalog,
               ),
@@ -1548,7 +1568,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           wakingSends,
         ),
       ),
-    [clientSnapshot, switchView, catalog, shownStarting, shownOffline, wakingSends],
+    [cloudV2Shown, switchView, catalog, shownStarting, shownOffline, wakingSends],
   );
   const handoffCloudStartClock = useMemo(
     () =>
@@ -4974,8 +4994,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// harness through the harness switch and sends the prompt there. Off, `startCloud` is called as it was.
   const [startCloudOrV2] = useState(() =>
     cloudV2Start(startCloud, {
-      on: () => cloudV2On(snapshotRef.current?.catalog),
-      family: (harness) => snapshotRef.current?.catalog.find((entry) => entry.id === harness)?.family,
+      // The fetched catalog (`catalogRef`): the client's own snapshot never carries one, so read from it Cloud v2
+      // was never on in the app.
+      on: () => cloudV2On(catalogRef.current),
+      family: (harness) => catalogRef.current.find((entry) => entry.id === harness)?.family,
       open: async (harness, folder, picks) => {
         const opening = harnessSwitch.switchTo(harness, folder, {
           ...(picks.model ? { model: picks.model } : {}),
@@ -7543,8 +7565,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // not open (host error, start notice), prompt kept: never a blank or forever-loading chat.
   const cloudStartOpenedNow = cloudStart?.opened === true;
   const readCloudStart = useEffectEvent(() => cloudStart);
+  // A Cloud v2 chat's first page (its prompt row) draws before its machine is up: the card stays, its steps fed by
+  // the thread's start stages (cloudV2.ts), until the agent runs or the turn ends.
+  const cloudV2Thread = baseSnapshot.summary?.cloudV2;
+  const cloudV2Starting = cloudV2StartHeld(baseSnapshot.summary, baseSnapshot.isWorking);
   useEffect(() => {
-    if (!cloudStartOpenedNow) return;
+    if (!cloudV2Thread) return;
+    setCloudStart((current) => {
+      const push = current ? cloudV2StartPush(current.key, cloudV2Thread) : undefined;
+      return push ? cloudStartPushed(current, push) : current;
+    });
+  }, [cloudV2Thread]);
+  useEffect(() => {
+    if (!cloudStartOpenedNow || cloudV2Starting) return;
     const view = {
       sessionId: baseSnapshot.sessionId,
       rows: baseSnapshot.rows,
@@ -7557,6 +7590,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setCloudStart((current) => cloudStartOpenedSettled(current, view));
   }, [
     cloudStartOpenedNow,
+    cloudV2Starting,
     baseSnapshot.sessionId,
     baseSnapshot.rows,
     baseSnapshot.isWorking,
@@ -9130,6 +9164,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const refreshTabState = () => void readTabState().catch(() => undefined);
   // Terminal and Browser change what is beside the chat: [+] follows once the split lands.
   const runSplitAction = (id: string, cwd: string | undefined, mode: QuickActionMode) => {
+    // A Cloud v2 chat's terminal is its machine's shell (cloudV2.ts): the bridge names the command that opens it,
+    // and it runs in a terminal tab here. A split in this Mac's folder would be a shell on the wrong computer.
+    const v2Terminal = id === HEADER_ACTIONS.terminal ? cloudV2Terminal(snapshot.summary) : undefined;
+    if (v2Terminal) {
+      ignoreFailure(callNative("tab.open", { kind: "terminal", text: v2Terminal, run: true }));
+      window.setTimeout(refreshTabState, 400);
+      return;
+    }
     runHeaderAction(id, cwd, mode);
     window.setTimeout(refreshTabState, 400);
   };
@@ -12057,7 +12099,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               <OpenBackgroundTasks.Provider value={quick ? undefined : openBackgroundTask}>
                 <ClaudeConnectContext.Provider value={modelConnect}>
                   <TranscriptRowsContext.Provider value={rowsRef}>
-                    <CloudServedContext.Provider value={cloudPickerActive ? cloudPickerSetup : undefined}>
+                    {/* Cloud v2 on (cloudV2.ts): what this Cloud serves says nothing about v2's machines, so no picker reads it. */}
+                    <CloudServedContext.Provider
+                      value={cloudPickerActive && !cloudV2On(snapshot.catalog) ? cloudPickerSetup : undefined}
+                    >
                       <NoticeSlot>{pane}</NoticeSlot>
                     </CloudServedContext.Provider>
                   </TranscriptRowsContext.Provider>

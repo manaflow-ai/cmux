@@ -102,3 +102,115 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
     return { ok: false, code: "cloud_start_failed", ...(message ? { message } : {}), retryable: true };
   }
 }
+
+// ---- A Cloud v2 chat on the page ----
+// acpmux runs a v2 chat as a session of the bridge harness on this computer, so its summary says `local` and its
+// harness `cloud-v2`. The person picked Cloud and an agent: the page draws that (the Cloud machine chip, the
+// agent's own name and models, the start card's steps, the machine's terminal), never a local chat on an agent
+// called "Cloud v2". With Cloud v2 off no chat has that harness and every function here returns its input.
+
+/// What the bridge says about a chat's thread: `_meta["cmux.cloud"]` on its `session_info_update`s
+/// (cloud-ts/apps/cmux-bridge/src/bridge.ts `meta`).
+export type CloudV2Meta = {
+  threadId?: string;
+  machineId?: string;
+  /// The stage the thread's start is in (`machine`, `clone`, `setup`, `harness`); unset once it runs.
+  stage?: string;
+  /// The thread's status as the control plane last said it (`starting`, `running`, `idle`, `paused`).
+  status?: string;
+  /// The command that opens the machine's shell in a terminal (`cmux-cloud-v2 term --session ID`).
+  terminal?: string;
+};
+
+/// `_meta["cmux.cloud"]` of a v2 chat's update, or undefined for any other update.
+export function cloudV2Meta(meta: unknown): CloudV2Meta | undefined {
+  const cloud = (meta as Record<string, unknown> | null | undefined)?.["cmux.cloud"];
+  if (!cloud || typeof cloud !== "object" || (cloud as { backend?: unknown }).backend !== "v2") return undefined;
+  const from = cloud as Record<string, unknown>;
+  const out: CloudV2Meta = {};
+  for (const key of ["threadId", "machineId", "stage", "status", "terminal"] as const) {
+    const value = from[key];
+    if (typeof value === "string" && value) out[key] = value;
+  }
+  return out;
+}
+
+/// Whether a chat runs on Cloud v2: its acpmux harness is the bridge.
+export function isCloudV2Chat(summary: { harness?: string } | undefined): boolean {
+  return summary?.harness === CLOUD_V2_HARNESS;
+}
+
+/// A v2 chat's summary as a Cloud chat's: its machine is Cloud's, so the machine chip, the Where picker and every
+/// "is this chat on this Mac" check read Cloud (chatMachine.ts). `label` is the machine chip's word. Any other
+/// summary is returned as it is.
+export function cloudV2Summary<S extends { harness?: string; hostKind?: "local" | "cloud"; host?: string }>(
+  summary: S | undefined,
+  label: string,
+): S | undefined {
+  if (!summary || !isCloudV2Chat(summary) || summary.hostKind === "cloud") return summary;
+  return { ...summary, hostKind: "cloud", host: label };
+}
+
+/// The agent a v2 chat runs, from its model id (`claude/claude-opus-5-5` is `claude`); none for any other id.
+export function cloudV2Agent(model: string | undefined): string | undefined {
+  const head = model?.split("/")[0];
+  return head && model !== head && CLOUD_V2_AGENTS.includes(head) ? head : undefined;
+}
+
+/// A v2 model id without its agent (`claude/claude-opus-5-5` is `claude-opus-5-5`); any other id as it is.
+export function cloudV2ModelId(id: string): string {
+  const agent = cloudV2Agent(id);
+  return agent ? id.slice(agent.length + 1) : id;
+}
+
+/// The model picker's entries while Cloud v2 is on. The bridge is no agent to pick: a new chat's picker never
+/// lists it (the person picks Claude or Codex with Cloud picked, and `cloudV2Start` runs that on the bridge). A
+/// chat already on v2 lists only its own entry, named for the agent it runs, so its models and levels are the
+/// machine's. `agentName` names an agent id for the person ("Claude Code").
+export function cloudV2PickerEntries<E extends { id: string; name: string }>(
+  entries: readonly E[],
+  chat: { harness?: string; model?: string } | undefined,
+  agentName: (agent: string) => string | undefined,
+): E[] {
+  if (!isCloudV2Chat(chat)) return entries.filter((entry) => entry.id !== CLOUD_V2_HARNESS);
+  const name = agentName(cloudV2Agent(chat?.model) ?? "");
+  return entries.filter((entry) => entry.id === CLOUD_V2_HARNESS).map((entry) => (name ? { ...entry, name } : entry));
+}
+
+/// The command that opens a v2 chat's machine shell, once its thread has a machine; none for any other chat.
+export function cloudV2Terminal(summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined): string | undefined {
+  return isCloudV2Chat(summary) ? summary?.cloudV2?.terminal : undefined;
+}
+
+/// Whether a v2 chat's thread still starts: its first turn runs and the bridge has not said the agent does. The
+/// start card stays for it (its prompt row draws at once, long before the machine is up). False for any other chat.
+export function cloudV2StartHeld(
+  summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
+  isWorking: boolean | undefined,
+): boolean {
+  if (!isCloudV2Chat(summary) || !isWorking) return false;
+  const thread = summary?.cloudV2;
+  return !thread || thread.stage !== undefined || thread.status === "starting" || thread.status === undefined;
+}
+
+/// The start card's push for where a v2 thread's start is (cloudStartProgress.ts `cloudStartPushed`): the machine,
+/// then the folder (clone and setup), then the agent starting; a thread that runs has its agent up. None for a
+/// state the card has no step for.
+export function cloudV2StartPush(
+  key: string,
+  meta: CloudV2Meta,
+): { key: string; step: "machine" | "folder" | "opening"; initialized?: true } | undefined {
+  switch (meta.stage) {
+    case "machine":
+      return { key, step: "machine" };
+    case "clone":
+    case "setup":
+      return { key, step: "folder" };
+    case "harness":
+      return { key, step: "opening" };
+    default:
+      return meta.status === "running" || meta.status === "idle"
+        ? { key, step: "opening", initialized: true }
+        : undefined;
+  }
+}

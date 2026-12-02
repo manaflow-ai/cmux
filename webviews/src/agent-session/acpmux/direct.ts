@@ -250,6 +250,7 @@ import { AskTracker, pendingReader, SIDE_SESSION_METHOD } from "./needsYou/asks"
 import { BTW_INLINE_HERE } from "./btwCapability";
 import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
 import { taskGoal } from "./goal";
+import { cloudV2Meta } from "./cloudV2";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { PresenceClient } from "./multiplayer/presenceClient";
 import { recordedConversationEvents } from "./conversation/exportEvents";
@@ -10192,6 +10193,13 @@ export class AcpmuxDirectClient {
       Object.prototype.hasOwnProperty.call(update._meta ?? {}, "goal")
     ) {
       this.summary = { ...this.summary, goal: taskGoal(update._meta.goal) };
+    }
+    // A Cloud v2 chat's bridge says where its thread is (`_meta["cmux.cloud"]`: start stage, machine, its
+    // terminal). The summary keeps the latest; such an update has nothing more to draw.
+    const cloudV2 = update?.sessionUpdate === SESSION_INFO_KIND ? cloudV2Meta(update._meta) : undefined;
+    if (cloudV2 && this.summary) {
+      this.summary = { ...this.summary, cloudV2 };
+      if (update.title === undefined) return;
     }
     // A breakdown-only update has nothing more to draw.
     if (breakdown && update.title === undefined && Object.keys(update._meta ?? {}).every((key) => key === "acpmux"))
