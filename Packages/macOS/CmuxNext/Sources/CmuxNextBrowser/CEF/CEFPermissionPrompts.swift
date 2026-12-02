@@ -53,6 +53,7 @@ struct CEFPermissionPrompts {
         case .permissionDismissed(_, let token):
             // Chromium shows one prompt per tab at a time; its question is gone.
             guard Self.waiting.remove(token) != nil else { return }
+            CEFPageCapture.shared.forget(token: token)
             for prompt in tab.pendingPrompts where prompt.kind.isChromiumPermission { prompt.respond(.cancel) }
         case .passwordPrompt(_, let promptID, let json):
             CEFPasswordPrompts(tab: tab).arrived(promptID: promptID, json: json)
@@ -73,6 +74,15 @@ struct CEFPermissionPrompts {
         let notify: BrowserSystemCaptureGate.Notify = { [weak tab] notice, answer in
             guard let tab else { return answer(.cancel) }
             tab.enqueuePrompt(notice, origin: site, completion: answer)
+        }
+        if kind == .screenShare, CEFPageCapture.shared.isAvailable {
+            // The Screen Sharing helper captures, under its own grant: cmux never asks macOS or restarts for it.
+            CEFPageCapture.shared.share(token: token, site: site, tab: tab) { granted in
+                guard Self.waiting.remove(token) != nil else { return }
+                // A granted request was continued by the shim with the person's pick.
+                if !granted { runtime.permissionContinue(token, .deny) }
+            }
+            return
         }
         if kind == .screenShare {
             // Chromium captures in cmux's process: with Screen Recording off the capture fails
@@ -111,7 +121,8 @@ private extension BrowserPromptKind {
     var isChromiumPermission: Bool {
         switch self {
         case .permission(.location), .permission(.camera), .permission(.microphone), .permission(.cameraAndMicrophone), .permission(.screenShare),
-             .permission(.clipboard), .permission(.notifications): true
+             .permission(.clipboard), .permission(.notifications), .screenShareSources, .helperCaptureOff(_, .ask), .helperCaptureOff(_, .needed),
+             .helperCaptureOff(_, .stillOff): true
         default: false
         }
     }

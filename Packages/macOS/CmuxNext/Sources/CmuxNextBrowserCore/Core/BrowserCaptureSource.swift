@@ -3,7 +3,7 @@ public import Foundation
 /// A display or window the Screen Sharing helper can capture for a page's screen share (its worker's `sources`
 /// answer, cmux-tui/crates/cmux-rd-host/src/browser_capture.rs): what the person picks in the prompt bar.
 public nonisolated struct BrowserCaptureSource: Hashable, Sendable {
-    public enum Kind: Hashable, Sendable {
+    public nonisolated enum Kind: Hashable, Sendable {
         case display
         case window
     }
@@ -28,7 +28,7 @@ public nonisolated struct BrowserCaptureSource: Hashable, Sendable {
     }
 }
 
-/// Where the Screen Sharing helper's Screen Recording grant stands, as the prompt bar tells it
+/// Where the Screen Sharing helper stands for a page's screen share, as the prompt bar tells it
 /// (`BrowserPromptKind.helperCaptureOff`).
 public nonisolated enum BrowserHelperGrantStage: Hashable, Sendable {
     /// Before macOS asks: the page wants to share and the helper needs the person's OK once (Continue asks macOS).
@@ -37,4 +37,6 @@ public nonisolated enum BrowserHelperGrantStage: Hashable, Sendable {
     case needed
     /// The person came back to cmux and the helper is still off.
     case stillOff
+    /// The helper did not start or did not answer: the page's request was refused (answered `.accept`, OK).
+    case notRunning
 }

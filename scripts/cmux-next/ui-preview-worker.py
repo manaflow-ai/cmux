@@ -144,6 +144,10 @@ HEAVY_SCENES = {
     "agentpane-native": "cmux-ui-agentpane",  # CmuxNextAgentPane: AgentPaneUiScene
     "mac-screen-home": "cmux-ui-screen",  # CmuxNextMacScreen: MacScreenUiScene
     "browser-chrome": "cmux-ui-browser",  # CmuxNextBrowser: BrowserUiScene
+    "screen-share-picker-menu": "cmux-ui-browser",  # CmuxNextBrowser: ScreenShareUiScene
+    "screen-share-picker-list": "cmux-ui-browser",
+    "screen-share-grant-settings": "cmux-ui-browser",
+    "screen-share-grant-ask": "cmux-ui-browser",
     "layout-columns": "cmux-ui-layout",  # CmuxNextLayout: LayoutUiScene
     "density-overlay": "cmux-ui-settings",  # CmuxNextSettingsWindow: DensityOverlayPlaygroundWindow
     "env-secrets": "cmux-ui-cloud",  # CmuxNextCloudUI: EnvSecretsPlayground
@@ -154,7 +158,8 @@ HEAVY_HOST_SOURCES = {
     "UiHomeHost": ("chief-teleport",),
     "UiAgentPaneHost": ("agentpane-native",),
     "UiScreenHost": ("mac-screen-home",),
-    "UiBrowserHost": ("browser-chrome",),
+    "UiBrowserHost": ("browser-chrome", "screen-share-picker-menu", "screen-share-picker-list", "screen-share-grant-settings",
+                      "screen-share-grant-ask"),
     "UiLayoutHost": ("layout-columns",),
     "UiSettingsHost": ("density-overlay",),
     "UiCloudHost": ("env-secrets",),
@@ -171,7 +176,8 @@ SWIFT_SCENES = {
     "CmuxNextHomeEngine": ("chief-teleport",),
     "CmuxNextAgentPane": ("agentpane-native",),
     "CmuxNextMacScreen": ("mac-screen-home",),
-    "CmuxNextBrowser": ("browser-chrome",),
+    "CmuxNextBrowser": ("browser-chrome", "screen-share-picker-menu", "screen-share-picker-list", "screen-share-grant-settings",
+                        "screen-share-grant-ask"),
     "CmuxNextLayout": ("layout-columns",),
     "CmuxNextSettingsWindow": ("density-overlay",),
     "CmuxNextCloudUI": ("env-secrets",),

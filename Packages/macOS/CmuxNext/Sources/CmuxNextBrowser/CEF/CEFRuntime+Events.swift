@@ -160,7 +160,7 @@ extension CEFRuntime {
         case .bookmarks(let json, let path):
             CEFBookmarkBridge.shared.arrived(json: json, cachePath: path)
         case .captureEvent(let json):
-            pageCapture.workerSaid(json)
+            CEFPageCapture.shared.workerSaid(json)
         case .unknown:
             break
         default:

@@ -8586,5 +8586,13 @@
       "it": "Reviewed native word: Cache is the established term in this language.",
       "pt-BR": "Reviewed native word: Cache is the established term in this language."
     }
+  },
+  "browser.screenShare.size": {
+    "class": "format",
+    "source": "%1$lld × %2$lld"
+  },
+  "browser.screenShare.menuItem": {
+    "class": "format",
+    "source": "%1$@ (%2$@)"
   }
 }

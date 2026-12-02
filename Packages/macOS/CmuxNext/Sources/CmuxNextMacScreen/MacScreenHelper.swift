@@ -112,6 +112,28 @@ public nonisolated final class MacScreenHelper: Sendable {
         return pid
     }
 
+    /// The helper's name as System Settings and macOS's prompts list it ("cmux NIGHTLY Helper").
+    public var displayName: String { name }
+
+    /// Starts the helper's capture worker for pages' screen shares (`__browser-capture`,
+    /// cmux-tui/crates/cmux-rd-host/src/browser_capture.rs) on `channel`, the CEF shim's end of its control socket,
+    /// as its stdin and stdout (stderr /dev/null), and reaps it when it exits. The worker checks with the kernel
+    /// that this process started it, and exits when the channel closes. Its pid, or nil when it did not start.
+    @concurrent public func startPageCapture(channel: Int32) async -> Int32? {
+        guard let executable = await executable() else { return nil }
+        guard let null = FileHandle(forUpdatingAtPath: "/dev/null") else { return nil }
+        defer { try? null.close() }
+        do {
+            let pid = try SignedHelperLaunch.spawn(executable: executable, arguments: ["__browser-capture"], stdin: channel, stdout: channel,
+                                                   stderr: null.fileDescriptor)
+            SignedHelperLaunch.reap(pid)
+            return pid
+        } catch {
+            logger.error("the page capture worker did not start: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
     /// The helper's own grants, or nil when the helper did not answer.
     package struct Permissions: Decodable, Equatable, Sendable {
         package var screenRecording: Bool

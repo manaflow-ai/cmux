@@ -14,6 +14,10 @@ final class PromptBarView: NSView {
     let passwordField = ChromeSecureTextField()
     /// "Always allow" of a link to another app.
     private let alwaysCheck = ThemedCheckbox(checkboxWithTitle: "", target: nil, action: nil)
+    /// A page's screen share: the Screen Sharing helper's displays and windows.
+    private let picker = ScreenSharePickerView()
+    /// The looks of the screen-share picker and the helper's grant notice (#13742; a scene shows each).
+    var screenShareDesign = ScreenShareDesign.current
     private let buttons = NSStackView()
     private let stack = NSStackView()
     private let density = DensityBinding()
@@ -44,7 +48,9 @@ final class PromptBarView: NSView {
         stack.addArrangedSubview(userField)
         stack.addArrangedSubview(passwordField)
         stack.addArrangedSubview(alwaysCheck)
+        stack.addArrangedSubview(picker)
         stack.addArrangedSubview(buttons)
+        picker.onChoose = { [weak self] in self?.submit() }
 
         let content = OverlayBackingView()
         content.addSubview(stack)
@@ -67,6 +73,7 @@ final class PromptBarView: NSView {
             // Preferred minimum: a pane narrower than it narrows the bar.
             density.bind(widthAnchor.constraint(greaterThanOrEqualToConstant: 0).prioritized(.init(450))) { BrowserMetrics.promptMinWidth },
         ])
+        density.bind(picker.widthAnchor.constraint(equalTo: stack.widthAnchor)) { -BrowserMetrics.overlayPadding * 2 }.isActive = true
         for field in [inputField, userField, passwordField] as [NSTextField] {
             NSLayoutConstraint.activate([
                 density.bind(field.widthAnchor.constraint(equalTo: stack.widthAnchor)) { -BrowserMetrics.overlayPadding * 2 },
@@ -131,6 +138,7 @@ final class PromptBarView: NSView {
         userField.isHidden = true
         passwordField.isHidden = true
         alwaysCheck.isHidden = true
+        picker.isHidden = true
 
         switch prompt.kind {
         case .permission(let kind):
@@ -193,6 +201,15 @@ final class PromptBarView: NSView {
         case .noAppForScheme(let scheme):
             messageLabel.stringValue = Strings.externalAppNone(origin: prompt.origin, scheme: scheme)
             addButton(Strings.ok, prominent: true, response: .accept)
+        case .screenShareSources(let helper, let sources, let justGranted):
+            let question = Strings.screenSharePick(prompt.origin)
+            messageLabel.stringValue = justGranted ? "\(Strings.screenShareHelperReady(helper))\n\(question)" : question
+            picker.show(sources, style: screenShareDesign.picker)
+            picker.isHidden = false
+            addButton(Strings.screenShareDontAllow, prominent: false, response: .deny)
+            addButton(Strings.screenShareShare, prominent: true, response: nil)
+        case .helperCaptureOff(let helper, let stage):
+            showHelperNotice(helper: helper, stage: stage, origin: prompt.origin)
         case .systemCaptureOff(let capture):
             messageLabel.stringValue = Strings.systemCaptureOff(capture, origin: prompt.origin)
             addButton(Strings.systemCaptureNotNow, prominent: false, response: .cancel)
@@ -227,11 +244,38 @@ final class PromptBarView: NSView {
             prompt.respond(.credentials(user: userField.stringValue, password: passwordField.stringValue))
         } else if case .openExternalApp = prompt.kind {
             prompt.respond(alwaysCheck.state == .on ? .allow : .allowOnce)
+        } else if case .screenShareSources = prompt.kind {
+            guard let id = picker.selectedID else { return }
+            prompt.respond(.source(id))
         } else if case .verificationOffer(let offer) = prompt.kind {
             // Return answers the prominent button: Fill Code, or Open Link when there is no code.
             prompt.respond(offer.code != nil ? .accept : .allowOnce)
         } else {
             prompt.respond(.text(inputField.stringValue))
+        }
+    }
+
+    /// The Screen Sharing helper's grant notice, in the look `screenShareDesign.grant` picks: Settings says where the
+    /// switch is at once; Ask asks first (Continue), then lists the steps.
+    private func showHelperNotice(helper: String, stage: BrowserHelperGrantStage, origin: String) {
+        let steps = screenShareDesign.grant == .ask
+        switch stage {
+        case .ask:
+            messageLabel.stringValue = Strings.helperCaptureAsk(helper: helper, origin: origin)
+            addButton(Strings.screenShareDontAllow, prominent: false, response: .cancel)
+            addButton(Strings.helperCaptureContinue, prominent: true, response: .accept)
+        case .needed, .stillOff:
+            messageLabel.stringValue = switch (stage, steps) {
+            case (.needed, false): Strings.helperCaptureNeeded(helper: helper)
+            case (.needed, true): Strings.helperCaptureSteps(helper: helper, origin: origin)
+            case (_, false): Strings.helperCaptureStillOff(helper: helper, origin: origin)
+            case (_, true): Strings.helperCaptureStepsStillOff(helper: helper, origin: origin)
+            }
+            addButton(Strings.systemCaptureNotNow, prominent: false, response: .cancel)
+            addButton(Strings.systemCaptureOpenSettings, prominent: true, response: .accept)
+        case .notRunning:
+            messageLabel.stringValue = Strings.helperCaptureNotRunning(helper: helper, origin: origin)
+            addButton(Strings.ok, prominent: true, response: .accept)
         }
     }
 

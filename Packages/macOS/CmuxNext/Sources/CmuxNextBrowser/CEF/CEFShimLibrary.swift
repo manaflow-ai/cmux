@@ -179,15 +179,8 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let permissionContinue: @convention(c) (Int32, Int32) -> Int32
     /// Answers AUTH_PROMPT: a user and password, or nil user to cancel.
     let authContinue: @convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
-    /// Pages' screen shares in the Screen Sharing helper (``CEFPageCapture``): whether the engine takes captures
-    /// from the host, a new worker's descriptor, attach its pid, ask it (1 grants, 2 macOS's prompt, 3 sources),
-    /// grant a screen-share request a picked source, and stop a tab's captures.
-    let captureSupported: (@convention(c) () -> Int32)?
-    let capturePrepare: (@convention(c) () -> Int32)?
-    let captureAttach: (@convention(c) (Int32) -> Int32)?
-    let captureAsk: (@convention(c) (Int32, Int32) -> Int32)?
-    let displayCaptureAllow: (@convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32)?
-    let browserStopCapture: (@convention(c) (Int32) -> Void)?
+    /// Pages' screen shares in the Screen Sharing helper (`CEFShimCapture`, `CEFPageCapture`).
+    let capture: CEFShimCapture
 
     // Page Info site state (ABI 3).
     let contentSetting: @convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
@@ -355,21 +348,6 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         return library
     }
 
-    /// Each function by symbol name: `dlsym` on the opened shim, or a test's stand-ins (`resolving`).
-    private struct Resolver {
-        let symbol: (String) -> UnsafeMutableRawPointer?
-
-        func callAsFunction<T>(_ name: String) throws(LoadError) -> T {
-            guard let symbol = symbol(name) else { throw .missingSymbol(name) }
-            return unsafeBitCast(symbol, to: T.self)
-        }
-
-        /// A function only newer shims export: nil when this one has none.
-        func optional<T>(_ name: String) -> T? {
-            symbol(name).map { unsafeBitCast($0, to: T.self) }
-        }
-    }
-
     /// The functions `symbol` gives by name, with no shim loaded (a test's spy shim).
     static func resolving(_ symbol: @escaping (String) -> UnsafeMutableRawPointer?) throws(LoadError) -> CEFShimLibrary {
         try CEFShimLibrary(Resolver(symbol: symbol))
@@ -469,12 +447,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         downloadControl = try r("cmux_shim_download_control")
         permissionContinue = try r("cmux_shim_permission_continue")
         authContinue = try r("cmux_shim_auth_continue")
-        captureSupported = r.optional("cmux_shim_capture_supported")
-        capturePrepare = r.optional("cmux_shim_capture_prepare")
-        captureAttach = r.optional("cmux_shim_capture_attach")
-        captureAsk = r.optional("cmux_shim_capture_ask")
-        displayCaptureAllow = r.optional("cmux_shim_display_capture_allow")
-        browserStopCapture = r.optional("cmux_shim_browser_stop_capture")
+        capture = CEFShimCapture(r)
         contentSetting = try r("cmux_shim_content_setting")
         setContentSetting = try r("cmux_shim_set_content_setting")
         visitCookies = try r("cmux_shim_visit_cookies")

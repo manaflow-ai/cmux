@@ -80,8 +80,9 @@ public nonisolated enum BrowserPromptKind: Hashable, Sendable {
     /// it): the person picks a display or window from `sources` (answered `.source(id)`) or refuses (`.deny`).
     /// `justGranted` when the helper's grant came on while the page waited.
     case screenShareSources(helper: String, sources: [BrowserCaptureSource], justGranted: Bool)
-    /// The Screen Sharing helper `helper` may not record the screen yet, so a page's screen share waits:
-    /// answered `.accept` (Continue, or Open System Settings) or `.cancel` (Don't Allow, Not Now).
+    /// The Screen Sharing helper `helper` may not record the screen yet, so a page's screen share waits, or the
+    /// helper did not start (`.notRunning`): answered `.accept` (Continue, Open System Settings, OK) or `.cancel`
+    /// (Don't Allow, Not Now).
     case helperCaptureOff(helper: String, stage: BrowserHelperGrantStage)
     /// Chromium's password manager asks to save (or, with `update`, to
     /// replace) the sign-in a person submitted (fork API 20). Answered

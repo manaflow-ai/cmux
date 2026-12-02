@@ -5,10 +5,12 @@ import Foundation
 /// location (`CEFPermissionPrompts`). The prompt bar shows the first one, over the
 /// page (an occlusion of the page window).
 extension CEFTab {
-    func enqueuePrompt(_ kind: BrowserPromptKind, origin: String, completion: @escaping (BrowserPromptResponse) -> Void) {
+    /// The queued prompt (nil when the tab is closed: `completion` already had the dismissal answer).
+    @discardableResult
+    func enqueuePrompt(_ kind: BrowserPromptKind, origin: String, completion: @escaping (BrowserPromptResponse) -> Void) -> BrowserPrompt? {
         guard !isClosed else {
             completion(BrowserPrompt(kind: kind, origin: origin, completion: { _ in }).dismissalResponse)
-            return
+            return nil
         }
         var prompt: BrowserPrompt?
         prompt = BrowserPrompt(kind: kind, origin: origin) { [weak self] response in
@@ -16,6 +18,7 @@ extension CEFTab {
             completion(response)
         }
         if let prompt { pendingPrompts.append(prompt) }
+        return prompt
     }
 
     /// The tab closed: every open question gets its dismissal answer.

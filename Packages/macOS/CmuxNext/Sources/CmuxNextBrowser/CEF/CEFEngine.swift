@@ -338,13 +338,6 @@ public final class CEFEngine: BrowserEngine {
         set { CEFRuntime.shared.openURLWithoutWindow = newValue }
     }
 
-    /// The Screen Sharing helper pages' screen shares run in, under its own grant (``BrowserCaptureHelper``); nil
-    /// keeps them in cmux.
-    public var pageCaptureHelper: BrowserCaptureHelper? {
-        get { CEFRuntime.shared.pageCapture.helper }
-        set { CEFRuntime.shared.pageCapture.helper = newValue }
-    }
-
     /// Asks the person for files when a page's chooser reaches the app with no agent offer for its tab
     /// (`CEFRuntime+FileDialogs`): the App's made-ahead panel.
     public var fileInput: (any WebFileInputAnswering)? {

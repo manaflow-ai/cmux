@@ -14,7 +14,18 @@ import UiShellShootKit
 
     static func scenes() -> [UiShellScene] {
         #if DEBUG
-        [UiShellScene(name: "browser-chrome", module: "CmuxNextBrowser", keeping: BrowserUiScene.show)]
+        [
+            UiShellScene(name: "browser-chrome", module: "CmuxNextBrowser", keeping: BrowserUiScene.show),
+            // The screen-share picker's looks and the helper's grant notice's (#13742).
+            UiShellScene(name: "screen-share-picker-menu", module: "CmuxNextBrowser",
+                         keeping: { ScreenShareUiScene.show("screen-share-picker-menu") }),
+            UiShellScene(name: "screen-share-picker-list", module: "CmuxNextBrowser",
+                         keeping: { ScreenShareUiScene.show("screen-share-picker-list") }),
+            UiShellScene(name: "screen-share-grant-settings", module: "CmuxNextBrowser",
+                         keeping: { ScreenShareUiScene.show("screen-share-grant-settings") }),
+            UiShellScene(name: "screen-share-grant-ask", module: "CmuxNextBrowser",
+                         keeping: { ScreenShareUiScene.show("screen-share-grant-ask") }),
+        ]
         #else
         []
         #endif
