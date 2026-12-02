@@ -46,13 +46,13 @@ import { useSenderIconLook } from "./senderIconLook";
 import { agentTone } from "./agentTones";
 import type { AcpmuxRow } from "../model";
 import { canRestart, STOP_REASON_LABEL } from "./restart";
-import { useResume } from "./ResumeControl";
+import { useResume } from "./useResume";
 import {
-  retryWords,
   subagentRetry,
-  subagentRetryKey,
   type RetryNote,
   type SessionRetryFields,
+  retryWords,
+  subagentRetryKey,
   untilNotBusy,
 } from "./retryState";
 import { useConnectionQuietKeys } from "../../../ui/lasting";
@@ -178,7 +178,8 @@ function DoneLine({
   const label = t(labelKey, { name });
   const reasonKey = agent.state === "cancelled" && agent.stopReason ? STOP_REASON_LABEL[agent.stopReason] : undefined;
   // Its own time once ended; none when its start and end were stamped at one moment.
-  const time = spanDuration(t, elapsed(agent, agent.endedAt ?? row.at));
+  // None when its start is unknown (subagent.ts `startUnknown`).
+  const time = agent.startUnknown ? undefined : spanDuration(t, elapsed(agent, agent.endedAt ?? row.at));
   // A sub-session's failure is on its own session row.
   const error = agent.state === "failed" ? (agent.error ?? child?.error) : undefined;
   // While acpmux retries it, or settles whether it will, Restart would run it a second time.
@@ -367,6 +368,8 @@ function DoneLine({
           "data-state": waiting ? "retrying" : agent.state,
           ...(look && { "data-look": look }),
           ...(compact && { "data-report-look": "compact" }),
+          // Its sentence ends on the name chip: the clip box keeps the chip's end pad (SubagentDoneLine.css).
+          ...(!quiet && !after && parts.length < 2 && { "data-name-ends": "" }),
         }}
       >
         {/* A quiet failed line that opens the view is that control, edge to edge, and lifts as
