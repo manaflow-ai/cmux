@@ -392,12 +392,17 @@ CHANGED = [
 FIRST = "InTreePageWindowPlacementTests,NewTabSparePressureTests,PaneCommitMotionTests,RelaunchBeforeHomeEnsuredTests"
 RUN_STEP = "Run package tests (changed suites first, then selected targets)"
 
+def retry(files, **kw):
+    """A tip whose run gave no verdict (retried), after a red verdict on VERDICT whose diff to the tip is FILES."""
+    lost, red_run = tip_run(TIP, age_min=40), tip_run(VERDICT, age_min=200)
+    return run([lost, red_run], jobs={lost["id"]: swift_job("failure", "Set up runner"),
+                                      red_run["id"]: swift_job("failure", RUN_STEP)},
+               files_from={VERDICT: files}, **kw)
+
+
 # A retry on the tip: the newest verdict is the red run before it, and its changed suites go first.
-lost, red_run = tip_run(TIP, age_min=40), tip_run(VERDICT, age_min=200)
-p, calls = run([lost, red_run], jobs={lost["id"]: swift_job("failure", "Set up runner"),
-                                     red_run["id"]: swift_job("failure", RUN_STEP)},
-               files_from={VERDICT: CHANGED})
-check(p["action"] == "dispatch" and p["since"] == VERDICT, f"a retry must name the newest verdict commit, got {p}")
+p, calls = retry(CHANGED)
+check(p["action"] == "dispatch" and p.get("since") == VERDICT, f"a retry must name the newest verdict commit, got {p}")
 check(dispatched(calls) == [["dispatch", "cmux-next.yml", "refs/heads/feat-cmux-next",
                              {"tip_swift_suite": "true", "tip_priority_suites": FIRST}]],
       f"the retry must run the suites changed since {VERDICT[:8]} first, got {dispatched(calls)}")
@@ -410,13 +415,12 @@ p, calls = run([red_run, green_run], jobs={red_run["id"]: swift_job("failure", R
                files_from={VERDICT: CHANGED, GREEN: CHANGED + [
                    {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/OldGreenTests.swift", "status": "added"}]},
                reached=True)
-check(p["action"] == "route" and p["base"] == GREEN and p["since"] == VERDICT,
+check(p["action"] == "route" and p["base"] == GREEN and p.get("since") == VERDICT,
       f"a routed tip must diff the tier from the green and order from the newest verdict, got {p}")
 check(priority_inputs(calls) == [FIRST], f"a routed tip's run must take the changed suites first, got {dispatched(calls)}")
 
 # No test file changed since the verdict: no input, the run is the plain tip suite.
-p, calls = run([lost, tip_run(VERDICT, age_min=200)], jobs={lost["id"]: swift_job("failure", "Set up runner")},
-               files_from={VERDICT: [CHANGED[-2]]})
+p, calls = retry([CHANGED[-3]])
 check(dispatched(calls) == [["dispatch", "cmux-next.yml", "refs/heads/feat-cmux-next", {"tip_swift_suite": "true"}]],
       f"with no changed suite the dispatch must send no priority input, got {dispatched(calls)}")
 # No earlier verdict at all: nothing to diff from.
@@ -426,17 +430,14 @@ check(priority_inputs(calls) == [None] and not any(c[0] == "compare" for c in ca
 # Past the router's 40 suites its regex stalls swift-testing's filter: none first.
 many = [{"filename": f"Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/Wide{i:02d}Tests.swift", "status": "modified"}
         for i in range(41)]
-p, calls = run([lost, tip_run(VERDICT, age_min=200)], jobs={lost["id"]: swift_job("failure", "Set up runner")},
-               files_from={VERDICT: many})
+p, calls = retry(many)
 check(priority_inputs(calls) == [None], f"41 changed suites must get no first shard, got {priority_inputs(calls)}")
 check(any(c[0] == "notice" and "over 40" in c[1] for c in calls), "the notice says why no suite goes first")
-p, calls = run([lost, tip_run(VERDICT, age_min=200)], jobs={lost["id"]: swift_job("failure", "Set up runner")},
-               files_from={VERDICT: many[:40]})
+p, calls = retry(many[:40])
 check(len((priority_inputs(calls)[0] or "").split(",")) == 40, "40 changed suites still go first")
 
 # Before feat-cmux-next's cmux-next.yml takes the input: the suite still runs, without it, and the tick warns.
-p, calls = run([lost, tip_run(VERDICT, age_min=200)], jobs={lost["id"]: swift_job("failure", "Set up runner")},
-               files_from={VERDICT: CHANGED}, undeclared=["tip_priority_suites"])
+p, calls = retry(CHANGED, undeclared=["tip_priority_suites"])
 check(priority_inputs(calls) == [FIRST, None] and ["sent", True] in calls and ["thrown", None] in calls
       and any(c[0] == "warning" and "tip_priority_suites" in c[1] for c in calls),
       f"a refused priority input must be dropped and the suite dispatched, got {calls}")
