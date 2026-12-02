@@ -8,23 +8,10 @@ import Testing
 /// called the star card's button with the center's default opener, ``NSWorkspace/openInBackground(_:completion:)``.
 /// Every sanctioned open and reveal (NSWorkspace+Background.swift) now answers "not opened" in a test process.
 struct ExternalOpensTests {
-    /// `swift test` runs Swift Testing in `swiftpm-testing-helper`: this very process refuses.
+    /// `swift test` runs Swift Testing in `swiftpm-testing-helper`: this very process refuses. Which processes are
+    /// test processes is the shared rule's (``TestProcess``, TestProcessTests).
     @Test func thisTestProcessRefusesEveryExternalOpen() {
         #expect(ExternalOpens.refusedHere)
-    }
-
-    @Test(arguments: ["swiftpm-testing-helper", "xctest"])
-    func swiftTestRunnersAreTestProcesses(name: String) {
-        #expect(ExternalOpens.refuses(processName: name, environment: [:]))
-    }
-
-    @Test func anXCTestHostIsATestProcess() {
-        #expect(ExternalOpens.refuses(processName: "cmux", environment: ["XCTestConfigurationFilePath": "/tmp/run.xctestconfiguration"]))
-        #expect(ExternalOpens.refuses(processName: "cmux", environment: ["XCTestSessionIdentifier": "1"]))
-    }
-
-    @Test func theAppStillOpens() {
-        #expect(!ExternalOpens.refuses(processName: "cmux", environment: ["HOME": "/Users/someone"]))
     }
 
     /// A refused open still answers its caller, on the main actor, with false (as an open no app takes).
