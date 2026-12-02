@@ -11,6 +11,7 @@ export type PlaceMode = "local" | "cloud" | "auto";
 export type PlaceAt = "local" | "cloud";
 export type MoveDirection = "toCloud" | "toLocal";
 export type MoveStateName = "moving" | "live" | "failed" | "cancelled";
+export type MoveChipState = "settingUp" | "copying" | "switching" | "capturing" | "restoring" | "partial" | "failed";
 export const MOVE_STEPS = ["preflight", "machine", "sync", "freeze", "carry", "commit", "attach", "release"] as const;
 export type MoveStep = (typeof MOVE_STEPS)[number];
 export type AutoReason = "sleep" | "lowBattery" | "memory" | "disk" | "away" | "longTurn";
@@ -32,6 +33,8 @@ export interface MoveView {
   readonly from: string;
   readonly to: string;
   readonly state: MoveStateName;
+  /// Rust's chip state key (`moves::place::ChipState`), when sent by the app.
+  readonly chipState?: MoveChipState;
   readonly step: MoveStep;
   readonly stepIndex: number;
   readonly stepCount: number;
@@ -114,6 +117,15 @@ const AUTO_REASONS: readonly AutoReason[] = ["sleep", "lowBattery", "memory", "d
 const CARRY_KINDS: readonly CarryKind[] = ["history", "turn", "queue", "draft", "branch", "changes"];
 const CARRY_HOWS: readonly CarryHow[] = ["carried", "continues", "interrupted"];
 const STATES: readonly MoveStateName[] = ["moving", "live", "failed", "cancelled"];
+const CHIP_STATES: readonly MoveChipState[] = [
+  "settingUp",
+  "copying",
+  "switching",
+  "capturing",
+  "restoring",
+  "partial",
+  "failed",
+];
 
 const num = (value: unknown, fallback: number): number =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
@@ -152,6 +164,9 @@ export function moveOf(value: unknown): MoveView | undefined {
   const state = (STATES as readonly unknown[]).includes(raw.state) ? (raw.state as MoveStateName) : undefined;
   if (!step || !state) return undefined;
   const direction: MoveDirection = raw.direction === "toLocal" ? "toLocal" : "toCloud";
+  const chipState = (CHIP_STATES as readonly unknown[]).includes(raw.chipState)
+    ? (raw.chipState as MoveChipState)
+    : undefined;
   const carries = carriesOf(raw.carries);
   return {
     session: text(raw.session),
@@ -160,6 +175,7 @@ export function moveOf(value: unknown): MoveView | undefined {
     from: text(raw.from),
     to: text(raw.to),
     state,
+    ...(chipState ? { chipState } : {}),
     step,
     stepIndex: num(raw.stepIndex, MOVE_STEPS.indexOf(step)),
     stepCount: num(raw.stepCount, MOVE_STEPS.length),

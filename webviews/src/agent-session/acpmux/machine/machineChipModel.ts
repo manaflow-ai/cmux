@@ -54,7 +54,7 @@ function moveState(move: MoveView): MachineChipState {
 /// The chip's state from the app's place and the chat's machine.
 export function machineChipState(place: PlaceState | undefined): MachineChipState {
   const move = place?.move;
-  if (move && (move.state === "moving" || move.state === "failed")) return moveState(move);
+  if (move && (move.state === "moving" || move.state === "failed")) return move.chipState ?? moveState(move);
   switch (place?.status?.phase) {
     case "preparing":
       return "settingUp";
