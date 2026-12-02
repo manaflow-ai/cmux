@@ -11,13 +11,18 @@
 # no verdict (a busy or unreachable fleet: cmux-ci's 3, 69, 75, 76, 124 and the step's own 3), so a busy fleet is
 # never a red head.
 #
-# A refusal is no verdict too. cmux-ci exits 1 both for a step that ran red and when the controller answered one of
-# its requests with HTTP 4xx (its last word "cmux-ci: controller HTTP 4NN: ..."): at the submit, where nothing ran,
-# or while following a step, before it read the step's end. Only a step whose end cmux-ci read ("cmux-ci: step ID
-# STATE on WORKER") gives a verdict. On 2026-12-02 from 17:04Z the controller refused every `feat-parity-check.sh
-# head-check BASE` at the submit (HTTP 400, invalid ci-step), this read each refusal as "linux red", and
-# cmux-tui-compile-beside.sh cancelled every feat-cmux-next tree run's Linux build legs: no cmux-tui tree was
-# published and the NIGHTLY promoted nothing for hours (cmux-tui artifacts run 46937633476).
+# A refusal is no verdict too. cmux-ci exits 1 for a step that ran red, but also when the controller answered one of
+# its requests with an error (its last word "cmux-ci: controller HTTP NNN: ...", a 4xx or a 5xx other than the busy
+# codes, which exit 69) and when the client itself gave up (a bad argument, an unreadable answer): at the submit,
+# where nothing ran, or while following a step, before it read the step's end. So:
+#   linux (`cmux-ci run`): exit 1 is red only when cmux-ci read the step's end ("cmux-ci: step ID STATE on
+#     WORKER") or a line starts with a compile error (rustc's "error[E...]: " or "error: "); else no verdict.
+#   app (`cmux-ci compile-check`, which prints no step end and turns a refused submit into 69 itself): exit 1 is
+#     red unless cmux-ci's last word is a controller HTTP 4xx or 5xx answer.
+# On 2026-12-02 from 17:04Z the controller refused every `feat-parity-check.sh head-check BASE` at the submit (HTTP
+# 400, invalid ci-step), this read each refusal as "linux red", and cmux-tui-compile-beside.sh cancelled every
+# feat-cmux-next tree run's Linux build legs: no cmux-tui tree was published and the NIGHTLY promoted nothing for
+# hours (cmux-tui artifacts run 46937633476; fixed in #73020).
 #
 # Env: CMUX_CI_CLIENT (default ~/.local/bin/cmux-ci); HEAD_COMPILE_QUEUE_TIMEOUT (1800 s);
 # HEAD_COMPILE_TIMEOUT (2400 s, from the claim).
@@ -53,15 +58,27 @@ for i in "${!pids[@]}"; do
   leg="${legs[$i]}"
   echo "=== ${leg} (${sha:0:12}): exit ${code}"
   cat "$dir/$leg.log"
-  # cmux-ci's own last word, its warnings aside: "cmux-ci: controller HTTP 4NN: ..." when it ended on a refusal.
-  # A read step end ("cmux-ci: step ID STATE on WORKER", matched anywhere in a line: a step's output with no final
-  # newline runs into it) means the exit is the step's own, whatever came before.
+  # cmux-ci's own last word, its warnings aside: "cmux-ci: controller HTTP NNN: ..." when a request was refused.
   last="$(grep -E '^cmux-ci: ' "$dir/$leg.log" | grep -vE '^cmux-ci: warning: ' | tail -n 1)"
-  if [[ "$code" == 1 && "$last" =~ ^cmux-ci:\ controller\ HTTP\ 4[0-9][0-9]:\  ]] \
-     && ! grep -qE 'cmux-ci: step [^ ]+ [a-z_]+ on ' "$dir/$leg.log"; then
-    unknown=1
-    echo "head-compile: ${leg} gave no verdict at ${sha}: the build controller refused a request (${last#cmux-ci: }) and cmux-ci never read a step's end; a refusal is never a compile error"
-    continue
+  if [[ "$code" == 1 ]]; then
+    why="" refused=""
+    [[ "$last" =~ ^cmux-ci:\ controller\ HTTP\ [45][0-9][0-9]:\  ]] \
+      && refused="the build controller refused a request (${last#cmux-ci: })"
+    if [[ "$leg" == linux ]]; then
+      # A read step end (matched anywhere in a line: a step's output with no final newline runs into it) or a
+      # compile error rustc named at a line's start (never cmux-ci's own words, which start "cmux-ci: ") makes the
+      # exit the step's own.
+      if ! grep -qE 'cmux-ci: step [^ ]+ [a-z_]+ on |^error(\[E[0-9]+\])?: ' "$dir/$leg.log"; then
+        why="${refused:-cmux-ci gave up${last:+ (${last#cmux-ci: })}} and never read the step's end"
+      fi
+    else
+      why="$refused"
+    fi
+    if [[ -n "$why" ]]; then
+      unknown=1
+      echo "head-compile: ${leg} gave no verdict at ${sha}: ${why}; a refusal or a lost step is never a compile error"
+      continue
+    fi
   fi
   case "$code" in
     0) ;;
