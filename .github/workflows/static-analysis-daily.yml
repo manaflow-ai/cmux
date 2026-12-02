@@ -35,7 +35,7 @@ concurrency:
 jobs:
   daily:
     if: github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # was LINUX_RUNNER || RUNNER_POOLS.linux_4 (linux-pickers-gone)
     timeout-minutes: 45
     permissions:
       contents: read
