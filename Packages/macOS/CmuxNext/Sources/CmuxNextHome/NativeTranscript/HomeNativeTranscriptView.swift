@@ -141,6 +141,11 @@ public final class HomeNativeTranscriptView: NSView {
         get { transcript.onChiefRetry }
         set { transcript.onChiefRetry = newValue }
     }
+    /// Sign in on a signed-out Chief's failed-turn card; the host runs the agent's own login.
+    public var onChiefSignIn: ((String) -> Void)? {
+        get { transcript.onChiefSignIn }
+        set { transcript.onChiefSignIn = newValue }
+    }
     /// A chosen sent-bubble colour (opt in); nil keeps the style's (iMessage blue, or the theme's accent).
     public var accentOverride: NSColor? { didSet { applyTheme() } }
     /// Whether the chat leaves its background clear (the floating Chief's see-through styles): the theme's
@@ -516,6 +521,8 @@ public final class HomeNativeTranscriptView: NSView {
     }
 
     public override func layout() {
+        let liveStart = ResizeStepTimes.startIfLive(window?.inLiveResize)
+        defer { ResizeStepTimes.recordLive("home_transcript_layout", since: liveStart) }
         super.layout()
         // Showing the tab again re-attaches the same views: the transcript is
         // laid out only when the size changed (no bitmap or backdrop rebuild).

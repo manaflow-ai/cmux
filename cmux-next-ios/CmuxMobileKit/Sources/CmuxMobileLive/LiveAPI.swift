@@ -48,10 +48,13 @@ public struct LiveAPI: Sendable {
         /// Milliseconds since the service last heard the Mac's heartbeat; only for an online Mac
         /// (PROTOCOL.md "Mac freshness"). An older Worker sends none.
         public var quietMs: Int?
+        /// The device kind used by the shared glyph table (nil from older Workers).
+        public var kind: String?
 
         public init(deviceId: String, name: String, online: Bool, lastSeenAt: String? = nil, ownerUserId: String? = nil, teamId: String? = nil, removed: Bool? = nil,
-                    machineId: String? = nil, quietMs: Int? = nil) {
+                    machineId: String? = nil, quietMs: Int? = nil, kind: String? = nil) {
             self.quietMs = quietMs
+            self.kind = kind
             self.deviceId = deviceId
             self.name = name
             self.online = online
@@ -89,6 +92,8 @@ public struct LiveAPI: Sendable {
     public struct Device: Codable, Hashable, Sendable {
         public var deviceId: String
         public var kind: String
+        /// Hardware model for glyphs; `kind` remains the platform discriminator.
+        public var modelKind: String?
         public var name: String
         public var teamId: String
         /// When the account first registered the device (ISO 8601).
@@ -102,7 +107,8 @@ public struct LiveAPI: Sendable {
         public var machineId: String?
 
         public init(deviceId: String, kind: String, name: String, teamId: String, createdAt: String? = nil, lastSeenAt: String? = nil, online: Bool? = nil, push: Bool? = nil,
-                    machineId: String? = nil) {
+                    machineId: String? = nil, modelKind: String? = nil) {
+            self.modelKind = modelKind
             self.machineId = machineId
             self.deviceId = deviceId
             self.kind = kind
@@ -168,15 +174,16 @@ public struct LiveAPI: Sendable {
     }
 
     /// `POST /v1/devices` (upsert).
-    public func registerDevice(id: String, kind: String, name: String, teamID: String) async throws {
-        let body: [String: Any] = ["deviceId": id, "kind": kind, "name": name, "teamId": teamID]
+    public func registerDevice(id: String, kind: String, name: String, teamID: String, modelKind: String? = nil) async throws {
+        var body: [String: Any] = ["deviceId": id, "kind": kind, "name": name, "teamId": teamID]
+        if let modelKind { body["modelKind"] = modelKind }
         _ = try await call("POST", "v1/devices", body: body)
     }
 
     /// `POST /v1/me/bootstrap`: the launch in one round trip. Registers `devices` in `teamID`
     /// and returns that team's Macs and the account's Macs everywhere. Nil when the service
     /// predates it (404), so the caller takes the separate calls.
-    public func bootstrap(teamID: String, devices: [(id: String, kind: String, name: String)]) async throws -> (macs: [Mac], myMacs: [Mac]?)? {
+    public func bootstrap(teamID: String, devices: [(id: String, kind: String, name: String)], modelKind: String? = nil) async throws -> (macs: [Mac], myMacs: [Mac]?)? {
         struct Part<T: Decodable>: Decodable {
             var macs: T?
             var error: Envelope.Body?
@@ -188,7 +195,11 @@ public struct LiveAPI: Sendable {
             var macs: Part<[Mac]>
             var myMacs: Part<[Mac]>
         }
-        let body: [String: Any] = ["teamId": teamID, "devices": devices.map { ["deviceId": $0.id, "kind": $0.kind, "name": $0.name] }]
+        let body: [String: Any] = ["teamId": teamID, "devices": devices.map { device in
+            var record: [String: Any] = ["deviceId": device.id, "kind": device.kind, "name": device.name]
+            if let modelKind { record["modelKind"] = modelKind }
+            return record
+        }]
         let data: Data
         do {
             data = try await call("POST", "v1/me/bootstrap", body: body)
@@ -469,8 +480,6 @@ public enum SignalFrame: Equatable, Sendable {
 extension LiveAPI {
     /// What a failed device removal tells the user. Never names the
     /// service's vendors; quotes the Request ID when the service sent one.
-    /// Removing a device is the person's own action with a side effect on the service, so its
-    /// copy may name a retry: whether to remove it again is theirs to decide.
     public static func removalMessage(for error: any Error) -> ServiceFailureMessage {
         if let failure = error as? Failure {
             let text: String
@@ -487,7 +496,6 @@ extension LiveAPI {
                 // retry-prompt-ok: the person's own removal, refused by the service.
                 text = "The Cloud service couldn't remove it. Try again in a moment."
             default:
-                // retry-prompt-ok: the person's own removal, refused by the service.
                 text = UserFacingError.isProse(failure.message)
                     ? "The Cloud service refused: \(failure.message)"
                     : "The Cloud service couldn't remove it. Try again in a moment."
@@ -503,7 +511,6 @@ extension LiveAPI {
                 // retry-prompt-ok: the person's own removal; the service may not have seen it.
                 return ServiceFailureMessage(text: "Can't reach the cmux Cloud service right now. Try again in a moment.")
             default:
-                // retry-prompt-ok: the person's own removal never reached the service.
                 return ServiceFailureMessage(text: "Couldn't reach the Cloud service. Try again in a moment.")
             }
         }
@@ -513,22 +520,21 @@ extension LiveAPI {
 }
 
 /// What a person reads for a failed service call: never the HTTP status, the code
-/// or the type. The service's own message shows when it reads as a sentence. Shown for loads
-/// (retried on their own) and actions alike, so only a server-enforced wait names a retry.
+/// or the type. The service's own message shows when it reads as a sentence.
 extension LiveAPI.Failure: LocalizedError, LinkServiceFailure {
     public var errorDescription: String? {
         switch status {
         case 401: return "Your session expired. Sign in again."
         // retry-prompt-ok: the service enforces the wait (rate limit).
         case 429: return "Too many requests. Wait a moment and try again."
-        case 500...: return "The Cloud service isn't available right now."
+        case 500...: return "The Cloud service isn't available right now. Try again in a moment."
         default: break
         }
         if UserFacingError.isProse(message) { return message.trimmingCharacters(in: .whitespacesAndNewlines) }
         switch status {
         case 403: return "You don't have access to that."
         case 404: return "That isn't available anymore."
-        default: return "The Cloud service couldn't do that."
+        default: return "The Cloud service couldn't do that. Try again in a moment."
         }
     }
 }

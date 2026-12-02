@@ -205,7 +205,11 @@ if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
   # window is where the uncapped 31 GiB cmux-oneshot VMs went silent and then lost the runner: 9 of 12 nightly-next
   # builds, 2170-2920 s into the cargo groups (runs 46217841801, 46198898254 and its fallback, 2026-11-28/29),
   # each about 150-220 runner-min. Both bins (crate names cmux_tui and acpmux_standalone) take the lock now.
-  if [[ -n "$capped$giants_tight" && -z "${CARGO_GROUPS_HEAVY:-}" && -z "${CARGO_GROUPS_NO_GIANT_LOCK:-}" ]] && command -v flock >/dev/null; then
+  # GIANT_LOCK_ON_REQUEST: CARGO_GROUPS_LOCK_GIANTS=1 takes the lock whatever the budget, over the caller's
+  # CARGO_GROUPS_GIANTS. The shipped fat-LTO musl legs build acpmux-standalone in group 1 beside cmux-tui (acpmux
+  # compiles once) and lock only the two bins' fat-LTO rustc (cmux_tui, acpmux_standalone), so the two never link at once.
+  if { [[ -n "$capped$giants_tight" && -z "${CARGO_GROUPS_HEAVY:-}" ]] || [[ -n "${CARGO_GROUPS_LOCK_GIANTS:-}" ]]; } &&
+    [[ -z "${CARGO_GROUPS_NO_GIANT_LOCK:-}" ]] && command -v flock >/dev/null; then
     export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-acpmux cmux_tui_core cmux_tui acpmux_standalone}"
     export CARGO_GROUPS_GIANT_LOCK="$logs/giant.lock"
     export CARGO_GROUPS_INNER_WRAPPER="${RUSTC_WRAPPER:-}"
@@ -301,7 +305,7 @@ for i in "${order[@]}"; do
     running=0
     for pid in "${pids[@]:-}"; do [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && running=$((running + 1)); done
     ((running < max_par)) && break
-    wait -n || true
+    wait -n || true  # bash32-parse: ok (a memory budget, read from cgroups or /proc/meminfo: Linux only)
   done
   # HEAVY_GROUPS_ONE_AT_A_TIME (above): a heavy group starts once no other heavy group is running.
   while [[ -n "$heavy_serial" ]] && is_heavy "$n"; do
@@ -310,7 +314,7 @@ for i in "${order[@]}"; do
       is_heavy $((j + 1)) && kill -0 "${pids[j]}" 2>/dev/null && running=1
     done
     ((running == 0)) && break
-    wait -n || true
+    wait -n || true  # bash32-parse: ok (a memory budget, read from cgroups or /proc/meminfo: Linux only)
   done
   starts[i]=$(date +%s)
   run_group "$i" "$dir" &

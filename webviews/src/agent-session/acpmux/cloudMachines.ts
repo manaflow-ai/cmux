@@ -255,6 +255,32 @@ function publishTeam(next: ActiveTeamTag | undefined): void {
   for (const listener of listeners) listener();
 }
 
+/// The account's teams as the team menu lists them (the reply's `teams`), the active one marked (the reply's `team`,
+/// by id where it names one, else by name): the composer's Cloud options pick a team from these. Kept only in memory.
+export type CloudTeamRow = { id: string; name: string; personal: boolean; active: boolean };
+let accountTeams: readonly CloudTeamRow[] = [];
+
+/// The reply's `teams` as rows, the active one marked; none for a reply without a list.
+export function cloudTeamsFromReply(team: unknown, teams: unknown): CloudTeamRow[] {
+  if (!Array.isArray(teams)) return [];
+  const active = (team ?? {}) as { id?: unknown; name?: unknown };
+  const activeId = typeof active.id === "string" && active.id ? active.id : undefined;
+  const activeName = typeof active.name === "string" ? active.name.trim() : undefined;
+  return teams.flatMap((row) => {
+    const { id, name, personal } = (row ?? {}) as { id?: unknown; name?: unknown; personal?: unknown };
+    if (typeof id !== "string" || !id || typeof name !== "string" || !name.trim()) return [];
+    const trimmed = name.trim();
+    const isActive = activeId ? id === activeId : activeName !== undefined && trimmed === activeName;
+    return [{ id, name: trimmed, personal: personal === true, active: isActive }];
+  });
+}
+
+function publishTeams(next: readonly CloudTeamRow[]): void {
+  if (JSON.stringify(next) === JSON.stringify(accountTeams)) return;
+  accountTeams = next;
+  for (const listener of listeners) listener();
+}
+
 /// The account's Cloud plan as the reply's `plan` says it (cloudPlans.ts): `unknown` until a reply names one, after
 /// a refused read, and for an older app's reply. Kept only in memory, from this page's own reply.
 const UNKNOWN_PLAN: CloudPlanView = { state: "unknown", id: null, maxSize: null };
@@ -319,18 +345,22 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
         publishAccount(signedIn);
         const answer = reply as { team?: unknown; teams?: unknown } | null | undefined;
         publishTeam(signedIn ? activeTeamFromReply(answer?.team, answer?.teams) : undefined);
+        publishTeams(signedIn ? cloudTeamsFromReply(answer?.team, answer?.teams) : []);
         publishPlan(plan);
         publishLastSeen(cloudLastSeenFromReply(reply));
         publish(list);
+        rereadUnknownPlan(call, signedIn === true && plan.state === "unknown");
       }
       return plan;
     },
     (error: unknown) => {
       if ((error as { code?: unknown } | null)?.code === "native.not_connected") return UNKNOWN_PLAN;
       if (current()) {
+        rereadUnknownPlan(call, false);
         keepSignedIn(undefined);
         publishAccount(undefined);
         publishTeam(undefined);
+        publishTeams([]);
         publishPlan(UNKNOWN_PLAN);
         publishLastSeen(undefined);
         publish([]);
@@ -338,6 +368,46 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
       return UNKNOWN_PLAN;
     },
   );
+}
+
+/// Waits before each read again of a signed-in reply whose plan is `unknown`. The app answers `unknown` while it
+/// is still loading the account (a cold start's kept list, a list not loaded yet, a plan read that failed), and the
+/// New Tab page reads only once on mount: without these the AutoCloud gate (autoCloud.ts) stays shut all session.
+/// Past the last wait it keeps reading every PLAN_REREAD_STEADY_MS while the plan stays unknown: a plan read that
+/// fails for longer than a minute (RFD 0072 run B readback 46321542327) no longer hides Runs On for good.
+export const PLAN_REREAD_MS = [2_000, 4_000, 8_000, 16_000, 32_000];
+export const PLAN_REREAD_STEADY_MS = 60_000;
+type PlanRereadSchedule = (run: () => void, ms: number) => () => void;
+const timerSchedule: PlanRereadSchedule = (run, ms) => {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+};
+let planRereadDelays: readonly number[] = PLAN_REREAD_MS;
+let planRereadSteady = PLAN_REREAD_STEADY_MS;
+let planRereadSchedule: PlanRereadSchedule = timerSchedule;
+let planRereads = 0;
+let cancelPendingReread: (() => void) | undefined;
+
+function cancelPlanReread(): void {
+  cancelPendingReread?.();
+  cancelPendingReread = undefined;
+}
+
+/// After a current reply: `unknown` while signed in schedules the next read (PLAN_REREAD_MS, then every
+/// PLAN_REREAD_STEADY_MS); any other answer stops and resets them. A team change or reset in between drops the pending read.
+function rereadUnknownPlan(call: Call, unknown: boolean): void {
+  cancelPlanReread();
+  if (!unknown) {
+    planRereads = 0;
+    return;
+  }
+  const wait = planRereadDelays[planRereads] ?? planRereadSteady;
+  planRereads += 1;
+  const asked = generation;
+  cancelPendingReread = planRereadSchedule(() => {
+    cancelPendingReread = undefined;
+    if (asked === generation) void refreshCloudMachines(call);
+  }, wait);
 }
 
 /// The read the page's other reads wait on (`inFlight`), until it lands.
@@ -361,6 +431,8 @@ export function followCloudTeamChange(call: Call = postNative, target: EventTarg
   const changed = () => {
     generation += 1;
     inFlight = undefined;
+    cancelPlanReread();
+    planRereads = 0;
     publishLastSeen(undefined);
     void refreshCloudMachines(call);
   };
@@ -474,6 +546,7 @@ const snapshot = () => machines;
 export function setCloudMachinesForTest(next: readonly CloudMachine[]): void {
   generation += 1;
   inFlight = undefined;
+  resetPlanRereadForTest();
   keepSignedIn(undefined);
   publishAccount(undefined);
   publishLastSeen(undefined);
@@ -508,7 +581,30 @@ export function useCloudPlan(): CloudPlanView {
 
 /// Tests: the plan as if the app's reply named it.
 export function setCloudPlanForTest(next: CloudPlanView = UNKNOWN_PLAN): void {
+  cancelPlanReread();
+  planRereads = 0;
   publishPlan(next);
+}
+
+/// Tests: drops a pending plan read again and its count; `schedule` (default: timers) replaces how the next read
+/// waits until the next call, so a test fires it itself.
+export function resetPlanRereadForTest(schedule: PlanRereadSchedule = timerSchedule): void {
+  cancelPlanReread();
+  planRereads = 0;
+  planRereadDelays = PLAN_REREAD_MS;
+  planRereadSteady = PLAN_REREAD_STEADY_MS;
+  planRereadSchedule = schedule;
+}
+
+const teamsSnapshot = () => accountTeams;
+/// The account's teams as last read, the active one marked (the composer's Cloud options).
+export function useCloudTeams(): readonly CloudTeamRow[] {
+  return useSyncExternalStore(subscribe, teamsSnapshot, teamsSnapshot);
+}
+
+/// Tests: the team list as if the app's reply named it.
+export function setCloudTeamsForTest(next: readonly CloudTeamRow[]): void {
+  publishTeams(next);
 }
 
 /// Tests: the team as if the app's reply named it.
@@ -520,6 +616,7 @@ export function setCloudTeamForTest(next: ActiveTeamTag | undefined): void {
 export function reloadKeptCloudAccountForTest(): void {
   generation += 1;
   inFlight = undefined;
+  resetPlanRereadForTest();
   publishAccount(readKeptSignedIn());
   publishLastSeen(undefined);
   publish([]);

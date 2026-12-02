@@ -51,6 +51,8 @@ final class CEFHostView: NSView {
     let fileDrag = CEFFileDragRelay()
     /// Layer hosting (fork API 26) of the page window over this view (`CEFLayerHosting`).
     let layerHosting = CEFLayerHosting()
+    /// At most one geometry post a display frame while the page is detached for a drag (``postGeometryChange()``).
+    private(set) lazy var postCoalescer = CEFGeometryPostCoalescer(view: self)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -58,6 +60,8 @@ final class CEFHostView: NSView {
         updateBackground()
         fileDrag.view = self
         layerHosting.view = self
+        // An owed post goes before the page window attaches again: the landing places it at the final geometry.
+        layerHosting.willAttach = { [weak self] in self?.postCoalescer.flush() }
         #if DEBUG || CMUX_BENCH_HOOKS
         Self.registerMotionSampler()
         #endif
@@ -92,10 +96,8 @@ final class CEFHostView: NSView {
         window.makeFirstResponder(self)
     }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateBackground()
-    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateBackground() }
+    override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); if superview != nil { updateBackground() } }
 
     override func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
@@ -114,8 +116,12 @@ final class CEFHostView: NSView {
     override func setFrameSize(_ newSize: NSSize) {
         let wasEmpty = bounds.isEmpty
         // Before super, whose frame notice makes the fork's tracker resize the page window: a drag that moves this page
-        // for the first time detaches it now (``CEFTabContentView/pageWillMoveInMotion()``).
-        if newSize != frame.size { (superview as? CEFTabContentView)?.pageWillMoveInMotion() }
+        // for the first time detaches it now (``CEFTabContentView/pageWillMoveInMotion()``). The flight recorder (DEBUG and
+        // bench builds) keeps the page this sends its new size (``ResizeStepTimes/notePage(_:width:height:)``).
+        if newSize != frame.size {
+            (superview as? CEFTabContentView)?.pageWillMoveInMotion()
+            if let browser = layerHosting.browser { ResizeStepTimes.notePage(browser, width: newSize.width, height: newSize.height) }
+        }
         super.setFrameSize(newSize)
         // After super: the fork's tracker resized the page window in the frame notice, so its compositor has the new
         // size the window's resize fence asks for (fork API 32, ``CEFLayerHosting/pageViewResized()``).
@@ -284,11 +290,12 @@ final class CEFHostView: NSView {
     }
 
     override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
+        super.viewDidMoveToWindow(); updateBackground()
         // The fork's tracker re-places the page on this view's frame notices and its ancestors'. A resize drag
         // keeps the pane views' notices for its end (`FrameNoticeHold`): a move they did not post reaches the fork
         // here, once (the window's page update in the same frame then finds the fork's read current).
         enclosingFrameNoticeReaders?.add(self) { [weak self] in self?.pagesNeedUpdate(force: false) }
+        postCoalescer.flush()
         if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
         windowObserver = nil
         cardClipArea?.chromeClipReaders.remove(self)
@@ -329,6 +336,15 @@ final class CEFHostView: NSView {
     func pagesNeedUpdate(force: Bool, geometryOnly: Bool = false) { // perf-hot: 0.05ms cef-geometry (every page, every motion frame)
         // A page parked away comes back when its view does (`CEFLayerHosting.isParkedAway`): its geometry no fork reads.
         if layerHosting.isParkedAway { layerHosting.placementChanged() }
+        // A page the fork last read hidden that is still hidden has nothing new, whatever moved: a hidden workspace's
+        // pages stay in the window (`WindowRootView.withdraw`) and hear every motion frame of the shown one. Without
+        // this each built its whole key per frame, so a 9-pane divider drag cost O(pages of every workspace)
+        // (instant-splits: s9-browser-w30 divider_drag 1520 ms against 820 ms at w1). Shown again, the key it last
+        // read (hidden) differs and it works out its geometry in full.
+        if !force, readPlacement?.hidden == true, readGeometry?.hidden == true, isHiddenOrHasHiddenAncestor {
+            Self.trackerStats.geometrySkips += 1
+            return
+        }
         let key = PlacementKey(of: self)
         if geometryOnly, !force, readGeometry != nil, key == readPlacement {
             Self.trackerStats.geometrySkips += 1
@@ -361,6 +377,7 @@ final class CEFHostView: NSView {
         var windowOcclusion: [CGRect]
 
         init(of view: CEFHostView) {
+            CEFHostView.trackerStats.placementKeys += 1
             let window = view.window
             let inWindow = view.convert(view.bounds, to: nil)
             self.inWindow = inWindow
@@ -377,25 +394,9 @@ final class CEFHostView: NSView {
     }
 
     /// The ``PlacementKey`` of the geometry the fork last read (or was told); nil when unknown.
-    private var readPlacement: PlacementKey?
+    var readPlacement: PlacementKey?
 
-    /// Tells the tracker about moves AppKit does not report (layer
-    /// transforms, manual frame animation in an ancestor).
-    func postGeometryChange() { // perf-hot: 0.2ms cef-geometry (each post makes the fork re-place one page window)
-        // A drag's first move of this page detaches its window before the fork re-places it (``pageWillMoveInMotion()``).
-        // Only a post that comes with a move of the view in its window: a post for an occlusion or clip change moves nothing.
-        (superview as? CEFTabContentView)?.pageWillMoveInMotion(postedBy: self)
-        // Before the fork's update: a view now wholly outside its window detaches its page, so the fork never orders
-        // a page window in 100,000 points off the window (a window share of it then gets no frame).
-        layerHosting.placementChanged()
-        invalidateOcclusionMemo()
-        // Something the key does not see may have changed (an own occlusion, a direct post): the next frame builds in full.
-        readPlacement = nil
-        Self.trackerStats.geometryPosts += 1
-        NotificationCenter.default.post(name: CEFHostView.geometryDidChange, object: self)
-    }
-
-    private func invalidateOcclusionMemo() {
+    func invalidateOcclusionMemo() {
         occlusionMemo = nil
     }
 
@@ -448,7 +449,7 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     /// on: the page keeps the size it had when the slide began and lays out once at the landing
     /// (``holdPageForContentAreaMotion()``, ``paneMotionDidSettle()``). True from the slide's first layout to its landing.
     var pageSlideHold = false
-    /// The size the page took ahead of its pane's next layout commit, on an engine with no resize fence
+    /// The size the page took ahead of its pane's next layout commit, with the resize fence off
     /// (`CEFTabContentView+PaneCommit`); nil otherwise. The page holds it (``heldPageSize``) until this view takes a
     /// new size (the commit showed), the change goes, or its wait lets it go.
     var commitAheadSize: CGSize?
@@ -634,9 +635,9 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     /// the page's own background beside it. It lays out once when the drag lands. Only a plain page
     /// holds: a docked DevTools, a side panel or a device fit lay out as before.
     ///
-    /// With `dragResize` at `resizeSync` or `motion.frameOwner.pages` on (S5, fork API 27) the page lays out live instead,
-    /// and each page window over the pane (the page's, a docked DevTools') holds every app frame of the drag and its
-    /// landing for its frame at the new size, up to a bounded deadline (`CEFLayerHosting.paneResizeDrag`).
+    /// With `dragResize` at `resizeSync` or `motion.frameOwner.pages` on (S5, fork API 27) the page lays out live
+    /// and trails its pane: a page window over the pane (the page's, a docked DevTools') waits for its frame at the new
+    /// size only when `CMUX_CEF_DRAG_RESIZE_SYNC_MS` gives it a deadline (`CEFLayerHosting.paneResizeDrag`).
     func paneResizeGestureDidChange(active: Bool) {
         guard active else {
             endPageSync(.drag)

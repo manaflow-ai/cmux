@@ -404,7 +404,7 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         session.chatsError = "acpmux channel closed"
         session.daemonError = "list-workspaces reply is not an object"
         live.phaseChanged(session)
-        #expect(store.macLinkStatus["m1"] == nil, "a connected Mac says nothing in its header")
+        #expect(store.macLinkStatus["m1"] == "Connected")
         #expect(store.macLinkDiagnostics["m1"]?.contains("acpmux channel closed") == true)
         #expect(store.macLinkDiagnostics["m1"]?.contains("list-workspaces reply is not an object") == true)
 
@@ -453,9 +453,8 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
     }
 
     /// Leo, 2026-11-27: "Hidden-error changes keep Retry tested." and "When connection text is hidden, a test
-    /// still checks that a long outage shows Retry or Reconnect." A redial says nothing (no "Reconnecting", the
-    /// header line stays empty, past the quiet bound too: #53778, #57933), so a link that stays down must still
-    /// reach a state with Retry: the Mac's view says "Not responding" and offers Retry, and its terminals
+    /// still checks that a long outage shows Retry or Reconnect." A redial's header line says only
+    /// "Reconnecting…", so a link that stays down must still reach a state with Retry: the Mac's view says "Not responding" and offers Retry, and its terminals
     /// say offline. A change that hides more text and drops that step fails here. (What Retry then does:
     /// ``bannerRetryRedialsTheFocusedMacAndKeepsErrorsInDiagnostics``.)
     @Test func aLongOutageWithNoConnectionTextStillOffersRetry() async throws {
@@ -482,7 +481,7 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
             return
         }
         live.phaseChanged(session)
-        #expect(store.macLinkStatus["m1"] == nil, "a redial says nothing")
+        #expect(store.macLinkStatus["m1"] == "Reconnecting…", "a redial says only that it reconnects")
         #expect(store.macConnection["m1"] == .connecting)
         #expect(!store.macReachability(mac).offersRetry, "a blip offers no Retry")
         #expect(!session.terminalsOffline)
@@ -490,13 +489,13 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         // A minute later, still redialing: far past every bound (the quiet bound, the stall's twice that).
         session.outage.foregrounded(at: ContinuousClock.now - .seconds(60))
         live.phaseChanged(session)
-        #expect(store.macLinkStatus["m1"] == nil, "the connection text stays hidden")
+        #expect(store.macLinkStatus["m1"] == "Reconnecting…", "the header line stays Reconnecting…")
         #expect(store.macConnection["m1"] == .failed(LiveCoordinator.stalledLine))
         #expect(store.macFailure["m1"] == .hostUnreachable)
         let reach = store.macReachability(mac)
         #expect(reach == .noAnswer(listedOnline: true, lastSeenAt: nil))
         #expect(reach.offersRetry, "a long outage offers Retry")
-        #expect(reach.shortStatus == "Not responding")
+        #expect(reach.statusText(now: Date()) == "Online · Didn't answer")
         #expect(session.terminalsOffline, "its terminals say offline (their Reconnect)")
         dialer.setUnreachable("m1", false)
     }
@@ -524,10 +523,6 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         // Publish the waiting phase synchronously: link observation otherwise
         // runs after this MainActor test yields, which would test the fallback.
         live.phaseChanged(first)
-        // #49567 holds a "Reconnecting" banner for the quiet bound (QuietStatusGate.threshold,
-        // 10 s) on purpose: nothing shows yet. Put it on screen as the bound's end does.
-        #expect(live.banner == nil, "a reconnect inside the quiet bound shows nothing (#49567)")
-        live.bannerHold.show(.reconnecting(to: "Aziz's MacBook Pro", identity: "m1"))
         try #require(live.banner?.identity == "m1")
         // The displayed banner still belongs to m1 when focus moves to m2.
         live.focusedMacID = "m2"

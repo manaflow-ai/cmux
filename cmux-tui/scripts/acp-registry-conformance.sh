@@ -25,7 +25,9 @@ per_agent=${ACP_CONFORMANCE_AGENT_TIMEOUT:-600}
 commit=$(git -C "$here" rev-parse HEAD)
 
 if [ "$#" -eq 0 ]; then
-  mapfile -t ids < <(python3 -I -c 'import json,sys; print("\n".join(a["id"] for a in json.load(open(sys.argv[1]))["agents"]))' "$registry")
+  # A read loop, not mapfile: macOS /bin/bash 3.2 has none.
+  ids=()
+  while IFS= read -r id; do ids+=("$id"); done < <(python3 -I -c 'import json,sys; print("\n".join(a["id"] for a in json.load(open(sys.argv[1]))["agents"]))' "$registry")
 else
   ids=("$@")
 fi
@@ -44,6 +46,14 @@ fi
 # Build once; each agent's run then reuses it.
 (cd "$here" && cargo test --locked -p acpmux --lib --no-run) >"$out/build.log" 2>&1
 build=$?
+# A failed build fails every case alike ("the cmux build failed"), and build.log is not kept by the workflow, so
+# its cause goes to stderr, where the CI log shows it (matrix run 46242383520: 184 of 184 failed at 6b98fb31c222
+# with no reason anywhere in the run).
+if [ "$build" -ne 0 ]; then
+  echo "the cmux build failed (exit $build); the end of $out/build.log:" >&2
+  grep -E '^(error|warning: unused)|^ *--> ' "$out/build.log" | head -40 >&2
+  tail -n 40 "$out/build.log" >&2
+fi
 
 for id in "${ids[@]}"; do
   log="$out/$id.log"

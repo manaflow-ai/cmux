@@ -846,27 +846,22 @@ test("a next-step answer whose label wraps reserves its lines", () => {
 
 // A tagged ask's card is the same in every pane (NextStepCard.tsx), so one estimate holds; its recap,
 // a cut question's Show more, the recap box alone and the answered card are each reserved as drawn.
-test("a next-step card reserves its recap, Show more, the recap box alone and its answered form", () => {
+test("a next-step card reserves Show more and its answered form, and a card with no question nothing", () => {
   const row = (ask: object, extra: object = {}) =>
     ({ id: "next", version: 1, at: 0, kind: "nextStep", nextStep: { ask, ...extra } }) as unknown as AcpmuxRow;
   const height = (r: AcpmuxRow, width = 480) => layoutConversation([r], width).heights[0]!;
   const base = { tag: "wrap_up", question: "Ship it?", options: [{ label: "Yes" }, { label: "Not now" }] };
-  const recap = "Moved the composer settings into one page and kept every key.";
-  // The recap: 2 px over it, its line, 8 px under it.
-  expect(height(row({ ...base, recap }))).toBeCloseTo(height(row(base)) + 2 + 18 + 8);
   // A question past 8 lines adds Show more: its 14 px caption line, 4 px tucked up, 8 px under.
   const long = "word ".repeat(400);
   const longer = "word ".repeat(800);
   expect(height(row({ ...base, question: longer }))).toBe(height(row({ ...base, question: long })));
   expect(height(row({ ...base, question: long })) - height(row(base))).toBeCloseTo(7 * 20 + -4 + 14 + 8);
-  // The recap alone: its box, 12 px over and under and the hairline, no card.
-  const alone = height(row({ tag: "wrap_up", recap, question: "", options: [] }));
-  expect(alone).toBeLessThan(height(row(base)));
+  // No question: the card draws nothing (NextStepCard.tsx), so it reserves less than a card.
+  expect(height(row({ tag: "wrap_up", question: "", options: [] }))).toBeLessThan(height(row(base)));
   // Answered: 12 px over and under, the question, 2 px, the answer, all on body lines.
   const answered = height(row(base, { answer: "Yes" }));
   const superseded = height(row(base, { superseded: true }));
   expect(answered - superseded).toBeCloseTo(2 + 18);
-  expect(height(row({ ...base, recap }, { answer: "Yes" })) - answered).toBeCloseTo(18 + 16);
 });
 
 test("narrow permission action rows and two-line commands reserve their extra height", () => {
@@ -991,8 +986,8 @@ test("placed attachments wrap to a new line only when the line is full", () => {
 });
 
 // The strip attachment view (composerSettings.ts `attachmentView`) draws a placed prompt's
-// attachments in a row above its bubble and leaves the bubble its text (UserBubble.tsx); a placed
-// prompt's unmarked attachment draws in that row in the inline view too. The estimate measures that
+// attachments in a row above its bubble and leaves the bubble its text (UserBubble.tsx); the inline
+// view draws none there (#61287). The estimate measures that
 // row and a bubble of the text alone, so the row does not shift when it mounts. At 1543d956 every
 // such prompt was estimated as if each attachment sat on its text's line.
 test("a strip prompt is estimated as its attachment row over a bubble of its text", () => {

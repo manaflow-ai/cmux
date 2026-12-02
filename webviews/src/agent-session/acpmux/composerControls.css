@@ -93,7 +93,7 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--ds-space-fixed-3);
 }
 .acpmux-effort-slider-head .ui-menu-group-label {
   padding-inline: 0;
@@ -108,7 +108,7 @@
   letter-spacing: var(--text-control--letter-spacing);
 }
 .acpmux-effort-slider .acpmux-effort-track {
-  margin-top: 8px;
+  margin-top: var(--ds-space-fixed-2);
 }
 /* The menu keeps a row's highlight when focus moves to the slider (a keyboard open, Up from the
    first speed row): one focus at a time, so a row reads highlighted only while it has focus. */
@@ -120,7 +120,7 @@
   --acpmux-effort-inset: 0px;
   position: relative;
   height: calc(23.5px * var(--cmux-interface-scale, 1));
-  margin-top: calc(12px * var(--cmux-interface-scale, 1));
+  margin-top: calc(var(--ds-space-fixed-3) * var(--cmux-interface-scale, 1));
   border-radius: 12px;
   background: color-mix(in srgb, var(--agent-text) 14%, transparent);
   animation: acpmux-effort-track-in var(--cmux-motion-standard) cubic-bezier(0.2, 0, 0, 1) both;
@@ -196,7 +196,7 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  column-gap: 8px;
+  column-gap: var(--ds-space-fixed-2);
   margin-top: 6px;
   direction: ltr;
   font-size: var(--text-detail);
@@ -264,9 +264,9 @@
   width: auto;
   height: 28px;
   min-width: 0;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   padding: 0 6px 0 8px;
-  color: var(--agent-muted);
+  color: var(--acpmux-chip-ink, var(--agent-muted));
 }
 .acpmux-options .acpmux-picker-button[aria-expanded="true"],
 .acpmux-options .acpmux-picker-button:hover { color: var(--agent-text); }

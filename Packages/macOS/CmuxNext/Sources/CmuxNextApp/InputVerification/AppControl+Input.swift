@@ -63,7 +63,7 @@ extension AppControl {
                 return await DebugHomeAPI.handle(call.params, services: services)
             }.withDeadline(.fixed(.seconds(30))),
             .mainActor("debug.home.sidebar_fixture") { [weak services] call in .value(services.map { DebugHomeSidebarFixture.handle(call.params, services: $0) } ?? .null) },
-            .mainActor("debug.scale_fixture") { [weak services] call in .value(JSONValue(foundation: SidebarScaleFixture.handle(json: (try? JSONEncoder().encode(call.params)) ?? Data(), localHost: services?.agentTabs.localHost, workspaces: services?.daemon.store.workspaces ?? [])) ?? .null) }, // main-actor-ok: DEBUG bench fixture (scripts/cmux-next/scale-fixture-bench.py)
+            .mainActor("debug.scale_fixture") { [weak services] call in .value(JSONValue(foundation: SidebarScaleFixture.handle(.init(chiefs: call.params["chiefs"]?.intValue, sessions: call.params["sessions"]?.arrayValue?.compactMap(\.stringValue), tick: call.params["tick"]?.intValue, clear: call.params["clear"]?.boolValue), localHost: services?.agentTabs.localHost, workspaces: services?.daemon.store.workspaces ?? [])) ?? .null) }, // DEBUG bench fixture (scripts/cmux-next/scale-fixture-bench.py)
             // Fixture Chief subagents under the sidebar's top Chief row (captures of their rows).
             .mainActor("debug.chief.subagent_fixture") { call in .value(.number(Double((try? AgentLaneStore.chief.applyDebugChiefSubagents(json: JSONEncoder().encode(call.params))) ?? -1))) }, // main-actor-ok: DEBUG fixture params, a few rows
             .mainActor("debug.tab_drag") { [weak services] _ in .value(services.map { DebugTabDrag.report(services: $0) } ?? .null) },
@@ -97,17 +97,16 @@ extension AppControl {
         return .object(fields)
     }
 
-    /// Params: `last` (entries, default 200), `clear`, `marker` (appends a
-    /// marker entry first).
-    private static func journal(_ params: [String: JSONValue]) -> JSONValue {
-        let journal = InputJournal.shared
+    /// Params: `last` (entries, default 200), `clear`, `marker` (appends a marker entry first).
+    /// An entry the encoder refuses comes back as `{seq, window, encodeError}`, never as a null page.
+    static func journal(_ params: [String: JSONValue], in journal: InputJournal = .shared) -> JSONValue {
         if let marker = params["marker"]?.stringValue { journal.append(window: nil, .marker(marker)) }
         if params["clear"]?.boolValue == true { journal.clear() }
         let last = params["last"]?.intValue ?? 200
-        return .object([
-            "stats": encode(journal.stats),
-            "entries": encode(journal.entries(last: last)),
-        ])
+        let entries = JSONValue.array(encodingEach: journal.entries(last: last), with: DesyncReport.encoder) { entry, error in
+            ["seq": .number(Double(entry.seq)), "window": entry.window.map(JSONValue.string) ?? .null, "encodeError": .string("\(error)")]
+        }
+        return .object(["stats": encode(journal.stats), "entries": entries])
     }
 
     static func encode(_ value: some Encodable) -> JSONValue {

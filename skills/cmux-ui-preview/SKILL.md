@@ -19,6 +19,22 @@ Start the live mode for the surface (details in the `cmux-live` skill):
 | Rust (cmux-tui, acpmux) | `cmux live start --rust --build-host HOST`; a merged commit: `scripts/cmux-next/hot-apply.py apply SHA` |
 | Swift edits inside function bodies | `cmux live start --swift` (live code) |
 | A copy of the person's NIGHTLY with your web or daemon change | `cmux app try .` |
+| Swift view changes no hot-swap takes (new views, layout, a new type) | the tiny shell build below, not the app build |
+
+Prefer, in order: hot-swap (`cmux live start --swift`, web hot reload) > a tiny UI shell build > a full app
+build. The tiny build compiles one host of `Prototypes/UiLayerHost` (never the app) and shoots its scene in
+light and dark on a fleet Mac:
+
+```bash
+cmux-ci run --class light --display --script scripts/ci/ui-shell-shoot.sh --ref SHA \
+  --arg=--scene --arg=tabs --arg=--appearance --arg=light,dark \
+  --artifact Prototypes/UiLayerHost/.build/ui-shell-shoot.tar
+```
+
+It writes `SCENE[-VARIANT]-light.png`, `-dark.png` and `receipt.json` (`build_s`, `shoot_s`). Scenes and their
+variants: `python3 scripts/cmux-next/check-ui-shell-scenes.py --json` here, or `--list` to the script. A
+scene a change needs that no host draws: add a `UiShellScene` in that host and to the tables in
+`scripts/cmux-next/ui-preview-worker.py` (`check-ui-shell-scenes.py` fails a mismatch).
 
 Then open the page in a cmux browser tab from your chat (the `cmux-browser` skill):
 
@@ -54,14 +70,15 @@ replies to show progress; the card already shows it.
 
 ## 4. At turn end: say how to try it
 
-End with `wrap_up` (its actions are plain strings). Put the exact command in the recap:
+End your answer with the exact command to try it (the chat does not draw a wrap-up's recap):
 `cmux app try <PR>` (a copy of the person's NIGHTLY with the change swapped in) or, for a web-only
 change, `cmux customize use pr:N` (undo: `cmux customize library off pr-N`; the `cmux-hot-loop`
-skill lists the branch, commit and working-copy forms). When you want their answer, ask:
+skill lists the branch, commit and working-copy forms). When you want their answer, ask with
+`wrap_up` (its actions are plain strings):
 
 ```json
 {
-  "recap": "The sidebar rows are 4 px tighter; the turn's card shows before and after. Try it: cmux app try 123.",
+  "recap": "Sidebar rows 4 px tighter.",
   "ask": "Keep the tighter sidebar?",
   "actions": ["Keep it", "Not now"]
 }

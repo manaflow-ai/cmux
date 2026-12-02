@@ -7,6 +7,8 @@ use cmux_cloud_api::session::checked_session;
 
 const VM: &str = "vm_abcdefghij0123456789";
 const TOKEN: &str = "fs-identity-token-0123456789";
+/// The cmux API origin a session is minted from (what `Scope::origin` gives).
+const API: &str = "https://api.cmux.example";
 
 fn strings(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| (*w).to_owned()).collect()
@@ -340,7 +342,7 @@ fn the_token_goes_only_to_the_providers_api_for_the_asked_machine() {
         "http://127.0.0.1:9",
         "https://localhost",
     ] {
-        assert!(checked_session(session(ok), VM, "cred").is_ok(), "{ok}");
+        assert!(checked_session(session(ok), VM, "cred", API).is_ok(), "{ok}");
     }
     for bad in [
         "https://evil.example",
@@ -352,12 +354,34 @@ fn the_token_goes_only_to_the_providers_api_for_the_asked_machine() {
         "https://api.freestyle.sh/v5",
         "http://10.0.0.1",
     ] {
-        assert!(checked_session(session(bad), VM, "cred").is_err(), "{bad}");
+        assert!(checked_session(session(bad), VM, "cred", API).is_err(), "{bad}");
+    }
+    // The cmux API that minted the session (it already holds the credential) is a provider API
+    // too, over https only and at exactly its origin.
+    for ok in
+        ["https://api.cmux.example", "https://api.cmux.example/", "https://API.cmux.example:443"]
+    {
+        assert!(checked_session(session(ok), VM, "cred", API).is_ok(), "{ok}");
+    }
+    for bad in [
+        "http://api.cmux.example",
+        "https://api.cmux.example:8443",
+        "https://other.cmux.example",
+        "https://api.cmux.example.evil.example",
+        "https://api.cmux.example/v5",
+        "https://user:pw@api.cmux.example",
+    ] {
+        assert!(checked_session(session(bad), VM, "cred", API).is_err(), "{bad}");
     }
     // Another machine's session is refused.
     assert!(
-        checked_session(session("https://api.freestyle.sh"), "vm_zzzzzzzzzzzzzzzzzzzz", "cred")
-            .is_err()
+        checked_session(
+            session("https://api.freestyle.sh"),
+            "vm_zzzzzzzzzzzzzzzzzzzz",
+            "cred",
+            API
+        )
+        .is_err()
     );
 }
 
@@ -368,30 +392,40 @@ fn printed_fields_are_plain_and_never_carry_a_secret() {
         v[key] = value;
         serde_json::from_value::<Session>(v).unwrap()
     };
-    assert!(checked_session(with("vm_id", json!(TOKEN)), VM, "cred").is_err());
-    assert!(checked_session(with("vm_id", json!("a b")), VM, "cred").is_err());
-    assert!(checked_session(with("vm_id", json!("credential-x")), VM, "credential-x").is_err());
-    assert!(checked_session(with("linux_user", json!("Root")), VM, "cred").is_err());
+    assert!(checked_session(with("vm_id", json!(TOKEN)), VM, "cred", API).is_err());
+    assert!(checked_session(with("vm_id", json!("a b")), VM, "cred", API).is_err());
     assert!(
-        checked_session(with("ssh", json!({ "host": TOKEN, "user": "fsvm-1+cmux" })), VM, "cred")
-            .is_err()
+        checked_session(with("vm_id", json!("credential-x")), VM, "credential-x", API).is_err()
+    );
+    assert!(checked_session(with("linux_user", json!("Root")), VM, "cred", API).is_err());
+    assert!(
+        checked_session(
+            with("ssh", json!({ "host": TOKEN, "user": "fsvm-1+cmux" })),
+            VM,
+            "cred",
+            API
+        )
+        .is_err()
     );
     assert!(
         checked_session(
             with("ssh", json!({ "host": "beta-ssh.freestyle.sh", "user": TOKEN })),
             VM,
-            "cred"
+            "cred",
+            API
         )
         .is_err()
     );
-    assert!(checked_session(with("ssh", Value::Null), VM, "cred").is_ok());
-    assert!(checked_session(with("token", json!("")), VM, "cred").is_err());
+    assert!(checked_session(with("ssh", Value::Null), VM, "cred", API).is_ok());
+    assert!(checked_session(with("token", json!("")), VM, "cred", API).is_err());
     // The token is never the credential, and neither secret is in a printed field.
-    assert!(checked_session(with("token", json!("xx-cred-xx")), VM, "cred").is_err());
-    assert!(checked_session(with("token", json!(VM)), VM, "cred").is_err());
-    assert!(checked_session(with("token", json!("fsvm-1+cmux")), VM, "cred").is_err());
-    assert!(checked_session(with("token", json!("https://api.freestyle.sh")), VM, "cred").is_err());
-    assert!(checked_session(session("https://api.freestyle.sh"), VM, VM).is_err());
+    assert!(checked_session(with("token", json!("xx-cred-xx")), VM, "cred", API).is_err());
+    assert!(checked_session(with("token", json!(VM)), VM, "cred", API).is_err());
+    assert!(checked_session(with("token", json!("fsvm-1+cmux")), VM, "cred", API).is_err());
+    assert!(
+        checked_session(with("token", json!("https://api.freestyle.sh")), VM, "cred", API).is_err()
+    );
+    assert!(checked_session(session("https://api.freestyle.sh"), VM, VM, API).is_err());
 }
 
 #[test]
@@ -434,11 +468,15 @@ fn a_numeric_secret_in_the_expiry_is_refused() {
         serde_json::from_value::<Session>(json!({ "machine": VM, "vm_id": "fsvm-1", "linux_user": "cmux", "token": token, "expires_at": expires_at, "api_base_url": "https://api.freestyle.sh", "ssh": null })).unwrap()
     };
     // The credential 1800000000 is the printed expiry in seconds of 1800000000000 ms.
-    assert!(checked_session(with_expiry(1_800_000_000_000, TOKEN), VM, "1800000000").is_err());
+    assert!(checked_session(with_expiry(1_800_000_000_000, TOKEN), VM, "1800000000", API).is_err());
     // A numeric token in the expiry, in either unit.
-    assert!(checked_session(with_expiry(1_800_000_000_000, "1800000000000"), VM, "cred").is_err());
-    assert!(checked_session(with_expiry(1_800_000_000_000, "1800000000"), VM, "cred").is_err());
-    assert!(checked_session(with_expiry(1_800_000_000_000, TOKEN), VM, "cred").is_ok());
+    assert!(
+        checked_session(with_expiry(1_800_000_000_000, "1800000000000"), VM, "cred", API).is_err()
+    );
+    assert!(
+        checked_session(with_expiry(1_800_000_000_000, "1800000000"), VM, "cred", API).is_err()
+    );
+    assert!(checked_session(with_expiry(1_800_000_000_000, TOKEN), VM, "cred", API).is_ok());
 }
 
 #[test]
@@ -769,6 +807,40 @@ fn exec_without_an_api_or_credential_goes_through_the_app() {
     assert_eq!(app_exec(&with_api, none), None);
     let new = parse(&strings(&["create", "--target", machine])).unwrap();
     assert_eq!(app_exec(&new, none), None);
+}
+
+/// The cmux API the person names in `CMUX_CLOUD_API_URL` passes the egress gate in
+/// enforce mode; a host nobody named is still refused.
+#[test]
+fn the_named_cloud_api_passes_the_gate() {
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let host = "cloud-api-session-test.org";
+    assert!(cmux_egress::check(host, "test").is_err());
+    let command = parse(&strings(&["create", "--target", VM])).unwrap();
+    let env = |key: &str| match key {
+        API_ENV => Some(format!("https://{host}")),
+        TOKEN_ENV => Some("cred".to_owned()),
+        _ => None,
+    };
+    assert_eq!(resolve(&command, env).unwrap().0, "https://cloud-api-session-test.org");
+    assert!(cmux_egress::check(host, "test").is_ok());
+    assert!(cmux_egress::check("unrelated-cloud-api-session-test.org", "test").is_err());
+}
+
+/// A `CMUX_CLOUD_API_URL` the origin check refuses (plain http to a remote host) names
+/// nothing: its host stays refused by the egress gate.
+#[test]
+fn a_refused_cloud_api_names_nothing() {
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let host = "refused-cloud-api-session-test.org";
+    let command = parse(&strings(&["create", "--target", VM])).unwrap();
+    let env = |key: &str| match key {
+        API_ENV => Some(format!("http://{host}")),
+        TOKEN_ENV => Some("cred".to_owned()),
+        _ => None,
+    };
+    assert!(resolve(&command, env).is_err());
+    assert!(cmux_egress::check(host, "test").is_err());
 }
 
 /// Seeded secrets on the wire (cmux_egress::capture): the session mint and the machine-exec fallback

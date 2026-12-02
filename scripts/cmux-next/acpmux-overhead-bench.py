@@ -74,8 +74,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import collections
 import http.server
 import json
+import hashlib
+import hmac
 import os
 import re
 import shutil
@@ -87,6 +90,7 @@ import tempfile
 import threading
 import time
 import uuid
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 # ---------------------------------------------------------------- stand-in model
 
@@ -853,8 +857,16 @@ class Daemon:
         self.sock_path = os.path.join(home, "acpmux.sock")
         denv = dict(env, ACPMUX_HOME=home, ACPMUX_SOCKET=self.sock_path, **(extra_env or {}))
         self.log = open(os.path.join(home, "daemon.log"), "wb")
-        self.p = subprocess.Popen([binary, "daemon", "run"], env=denv, stdout=self.log, stderr=self.log,
-                                  stdin=subprocess.DEVNULL)
+        # The person key, as the app gives it (hub/person.rs): a pooled Claude Code goes only to a
+        # chat the person made (lifecycle.rs `shaped`, host_level::made_for_a_person), so a bench
+        # connection that never proves it is the person never takes one.
+        self.key = os.urandom(32).hex()
+        rd, wr = os.pipe()
+        os.write(wr, (self.key + "\n").encode())
+        os.close(wr)
+        self.p = subprocess.Popen([binary, "daemon", "run", "--person-key-fd", str(rd)], env=denv,
+                                  stdout=self.log, stderr=self.log, stdin=subprocess.DEVNULL, pass_fds=(rd,))
+        os.close(rd)
         deadline = time.monotonic() + 30
         while not os.path.exists(self.sock_path):
             if self.p.poll() is not None or time.monotonic() > deadline:
@@ -865,6 +877,11 @@ class Daemon:
         self.s = s
         self.io = Lines(s.makefile("rb"), SockFile(s))
         self.next = 100
+        _, init = self.request("initialize", {"protocolVersion": 1})
+        ch = init["_meta"]["acpmux"]["personChallenge"]
+        msg = b"acpmux-person-v1\0unix\0" + ch["nonce"].encode() + b"\0" + ch["connection"].encode()
+        proof = hmac.new(bytes.fromhex(self.key), msg, hashlib.sha256).hexdigest()
+        self.request("_acpmux/person_prove", {"proof": proof}, timeout=30)
 
     def request(self, method, params, timeout=60.0):
         self.next += 1
@@ -895,6 +912,11 @@ def via_acpmux(daemon: Daemon, harness, cwd):
                                                                       **model_meta(harness)}}})
     sid = r["sessionId"]
     out = {"ready": ms(t0, t_ready)}
+    # How session/new got its agent (`create_marks.rs`): `startPool` names a warm pooled agent
+    # it took (a spare, a hint), `startPoolWhy` the pool rule a cold start failed. The parity
+    # gate's cold-start delta reads differently with and without the spare, so each row says.
+    marks = ((r.get("_meta") or {}).get("acpmux") or {}) if isinstance(r, dict) else {}
+    out["start_pool"] = marks.get("startPool") or "cold:" + str(marks.get("startPoolWhy") or "-")
     io = daemon.io
     try:
         daemon.next += 1
@@ -1318,7 +1340,7 @@ def procs_main(args, daemon: Daemon, env, scratch):
 
 PREWARM_METRICS = ["ready", "first", "end", "warm_start", "pool_hit"]
 METRICS = ["ready", "first", "end", "warm_first", "warm_end", "tool_rt", "tool_end", "tool_calls", "tool_nice",
-           "tool_pri", "requests", "request_kb", "request_ktok"]
+           "tool_pri", "requests", "request_kb", "request_kb_each", "request_ktok"]
 
 
 def pct(xs, q):
@@ -1455,6 +1477,8 @@ def main():
             return (prewarm_main if args.mode == "prewarm" else hibernate_main)(args, daemon, scratch)
         finally:
             daemon.close()
+            if os.environ.get("BENCH_KEEP_LOG"):
+                shutil.copy(os.path.join(home, "daemon.log"), os.environ["BENCH_KEEP_LOG"])
             shutil.rmtree(scratch, ignore_errors=True)
     results = {}
     try:
@@ -1483,6 +1507,11 @@ def main():
                         # Model requests and KB this run sent (the turn, and any side request
                         # such as a title, made before the run ended).
                         r["requests"], r["request_kb"] = n1 - n0, round((b1 - b0) / 1024, 1)
+                        # KB per model request: what acpmux adds to each one (cmux tools, guidance),
+                        # independent of how many requests the run's turns make. request_kb sums
+                        # the run, so it grows with tool_calls (5 since #66544) at the same
+                        # per-request cost; the parity gate reads this one (cmux#65869).
+                        r["request_kb_each"] = round((b1 - b0) / 1024 / (n1 - n0), 1) if n1 > n0 else None
                         # Input tokens sent, estimated at 4 bytes per token of request JSON.
                         r["request_ktok"] = round((b1 - b0) / 4000, 1)
                     except Exception as e:  # noqa: BLE001: a bench reports and goes on
@@ -1503,9 +1532,14 @@ def main():
                                         else None) for m in METRICS}
             summary["errors"] = rows["errors"]
             summary["runs"] = {"raw": rows["raw"], "acpmux": rows["acpmux"]}
+            pools = collections.Counter(r.get("start_pool") or "?" for r in rows["acpmux"])
+            summary["start_pool"] = dict(pools)
+            print(f"ACPMUX-START-POOL {h} " + " ".join(f"{k}={v}" for k, v in sorted(pools.items())), flush=True)
             results[h] = summary
     finally:
         daemon.close()
+        if os.environ.get("BENCH_KEEP_LOG"):
+            shutil.copy(os.path.join(home, "daemon.log"), os.environ["BENCH_KEEP_LOG"])
     results["_stand_in_hits"] = stand.hits
     results["_meta"] = {"label": args.label, "acpmux": args.acpmux, "n": args.n,
                         "host": socket.gethostname(), "load": os.getloadavg()}
