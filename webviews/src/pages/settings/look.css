@@ -1083,12 +1083,12 @@
   }
 }
 
-/* Item-aligned select popups (Linear / Lab styling: concentric 10/4/6, matched 12px left & 30px right
-   edges with the trigger button so the menu opens flush over its trigger with zero width bloat). */
+/* Item-aligned select popups (Linear / Lab styling: concentric 10/4/6, matched 12px left & 16px
+   trailing icon centers so the chevron and checkmark land on the exact same pixel). */
 :root[data-settings-look="refined"] .ui-popup.ui-select-popup[data-item-aligned] {
   position: relative;
   top: var(--item-align-shift-y, 0px);
-  min-width: var(--anchor-width, 0px);
+  min-width: calc(var(--anchor-width, 0px) + 2px);
   height: var(--item-align-h, auto);
   max-height: var(--item-align-max-h, calc(100vh - 24px));
   overflow: hidden;
@@ -1194,14 +1194,15 @@
 :root[data-settings-look="refined"] .ui-popup.ui-select-popup[data-item-aligned] .ui-menu-item {
   min-height: 28px;
   padding-inline-start: 8px;
-  padding-inline-end: var(--look-px-26);
+  padding-inline-end: calc(var(--look-px-26) - 1px);
   font-size: var(--text-body);
   font-weight: 400;
-  letter-spacing: -0.008em;
+  letter-spacing: -0.005em;
 }
 
 :root[data-settings-look="refined"] .ui-popup.ui-select-popup[data-item-aligned] .ui-menu-item .ui-menu-check {
-  inset-inline-end: 8px;
+  width: 12px;
+  inset-inline-end: var(--look-px-6);
   color: var(--polish-ink);
   opacity: 0.72;
 }

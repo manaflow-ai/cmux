@@ -289,28 +289,16 @@ function DevicesBody({
               )}
               <RunError error={error} />
             </div>
-            {state.available && (
+            {state.available && state.signIn && (
               <div className="row-control accounts-buttons">
-                {state.signIn && (
-                  <Button
-                    type="button"
-                    variant="solid"
-                    className="button accounts-primary-btn"
-                    data-devices-action="signIn"
-                    onClick={() => void run({ action: "signIn" })}
-                  >
-                    {state.signIn}
-                  </Button>
-                )}
                 <Button
                   type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="accounts-sec-action"
-                  data-devices-action="refresh"
-                  onClick={() => void run({ action: "refresh" })}
+                  variant="solid"
+                  className="button accounts-primary-btn"
+                  data-devices-action="signIn"
+                  onClick={() => void run({ action: "signIn" })}
                 >
-                  {labels.refresh}
+                  {state.signIn}
                 </Button>
               </div>
             )}
@@ -323,16 +311,6 @@ function DevicesBody({
       <Status tone={state.status.tone}>
         <span data-devices-status="">{state.status.text}</span>
       </Status>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="accounts-sec-action"
-        data-devices-action="refresh"
-        onClick={() => void run({ action: "refresh" })}
-      >
-        {labels.refresh}
-      </Button>
     </div>
   );
 

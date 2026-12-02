@@ -60,25 +60,12 @@ export const AccountsSection = memo(function AccountsSection() {
 });
 
 function AccountsBody() {
-  const store = useStore();
   const accounts = useSettingsSelector(accountsOf)!;
   const signIn = useSettingsSignIn();
   return (
     <>
       <section className="group" data-card="cmux-account">
-        <div className="accounts-sec-head">
-          <h3 className="group-title">Account</h3>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="accounts-sec-action"
-            disabled={accounts.refreshing}
-            onClick={() => void store.runAccounts({ action: "refresh" })}
-          >
-            {accounts.refresh}
-          </Button>
-        </div>
+        <h3 className="group-title">Account</h3>
         <div className="rows">
           <CmuxAccountRow cmux={accounts.cmux} />
         </div>
