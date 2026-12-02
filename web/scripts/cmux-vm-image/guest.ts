@@ -156,7 +156,6 @@ export async function createVm(fs: Freestyle, ledger: Ledger, options: { name: s
 
 /**
  * Waits before each retry of a builder create the provider answered with a server error (HTTP 5xx).
- * Rolls 44172829602 and 46811592214 both failed before the app layer had a builder to run on.
  * Four attempts with 100 seconds of scheduled backoff.
  */
 export const CREATE_SERVER_ERROR_RETRY_DELAYS_MS: readonly number[] = [10_000, 30_000, 60_000];
