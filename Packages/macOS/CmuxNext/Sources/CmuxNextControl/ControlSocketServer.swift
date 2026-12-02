@@ -93,17 +93,24 @@ public final class ControlSocketServer: Sendable {
 
     struct ServerState {
         var listener: (any DispatchSourceRead)?
-        /// The listening socket `listener` reads (the health check polls it).
+        /// The listening socket that `listener` and `acceptWatch` read.
         var listenerHandle: ListenerDescriptor?
+        /// The stall watch on the listening socket (``acceptWatchFired(_:)``), on its own queue; it never accepts.
+        var acceptWatch: (any DispatchSourceRead)?
+        var acceptWatchSuspended = false
         var socketIdentity: (dev: dev_t, ino: ino_t)?
         /// The `flock`ed owner lock beside the socket (``ownerLockPath(for:)``), held from start to stop.
         var ownerLock: Int32?
         /// Another live server's socket found at the path and left there (logged once, probed once).
         var leftAlone: (dev: dev_t, ino: ino_t)?
-        /// Runs of the accept handler so far; the health check compares two readings.
+        /// Runs of the accept handler so far; the stall check compares two readings.
         var acceptRuns: UInt64 = 0
-        /// `acceptRuns` when the health check last found connections waiting (nil: none were).
-        var stallSuspect: UInt64?
+        /// While the listener is paused on an accept failure: when its retry is due (uptime nanoseconds).
+        var retryDue: UInt64?
+        /// A stall recovery queued on the accept queue that has not run yet (a blocked accept queue keeps it set).
+        var recoveryQueued = false
+        /// Stall faults seen; logged at 1, 2, 4, 8, ... so a stall that persists does not flood the log.
+        var stallFaults: UInt64 = 0
         var connections: [ControlConnectionID: ControlConnection] = [:]
         var nextConnection: UInt64 = 1
         /// Spacing of accept retries while descriptors are exhausted.
@@ -120,11 +127,11 @@ public final class ControlSocketServer: Sendable {
     private let acceptCall: AcceptCall
     let bindCall: BindCall
     private let acceptRetry = DemandTimer(owner: "ControlSocketServer.acceptRetry")
-    /// The listener health check (``checkHealth()``): rides another wake in its last 20 s.
-    private let health = DemandTimer(owner: "ControlSocketServer.health", early: .seconds(20))
-    /// Spacing of health checks while nothing looks wrong.
-    let healthInterval: Duration
-    /// How long waiting connections must see no accept before the check calls the listener stalled.
+    /// The stall watch's queue: never the accept queue, so a blocked accept queue is still seen.
+    private let watchQueue = DispatchQueue(label: "com.cmuxterm.next.control.accept-watch")
+    /// The stall watch's confirmation deadline (``acceptWatchFired(_:)``).
+    private let stallCheck = DemandTimer(owner: "ControlSocketServer.stallCheck")
+    /// How long a waiting connection may see no run of the accept handler before the listener counts as stalled.
     let stallConfirmation: Duration
     /// Puts the socket file back when something deletes it (``ControlSocketPathWatch``).
     private let pathWatch = Mutex<[ControlSocketPathWatch]>([])
@@ -134,13 +141,11 @@ public final class ControlSocketServer: Sendable {
     }
 
     init(configuration: Configuration, router: ControlRouter, accept: @escaping AcceptCall,
-         bind: @escaping BindCall = { Darwin.bind($0, $1, $2) },
-         healthInterval: Duration = .seconds(30), stallConfirmation: Duration = .seconds(1)) {
+         bind: @escaping BindCall = { Darwin.bind($0, $1, $2) }, stallConfirmation: Duration = .seconds(1)) {
         self.configuration = configuration
         self.router = router
         self.acceptCall = accept
         self.bindCall = bind
-        self.healthInterval = healthInterval
         self.stallConfirmation = stallConfirmation
     }
 
@@ -178,20 +183,32 @@ public final class ControlSocketServer: Sendable {
             throw error
         }
         let source = listener.source
+        let watch = makeAcceptWatch(listener.handle)
         state.withLock {
             $0.listener = source
             $0.listenerHandle = listener.handle
+            $0.acceptWatch = watch
+            $0.acceptWatchSuspended = false
             $0.socketIdentity = listener.identity
             $0.ownerLock = lock
             $0.leftAlone = nil
-            $0.stallSuspect = nil
+            $0.retryDue = nil
+            $0.recoveryQueued = false
         }
         router.setTransportInfo(socketPath: path, accessMode: configuration.accessMode.rawValue)
         source.resume()
-        scheduleHealthCheck(after: healthInterval)
-        var watches = [ControlSocketPathWatch(path: path, queue: acceptQueue, isCurrent: { [weak self] info in self?.isCurrentEntry(info) ?? true }) { [weak self] in
-            self?.restoreSocket() ?? true
-        }]
+        watch.resume()
+        var watches = [
+            ControlSocketPathWatch(path: path, queue: acceptQueue, isCurrent: { [weak self] info in self?.isCurrentEntry(info) ?? true }) { [weak self] in
+                self?.restoreSocket() ?? true
+            },
+        ]
+        if lock != nil {
+            // A regular file: the watch follows the entry itself, so it costs nothing until the file goes.
+            watches.append(ControlSocketPathWatch(path: Self.ownerLockPath(for: path), queue: acceptQueue) { [weak self] in
+                self?.renewOwnerLock() ?? true
+            })
+        }
         if let link = configuration.compatibilityLink {
             Self.makeLink(link, to: path)
             // The link yields to another app's live socket at its path: no /tmp watch for it.
@@ -229,37 +246,56 @@ public final class ControlSocketServer: Sendable {
         return (source, identity, handle)
     }
 
-    /// The accept source of `listener`: its cancel closes the descriptor unless a newer source took it over.
-    private func makeReadSource(_ listener: ListenerDescriptor) -> any DispatchSourceRead {
+    /// The accept source of `listener`, not yet resumed. Each read source on the descriptor holds it; the last
+    /// one's cancel closes it.
+    private func makeReadSource(_ listener: ListenerDescriptor, held: Bool = false) -> any DispatchSourceRead {
         let source = DispatchSource.makeReadSource(fileDescriptor: listener.value, queue: acceptQueue)
+        if !held { listener.hold() }
         source.setEventHandler { [weak self] in self?.acceptPending(listener: listener.value) }
-        source.setCancelHandler { if !listener.handedOver.load(ordering: .acquiring) { close(listener.value) } }
+        source.setCancelHandler { listener.release() }
         return source
     }
 
-    /// On `acceptQueue`, after a confirmed stall: a new read source for the same listening socket replaces the one
-    /// whose handler stopped running. The socket, its file and its waiting connections stay.
-    private func replaceAcceptSource(of listener: ListenerDescriptor) {
-        let handle = ListenerDescriptor(listener.value)
-        let fresh = makeReadSource(handle)
+    /// The stall watch of `listener`, not yet resumed: a second read source on the listening socket, on
+    /// `watchQueue`, that never accepts (``acceptWatchFired(_:)``).
+    private func makeAcceptWatch(_ listener: ListenerDescriptor) -> any DispatchSourceRead {
+        let source = DispatchSource.makeReadSource(fileDescriptor: listener.value, queue: watchQueue)
+        listener.hold()
+        // wakeup-allow: fires only when a connection arrives (with the accept source), then pauses until the check
+        source.setEventHandler { [weak self] in self?.acceptWatchFired(listener) }
+        source.setCancelHandler { listener.release() }
+        return source
+    }
+
+    /// On `acceptQueue`, after a confirmed stall: a new accept source for the same listening socket replaces the
+    /// one whose handler stopped running. The socket, its file and its waiting connections stay. False when the
+    /// server stopped or moved to another socket meanwhile.
+    private func replaceAcceptSource(of listener: ListenerDescriptor) -> Bool {
+        // Held under the lock while the server still serves it: the descriptor stays open for the new source.
+        let held = state.withLock { state -> Bool in
+            guard state.listener != nil, state.listenerHandle === listener else { return false }
+            listener.hold()
+            return true
+        }
+        guard held else { return false }
+        let fresh = makeReadSource(listener, held: true)
         let old: (any DispatchSourceRead)? = state.withLock { state in
             guard let old = state.listener, state.listenerHandle === listener else { return nil }
             if state.acceptSuspended { old.resume() }  // a suspended source never runs its cancel handler
             state.acceptSuspended = false
-            listener.handedOver.store(true, ordering: .releasing)
+            state.retryDue = nil
             fresh.resume()  // resumed before it is published: stop() may cancel it from another thread
             state.listener = fresh
-            state.listenerHandle = handle
             return old
         }
         guard let old else {
-            // Stopped or swapped meanwhile: the new source must not close a descriptor it never owned.
-            handle.handedOver.store(true, ordering: .releasing)
-            fresh.resume()  // cancel needs an active source
+            fresh.resume()  // cancel needs an active source; its cancel only gives back its hold
             fresh.cancel()
-            return
+            return false
         }
+        acceptRetry.cancel()
         old.cancel()
+        return true
     }
 
     /// Whether `info` (what is at the path) is this server's socket file, or (`orLeftAlone`) another live server's
@@ -290,7 +326,9 @@ public final class ControlSocketServer: Sendable {
         var info = stat()
         if lstat(path, &info) == 0 {
             if isCurrentEntry(info, orLeftAlone: false) { return true }
-            guard Self.isDeadSocket(path, info) else {
+            // Without the owner lock (it could not be made), a refused socket may be a live server's full backlog.
+            let ownsLock = state.withLock { $0.ownerLock != nil }
+            guard Self.isDeadSocket(path, info), ownsLock || !Self.isOwnerLockHeld(for: path) else {
                 let known = state.withLock { state -> Bool in
                     defer { state.leftAlone = (info.st_dev, info.st_ino) }
                     return state.leftAlone.map { $0.dev == info.st_dev && $0.ino == info.st_ino } ?? false
@@ -300,37 +338,83 @@ public final class ControlSocketServer: Sendable {
                 }
                 return true
             }
+            // Only the entry probed: a live socket renamed onto the path meanwhile stays.
+            var now = stat()
+            guard lstat(path, &now) == 0, now.st_dev == info.st_dev, now.st_ino == info.st_ino else { return false }
             controlSocketLog.error("control socket \(path, privacy: .public): a dead socket was put over the path; binding it again")
             unlink(path)
         } else if errno == ENOENT {
             controlSocketLog.error("control socket \(path, privacy: .public): the socket file is gone; binding it again")
         }
+        _ = renewOwnerLock()  // a cleaner that removed the socket may have removed its lock too
         guard let made = try? makeListener() else { return false }
         let (source, identity, handle) = made
-        let old: (any DispatchSourceRead)? = state.withLock { state in
+        let watch = makeAcceptWatch(handle)
+        let old: (old: any DispatchSourceRead, watch: (any DispatchSourceRead)?)? = state.withLock { state in
             guard let old = state.listener else { return nil }  // stopped meanwhile
             if state.acceptSuspended { old.resume() }  // a suspended source never runs its cancel handler
+            if state.acceptWatchSuspended { state.acceptWatch?.resume() }
             state.acceptSuspended = false
             state.acceptBackoff.reset()
-            // Resumed before it is published: stop() may cancel it from another
+            // Resumed before they are published: stop() may cancel them from another
             // thread, and an inactive source must never be cancelled or released.
             source.resume()
+            watch.resume()
+            let oldWatch = state.acceptWatch
             state.listener = source
             state.listenerHandle = handle
+            state.acceptWatch = watch
+            state.acceptWatchSuspended = false
             state.socketIdentity = identity
             state.leftAlone = nil
-            state.stallSuspect = nil
-            return old
+            state.retryDue = nil
+            state.recoveryQueued = false
+            return (old, oldWatch)
         }
         guard let old else {
             source.resume()  // never resumed above; cancel needs an active source to close the fd
+            watch.resume()
             source.cancel()
+            watch.cancel()
             Self.unlinkIfOwn(configuration.path, identity)
             return true
         }
         acceptRetry.cancel()
         WakeupLedger.shared.record("ControlSocketServer.restore", reason: "socket file restored")
-        old.cancel()
+        old.old.cancel()
+        old.watch?.cancel()
+        return true
+    }
+
+    /// Takes the owner lock again when its file is gone or another file is at its path (a /tmp cleaner removes it
+    /// with the socket): the old lock is on an unlinked file no second server opens, so it no longer keeps one off
+    /// the path. Runs on `acceptQueue`. False when a new lock file could not be made (the watch backs off).
+    private func renewOwnerLock() -> Bool {
+        guard let current = state.withLock({ $0.listener == nil ? nil : $0.ownerLock }) else { return true }
+        let lockPath = Self.ownerLockPath(for: configuration.path)
+        var held = stat(), named = stat()
+        if fstat(current, &held) == 0, lstat(lockPath, &named) == 0, held.st_dev == named.st_dev, held.st_ino == named.st_ino {
+            return true
+        }
+        let fresh: Int32?
+        do {
+            fresh = try Self.takeOwnerLock(for: configuration.path)
+        } catch {
+            controlSocketLog.fault("control socket \(self.configuration.path, privacy: .public): another server took the owner lock while this one serves the path")
+            return true
+        }
+        guard let fresh else { return false }
+        let swapped = state.withLock { state -> Bool in
+            guard state.listener != nil, state.ownerLock == current else { return false }
+            state.ownerLock = fresh
+            return true
+        }
+        guard swapped else {
+            Self.releaseOwnerLock(fresh, for: configuration.path)
+            return true
+        }
+        close(current)
+        controlSocketLog.notice("control socket \(self.configuration.path, privacy: .public): the owner lock file was gone; taken again")
         return true
     }
 
@@ -346,27 +430,32 @@ public final class ControlSocketServer: Sendable {
     /// if it is still the one this server created.
     public func stop() {
         acceptRetry.cancel()
-        health.cancel()
+        stallCheck.cancel()
         pathWatch.withLock { watches in
             watches.forEach { $0.stop() }
             watches = []
         }
-        let (listener, identity, connections, lock) = state.withLock { state in
-            let result = (state.listener, state.socketIdentity, Array(state.connections.values), state.ownerLock)
+        let (listener, watch, identity, connections, lock) = state.withLock { state in
+            let result = (state.listener, state.acceptWatch, state.socketIdentity, Array(state.connections.values), state.ownerLock)
             // A suspended source never runs its cancel handler (the listener fd would leak).
             if state.acceptSuspended { state.listener?.resume() }
+            if state.acceptWatchSuspended { state.acceptWatch?.resume() }
             state.acceptSuspended = false
+            state.acceptWatchSuspended = false
             state.listener = nil
             state.listenerHandle = nil
+            state.acceptWatch = nil
             state.socketIdentity = nil
             state.ownerLock = nil
             state.leftAlone = nil
-            state.stallSuspect = nil
+            state.retryDue = nil
+            state.recoveryQueued = false
             state.connections = [:]
             return result
         }
         guard listener != nil || !connections.isEmpty || lock != nil else { return }
         listener?.cancel()
+        watch?.cancel()
         connections.forEach { $0.close() }
         Self.unlinkIfOwn(configuration.path, identity)
         // After the socket file: a server that takes the lock next finds the path free.
@@ -382,94 +471,121 @@ public final class ControlSocketServer: Sendable {
             state.acceptSuspended = true
             listener.suspend()
             let first = state.acceptBackoff.attempt == 0
-            return (state.acceptBackoff.next(), first)
+            let delay = state.acceptBackoff.next()
+            state.retryDue = Self.uptime() &+ Self.nanoseconds(delay)
+            return (delay, first)
         }
         guard let pause else { return }
-        let delay = pause.delay
+        let exhausted = code == EMFILE || code == ENFILE
         if pause.first {
             let reason = String(cString: strerror(code))
             controlSocketLog.error("control socket accept failed: \(reason, privacy: .public); accepting again with backoff")
         }
-        WakeupLedger.shared.record("ControlSocketServer.accept", reason: "descriptor exhaustion")
-        acceptRetry.schedule(after: delay) { [weak self] in self?.resumeAccepting() }
+        WakeupLedger.shared.record("ControlSocketServer.accept", reason: exhausted ? "descriptor exhaustion" : "accept failed")
+        acceptRetry.schedule(after: pause.delay) { [weak self] in self?.resumeAccepting() }
     }
 
     private func resumeAccepting() {
         state.withLock { state in
             guard state.acceptSuspended else { return }
             state.acceptSuspended = false
+            state.retryDue = nil
             state.listener?.resume()
         }
     }
 
-    // MARK: - Health
+    // MARK: - Stall watch
 
-    /// Runs ``checkHealth()`` on the accept queue after `delay`.
-    private func scheduleHealthCheck(after delay: Duration) {
-        let queue = acceptQueue
-        health.schedule(after: delay, reason: "listener health") { [weak self] in
-            queue.async { [weak self] in self?.checkHealth() }
+    /// On `watchQueue`: a connection arrived (the accept source saw it too). The watch pauses itself and, after
+    /// ``stallConfirmation``, checks that the accept handler ran (``checkAcceptStall(_:runsBefore:)``). No timer
+    /// runs while no connection arrives: an idle app gets no wakeup from it.
+    ///
+    /// Why (cmux NIGHTLY, 2026-12-02): its accept handler stopped running while the app ran. The listening socket
+    /// stayed open, 64 of 64 connections waited in its backlog, no thread ran on the accept queue, and every
+    /// connect was refused until the app quit.
+    private func acceptWatchFired(_ listener: ListenerDescriptor) {
+        let runs: UInt64? = state.withLock { state in
+            guard state.listenerHandle === listener, let watch = state.acceptWatch, !state.acceptWatchSuspended else { return nil }
+            state.acceptWatchSuspended = true
+            watch.suspend()
+            return state.acceptRuns
+        }
+        guard let runs else { return }
+        scheduleStallCheck(listener, runsBefore: runs, seen: false)
+    }
+
+    private func scheduleStallCheck(_ listener: ListenerDescriptor, runsBefore: UInt64, seen: Bool) {
+        let queue = watchQueue
+        stallCheck.schedule(after: stallConfirmation, reason: "accept stall check") { [weak self] in
+            queue.async { [weak self] in self?.checkAcceptStall(listener, runsBefore: runsBefore, seen: seen) }
         }
     }
 
-    /// The backstop for a listener that stops answering while the app runs (cmux NIGHTLY, 2026-12-02: its
-    /// accept handler stopped running, 64 of 64 connections waited in the backlog, and every connect was refused
-    /// until the app quit). Every ``healthInterval`` (riding another wake when one comes), on the accept queue:
-    /// - the socket file must still be this server's (a path event the watch missed): else ``restoreSocket()``;
-    /// - a listener paused on an accept failure must have its retry pending: else it accepts again;
-    /// - connections waiting in the backlog (one `poll`) must see the accept handler run within
-    ///   ``stallConfirmation``: else the check accepts them itself, and logs the stall with what it saw.
-    /// One `lstat` and one `poll` per check; the confirmation wake comes only while connections wait.
-    private func checkHealth() {
-        dispatchPrecondition(condition: .onQueue(acceptQueue))
-        guard isRunning else { return }
+    /// Counts a stall fault; true when this one is logged (the 1st, 2nd, 4th, 8th, ...).
+    private func shouldLogStallFault() -> Bool {
+        state.withLock { state in
+            state.stallFaults &+= 1
+            return state.stallFaults & (state.stallFaults &- 1) == 0
+        }
+    }
+
+    /// On `watchQueue`, ``stallConfirmation`` after a connection arrived. A listener paused past its retry's due
+    /// time accepts again; connections still waiting with no run of the accept handler since, at two checks in a
+    /// row (`seen`: the first one found them; a connection that arrived just before one check is not a stall), get
+    /// a new accept source on the same socket, which accepts them. Each case logs a fault. Then the watch listens
+    /// again.
+    private func checkAcceptStall(_ listener: ListenerDescriptor, runsBefore: UInt64, seen: Bool) {
         let path = configuration.path
-        // Another server's socket left at the path is looked at again here (it may have died since).
-        var info = stat()
-        if lstat(path, &info) == 0 {
-            if !isCurrentEntry(info, orLeftAlone: false) { _ = restoreSocket() }
-        } else if errno == ENOENT {
-            _ = restoreSocket()
+        let (current, suspended, retryDue, runs, recoveryQueued) = state.withLock {
+            ($0.listenerHandle === listener, $0.acceptSuspended, $0.retryDue, $0.acceptRuns, $0.recoveryQueued)
         }
-        let (listener, suspended, runs, suspect) = state.withLock {
-            ($0.listenerHandle, $0.acceptSuspended, $0.acceptRuns, $0.stallSuspect)
-        }
-        guard let listener else { return }  // stopped meanwhile
+        guard current else { return }  // stopped, or a new socket with its own watch
         if suspended {
-            if !acceptRetry.isScheduled {
-                controlSocketLog.fault("control socket \(path, privacy: .public): the listener stayed paused with no retry pending; accepting again")
+            // Paused on an accept failure: its retry resumes it. Past the retry's due time it was lost.
+            if let retryDue, Self.uptime() > retryDue &+ Self.nanoseconds(stallConfirmation) {
+                if shouldLogStallFault() { controlSocketLog.fault("control socket \(path, privacy: .public): the listener stayed paused past its retry; accepting again") }
                 resumeAccepting()
             }
-            scheduleHealthCheck(after: healthInterval)
-            return
+        } else if runs == runsBefore, Self.hasWaitingConnection(listener.value) {
+            if !seen {
+                scheduleStallCheck(listener, runsBefore: runsBefore, seen: true)
+                return  // the watch stays paused until the second check
+            }
+            if recoveryQueued {
+                if shouldLogStallFault() { controlSocketLog.fault("control socket \(path, privacy: .public): the accept queue is blocked; connections wait and the recovery has not run") }
+            } else {
+                if shouldLogStallFault() { controlSocketLog.fault("control socket \(path, privacy: .public): a connection waited \(self.stallConfirmation, privacy: .public) with no accept: the listener's read source stopped firing; a new one takes over") }
+                WakeupLedger.shared.record("ControlSocketServer.stallCheck", reason: "accept stalled")
+                state.withLock { $0.recoveryQueued = true }
+                acceptQueue.async { [weak self] in
+                    guard let self else { return }
+                    let replaced = self.replaceAcceptSource(of: listener)
+                    self.state.withLock { $0.recoveryQueued = false }
+                    if replaced { self.acceptPending(listener: listener.value) }
+                }
+            }
         }
-        guard Self.hasWaitingConnection(listener.value) else {
-            state.withLock { $0.stallSuspect = nil }
-            scheduleHealthCheck(after: healthInterval)
-            return
+        state.withLock { state in
+            guard state.listenerHandle === listener, state.acceptWatchSuspended else { return }
+            state.acceptWatchSuspended = false
+            state.acceptWatch?.resume()
         }
-        guard let suspect, suspect == runs else {
-            // Waiting now; a normal accept runs within milliseconds. Look again after the confirmation window.
-            state.withLock { $0.stallSuspect = runs }
-            scheduleHealthCheck(after: stallConfirmation)
-            return
-        }
-        controlSocketLog.fault("control socket \(path, privacy: .public): connections waited \(self.stallConfirmation, privacy: .public) with no accept: the listener's read source stopped firing; a new one takes over")
-        WakeupLedger.shared.record("ControlSocketServer.health", reason: "accept stalled")
-        state.withLock { $0.stallSuspect = nil }
-        replaceAcceptSource(of: listener)
-        acceptPending(listener: listener.value)
-        scheduleHealthCheck(after: healthInterval)
+    }
+
+    private static func uptime() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
+
+    private static func nanoseconds(_ duration: Duration) -> UInt64 {
+        let (seconds, attoseconds) = duration.components
+        guard seconds >= 0 else { return 0 }
+        return UInt64(clamping: seconds).multipliedReportingOverflow(by: 1_000_000_000).partialValue
+            &+ UInt64(clamping: attoseconds / 1_000_000_000)
     }
 
     #if DEBUG
-    /// Tests: the listener's read source stops firing without the server knowing, as cmux NIGHTLY's did on
-    /// 2026-12-02. The listening socket stays open and keeps queueing connections.
+    /// Tests: the listener's accept source stops firing without the server knowing, as cmux NIGHTLY's did on
+    /// 2026-12-02. The listening socket stays open (the stall watch holds it) and keeps queueing connections.
     func silenceAcceptSourceForTesting() {
-        state.withLock { state in
-            state.listenerHandle?.handedOver.store(true, ordering: .releasing)
-            state.listener?.cancel()
-        }
+        state.withLock { $0.listener?.cancel() }
     }
 
     /// Tests: the listener paused on an accept failure and its retry was lost.
@@ -477,6 +593,7 @@ public final class ControlSocketServer: Sendable {
         state.withLock { state in
             guard let listener = state.listener, !state.acceptSuspended else { return }
             state.acceptSuspended = true
+            state.retryDue = Self.uptime()
             listener.suspend()
         }
     }
@@ -590,12 +707,24 @@ public final class ControlSocketServer: Sendable {
     }
 }
 
-/// A listening descriptor and whether a newer read source took it over (then the old source's cancel leaves it open).
+/// A listening descriptor shared by the read sources on it (the accept source, the stall watch, an accept source
+/// that replaced a stalled one). Each source holds it from its creation to its cancel; the last cancel closes it,
+/// so no source ever reads a closed or reused descriptor.
 final class ListenerDescriptor: Sendable {
     let value: Int32
-    let handedOver = Atomic<Bool>(false)
+    private let holds = Mutex(0)
 
     init(_ value: Int32) { self.value = value }
+
+    func hold() { holds.withLock { $0 += 1 } }
+
+    func release() {
+        let last = holds.withLock { holds -> Bool in
+            holds -= 1
+            return holds == 0
+        }
+        if last { close(value) }
+    }
 }
 
 private let controlSocketLog = Logger(subsystem: "com.cmuxterm.app.next", category: "control-socket")
