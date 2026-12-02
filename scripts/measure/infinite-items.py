@@ -63,6 +63,7 @@ import threading
 import time
 
 IS_LINUX = sys.platform.startswith("linux")
+TRACE = os.environ.get("INFINITE_ITEMS_TRACE") == "1"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FAKE_AGENT = os.path.join(ROOT, "cmux-tui/crates/acpmux/tests/fake_agent.py")
 HARNESS = "bench-fake"
@@ -70,6 +71,11 @@ HARNESS = "bench-fake"
 
 def log(*parts):
     print(time.strftime("%H:%M:%S"), *parts, file=sys.stderr, flush=True)
+
+
+def trace(*parts):
+    if TRACE:
+        log("TRACE", *parts)
 
 
 # ------------------------------------------------------------------ processes
@@ -424,19 +430,24 @@ def wakers_read(proc, keep=(), timeout=60):
 
 def idle_window(top, seconds, disks):
     """Per-role totals: memory at the end, CPU and wakeups over `seconds` of nothing."""
+    trace("idle-window start", top, f"seconds={seconds}")
     tui_threads, pid_at = thread_detail(top.get("tui")), last_pid()
     try:
         with open(f"/proc/{top.get('tui')}/timers") as f:
             tui_timers = f.read().strip().replace("\n", " | ")[:600]
     except (OSError, TypeError):
         tui_timers = "-"
+    trace("idle-window before snapshot")
     before = snapshot(top)
+    trace("idle-window before snapshot done", f"processes={len(before)}")
     log_at = os.path.getsize(TUI_LOG[0]) if TUI_LOG and os.path.exists(TUI_LOG[0]) else None
     tracer = wakers_start(sorted(tui_threads), seconds)
     # The window itself only sleeps: a sampler reading the threads' /proc files would wake them (it did: the
     # output-store writer woke once per read). The futex states are read in a second window after this one.
     time.sleep(seconds)  # sleep-ok: the idle window itself, the span CPU and wakeups are measured over
+    trace("idle-window sleep done")
     after = snapshot(top)
+    trace("idle-window after snapshot done", f"processes={len(after)}")
     threads = thread_delta(tui_threads, thread_detail(top.get("tui")))
     woken_by = wakers_read(tracer, {int(t) for t in tui_threads})
     # The second window: each thread's futex state, read every 20 ms, and the wakes those reads make (INFINITE-SAMPLED
@@ -445,6 +456,7 @@ def idle_window(top, seconds, disks):
     syncer = busy_thread_states(top.get("tui"), ("sqlite-wal-sync", "mux-output-stor"), seconds, every=0.02,
                                 futexes=True)
     quiet = thread_delta(quiet_at, thread_detail(top.get("tui")))
+    trace("idle-window thread windows done")
     pids_made = last_pid() - pid_at
     commits, wakes, asked = {}, {}, set()
     if log_at is not None:
@@ -495,7 +507,9 @@ def idle_window(top, seconds, disks):
         # bootstrap host among a thousand per-tab hosts).
         by_pss = sorted(r.pop("by_pss"))
         if IS_LINUX:
+            trace("idle-window smaps start", r.get("cmds"), f"processes={r['count']}")
             r["smaps_kb"] = smaps_kinds(by_pss[len(by_pss) // 2][1])
+            trace("idle-window smaps done")
         r["cpu_pct"] = round(100 * r.pop("cpu_s") / seconds, 3)
         r["wakeups_per_s"] = round(r.pop("wakeups") / seconds, 2)
         r["thread_wakeups"] = dict(sorted(r.get("thread_wakeups", {}).items(), key=lambda kv: -kv[1])[:8])
