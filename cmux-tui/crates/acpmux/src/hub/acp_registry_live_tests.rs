@@ -122,9 +122,7 @@ fn session_new_case(
         }
         Some(Ok(_)) => (false, "answered with no sessionId".into()),
         Some(Err(mut error)) => {
-            if !crate::cli::harness_login::auth_methods(init).is_empty()
-                || session_sign_in(&mut error, harness)
-            {
+            if session_sign_in(&mut error, harness) {
                 let detail = if crate::cli::harness_login::auth_methods(init).is_empty() {
                     "asks for a login in its own words"
                 } else {
