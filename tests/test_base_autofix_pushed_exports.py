@@ -732,7 +732,8 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
         self.assertIn("steps.carrier.outputs.mac_busy != 'true'", step["if"])
         carrier = next(s for s in job["steps"] if s.get("id") == "carrier")
         self.assertEqual(carrier["env"]["GH_TOKEN"], step["env"]["GH_TOKEN"])
-        mint = next(s for s in job["steps"] if s.get("id") == "read-token")
+        # read-token joins a CI pool token and the routing App's mint (cmux#69728); the mint reads only.
+        mint = next(s for s in job["steps"] if s.get("id") == "read-token-mint")
         self.assertEqual(mint["with"]["permission-actions"], "read")
         self.assertTrue(step["continue-on-error"])
         self.assertIn("--wait 2700", step["run"])
