@@ -13,7 +13,9 @@ const MACHINE_MAIN = resolve(import.meta.dir, "../../../../apps/machine/src/main
  */
 export class LocalDriver implements MachineDriver {
   readonly name = "local";
-  readonly capabilities = { pause: true, snapshot: true, resize: false, exec: false };
+  readonly capabilities = { pause: true, snapshot: true, resize: true, exec: false };
+  /** A process has no fixed size, so a resize is only recorded (as the size at create is). */
+  readonly sizes = new Map<string, MachineSize>();
   private procs = new Map<string, ReturnType<typeof Bun.spawn>>();
   constructor(private readonly root: string) {
     mkdirSync(root, { recursive: true });
@@ -48,6 +50,7 @@ export class LocalDriver implements MachineDriver {
   async create(opts: { size: MachineSize; boot: MachineBoot; snapshot?: string }) {
     const providerId = newId("lm");
     if (opts.snapshot) cpSync(join(this.root, "_snapshots", opts.snapshot), this.home(providerId), { recursive: true });
+    this.sizes.set(providerId, opts.size);
     this.spawn(providerId, opts.boot);
     return { providerId };
   }
@@ -68,7 +71,16 @@ export class LocalDriver implements MachineDriver {
     return { snapshotId };
   }
 
+  async deleteSnapshot(snapshotId: string) {
+    rmSync(join(this.root, "_snapshots", snapshotId), { recursive: true, force: true });
+  }
+
+  async resize(providerId: string, size: MachineSize) {
+    this.sizes.set(providerId, size);
+  }
+
   async destroy(providerId: string) {
+    this.sizes.delete(providerId);
     const p = this.procs.get(providerId);
     if (p) {
       p.kill("SIGCONT");
