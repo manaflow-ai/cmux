@@ -1259,7 +1259,7 @@
         "key": "settings.group.links",
         "text": "Links"
       },
-      "note": "What each modified link click does (Chrome's defaults, except Command-click: layout.linkPlacement).",
+      "note": "What each modified link click does (Chrome's defaults).",
       "rows": [
         {
           "key": "browser.links.cmdClick",
@@ -1320,7 +1320,7 @@
               }
             }
           ],
-          "default": "linkPlacement",
+          "default": "backgroundTab",
           "keywords": [
             "link",
             "cmd",
