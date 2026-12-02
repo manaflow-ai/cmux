@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Spinner } from "./conversation/icons";
 
 /// The host's beat before its loading spinner shows (AgentPaneLoadingView.markDelay).
-import { PANE_MARK_DELAY_MS as LATE_MS } from "./paneLoadingTiming";
+const LATE_MS = 600;
 
 export function PaneLoadingMark({ label }: { label: string }) {
   const [late, setLate] = useState(false);
