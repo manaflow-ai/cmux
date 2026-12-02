@@ -80,9 +80,8 @@ function endSession(sessionId: string) {
   sessions.get(sessionId)?.close();
   sessions.delete(sessionId);
   if (index[sessionId] === null) return;
-  const known = sessionId in index;
   index[sessionId] = null;
-  if (known) writeFileSync(indexPath, JSON.stringify(index));
+  writeFileSync(indexPath, JSON.stringify(index));
 }
 const terms = new Map<string, { proc: ReturnType<typeof Bun.spawn> }>();
 

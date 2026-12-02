@@ -138,7 +138,7 @@ try {
   check("the session came back (resume or load)", of(seen, "resumed").some((e) => e.how !== "new"));
   check("the agent kept its context", /\bone\b/i.test(said(after)));
   th = app.control.getThread(t.id)!;
-  check("the thread's settings were applied again", th.options?.model === before?.model && th.options?.effort === before?.effort && th.options?.mode === before?.mode, `model ${th.options?.model} effort ${th.options?.effort} mode ${th.options?.mode}`);
+  check("the thread's settings were applied again", th.options?.model === before?.model && th.options?.effort === before?.effort && th.options?.mode === before?.mode, `model ${th.options?.model} effort ${th.options?.effort} mode ${th.options?.mode}; before the kill: model ${before?.model} effort ${before?.effort} mode ${before?.mode}`);
 
   // ---- queue and steer ----
   const base = turns();
