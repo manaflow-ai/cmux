@@ -35,7 +35,7 @@ fn the_default_lists_only_live_named_lanes_and_counts_the_rest() {
     let out = compact(&rows);
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines[0], "NAME       STATE    TURNS  AGE", "{out}");
-    assert_eq!(lines[1], "ao-cli-ls  running  3      5s", "{out}");
+    assert_eq!(lines[1], "ao-cli-ls  working  3      5s", "{out}");
     assert_eq!(
         lines[2],
         "6 more hidden (1 closed, 2 reviewers, 1 sub-sessions, 2 unnamed): acpmux ls --all"
@@ -47,7 +47,7 @@ fn the_default_lists_only_live_named_lanes_and_counts_the_rest() {
 fn all_lists_the_hidden_rows_and_a_filter_hides_none() {
     let rows = vec![lane("a"), with(lane("old"), json!({"status": "closed", "state": "closed"}))];
     let all = render(&rows, Some(&[]), View { all: true, wide: false }, false, NOW);
-    let old_row = |out: &str| out.lines().any(|l| l.starts_with("old ") && l.contains(" closed "));
+    let old_row = |out: &str| out.lines().any(|l| l.starts_with("old ") && l.contains(" done "));
     assert!(old_row(&all), "{all}");
     assert!(!all.contains("hidden"), "{all}");
     let filtered = render(&rows, Some(&[]), View::default(), true, NOW);
@@ -72,46 +72,50 @@ fn stuck_says_why_in_a_few_words() {
     let cases = [
         (json!({"pendingPermissions": 1}), "waiting", "permission"),
         (json!({"pendingPermissions": 2}), "waiting", "2 permissions"),
-        (json!({"state": "stuck", "stuckReason": "capacity"}), "stuck", "capacity"),
-        (json!({"state": "stuck", "stuckReason": "harness_unavailable"}), "stuck", "harness down"),
-        (json!({"state": "idle", "lane": {"state": "failed"}}), "idle", "failed turn"),
+        (json!({"state": "stuck", "stuckReason": "capacity"}), "working", "capacity"),
+        (
+            json!({"state": "stuck", "stuckReason": "harness_unavailable"}),
+            "working",
+            "harness down",
+        ),
+        (json!({"state": "idle", "lane": {"state": "failed"}}), "working", "failed turn"),
         // Paused: acpmux continues it by itself, and says when (`hub/pause_state.rs`).
         (
             json!({"state": "idle", "lane": {"state": "failed"},
                    "lastTurn": {"status": "failed", "errorText": "API Error: Repeated 529 Overloaded errors"},
                    "retry": {"attempt": 2, "of": 4, "reason": "capacity", "nextAt": 1_795_560_060_000_u64,
                              "promptId": "p", "turnId": "t"}}),
-            "idle",
+            "working",
             "paused: capacity, resumes 22:41Z",
         ),
         (
             json!({"rateLimitedUntil": 1_795_560_060_000_u64}),
-            "running",
+            "working",
             "paused: rate limit, resumes 22:41Z",
         ),
         // Stranded: failed, and nothing will continue it.
         (
             json!({"state": "idle", "status": "idle", "lane": {"state": "failed"},
                    "lastTurn": {"status": "failed", "errorText": "No space left on device (os error 28)"}}),
-            "idle",
+            "errored",
             "stranded: disk",
         ),
         (
             json!({"harnessSandboxFailed": NOW - 60_000, "harnessSandboxFailing": true}),
-            "running",
+            "errored",
             "harness sandbox",
         ),
         // A stalled turn or a question still shows while it fails.
         (
             json!({"harnessSandboxFailing": true,
                    "lane": {"state": "working", "stalledSince": NOW - 12 * 60_000}}),
-            "running",
+            "errored",
             "stalled 12m",
         ),
-        (json!({"harnessSandboxFailing": true, "lane": {"state": "input"}}), "running", "question"),
+        (json!({"harnessSandboxFailing": true, "lane": {"state": "input"}}), "errored", "question"),
         (
             json!({"lane": {"state": "working", "stalledSince": NOW - 12 * 60_000}}),
-            "running",
+            "working",
             "stalled 12m",
         ),
     ];

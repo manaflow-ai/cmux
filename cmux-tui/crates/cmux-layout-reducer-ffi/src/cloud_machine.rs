@@ -114,6 +114,19 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let request: Request = read(request)?;
             json!({"holds": rules::holds_connect(&request.machine, request.origin, request.app_link)})
         }
+        b"cloud_machine_saved_chat_next" => {
+            let reads: cmux_cloud_machine::saved_chat::Reads = read(request)?;
+            json!(cmux_cloud_machine::saved_chat::next(&reads))
+        }
+        b"cloud_machine_resume_dial" => {
+            #[derive(Deserialize)]
+            struct Request {
+                machine: Machine,
+                waiting: bool,
+            }
+            let request: Request = read(request)?;
+            json!(rules::resume_dial(&request.machine, request.waiting))
+        }
         b"cloud_machine_kept_for_pin" => {
             #[derive(Deserialize)]
             struct Request {
@@ -443,6 +456,21 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
                 "command": github_setup::command(&request.identity, request.app),
                 "timeoutMs": github_setup::TIMEOUT_MS,
             })
+        }
+        // A refusal of the exec while the machine is still coming up: the wait before Set Up asks
+        // again, or null to give up (`github_setup::retry_after_ms`).
+        b"cloud_model_github_setup_retry" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                code: String,
+                attempt: u32,
+                elapsed_ms: u64,
+            }
+            let request: Request = read(request)?;
+            let wait =
+                github_setup::retry_after_ms(&request.code, request.attempt, request.elapsed_ms);
+            json!({"retryAfterMs": wait})
         }
         b"cloud_model_github_setup_read" => {
             #[derive(Deserialize)]

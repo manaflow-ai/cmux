@@ -103,35 +103,23 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                                   retrying: false, macName: macTag)
     }
 
-    /// The connection chip over kept rows, the states Workspaces' banner uses
-    /// (``ConnectionBannerState``). Every state but a Mac known to be offline waits out the shared
-    /// quiet bound (``homeQuiet``): a retry or a redial that answers within it draws nothing over
-    /// the kept rows.
+    /// The connection toast over kept rows, the states Workspaces' toast uses (``ConnectionBannerState``).
     private var homeBanner: ConnectionBannerState? {
         guard let status = connectionStatus, feed.rows != nil else { return nil }
         let mac = macTag ?? String(localized: "your Mac")
-        if status.kind != .macOffline, !homeQuiet.isShown { return nil }
+        if status.isRetrying { return .reconnecting(to: mac, identity: homeMacID) }
         switch status.kind {
         case .macOffline: return .macOffline(mac, identity: homeMacID)
-        case .unreachable, .connecting: return ConnectionBannerState.connectionFailed.identified(homeMacID)
+        case .unreachable: return ConnectionBannerState.connectionFailed.identified(homeMacID)
         case .failed: return .refreshFailed(identity: homeMacID)
+        case .connecting: return .connecting(to: mac, identity: homeMacID)
         }
     }
 
-    /// Holds Home's quiet link states (connecting, can't reach, a failed read) for the shared bound
-    /// (``QuietStatusGate/threshold``) before anything is drawn for them.
-    ///
-    /// Leo, 2026-11-23: "i dont wanna see connecting to cosmic-gray... with the spinner, i want it
-    /// to just work."
-    @State private var homeQuiet = QuietStatusGate()
-
-    /// A connection state can occupy the list only before its first answer. A known empty list
-    /// keeps its own empty state with the same connection banner as a populated list.
-    /// A link that is still coming up draws no empty state until the quiet bound (``homeQuiet``);
-    /// a Mac known to be offline shows at once.
+    /// Workspaces' empty state stands in for the list (nothing kept to show, no search or filter).
+    /// A known empty list keeps its own empty state with the same connection banner as a populated list.
     private func showsProblemEmptyState(searching: Bool) -> Bool {
-        guard let status = connectionStatus, feed.rows == nil, !searching else { return false }
-        return status.kind == .macOffline || homeQuiet.isShown
+        connectionStatus != nil && feed.rows == nil && !searching
     }
 
     /// Home's list should be read again on its own: it is not live and there is something to dial
@@ -145,6 +133,21 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// list; returns once the read answers. Nothing new is drawn while it runs: the kept rows stay.
     private func retryHome() async {
         await HomeRetryAction(feed: feed, reconnect: reconnect).retry(macID: homeMacID, reconnectNeeded: homeIsOffline)
+    }
+
+    /// Pull to refresh (Workspaces' own, ``cmuxMobileListPullToRefresh``; the user, 2026-11-23:
+    /// "the Chiefs list should have swipe to refresh just like the Workspaces list does"): dials
+    /// the Mac again when its link is down, then reads the list again; the wheel turns until the
+    /// read answers.
+    private func pullToRefresh() async {
+        #if DEBUG
+        // The list rig's mock refresh (`CMUX_MOBILE_LIST_REFRESH_SECONDS`), as Workspaces' rig has.
+        if let seconds = ListStressSettings.shared.refreshSeconds {
+            try? await Task.sleep(for: .seconds(seconds))
+            return
+        }
+        #endif
+        await retryHome()
     }
 
     /// Under a Chief's name: where it runs ("Cloud", or the Mac's name), as the Mac's list tags each Chief.
@@ -408,17 +411,20 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                         .listRowBackground(CmuxMobileBackdrop.listRow)
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("home.note.problem")
+                } else {
+                    loadingNote(HomeConnectionStatus.connectingTitle(macName: macTag), identifier: "home.note.connecting")
                 }
             } else if !showsHomeProblem {
                 // Rows that exist but are still loading never show as an empty list.
                 switch listNote(searching: searching) {
+                case .connecting:
+                    loadingNote(String(localized: "Connecting to \(macTag ?? String(localized: "your Mac"))…"),
+                                identifier: "home.note.connecting")
                 case .loading:
                     // placeholder-ok: this account has no cached Home rows yet.
                     loadingNote(String(localized: "Loading conversations…"), identifier: "home.note.loading")
                         .placeholderBound("home.conversations.loading", .milliseconds(2000))
-                case .connecting, .none:
-                    // `.connecting` draws nothing (Leo, 2026-11-23: "i dont wanna see connecting to
-                    // cosmic-gray... with the spinner, i want it to just work."): the rows come with the link.
+                case .none:
                     EmptyView()
                 }
             }
@@ -458,6 +464,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(CmuxMobileBackdrop().ignoresSafeArea())
+        // Swipe down to refresh, as the Workspaces list (the user, 2026-11-23).
+        .cmuxMobileListPullToRefresh { await pullToRefresh() }
         // Kept rows show while the Mac's list loads, with no note over them (Leo, 2026-11-12:
         // "just show the cache"; 2026-11-24: "they dont need to know that it's updating before
         // they KNOW it's updating"); a list that cannot load says so past the quiet bound.
@@ -473,9 +481,6 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         // 2026-11-13: "reuse the toast strategy"). It takes its own room and covers no row; a
         // swipe hides it. No Retry on it: Home retries on its own. With nothing kept, the empty state says it instead.
         .cmuxMobileBanner(homeBanner)
-        .onChange(of: connectionStatus.map { $0.kind != .macOffline } ?? false, initial: true) { _, quiet in
-            homeQuiet.update(down: quiet)
-        }
         .onChange(of: connectionStatus?.kind, initial: true) { old, kind in
             // VoiceOver hears that Home is not live when it stops being live (also on arriving
             // with the Mac already away), not on each retry.
@@ -1144,8 +1149,7 @@ struct MacConversationScreen: View {
         Group {
             // One branch for the kept and the live session: the screen stays as it goes live.
             // A failed first open shows the conversation too (its title, what this phone kept and
-            // the composer), never a full-screen error; a normal reconnect says nothing over it, and
-            // only past the quiet bound is it marked not live (``MacConversationLoader``).
+            // the composer) under its bar's "Not connected" and Try Again, never a full-screen error.
             if let session = loader.session ?? shownKept {
                 ChiefConversationScreen(session: session)
             } else {

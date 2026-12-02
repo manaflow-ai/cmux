@@ -53,11 +53,9 @@ final class SidebarRegionView: NSView {
     /// A press the list's drag ended early (a cancel): it drags nothing more until its release.
     var docSpentPress: LayoutItemID?
     var contextMenuProvider: ((SidebarContextTarget) -> NSMenu?)?
-    /// The App's Pin/Unpin Workspace (`SidebarModel.workspacePin`) for a band region; a list block reads its list's.
+    /// The App's Pin/Unpin Workspace (`SidebarModel.workspacePin`, `workspaceSetPinned`) for a band region; a list block reads its list's.
     var workspacePin: (() -> (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)?)?
-    private var pinHook: (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)? {
-        docList?.model.workspacePin ?? workspacePin?()
-    }
+    var workspaceSetPinned: (() -> ((WorkspaceID, Bool) -> Void)?)?
     /// The App's Close Workspace for a band region's workspace rows (`SidebarIntent.close`); a list block sends its list's.
     var onCloseWorkspace: ((WorkspaceID) -> Void)?
     private func closeWorkspace(_ id: WorkspaceID) {
@@ -271,9 +269,15 @@ final class SidebarRegionView: NSView {
                                  labelWidths: labelWidths(content, width: width, meter: meter), appHeights: content.appHeights)
     }
 
-    private func place(_ view: NSView, _ frame: CGRect, new: Bool = false) {
+    /// `new`: the view enters the region in this change (`SidebarRegionEnterMotion`): at its slot at once, fading in
+    /// when the change animates; only views already shown move. `fades` false: an entering view shows at once (a drag's gap).
+    private func place(_ view: NSView, _ frame: CGRect, new: Bool = false, fades: Bool = true) {
         if springsFrames, !new { return SidebarDragSpring.move(view, to: frame) }
-        if animatesFrames, !new { view.animator().frame = frame } else if springsFrames { Motion.withoutAnimation { view.frame = frame } } else { view.frame = frame }
+        if new {
+            SidebarRegionEnterMotion.enter(view, at: frame, animated: animatesFrames && fades)
+            return
+        }
+        if animatesFrames { view.animator().frame = frame } else { view.frame = frame }
     }
 
     private func apply(_ content: Content) {
@@ -445,7 +449,7 @@ final class SidebarRegionView: NSView {
         view.setAccessibilityIdentifier("cmux.sidebar.item.\(id.rawValue)")
         view.activatesOnPress = item.ref.activatesOnPress
         view.isMovable = item.isMovable(in: section.id) // Home's and a pinned workspace's press never drags
-        place(view, row.frame, new: new)
+        place(view, row.frame, new: new, fades: id != SidebarListBlocks.gapID)
         if id == SidebarListBlocks.gapID { view.alphaValue = 0 } // a drag's gap: the slot the others make way for
         edit(view, id)
         return true
@@ -529,9 +533,10 @@ final class SidebarRegionView: NSView {
             guard let workspace = view?.info.workspace, let pin = self?.pinHook else { return nil }
             return pin.isPinned(workspace)
         }
+        // Its pin (`SidebarPinToggle`) and hover Unpin only unpin (Leo 2026-11-29: "you cant unpin right now").
         view.onUnpin = { [weak self, weak view] in
             guard let workspace = view?.info.workspace else { return }
-            self?.pinHook?.toggle(workspace)
+            self?.unpin(workspace)
         }
         return view
     }

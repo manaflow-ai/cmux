@@ -11,7 +11,8 @@ fix/repair/prevent these in the future".
 This gate judges the pull request's merge (HEAD) against each OLD ref: the base, and every Mac build still
 shipped, each item of the NEXT NIGHTLY and stable feeds (an app that has not relaunched into the newest NIGHTLY
 runs the one before it), when that commit is reachable. A missing ref is reported and skipped, never a pass that
-judged nothing: the base is always there.
+judged nothing: the base is always there. Under --channel-base a shipped build whose commit can't be resolved or
+fetched is a refusal instead: the channel holds rather than move unjudged against an app people run.
 
   1. new page, old relay: a method the page sends to open a chat (OPEN_PATH) that the old relay's
      policy.json does not list. The old relay refuses it and the chat never opens.
@@ -43,6 +44,9 @@ import sys
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cmux-next"))
+import git_batch  # noqa: E402  (scripts/cmux-next: one cat-file, one fetch for a partial clone's missing blobs)
+
 POLICY = "cmux-tui/crates/cmux-agent-pane-policy/policy.json"
 PARAMS_RS = "cmux-tui/crates/cmux-agent-pane-policy/src/params.rs"
 PAGE = "webviews/src/agent-session/"
@@ -56,6 +60,9 @@ SOURCE_COMMIT = re.compile(r"<cmux:sourceCommit[^>]*>\s*([0-9a-f]{40})\s*</cmux:
 STRICT = re.compile(r"deny_unknown_fields|additionalProperties\"?\s*:\s*false|\.strict\(\)")
 STRICT_PATHS = re.compile(r"^(cmux-tui/.*\.rs|webviews/src/.*\.(ts|tsx)|cmux-tui/spec/.*\.json)$")
 ESCAPE = "skew: strict"
+# A test or bench file decodes nothing a peer sends: its fixtures and detectors (cmux-api-compat's
+# tolerant_readers.rs) name `deny_unknown_fields` as text. Same set that ratchet skips.
+TEST_PATH = re.compile(r"(_tests\.rs|/tests\.rs|\.test\.tsx?|\.spec\.tsx?)$|/(tests|benches|__tests__)/")
 # A comment that names a strict decoder (prose about why a hello stays fixed) refuses nothing.
 COMMENT = re.compile(r"^\s*(//|/\*|\*)")
 
@@ -69,10 +76,43 @@ def show(ref: str, path: str) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
+QUOTES = "\"'`"
+_PAGES: dict[tuple[str, str], str] = {}
+_SHAS: dict[tuple[str, str], str] = {}  # (cwd, ref) -> commit, for one run: main() clears it (HEAD moves)
+
+
+def page_text(ref: str) -> str:
+    """Every file under PAGE at REF, read once per commit (one ls-tree, one cat-file), not one `git grep` per method.
+
+    The gate asks about each added and dropped method against the head, the base and every shipped build; one
+    `git grep` per question spawned hundreds of tree walks and held a loaded host's pre-push for 20+ minutes. A ref
+    that does not resolve reads as an empty page, as the failed grep did."""
+    named = (str(Path.cwd()), ref)
+    if named not in _SHAS:
+        done = git("rev-parse", "-q", "--verify", f"{ref}^{{commit}}", check=False)
+        _SHAS[named] = done.stdout.strip() if done.returncode == 0 else ""
+    sha = _SHAS[named]
+    if not sha:
+        return ""
+    key = (named[0], sha)
+    if key in _PAGES:
+        return _PAGES[key]
+    listing = git("ls-tree", "-r", "-z", "--full-tree", sha, "--", PAGE, check=False).stdout
+    specs = [f"{sha}:{entry.split(chr(9), 1)[1]}" for entry in listing.split("\0")
+             if entry and entry.split()[1] == "blob"]
+    top = git("rev-parse", "--show-toplevel", check=False).stdout.strip() or "."
+    # git_batch: a blobless clone (every lane checkout) gets the page's missing blobs in one fetch, not one each.
+    parts = [blob.decode("utf-8", "replace") for blob in git_batch.cat_file(Path(top), specs).values() if blob]
+    _PAGES[key] = text = "\n".join(parts)
+    return text
+
+
 def sends(ref: str, method: str) -> bool:
     """Whether the page at REF names METHOD as a string literal (what it sends; replies match too, harmlessly)."""
-    pattern = f"[\"'`]{re.escape(method)}[\"'`]"
-    return git("grep", "-q", "-E", pattern, ref, "--", PAGE, check=False).returncode == 0
+    # The `["'`]METHOD["'`]` match git grep ran, as nine substring finds: a regex with a leading class over the
+    # whole page (megabytes, hundreds of methods a ref) costs seconds a method.
+    text = page_text(ref)
+    return any(f"{q}{method}{e}" in text for q in QUOTES for e in QUOTES)
 
 
 def methods(policy: dict) -> set[str]:
@@ -107,27 +147,38 @@ def notes_head(notes_url: str, build: str) -> str | None:
     return head if isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head) else None
 
 
-def shipped_commits(feed_url: str, notes_url: str | None = None) -> list[str] | None:
-    """Every build the feed still serves, highest first (None: the feed could not be read).
-
-    An item without sourceCommit falls back to notes_url's "head" when given."""
+def shipped_builds(feed_url: str, notes_url: str | None = None) -> list[tuple[int, str | None]] | None:
+    """Every build the feed still serves as (build, commit), highest first, one per commit (None: the feed could not
+    be read). An item without sourceCommit falls back to notes_url's "head" when given; one neither names is
+    (build, None): a shipped app whose commit is unknown, which --channel-base refuses to call judged."""
     feed = fetch(feed_url)
     if feed is None:
         return None
-    builds: list[tuple[int, str]] = []
+    builds: list[tuple[int, str | None]] = []
     for item in re.findall(r"<item>.*?</item>", feed, re.S):
         version = re.search(r"<sparkle:version>\s*(\d+)\s*</sparkle:version>", item)
+        if not version:
+            continue
         commit = SOURCE_COMMIT.search(item)
         sha = commit.group(1) if commit else None
-        if version and sha is None and notes_url:
+        if sha is None and notes_url:
             sha = notes_head(notes_url, version.group(1))
-        if version and sha:
-            builds.append((int(version.group(1)), sha))
-    out: list[str] = []
-    for _, sha in sorted(builds, reverse=True):
-        if sha not in out:
-            out.append(sha)
+        builds.append((int(version.group(1)), sha))
+    out: list[tuple[int, str | None]] = []
+    seen: set[str] = set()
+    for build, sha in sorted(builds, key=lambda b: b[0], reverse=True):
+        if sha is not None and sha in seen:
+            continue
+        if sha is not None:
+            seen.add(sha)
+        out.append((build, sha))
     return out
+
+
+def shipped_commits(feed_url: str, notes_url: str | None = None) -> list[str] | None:
+    """Every resolved commit the feed still serves, highest first (None: the feed could not be read)."""
+    builds = shipped_builds(feed_url, notes_url)
+    return None if builds is None else [sha for _, sha in builds if sha]
 
 
 def nightly_commit(feed_url: str) -> str | None:
@@ -211,7 +262,7 @@ def judge_decoders(base: str, head: str) -> list[str]:
     for path, number, text, above in added_lines(base, head):
         if path == RESOURCE_SPEC:
             continue
-        if COMMENT.match(text):
+        if COMMENT.match(text) or TEST_PATH.search(path):
             continue
         if STRICT.search(text) and ESCAPE not in text and ESCAPE not in above:
             fail.append(f"{path}:{number}: a new decoder refuses unknown fields ({text.strip()[:80]}); "
@@ -264,6 +315,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stable-feed", default=STABLE_FEED, help="'' skips the stable builds")
     parser.add_argument("--stable-notes", default=STABLE_NOTES, help="notes/{build}.json URL: a stable item's commit")
     args = parser.parse_args(argv)
+    _SHAS.clear()
     if args.channel_base:
         args.base = channel_commit(args.channel_base)
         if not args.base or not reachable(args.base):
@@ -271,20 +323,28 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     olds = [(args.base, "base")] + [(sha, f"old {sha[:11]}") for sha in args.old]
     seen = {sha for sha, _ in olds}
+    # A shipped build the gate cannot judge (its commit unknown or not fetchable). Before a channel moves that is a
+    # refusal, not a pass: the hold must not mean "judged every build but the ones it could not find" (RFD 0247: a
+    # missing cell is red). A PR's gate only notes it: one unfetchable NIGHTLY must not red every pull request.
+    unjudged: list[str] = []
     for name, feed, notes in (("nightly", args.nightly_feed, None), ("stable", args.stable_feed, args.stable_notes)):
         if not feed:
             continue
-        commits = shipped_commits(feed, notes)
-        if not commits:
+        builds = shipped_builds(feed, notes)
+        if not builds:
             print(f"protocol skew: no {name} build could be read from {feed}")
-        for sha in commits or []:
+        for build, sha in builds or []:
+            if sha is None:
+                unjudged.append(f"{name} build {build}: its commit could not be resolved (no sourceCommit, no "
+                                f"notes head), so it was not judged")
+                continue
             if sha in seen:
                 continue
             seen.add(sha)
             if reachable(sha):
                 olds.append((sha, f"{name} {sha[:11]}"))
             else:
-                print(f"protocol skew: the {name} build {sha[:11]} was not reachable; not judged")
+                unjudged.append(f"{name} {sha[:11]}: build {build}'s commit was not reachable, so it was not judged")
     failures: list[str] = []
     for ref, label in olds:
         fail, warn = judge_relay(args.head, ref, label)
@@ -295,6 +355,11 @@ def main(argv: list[str] | None = None) -> int:
         for line in warn + [f"{line} (already on the base)" for line in fail if line in on_base]:
             print(f"::warning::protocol skew: {line}")
     failures += judge_decoders(args.base, args.head)
+    if args.channel_base:
+        failures += unjudged
+    else:
+        for line in unjudged:
+            print(f"protocol skew: {line}")
     for line in failures:
         print(f"::error::protocol skew: {line}")
     judged = ", ".join(label for _, label in olds)
