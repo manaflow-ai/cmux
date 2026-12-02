@@ -294,9 +294,11 @@ def probe_adopting(name, open_page, origin, attempts=3):
         record = probe_page(name if attempt == 0 else "%s-%d" % (name, attempt + 1), open_page, origin)
         if record.get("adopted_placeholder") or record.get("browser") is None:
             return record
-        for tab in record.get("tabs_made") or []:
+        # The tabs this open added, read again now: a tab read while it was still pending has its own id since.
+        made = {t["id"] for p in panes() for t in p["tabs"]} - set(record.get("tabs_before") or [])
+        for tab in sorted(made):
             close_tab(tab)
-        wait(lambda: not set(record.get("tabs_made") or []) & {t["id"] for p in panes() for t in p["tabs"]}, 5, 0.1)
+        wait(lambda: not made & {t["id"] for p in panes() for t in p["tabs"]}, 5, 0.1)
     print("note %s: no open took the placeholder in %d tries" % (name, attempts), flush=True)
     return None
 
@@ -329,6 +331,7 @@ def probe_page(name, open_page, origin, required=True):
         save()
         return record
     record["adopted_placeholder"] = found in before and before[found].get("origin") != origin
+    record["tabs_before"] = sorted(tabs_before)
     record["tabs_made"] = sorted({t["id"] for p in panes() for t in p["tabs"]} - tabs_before)
     first = wait(lambda: (lambda v: v if isinstance(v, list) else None)(evaluate(found, WATCH)), 6, 0.03)
     record["first_answer_s"] = round(time.monotonic() - opened_at, 3)
