@@ -41,6 +41,9 @@ class PostsProofRecord(unittest.TestCase):
         names = list(self.steps)
         self.assertIn("Post the look comment", names)
         self.assertLess(names.index("Post the proof record"), names.index("Post the look comment"))
+        comment = self.steps["Post the look comment"]
+        self.assertIn("cmux-bot-token", comment["env"]["GH_READ_TOKEN"])
+        self.assertEqual(comment["env"]["GH_TOKEN"], "${{ github.token }}")
         publishers = [step for step in self.steps.values() if step.get("uses") == "./.github/actions/pr-media-publish"]
         self.assertEqual(len(publishers), 1)
         self.assertLess(names.index(publishers[0]["name"]), names.index("Post the proof record"))

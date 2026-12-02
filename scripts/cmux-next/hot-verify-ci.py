@@ -465,10 +465,10 @@ GH_TIMEOUT_SECONDS = 120
 GH_TIMEOUT_ATTEMPTS = 3  # one initial call and at most two retries for an idempotent read
 
 
-def quota_wait() -> float:
+def quota_wait(env: dict[str, str] | None) -> float:
     """Seconds until the core quota resets, plus 5; QUOTA_RETRY_SECONDS when quota remains (a secondary limit)."""
     done = subprocess.run(["gh", "api", "rate_limit", "--jq", ".resources.core | \"\\(.remaining) \\(.reset)\""],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, timeout=60, env=env)
     try:
         remaining, reset = (int(part) for part in done.stdout.split())
     except ValueError:
@@ -483,20 +483,22 @@ def gh_read_only(args: tuple[str, ...], body: str | None) -> bool:
     return not any(arg in {"-X", "--method", "--input", "--field", "--raw-field", "-f"} for arg in args)
 
 
-def gh_timeout_tokens() -> list[str]:
+def gh_timeout_tokens(current: str) -> list[str]:
     """The alternate identities a timed-out read may try, without exposing tokens in logs."""
-    current = os.environ.get("GH_TOKEN", "")
     return list(dict.fromkeys(token for token in (
-        os.environ.get("GH_TOKEN_SPARE", ""), *os.environ.get("GH_TOKEN_SPARES", "").split()
+        os.environ.get("GH_TOKEN_SPARE", ""), *os.environ.get("GH_TOKEN_SPARES", "").split(),
+        os.environ.get("GH_TOKEN", ""),
     ) if token and token != current))
 
 
 def gh(*args: str, body: str | None = None) -> str:
     waited = 0.0
     timed_out = 0
-    alternate_tokens = gh_timeout_tokens()
-    retry_env = None
     read_only = gh_read_only(args, body)
+    read_token = os.environ.get("GH_READ_TOKEN", "") if read_only else ""
+    initial_env = {**os.environ, "GH_TOKEN": read_token} if read_token else None
+    alternate_tokens = gh_timeout_tokens(read_token or os.environ.get("GH_TOKEN", "")) if read_only else []
+    retry_env = initial_env
     while True:
         try:
             done = subprocess.run(["gh", *args], input=body, capture_output=True, text=True,
@@ -511,7 +513,7 @@ def gh(*args: str, body: str | None = None) -> str:
                 retry_env["GH_TOKEN"] = alternate_tokens[timed_out - 1]
                 identity = "an alternate GitHub token"
             else:
-                retry_env = None
+                retry_env = initial_env
                 identity = "the original GitHub token"
             print(f"hot-verify-ci: {what} timed out; retrying the read with {identity}", file=sys.stderr)
             continue
@@ -519,7 +521,7 @@ def gh(*args: str, body: str | None = None) -> str:
             return done.stdout
         why = (done.stderr or "").strip()[:300]
         what = f"gh {args[0]} {args[1] if len(args) > 1 else ''}"
-        wait = quota_wait() if RATE_LIMITED.search(why) else None
+        wait = quota_wait(retry_env) if RATE_LIMITED.search(why) else None
         if wait is None or waited + wait > QUOTA_WAIT_SECONDS:
             raise Refused(f"{what} failed: {why}" + (f" (after {int(waited)}s waiting for quota)" if waited else ""))
         print(f"hot-verify-ci: {what} is out of quota; trying again in {int(wait)}s", file=sys.stderr)

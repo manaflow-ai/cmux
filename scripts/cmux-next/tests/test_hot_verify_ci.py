@@ -1083,7 +1083,7 @@ class PullRequestRead(unittest.TestCase):
         self.assertEqual(text.count("- name: Mint the pull request read's spare token"), 2)
         # plan's dispatch, web layer's dispatch, the two pull request reads, and publish's gallery read and
         # one-more-look dispatch.
-        self.assertEqual(text.count("GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}"), 7)
+        self.assertEqual(text.count("GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}"), 8)
         target = text.split("  target:", 1)[1].split("\n  web:", 1)[0]
         self.assertIn("GH_BUDGET_WAIT_MAX_SECONDS: 120", target)
         self.assertIn("permission-pull-requests: read", target)
