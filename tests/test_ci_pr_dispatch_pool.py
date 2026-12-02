@@ -122,16 +122,18 @@ class NoLoneJobTokenDispatch(unittest.TestCase):
             self.assertEqual(lone_token_dispatches(Path(tmp)), ["x.yml#request: Dispatch"])
 
 
-# `workflow run` reads the outcome for $GH_TOKEN from $FAKE_DIR/<token> (consumed in order: ok, ratelimit, other;
+# A dispatch reads the outcome for $GH_TOKEN from $FAKE_DIR/<token> (consumed in order: ok, ratelimit, other;
 # none left answers ratelimit). `api rate_limit` prints $FAKE_DIR/reset-<token>.
 FAKE_GH = """#!/usr/bin/env bash
-if [ "$1" = "workflow" ]; then
+if [ "$1" = "workflow" ] || [ "$1 $2 $3" = "api -X POST" ]; then
   echo "$GH_TOKEN" >> "$FAKE_DIR/tries"
   f="$FAKE_DIR/$GH_TOKEN"; touch "$f"
   outcome="$(head -n 1 "$f")"; tail -n +2 "$f" > "$f.next"; mv "$f.next" "$f"
   case "${outcome:-ratelimit}" in
     ok) exit 0 ;;
     ratelimit) echo "HTTP 403: API rate limit exceeded for installation." >&2; exit 1 ;;
+    expired) echo "gh: Bad credentials (HTTP 401)" >&2; exit 1 ;;
+    ambiguous) echo "gh: context deadline exceeded" >&2; exit 1 ;;
     *) echo "HTTP 403: Resource not accessible by integration" >&2; exit 1 ;;
   esac
 fi
@@ -163,7 +165,9 @@ def run(step_: dict, outcomes: dict, resets: dict | None = None):
         summary.write_text("")
         env = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", FAKE_DIR=str(tmp), GITHUB_RUN_ID="8",
                    GITHUB_STEP_SUMMARY=str(summary), GITHUB_REPOSITORY="manaflow-ai/cmux", BRANCH="lane/x",
-                   GITHUB_SERVER_URL="https://github.com", **IDENTITIES)
+                   GITHUB_SERVER_URL="https://github.com", RUNNER_TEMP=str(tmp), REPO="manaflow-ai/cmux",
+                   PR="42", SHA="a" * 40, ACTION="ready_for_review", BEFORE="", SIZE_EDIT="false",
+                   UI_EDIT="false", DRAFT="false", **IDENTITIES)
         proc = subprocess.run(["bash", "-e", "-c", step_["run"]], env=env, capture_output=True, text=True)
         read = lambda n: (tmp / n).read_text().split() if (tmp / n).exists() else []  # noqa: E731
         return proc, read("tries"), read("slept")
@@ -172,13 +176,26 @@ def run(step_: dict, outcomes: dict, resets: dict | None = None):
 class PooledDispatchSteps(unittest.TestCase):
     MEDIA = ("cmux-next-media.yml", "hand-off", "Start the publisher on feat-cmux-next")
     GOLDEN = ("cmux-next-motion-golden.yml", "dispatch", "Start the golden interactions on this branch")
+    ADVISORY = ("pr-router.yml", "route", "Hand the advisory report to the base tip")
 
     def test_a_spent_identity_hands_off_at_once(self) -> None:
-        for where in (self.MEDIA, self.GOLDEN):
+        for where in (self.MEDIA, self.GOLDEN, self.ADVISORY):
             with self.subTest(where[0]):
                 proc, tries, slept = run(step(*where), {"p1": ["ratelimit"], "p2": ["ok"]})
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 self.assertEqual((tries, slept), (["p1", "p2"], []))
+
+    def test_advisory_dispatch_uses_the_job_token_if_both_pool_tokens_expired(self) -> None:
+        proc, tries, slept = run(step(*self.ADVISORY), {"p1": ["expired"], "p2": ["expired"], "job": ["ok"]})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual((tries, slept), (["p1", "p2", "job"], []))
+
+    def test_advisory_dispatch_stops_on_an_ambiguous_response_or_policy_refusal(self) -> None:
+        for outcome in ("ambiguous", "other"):
+            with self.subTest(outcome=outcome):
+                proc, tries, slept = run(step(*self.ADVISORY), {"p1": [outcome], "p2": ["ok"]})
+                self.assertEqual(proc.returncode, 1)
+                self.assertEqual((tries, slept), (["p1"], []))
 
     def test_a_token_that_cannot_dispatch_never_blocks_github_token(self) -> None:
         for where in (self.MEDIA, self.GOLDEN):
