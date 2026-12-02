@@ -17,7 +17,10 @@ import {
 } from "@cmux-engine/shared/orchestrationV2ThreadError";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
-import { applyClaudePromptEffortPrefix, resolvePromptInjectedEffort } from "@cmux-engine/shared/model";
+import {
+  applyClaudePromptEffortPrefix,
+  resolvePromptInjectedEffort,
+} from "@cmux-engine/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
 import { sanitizeThreadErrorMessage, thrownErrorMessage } from "@cmux-engine/client-runtime/errors";
 import type { EnvironmentThread, ThreadStructure } from "@cmux-engine/client-runtime/state/shell";

@@ -307,7 +307,8 @@ export function resolveReadyNewThreadProviderEntry(
 ): ProviderInstanceEntry | undefined {
   const ready = entries.filter(isProviderInstanceReadyForNewThread);
   for (const instanceId of preferred) {
-    const match = instanceId == null ? undefined : ready.find((entry) => entry.instanceId === instanceId);
+    const match =
+      instanceId == null ? undefined : ready.find((entry) => entry.instanceId === instanceId);
     if (match) return match;
   }
   const rank = (entry: ProviderInstanceEntry) => {
@@ -330,7 +331,8 @@ export function resolveProjectDefaultProviderModelSelection(
     resolveSelectableProviderInstanceEntry(
       entries.filter((candidate) => candidate.driverKind === entries[0]?.driverKind),
       undefined,
-    ) ?? resolveSelectableProviderInstanceEntry(entries, undefined);
+    ) ??
+    resolveSelectableProviderInstanceEntry(entries, undefined);
   const model = entry ? getDefaultProviderInstanceModel(providers, entry.instanceId) : undefined;
   return entry && model ? { instanceId: entry.instanceId, model } : null;
 }
