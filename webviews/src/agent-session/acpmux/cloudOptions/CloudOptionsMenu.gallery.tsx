@@ -2,11 +2,11 @@
 import { useEffect, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { setCloudPlanForTest, setCloudTeamsForTest } from "../cloudMachines";
-import type { CloudPlanView } from "../cloudPlans";
+import { setCloudDefaultSizeForTest, setCloudPlanForTest, setCloudTeamsForTest } from "../cloudMachines";
+import type { CloudPlanView, CloudSize } from "../cloudPlans";
 import type { CloudOptionsState } from "./types";
 
-type Props = { plan: CloudPlanView };
+type Props = { plan: CloudPlanView; size?: CloudSize; defaultSize?: CloudSize };
 
 const teams = [
   { id: "team_personal", name: "Personal", personal: true, active: true },
@@ -43,16 +43,18 @@ export default componentEntry<Props>({
   ],
   load: async () => {
     const { CloudOptionsMenu } = await import("./CloudOptionsMenu");
-    return function GalleryCloudOptionsMenu({ plan }: Props) {
-      const [value, setValue] = useState<CloudOptionsState>({});
+    return function GalleryCloudOptionsMenu({ plan, size, defaultSize }: Props) {
+      const [value, setValue] = useState<CloudOptionsState>(size ? { size } : {});
       useEffect(() => {
         setCloudTeamsForTest(teams);
         setCloudPlanForTest(plan);
+        setCloudDefaultSizeForTest(defaultSize);
         return () => {
           setCloudTeamsForTest([]);
           setCloudPlanForTest();
+          setCloudDefaultSizeForTest();
         };
-      }, [plan]);
+      }, [plan, defaultSize]);
       return (
         <CloudOptionsMenu
           value={value}
@@ -73,6 +75,11 @@ export default componentEntry<Props>({
     "size-submenu": {
       note: "Plus plan with Machine size submenu open: Default, 2/4 CPU unlocked, 8/16/32 CPU locked with tier pills.",
       props: { plan: { state: "active", id: "next_plus", maxSize: "md" } },
+      play: openSizeSubmenu,
+    },
+    "size-picked": {
+      note: "Every size unlocked, 8 CPU picked: the Default row names its size and the 2 CPU row keeps the Default tag.",
+      props: { plan: { state: "active", id: "max", maxSize: "2xl" }, size: "lg" },
       play: openSizeSubmenu,
     },
     locked: {

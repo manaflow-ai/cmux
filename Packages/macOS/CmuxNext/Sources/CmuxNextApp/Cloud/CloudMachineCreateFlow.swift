@@ -104,7 +104,7 @@ struct CloudMachineCreateFlow {
                 gate: Gate = .allowed, environment: String? = nil, request: CloudMachineRequest? = nil,
                 madeRoom: @MainActor (JSONValue) -> Void = { _ in }, answered: @MainActor (JSONValue) -> Void = { _ in }) async throws -> JSONValue {
         if case .upgrade(let need) = gate { throw Failure.upgradeRequired(need.reason) }
-        let base = Self.named(name, askedBy: askedBy), machine = defaultSize.map { Machine(name: base.name, cpu: $0.cpu, memoryMB: $0.memoryMb, diskMB: $0.diskMb, sizeShown: base.sizeShown, askedBy: base.askedBy) } ?? base
+        let base = Self.named(name, askedBy: askedBy), machine = (request?.pickedShape(baseDiskMb: base.diskMB) ?? defaultSize).map { Machine(name: base.name, cpu: $0.cpu, memoryMB: $0.memoryMb, diskMB: $0.diskMb, sizeShown: base.sizeShown, askedBy: base.askedBy) } ?? base
         // A person's own gesture is the confirmation, so the backend's hold gets no second prompt.
         if !startedByPerson, asksFirst { guard await confirm(.agentRequest(machine)) else { throw Failure.declined } }
         let sized: (cpu: Int, memoryMb: Int, diskMb: Int) = request?.atLeast(cpu: request?.cpu ?? machine.cpu, memoryMb: request?.memoryMb ?? machine.memoryMB, diskMb: machine.diskMB) ?? (cpu: machine.cpu, memoryMb: machine.memoryMB, diskMb: machine.diskMB) // a chat's folder size raises each axis

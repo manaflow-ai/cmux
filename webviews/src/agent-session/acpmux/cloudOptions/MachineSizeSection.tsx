@@ -1,5 +1,5 @@
 import { MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../../../ui/Menu";
-import { CLOUD_PLANS, isCloudSize, type CloudPlanId, type CloudPlanView } from "../cloudPlans";
+import { CLOUD_PLANS, isCloudSize, type CloudPlanId, type CloudPlanView, type CloudSize } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
 import { cloudPlanBadgeName, cloudSizeCompact, cloudSizeRows } from "./cloudOptionsModel";
@@ -7,15 +7,17 @@ import type { CloudOptionsSectionProps } from "./types";
 
 const DEFAULT = "";
 
-/// The machine size submenu: Default at the top, a divider, then compact one-line CPU / memory rows.
-/// Sizes past the plan's largest carry a compact `[lock Tier]` pill and open that tier's upgrade checkout on click.
+/// The machine size submenu: Default at the top, naming the size it stands for (`defaultSize`), a divider, then compact
+/// one-line CPU / memory rows; the row of that size is tagged Default, so a pick of another size still shows which one
+/// a start would otherwise get. Sizes past the plan's largest carry a compact `[lock Tier]` pill and open that tier's upgrade checkout on click.
 export function MachineSizeSection({
   value,
   onChange,
   disabled,
   plan,
+  defaultSize,
   onUpgrade,
-}: CloudOptionsSectionProps & { plan: CloudPlanView; onUpgrade(plan: CloudPlanId): void }) {
+}: CloudOptionsSectionProps & { plan: CloudPlanView; defaultSize: CloudSize; onUpgrade(plan: CloudPlanId): void }) {
   const t = useT();
   const rows = cloudSizeRows(plan);
   const allLocked = rows.every((row) => row.locked);
@@ -34,6 +36,9 @@ export function MachineSizeSection({
         <MenuRadioItem value={DEFAULT} disabled={disabled || allLocked}>
           <span className="acpmux-cloud-size-row">
             <span className="acpmux-menu-label">{t("cloudOptions.sizeDefault")}</span>
+            <span className="acpmux-cloud-size-note" data-cloud-default-spec={defaultSize}>
+              {cloudSizeCompact(defaultSize)}
+            </span>
           </span>
         </MenuRadioItem>
         <MenuSeparator />
@@ -70,6 +75,11 @@ export function MachineSizeSection({
             <MenuRadioItem key={row.size} value={row.size} disabled={disabled}>
               <span className="acpmux-cloud-size-row" data-cloud-size={row.size}>
                 <span className="acpmux-menu-label">{cloudSizeCompact(row.size)}</span>
+                {row.size === defaultSize && (
+                  <span className="acpmux-cloud-size-note" data-cloud-default="">
+                    {t("cloudOptions.sizeDefault")}
+                  </span>
+                )}
               </span>
             </MenuRadioItem>
           ),

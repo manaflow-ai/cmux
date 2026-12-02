@@ -152,6 +152,20 @@ struct AgentPaneCloudMachineRequestTests {
         #expect(rows[2]["size"] == nil)
     }
 
+    @Test func theListCarriesTheDefaultMachineSizeWhenTheAppNamesOne() async throws {
+        let machines = AgentPaneCloudMachines()
+        machines.list = { .init(signedIn: true, loaded: true, machines: []) }
+        let bare = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
+        #expect(bare["default_size"] == nil)
+        machines.defaultShape = { (cpu: 8, memoryMb: 16384, diskMb: 65536) }
+        let value = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
+        #expect(value["default_size"] as? String == "lg")
+        // Automatic names no shape: the chat size.
+        machines.defaultShape = { nil }
+        let auto = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
+        #expect(auto["default_size"] as? String == "sm")
+    }
+
     @Test func aMachineTheAppRefusesIsAVisibleFailure() async {
         let machines = AgentPaneCloudMachines()
         let gestures = AgentPaneUserGestures()

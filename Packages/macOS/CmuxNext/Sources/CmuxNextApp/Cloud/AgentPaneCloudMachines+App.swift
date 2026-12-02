@@ -36,7 +36,7 @@ extension AgentPaneCloudMachines {
         }
         let wake = AgentPaneCloudWakeOnIntent(port: .init(ask: { CloudHandlerRules().ask($0, $1) }, facts: facts,
             resume: { [weak services] id in (try? await services?.cloud.resumeMachine(id, origin: .script)) != nil }, pause: { [weak services] id in try? await services?.cloud.pauseMachine(id) }))
-        wakeHint = { id, signal, version in await wake.hint(machine: id, signal: signal, version: version) }
+        wakeHint = { id, signal, version in await wake.hint(machine: id, signal: signal, version: version) }; defaultShape = { [weak services] in services?.cloud.defaultMachineShape?() }
         attach = { [weak services] id in wake.input(machine: id)
             guard let services else { return false }
             return await Self.recoveryAttach(
