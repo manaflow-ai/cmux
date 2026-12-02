@@ -1,6 +1,6 @@
 //! What an idle link costs on the wire, sender by sender: every datagram
 //! each side sends in an idle minute on a direct link, attributed to what
-//! made it (the link's keepalive ping, the foreground probe, the app's
+//! made it (the link's keepalive ping, the app's
 //! heartbeat probe, TCP keepalives and ACKs, WireGuard keepalives, `reach`
 //! markers), with its bytes on the wire. The budget closes: what the
 //! receiving tunnel attributed equals what the sending socket sent.
@@ -147,12 +147,8 @@ fn packet_kind(packet: &[u8]) -> String {
 enum Phone {
     /// Nothing: backgrounded or nothing on screen (`LinkConfig::default`).
     Idle,
-    /// The Rust foreground probe on (`Link::set_foreground_probe`).
-    RustProbe,
-    /// The app's heartbeat alone (`LinkController.startHeartbeat`).
-    Heartbeat,
-    /// In front with a terminal on screen, as the app runs today: the
-    /// Rust foreground probe and the heartbeat.
+    /// In front with a terminal on screen, as the app runs today: its
+    /// heartbeat (`LinkController.startHeartbeat`).
     Foreground,
 }
 
@@ -211,11 +207,7 @@ async fn idle_minute(
     let connected =
         dial::connect(&client, &mac_id, TransportKind::WireGuard, &options, config).await.expect("dial");
     let link = connected.link.clone();
-    if matches!(phone, Phone::RustProbe | Phone::Foreground) {
-        link.set_foreground_probe(true);
-    }
-    let beat =
-        matches!(phone, Phone::Heartbeat | Phone::Foreground).then(|| tokio::spawn(heartbeat(link.clone())));
+    let beat = (phone == Phone::Foreground).then(|| tokio::spawn(heartbeat(link.clone())));
     // Past the dial's own traffic (route settling, the first `reach`es).
     tokio::time::sleep(Duration::from_secs(5)).await;
     BY_KIND.lock().unwrap().clear();
@@ -306,18 +298,5 @@ async fn idle_minute_budget() {
             per_hour(mac_total),
             mac_total.datagrams
         );
-    }
-}
-
-/// Each probe clock alone, for the PR body:
-/// `cargo test -p cmux-mobile-link --test idle_budget probe_clocks -- --ignored --nocapture`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "measurement: two idle minutes; run on its own"]
-async fn probe_clocks_alone() {
-    assert!(cmux_wg::testing::set_receive_tap(received));
-    for phone in [Phone::RustProbe, Phone::Heartbeat] {
-        let (by_kind, sent) = idle_minute(LinkConfig::default(), phone).await;
-        let totals = report(&format!("{phone:?}"), &by_kind, &sent);
-        assert_closed(&by_kind, &sent, totals);
     }
 }

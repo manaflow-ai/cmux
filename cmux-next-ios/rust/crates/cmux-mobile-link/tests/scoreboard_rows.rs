@@ -445,14 +445,8 @@ async fn keystroke_echo_during_8mb_output() {
 /// One idle window on one link: bytes (IP level, both ends, both ways) a `window` of nothing costs, scaled to
 /// an hour. The tunnel's own timers are periodic (the link's 15 s ping, WireGuard's keepalive and its 120 s
 /// rekey), so a window of one rekey period scaled by 3600/window is the hour's cost; it is not run for an hour.
-async fn idle_run(
-    profile: &str,
-    seed: u64,
-    foreground: bool,
-    window: Duration,
-) -> Result<(f64, u64, u64), String> {
-    let config = LinkConfig { foreground_probe: foreground, ..LinkConfig::default() };
-    let phone = dial_phone(Some(profile), seed, config, true).await?;
+async fn idle_run(profile: &str, seed: u64, window: Duration) -> Result<(f64, u64, u64), String> {
+    let phone = dial_phone(Some(profile), seed, LinkConfig::default(), true).await?;
     tokio::time::sleep(Duration::from_secs(10)).await; // past the handshake and the first exchanges
     let (from, from_datagrams) = wire_now();
     tokio::time::sleep(window).await;
@@ -473,42 +467,29 @@ async fn idle_link_bytes_per_hour() {
     let window = Duration::from_secs(env_u64("SCOREBOARD_IDLE_SECS", 120));
     let profile = std::env::var("SCOREBOARD_IDLE_PROFILE").unwrap_or_else(|_| "lte".into());
     let rig = "idle_link_bytes_per_hour";
-    for (foreground, count) in [(true, runs), (false, 1)] {
-        for run in 0..count {
-            let extra = json!({"profile": format!("{profile}@1"), "foreground_probe": foreground,
-                               "window_s": window.as_secs(), "scaling": "bytes in window x 3600 / window_s, IP+UDP headers included"});
-            match idle_run(&profile, seed_base + run, foreground, window).await {
-                Ok((per_hour, bytes, datagrams)) => {
-                    let mut extra = extra;
-                    extra["window_bytes"] = json!(bytes);
-                    extra["window_datagrams"] = json!(datagrams);
-                    let metric =
-                        if foreground { "idle_bytes_per_hour" } else { "idle_bytes_per_hour_probe_off" };
-                    row(
-                        "idle link, foreground",
-                        "iOS→Mac",
-                        metric,
-                        Some(per_hour.round()),
-                        "B/h",
-                        run,
-                        rig,
-                        extra,
-                    );
-                }
-                Err(error) => {
-                    let mut extra = extra;
-                    extra["error"] = json!(error);
-                    row(
-                        "idle link, foreground",
-                        "iOS→Mac",
-                        "idle_bytes_per_hour",
-                        None,
-                        "B/h",
-                        run,
-                        rig,
-                        extra,
-                    );
-                }
+    for run in 0..runs {
+        let extra = json!({"profile": format!("{profile}@1"),
+                           "window_s": window.as_secs(), "scaling": "bytes in window x 3600 / window_s, IP+UDP headers included"});
+        match idle_run(&profile, seed_base + run, window).await {
+            Ok((per_hour, bytes, datagrams)) => {
+                let mut extra = extra;
+                extra["window_bytes"] = json!(bytes);
+                extra["window_datagrams"] = json!(datagrams);
+                row(
+                    "idle link, foreground",
+                    "iOS→Mac",
+                    "idle_bytes_per_hour",
+                    Some(per_hour.round()),
+                    "B/h",
+                    run,
+                    rig,
+                    extra,
+                );
+            }
+            Err(error) => {
+                let mut extra = extra;
+                extra["error"] = json!(error);
+                row("idle link, foreground", "iOS→Mac", "idle_bytes_per_hour", None, "B/h", run, rig, extra);
             }
         }
     }

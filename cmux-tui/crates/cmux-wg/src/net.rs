@@ -408,34 +408,12 @@ struct Driver {
     /// Bound datagram-service ports.
     datagram_ports: HashMap<u16, mpsc::Sender<Datagram>>,
     watchdog: Watchdog,
-    /// When the peer's last authenticated data arrived, and whether it came
-    /// after a silence of [`RESUME_GAP`] (a blackout ending on the same path).
-    last_inbound: Option<Instant>,
-    resumed: bool,
     wakeups: Arc<AtomicU64>,
     /// A rebind while held owes the peer its reassertion at the release.
     reassert_at_release: bool,
     scratch: Vec<u8>,
     /// `CMUX_WG_STALL_TRACE` only.
     trace: Option<crate::stall_trace::Trace>,
-}
-
-/// A peer silent this long and then heard again counts as a path change for
-/// the tunnel's TCP: a blackout on the same route backs smoltcp's RTO off
-/// (doubling up to 60 s) exactly as a dead route does, and nothing else tells
-/// the stack the route came back. With nothing in flight it does nothing.
-const RESUME_GAP: Duration = Duration::from_secs(2);
-
-/// Authenticated data from the peer: the watchdog's answer, and the end of a
-/// silence long enough to call the route back. Fields, not `&mut Driver`: the
-/// packet still borrows the scratch buffer.
-fn note_inbound(watchdog: &mut Watchdog, last_inbound: &mut Option<Instant>, resumed: &mut bool) {
-    watchdog.on_inbound_data();
-    let now = Instant::now();
-    if last_inbound.is_some_and(|last| now.saturating_duration_since(last) >= RESUME_GAP) {
-        *resumed = true;
-    }
-    *last_inbound = Some(now);
 }
 
 enum Event {
@@ -490,8 +468,6 @@ impl Driver {
             auto,
             datagram_ports: HashMap::new(),
             watchdog: Watchdog::default(),
-            last_inbound: None,
-            resumed: false,
             wakeups: Arc::new(AtomicU64::new(0)),
             reassert_at_release: false,
             scratch: vec![0u8; BUFFER_BYTES + 32],
@@ -661,7 +637,7 @@ impl Driver {
                     // (Done for other messages, a cookie reply, proves less.)
                     if !input.is_empty() && classify(input) == DatagramClass::WireGuardData {
                         self.underlay.authenticated(origin);
-                        note_inbound(&mut self.watchdog, &mut self.last_inbound, &mut self.resumed);
+                        self.watchdog.on_inbound_data();
                     }
                     break;
                 }
@@ -717,7 +693,7 @@ impl Driver {
                         self.underlay.set_metered(self.negotiation.metered());
                     }
                     self.underlay.authenticated(origin);
-                    note_inbound(&mut self.watchdog, &mut self.last_inbound, &mut self.resumed);
+                    self.watchdog.on_inbound_data();
                     if local.is_some() {
                         tap(match (&hello, &off_path, probing::decode(packet).is_some()) {
                             (Some(_), _, _) => {
@@ -810,9 +786,7 @@ impl Driver {
     /// bytes between sockets and streams, then poll again so anything the
     /// streams produced leaves in the same pass.
     fn service(&mut self) {
-        // Both are taken every pass, so neither carries over.
-        let roamed = self.underlay.take_path_change();
-        if std::mem::take(&mut self.resumed) | roamed {
+        if self.underlay.take_path_change() {
             self.stack.path_changed();
         }
         loop {

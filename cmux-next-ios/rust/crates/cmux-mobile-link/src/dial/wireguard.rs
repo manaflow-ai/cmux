@@ -93,22 +93,22 @@ fn screen_offered() -> bool {
 
 /// Bind the liveness port and carry its datagrams to and from the link:
 /// to `peer_ip` only, in the tunnel's interactive class (ahead of the
-/// link's TCP), and only datagrams from `peer_ip` back. `None` when the
-/// port cannot be bound: the link's pings stay in its stream. With
+/// link's TCP), and only datagrams from `peer_ip` back: pongs to the
+/// peer's datagram pings (the link's own pings stay in its stream). `None`
+/// when the port cannot be bound. With
 /// `classes` (both sides listed [`crate::classes::CLASSES_LANE`]) the port
 /// carries class datagrams too, queued in the interactive class like any
 /// datagram (Ultra Mode's repair applies to them; pings skip it).
 async fn open_liveness(
     net: &WgNet,
     peer_ip: Ipv4Addr,
-    peer_listening: bool,
     classes: bool,
     screen: bool,
 ) -> Option<crate::link::LivenessDatagrams> {
     let mut socket = match net.bind_datagram(LIVENESS_PORT).await {
         Ok(socket) => socket,
         Err(error) => {
-            tracing::info!(%error, "no liveness datagrams on this tunnel; pings stay in the stream");
+            tracing::info!(%error, "no liveness datagrams on this tunnel");
             return None;
         }
     };
@@ -151,7 +151,7 @@ async fn open_liveness(
             }
         }
     });
-    Some(crate::link::LivenessDatagrams { outgoing, incoming, peer_listening, classes, screen })
+    Some(crate::link::LivenessDatagrams { outgoing, incoming, classes, screen })
 }
 
 /// How long the input lane's second connection may take before input stays
@@ -2657,9 +2657,8 @@ fn dial_wireguard<'a>(
         } else {
             None
         };
-        // The Mac listed the lane once its port was bound: it listens.
         let liveness = if liveness_agreed {
-            open_liveness(&net, peer_ip, true, classes_agreed, classes_agreed && screen_agreed).await
+            open_liveness(&net, peer_ip, classes_agreed, classes_agreed && screen_agreed).await
         } else {
             None
         };
@@ -2818,14 +2817,14 @@ impl Dialer for WireGuardDialer {
             }
             let mut listener = net.listen(LINK_PORT).await.map_err(transport_error)?;
             // Listed back only once bound. The phone binds its end after this
-            // answer, so this side's pings switch over on its first datagram.
+            // answer.
             let classes_wanted =
                 classes_offered() && lanes.iter().any(|lane| lane == crate::classes::CLASSES_LANE);
             let screen_wanted = classes_wanted
                 && screen_offered()
                 && lanes.iter().any(|lane| lane == crate::classes::SCREEN_LANE);
             let liveness = if lanes.iter().any(|lane| lane == crate::link::LIVENESS_LANE) {
-                open_liveness(&net, peer_ip, false, classes_wanted, screen_wanted).await
+                open_liveness(&net, peer_ip, classes_wanted, screen_wanted).await
             } else {
                 None
             };

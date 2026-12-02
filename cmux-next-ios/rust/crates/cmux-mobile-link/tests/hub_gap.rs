@@ -137,7 +137,7 @@ async fn serve_source(
             };
             let (client, start, alive) = (client.clone(), Arc::clone(&start), Arc::clone(&alive));
             tokio::spawn(async move {
-                let config = LinkConfig { foreground_probe: false, ..LinkConfig::default() };
+                let config = LinkConfig::default();
                 let Ok(connected) =
                     dial::answer(&client, session.first, events, &tunnel_options(), config).await
                 else {
@@ -192,7 +192,7 @@ async fn before(seed: u64) -> (Run, Duration, Duration) {
     let vm_id = serve_source(&server, Arc::clone(&start), Arc::new(AtomicBool::new(true))).await;
     let phone_id = uuid::Uuid::new_v4().to_string();
     let phone = SignalingClient::connect(&server.base_url, "user:alice", "team", &phone_id).await.unwrap();
-    let phone_config = LinkConfig { foreground_probe: true, ..LinkConfig::default() };
+    let phone_config = LinkConfig::default();
 
     // The controller's machine picks the Mac and asks for a dial.
     let mut machine = Machine::new(TransportKind::WireGuard, false, false);

@@ -29,8 +29,6 @@
 //! (`testing::RadioModel`); `--burst-every-s N --burst-keys K` types K keys
 //! at `--rate` every N seconds instead of without a pause, and the JSON's
 //! `first_key_ms` is the echo of each burst's first key;
-//! `--foreground-probe on` starts the phone's link with its foreground
-//! probe on, as the app does with a terminal on screen.
 //! `--duress-kbps N` has the Mac stream N KB/s of output on a `bulk` channel
 //! on the main stream while the phone types (an agent printing as you type).
 //! Prints one JSON line: echo percentiles and the keys whose echo took more
@@ -68,7 +66,6 @@ struct Args {
     radio_tail_ms: u64,
     burst_every_s: Option<f64>,
     burst_keys: u64,
-    foreground_probe: bool,
     duress_kbps: u64,
 }
 
@@ -85,7 +82,6 @@ fn args() -> Args {
         radio_tail_ms: 11_576,
         burst_every_s: None,
         burst_keys: 5,
-        foreground_probe: false,
         duress_kbps: 0,
     };
     let mut iter = std::env::args().skip(1);
@@ -103,7 +99,6 @@ fn args() -> Args {
             "--radio-tail-ms" => parsed.radio_tail_ms = value.parse().unwrap_or(parsed.radio_tail_ms),
             "--burst-every-s" => parsed.burst_every_s = value.parse().ok(),
             "--burst-keys" => parsed.burst_keys = value.parse().unwrap_or(5),
-            "--foreground-probe" => parsed.foreground_probe = value == "on",
             "--duress-kbps" => parsed.duress_kbps = value.parse().unwrap_or(0),
             other => eprintln!("ignoring unknown flag {other}"),
         }
@@ -233,7 +228,7 @@ async fn main() {
         });
     }
     options.impair_inbound = Some(shape_downlink);
-    let phone_config = LinkConfig { foreground_probe: args.foreground_probe, ..LinkConfig::default() };
+    let phone_config = LinkConfig::default();
     let phone_id = uuid::Uuid::new_v4().to_string();
     let phone =
         SignalingClient::connect(&server.base_url, "user:alice", "team", &phone_id).await.expect("phone");
@@ -351,7 +346,7 @@ async fn main() {
          \"dial_ms\":{dialed_ms:.0},\"typing_from_ms\":{:.0},\"keys_on_input_lane\":{on_input_stream},\
          \"keys_sent\":{seq},\"echoed\":{},\"echo_ms\":{{\"p50\":{:.1},\"p95\":{:.1},\"p99\":{:.1},\"max\":{:.1}}},\
          \"turn_answer_ms\":{turn_answer_ms},\"threshold_ms\":{},\"over_threshold\":{},\"datagrams\":[{delivered},{dropped}],\
-         \"final_path\":\"{path:?}\",\"radio\":{},\"radio_tail_ms\":{},\"foreground_probe\":{},\"radio_wakes\":{wakes},\"first_key_ms\":{first_key},\"duress_kbps\":{},\"key_paint\":{},\"spikes\":[{}]}}",
+         \"final_path\":\"{path:?}\",\"radio\":{},\"radio_tail_ms\":{},\"radio_wakes\":{wakes},\"first_key_ms\":{first_key},\"duress_kbps\":{},\"key_paint\":{},\"spikes\":[{}]}}",
         args.profile,
         args.row,
         args.seconds,
@@ -366,7 +361,6 @@ async fn main() {
         spikes.len(),
         args.radio,
         args.radio_tail_ms,
-        args.foreground_probe,
         args.duress_kbps,
         serde_json::to_string(&lock(&meter).snapshot()).unwrap_or_default(),
         spikes.join(","),

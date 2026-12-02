@@ -52,9 +52,7 @@ static APP_BACKGROUNDED: AtomicBool = AtomicBool::new(false);
 /// background. While it is there no session sends upgrade probes
 /// ([`UPGRADE_PROBE_EVERY`]): a dead direct path keeps its 30 s turn, as on
 /// an idle link, so a backgrounded phone (a call, a background task) does
-/// not wake its radio for them. The same app state as the Link's
-/// foreground probe (`Link::set_foreground_probe`, off whenever the app is
-/// backgrounded).
+/// not wake its radio for them.
 pub fn set_app_backgrounded(backgrounded: bool) {
     APP_BACKGROUNDED.store(backgrounded, Ordering::Relaxed);
 }
