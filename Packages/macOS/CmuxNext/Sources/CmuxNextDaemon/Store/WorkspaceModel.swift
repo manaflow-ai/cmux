@@ -88,8 +88,13 @@ public final class WorkspaceModel: Identifiable {
     /// A stand-in Cmd-N shows before the daemon has the workspace (``ProvisionalWorkspace``):
     /// its handle names no daemon workspace, so no command may target it yet.
     public var isProvisional: Bool { ProvisionalWorkspace.isProvisional(handle) }
-    /// Its id in the store's list check: a stand-in's takeover by the daemon's workspace is a list change.
-    var listID: String { isProvisional ? id + "~" : id }
+    nonisolated struct ListID: Hashable {
+        let object: ObjectIdentifier
+        let isProvisional: Bool
+    }
+
+    /// Replacing a model or confirming a stand-in changes membership.
+    var listID: ListID { ListID(object: ObjectIdentifier(self), isProvisional: isProvisional) }
 
     /// Custom title when set, else the name.
     public var displayName: String {
