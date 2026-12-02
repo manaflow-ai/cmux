@@ -303,7 +303,61 @@ fn runs(project: &str, only: &[String]) -> bool {
 /// How many steps an apply of `plan` limited to `only` reports: each one reports exactly one
 /// [`Event`], so events over this is how far the run is.
 pub fn step_count(plan: &Plan, only: &[String]) -> usize {
-    plan.steps().iter().filter(|step| runs(step_project(step), only)).count()
+    selected_steps(plan, only).len()
+}
+
+/// The steps an apply of `plan` limited to `only` runs, in order: what `apply --dry-run` prints,
+/// so the dry run of `--only KEY` shows that one project (and the machine-wide carry), not all.
+pub fn selected_steps(plan: &Plan, only: &[String]) -> Vec<Step> {
+    plan.steps().into_iter().filter(|step| runs(step_project(step), only)).collect()
+}
+
+/// Maps each `--only` word to a project key of `plan`: the key itself (`~/code/app`), the path
+/// written out under `home` (`/Users/me/code/app`), or the machine name (`app`) when exactly one
+/// project has it. A word that names no project is refused with the keys there are: matching
+/// nothing would quietly run only the machine-wide carry and make no machine at all.
+pub fn resolve_only(
+    plan: &Plan,
+    only: &[String],
+    home: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let expand = |key: &str| match (key.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => Some(format!("{}/{rest}", home.trim_end_matches('/'))),
+        _ => None,
+    };
+    let mut keys = Vec::new();
+    for word in only {
+        let word_path = word.trim_end_matches('/');
+        let by_key: Vec<&str> = plan
+            .projects
+            .iter()
+            .filter(|p| p.key == *word || expand(&p.key).as_deref() == Some(word_path))
+            .map(|p| p.key.as_str())
+            .collect();
+        let by_name: Vec<&str> =
+            plan.projects.iter().filter(|p| p.name == *word).map(|p| p.key.as_str()).collect();
+        let key = match (by_key.as_slice(), by_name.as_slice()) {
+            ([key, ..], _) | ([], [key]) => (*key).to_owned(),
+            ([], []) => {
+                let known: Vec<&str> = plan.projects.iter().map(|p| p.key.as_str()).collect();
+                return Err(format!(
+                    "--only {word}: no project in this plan has that key or name; its keys: {}",
+                    if known.is_empty() { "none".to_owned() } else { known.join(", ") }
+                ));
+            }
+            ([], several) => {
+                return Err(format!(
+                    "--only {word}: {} projects have that name; pass one key: {}",
+                    several.len(),
+                    several.join(", ")
+                ));
+            }
+        };
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    Ok(keys)
 }
 
 /// A step's ledger name.
