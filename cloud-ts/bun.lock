@@ -24,6 +24,12 @@
         "cloud-ts": "./src/main.ts",
       },
     },
+    "apps/cmux-bridge": {
+      "name": "@cloud-ts/cmux-bridge",
+      "bin": {
+        "cmux-cloud-v2": "./src/cli.ts",
+      },
+    },
     "apps/machine": {
       "name": "@cloud-ts/machine",
     },
@@ -79,6 +85,8 @@
     "@cloud-ts/cli": ["@cloud-ts/cli@workspace:apps/cli"],
 
     "@cloud-ts/client": ["@cloud-ts/client@workspace:packages/client"],
+
+    "@cloud-ts/cmux-bridge": ["@cloud-ts/cmux-bridge@workspace:apps/cmux-bridge"],
 
     "@cloud-ts/control": ["@cloud-ts/control@workspace:server/control"],
 
