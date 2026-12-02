@@ -39,7 +39,10 @@ app="$(reload "$out/reload.log" "$@")"
 # The full build's xcodebuild log holds the frontend commands a patch compiles with; the relink
 # below writes a new one.
 log="$out/xcodebuild.log"
+# An incremental build logs only what it recompiled: the build before's commands for the rest are kept.
+[[ -f "$log" ]] && mv -f "$log" "$out/xcodebuild.prev.log"
 cp "$(sed -n 's/^==> log: //p' "$out/reload.log" | tail -n 1)" "$log"
+python3 -I scripts/live-code/lib/keep_commands.py "$out/xcodebuild.prev.log" "$log"
 bin="$app/Contents/MacOS/cmux"
 [[ -f "$bin" ]] || bin="$(find "$app/Contents/MacOS" -maxdepth 1 -type f ! -name '*.dylib' | head -n 1)"
 # 2. Interposable: what the app exports of the CmuxNext modules (lib/two-pass.sh). Then link again
