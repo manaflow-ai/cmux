@@ -83,7 +83,9 @@ list, `cmux` commands say they are not available from a Cloud machine.",
 machine_request) grows THIS machine in place within the person's plan: same machine, disk and \
 running processes, nothing restarts. Sizes: sm 2 vCPU/4 GiB, md 4/8, lg 8/16, lgx 12/24, xl \
 16/32, 2xl 32/64. Past the plan it answers over_plan with the plan's largest size and changes \
-nothing. It cannot shrink: a smaller ask answers fits.",
+nothing. `--until 2h` keeps the grown size that long; without it the machine may go back down at \
+its next pause once the work is idle (a shrink restarts processes, so it never happens while you \
+run). It cannot shrink on request: a smaller ask answers fits.",
         cli: &["machine request"],
         mcp: &["machine_request"],
         socket: &["machine_request"],
@@ -144,10 +146,13 @@ harness's /rename); the person sees the new title.",
 server listening on PORT here, for one day; anyone with the link opens it.",
         cli: &["machine preview"],
         mcp: &["machine_preview"],
-        socket: &["machine_preview"],
+        // `preview` is `cmux cloud preview`'s older socket key (cloud/preview.rs, #33226): the same
+        // previews, read and shared by port.
+        socket: &["machine_preview", "preview"],
         platform: &[
             "POST /v1/cloud/machines/{machine}/previews/refresh",
             "POST /v1/cloud/machines/{machine}/previews/{port}/links",
+            "/v1/cloud/machines/{machine}/previews/{port}",
         ],
         state: State::Works,
     },

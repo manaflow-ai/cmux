@@ -145,3 +145,13 @@ fn plumbing_never_shadows_a_verb() {
         }
     }
 }
+
+/// Leo, 2026-12-01: "they can manually resize themselves if they want". The resize line says how
+/// long a grow holds (`--until`, cmux-platform `growPin`) and when it may go back down.
+#[test]
+fn the_resize_verb_says_how_long_a_grow_holds() {
+    let verb = VERBS.iter().find(|v| v.id == "resize").expect("resize");
+    for needle in ["machine request", "--until 2h", "next pause", "cannot shrink on request"] {
+        assert!(verb.line.contains(needle), "the resize line names {needle}: {}", verb.line);
+    }
+}
