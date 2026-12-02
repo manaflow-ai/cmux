@@ -13,7 +13,10 @@
 #    load average 300-770: each `git worktree add` of a lint tree took 2-6 minutes, every gate ran past its limit
 #    and no push finished. The wait never refuses a push: past CMUX_PREPUSH_QUEUE_WAIT_SECONDS [1800] the hook
 #    runs anyway. A Mac that stays too loaded pushes through another one: scripts/cmux-next/push-from-host.sh.
-# 0b. Checks refresh (a push to feat-cmux-next): scripts/git-hooks/refresh_checks.py.
+# 0b. Checks refresh (a push of any branch to manaflow-ai/cmux): scripts/git-hooks/refresh_checks.py brings the
+#    installed checks copy up to the fetched feat-cmux-next. Agents push feature branches, so a refresh only on a
+#    push to feat-cmux-next never reached them: the SwiftLint fix #72925 landed 2026-12-02 and their pushes kept
+#    passing with SwiftLint crashed and unjudged.
 # 1. Web lint (always, never refuses): runs the web checks CI runs on what the push changes and prints what they
 #    find; the push goes on, and CI's `web lint` job checks it (lint never stops a push). CMUX_WEB_LINT_STRICT=1
 #    refuses on a finding, as `scripts/web-lint.sh` by hand always does. Skip once with
@@ -367,8 +370,9 @@ if [[ -n "$EXTRAS" ]]; then
     done < <(printf '%s\n' "$EXTRAS")
 fi
 
-# The checks copy is refreshed from the fetched feat-cmux-next before a push to it (refresh_checks.py says why);
-# it never refuses a push.
+# The checks copy is refreshed from the fetched feat-cmux-next before any push to manaflow-ai/cmux, a feature
+# branch's too: agents rarely push feat-cmux-next itself, so a gate fix never reached their pushes (refresh_checks.py
+# says why); it never refuses a push.
 # bounded NAME LIMIT_VAR DEFAULT_SECONDS WHY_IT_IS_SAFE FINDINGS -- COMMAND...: COMMAND in its own process group, stdin
 # passed on, under the limit (header, "Time limits"). FINDINGS "pass": a non-zero exit is printed as a warning and the
 # push goes on, unless CMUX_WEB_LINT_STRICT=1. A signal the hook gets is passed to the group and its exit stays a failure.
