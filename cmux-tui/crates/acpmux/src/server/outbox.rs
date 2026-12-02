@@ -37,6 +37,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use super::*;
+use crate::hub::message_route::{MsgPath, UNREACHABLE_MS, UNREACHABLE_PREFIX};
 use crate::hub::no_session::NO_SESSION_PREFIX;
 use crate::hub::outbox::{Delivery, RETRY_DELAYS_SECS, RETRY_FOR_MS, RETRY_TAIL_CAP_SECS, State};
 
@@ -576,7 +577,8 @@ async fn status(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
     // `{stats: true}`: this daemon's send counters and gauges (`hub/outbox_stats.rs`), the
     // `/proc/net/snmp` of agent sends. Counts only, no targets: any connection may read them.
     if params.get("stats").and_then(Value::as_bool) == Some(true) {
-        return Ok(json!({"stats": hub.outbox.stats()}));
+        let routes = hub.message_routes_view(crate::store::now_ms());
+        return Ok(json!({"stats": hub.outbox.stats(), "routes": routes}));
     }
     // `{list: true, caller?, limit?}`: this daemon's messages to deliver, newest first, each as
     // its status (`acpmux send --status` with no id, `acpmux session inbox`). Only the unix
@@ -837,11 +839,20 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
                 );
                 Err((why, Next::Retry))
             })
+        } else if let Some(taken) = relay_first(hub, &delivery).await {
+            // The link failed most of its last hour to this machine and the relay did better
+            // (RFD 0220 B8, `hub/message_route.rs`): the relay goes first.
+            relayed = true;
+            taken
         } else {
             crate::hub::open_delivery::name_generation(&mut request, pin.as_ref());
             let caller = Caller::of(&delivery);
             let mut outcome = attempt_once(hub, caller, request, Origin::Local).await;
             link_unsent = matches!(outcome, Err((_, Next::Unsent)));
+            if !projection && (outcome.is_ok() || link_unsent) {
+                let ok = outcome.is_ok();
+                hub.note_message_path(&delivery.target, MsgPath::Link, ok, crate::store::now_ms());
+            }
             // The link is still down on a later attempt: an ssh peer's machine is tried over a
             // plain ssh login (`ssh_carry.rs`). Taken there, it is delivered and never sent
             // again; one that may have reached it is tried again only as a resend of the same
@@ -869,7 +880,7 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
                 // Nothing has reached the target: the mesh relay carries it when it can.
                 Err((error, Next::Unsent)) if delivery.never_sent => {
                     relayed = true;
-                    match relay_or_direct(hub, &delivery).await {
+                    match noted_relay(hub, &delivery).await {
                         Some(Ok(accepted)) => Ok(accepted),
                         Some(Err((why, next))) => Err((format!("{error}; {why}"), next)),
                         None => Err((error, Next::Unsent)),
@@ -1012,6 +1023,35 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
                     next => (error, next),
                 };
                 wake_on_ready |= next == Next::Unsent;
+                // Its machine has not answered for two minutes and nothing reached it: its starter
+                // or lead takes it now, rather than the day of retries (RFD 0220 B8). One with
+                // neither keeps its schedule and says why (`host.unreachable`).
+                let mut error = error;
+                if matches!(next, Next::Retry | Next::Unsent)
+                    && !delivery.projection_only()
+                    && (link_unsent || relayed)
+                    && hub.outbox.get(id).is_some_and(|d| d.reached_no_one())
+                    && let Some(host) = hub.unreachable_host(
+                        &delivery.target,
+                        delivery.created_at,
+                        crate::store::now_ms(),
+                    )
+                {
+                    let to = hub.message_successor(&delivery.target, crate::store::now_ms());
+                    if let Some(to) = to
+                        && forward_to_successor(hub, id, &host, &to, moves_followed)
+                    {
+                        moves_followed += 1;
+                        continue;
+                    }
+                    if !error.starts_with(UNREACHABLE_PREFIX) {
+                        error = format!(
+                            "{UNREACHABLE_PREFIX}{host} has not answered for {} s and the session \
+                             names no starter or lead that answers; {error}",
+                            UNREACHABLE_MS / 1000
+                        );
+                    }
+                }
                 let delay = matches!(next, Next::Retry | Next::Unsent)
                     .then(|| retry_delay(&mut delays, &mut tail, &delivery, crate::store::now_ms()))
                     .flatten();
@@ -1818,6 +1858,75 @@ async fn hand_to_socket(delivery: &Delivery, socket: &str, session: &str) -> Res
     Ok(json!({"handedTo": {"socket": socket, "sessionId": session}, "status": status}))
 }
 
+/// The relay's attempt for `delivery` when it goes before the link (`Hub::prefer_relay`): only a
+/// delivery that reached no one and that the relay may carry. None: the link goes as before.
+async fn relay_first(hub: &Arc<Hub>, delivery: &Delivery) -> Option<Result<Value, (String, Next)>> {
+    let first = delivery.never_sent
+        && delivery.relay_post.is_none()
+        && !delivery.projection_only()
+        && hub.prefer_relay(&delivery.target, crate::store::now_ms());
+    if !first {
+        return None;
+    }
+    match noted_relay(hub, delivery).await? {
+        Ok(accepted) => Some(Ok(accepted)),
+        // The hub may hold it now: only the relay sends it again (`relay_post`).
+        Err(e) if hub.outbox.get(&delivery.id).is_some_and(|d| d.relay_post.is_some()) => {
+            Some(Err(e))
+        }
+        // The relay did not take it and holds nothing: the link tries it in this attempt.
+        Err(_) => None,
+    }
+}
+
+/// [`relay_or_direct`], its outcome counted for the target's machine (`PathBook`).
+async fn noted_relay(hub: &Arc<Hub>, delivery: &Delivery) -> Option<Result<Value, (String, Next)>> {
+    let outcome = relay_or_direct(hub, delivery).await?;
+    hub.note_message_path(
+        &delivery.target,
+        MsgPath::Relay,
+        outcome.is_ok(),
+        crate::store::now_ms(),
+    );
+    Some(outcome)
+}
+
+/// Points delivery `id`, which reached no one, at `to`, the starter or lead of its target on
+/// `host`, an unreachable machine (`Hub::message_successor`): its prompt gets a first line
+/// saying so, its pin goes, and its prompt id stays (the new target runs it once). False when it
+/// followed [`MAX_MOVES_FOLLOWED`] moves or forwards, or could not be saved.
+fn forward_to_successor(hub: &Hub, id: &str, host: &str, to: &str, followed: u32) -> bool {
+    if followed >= MAX_MOVES_FOLLOWED {
+        return false;
+    }
+    hub.outbox.update_saved(id, |d| {
+        if d.settled() || !d.reached_no_one() {
+            return;
+        }
+        let from = d.target.clone();
+        tracing::info!(delivery = %d.id, from = %from, to, host, "outbox: host unreachable; forwarded to its successor");
+        let line = format!(
+            "forwarded: {host} unreachable (no answer for {} s); this message was for {from}\n",
+            UNREACHABLE_MS / 1000
+        );
+        if let Some(blocks) = d.request.get_mut("prompt").and_then(Value::as_array_mut) {
+            blocks.insert(0, json!({"type": "text", "text": line}));
+        }
+        if let Some(mux) = d.request.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
+            mux.entry("forwardedFrom").or_insert_with(|| json!(from));
+        }
+        d.target = to.to_owned();
+        d.request.set("sessionId", json!(to));
+        d.pin = None;
+        d.never_sent = true;
+        // No post of it can be at the hub (`reached_no_one`): the new target's relay posts anew.
+        d.relay_post = None;
+        d.relay_unreached = false;
+        d.state = State::Queued;
+        d.error = Some(format!("forwarded: {host} unreachable; to {to}"));
+    })
+}
+
 /// Points delivery `id` at where its chat moved (`to`, `HOST/SESSION`): its target and its
 /// request's `sessionId`, with its pin dropped (the pin named the copy that moved away). The
 /// moved-away copy refused the prompt before it ran, so the delivery has reached no one and the
@@ -1876,6 +1985,10 @@ mod no_session_next_tests;
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_retry_delay_tests.rs"]
 mod retry_delay_tests;
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "outbox_unreachable_tests.rs"]
+mod unreachable_tests;
 
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_redeliver_tests.rs"]

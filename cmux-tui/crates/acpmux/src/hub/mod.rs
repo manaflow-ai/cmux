@@ -244,6 +244,7 @@ mod mesh_book;
 mod mesh_rows;
 mod message_events;
 mod message_key;
+pub(crate) mod message_route;
 mod meta_save;
 mod model_alias;
 pub(crate) mod model_availability;
@@ -651,8 +652,10 @@ pub use turn_errors::transient_cause;
 /// [`Hub::withdraws`]: each withdraw's answer once its notice is accepted or refused.
 type WithdrawsInFlight =
     HashMap<(String, String), tokio::sync::watch::Receiver<Option<Result<Value, RpcError>>>>;
+pub(crate) use crate::questions;
 pub(crate) use crate::shell_readonly;
 pub(crate) use crate::time_breakdown;
+pub use moved_forward::{MAX_MOVES_FOLLOWED, MOVED_HOPS_FIELD};
 pub use new_request::{
     NewRequest, SUFFIX_TAKEN_NAME, declared_model_json, profile_takes_model_at_spawn,
     suffixed_name, terminal_harness_refusal,
@@ -661,34 +664,21 @@ pub use paging::{
     DEFAULT_PAGE_BYTES, EventFilter, EventPage, MAX_PAGE_BYTES, fit_reply, page_bytes,
 };
 pub use peer_lease::PeerLease;
+/// Debug builds only: fault hooks for tests (`peer_snapshot/restore.rs`).
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use peer_snapshot::{peer_snapshot_bound, peer_snapshot_reads_fail};
+pub(crate) use peers::{
+    PEER_LAGGED, PEER_PERMISSION_PENDING, PEER_ROWS_CHANGED, PEER_SETTLE_BUDGET, is_permission_ask,
+};
+pub use permission_groups::PERMISSION_GROUP_OPERATIONS;
+pub(crate) use permissions::drop_display_lines;
 pub(super) use session::{newest_first, prompt_text, short_text};
 pub use shutdown::SHUTTING_DOWN;
 pub(crate) use shutdown::{
     AGENT_END_BUDGET, CREATED as REFUSED_CREATED, shutting_down_before_create,
 };
 pub use spawn::expand_env_value;
-/// Debug builds only: the next `n` reads of whether a copy of `peer` is ahead fail, as a timed
-/// out or dead store would (`peer_snapshot/restore.rs`).
-#[cfg(debug_assertions)]
-#[doc(hidden)]
-pub fn peer_snapshot_reads_fail(peer: &str, n: u32) {
-    peer_snapshot::reads_fail(peer, n);
-}
-
-/// Debug builds only: each copy keeps at most `n` records from its next change on (0: the
-/// bound as built), as a turn past the bound would leave it (`peer_snapshot.rs` `bound`).
-#[cfg(debug_assertions)]
-#[doc(hidden)]
-pub fn peer_snapshot_bound(n: usize) {
-    peer_snapshot::BOUND_EVENTS.store(n, std::sync::atomic::Ordering::SeqCst);
-}
-pub(crate) use crate::questions;
-pub use moved_forward::{MAX_MOVES_FOLLOWED, MOVED_HOPS_FIELD};
-pub(crate) use peers::{
-    PEER_LAGGED, PEER_PERMISSION_PENDING, PEER_ROWS_CHANGED, PEER_SETTLE_BUDGET, is_permission_ask,
-};
-pub use permission_groups::PERMISSION_GROUP_OPERATIONS;
-pub(crate) use permissions::drop_display_lines;
 pub(crate) use start_gate::host_label;
 pub use subsession_send::Delivery;
 pub use vm_boundary::vm_boundary_peer_approves;
@@ -1295,6 +1285,8 @@ pub struct Hub {
     pending_peer_routes: StdMutex<peer_idle::PendingRoutes>,
     /// The same person's machines and sessions the mesh hub lists (`mesh_book.rs`).
     pub(super) mesh_book: StdMutex<mesh_book::MeshBook>,
+    /// Each machine's delivery success per message path over the last hour (`message_route.rs`).
+    pub(super) message_paths: StdMutex<message_route::PathBook>,
     /// RFD 0170's team directory for the navigator, picker and Session Info (`team_directory.rs`).
     pub(super) team_directory: team_directory::TeamDirectoryCell,
     /// RFD 0170 phase 4's customization and Slack bindings (`team_settings.rs`).
@@ -1965,6 +1957,7 @@ impl Hub {
             remote_sessions: Default::default(),
             pending_peer_routes: Default::default(),
             mesh_book: Default::default(),
+            message_paths: Default::default(),
             team_directory: Default::default(),
             team_settings: team_settings::TeamSettingsCell::new(team_settings_path),
             hub_health: Default::default(),

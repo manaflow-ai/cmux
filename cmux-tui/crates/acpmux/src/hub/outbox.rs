@@ -104,6 +104,14 @@ pub enum State {
 pub const AFTER_KEY: &str = "after";
 
 impl Delivery {
+    /// Nothing of it can have reached anyone: never taken by a link, no relay post that may be at
+    /// the hub (none, or every one failed before it left), no direct copy that may have run. Only
+    /// such a delivery may change target (RFD 0220 B8: forwarded off an unreachable machine)
+    /// without a chance of running twice.
+    pub fn reached_no_one(&self) -> bool {
+        self.never_sent && (self.relay_post.is_none() || self.relay_unreached) && !self.direct_maybe
+    }
+
     /// The delivery this one waits behind, while that one is in this outbox and not settled.
     pub fn waits_behind(&self, outbox: &Outbox) -> Option<String> {
         let after = self.request.pointer("/_meta/acpmux/after").and_then(Value::as_str)?;
@@ -340,6 +348,13 @@ impl Delivery {
                 && self.error.as_deref().is_some_and(|e| e.starts_with(FOLDER_MISSING))
             {
                 Some(FOLDER_MISSING)
+            } else if self.state != State::Delivered
+                && self.error.as_deref().is_some_and(|e| {
+                    e.starts_with(crate::hub::message_route::UNREACHABLE_PREFIX)
+                })
+            {
+                // Its machine is unreachable and nobody else takes it (RFD 0220 B8).
+                Some("host_unreachable")
             } else {
                 (self.state == State::Failed && self.error.as_deref() == Some(OPEN_LAPSED))
                     .then_some("open_lapsed")
@@ -763,6 +778,17 @@ impl OutboxState {
         let count = book.deliveries.values().filter(|d| !d.settled()).count();
         self.unsettled_seen.store(count, Relaxed);
         count
+    }
+
+    /// Each open message's target, when it was made, and whether the hub may hold it (RFD 0220 B8's gauge,
+    /// `Hub::stale_to_unreachable`); never waits: empty while a writer holds the book.
+    pub fn open_targets(&self) -> Vec<(String, u64, bool)> {
+        let Some(book) = self.deliveries.try_lock() else { return Vec::new() };
+        book.deliveries
+            .values()
+            .filter(|d| !d.settled() && !d.projection_only() && !d.is_team_receipt())
+            .map(|d| (d.target.clone(), d.created_at, !d.reached_no_one()))
+            .collect()
     }
 
     /// The outbox's counters and gauges (`outbox_stats.rs`): `send_status {stats: true}` and

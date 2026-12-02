@@ -69,11 +69,11 @@ pub(crate) use disk::tests::{
     thread_allocations, thread_peak_bytes, thread_peak_start, thread_peak_take,
 };
 use disk::{Head, Key, Writer, record_bytes, seq_of};
-#[cfg(debug_assertions)]
-pub(crate) use restore::reads_fail;
 /// A listed row as the owner compares its copy with it (`journal_restore_tests.rs`).
 #[cfg(test)]
 pub(crate) use restore::row_of;
+#[cfg(debug_assertions)]
+pub use restore::{peer_snapshot_bound, peer_snapshot_reads_fail};
 
 /// Records and bytes one peer session keeps; more than an attach page (400).
 pub(crate) const SESSION_EVENTS: usize = if cfg!(test) { 40 } else { 1000 };
