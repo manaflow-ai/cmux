@@ -68,7 +68,7 @@ pub fn fence_history<'a>(store: &'a dyn Store, id: &str) -> Result<HistoryFence<
 
 /// Each chat's last [`Store::release_history`] split on a [`ForkView`], until a move's finish
 /// takes it ([`take_fence_steps`]). A return move's fence took 17503 ms and 6334 ms on a busy
-/// host (offload probe, hetzner-2, 2026-12-01 18:44Z and 22:43Z) and 0-3 ms on every other pass,
+/// host (offload probe, 2026-12-01 18:44Z and 22:43Z) and 0-3 ms on every other pass,
 /// and nothing said whether it waited for `dropping`, listed the store, reread unlisted metas or
 /// wrote forks' histories.
 static FENCE_STEPS: std::sync::Mutex<Option<HashMap<String, serde_json::Value>>> =
