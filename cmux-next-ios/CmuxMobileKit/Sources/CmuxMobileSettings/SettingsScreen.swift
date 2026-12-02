@@ -48,18 +48,6 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @State private var notificationPermission: NotificationPermission?
     @Environment(\.scenePhase) private var scenePhase
 
-    /// Where a scrolled-to id lands. The ends pin to their edge; a section in
-    /// the middle is centered, since `.top` aligns its header with the top of
-    /// the scroll view, under the inline bar and the menu button (iOS release
-    /// bar read-back: "Settings: menu button clears section header").
-    static func anchor(_ target: String) -> UnitPoint {
-        switch target {
-        case "bottom": .bottom
-        case "top": .top
-        default: .center
-        }
-    }
-
     public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, tryPullRequests: (any TryPullRequestService)? = nil, callChief: (() -> Void)? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, @ToolbarContentBuilder leading: @escaping () -> Leading) {
         _deviceList = State(initialValue: SettingsDeviceList(cache: auth.apiBaseURL == nil ? nil : auth.lastKnownList(screen: "devices")))
         self.scrollRequest = scrollRequest
@@ -124,12 +112,6 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                             SettingsLabel("Automations", symbol: "clock.badge.checkmark")
                         }
                         .accessibilityIdentifier("settings.automations")
-                        if cloudPages.vault != nil {
-                            NavigationLink(value: SettingsRoute.vault) {
-                                SettingsLabel("Vault", symbol: "lock.shield")
-                            }
-                            .accessibilityIdentifier("settings.vault")
-                        }
                         cloudPages.connectGitHub()
                         // AutoCloud (the Mac's `cloud.autoCloud`), this phone's own choice.
                         Toggle(isOn: $settings.cloudAutoMode) {
@@ -183,9 +165,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 Section {
                     AppearanceTiles(selection: $settings.appearance)
                         .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
-                    // ask-87d30da8e5: on (the default), the chrome, wallpaper, accent (until one is picked) and
-                    // terminals follow the Mac's theme; off, the phone's own stock look. Leo, 2026-11-22: "if you
-                    // want it different, then it's a toggle."
+                    // ask-87d30da8e5: the accent (until one is picked) and the terminals take the Mac's theme;
+                    // the app's own backgrounds stay the stock ones.
                     Toggle(isOn: $macTheme.matchesMac) {
                         SettingsLabel("Match Mac theme", symbol: "macbook.and.iphone")
                     }
@@ -236,9 +217,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     LinkRow("Join the cmux Discord", symbol: "bubble.left.and.bubble.right", url: "https://discord.gg/xsgFEVrWCZ")
                     LinkRow("Follow @cmux on X", symbol: "at", url: "https://x.com/cmux")
                     LinkRow("cmux on GitHub", symbol: "chevron.left.forwardslash.chevron.right", url: "https://github.com/manaflow-ai/cmux")
-                    // The Mac's bug report form, marked so HQ counts the report (FeedbackFormLink); its macOS,
-                    // chip and install fields describe the paired Mac.
-                    LinkRow("Send feedback", symbol: "envelope", url: Self.feedbackURL)
+                    // The new-issue page, not the Mac's prefilled bug report form: that form requires a macOS
+                    // version, a Mac chip and an install method, none of which an iPhone report has.
+                    LinkRow("Send feedback", symbol: "envelope", url: "https://github.com/manaflow-ai/cmux/issues/new")
                         .accessibilityIdentifier("settings.sendFeedback")
                     CopyLogsRow()
                     LinkRow("Terms of Use", symbol: "doc.text", url: "https://cmux.com/terms-of-service")
@@ -271,7 +252,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             }
             .onChange(of: scrollRequest) { _, target in
                 guard let target else { return }
-                withAnimation(theme.motion.gentle.animation.unlessReduceMotion) { proxy.scrollTo(target, anchor: Self.anchor(target)) }
+                withAnimation(theme.motion.gentle.animation.unlessReduceMotion) { proxy.scrollTo(target, anchor: target == "bottom" ? .bottom : .top) }
             }
             .listStyle(.insetGrouped)
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
@@ -345,7 +326,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         case .terminal: TerminalPage(settings: settings)
         case .terminalSizing: TerminalSizingMacsPage(store: store, accountID: auth.user?.id, directory: directory, list: deviceList)
         case .terminalSizingMac(let macID): TerminalSizingMacPage(macID: macID, store: store, list: deviceList, peers: directory?.terminalSizingPeers, service: sizing)
-        case .composer: ComposerPage(settings: settings, voice: callPreferences)
+        case .composer: ComposerPage(settings: settings)
         case .browser: BrowserSettingsPage(settings: settings)
         case .accentColor: AccentColorPage(accents: accentTheme)
         case .notifications: NotificationsPage(settings: settings, macs: store.notificationMacs,
@@ -358,23 +339,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             cloudPages?.machines()
         case .automations:
             cloudPages?.automations()
-        case .vault:
-            cloudPages?.vault?()
         case .longPressMenus:
             LongPressMenusPage()
         case .tryPullRequest: TryPullRequestMacsPage(store: store)
         case .tryPullRequestMac(let macID): TryPullRequestPage(macID: macID, store: store, service: tryPullRequests)
         }
-    }
-
-    /// Settings > Send feedback: the bug report form with HQ's report marker (FeedbackFormLink).
-    static var feedbackURL: String {
-        let info = Bundle.main.infoDictionary ?? [:]
-        return FeedbackFormLink.url(
-            appVersion: info["CFBundleShortVersionString"] as? String ?? "?",
-            build: info["CFBundleVersion"] as? String ?? "?",
-            osVersion: UIDevice.current.systemVersion
-        ).absoluteString
     }
 }
 
@@ -401,8 +370,6 @@ public enum SettingsRoute: Hashable, Sendable {
     /// Developer → Try a Pull Request (cmux Dev): the Macs that install one, and one Mac's list.
     case tryPullRequest
     case tryPullRequestMac(String)
-    /// Cloud → Vault (the end-to-end encrypted secrets vault).
-    case vault
 
     /// The route named by its case name (DEBUG launch arguments). The old
     /// name "pairedMacs" opens Devices.
@@ -413,7 +380,7 @@ public enum SettingsRoute: Hashable, Sendable {
         }
         let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
                                     .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
-                                    .longPressMenus, .tryPullRequest, .vault]
+                                    .longPressMenus, .tryPullRequest]
         guard let route = all.first(where: { "\($0)" == name }) else { return nil }
         self = route
     }
