@@ -521,12 +521,27 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// One table per text size (the cell's own, ``PagedListSizing``): a text size change and back
     /// measures nothing again (WS-18), and at most ``keptTextSizes`` tables are kept, the sizes most
     /// recently shown.
+    ///
+    /// A row the list stops showing keeps its height: a search or a filter that hides most rows and
+    /// is then cleared measures none of them again (review of #72461: pruning by the rows shown made
+    /// every row measure again after a search, at accessibility sizes a SwiftUI sizing pass each).
+    /// Each table is bounded instead: past ``heightCap(rows:)`` entries, the ones used longest ago go.
     private var heights: [UIContentSizeCategory: [Item.ID: KnownHeight]] = [:]
     private struct KnownHeight {
         let width: CGFloat
         let height: CGFloat
         let item: Item
+        /// When it was last stored or read (``heightClock``): the least recently used go first.
+        var used: Int
     }
+    /// Counts each store and read of a height, for ``KnownHeight/used``.
+    private var heightClock = 0
+    /// The most heights a text size's table keeps: four times the rows the list holds, and at least
+    /// ``minHeightCap``, so a windowed list's table stays bounded with its window (MEM-CAP).
+    static func heightCap(rows: Int) -> Int { max(4 * rows, minHeightCap) }
+    static var minHeightCap: Int { 1000 }
+    /// Heights kept at `size` (tests).
+    func heightCount(at size: UIContentSizeCategory) -> Int { heights[size]?.count ?? 0 }
     /// The text sizes whose heights are kept, the one shown last at the end.
     private var textSizes: [UIContentSizeCategory] = []
     static var keptTextSizes: Int { 3 }
@@ -777,7 +792,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
         if cachesHeights {
             sizing.knownHeight = { [weak self] width, size in
-                guard let known = self?.heights[size]?[id], known.width == width, known.item == item else { return nil }
+                guard let self, let known = self.heights[size]?[id], known.width == width, known.item == item else { return nil }
+                self.heightClock += 1
+                self.heights[size]?[id]?.used = self.heightClock
                 return known.height
             }
             // The value this cell draws: a measure is of it, whatever the row's value is by then.
@@ -786,7 +803,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 self.rowMeasures += 1
                 self.measuredIDs?.append(id)
                 self.keep(textSize: size)
-                self.heights[size, default: [:]][id] = KnownHeight(width: width, height: height, item: item)
+                self.heightClock += 1
+                self.heights[size, default: [:]][id] = KnownHeight(width: width, height: height, item: item, used: self.heightClock)
+                self.boundHeights(at: size)
             }
         } else {
             sizing.measured = { [weak self] _, _, _ in self?.rowMeasures += 1 }
@@ -1070,7 +1089,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         heads = newHeads
         showsEdge = newShowsEdge
         showsNewerEdge = newShowsNewerEdge
-        if rowsChanged { heights = heights.mapValues { $0.filter { next[$0.key] != nil } } }
         if !changedHeads.isEmpty || headHeights.count > 2 * Self.keptTextSizes * max(16, newHeads.count) {
             headHeights = headHeights.filter { key, _ in
                 newHeads[key.id].map { key.text == (key.footer ? $0.footer : $0.header) && key.info == $0.info } ?? false
@@ -1952,6 +1970,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let dropped = textSizes.removeFirst()
         heights[dropped] = nil
         headHeights = headHeights.filter { $0.key.textSize != dropped }
+    }
+
+    /// Drops the heights used longest ago at `size` once its table passes ``heightCap(rows:)``,
+    /// down to three quarters of it, so a sort runs once per many measures.
+    private func boundHeights(at size: UIContentSizeCategory) {
+        let cap = Self.heightCap(rows: items.count)
+        guard let table = heights[size], table.count > cap else { return }
+        let keep = cap - cap / 4
+        let kept = table.sorted { $0.value.used > $1.value.used }.prefix(keep)
+        heights[size] = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
     }
 
     // MARK: Holding updates

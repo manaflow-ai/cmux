@@ -236,6 +236,60 @@ import UIKit
         #expect(measuredAgain.isEmpty, "rows measured again at a size shown before: \(measuredAgain.sorted())")
     }
 
+    /// A search or a filter that hides most rows, then cleared, measures none of them again: a hidden
+    /// row keeps its height (review of #72461: pruning to the rows shown dropped them all).
+    @Test func rowsHiddenByAFilterKeepTheirHeights() throws {
+        let host = Host()
+        host.list.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        host.list.updateTraitsIfNeeded()
+        let all = Host.rows(0 ..< 40)
+        host.controller.update(items: all, edge: .end)
+        host.settle()
+        // Measure the first rows: scroll through them as a person would.
+        try host.scroll(toRow: 8)
+        try host.scroll(toRow: 0)
+        let measured = Set(host.controller.measuredIDs ?? []).union((0 ..< 8).filter { host.height($0) != nil })
+        // The filter: two rows left.
+        host.controller.update(items: [all[3], all[30]], edge: .end)
+        host.settle()
+        host.controller.measuredIDs = []
+        host.controller.update(items: all, edge: .end)
+        host.settle()
+        let again = Set(host.controller.measuredIDs ?? []).intersection(measured).intersection(0 ..< 6)
+        #expect(again.isEmpty, "rows measured again after the filter was cleared: \(again.sorted())")
+    }
+
+    /// The height table is bounded: past its cap, the heights used longest ago go (MEM-CAP).
+    @Test func theHeightTableIsBounded() {
+        let host = Host()
+        let cap = PagedListController<Row, RowView>.heightCap(rows: 10)
+        host.controller.update(items: Host.rows(0 ..< 10), edge: .end)
+        host.settle()
+        // Every value a row ever had stays one entry per row; many rows shown in turn fill it.
+        for start in stride(from: 0, to: cap + 400, by: 10) {
+            host.controller.update(items: Host.rows(start ..< start + 10), edge: .end)
+            host.settle()
+        }
+        let size = host.list.traitCollection.preferredContentSizeCategory
+        #expect(host.controller.heightCount(at: size) <= cap, "\(host.controller.heightCount(at: size)) heights kept, cap \(cap)")
+        #expect(host.controller.heightCount(at: size) > 0)
+    }
+
+    /// A cell that fits again after the text size changed, before the list's next update, takes its
+    /// own (new) size's height, not the old size's (review of #72461, M2).
+    @Test func aCellFittingAfterATextSizeChangeUsesItsOwnSize() throws {
+        let host = Host()
+        host.controller.update(items: Host.rows(0 ..< 20), edge: .end)
+        host.settle()
+        let small = try #require(host.height(0))
+        host.list.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        host.list.updateTraitsIfNeeded()
+        // No update from the screen: only the layout that follows the trait.
+        host.list.layoutIfNeeded()
+        let large = try #require(host.height(0))
+        #expect(large > small + 8, "row 0 is \(large) pt after the text size grew, \(small) pt before")
+    }
+
     // MARK: Context menu and editing
 
     @Test func aRowsContextMenuIsTheScreens() throws {

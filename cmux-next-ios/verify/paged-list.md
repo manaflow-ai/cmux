@@ -174,6 +174,42 @@ shown, as a refresh does. A windowed model keeps only its window of the page in 
 page. A source that reads over the network leaves it nil (the default) and keeps the async first
 page. Tests: `PagedListFirstPageTests`.
 
+## Scrolling from the screen
+
+`PagedListControl<ID>` (one per list, `@State`, attached with `.pagedControl(_:)`) lets a screen move
+its list: `scrollTo(id, at: .top | .center | .visible, animated:, completion:)` and read
+`visibleBottom` and `frame(of:)` (both from the list's top edge). The completion runs once with
+`.arrived`, `.interrupted` (a finger, the status bar's scroll to top, the newest-rows jump, another
+scroll) or `.notHeld` (the list doesn't show that row: a windowed model brings it into its window first,
+then asks again). An animated scroll rides a spring whose target is read each frame, so rows that land
+or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
+the shift measure counts it as explained, and the place it ends at is kept.
+
+## Holding updates
+
+- **Off screen.** A list with a screen pushed over it is never diffed or laid out: the latest update
+  waits and applies as it comes back, before the first frame it draws.
+- **Reorders while scrolling** (`.pagedHoldsReorders()`): an update that shows the same rows in another
+  order or other sections (a row into or out of Needs You, a pin) waits while a finger or a fling moves
+  the list; the rows' values and the headers update in place. It lands in one pass when the list rests
+  (the scroll's end callbacks, or a 0.1 s rest check for a scroll that ends with none). At rest at the
+  top the rows slide to their places (none with Reduce Motion); below it the row being read stays put.
+  Rows that arrive or leave apply at once.
+
+## Heights per text size
+
+Each row's measured height is kept per text size (the cell's own trait), for the value and width it was
+measured at: a text size change and back measures nothing again. The three sizes shown last are kept.
+A row the list stops showing keeps its height, so a search or filter that is cleared measures no row
+again; each size's table is bounded by `heightCap(rows:)` (four times the rows held, at least 1000),
+dropping the heights used longest ago.
+
+## Context menu and edit mode
+
+`.pagedContextMenu { item in UIMenu? }` builds a row's long-press menu from its value as the menu
+opens (nil: no menu for that row). `.pagedEditable { item in Bool }` makes the screen's `EditButton`
+show the delete control on the rows it accepts, which reveals their trailing swipe actions.
+
 ## Stress bench
 
 `PagedListStressUITests` scroll the lab under a `PagedStressSource` load (`-cmux-mobile-paged-lab-stress`):
