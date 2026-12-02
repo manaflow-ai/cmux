@@ -4,6 +4,7 @@ import AppKit
 @testable import CmuxNextBrowser
 import CmuxNextBrowserCore
 import CmuxNextBrowserImport
+import CmuxNextCloud
 import CmuxNextDesign
 import CmuxNextFocus
 @testable import CmuxNextImportCards
@@ -290,11 +291,11 @@ import Testing
         let origin = try #require(URL(string: "https://cmux.com"))
         for own in ["https://cmux.com/handler/sign-in", "https://cmux.com/handler/native-sign-in?after_auth_return_to=x",
                     "https://cmux.com:443/handler/after-sign-in"] {
-            #expect(BrowserImportOfferService.isOwnAuthPage(try #require(URL(string: own)), authWebOrigin: origin), "\(own)")
+            #expect(CloudConfiguration.isOwnAuthPage(try #require(URL(string: own)), authWebOrigin: origin), "\(own)")
         }
         for other in ["https://accounts.google.com/signin", "https://www.cmux.com/handler/sign-in", "http://cmux.com/handler/sign-in",
                       "https://cmux.com:8443/handler/sign-in"] {
-            #expect(!BrowserImportOfferService.isOwnAuthPage(try #require(URL(string: other)), authWebOrigin: origin), "\(other)")
+            #expect(!CloudConfiguration.isOwnAuthPage(try #require(URL(string: other)), authWebOrigin: origin), "\(other)")
         }
         let state = BrowserImportOfferState()
         #expect(!state.offers(BrowserImportOfferPage(isPersonal: true, showsOtherNotice: false, profile: "default", isOwnSignIn: true)))

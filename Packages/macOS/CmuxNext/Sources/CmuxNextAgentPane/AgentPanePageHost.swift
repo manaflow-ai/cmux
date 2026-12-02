@@ -28,9 +28,10 @@ enum AgentPanePageHost {
         }
         let page = PageWebView(descriptor: .agent, root: root, testRoot: testRoot,
                                routes: routes,
-                               documentAttributes: AgentPaneTunables.documentAttributes,
+                               documentAttributes: AgentPaneTunables.pageDocument.attributes,
                                options: PageEngineOptions(fullFrameRate: renderRate != .capped,
                                                                   chromiumAgentChat: AgentPaneTunables.chromium.value),
+                               surface: chatModel?.newTab != nil ? .newTabPage : .agentPane,
                                // Granted video and audio, in byte ranges (`__media/`), and the
                                // chat's drawn copy (`__snapshot/`, AgentPageResources).
                                dynamicResources: resources ?? AgentPageMediaResource.shared,
@@ -40,6 +41,9 @@ enum AgentPanePageHost {
         if let page { chatRows.watch(page) }
         // App health names a stuck chat by its tab's title and workspace.
         page?.healthTabKey = { [weak provider] in provider?.tabKey() }
+        // The chat page's setup, commit and paint as launch marks (`chat_page.*`); the first of each name is kept.
+        page?.onLaunchStep = { AgentPaneLaunchTimings.shared.mark($0) }
+        page?.whenPainted { AgentPaneLaunchTimings.shared.mark("chat_page.painted") }
         return page
     }
 

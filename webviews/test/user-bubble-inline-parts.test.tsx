@@ -637,7 +637,9 @@ try {
     ).match(/\n\.acpmux-file-chip \{([^}]*)\}/)![1]!;
     expect(chip).toContain(`--acpmux-file-chip-gap: ${INLINE_FILE_CHIP.gap}px;`);
     expect(chip).toContain(`height: ${INLINE_FILE_CHIP.height}px;`);
-    expect(chip).toContain(`padding: 0 ${INLINE_FILE_CHIP.side}px;`);
+    // #66225 moved the side padding onto the fixed-spacing token; the estimate still adds its px.
+    expect(INLINE_FILE_CHIP.side).toBe(8);
+    expect(chip).toContain("padding: 0 var(--ds-space-fixed-2);");
     expect(chip).toContain(`max-width: min(${INLINE_FILE_CHIP.maxWidth}px, 72vw);`);
   });
 } finally {

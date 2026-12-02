@@ -21,6 +21,7 @@ extension CEFDeferredFocusTests {
         let (runtime, root) = try FocusSpyShim.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        window.orderFrontRegardless() // grantFocus keeps an ask for a window not on screen (#55174)
         defer { window.closeAfterTest() }
         let content = try #require(window.contentView)
         // Two workspaces with one loaded page each: the first one shows, the second one is hidden.
@@ -89,6 +90,7 @@ extension CEFDeferredFocusTests {
         let (runtime, root) = try FocusSpyShim.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        window.orderFrontRegardless() // grantFocus keeps an ask for a window not on screen (#55174)
         defer { window.closeAfterTest() }
         let content = try #require(window.contentView)
         let (leaving, leavingHost) = try createdTab(runtime, browser: 43)

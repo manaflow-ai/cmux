@@ -34,9 +34,12 @@ struct TestServer {
 
 impl TestServer {
     async fn start(config: RelayConfig) -> Self {
+        Self::start_with(Relay::new(config).unwrap()).await
+    }
+
+    async fn start_with(relay: Relay) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let relay = Relay::new(config).unwrap();
         let (listener, router) = relay.server_parts(listener);
         let task = tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
@@ -127,6 +130,7 @@ async fn open_client_control(
             lane: LaneToken(lane.into()),
             generation,
             accepts_parked: false,
+            wake: false,
             grant: None,
             inline: false,
         },
@@ -209,6 +213,7 @@ async fn websocket_circuit_registers_pairs_and_forwards_opaque_binary() {
             lane: LaneToken("interactive".into()),
             generation: 7,
             accepts_parked: false,
+            wake: false,
             grant: None,
             inline: false,
         },
@@ -287,7 +292,13 @@ async fn websocket_circuit_registers_pairs_and_forwards_opaque_binary() {
 
     assert_eq!(
         server.relay.health().await,
-        HealthSnapshot { status: "ok", daemon_slots: 1, pending_circuits: 0, ready_circuits: 1 }
+        HealthSnapshot {
+            status: "ok",
+            daemon_slots: 1,
+            pending_circuits: 0,
+            ready_circuits: 1,
+            ..Default::default()
+        }
     );
 
     daemon_circuit
@@ -456,6 +467,7 @@ async fn hmac_provider_and_join_tickets_enforce_permission_lane_and_generation()
             lane: lane.clone(),
             generation,
             accepts_parked: false,
+            wake: false,
             grant: None,
             inline: false,
         },
@@ -651,6 +663,7 @@ async fn per_slot_control_socket_quota_prevents_global_capacity_capture() {
             lane: LaneToken("bulk".into()),
             generation: 1,
             accepts_parked: false,
+            wake: false,
             grant: None,
             inline: false,
         },
@@ -682,6 +695,7 @@ async fn per_slot_pending_circuit_quota_bounds_repeated_connect() {
             lane: LaneToken("bulk".into()),
             generation: 1,
             accepts_parked: false,
+            wake: false,
             grant: None,
             inline: false,
         },
@@ -714,6 +728,7 @@ async fn per_slot_sliding_rate_limit_bounds_repeated_connect() {
             lane: LaneToken("bulk".into()),
             generation: 1,
             accepts_parked: false,
+            wake: false,
             grant: None,
             inline: false,
         },
@@ -756,6 +771,7 @@ async fn connect_answer(server: &TestServer, config: &RelayConfig) -> RelayContr
             lane,
             generation: 1,
             accepts_parked: false,
+            wake: false,
             grant: None,
             inline: false,
         },
@@ -855,6 +871,7 @@ fn inline_connect(slot: &str, lane: &str, generation: u64) -> RelayControl {
         lane: LaneToken(lane.into()),
         generation,
         accepts_parked: false,
+        wake: false,
         grant: None,
         inline: true,
     }
@@ -969,4 +986,324 @@ async fn a_standby_socket_pings_before_it_attaches_while_the_hold_lasts() {
     send_control(&mut socket, RelayControl::Ping { nonce: 3 }).await;
     assert!(matches!(receive_control(&mut socket).await, RelayControl::Pong { nonce: 3 }));
     assert_eq!(code_of(&receive_control(&mut socket).await), ("missing-attachment", false));
+}
+
+#[derive(Default)]
+struct FakeWaker {
+    asked: std::sync::Mutex<Vec<(String, String)>>,
+}
+
+impl wake::Waker for FakeWaker {
+    fn wake(&self, slot: &str, ticket: &str) {
+        self.asked.lock().unwrap().push((slot.to_owned(), ticket.to_owned()));
+    }
+}
+
+impl FakeWaker {
+    fn count(&self) -> usize {
+        self.asked.lock().unwrap().len()
+    }
+}
+
+async fn start_waking(wait: Duration) -> (TestServer, Arc<FakeWaker>) {
+    let waker = Arc::new(FakeWaker::default());
+    let config = RelayConfig { allow_open: true, wake_wait: wait, ..RelayConfig::default() };
+    let relay = Relay::with_waker(config, Some(waker.clone() as Arc<dyn wake::Waker>)).unwrap();
+    (TestServer::start_with(relay).await, waker)
+}
+
+fn wake_connect(slot: &str, wake: bool) -> RelayControl {
+    RelayControl::Connect {
+        protocol: REMOTE_PROTOCOL_VERSION,
+        slot: slot.into(),
+        ticket: format!("{slot}-client-ticket"),
+        lane: LaneToken("interactive".into()),
+        generation: 1,
+        accepts_parked: false,
+        wake,
+        grant: None,
+        inline: false,
+    }
+}
+
+/// Registers `slot`, then closes the daemon's socket the way a paused machine's goes away.
+async fn register_then_go(server: &TestServer, slot: &str) {
+    let mut daemon = register_open_daemon(server, slot).await;
+    daemon.close(None).await.unwrap();
+    timeout(Duration::from_secs(2), async {
+        while server.relay.health().await.daemon_slots != 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the relay saw the daemon go");
+}
+
+async fn wait_for_asks(waker: &FakeWaker, count: usize) {
+    timeout(Duration::from_secs(2), async {
+        while waker.count() < count {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the relay asked for a wake");
+}
+
+/// hq autocloud-hub.md "Freestyle wake": Connects that ask for a wake to a slot that went away
+/// send one wake request between them, wait, and are allocated once the machine registers again.
+#[tokio::test]
+async fn a_wake_connect_to_a_gone_slot_asks_once_and_connects_when_the_machine_returns() {
+    let (server, waker) = start_waking(Duration::from_secs(10)).await;
+    register_then_go(&server, "slot-a").await;
+
+    let mut first = server.connect().await;
+    send_control(&mut first, wake_connect("slot-a", true)).await;
+    let mut second = server.connect().await;
+    send_control(&mut second, wake_connect("slot-a", true)).await;
+    wait_for_asks(&waker, 1).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(waker.count(), 1, "concurrent wake Connects send one request");
+    assert_eq!(
+        waker.asked.lock().unwrap()[0],
+        ("slot-a".to_owned(), "slot-a-client-ticket".to_owned())
+    );
+
+    let mut daemon = register_open_daemon(&server, "slot-a").await;
+    assert!(matches!(receive_control(&mut first).await, RelayControl::Allocated { .. }));
+    assert!(matches!(receive_control(&mut second).await, RelayControl::Allocated { .. }));
+    assert!(matches!(receive_control(&mut daemon).await, RelayControl::Incoming { .. }));
+    assert_eq!(waker.count(), 1);
+}
+
+/// A registration, a plain Connect, or a slot this relay never saw never asks for a wake.
+#[tokio::test]
+async fn only_a_wake_connect_to_a_slot_seen_here_asks() {
+    let (server, waker) = start_waking(Duration::from_secs(10)).await;
+    register_then_go(&server, "slot-a").await;
+
+    let mut plain = server.connect().await;
+    send_control(&mut plain, wake_connect("slot-a", false)).await;
+    assert_eq!(code_of(&receive_control(&mut plain).await), ("slot-offline", true));
+
+    let mut unknown = server.connect().await;
+    send_control(&mut unknown, wake_connect("slot-never", true)).await;
+    assert_eq!(code_of(&receive_control(&mut unknown).await), ("slot-offline", true));
+
+    let _daemon = register_open_daemon(&server, "slot-b").await;
+    assert_eq!(waker.count(), 0);
+}
+
+/// A machine that does not come back within the wait is refused as offline, as before.
+#[tokio::test]
+async fn a_wake_that_times_out_is_slot_offline() {
+    let (server, waker) = start_waking(Duration::from_millis(300)).await;
+    register_then_go(&server, "slot-a").await;
+    let mut client = server.connect().await;
+    send_control(&mut client, wake_connect("slot-a", true)).await;
+    assert_eq!(code_of(&receive_control(&mut client).await), ("slot-offline", true));
+    assert_eq!(waker.count(), 1);
+}
+
+/// Wake is off by default: a wake Connect to a gone slot is refused at once, no request.
+#[tokio::test]
+async fn wake_is_off_by_default() {
+    let config = RelayConfig { allow_open: true, ..RelayConfig::default() };
+    assert!(config.wake_url.is_none());
+    let server = TestServer::start(config).await;
+    register_then_go(&server, "slot-a").await;
+    let mut client = server.connect().await;
+    let began = Instant::now();
+    send_control(&mut client, wake_connect("slot-a", true)).await;
+    assert_eq!(code_of(&receive_control(&mut client).await), ("slot-offline", true));
+    assert!(began.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn the_wake_request_is_signed_with_the_relay_key() {
+    let (body, signature) = wake::signed_body(b"secret", "slot-a", "ticket", "cmux-relay");
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["slot"], "slot-a");
+    assert_eq!(value["ticket"], "ticket");
+    assert_eq!(value["issuer"], "cmux-relay");
+    let mut mac = <hmac::Hmac<sha2::Sha256> as hmac::Mac>::new_from_slice(b"secret").unwrap();
+    hmac::Mac::update(&mut mac, &body);
+    let expected: String =
+        hmac::Mac::finalize(mac).into_bytes().iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(signature, expected);
+}
+
+// ---- One client socket, many connections (`relay_mux.rs`) ----
+
+fn mux_frame(kind: u8, stream: u32, payload: &[u8]) -> ClientMessage {
+    let mut bytes = vec![kind];
+    bytes.extend_from_slice(&stream.to_be_bytes());
+    bytes.extend_from_slice(payload);
+    ClientMessage::Binary(bytes.into())
+}
+
+async fn mux_send(socket: &mut TestSocket, stream: u32, control: RelayControl) {
+    let text = serde_json::to_string(&control).unwrap();
+    socket.send(mux_frame(mux::KIND_TEXT, stream, text.as_bytes())).await.unwrap();
+}
+
+/// The next mux frame that is not a CREDIT: (kind, stream, payload).
+async fn mux_receive(socket: &mut TestSocket) -> (u8, u32, Vec<u8>) {
+    loop {
+        let message = timeout(Duration::from_secs(2), socket.next())
+            .await
+            .expect("timed out waiting for a mux frame")
+            .expect("relay closed the mux socket")
+            .unwrap();
+        match message {
+            ClientMessage::Binary(bytes) => {
+                let stream = u32::from_be_bytes(bytes[1..5].try_into().unwrap());
+                if bytes[0] != mux::KIND_CREDIT {
+                    return (bytes[0], stream, bytes[5..].to_vec());
+                }
+            }
+            ClientMessage::Ping(bytes) => socket.send(ClientMessage::Pong(bytes)).await.unwrap(),
+            other => panic!("expected a binary mux frame, got {other:?}"),
+        }
+    }
+}
+
+async fn mux_receive_control(socket: &mut TestSocket, stream: u32) -> RelayControl {
+    let (kind, got, payload) = mux_receive(socket).await;
+    assert_eq!(
+        (kind, got),
+        (mux::KIND_TEXT, stream),
+        "payload {:?}",
+        String::from_utf8_lossy(&payload)
+    );
+    serde_json::from_slice(&payload).unwrap()
+}
+
+#[tokio::test]
+async fn mux_socket_carries_a_client_control_and_its_circuit_as_two_streams() {
+    let server =
+        TestServer::start(RelayConfig { allow_open: true, ..RelayConfig::default() }).await;
+    let mut daemon = register_open_daemon(&server, "slot-a").await;
+    let mut mux_socket =
+        connect_async(format!("ws://{}{}", server.address, mux::MUX_PATH)).await.unwrap().0;
+    let (kind, stream, hello) = mux_receive(&mut mux_socket).await;
+    assert_eq!((kind, stream), (mux::KIND_HELLO, 0));
+    let window = u32::from_be_bytes(hello[0..4].try_into().unwrap()) as usize;
+    assert_eq!(window, RelayConfig::default().max_queue_bytes);
+
+    mux_send(
+        &mut mux_socket,
+        1,
+        RelayControl::Connect {
+            protocol: REMOTE_PROTOCOL_VERSION,
+            slot: "slot-a".into(),
+            ticket: "client-ticket".into(),
+            lane: LaneToken("interactive".into()),
+            generation: 3,
+            accepts_parked: false,
+            grant: None,
+            inline: false,
+            wake: false,
+        },
+    )
+    .await;
+    let RelayControl::Allocated { circuit, lane, generation, join_ticket } =
+        mux_receive_control(&mut mux_socket, 1).await
+    else {
+        panic!("the mux stream did not get its allocation");
+    };
+    let RelayControl::Incoming { join_ticket: daemon_ticket, .. } =
+        receive_control(&mut daemon).await
+    else {
+        panic!("daemon did not receive incoming circuit");
+    };
+
+    mux_send(
+        &mut mux_socket,
+        2,
+        RelayControl::Join {
+            protocol: REMOTE_PROTOCOL_VERSION,
+            slot: "slot-a".into(),
+            circuit: circuit.clone(),
+            lane: lane.clone(),
+            generation,
+            ticket: join_ticket,
+            role: RelayRole::Client,
+        },
+    )
+    .await;
+    let mut daemon_circuit = server.connect().await;
+    send_control(
+        &mut daemon_circuit,
+        RelayControl::Join {
+            protocol: REMOTE_PROTOCOL_VERSION,
+            slot: "slot-a".into(),
+            circuit: circuit.clone(),
+            lane: lane.clone(),
+            generation,
+            ticket: daemon_ticket,
+            role: RelayRole::Daemon,
+        },
+    )
+    .await;
+    let ready = RelayControl::Ready { circuit, lane, generation };
+    assert_eq!(mux_receive_control(&mut mux_socket, 2).await, ready);
+    assert_eq!(receive_control(&mut daemon_circuit).await, ready);
+
+    mux_socket.send(mux_frame(mux::KIND_BINARY, 2, b"client ciphertext")).await.unwrap();
+    assert_eq!(receive_binary(&mut daemon_circuit).await, Bytes::from_static(b"client ciphertext"));
+    daemon_circuit
+        .send(ClientMessage::Binary(Bytes::from_static(b"daemon ciphertext")))
+        .await
+        .unwrap();
+    assert_eq!(
+        mux_receive(&mut mux_socket).await,
+        (mux::KIND_BINARY, 2, b"daemon ciphertext".to_vec())
+    );
+
+    let health = server.relay.health().await;
+    assert_eq!((health.mux_sockets, health.mux_streams, health.ready_circuits), (1, 2, 1));
+
+    // Past half the window, the relay credits what the stream read.
+    let chunk = vec![7u8; 60 * 1024];
+    let mut sent = 0;
+    while sent <= window / 2 {
+        mux_socket.send(mux_frame(mux::KIND_BINARY, 2, &chunk)).await.unwrap();
+        assert_eq!(receive_binary(&mut daemon_circuit).await.len(), chunk.len());
+        sent += chunk.len();
+    }
+    let credited = loop {
+        let message =
+            timeout(Duration::from_secs(2), mux_socket.next()).await.unwrap().unwrap().unwrap();
+        if let ClientMessage::Binary(bytes) = message
+            && bytes[0] == mux::KIND_CREDIT
+        {
+            break u32::from_be_bytes(bytes[5..9].try_into().unwrap()) as usize;
+        }
+    };
+    assert!(credited >= window / 2, "credited {credited}");
+
+    // Closing the stream ends the circuit for the daemon, as closing a socket would.
+    mux_socket.send(mux_frame(mux::KIND_CLOSE, 2, &1000u16.to_be_bytes())).await.unwrap();
+    let ended = timeout(Duration::from_secs(2), async {
+        loop {
+            match daemon_circuit.next().await {
+                Some(Ok(ClientMessage::Close(_))) | None | Some(Err(_)) => return,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the daemon's circuit socket did not close");
+
+    // An id at or below the newest opened one is never opened again.
+    mux_send(&mut mux_socket, 2, RelayControl::Ping { nonce: 1 }).await;
+    mux_send(&mut mux_socket, 5, RelayControl::Ping { nonce: 2 }).await;
+    loop {
+        let (kind, stream, _) = mux_receive(&mut mux_socket).await;
+        // Stream 2's own CLOSE (the relay ending it) may still arrive; a reply to the Ping may not.
+        assert!(!(stream == 2 && kind == mux::KIND_TEXT), "a closed stream id was opened again");
+        if stream == 5 && kind == mux::KIND_TEXT {
+            break; // the Pong (then missing-attachment) on the new stream
+        }
+    }
 }

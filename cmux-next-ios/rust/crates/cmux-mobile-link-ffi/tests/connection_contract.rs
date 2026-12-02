@@ -65,6 +65,7 @@ fn kind_name(k: &MacReachabilityKind) -> &'static str {
         MacReachabilityKind::AuthRequired => "AuthRequired",
         MacReachabilityKind::NotAllowed => "NotAllowed",
         MacReachabilityKind::PhoneOffline => "PhoneOffline",
+        MacReachabilityKind::Tailscale { .. } => "Tailscale",
     }
 }
 

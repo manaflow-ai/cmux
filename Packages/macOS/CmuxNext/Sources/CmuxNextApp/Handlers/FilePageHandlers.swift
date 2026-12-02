@@ -4,6 +4,7 @@ import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextPalette
 import CmuxNextSettings
+import CmuxNextTabs
 import CmuxNextWindowRules
 
 /// The code editor page's actions (diff-host S7; the markdown page's are PageCommandHandlers').

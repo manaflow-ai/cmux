@@ -121,6 +121,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `dev-loop/bound.py` | Each loop's p50 over the Monte Carlo critical path of its stage floors; writes report.json. | goal dev-loop-ceiling | 2026-11-21 | active |
 | `app-try-plan.py` | Times hot-verify.py's snapshot() of the checkout itself, throwaway vs kept index copy vs status-led add (app-try-plan bench). | goal team-dev-build-is-swap | 2026-11-28 | active |
 | `app-try-apply.py` | Times a repeat `app try dir:`'s web apply of an unchanged tree: key hash plus bundle copy vs the kept tree id. | goal team-dev-build-is-swap | 2026-11-29 | active |
+| `app-try-phases.sh` | A cold `cmux app try channel` (and `app try <pointer sha>`) on a side copy of the published NIGHTLY, per-phase ms from `app try status` per run (fetch after cmux#68161). | Leo, "improve the shit out of cmux app try" | 2026-11-30 | active |
 
 ## Launch and update
 
@@ -293,6 +294,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `cloud-machine-directory.py` | Before and after CLI directory benchmark with a guest-program provider. | - | 2026-11-12 | active |
 | `git-cache-bench.sh` | A clone straight from GitHub against the per-VM git cache proxy (cold, then the second clone), n=3, and 4 clones at once; capped, bytes pulled per clone. | Leo ask-6b8661d57a | 2026-11-25 | active |
 | `cloud-machine-read.py` | Two built binaries through the same fake-provider file-read route. | - | 2026-11-12 | active |
+| `hub-link-proof.py` | AutoCloud hub proof: a client's links to the fleet (ssh clients by destination, ssh_carry children, acpmux sockets by remote host) split into hub and fleet links, while throwaway chats on 3+ machines answer a nonce; PASS when fleet links stay 0 and hub links 1. `count` is read-only and safe on a person's Mac. | Leo 2026-12-01 autocloud-hub | 2026-12-01 | active |
 
 ## Agents and chat
 
@@ -375,6 +377,8 @@ actions, including doctor refusal and terminal MCP denial.
 | `ext-reload-nightly.py` | App half of ext-reload-nightly.sh. | - | 2026-11-19 | active |
 | `look-keys-readback.sh` | Look keys read back on a published NIGHTLY side instance (`build=VERSION` or `dmg=URL`): each case of a cases file (`look-keys-readback/cases.json`: theme file keys, chat stylesheet tokens) applied live, every theme key read through `settings.get`, window and desktop shots before and after, and a color probe for what no socket method reads. | goals/look-keys-land | 2026-11-24 | active |
 | `look-keys-readback.py` | App half of look-keys-readback.sh (`prepare`, `run`). | goals/look-keys-land | 2026-11-24 | active |
+| `web-cas-readback.sh` | RFD 0166 F4: a published NIGHTLY side instance (`build=VERSION` or `dmg=URL`) with `updates.webCas` on takes its web update; `updates.web.status` `last_fetch` read back (`by: cas` with range and meta bytes against the archive, or why cas missed). Exit 0 only on a cas hit. | rfd0166-f4-webcas-readback | 2026-12-01 | active |
+| `web-cas-readback.py` | App half of web-cas-readback.sh (`prepare`, `run`). | rfd0166-f4-webcas-readback | 2026-12-01 | active |
 | `graceful-swap.py` | Films a web bundle swap on a capture Mac and counts the frames that show a reload, per region; one JSON per run. | - | 2026-11-22 | active |
 | `ext-rows-nightly.sh` | Extension rows closed in code read back on a published NIGHTLY side instance, CLI and daemon ops only: web panes, background activation, link openers, the New Tab page, `ext new` for every kind, composer commands and mentions, chat-widget routing, extension settings, `ext add` and git references, toolbar items, overlays, the Community catalog (a registry query, its listing and `ext add` of the listed commit), `ext share` links a teammate adds, and an `ext new --kind widget` widget drawn on the New Tab page (`newtab_widget`). `mode=cli` runs the bundle's own daemon headless with no launch (rows that need the Mac app skipped) on the light queue. | - | 2026-11-19 | active |
 | `ext-rows-nightly.py` | App half of ext-rows-nightly.sh: one function per row. | - | 2026-11-19 | active |

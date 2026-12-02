@@ -87,7 +87,8 @@ async fn a_claude_with_no_sign_in_gets_the_model_plane_pair() {
         ("ANTHROPIC_BASE_URL".to_owned(), "https://coderouter.cmux.internal".to_owned())
     );
     assert_eq!(got[1], ("ANTHROPIC_API_KEY".to_owned(), PLACEHOLDER_KEY.to_owned()));
-    // The origin does not resolve: team mode could not work, so Claude shows its own sign-in.
+    // The origin does not resolve: no pair (the start then refuses unless Claude signs in by
+    // itself: `cloud_without_route`).
     assert_eq!(pair(&m, &[], false).await, None);
 }
 
@@ -448,6 +449,39 @@ fn no_plane_drops_nothing() {
     let mut env = BTreeMap::new();
     drop_plane_pair(&mut env, &BTreeMap::new(), &BTreeMap::new());
     assert!(env.is_empty());
+}
+
+/// [`cloud_without_route`] over `m` with launch env `var`.
+fn no_route(m: &Machine, var: &[(&str, &str)]) -> bool {
+    let mut env: BTreeMap<String, String> =
+        var.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
+    env.insert("HOME".to_owned(), m.home.to_string_lossy().into_owned());
+    let map = env.clone();
+    let var = move |k: &str| map.get(k).cloned();
+    let inputs = Inputs { root: &m.root, home: &m.home, var: &var, broker: false };
+    cloud_without_route(&inputs, &env, &Ok(None), &m.home, "s")
+}
+
+/// 2026-11-29 06:33Z and 07:04Z: a Cloud Claude whose team origin did not resolve got no pair,
+/// kept own with no sign-in, and launched with no `ANTHROPIC_BASE_URL` ("Not logged in"). With
+/// no pair and nothing of its own the start now refuses; any sign-in of its own still launches.
+#[tokio::test]
+async fn a_cloud_claude_with_no_pair_and_no_sign_in_has_no_route() {
+    let m = machine("owner");
+    assert_eq!(pair(&m, &[], false).await, None);
+    assert!(no_route(&m, &[]), "no pair, no sign-in: refuse");
+    assert!(no_route(&m, &[("CMUX_CLAUDE_AUTH", "own")]), "own pinned with nothing to sign in");
+    assert!(!no_route(&m, &[("ANTHROPIC_API_KEY", "sk-own")]));
+    assert!(!no_route(&m, &[("ANTHROPIC_BASE_URL", "https://api.example.test")]));
+    assert!(!no_route(&m, &[("CLAUDE_CODE_OAUTH_TOKEN", "t")]));
+    std::fs::write(m.home.join(".claude/.credentials.json"), r#"{"claudeAiOauth":{"a":1}}"#)
+        .unwrap();
+    assert!(!no_route(&m, &[]), "a saved sign-in launches");
+    std::fs::remove_file(m.home.join(".claude/.credentials.json")).unwrap();
+    let managed = m.root.join(MANAGED_SETTINGS);
+    std::fs::create_dir_all(managed.parent().unwrap()).unwrap();
+    std::fs::write(&managed, r#"{"env":{"ANTHROPIC_AUTH_TOKEN":"managed"}}"#).unwrap();
+    assert!(!no_route(&m, &[]), "a managed credential launches");
 }
 
 /// The cmux-vm image's managed settings, byte for byte, and the route lines of its model plane

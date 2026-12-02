@@ -172,6 +172,6 @@ pub fn decide(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "supervisor_tests.rs"]
 mod tests;

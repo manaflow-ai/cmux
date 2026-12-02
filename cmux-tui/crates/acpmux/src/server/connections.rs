@@ -1169,7 +1169,11 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work).await.map_err(|e| RpcError::internal(e.to_string()))
 }
 
-const NATIVE_SIGN_INS: [(Agent, &str, &str); 3] = [
+/// Antigravity before Gemini CLI: both keep their Google sign-in under `~/.gemini`, and Antigravity
+/// replaced Gemini CLI (Leo, 2026-11-30), so a Mac signed in to Antigravity lists Antigravity only
+/// ([`include_native_sign_ins`] drops the Gemini CLI row then).
+const NATIVE_SIGN_INS: [(Agent, &str, &str); 4] = [
+    (Agent::Antigravity, "antigravity-login", "Antigravity"),
     (Agent::Gemini, "gemini-login", "Gemini CLI"),
     (Agent::Grok, "grok-native-login", "Grok Build"),
     (Agent::Cursor, "cursor-native-login", "Cursor"),
@@ -1203,6 +1207,15 @@ fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Conn
     })
 }
 
+/// The native rows without Gemini CLI's when Antigravity's is there: one Google sign-in, named
+/// for the CLI that runs it now.
+fn superseded_gemini(mut rows: Vec<Connection>) -> Vec<Connection> {
+    if rows.iter().any(|row| row.id == "antigravity-login") {
+        rows.retain(|row| row.id != "gemini-login");
+    }
+    rows
+}
+
 async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {
     let Some(connections) = state.get_mut("connections").and_then(Value::as_array_mut) else {
         return state;
@@ -1210,13 +1223,15 @@ async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {
     let config = hub.config.read().await.clone();
     if let Ok((rows, claude_available)) = blocking(move || {
         let claude_available = cfg!(target_os = "macos") && installed_claude_cli(&config).is_some();
-        let rows = NATIVE_SIGN_INS
-            .into_iter()
-            .filter_map(|(agent, id, label)| {
-                let cli = super::agent_login::cli_for(&config, agent, None)?;
-                native_sign_in(agent, id, label, &cli)
-            })
-            .collect::<Vec<_>>();
+        let rows = superseded_gemini(
+            NATIVE_SIGN_INS
+                .into_iter()
+                .filter_map(|(agent, id, label)| {
+                    let cli = super::agent_login::cli_for(&config, agent, None)?;
+                    native_sign_in(agent, id, label, &cli)
+                })
+                .collect::<Vec<_>>(),
+        );
         (rows, claude_available)
     })
     .await
@@ -1644,6 +1659,9 @@ pub(super) async fn handle(
         method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD => {
             let secret = need("secret")?;
             let label = text("label").map(str::to_owned);
+            // The token itself is refused as `add` refuses it (route.secret_inline), before it is
+            // read: since cmux#57418 the read below came first and said secret_unresolved.
+            routes::reference_check(&secret).map_err(|e| route_error(&e))?;
             // Asked of Anthropic before it is saved, so Settings never says Connected for Cloud on a
             // token every Cloud chat then fails on (cmux#57418). Anthropic not answering saves anyway.
             let reference = secret.clone();
@@ -1652,7 +1670,13 @@ pub(super) async fn handle(
                 blocking(move || resolve("the token", &reference)).await??,
             ));
             claude_token_refusal(
-                &key_check::check("anthropic", &token, None, key_check::CHECK_TIMEOUT).await,
+                &key_check::check(
+                    "anthropic",
+                    &token,
+                    key_check::ci_anthropic_check_base().as_deref(),
+                    key_check::CHECK_TIMEOUT,
+                )
+                .await,
             )?;
             let state = blocking(move || {
                 let added = routes::add_claude_token(dir.as_deref(), &secret, label.as_deref())
@@ -1849,6 +1873,6 @@ pub(super) async fn handle(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "connections_tests.rs"]
 mod tests;

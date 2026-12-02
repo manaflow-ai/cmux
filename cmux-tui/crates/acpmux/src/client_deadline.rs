@@ -113,6 +113,6 @@ pub(crate) fn set_for_test(kind: Option<Kind>, bound: Duration) {
 }
 
 // Its holders are unix sockets; Windows has no socket daemon to wedge.
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "client_deadline_tests.rs"]
 mod tests;

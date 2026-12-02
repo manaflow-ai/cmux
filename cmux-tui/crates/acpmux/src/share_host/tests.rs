@@ -1464,6 +1464,22 @@ fn the_device_hub_tells_a_mesh_host_s_screen_by_its_name() {
     assert_eq!(shared.device_hub_of("mac"), Some(json!({"listed": false})));
 }
 
+/// A `peers` row's lookup keys its own name only, whatever the hub lists: keying every record per
+/// row was most of `_acpmux/status`'s CPU on a Mac whose hub listed a large fleet (2026-11-29).
+#[test]
+fn a_device_hub_lookup_keys_one_name_however_many_the_hub_lists() {
+    let home = tempfile::tempdir().unwrap();
+    let shared = shared(home.path());
+    let devices: Vec<Value> = (0..500)
+        .map(|n| json!({"id": format!("d{n}"), "name": format!("Lane {n}"), "platform": "linux"}))
+        .collect();
+    shared.set_devices(&json!({"devices": devices}));
+    let before = super::state::HOST_KEYS.with(std::cell::Cell::get);
+    assert_eq!(shared.device_hub_of("lane-499").unwrap()["id"], "d499");
+    assert_eq!(shared.device_hub_of("lane-500"), Some(json!({"listed": false})));
+    assert_eq!(super::state::HOST_KEYS.with(std::cell::Cell::get) - before, 2);
+}
+
 /// A Mac's screen host registers its computer name ("Studio One"); the mesh lists its host label
 /// (`studio-one`). Both name the same machine.
 #[test]

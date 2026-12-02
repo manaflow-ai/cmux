@@ -7,6 +7,11 @@
     owned_spm_scratch.py drop-bundles BUILD
     owned_spm_scratch.py seeded [ROOT KEY]
     owned_spm_scratch.py seed-kept ROOT PREFIX
+    owned_spm_scratch.py seed-build ROOT
+
+`seed-build ROOT` (cmux-next-fast-tier-seed.yml on an owned Mac) holds the seed root ROOT for the seed job and
+mirrors the checkout ($GITHUB_WORKSPACE) into it, as `lease` does for the fast tier; it prints `root=ROOT`, or
+`root=` (empty) when this mini cannot take it now (not provisioned, held by a fast-tier job, or no room).
 
 With CMUX_FAST_TIER_OWNED_SEED=1 (cmux-next.yml's fast tier, unless vars.CI_FAST_TIER_OWNED_SEED is "0"),
 `lease` first holds the mini's seed root (seed_lease): the workspace path the R2 base seed is built at,
@@ -1057,6 +1062,23 @@ def seed_roots(environ: Mapping[str, str] = os.environ) -> list[tuple[Path, obje
     return roots
 
 
+def seed_build(workspace: Path, seed_workspace: Path, environ: Mapping[str, str] = os.environ,
+               store: Path = DEFAULT_STORE) -> Path | None:
+    """The fast-tier seed job on an owned Mac: hold SEED_WORKSPACE, one of seed_roots(), and mirror WORKSPACE into
+    it (seed_lease, with that root's room check), so the seed is built at the path a fast tier restores it at.
+    #68244 moved the seed jobs off Blacksmith, whose checkout sat beside the seed roots; a mini's does not
+    (/Users/cmux/actions-runner-*/_work), and the seed job's own mirror refused every pool (2026-11-30)."""
+    fits = dict((str(root), check) for root, check in seed_roots(environ)).get(str(seed_workspace))
+    if fits is None:
+        return None
+    try:
+        return seed_lease(workspace, seed_workspace, environ.get("RUNNER_NAME", ""), fits=fits, store=store)
+    except (OSError, subprocess.SubprocessError) as error:
+        release_holders()
+        print(f"owned SwiftPM scratch: no seed root at {seed_workspace} ({error})")
+        return None
+
+
 def write_seeded(environ: Mapping[str, str] = os.environ) -> Path | None:
     """The fast tier restored the base seed into the seed root: this job starts seeded, not cold."""
     return write_warm_start("seeded", 0, "base seed", environ)
@@ -1184,6 +1206,14 @@ def main(argv: list[str]) -> int:
         write_output("key", key)
         write_warm_start("warm", kept_bytes, "kept seed")
         print(f"owned SwiftPM scratch: starts warm (kept seed {key}, {kept_bytes / 1024**3:.1f} GiB kept); no restore")
+        return 0
+    if len(argv) == 3 and argv[1] == "seed-build":
+        root = seed_build(Path(os.environ.get("GITHUB_WORKSPACE") or os.getcwd()).resolve(), Path(argv[2]))
+        write_output("root", "" if root is None else str(root))
+        if root is None:
+            print(f"owned SwiftPM scratch: {argv[2]} is unprovisioned, held or has no room on this runner; no seed here")
+        else:
+            print(f"owned SwiftPM scratch: seeding in the seed root {root}")
         return 0
     if len(argv) == 3 and argv[1] == "drop-bundles":
         dropped = drop_resource_bundles(Path(argv[2]))

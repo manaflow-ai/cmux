@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! `send_hop.rs`: which targets hop, the refusal's route, the probe's answer and the relay stamp.
 
 use super::send_hop::{HOP_RELAY, hop_host, note_route, probe_refusal, stamp_relay};

@@ -123,6 +123,6 @@ fn refusal(why: Option<String>) -> Result<(), crate::rpc::RpcError> {
     why.map_or(Ok(()), |why| Err(crate::rpc::RpcError::invalid_params(why)))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "lockdown_tests.rs"]
 mod tests;

@@ -43,6 +43,7 @@ fn claude_name_args(
 }
 
 #[derive(Debug, thiserror::Error)]
+// retry-prompt-ok: only the person can sign in to GitHub Copilot again
 #[error("Reconnect GitHub Copilot in Settings > Models.")]
 pub(crate) struct CopilotReconnect;
 
@@ -909,6 +910,6 @@ fn host_env_allowed(key: &str) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "command_tests.rs"]
 mod tests;

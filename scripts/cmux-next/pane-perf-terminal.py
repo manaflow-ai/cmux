@@ -58,6 +58,7 @@ Usage: pane-perf-terminal.py --tag <tag> --app PATH [--layouts 1x2,4x2,6x5] [--b
        [--record] [--json PATH] [--out DIR] [--gate] [--missed-budget N]
 """
 import argparse, glob, json, math, os, pathlib, signal, subprocess, sys, tempfile, time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -107,6 +108,17 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_launch import BenchApp, LaunchError  # noqa: E402  the shared GUI launch (session check, failure report)
 import bench_background  # noqa: E402  background daemon CPU per round (a reader drops a round over its limit)
 from state_wait import wait_stable, wait_until  # noqa: E402
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def load_stress():
@@ -835,7 +847,7 @@ def profile(name, label):
     deadline = time.monotonic() + 10
     attached = False
     while not attached and time.monotonic() < deadline and sampler.poll() is None:
-        ready, _, _ = select.select([sampler.stdout], [], [], max(0.0, deadline - time.monotonic()))
+        ready, _, _ = (_readable([sampler.stdout], max(0.0, deadline - time.monotonic())), [], [])
         line = sampler.stdout.readline() if ready else ""
         attached = line.startswith("Sampling process")
     if not attached:

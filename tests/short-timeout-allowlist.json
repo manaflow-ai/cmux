@@ -36,7 +36,6 @@
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/ProcessLauncher.swift:swift-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserHost/AppBrowserHostTabs.swift:swift-duration": {"count": 2, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserProfiles/AgentBrowserProfile.swift:swift-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
-    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl+Accounts.swift:swift-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl+Billing.swift:swift-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl+Updates.swift:swift-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl+VMAgentKey.swift:swift-duration": {"count": 1, "reason": "base-red catch-up 2026-11-28: added on base while this ratchet ran only on base pushes (feat PRs skip it without full-ci); remove or replace with liveness"},

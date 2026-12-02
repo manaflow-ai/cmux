@@ -46,6 +46,7 @@ Measurement only: it signals and reads only the processes it started (its two da
 """
 
 import argparse
+import bisect
 import concurrent.futures
 import json
 import os
@@ -260,13 +261,22 @@ def thread_stack_pointers(pid):
     return sps
 
 
+def has_point(points, start, end):
+    """Whether sorted `points` holds one in [start, end)."""
+    i = bisect.bisect_left(points, start)
+    return i < len(points) and points[i] < end
+
+
 def smaps_kinds(pid):
     """One process's PSS in kB by mapping kind (its binary, heap, stacks, other files, anonymous), Linux only:
     where a role's per-process memory sits. Anonymous memory is split three ways: a malloc arena (glibc maps each at a 64 MB boundary), a
     thread's stack (the mapping a thread's stack pointer is in, or one above a guard page) and the rest."""
     kinds, name = {}, None
     prev_end, prev_guard = None, 0
-    sps = thread_stack_pointers(pid)
+    # Sorted, so each mapping finds the stack pointer in it by bisection: the all-live musl arm's tui (1,001 live
+    # terminals, thousands of threads, far more mappings) spent its 1800 s cap in a mappings x threads scan here
+    # (job 142113168586 went quiet at "865 of 1000 terminal tabs parked", the line before this window).
+    sps = sorted(thread_stack_pointers(pid))
     try:
         exe = os.path.realpath(f"/proc/{pid}/exe")
         with open(f"/proc/{pid}/smaps") as f:
@@ -280,7 +290,7 @@ def smaps_kinds(pid):
                     # A guard is a page or two (glibc's default, Rust's); an allocator's reserved tail (a mimalloc
                     # segment's, a glibc arena's) is far larger, and the mapping above it is heap, not a stack.
                     anon = ("arena" if start % (64 << 20) == 0 else
-                            "thread-stack" if any(start <= sp < end for sp in sps) else
+                            "thread-stack" if has_point(sps, start, end) else
                             "thread-stack" if 0 < prev_guard <= STACK_GUARD_MAX and prev_end == start else "anon")
                     name = ("binary" if path == exe else "heap" if path == "[heap]" else
                             "stack" if path.startswith("[stack") else anon if not path else

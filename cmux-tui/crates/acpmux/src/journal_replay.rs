@@ -184,6 +184,6 @@ impl ReplayPlan {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "journal_replay_tests.rs"]
 mod tests;

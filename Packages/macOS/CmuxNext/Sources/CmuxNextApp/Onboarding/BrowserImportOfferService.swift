@@ -58,18 +58,11 @@ final class BrowserImportOfferService {
 
     /// Wires a new browser page's chrome (`TabContentCache.onBrowserEntryCreated`).
     func attach(_ entry: BrowserEntry) {
-        entry.state.onPageFinished = { [weak self, weak entry] _ in
-            guard let self, let entry else { return }
-            pageFinished(in: entry)
-        }
+        entry.state.onPageFinished = { [weak self, weak entry] _ in if let self, let entry { pageFinished(in: entry) } }
     }
 
     private func pageFinished(in entry: BrowserEntry) {
-        // cmux's own sign-in never shows another browser's import, also a card this tab showed before it got there.
-        if page(entry).isOwnSignIn {
-            if let chrome = entry.chrome, chrome.showsCookieImportOffer { chrome.hideCookieImportOffer() }
-            return
-        }
+        if page(entry).isOwnSignIn { entry.chrome?.hideCookieImportOffer() }  // cmux's own sign-in: no card, also one shown or held before
         guard enabled, !shownThisLaunch, entry.state.hasKeyboard, state.offers(page(entry)) else { return }  // never over a terminal or chat
         // task-owner: one bounded read of the page's DOM (``BrowserSignInProbe``: isolated world, ends within 4 s); then the offer or nothing
         Task { [weak self, weak entry] in  // inherits this @MainActor method's isolation
@@ -92,26 +85,7 @@ final class BrowserImportOfferService {
         // No services (a test): an empty incognito set's answer, not off the record.
         let profile = BrowserProfileRecord.wireID(for: tab.profileID)
         let personal = !(services?.browserStores.offTheRecord.isOffTheRecord(tab.profileID) ?? false) && !tab.isAgentDriven && profile != AgentBrowserProfile.id
-        return BrowserImportOfferPage(isPersonal: personal, showsOtherNotice: entry.state.noticeText != nil, profile: profile,
-                                      isOwnSignIn: tab.state.url.map(isOwnSignIn) ?? false)
-    }
-
-    /// Whether `url` is cmux's own hosted sign-in (or another page on its auth web origin, such as Connections):
-    /// Rust's `is_own_auth_page` (op `cloud_auth_own_page`). An FFI that does not answer yet (a pin from before the
-    /// op) compares scheme, host and port here.
-    func isOwnSignIn(_ url: URL) -> Bool {
-        guard let origin = services?.cloud.configuration.authWebOrigin else { return false }
-        return Self.isOwnAuthPage(url, authWebOrigin: origin)
-    }
-
-    nonisolated static func isOwnAuthPage(_ url: URL, authWebOrigin origin: URL) -> Bool {
-        struct Request: Encodable { var url: String, authWebOrigin: String }
-        struct Reply: Decodable { var own: Bool }
-        if let reply = CloudStartCore().call("cloud_auth_own_page", Request(url: url.absoluteString, authWebOrigin: origin.absoluteString),
-                                             as: Reply.self) { return reply.own }
-        func port(_ url: URL) -> Int? { url.port ?? (url.scheme?.lowercased() == "https" ? 443 : url.scheme?.lowercased() == "http" ? 80 : nil) }
-        guard let host = url.host?.lowercased(), !host.isEmpty else { return false }
-        return url.scheme?.lowercased() == origin.scheme?.lowercased() && host == origin.host?.lowercased() && port(url) == port(origin)
+        return BrowserImportOfferPage(isPersonal: personal, showsOtherNotice: entry.state.noticeText != nil, profile: profile, isOwnSignIn: tab.state.url.map { services?.cloud.configuration.isOwnAuthPage($0) == true } ?? false)
     }
 
     /// Shows the card on `chrome` (also `debug.browser_import_offer show`, which skips the checks).

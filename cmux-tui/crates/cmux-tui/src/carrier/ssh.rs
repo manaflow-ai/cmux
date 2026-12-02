@@ -21,9 +21,9 @@
 //! The platform authorizes the key for 15 minutes
 //! (`ssh-endpoint`, `purpose: "carrier"`): a link authorizes it before it
 //! opens when the last authorization is near its end, and writes the pin
-//! from that answer's host key. One authorization is made ahead
-//! ([`SshRoute::prewarm`]) once the session is up, so a failover onto ssh
-//! inside those minutes costs no guest exec.
+//! from that answer's host key. An authorization is made ahead
+//! ([`SshRoute::prewarm`]) once the session is up, asked again until it
+//! holds, so a failover onto ssh inside those minutes costs no guest exec.
 //!
 //! The private state lives under `<workspace state dir>/carrier/ssh` (0700):
 //! the device's carrier key `id_ed25519` (0600, OpenSSH format) and one pin
@@ -65,10 +65,27 @@ const KEY_MARGIN_SECS: u64 = 60;
 /// first still fits.
 pub(super) const AUTHORIZE_TIMEOUT: Duration = RESUME_DEADLINE;
 /// The first wait before a mesh-pending key is asked again; each later wait
-/// doubles, up to [`MESH_PENDING_MAX_WAIT`], all inside one authorization's bound.
+/// doubles, up to [`MESH_PENDING_MAX_WAIT`]. The waits belong to the dial, not
+/// to one authorization: a resume's next attempt goes on from the last wait
+/// instead of asking at once and starting over ([`DialKey`]).
 const MESH_PENDING_FIRST_WAIT: Duration = Duration::from_millis(250);
-/// The longest wait between two asks of a mesh-pending key.
-const MESH_PENDING_MAX_WAIT: Duration = Duration::from_secs(2);
+/// The longest wait between two asks of a mesh-pending key: 15 asks a minute
+/// at most, half of ssh-endpoint's budget (`CLOUD_MUTATION_LIMIT`, 30 a minute
+/// per person, which every ask spends, a pending one too). At 2 s, one
+/// failover's asks alone spent it, and every later ask was a 429
+/// (`ssh_key_429_cloud_rate_limited`, cloud-carrier-ssh-failover 2026-11-30).
+const MESH_PENDING_MAX_WAIT: Duration = Duration::from_secs(4);
+/// How long a pre-warm keeps asking for a carrier key the platform does not
+/// grant yet ([`SshRoute::prewarm`]): past a fresh VM's mesh admission.
+pub(super) const PREWARM_FOR: Duration = Duration::from_secs(180);
+/// The first pause between two of a pre-warm's authorizations; each later
+/// one doubles up to [`PREWARM_MAX_PAUSE`]. Each authorization already asks
+/// a pending mesh again inside its own bound, so this pause paces the asks
+/// after the other retryable answers, a 429 above all: about 9 in
+/// [`PREWARM_FOR`], so a rate-limited platform is not asked harder.
+const PREWARM_PAUSE: Duration = Duration::from_secs(2);
+/// The longest pause between two of a pre-warm's authorizations.
+const PREWARM_MAX_PAUSE: Duration = Duration::from_secs(30);
 /// The remote command the provider names. sshd runs the key's forced
 /// command instead (cmux-platform `SSH_CARRIER_COMMAND`, the same words), so
 /// these only say what runs there.
@@ -124,20 +141,79 @@ fn hub_in(root: Option<PathBuf>) -> Option<PathBuf> {
         .filter(|path| cmux_unix_socket::fits(path))
 }
 
-/// A refusal the platform means for good (ssh-endpoint's 501, an answer
-/// that is not a carrier key's), kept for the rest of one dial: its routes
-/// leave ssh out from then on, and say why, instead of asking again.
+/// One dial's carrier key state, shared by every route it builds (each
+/// attempt builds its own): a refusal the platform means for good
+/// (ssh-endpoint's 501, an answer that is not a carrier key's), after which
+/// its routes leave ssh out and say why instead of asking again; the key's
+/// authorization, which a later attempt reuses rather than asking for a key
+/// it holds; and the pace of its asks ([`DialKey`]).
 #[derive(Clone, Debug, Default)]
-pub(super) struct SshRefusal(Arc<OnceLock<String>>);
+pub(super) struct SshRefusal(Arc<DialKey>);
+
+/// What [`SshRefusal`] shares.
+#[derive(Debug, Default)]
+struct DialKey {
+    refusal: OnceLock<String>,
+    /// Unix seconds; 0 before the first authorization.
+    authorized_until: AtomicU64,
+    /// One authorization at a time, across the dial's routes.
+    authorizing: tokio::sync::Mutex<()>,
+    pace: std::sync::Mutex<Pace>,
+}
+
+/// When the dial may ask ssh-endpoint next. Every ask spends the platform's
+/// budget, so neither a mesh-pending answer nor a 429 starts over with each
+/// authorization: the next one waits out what the last one was told.
+#[derive(Debug, Default)]
+struct Pace {
+    /// No ask before this.
+    not_before: Option<Instant>,
+    /// The wait after the next mesh-pending answer (0: the first).
+    pending_wait: Duration,
+    /// The 429 that set `not_before`, while it holds.
+    held: Option<String>,
+}
 
 impl SshRefusal {
     /// The refusal's reason, once there is one.
     pub(super) fn get(&self) -> Option<&str> {
-        self.0.get().map(String::as_str)
+        self.0.refusal.get().map(String::as_str)
     }
 
     fn set(&self, reason: String) {
-        let _ = self.0.set(reason);
+        let _ = self.0.refusal.set(reason);
+    }
+
+    fn pace(&self) -> std::sync::MutexGuard<'_, Pace> {
+        self.0.pace.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// When the next ask may go, and the 429 holding it, if one does.
+    fn next_ask(&self) -> (Option<Instant>, Option<String>) {
+        let pace = self.pace();
+        (pace.not_before, pace.held.clone().filter(|_| pace.not_before.is_some()))
+    }
+
+    /// A mesh-pending answer: the next ask waits, each time twice as long.
+    fn pending(&self, now: Instant) {
+        let mut pace = self.pace();
+        let wait =
+            if pace.pending_wait.is_zero() { MESH_PENDING_FIRST_WAIT } else { pace.pending_wait };
+        pace.not_before = Some(now + wait);
+        pace.pending_wait = (wait * 2).min(MESH_PENDING_MAX_WAIT);
+        pace.held = None;
+    }
+
+    /// A 429: no ask until `hold` is over.
+    fn hold(&self, now: Instant, hold: Duration, detail: String) {
+        let mut pace = self.pace();
+        pace.not_before = Some(now + hold);
+        pace.held = Some(detail);
+    }
+
+    /// An answer that was neither: the next ask goes at once.
+    fn answered(&self) {
+        *self.pace() = Pace::default();
     }
 }
 
@@ -250,8 +326,6 @@ pub(super) fn ssh_route(
         provider,
         dial_deadline: deadline,
         refusal: refusal.clone(),
-        authorized_until: AtomicU64::new(0),
-        authorizing: tokio::sync::Mutex::new(()),
     }))
 }
 
@@ -556,12 +630,9 @@ pub(super) struct SshRoute {
     provider: SshProvider,
     /// The deadline of the dial that built the route.
     dial_deadline: Instant,
-    /// The dial's permanent refusal, shared by every route it builds.
+    /// The dial's carrier key state (its permanent refusal, its
+    /// authorization, its pace), shared by every route it builds.
     refusal: SshRefusal,
-    /// Unix seconds; 0 before the first authorization.
-    authorized_until: AtomicU64,
-    /// One authorization at a time.
-    authorizing: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for SshRoute {
@@ -577,7 +648,8 @@ impl SshRoute {
     }
 
     fn authorized_at(&self, now: u64) -> bool {
-        now.saturating_add(KEY_MARGIN_SECS) < self.authorized_until.load(Ordering::Acquire)
+        now.saturating_add(KEY_MARGIN_SECS)
+            < self.refusal.0.authorized_until.load(Ordering::Acquire)
     }
 
     /// When an authorization starting now must be over: the dial's own
@@ -609,20 +681,42 @@ impl SshRoute {
         }
         let started = Instant::now();
         let by = self.authorize_by(started);
-        // A mesh that does not admit the VM yet is asked again with a short
+        // A mesh that does not admit the VM yet is asked again with a
         // backoff inside this same bound, rather than handing ssh a key whose
-        // connect times out at the WireGuard hop (an `exit_255` attempt).
+        // connect times out at the WireGuard hop (an `exit_255` attempt). The
+        // backoff, and a 429's hold, are the dial's: an authorization starts
+        // where the last one left off ([`Pace`]).
         let mut pending: Option<String> = None;
         let admitted = async {
-            let mut wait = MESH_PENDING_FIRST_WAIT;
             loop {
+                let (not_before, held) = self.refusal.next_ask();
+                if let Some(at) = not_before {
+                    // A 429 still holding past this bound: no ask can go, so
+                    // the link fails now, with the 429's own words.
+                    if let Some(held) = held.filter(|_| at > by) {
+                        let left = at.saturating_duration_since(Instant::now()).as_secs();
+                        return Err(SourceError::retry(format!("{held} (held {left} s more)")));
+                    }
+                    tokio::time::sleep_until(at).await;
+                }
                 match self.authorize_now().await {
                     Err(error) if error.is_mesh_pending() => {
+                        self.refusal.pending(Instant::now());
                         pending = Some(error.detail);
-                        tokio::time::sleep(wait).await;
-                        wait = (wait * 2).min(MESH_PENDING_MAX_WAIT);
                     }
-                    other => return other,
+                    Err(error) => {
+                        match error.rate_limit_hold() {
+                            Some(hold) => {
+                                self.refusal.hold(Instant::now(), hold, error.detail.clone())
+                            }
+                            None => self.refusal.answered(),
+                        }
+                        return Err(error);
+                    }
+                    Ok(()) => {
+                        self.refusal.answered();
+                        return Ok(());
+                    }
                 }
             }
         };
@@ -650,7 +744,7 @@ impl SshRoute {
     }
 
     async fn authorize_now(&self) -> Result<(), SourceError> {
-        let _one = self.authorizing.lock().await;
+        let _one = self.refusal.0.authorizing.lock().await;
         // The authorization this one waited for may have been refused for
         // good: then nothing asks again.
         if let Some(reason) = self.refused() {
@@ -670,16 +764,40 @@ impl SshRoute {
         write_pin(&self.pin, endpoint.host, endpoint.port, &endpoint.host_key).map_err(|e| {
             SourceError::retry(format!("the pin could not be written ({:?})", e.kind()))
         })?;
-        self.authorized_until.store(endpoint.expires_at, Ordering::Release);
+        self.refusal.0.authorized_until.store(endpoint.expires_at, Ordering::Release);
         Ok(())
     }
 
-    /// One authorization ahead of any failover, in the background: a single
-    /// try, bounded as every authorization is.
+    /// Whether the carrier key is authorized now: a failover onto this route
+    /// asks the platform nothing.
+    pub(super) fn is_authorized(&self) -> bool {
+        self.authorized_at(now_unix())
+    }
+
+    /// The carrier key authorized ahead of any failover, in the background:
+    /// asked again after every retryable failure (a mesh that does not admit
+    /// the VM yet, a busy platform) until it holds, the platform refuses it
+    /// for good, [`PREWARM_FOR`] passes, or the route is dropped. A single
+    /// bounded try gave up while a fresh VM's mesh was still pending, so the
+    /// failover asked from zero after the relay died and its first event
+    /// came 25978 ms after the kill (cloud-carrier-ssh-failover, Nightly b38d70c9).
     pub(super) fn prewarm(self: &Arc<Self>) {
-        let route = self.clone();
+        let route = Arc::downgrade(self);
         tokio::spawn(async move {
-            let _ = route.authorize().await;
+            let until = Instant::now() + PREWARM_FOR;
+            let mut pause = PREWARM_PAUSE;
+            loop {
+                let Some(live) = route.upgrade() else { return };
+                if live.authorize().await.is_ok() || live.refused().is_some() {
+                    return;
+                }
+                drop(live);
+                if Instant::now() + pause >= until {
+                    return;
+                }
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(PREWARM_MAX_PAUSE);
+            }
         });
     }
 

@@ -1004,7 +1004,7 @@ class QuotaRetry(unittest.TestCase):
 
     def test_no_deadline_never_retries(self):
         api, slept, _ = self.client([self.spent(60), self.spent(60)], None)
-        with self.assertRaisesRegex(RuntimeError, r"^GET repos/o/r/pulls/1: HTTP 403$"):
+        with self.assertRaisesRegex(RuntimeError, r"^GET repos/o/r/pulls/1: HTTP 403( \(message=.*\))?$"):
             api.get("repos/o/r/pulls/1")
         self.assertEqual(api.post("repos/o/r/actions/runs/1/cancel", {}), 403)
         self.assertEqual(slept, [])

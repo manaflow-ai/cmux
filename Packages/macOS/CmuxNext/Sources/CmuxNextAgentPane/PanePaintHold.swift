@@ -223,6 +223,16 @@ public final class PanePaintHold {
         incoming = nil
     }
 
+    /// Ends the hold when the view waiting to show is an agent page opening on a subagent of its chat, and says true:
+    /// the chat it keeps moves to its dock beside the subagent at once (main pane layout). Held, the chat showed in the
+    /// subagent's pane, at the subagent's width, while its dock waited for it (Lucas 2026-11-30: the parent's page in
+    /// the subagent pane, then a shift). The subagent shows its own loading state until its page paints.
+    public func endForSubagentPage() -> Bool {
+        guard holding, (incoming as? AgentPaneView)?.model.opensOnSubagent == true else { return false }
+        end()
+        return true
+    }
+
     /// Ends the hold (only hold `token`, when given): the outgoing view goes
     /// and the incoming one shows, in one frame.
     public func end(_ token: UInt64? = nil) {

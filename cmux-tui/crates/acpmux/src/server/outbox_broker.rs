@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// How long the relay's listing may take when its kept copy has no row for the target.
+// timeout: a relay listing read only when the kept listing has no row for the target; past it the target counts as not listed.
 const LIST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long the relay's send may take: `lane-gh send` answers in well under a second when the
 /// broker is up.
