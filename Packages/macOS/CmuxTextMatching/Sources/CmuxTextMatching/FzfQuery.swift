@@ -113,7 +113,9 @@ public struct FzfQuery: Sendable {
             var text = token.replacingOccurrences(of: "\t", with: " ")
             var type = FzfTermType.fuzzy
             var inverse = false
-            let lowerText = text.lowercased()
+            // Scalar by scalar, as fzf's strings.ToLower does, so the pattern folds the
+            // way the matchers fold the text.
+            let lowerText = ScalarCase.lowercased(text)
             let caseSensitive: Bool
             switch caseMode {
             case .smart: caseSensitive = text != lowerText

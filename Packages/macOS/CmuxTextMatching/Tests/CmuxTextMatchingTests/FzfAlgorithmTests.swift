@@ -233,6 +233,7 @@ private func assertMatch(
         #expect(algorithm.fuzzyMatchV2(text: "İstanbul", pattern: "ist", caseSensitive: false)?.positions == [0, 1, 2])
         #expect(algorithm.fuzzyMatchV1(text: "İstanbul", pattern: "ist", caseSensitive: false) != nil)
         #expect(algorithm.exactMatchNaive(text: "İstanbul", pattern: "ist", caseSensitive: false) != nil)
+        #expect(algorithm.equalMatch(text: "İstanbul", pattern: "istanbul", caseSensitive: false) != nil)
         #expect(FzfQuery("İSTANBUL", caseMode: .ignore).match("istanbul") != nil)
     }
 

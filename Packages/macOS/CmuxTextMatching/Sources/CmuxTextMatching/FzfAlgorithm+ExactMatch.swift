@@ -142,7 +142,7 @@ extension FzfAlgorithm {
         }
         if input.count - trimmed - trimmedEnd != pattern.count { return nil }
         var middle = String(String.UnicodeScalarView(input[trimmed..<(input.count - trimmedEnd)].compactMap(Unicode.Scalar.init)))
-        if !caseSensitive { middle = middle.lowercased() }
+        if !caseSensitive { middle = ScalarCase.lowercased(middle) }
         guard Self.scalars(middle) == pattern else { return nil }
         let white = scheme.bonusBoundaryWhite
         let score = (Self.scoreMatch + white) * pattern.count + (Self.bonusFirstCharMultiplier - 1) * white

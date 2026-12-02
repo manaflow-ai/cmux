@@ -106,12 +106,6 @@ struct GlobBracket: Sendable, Equatable {
 
     /// The lowercase form fnmatch's `towlower` gives one scalar.
     static func lowercased(_ scalar: UInt32) -> UInt32 {
-        if scalar <= 127 {
-            return (0x41...0x5A).contains(scalar) ? scalar + 32 : scalar
-        }
-        guard let unicodeScalar = Unicode.Scalar(scalar) else { return scalar }
-        let mapped = unicodeScalar.properties.lowercaseMapping.unicodeScalars
-        guard mapped.count == 1, let only = mapped.first else { return scalar }
-        return only.value
+        ScalarCase.lowercased(scalar)
     }
 }
