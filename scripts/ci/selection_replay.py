@@ -92,6 +92,15 @@ def red_fix_pairs(root: Path, ref: str, since: str, pattern: str) -> list[tuple[
     return pairs
 
 
+def explain(root: Path, work: Path, selection) -> str:
+    """For a miss: the files the culprit changed and the names the search dropped, with reasons."""
+    files = [f for f in (work / "files").read_text().split() if f.startswith(("Sources/", "CLI/", "Packages/"))]
+    dropped = []
+    if selection is not None:
+        dropped = [f"{getattr(seed, 'name', seed)}:{reason}" for seed, reason in selection.dropped[:6]]
+    return f"files={len(files)} {' '.join(files[:3])} | dropped {len(selection.dropped) if selection else 0}: {'; '.join(dropped)}"
+
+
 def select(root: Path, commit: str, work: Path, tools: Path) -> dict:
     """What ci.yml's `changes` job would hand choose_ci_suite.py for this squash commit."""
     git(root, "checkout", "-q", "--detach", commit)
@@ -134,6 +143,7 @@ def select(root: Path, commit: str, work: Path, tools: Path) -> dict:
             data = reverse.report(selection, costs, (timings or {}).get("default_test_ms", reverse.FALLBACK_TEST_MS))
             left_out = len(data["suites"]) - len(data["would_run"])
     result["left_out"] = left_out
+    result["why"] = explain(root, work, selection if app_diff.strip() else None)
     result["unattributed"] = unattributed
     return result
 
@@ -213,6 +223,8 @@ def main() -> int:
             pairs_missed += bool(lost)
             verdict = "every suite" if every else ("caught" if not lost else "MISSED " + " ".join(name.split("/")[1] for name in lost))
             print(f"{fix[:12]:14}{culprit[:12]:14}{len(failing):>8}{len(failing) - len(lost):>7}  {verdict}")
+            if lost:
+                print(f"{'':14}{'':14}  why: {row.get('why', '')}")
         if pairs:
             print(f"recall: {suites_caught}/{suites_failing} failing suites selected over {len(pairs)} (fix, culprit) pairs; {pairs_missed} pairs with a miss")
         missed = pairs_missed
