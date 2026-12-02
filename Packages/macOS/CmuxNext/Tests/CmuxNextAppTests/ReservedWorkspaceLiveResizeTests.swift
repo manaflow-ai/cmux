@@ -229,10 +229,11 @@ import Testing
     /// withdrawn before the drag ends, a hidden workspace keeps `withdraw`'s empty mask, so it does not follow later
     /// resizes while hidden and its next show still waits for a redraw at the new size; shown into a card arrangement
     /// (`arrangeOnScreen` empties the mask, `arrangeContent` sizes it), it keeps that arrangement's (#72708 review).
-    @Test func aMaskSetInTheDragStaysEvenWhenEmpty() {
+    @Test func aMaskSetInTheDragStaysEvenWhenEmpty() throws {
         let rig = makeRig()
         defer { rig.window.close() }
         rig.startLiveResize()
+        try #require(rig.reserved.autoresizingMask == [], "SETUP: the first drag did not hold the reserved workspace")
         rig.step(width: 1500)
         // `WindowRootView.show`, then `withdraw` before another step reaches it.
         rig.reserved.setParked(false)
@@ -245,8 +246,12 @@ import Testing
         #expect(rig.reserved.autoresizingMask == [],
                 "the end gave a withdrawn workspace mask \(rig.reserved.autoresizingMask.rawValue)")
 
+        // Mounted as the reserved workspace again (unhiding a parked one unparks it), as `addPrewarmedSubview` does.
         rig.reserved.isHidden = false
+        rig.reserved.setParked(true)
+        rig.reserved.autoresizingMask = [.width, .height]
         rig.startLiveResize()
+        try #require(rig.reserved.autoresizingMask == [], "SETUP: the second drag did not hold the reserved workspace")
         rig.step(width: 1400)
         // `WindowRootView.show`, then `arrangeOnScreen`.
         rig.reserved.setParked(false)
