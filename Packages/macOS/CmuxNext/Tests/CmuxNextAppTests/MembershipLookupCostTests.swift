@@ -9,13 +9,12 @@ import Testing
 /// machine, again for each unowned id and each window member: each call walks the remote daemons and retains each one.
 ///
 /// The test connects `machines` Cloud machines of `perMachine` workspaces each, one of them opened in a window, runs
-/// ONE `reconcileMembership` and counts the reads of every daemon's workspace list (`DaemonStore.workspaceListReads`;
-/// each `workspace(id:)` reads this Mac's list, then each remote's it walks). The pass resolves its ids from one
-/// `workspaceIndex()`, so the reads per daemon have no session size in them.
+/// `reconcileMembership` and counts cross-machine lookups and reads of each daemon's workspace list. The earlier
+/// store index made each daemon lookup cheap but still left a walk across machines for each workspace ID.
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct MembershipLookupCostTests {
     /// The most reads of one daemon's workspace list a membership pass may make, at any session size. A constant with
-    /// headroom for the pass's other readers; per-id lookups read the first daemons once per id (480 at 12 x 40).
+    /// headroom for the pass's other readers.
     static let readsPerDaemonBound = 20
 
     @Test(arguments: [(4, 10), (12, 40)])
@@ -33,8 +32,16 @@ struct MembershipLookupCostTests {
 
         let daemons = services.machines.daemons
         let before = daemons.map(\.store.workspaceListReads)
+        #if DEBUG
+        let lookupsBefore = services.machines.workspaceLookupCount
+        #endif
         services.windows.reconcileMembership()
         let reads = zip(daemons, before).map { $0.store.workspaceListReads - $1 }
+        #if DEBUG
+        let lookups = services.machines.workspaceLookupCount - lookupsBefore
+        print("membership-lookups machines=\(machines) per_machine=\(perMachine) registry_lookups=\(lookups)")
+        #expect(lookups <= 20, "one membership pass made \(lookups) cross-machine lookups for \(machines * perMachine) workspaces")
+        #endif
         print("membership-lookups machines=\(machines) per_machine=\(perMachine) list_reads_local=\(reads[0]) list_reads_max=\(reads.max() ?? 0) list_reads_total=\(reads.reduce(0, +))")
         #expect(reads.allSatisfy { $0 <= Self.readsPerDaemonBound },
                 "one membership pass read a daemon's workspace list up to \(reads.max() ?? 0) times for \(machines * perMachine) workspaces: \(reads)")

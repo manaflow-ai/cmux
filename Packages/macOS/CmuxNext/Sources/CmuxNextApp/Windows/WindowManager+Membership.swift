@@ -205,7 +205,7 @@ extension WindowManager {
     func claim(workspaceID: String, in state: WindowState, select requested: Bool = true) {
         // An action run without view-change permission never shows it.
         let shows = requested && ActionRunScope.viewChangeAllowed()
-        if registry.value.crossesIncognito([workspaceID], to: state.id) {
+        if crossesKinds([workspaceID], to: state.id) {
             services.registry.refuse(RefusalStrings.incognitoMismatch)
             return
         }
@@ -298,7 +298,7 @@ extension WindowManager {
     func moveWorkspaces(_ ids: [String], toWindow windowID: String, select: Bool = true, keepingSpace: Bool = false) -> Bool {
         let select = select && ActionRunScope.viewChangeAllowed()
         guard registry.value.window(windowID)?.isOpen == true, !ids.isEmpty else { return false }
-        if registry.value.crossesIncognito(ids, to: windowID) {
+        if crossesKinds(ids, to: windowID) {
             services.registry.refuse(RefusalStrings.incognitoMismatch)
             return false
         }
@@ -475,7 +475,8 @@ extension WindowManager {
     /// machine list and Cloud load changes.
     func reconcileMembership() {
         let index = services.machines.daemons.workspaceIndex()
-        var live: [String] = [], cloud: [[String]] = []
+        var live: [String] = []
+        var cloud: [[String]] = []
         for daemon in services.machines.daemons {
             installWorkspaceListHook(on: daemon)
             let ids = registry.orderBuild { Self.orderedIDs(of: daemon, machines: services.machines, doc: services.sidebarDoc) }
@@ -512,7 +513,7 @@ extension WindowManager {
         // unflagged one of this daemon may be it before its flag arrived:
         // it waits for the create's claim instead of joining a normal window; so does one awaiting its first tab (FirstTabHold).
         // So does one claimed for the launch window before the restore (`awaitsRestore`).
-        let held: Set<String> = FirstTabHold.held(liveSet).union(unopened).union(services.agentTabs.frontedChats.workspaceIDs).union(pendingEphemeralWindows.isEmpty ? [] : live.filter { id in
+        let held: Set<String> = FirstTabHold.held(liveSet).union(unopened).union(services.agentTabs.frontedChats.workspaceIDs).union(pendingEphemeralWindows.isEmpty && agentIncognito.creating.isEmpty ? [] : live.filter { id in
             registered.owner(of: id) == nil && placements[id] == nil
                 && index[id].map { $0.1 === services.daemon } == true
         }).union(placements.compactMap { id, window in liveSet.contains(id) && awaitsRestore(window) ? id : nil })
@@ -526,7 +527,7 @@ extension WindowManager {
         }
         for id in claims.quiet where liveSet.contains(id) && !held.contains(id) { claims.quiet.remove(id) }
         let members = before.windows.flatMap(\.workspaceIDs)
-        let dead = Set(members.filter { index[$0] == nil && isDead($0) }) // ids resolve from one index (field hang 8037fb8209)
+        let dead = Set(members.filter { id in isDead(id) { index[id] != nil } })
         settleRestoreClosed()
         let fallback = launchWindowID ?? closedLaunchWindowID ?? UUID().uuidString.lowercased()
         transition(select: preferred, gesture: false, order: live) { registry in // a delta: never the person's gesture, whatever run is current
@@ -574,7 +575,11 @@ extension WindowManager {
     /// True when `id` is known gone: its machine is loaded and lacks it, or
     /// it was never seen and every machine that could hold it has loaded.
     func isDead(_ id: String) -> Bool {
-        if claims.pending[id] != nil || services.machines.workspace(id: id) != nil { return false }
+        isDead(id) { services.machines.workspace(id: id) != nil }
+    }
+
+    private func isDead(_ id: String, workspaceExists: () -> Bool) -> Bool {
+        if claims.pending[id] != nil || workspaceExists() { return false }
         if let machine = seenMachine[id] {
             // Its machine connected and loaded without it: gone. Connecting or paused: it waits.
             if let daemon = services.machines.daemon(machine: machine) { return daemon.store.isLoaded }
