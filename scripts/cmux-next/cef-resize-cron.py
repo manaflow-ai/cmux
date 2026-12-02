@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", required=True, help="the part's report.json")
     parser.add_argument("--out", default=None, help="split-spring's artifact folder (the bench's own output goes there)")
     parser.add_argument("--rounds", type=int, default=3)
-    in_tree_mode.add_argument(parser)
+    in_tree_mode.add_arguments(parser)
     # On unless asked otherwise: the cron's controller runs the part from its own list of args (cmuxterm-hq
     # build-fleet/cmd/controller/perf_cron.go perfCronParts), which need not carry PARTS' `--in-tree=on`.
     parser.set_defaults(in_tree="on")

@@ -279,13 +279,19 @@ impl App {
 
     /// Exit status within the answer time (never waits forever).
     fn exit_code(self) -> Option<i32> {
-        let mut child = self.child;
+        self.exit().0
+    }
+
+    /// Waits for the worker to exit, then hands back its lines: nothing reads this end meanwhile,
+    /// so this process is not the end's last user while the worker reads.
+    fn exit(self) -> (Option<i32>, BufReader<UnixStream>) {
+        let App { mut child, lines, .. } = self;
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(child.wait());
         });
         match rx.recv_timeout(ANSWER) {
-            Ok(status) => status.ok().and_then(|status| status.code()),
+            Ok(status) => (status.ok().and_then(|status| status.code()), lines),
             Err(_) => panic!("the worker did not exit"),
         }
     }
@@ -376,7 +382,68 @@ fn browser_capture_answers_nothing_before_hello() {
     app.send(&json!({ "sources": { "id": 1 } }));
     let line = app.answer();
     assert_eq!(error_code(&line), "hello_required", "{line}");
+    assert_eq!(line["error"]["of"], "sources", "{line}");
     assert_eq!(app.exit_code(), Some(2));
+}
+
+/// `LOCAL_PEERTOKEN` names the last process to use the app's end of the pair, not the one that
+/// made it: a line another process wrote there (one that got hold of the descriptor) is refused
+/// and the worker ends, after a start-up check the app passed.
+#[test]
+fn browser_capture_refuses_a_line_another_process_wrote() {
+    let mut app = App::start();
+    app.hello();
+    let theirs = app.control.try_clone().unwrap();
+    let wrote = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("printf '%s\\n' \"$0\"")
+        .arg(json!({ "permissions": {} }).to_string())
+        .stdout(Stdio::from(OwnedFd::from(theirs)))
+        .status()
+        .unwrap();
+    assert!(wrote.success());
+    let (code, mut lines) = app.exit();
+    let mut text = String::new();
+    lines.read_line(&mut text).unwrap();
+    let line: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text:?}"));
+    assert_eq!(error_code(&line), "peer_refused", "{line}");
+    assert_eq!(code, Some(3));
+}
+
+/// The app numbers `sources` and `start` with two counters of its own, so the same id can be a
+/// listing and a capture at once: an error says which request it answers, and the app never
+/// reads a failed listing as the end of capture 1, nor a refused capture as listing 1's answer.
+#[test]
+fn browser_capture_errors_name_the_request_they_answer() {
+    let mut app = App::start();
+    app.hello();
+    let refused = Ask::synthetic(1);
+    app.send(&refused.line("not-a-token"));
+    let line = app.answer();
+    assert_eq!(
+        (error_code(&line), &line["error"]["id"], &line["error"]["of"]),
+        ("consent_refused", &json!(1), &json!("start")),
+        "{line}"
+    );
+    app.send(&json!({ "request_permission": { "id": 1, "kind": "camera" } }));
+    let line = app.answer();
+    assert_eq!(
+        (error_code(&line), &line["error"]["id"], &line["error"]["of"]),
+        ("bad_request", &json!(1), &json!("request_permission")),
+        "{line}"
+    );
+    app.send(&json!({ "nonsense": { "id": 1 } }));
+    let line = app.answer();
+    assert_eq!(
+        (error_code(&line), &line["error"]["of"]),
+        ("bad_request", &json!("nonsense")),
+        "{line}"
+    );
+    // A line with no id answers no request: no `of` either.
+    app.send(&json!({ "stop": {} }));
+    let line = app.answer();
+    assert_eq!(error_code(&line), "bad_request", "{line}");
+    assert!(line["error"].get("id").is_none() && line["error"].get("of").is_none(), "{line}");
 }
 
 #[test]

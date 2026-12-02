@@ -1999,7 +1999,8 @@ mkdir -p node_modules/.bin
     # An agent's push gate runs the clone's installed checks copy. post-merge refreshes it only when a checkout is
     # fast-forwarded to exactly feat-cmux-next; agents fetch and rebase in worktrees, so their copy stayed at the
     # last pull (2026-10-28: the per-symbol compile trailer rule landed and no agent ran it). pre-push refreshes the
-    # copy from the fetched feat-cmux-next before a push to it.
+    # copy from the fetched feat-cmux-next before any push to manaflow-ai/cmux: agents push feature branches, and a
+    # refresh only on a push to feat-cmux-next let the SwiftLint fix #72925 miss every one of them (2026-12-02).
     CANONICAL = "https://github.com/manaflow-ai/cmux.git"
 
     def commit_all(self, message):
@@ -2324,15 +2325,43 @@ mkdir -p node_modules/.bin
         self.assertEqual((hook_dir / "github_release_download.py").read_bytes(), helper.read_bytes())
 
     def test_refresh_leaves_other_pushes_and_lookalike_remotes_alone(self):
+        # A push of any branch to the canonical remote refreshes (a topic branch's included); a push to a lookalike
+        # remote, or a fetched feat-cmux-next from one, never does.
         self.stale_install()
-        for result in (self.refresh(remote_ref="refs/heads/topic"),
-                       self.refresh(url="https://attacker.invalid/github.com/manaflow-ai/cmux")):
+        for result in (self.refresh(url="https://attacker.invalid/github.com/manaflow-ai/cmux"),
+                       self.refresh(remote_ref="refs/heads/topic",
+                                    url="https://attacker.invalid/github.com/manaflow-ai/cmux")):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'old'\n")
         self.git("remote", "set-url", "origin", "https://attacker.invalid/github.com/manaflow-ai/cmux")
-        result = self.refresh()
+        for result in (self.refresh(), self.refresh(remote_ref="refs/heads/topic")):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'old'\n")
+        self.git("remote", "set-url", "origin", self.CANONICAL)
+        result = self.refresh(remote_ref="refs/heads/topic")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'old'\n")
+        self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'new'\n",
+                         "a topic push to the canonical remote did not refresh the checks")
+
+    def test_a_feature_branch_push_refreshes_a_stale_checks_copy(self):
+        # 2026-12-02: the gate fix #72925 (SwiftLint run with Xcode's DEVELOPER_DIR) landed on feat-cmux-next, but
+        # refresh_checks.py refreshed only on a push to feat-cmux-next. Agents push feature branches, so their pushes
+        # kept running the stale copy and passed with SwiftLint crashed and unjudged. A feature-branch push to the
+        # canonical remote brings the copy, and the gate beside it, up to the fetched feat-cmux-next.
+        _old, new = self.stale_install()
+        gate = self.common_dir() / "cmux-git-hooks" / "cmux_next_prepush_gate.py"
+        gate.write_text("# the gate from before the fix\n")
+        result = self.refresh(remote_ref="refs/heads/fix/some-feature")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'new'\n",
+                         "a feature-branch push kept the stale checks copy")
+        self.assertEqual((self.installed_checks() / ".source").read_text().split()[0], new)
+        self.assertIn(new[:12], result.stdout + result.stderr)
+        self.assertEqual(gate.read_bytes(), (SOURCE / "scripts/cmux-next/prepush-gate.py").read_bytes(),
+                         "a feature-branch push kept the stale gate")
+        again = self.refresh(remote_ref="refs/heads/fix/some-feature")  # current: nothing to do
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(again.stdout + again.stderr, "")
 
     def test_refresh_never_goes_back_to_an_older_feat_cmux_next(self):
         old, new = self.stale_install()

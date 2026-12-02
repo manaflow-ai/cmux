@@ -2,9 +2,9 @@ import Foundation
 
 /// The shim's page-capture functions (`CEFShim/src/shim_capture.mm`): pages' screen shares captured by the Screen
 /// Sharing helper's worker instead of Chromium in cmux's process (`CEFPageCapture`). Each is nil on a shim
-/// without it; `isSupported` is false on an engine without the fork's external capture API.
-// crash-allow: immutable C function pointers resolved once from the loaded shim, which stays mapped for the process (as CEFShimLibrary): safe to hand between threads.
-nonisolated struct CEFShimCapture: @unchecked Sendable {
+/// without it; `isSupported` is false on an engine without the fork's external capture API. It declares no Sendable
+/// conformance: it crosses from the loading thread only as ``CEFShimLibrary/capture``, inside the library.
+nonisolated struct CEFShimCapture {
     /// `cmux_shim_capture_line_fn`: a worker line, `{"gone":{}}`, or nil once the shim is done with the context.
     typealias LineFn = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void
 
@@ -19,7 +19,7 @@ nonisolated struct CEFShimCapture: @unchecked Sendable {
     let ask: (@convention(c) (Int32, Int32) -> Int32)?
     /// Grants screen-share request `token` the source the person picked (an id of the worker's list) under `label`.
     let allow: (@convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32)?
-    /// Ends a tab's captures.
+    /// Ends a tab's captures: for the Stop control still to come (no caller yet; design note §9).
     let stop: (@convention(c) (Int32) -> Void)?
 
     init(_ r: CEFShimLibrary.Resolver) {

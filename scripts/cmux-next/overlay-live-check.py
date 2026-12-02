@@ -23,7 +23,7 @@ parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_names  # noqa: E402
 import in_tree_mode  # noqa: E402
-in_tree_mode.add_argument(parser)
+in_tree_mode.add_arguments(parser)
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
 APP = next(iter(glob.glob(os.path.expanduser(
