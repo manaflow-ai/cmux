@@ -379,7 +379,8 @@ def live_production_sha(config: dict, token: str, team: str,
     meta = live.get("meta") or {}
     if any(str(meta.get(key, "")).lower() in ("1", "true") for key in ("gitDirty", "githubCommitDirty")):
         return None  # deployed from an edited tree: it does not serve the commit it names
-    sha = str(meta.get("githubCommitSha") or "")
+    # The Git integration sets githubCommitSha; `vercel deploy` from a checkout sets only gitCommitSha.
+    sha = str(meta.get("githubCommitSha") or meta.get("gitCommitSha") or "")
     return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
 
 
