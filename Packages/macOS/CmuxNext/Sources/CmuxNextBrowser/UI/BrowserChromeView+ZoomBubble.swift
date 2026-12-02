@@ -6,8 +6,8 @@ extension BrowserChromeView {
     var shownZoomBubble: ZoomBubbleView? { pageBars.zoomBubbleIfMade.flatMap { $0.isHidden ? nil : $0 } }
 
     /// Shows the zoom bubble after a zoom key or menu item: it closes 1.5 s later (Chrome's
-    /// `kBubbleCloseDelayDefault`). False when the omnibox is not on screen (a hidden toolbar): the caller then
-    /// shows the level another way.
+    /// `kBubbleCloseDelayDefault`). False when the omnibox is not on screen (a hidden toolbar) or the page is too
+    /// narrow for the bubble: the caller then shows the level another way.
     @discardableResult
     public func showZoomBubble() -> Bool {
         showZoomBubble(reason: .automatic)
@@ -16,7 +16,8 @@ extension BrowserChromeView {
     @discardableResult
     func showZoomBubble(reason: ZoomBubbleView.Reason) -> Bool {
         let omnibox = addressBar.pill
-        guard omnibox.window != nil, !omnibox.isHiddenOrHasHiddenAncestor, omnibox.bounds.width > 0 else { return false }
+        guard omnibox.window != nil, !omnibox.isHiddenOrHasHiddenAncestor, omnibox.bounds.width > 0,
+              contentContainer.bounds.width >= ZoomBubbleView.Chrome.minimumWidth + FindBarView.Chrome.fieldLeading else { return false }
         let bubble = pageBars.zoomBubble
         bubble.onZoom = { [weak self] command in self?.perform(command) }
         bubble.onClose = { [weak self] in self?.hideZoomBubble() }

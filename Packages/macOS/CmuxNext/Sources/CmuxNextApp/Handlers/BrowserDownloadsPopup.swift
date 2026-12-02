@@ -66,9 +66,10 @@ final class BrowserDownloadsPopup {
               !anchor.isHiddenOrHasHiddenAncestor else { return false }
         // Already open (a click, or another download): it stays as it is and lists the new row.
         if popup.isShown { return true }
-        // Chrome opens its partial bubble only when every download is done (download_display_controller.cc:151-185):
-        // while another one still runs, the finish shows on the button alone.
-        if list.items.contains(where: { $0.status == .inProgress }) { return true }
+        // Chrome opens its partial bubble only when every download is done (download_display_controller.cc:151-185).
+        // While another one still runs the popup waits for the last finish; this one's finish shows as the notice
+        // over the tab (false), so it is never lost when the other one then fails or is cancelled.
+        if list.items.contains(where: { $0.status == .inProgress }) { return false }
         guard show(list, registry: registry, anchor: anchor, buttons: buttons, showFolder: showFolder, makeKey: false) else { return false }
         model.entered = false
         autoClose.schedule(after: Self.autoCloseDelay) { @MainActor [weak self] in

@@ -32,6 +32,8 @@ final class ZoomBubbleView: NSView {
         static let resetPadding: CGFloat = 16
         static let resetTrailing: CGFloat = 17
         static let resetWidth: CGFloat = 66
+        /// The narrowest bubble whose level, - and + still fit: a narrower page shows the toast instead.
+        static let minimumWidth: CGFloat = zoomOutCenterTrailing + buttonSize / 2 + labelLeading + 40
         /// `kBubbleCloseDelayDefault` and `kBubbleCloseDelayLong`.
         static let shortDelay: Duration = .milliseconds(1500)
         static let longDelay: Duration = .seconds(5)
