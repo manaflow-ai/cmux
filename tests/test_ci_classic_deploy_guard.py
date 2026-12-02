@@ -113,7 +113,8 @@ class FakeApi:
     def __init__(self, routes: dict[str, object]):
         self.routes, self.calls = routes, []
 
-    def __call__(self, url: str, token: str | None, method: str = "GET", accept: str = "", timeout: float = 30):
+    def __call__(self, url: str, token: str | None, method: str = "GET", accept: str = "", timeout: float = 30,
+                 sleep: object = None):
         self.calls.append((method, url))
         for key, value in self.routes.items():
             if re.search(key, url) and (method == "GET" or key.startswith(method)):

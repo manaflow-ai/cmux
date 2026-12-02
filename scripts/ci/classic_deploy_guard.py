@@ -26,7 +26,7 @@ Before the first green run the baseline is `deploy_guard.seed_baseline` (the com
 refusals can never move it forward.
 
 A commit production already serves has shipped, so the baseline moves up to the live production deployment's
-commit when that commit is on main between the green baseline and the push (2026-12-02, run 46811508130:
+commit when that commit is on main strictly between the green baseline and the push (2026-12-02, run 46811508130:
 refused commits that were already live on cmux.com cancelled every later push, an approved teammate merge
 included). The live commit is read from Vercel (`deploy_guard.production_domain`); when it cannot be read, is
 not READY, is older than the green baseline, or is not in the push's history, the green baseline stays. Anyone
@@ -239,10 +239,10 @@ class GitHub:
         listed = runs.get("workflow_runs") or []
         return listed[0].get("head_sha") if listed else None
 
-    def contains(self, older: str, newer: str) -> bool:
-        """NEWER's history contains OLDER (compare OLDER...NEWER is ahead or identical)."""
+    def precedes(self, older: str, newer: str) -> bool:
+        """OLDER is a strict ancestor of NEWER (compare OLDER...NEWER is ahead)."""
         compare = self.get(f"compare/{older}...{newer}?per_page=1")
-        return isinstance(compare, dict) and compare.get("status") in ("ahead", "identical")
+        return isinstance(compare, dict) and compare.get("status") == "ahead"
 
     def commits(self, before: str, after: str) -> list[str]:
         """The commits from BEFORE to AFTER, oldest first, all of them (compare pages past its 250-commit answer).
@@ -353,8 +353,11 @@ def live_production_sha(config: dict, token: str, team: str,
                         request: Callable[..., object] | None = None) -> str | None:
     """The commit the production domain serves now (its READY production deployment), or None."""
     domain = config["deploy_guard"]["production_domain"]
-    query = urllib.parse.urlencode({"teamId": team})
-    live = (request or _request)(f"{VERCEL_API}/v13/deployments/{domain}?{query}", token, accept="application/json")
+    url = f"{VERCEL_API}/v13/deployments/{domain}?{urllib.parse.urlencode({'teamId': team})}"
+    if request:
+        live = request(url, token, accept="application/json")
+    else:  # no rate-limit wait: the green baseline is the answer at once, and the cancel step must not be delayed
+        live = _request(url, token, accept="application/json", timeout=10, sleep=_no_wait)
     if not isinstance(live, dict) or live.get("target") != "production":
         return None
     if live.get("name") != config["deploy_guard"]["vercel_project"]:
@@ -365,8 +368,14 @@ def live_production_sha(config: dict, token: str, team: str,
     return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
 
 
+def _no_wait(seconds: float) -> None:
+    raise Unreadable(f"rate limited for {seconds:.0f} s")
+
+
 def live_baseline(config: dict, github: "GitHub", base: str, after: str) -> tuple[str, str | None]:
-    """BASE, or the live production commit when it is later than BASE and in AFTER's history. (base, notice)"""
+    """BASE, or the live production commit when it is later than BASE and earlier than AFTER. (base, notice)
+
+    Never AFTER itself: a push whose own deploy went live before this read is still judged."""
     token, team = os.environ.get("VERCEL_TOKEN"), os.environ.get("VERCEL_ORG_ID")
     if not token or not team:
         return base, None
@@ -374,7 +383,7 @@ def live_baseline(config: dict, github: "GitHub", base: str, after: str) -> tupl
         live = live_production_sha(config, token, team)
         if not live or live == base:
             return base, None
-        if github.contains(base, live) and github.contains(live, after):
+        if github.precedes(base, live) and github.precedes(live, after):
             return live, (f"{live[:12]} is live in production ({config['deploy_guard']['production_domain']}), "
                           f"after {base[:12]}: its commits have shipped and are not judged again")
         return base, f"production serves {live[:12]}, which is not between {base[:12]} and {after[:12]} on main"
@@ -408,7 +417,8 @@ def cancel_deploy(config: dict, sha: str, token: str, team: str, wait_s: float, 
             out.append(f"::notice::Cancelled Vercel production deployment {d.get('url') or d['uid']} of {sha[:12]}")
         if live:
             out.append(f"::error::{sha[:12]} went live on Vercel ({live[0].get('url')}) before the guard could "
-                       "cancel it; roll it back by hand (Vercel Instant Rollback)")
+                       "cancel it; roll it back by hand (Vercel Instant Rollback) before the next push to main, "
+                       "which judges only commits after the one production serves")
             return 1, out
         if pending:
             return 0, out
