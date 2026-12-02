@@ -98,6 +98,7 @@ describe("pack-pages", () => {
     `.a { background: url(./${BIG}.png); }`,
     `.a { background: image-set("./${BIG}.png" 1x); }`,
     `@import "./${BIG}.css";`,
+    `@charset "utf-8"; .a { color: red; } /* ${BIG} */`,
   ])("keeps CSS inline when moving it would cost bytes or change a URL", (css) => {
     const { out, metafile } = tree();
     const file = path.join(out, "settings/index.html");
