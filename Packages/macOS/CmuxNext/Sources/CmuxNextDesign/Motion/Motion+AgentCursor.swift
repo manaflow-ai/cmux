@@ -16,4 +16,24 @@ extension MotionGate {
         let second = current.scaled(1)
         return second > 0 ? 1 / second : nil
     }
+
+    /// The speed one agent-cursor glide whose plan takes `natural` seconds plays at in `window`:
+    /// ``MotionTunables/agentCursorGlideScale`` of its time, at most
+    /// ``MotionTunables/agentCursorGlideMax``, scaled by `ui.animationSpeed`. A streamed human path
+    /// (`realTime`) keeps its own pace, scaled by `ui.animationSpeed` only. Nil when movement does
+    /// not animate: the cursor then moves at once.
+    ///
+    /// - Parameters:
+    ///   - natural: The plan's own duration, in seconds.
+    ///   - realTime: The plan follows a person's pointer sample by sample.
+    ///   - window: The window that shows the cursor.
+    /// - Returns: The speed to play the plan at (its duration divided by the time it plays), or nil.
+    @MainActor public func agentCursorGlideSpeed(_ natural: TimeInterval, realTime: Bool, in window: NSWindow?) -> Double? {
+        let current = self.policy(in: window)
+        guard current.animatesMovement, natural > 0 else { return nil }
+        let share = realTime ? natural : min(natural * MotionTunables.agentCursorGlideScale.value,
+                                             MotionTunables.agentCursorGlideMax.value)
+        let played = current.scaled(share)
+        return played > 0 ? natural / played : nil
+    }
 }

@@ -254,6 +254,7 @@ public final class TerminalComputerUsePreview: NSView {
             hiddenHere = false
             cursorPositioned = false
             agentCursor.body.removeAllAnimations()
+            agentCursor.clearEffects()
             frameLayer.contents = nil
             decoding = nil
             superview?.needsLayout = true
@@ -268,6 +269,7 @@ public final class TerminalComputerUsePreview: NSView {
             hiddenHere = false
             cursorPositioned = false
             agentCursor.body.removeAllAnimations()
+            agentCursor.clearEffects()
         } else if let echoed = card.place {
             if let pending, !Self.echoes(echoed, pending) {
                 // A frame sent before the daemon had the person's move: keep the move.
