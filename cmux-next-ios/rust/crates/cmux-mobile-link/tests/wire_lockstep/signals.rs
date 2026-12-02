@@ -102,14 +102,14 @@ pub(super) fn names() -> BTreeSet<String> {
                 owner_user_id: Some("user".into()),
             },
         },
-        SignalMessage::Signal(Box::new(SignalEnvelope {
+        SignalMessage::Signal(SignalEnvelope {
             to: "mac".into(),
             from: "phone".into(),
             session_id: "session".into(),
             payload: SignalPayload::Bye { reason: "closed".into() },
             from_user_id: Some("user".into()),
             relay_ticket: Some("ticket".into()),
-        })),
+        }),
         SignalMessage::Mailbox {
             items: vec![MailboxItem {
                 id: "id".into(),
@@ -154,8 +154,6 @@ pub(super) fn names() -> BTreeSet<String> {
             relayed_tls: vec!["127.0.0.1:2".into()],
             version: WG_VERSION,
             relay: Some("relay".into()),
-            ticket_early: true,
-            hop: Some("127.0.0.1:2".into()),
         },
         SignalPayload::WgResp {
             public_key: "key".into(),
@@ -172,10 +170,8 @@ pub(super) fn names() -> BTreeSet<String> {
             endpoints: vec!["127.0.0.1:1".into()],
             relayed: vec!["127.0.0.1:2".into()],
             relayed_tls: vec!["127.0.0.1:2".into()],
-            hop: Some("127.0.0.1:2".into()),
         },
         SignalPayload::WgRelay {},
-        SignalPayload::WgTicket {},
         SignalPayload::TailnetInit { token: "token".into(), lanes: vec!["input".into()] },
         SignalPayload::TailnetResp { endpoints: vec!["100.64.0.1:1".into()], lanes: vec!["input".into()] },
         SignalPayload::Bye { reason: "closed".into() },
@@ -186,7 +182,6 @@ pub(super) fn names() -> BTreeSet<String> {
             endpoints: vec!["127.0.0.1:1".into()],
             relayed: vec!["127.0.0.1:2".into()],
             relayed_tls: vec!["127.0.0.1:2".into()],
-            hop: Some("127.0.0.1:2".into()),
         },
         RoamMessage::Ack { generation: 1 },
         RoamMessage::Reach { from: Some("127.0.0.1:1".into()), via: Some("udp".into()) },

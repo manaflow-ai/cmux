@@ -7,7 +7,7 @@ use cmux_mobile_host::services::{LINK_PROTOCOL, version_reply};
 use cmux_mobile_link::frame::FrameType;
 use cmux_mobile_link::key_echo;
 use cmux_mobile_link::link::{self, CloseInfo, OpenRequest};
-use cmux_mobile_link::link_stat::{self, HopStats, LinkStat, Reason, RttSummary};
+use cmux_mobile_link::link_stat::{self, LinkStat, Reason, RttSummary};
 use cmux_mobile_link::names::{self, HostService};
 use cmux_mobile_link::outbox_wait::OutboxWaitSummary;
 use cmux_mobile_link::{build_space, dial, signaling};
@@ -138,10 +138,7 @@ pub(super) fn manifest() -> Manifest {
     manifest.versions.insert("hostd-link".into(), LINK_PROTOCOL);
     manifest.versions.insert("link_stat".into(), link_stat::VERSION.into());
     manifest.versions.insert("wireguard".into(), signaling::WG_VERSION);
-    manifest.accepts.insert(
-        "wireguard".into(),
-        [0, signaling::WG_REACH_VERSION, 3].into(),
-    );
+    manifest.accepts.insert("wireguard".into(), [0, signaling::WG_REACH_VERSION, 3].into());
 
     let mut vocabulary = super::signals::names();
     vocabulary.extend(super::worker::control_names());
@@ -267,7 +264,6 @@ pub(super) fn manifest() -> Manifest {
         setup_ms: Some(0),
         marks: link_stat::MARKS.iter().map(|&mark| (mark, 0)).collect(),
         rtt: RttSummary::of(&[1]),
-        hop: Some(HopStats { srtt_ms: 1, loss_permille: 0, resent: 0, repaired: 0 }),
         pings: 1,
         lost: 0,
         switches: 0,

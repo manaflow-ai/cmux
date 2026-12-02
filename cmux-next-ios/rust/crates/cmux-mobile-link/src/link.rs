@@ -3523,7 +3523,7 @@ mod tests {
         assert_eq!(back, frame);
         assert_eq!(phone.inner.logged_bytes(1), logged, "nothing more was logged");
         phone.inner.outboxes[MAIN].unpop(back);
-        assert!(matches!(phone.inner.outboxes[MAIN].pop(false), Some(Next::Frame(first)) if first == frame));
+        assert!(matches!(phone.inner.outboxes[MAIN].pop(), Some(Next::Frame(first)) if first == frame));
     }
 
     #[tokio::test]
@@ -3811,7 +3811,7 @@ mod tests {
         for _ in 0..20 {
             outbox.push(Class::Bulk, Frame::new(2, FrameType::Data, vec![b'k'; 8]));
         }
-        let order: Vec<u32> = std::iter::from_fn(|| match outbox.pop(false) {
+        let order: Vec<u32> = std::iter::from_fn(|| match outbox.pop() {
             Some(Next::Frame(frame)) => Some(frame.channel),
             _ => None,
         })
@@ -3824,7 +3824,7 @@ mod tests {
         for channel in [1, 2, 1, 2] {
             outbox.push(Class::Bulk, Frame::new(channel, FrameType::Data, vec![b'x'; DATA_CHUNK]));
         }
-        let order: Vec<u32> = std::iter::from_fn(|| match outbox.pop(false) {
+        let order: Vec<u32> = std::iter::from_fn(|| match outbox.pop() {
             Some(Next::Frame(frame)) => Some(frame.channel),
             _ => None,
         })
