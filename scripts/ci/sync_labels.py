@@ -9,12 +9,6 @@ not in the manifest and must survive a sync.
     python3 scripts/ci/sync_labels.py            # needs a token with issues:write
 
 Prints one line per label with what it did, so a workflow log shows the diff.
-
-A spent API quota (a 403 or 429 rate-limit answer) is not a manifest problem:
-the sync waits for the reset when it is near, else defers with a warning and
-exits 0. The sync is idempotent and the workflow also runs daily, so the next
-run applies whatever this one could not. Before this, one spent installation
-quota left main red until someone pushed the manifest again (2026-11-29).
 """
 
 from __future__ import annotations
@@ -23,7 +17,6 @@ import argparse
 import json
 import os
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -34,32 +27,6 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / ".github" / "labels.json"
 API = "https://api.github.com"
-# The apply job's timeout is 5 minutes; a reset further out than this defers to the next run.
-MAX_RATE_LIMIT_WAIT_SECONDS = 180
-
-
-class RateLimited(Exception):
-    """GitHub refused for quota, not for the request. `wait` is seconds until it resets (None: unknown)."""
-
-    def __init__(self, message: str, wait: float | None):
-        super().__init__(message)
-        self.wait = wait
-
-
-def rate_limit_wait(code: int, headers: Any, detail: str, now: float | None = None) -> float | None | bool:
-    """False when the refusal is not a rate limit; else seconds to wait (None when GitHub gave no hint)."""
-    if code not in (403, 429):
-        return False
-    remaining = headers.get("x-ratelimit-remaining") if headers is not None else None
-    retry_after = headers.get("retry-after") if headers is not None else None
-    if remaining != "0" and retry_after is None and "rate limit" not in detail.lower():
-        return False
-    if retry_after is not None and str(retry_after).isdigit():
-        return float(retry_after)
-    reset = headers.get("x-ratelimit-reset") if headers is not None else None
-    if reset is not None and str(reset).isdigit():
-        return max(0.0, float(reset) - (time.time() if now is None else now))
-    return None
 
 
 def request(method: str, url: str, token: str, payload: dict[str, Any] | None = None) -> Any:
@@ -76,9 +43,6 @@ def request(method: str, url: str, token: str, payload: dict[str, Any] | None = 
             return json.loads(text) if text else None
     except urllib.error.HTTPError as error:
         detail = error.read().decode(errors="replace")
-        wait = rate_limit_wait(error.code, error.headers, detail)
-        if wait is not False:
-            raise RateLimited(f"{method} {url}: {error.code} rate limit", wait) from error
         raise SystemExit(f"{method} {url} failed: {error.code} {detail}") from error
 
 
@@ -127,7 +91,7 @@ def fetch_existing(repo: str, token: str) -> dict[str, dict[str, Any]]:
     return existing
 
 
-def main(argv: list[str], sleep=time.sleep) -> int:
+def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=MANIFEST)
     parser.add_argument("--repo", default=os.environ.get("GH_REPO", "manaflow-ai/cmux"))
@@ -143,25 +107,6 @@ def main(argv: list[str], sleep=time.sleep) -> int:
     if not token:
         raise SystemExit("set GH_TOKEN or GITHUB_TOKEN to sync labels")
 
-    for attempt in (1, 2):
-        try:
-            return apply(args, labels, token)
-        except RateLimited as limited:
-            wait = limited.wait
-            if attempt == 1 and wait is not None and wait <= MAX_RATE_LIMIT_WAIT_SECONDS:
-                print(f"{limited}; waiting {wait:.0f} s for the reset, then syncing again")
-                sleep(wait + 2)
-                continue
-            when = "unknown" if wait is None else f"{wait:.0f} s"
-            print(
-                f"::warning title=Labels sync deferred::{limited} (reset in {when}); nothing failed in the "
-                "manifest, the next run (daily schedule or the next manifest push) applies it"
-            )
-            return 0
-    return 0
-
-
-def apply(args: argparse.Namespace, labels: list[dict[str, str]], token: str) -> int:
     existing = fetch_existing(args.repo, token)
     created = updated = unchanged = 0
     for entry in labels:

@@ -8,9 +8,6 @@ on:
       - scripts/ci/sync_labels.py
       - .github/workflows/labels-sync.yml
   workflow_dispatch:
-  schedule:
-    # Re-applies a sync a spent API quota deferred (scripts/ci/sync_labels.py exits 0 on a rate limit).
-    - cron: "17 6 * * *"
 
 permissions:
   contents: read

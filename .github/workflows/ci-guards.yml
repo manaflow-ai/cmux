@@ -1465,11 +1465,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_starved_labels.py
 
-      - name: Validate Labels sync waits out or defers a spent API quota
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        # main's Labels sync / apply sat red 2 h on one installation-quota 403 (2026-11-29).
-        run: python3 tests/test_ci_sync_labels_rate_limit.py
-
       - name: Validate pull request macOS pool choice
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
