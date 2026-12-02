@@ -247,13 +247,13 @@ fn zsh_powerlevel10k_setup() -> Option<Setup> {
         base.join(".zshrc"),
         format!(
             r#"print -r -- '{GREETING}'
-source {p10k}/config/p10k-classic.zsh
+source '{p10k}/config/p10k-classic.zsh'
 typeset -g POWERLEVEL9K_DISABLE_GITSTATUS=true
 typeset -g POWERLEVEL9K_INSTANT_PROMPT=off
 typeset -g POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(dir)
 typeset -g POWERLEVEL9K_RIGHT_PROMPT_ELEMENTS=(status anaconda)
 typeset -g POWERLEVEL9K_STATUS_OK=true
-source {p10k}/powerlevel10k.zsh-theme
+source '{p10k}/powerlevel10k.zsh-theme'
 "#,
             p10k = p10k.display()
         ),
@@ -277,6 +277,23 @@ fn bash_setup() -> Option<Setup> {
     fs::write(base.join(".bashrc"), format!("echo '{GREETING}'\nPS1='\\w bash-left> '\n")).unwrap();
     let launched = launch(Shell::Bash, &bash, &base, env(&base));
     Some(Setup { name: "bash", launched, base, cwd, ready: b"bash-left> " })
+}
+
+/// Bash with a two-line PS1. readline repaints only the line after the
+/// prompt's last newline, so the clear must leave the first line alone.
+fn bash_two_line_setup() -> Option<Setup> {
+    let Some(bash) = shell_path(Shell::Bash) else {
+        test_pty::skip("PROMPT-REDRAW-SKIP", "bash", "an integrated bash is not installed");
+        return None;
+    };
+    let (base, cwd) = home("bash-two-line");
+    fs::write(
+        base.join(".bashrc"),
+        format!("echo '{GREETING}'\nPS1='\\w bash-top\\nbash-left> '\n"),
+    )
+    .unwrap();
+    let launched = launch(Shell::Bash, &bash, &base, env(&base));
+    Some(Setup { name: "bash two-line prompt", launched, base, cwd, ready: b"bash-left> " })
 }
 
 fn fish_setup() -> Option<Setup> {
@@ -322,6 +339,13 @@ fn prompt_redraw_zsh_powerlevel10k_keeps_one_prompt_and_typed_text_through_a_dra
 #[test]
 fn prompt_redraw_bash_keeps_one_prompt_and_typed_text_through_a_drag() {
     if let Some(setup) = bash_setup() {
+        drags(setup);
+    }
+}
+
+#[test]
+fn prompt_redraw_bash_two_line_prompt_keeps_one_prompt_and_typed_text_through_a_drag() {
+    if let Some(setup) = bash_two_line_setup() {
         drags(setup);
     }
 }
