@@ -95,6 +95,9 @@ public final class AgentCursorKite {
     public let chipLayer = CALayer()
     private var chipContent: [CALayer] = []
     private var chipTimer: Timer?
+    /// Effect layers (ripples, trails, marks) waiting for their display time to end, by id.
+    private var effectsShown: [Int: [CALayer]] = [:]
+    private var nextEffect = 0
     /// The tip in the host's coordinates, once placed.
     public private(set) var tip: CGPoint?
     /// The host layer's y axis points down (an `isFlipped` view's layer).
@@ -290,7 +293,7 @@ public final class AgentCursorKite {
         fade.fillMode = .forwards
         body.add(fade, forKey: "fade")
         Timer.scheduledTimer(withTimeInterval: fade.duration, repeats: false) { _ in
-            MainActor.assumeIsolated { done() }
+            MainActor.assumeIsolated { done() } // main-proof: a Timer scheduled from the main actor fires on the main run loop
         }
     }
 
@@ -394,7 +397,7 @@ public final class AgentCursorKite {
         // The chip's bounded display time: a one-shot hide, replaced by the next step.
         if !pinned {
             chipTimer = Timer.scheduledTimer(withTimeInterval: content.hold, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated { self?.clearChip() }
+                MainActor.assumeIsolated { self?.clearChip() } // main-proof: scheduled from the main actor, fires on the main run loop
             }
         }
     }
@@ -514,11 +517,18 @@ public final class AgentCursorKite {
     }
 
     /// Removes effect layers after their bounded display time (a one-shot, not a synchronization).
-    static func remove(_ layers: [CALayer], after seconds: TimeInterval) {
-        nonisolated(unsafe) let shown = layers // only touched on the main run loop below
-        Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in
-            MainActor.assumeIsolated { shown.forEach { $0.removeFromSuperlayer() } }
+    func remove(_ layers: [CALayer], after seconds: TimeInterval) {
+        nextEffect += 1
+        let id = nextEffect
+        effectsShown[id] = layers
+        // The timer holds only the id; the layers stay with the cursor until it fires.
+        Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dropEffect(id) } // main-proof: scheduled from the main actor, fires on the main run loop
         }
+    }
+
+    private func dropEffect(_ id: Int) {
+        effectsShown.removeValue(forKey: id)?.forEach { $0.removeFromSuperlayer() }
     }
 
     static func fadeOut(_ layers: [CALayer], after delay: TimeInterval, duration: TimeInterval) {
