@@ -34,8 +34,8 @@ export interface FeatureCtx {
   sendToMachine(machineId: string, m: ToMachine): boolean;
   /** Ext request to a machine, answered by an Ext with the same id and type `${type}.result`. */
   requestMachine<T = unknown>(machineId: string, ns: string, type: string, body?: unknown, timeoutMs?: number): Promise<T>;
-  /** To every live client subscribed to everything ("*"). */
-  broadcast(m: FromControl): void;
+  /** To every live client subscribed to everything ("*"); with a team id, only to clients that may see that team. */
+  broadcast(m: FromControl, teamId?: string | null): void;
 }
 
 export interface Feature {
