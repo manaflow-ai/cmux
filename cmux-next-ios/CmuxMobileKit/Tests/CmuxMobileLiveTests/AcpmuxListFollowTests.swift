@@ -129,13 +129,15 @@ import Testing
     final class Channel: LinkChannel, @unchecked Sendable {
         let id: UInt32 = 1
         let mac: Mac
+        let answersPendingList: Bool
         private let inbox: AsyncStream<Data>
         private let continuation: AsyncStream<Data>.Continuation
         private var iterator: AsyncStream<Data>.AsyncIterator
         var closedBy: LinkError? { nil }
 
-        init(_ mac: Mac) {
+        init(_ mac: Mac, answersPendingList: Bool = true) {
             self.mac = mac
+            self.answersPendingList = answersPendingList
             (inbox, continuation) = AsyncStream.makeStream()
             iterator = inbox.makeAsyncIterator()
         }
@@ -143,9 +145,11 @@ import Testing
         func send(_ data: Data) async throws {
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let method = object["method"] as? String, let id = object["id"] else { return }
+            let params = object["params"] as? [String: Any] ?? [:]
+            if method == "_acpmux/sessions", params["pendingOnly"] as? Bool == true, !answersPendingList { return }
             // The link drops mid-read: this page never comes back.
             if method == "_acpmux/sessions", !mac.answersPage() { return }
-            let result = mac.answer(method, object["params"] as? [String: Any] ?? [:])
+            let result = mac.answer(method, params)
             continuation.yield(Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8))
         }
 
@@ -279,6 +283,27 @@ import Testing
         #expect(hub.listWhole)
         #expect(hub.sessions.count == chats)
         #expect(mac.rowsRead <= chats, "read \(mac.rowsRead) rows")
+    }
+
+    @Test func reconnectRetriesAnInterruptedPendingListWithoutReadingOlderPages() async {
+        let mac = Mac(chats: 100)
+        mac.holdAsk("s0")
+        let hub = AcpmuxHub()
+        hub.listPlan = AcpmuxListPlan(recentFirst: true)
+        await hub.bind(Channel(mac, answersPendingList: false), requestTimeout: .milliseconds(250))
+        #expect(hub.isReady)
+        #expect(hub.sessions["s0"] == nil)
+
+        mac.forget()
+        await hub.bind(Channel(mac), requestTimeout: .seconds(2))
+        #expect(hub.sessions["s0"]?.pendingPermissions == 1)
+        #expect(mac.rowsRead == 1, "unchanged reconnect should read only the one pending chat")
+        #expect(hub.restOfList == nil)
+        #expect(!hub.listWhole)
+
+        mac.forget()
+        await hub.bind(Channel(mac), requestTimeout: .seconds(2))
+        #expect(!mac.methods.contains("_acpmux/sessions"))
     }
 
     /// Off (the App Store until a real-phone test): the connect reads the whole list as before.

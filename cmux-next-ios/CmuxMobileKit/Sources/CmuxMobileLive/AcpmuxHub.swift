@@ -112,6 +112,7 @@ public final class AcpmuxHub {
     /// Something asked for the older chats (``readOlderChats()``): with recent first, the older
     /// pages are read from then on, on this connection and the next.
     @ObservationIgnored var olderChatsAsked = false
+    @ObservationIgnored var pendingListSeeded = false
     /// The current bind's request timeout, for an older-page read asked between binds.
     @ObservationIgnored var bindRequestTimeout: Duration = .seconds(20)
     /// Chats a `session_changed` told since this connection's watch began: newer than any page row.
@@ -335,9 +336,10 @@ public final class AcpmuxHub {
                 return
             }
             // A first page (no cursor held, or acpmux answered `reset`): the read starts over.
-            unreadPages = nil
             let first = (rows: try AcpmuxConnection.pageRows(page), cursor: try AcpmuxConnection.nextCursor(page))
             guard !(await connection.isClosed), self.connection === connection else { return }
+            unreadPages = nil
+            pendingListSeeded = false
             let firstPage = applyFirstPage(first.rows, whole: first.cursor == nil)
             let firstIDs = firstPage.ids
             listCursor.listed(seq: AcpmuxListCursor.seq(page["listSeq"]), epoch: page["listEpoch"]?.stringValue)
@@ -458,6 +460,9 @@ public final class AcpmuxHub {
             }
         }
         await seedPending(connection, requestTimeout: requestTimeout, among: Set(changed.changed.keys))
+        if resumePages != nil, listPlan.pendingByFilter {
+            await seedOlderPending(connection, requestTimeout: requestTimeout)
+        }
         try Task.checkCancellation()
     }
 
@@ -465,15 +470,21 @@ public final class AcpmuxHub {
     /// notifies `permission_pending` only for new ones, so read each waiting
     /// session's permission records and report those with no decision.
     /// `among`: only those chats (nil: every chat).
-    func seedPending(_ connection: AcpmuxConnection, requestTimeout: Duration, among: Set<String>? = nil) async {
+    @discardableResult
+    func seedPending(_ connection: AcpmuxConnection, requestTimeout: Duration, among: Set<String>? = nil) async -> Bool {
+        var complete = true
         for session in sessions.values where session.pendingPermissions > 0 && among.map({ $0.contains(session.id) }) != false {
-            guard !Task.isCancelled, self.connection === connection else { return }
+            guard !Task.isCancelled, self.connection === connection else { return false }
             guard let page = try? await connection.request("_acpmux/events", .object([
                 "sessionId": .string(session.id),
                 "beforeSeq": .number(Double(session.lastSeq + 1)),
                 "limit": .number(200),
                 "kinds": .array([.string("permission_request"), .string("permission_decision")]),
-            ]), timeout: requestTimeout) else { continue }
+            ]), timeout: requestTimeout) else {
+                complete = false
+                continue
+            }
+            guard !Task.isCancelled, self.connection === connection else { return false }
             let records = page["events"]?.arrayValue ?? []
             let decided = Set(records.compactMap { record -> String? in
                 record["kind"]?.stringValue == "permission_decision" ? record["msg"]?["permissionId"]?.stringValue : nil
@@ -484,6 +495,7 @@ public final class AcpmuxHub {
                 onWatchEvent?(.permissionPending(sessionID: session.id, permissionID: id, request: request))
             }
         }
+        return complete
     }
 
     /// Waits until a channel is bound and watched (`isReady`), for at most

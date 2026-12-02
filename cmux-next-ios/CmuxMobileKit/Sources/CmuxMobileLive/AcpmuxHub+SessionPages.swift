@@ -65,7 +65,8 @@ extension AcpmuxHub {
     /// (`_acpmux/sessions {pendingOnly}`), so none waits on the older pages. Their rows join the
     /// list. A Mac without `session-list-pending-v1` would answer the whole list: not asked.
     func seedOlderPending(_ connection: AcpmuxConnection, requestTimeout: Duration) async {
-        guard capabilities.contains("session-list-pending-v1"),
+        guard !pendingListSeeded, !Task.isCancelled, self.connection === connection,
+              capabilities.contains("session-list-pending-v1"),
               let reply = try? await connection.request("_acpmux/sessions", .object(["pendingOnly": .bool(true)]), timeout: requestTimeout),
               !Task.isCancelled, self.connection === connection else { return }
         var ids: Set<String> = []
@@ -81,7 +82,9 @@ extension AcpmuxHub {
         if !added.isEmpty {
             onWatchEvent?(.sessionsLoaded(Array(sessions.values)))
         }
-        await seedPending(connection, requestTimeout: requestTimeout, among: ids)
+        let complete = await seedPending(connection, requestTimeout: requestTimeout, among: ids)
+        guard !Task.isCancelled, self.connection === connection else { return }
+        pendingListSeeded = complete
     }
 
     /// The answer to a ``AcpmuxConnection/submit(_:_:)``ed request, within `timeout`.
