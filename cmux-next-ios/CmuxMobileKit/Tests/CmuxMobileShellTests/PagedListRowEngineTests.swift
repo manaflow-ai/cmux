@@ -172,11 +172,16 @@ import UIKit
         let host = Host()
         defer { host.close() }
         host.read(20)
+        // The list keeps the engine's link (the layout holds it weakly): the layout's correction reaches
+        // the shift measure, and it moves the offset once.
+        #expect(host.engine.column.link != nil, "the engine's link was freed: no correction or size reaches the list")
+        let offset = host.collectionView.contentOffset.y
         let before = try #require(host.top(of: 1022))
         host.engine.column.resize(1010, to: 300)
         host.settle()
         let after = try #require(host.top(of: 1022))
         #expect(abs(after - before) <= 0.5, "a row above that grew moved the row being read \(after - before) pt")
+        #expect(abs(host.collectionView.contentOffset.y - offset - 240) <= 0.5, "the 240 pt growth moved the offset \(host.collectionView.contentOffset.y - offset) pt")
     }
 
     @Test func aRowThatChangesHeightAboveTheReaderInAnUpdateMovesNothingTheyRead() throws {
@@ -259,6 +264,45 @@ import UIKit
         host.settle()
         let after = try #require(host.top(of: 1022))
         #expect(abs(after - held) <= 0.5, "after the hold the place is kept where the host left it (moved \(after - held) pt)")
+    }
+
+    /// Review of #73142, finding 2: rows at the end close while the reader is there and away from the
+    /// newest row (a tool group folding), so the host clamps the offset to the content's end in its pass.
+    /// The update's restore ran after that clamp and put the offset back past the end: a blank band over
+    /// the composer until the next drag.
+    @Test func aHostThatClampsToTheEndInsideAnUpdateIsNotUndone() {
+        let host = Host()
+        defer { host.close() }
+        let collectionView = host.collectionView
+        func end() -> CGFloat { max(0, collectionView.contentSize.height - collectionView.bounds.height) }
+        host.following = false
+        collectionView.contentOffset.y = end()
+        host.list.readerMoved()
+        host.settle()
+        collectionView.onLayout = { [unowned host] in
+            guard collectionView.contentOffset.y > end() + 0.5 else { return }
+            collectionView.contentOffset.y = end()
+            host.list.readerMoved()
+        }
+        host.rows[58].height = 20
+        host.rows[59].height = 20
+        host.show()
+        host.settle()
+        #expect(abs(collectionView.contentOffset.y - end()) <= 0.5, "the offset is \(collectionView.contentOffset.y - end()) pt past the end")
+    }
+
+    /// A host that holds the place while a fold closes: the update keeps nothing, the host's glide stays.
+    @Test func anUpdateWhileTheHostHoldsThePlaceKeepsNothing() {
+        let host = Host()
+        defer { host.close() }
+        host.read(20)
+        host.list.holdsPlace = true
+        let offset = host.collectionView.contentOffset.y
+        host.rows[5].height = 200
+        host.show()
+        host.settle()
+        #expect(abs(host.collectionView.contentOffset.y - offset) <= 0.5, "a held place was kept by the update (offset moved \(host.collectionView.contentOffset.y - offset) pt)")
+        host.list.holdsPlace = false
     }
 
     @Test func aHostThatMovesTheRowsIsNotUndoneByTheNextPass() throws {
