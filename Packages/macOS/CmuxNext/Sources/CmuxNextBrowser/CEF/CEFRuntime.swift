@@ -152,6 +152,8 @@ final class CEFRuntime {
     let devToolsCalls = CEFReplyWaiters<CEFDevToolsKey, String>()
     /// Each browser's DevTools calls and freezes, in the order they were made (``CEFDevToolsCallOrder``).
     let devToolsOrder = CEFDevToolsCallOrder()
+    /// The visibility reads after DevTools thaws (``thawDevToolsFreeze(_:)``, `debug.cef` `thaw_visibility`).
+    var thawVisibilityReads = CEFThawVisibilityReads()
     /// Results Chromium sends while `shim.devToolsCall` is still running: a
     /// method the browser process answers synchronously (for example
     /// `Emulation.setEmitTouchEventsForMouse` or `setGeolocationOverride`)

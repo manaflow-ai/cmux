@@ -495,6 +495,15 @@ CMUX_SHIM_EXPORT char* cmux_shim_tab_navigation_entries(int browser_id);
 // (negative = back). 1 when it went; 0 on forks before API 14.
 CMUX_SHIM_EXPORT int cmux_shim_tab_go_to_entry(int browser_id, int offset);
 CMUX_SHIM_EXPORT int cmux_shim_tab_window_id(int browser_id);
+// The page views of browser_id's window read their visibility again, as Chromium
+// does when a page view moves into a window, hides or shows
+// (-[WebContentsViewCocoa updateWebContentsVisibility]): hidden in no window or
+// under a hidden view, occluded in an occluded window, else visible. For a page
+// a DevTools freeze hid (Page.setWebLifecycleState frozen calls WasHidden; its
+// thaw does not show it again). The views are the page window's and, in tree,
+// the page's own. The number of page views that read it (0: none, or Chromium's
+// class or method is missing), -1 for an unknown browser. UI thread only.
+CMUX_SHIM_EXPORT int cmux_shim_tab_update_visibility(int browser_id);
 
 CMUX_SHIM_EXPORT void cmux_shim_load_url(int browser_id, const char* url);
 CMUX_SHIM_EXPORT void cmux_shim_go_back(int browser_id);

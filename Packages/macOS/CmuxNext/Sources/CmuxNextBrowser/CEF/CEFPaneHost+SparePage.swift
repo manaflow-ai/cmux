@@ -54,12 +54,17 @@ extension CEFPaneHost {
         hostView.inTree.movingPage { _ = shim.tabActivate(browser) }
         lastActivated = browser
         runtime.register(tab, browser: browser)
+        runtime.pageSpareWindow?.placeholdersAdopted += 1
         // No browser left, so this only leaves the host (`CEFTab.close`).
         blank.close()
         // Frozen through DevTools as soon as it existed (`CEFTab.freezeNeverShownPage`). The address loads only
         // after Chromium answered the thaw: a load sent beside it ran in the still-frozen page and the New Tab
         // page stayed blank on the second Command-T (CMUX-1004). One DevTools round trip, still no `tab_add`.
-        let thaw = runtime.startDevTools(browser, method: "Page.setWebLifecycleState", params: ["state": "active"]) { true }
+        // The freeze also hid the page to Chromium, and the activation above changes nothing for the window's
+        // active tab, so the thaw's answer has the page read its visibility again before the load: a page shown
+        // in child-window mode drew nothing (`document.visibilityState` "hidden", no animation frames) until a tab
+        // switch, an app hide or a resize (Debug Settings, 2026-12-02).
+        let thaw = runtime.thawDevToolsFreeze(browser)
         // A load the user or an agent started meanwhile (`CEFTab.load`) is the page's own: the address never replaces it.
         let navigation = tab.navigation
         let budget = adoptedCommitBudget
@@ -68,7 +73,7 @@ extension CEFPaneHost {
         // main-hop-allow: it waits on Chromium's DevTools answer, not a frame; then one shim load, and at most one
         // thaw and load more after `adoptedCommitBudget` (CMUX-1004)
         Task { @MainActor [weak self, weak tab] in
-            _ = try? await thaw()
+            _ = await thaw()
             // Still this tab's live browser: a thaw that failed because the browser closed meanwhile loads nothing.
             guard let self, let tab, self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed,
                   !url.isEmpty, tab.navigation == navigation else { return }

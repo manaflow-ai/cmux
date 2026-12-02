@@ -184,6 +184,52 @@ extension CEFSparePageSuites {
             #expect(tab.browserID == 101)
         }
 
+        /// Debug Settings drew nothing in child-window mode (2026-12-02): the placeholder's DevTools freeze also hid
+        /// the page to Chromium (`WasHidden`), its thaw only unfreezes it, and the adoption's activation of the
+        /// window's own active tab moves no view, so Chromium never read the page's visibility again
+        /// (`document.visibilityState` "hidden", no animation frames). Once Chromium answered the thaw (the freeze
+        /// before it has run too), the page's views read their visibility, before the page's address loads; never
+        /// before the answer, and never for a browser that closed meanwhile.
+        @Test func anAdoptedPageReadsItsVisibilityAgainOnceTheThawLands() async throws {
+            let (runtime, root) = try Rig.runtime()
+            defer { Rig.tearDown(runtime, root) }
+            let profile = BrowserProfileID(rawValue: UUID())
+            runtime.usePageSpareWindow(profile: profile)
+            let pages = try #require(runtime.pageSpareWindow)
+            defer { pages.drop(runtime: runtime) }
+            defer { Self.closeBrowsers(runtime) }
+            _ = try Self.secondNewTab(runtime, pages, profile, placeholder: 101)
+            #expect(pages.placeholdersAdopted == 1, "the page took the placeholder (`debug.cef` page_placeholders_adopted)")
+
+            for _ in 0..<50 { await Task.yield() }
+            #expect(!SpareSpy.log.contains("visibility 101"), "no read before Chromium answered the thaw: \(SpareSpy.log)")
+            #expect(runtime.thawVisibilityReads == CEFThawVisibilityReads())
+
+            await Self.thawAnswers(runtime, 101)
+            let thaw = try #require(SpareSpy.log.firstIndex(of: "thaw 101 devtools"))
+            let read = try #require(SpareSpy.log.firstIndex(of: "visibility 101"), "the thawed page reads its visibility: \(SpareSpy.log)")
+            let load = try #require(SpareSpy.log.firstIndex(of: "load 101"))
+            #expect(thaw < read && read < load, "thaw answered, then the visibility read, then the load: \(SpareSpy.log)")
+            #expect(SpareSpy.log.filter { $0 == "visibility 101" }.count == 1, "one read per thaw")
+            #expect(runtime.thawVisibilityReads == CEFThawVisibilityReads(reads: 1, views: 1))
+        }
+
+        /// An adopted page whose browser closed before the thaw's answer reads nothing: the browser is gone.
+        @Test func anAdoptedPageClosedBeforeTheThawLandsReadsNoVisibility() async throws {
+            let (runtime, root) = try Rig.runtime()
+            defer { Rig.tearDown(runtime, root) }
+            let profile = BrowserProfileID(rawValue: UUID())
+            runtime.usePageSpareWindow(profile: profile)
+            let pages = try #require(runtime.pageSpareWindow)
+            defer { pages.drop(runtime: runtime) }
+            defer { Self.closeBrowsers(runtime) }
+            _ = try Self.secondNewTab(runtime, pages, profile, placeholder: 101)
+            runtime.handle(.beforeClose(browser: 101))
+            for _ in 0..<50 { await Task.yield() }
+            #expect(!SpareSpy.log.contains("visibility 101"), "\(SpareSpy.log)")
+            #expect(runtime.thawVisibilityReads == CEFThawVisibilityReads())
+        }
+
         /// The 1.5 s safety net (`adoptedCommitBudget`) can never load a page twice: a page that committed is
         /// left alone, one that never committed loads once more and only once, and a load the user started before
         /// the thaw's answer is never replaced by the New Tab address.
