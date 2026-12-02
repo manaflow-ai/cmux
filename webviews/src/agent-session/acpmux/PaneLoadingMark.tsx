@@ -16,8 +16,8 @@ import { SNAPSHOT_HOST_TAG } from "./chatSnapshot/shared";
 const LATE_MS = 600;
 
 /// Whether the pane shows something cached over or in place of this mark: the chat's saved copy.
-export function paneShowsCached(doc: Document = document): boolean {
-  return doc.querySelector(SNAPSHOT_HOST_TAG) !== null;
+function paneShowsCached(): boolean {
+  return document.querySelector(SNAPSHOT_HOST_TAG) !== null;
 }
 
 export function PaneLoadingMark({ label }: { label: string }) {
