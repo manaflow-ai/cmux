@@ -239,6 +239,19 @@ struct HomeWindowControlsTests {
             #expect(abs(button.frame.midY - lights.midY) <= 1, "\(button) is not on the lights' line")
         }
         #expect(content.layouts == before, "re-checking the lights laid out the chat \(content.layouts - before) times")
+
+        // A live resize step: the column takes a new size and the lights a new place in it in the same step, and the
+        // re-check runs before the column's own layout.
+        column.frame = NSRect(x: 0, y: -60, width: 640, height: 760)
+        let resized = content.layouts
+        column.updateWindowControlsAvoidance()
+        let moved = try Self.lights(in: column)
+        for button in [column.chats as NSView, column.compose] {
+            #expect(!button.frame.intersects(moved), "after the resize \(button) sits on the traffic lights")
+            #expect(button.frame.minX >= moved.maxX)
+            #expect(abs(button.frame.midY - moved.midY) <= 1, "after the resize \(button) is not on the lights' line")
+        }
+        #expect(content.layouts == resized, "re-checking the lights after a resize laid out the chat")
     }
 
     // MARK: The layout alone

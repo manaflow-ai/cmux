@@ -53,7 +53,8 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
     /// down. Under the lights (a folded list, or the chat at the window's left edge with the
     /// window's sidebar closed) it starts after them, as Messages' compose beside its lights;
     /// elsewhere it keeps its inset. In full screen (no lights) it is centred in the header's band.
-    /// The traffic lights' row (its line) and what of them lies over the column, at its last layout.
+    /// The traffic lights' row (its line) and what of them lies over the column, at the buttons' last placement (a layout
+    /// or a re-check of the lights).
     private var windowControls: (row: CGRect?, over: CGRect?)
 
     /// The line from the lights' row (else, in full screen, the toolbar band's own line), and what to
