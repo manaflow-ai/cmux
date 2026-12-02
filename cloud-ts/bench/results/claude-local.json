@@ -1,0 +1,236 @@
+{
+  "agent": "claude",
+  "n": 5,
+  "at": "2026-12-02T04:06:23.228Z",
+  "results": {
+    "pool": [
+      {
+        "received": 0,
+        "path": "pool",
+        "machine_claimed": 1.3,
+        "machine_ready": 1.4,
+        "session_sent": 1.4,
+        "prompt_sent": 1.4,
+        "session_ready": 2.6,
+        "first_text": 2075.6,
+        "turn_end": 2082.3
+      },
+      {
+        "received": 0,
+        "path": "pool",
+        "machine_claimed": 1,
+        "machine_ready": 1.1,
+        "session_sent": 1.2,
+        "prompt_sent": 1.2,
+        "session_ready": 2.9,
+        "first_text": 3094.6,
+        "turn_end": 3099.4
+      },
+      {
+        "received": 0,
+        "path": "pool",
+        "machine_claimed": 0.7,
+        "machine_ready": 0.8,
+        "session_sent": 0.8,
+        "prompt_sent": 0.8,
+        "session_ready": 2.2,
+        "first_text": 1091.5,
+        "turn_end": 1099.7
+      },
+      {
+        "received": 0,
+        "path": "pool",
+        "machine_claimed": 0.5,
+        "machine_ready": 0.5,
+        "session_sent": 0.6,
+        "prompt_sent": 0.6,
+        "session_ready": 2.2,
+        "first_text": 1984.1,
+        "turn_end": 1994.3
+      },
+      {
+        "received": 0,
+        "path": "pool",
+        "machine_claimed": 0.8,
+        "machine_ready": 0.8,
+        "session_sent": 0.9,
+        "prompt_sent": 0.9,
+        "session_ready": 2.4,
+        "first_text": 3228.4,
+        "turn_end": 3241.4
+      }
+    ],
+    "warm": [
+      {
+        "received": 0,
+        "path": "warm",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.1,
+        "session_sent": 0.2,
+        "prompt_sent": 0.2,
+        "session_ready": 0.9,
+        "first_text": 3298.3,
+        "turn_end": 3305.9
+      },
+      {
+        "received": 0,
+        "path": "warm",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.1,
+        "session_sent": 0.2,
+        "prompt_sent": 0.2,
+        "session_ready": 0.7,
+        "first_text": 1641.2,
+        "turn_end": 1648.9
+      },
+      {
+        "received": 0,
+        "path": "warm",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.1,
+        "session_sent": 0.2,
+        "prompt_sent": 0.2,
+        "session_ready": 0.7,
+        "first_text": 2146.6,
+        "turn_end": 2151.6
+      },
+      {
+        "received": 0,
+        "path": "warm",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.1,
+        "session_sent": 0.2,
+        "prompt_sent": 0.2,
+        "session_ready": 1.1,
+        "first_text": 1025.2,
+        "turn_end": 1029.5
+      },
+      {
+        "received": 0,
+        "path": "warm",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.2,
+        "session_sent": 0.3,
+        "prompt_sent": 0.3,
+        "session_ready": 0.9,
+        "first_text": 2768.8,
+        "turn_end": 2777.4
+      }
+    ],
+    "resume": [
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 0.6,
+        "machine_ready": 0.6,
+        "session_sent": 0.6,
+        "prompt_sent": 0.6,
+        "session_ready": 1.4,
+        "first_text": 1660.7,
+        "turn_end": 1668.3
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.1,
+        "session_sent": 0.1,
+        "prompt_sent": 0.2,
+        "session_ready": 0.7,
+        "first_text": 2861.4,
+        "turn_end": 2867.9
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 0.2,
+        "machine_ready": 0.2,
+        "session_sent": 0.3,
+        "prompt_sent": 0.3,
+        "session_ready": 1.3,
+        "first_text": 709.8,
+        "turn_end": 718.5
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.1,
+        "session_sent": 0.2,
+        "prompt_sent": 0.2,
+        "session_ready": 0.9,
+        "first_text": 2093.2,
+        "turn_end": 2099.1
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 0.2,
+        "machine_ready": 0.2,
+        "session_sent": 0.2,
+        "prompt_sent": 0.2,
+        "session_ready": 0.8,
+        "first_text": 3616.6,
+        "turn_end": 3622.1
+      }
+    ],
+    "cold": [
+      {
+        "received": 0,
+        "path": "cold",
+        "machine_claimed": 0.8,
+        "machine_ready": 12.4,
+        "session_sent": 12.5,
+        "prompt_sent": 12.6,
+        "session_ready": 504.7,
+        "first_text": 1616.6,
+        "turn_end": 1627.4
+      },
+      {
+        "received": 0,
+        "path": "cold",
+        "machine_claimed": 0.9,
+        "machine_ready": 13.3,
+        "session_sent": 13.4,
+        "prompt_sent": 13.4,
+        "session_ready": 456.2,
+        "first_text": 1362.2,
+        "turn_end": 1381.1
+      },
+      {
+        "received": 0,
+        "path": "cold",
+        "machine_claimed": 1,
+        "machine_ready": 12.1,
+        "session_sent": 12.1,
+        "prompt_sent": 12.1,
+        "session_ready": 501.8,
+        "first_text": 1750.5,
+        "turn_end": 1756.4
+      },
+      {
+        "received": 0,
+        "path": "cold",
+        "machine_claimed": 0.6,
+        "machine_ready": 9.4,
+        "session_sent": 9.4,
+        "prompt_sent": 9.5,
+        "session_ready": 464.3,
+        "first_text": 1463.2,
+        "turn_end": 1470.9
+      },
+      {
+        "received": 0,
+        "path": "cold",
+        "machine_claimed": 0.8,
+        "machine_ready": 108.1,
+        "session_sent": 108.1,
+        "prompt_sent": 108.1,
+        "session_ready": 616.7,
+        "first_text": 4819,
+        "turn_end": 4825.3
+      }
+    ]
+  },
+  "chatload": []
+}

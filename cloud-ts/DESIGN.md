@@ -91,8 +91,31 @@ deployed backend answers `unknown op`. Re-run `bench/baseline-current.ts --name 
 | resume (SIGSTOP/SIGCONT) | 0.4/0.8 | 0.8/1.4 | 0.6/1.1 | 0.9/1.7 |
 | cold (local process boot) | 13.7/15.8 | 14.7/19.8 | 13.8/15.9 | 14.9/31.5 |
 
-**cloud-ts, Claude Code (claude-agent-acp) with Haiku 5.5, local driver, warm harness pool:** see
-`bench/results/claude-local.json` and the progress notes in README.md.
+**cloud-ts, Claude Code (claude-agent-acp 0.114) with Haiku 5.5, local driver, one warm harness per machine,
+n=5, ms p50/p95.** Each reply is checked: a run counts only if the answer is exactly `ok`.
+
+| path | machine_ready | session_ready | prompt_sent | first_text | turn_end |
+| --- | --- | --- | --- | --- | --- |
+| pool | 0.8/1.4 | 2.4/2.9 | 0.9/1.4 | 2076/3228 | 2082/3241 |
+| warm | 0.1/0.2 | 0.9/1.1 | 0.2/0.3 | 2147/3298 | 2152/3306 |
+| resume | 0.2/0.6 | 0.9/1.4 | 0.2/0.6 | 2093/3617 | 2099/3622 |
+| cold (no warm harness) | 12.4/108 | 502/617 | 12.6/108 | 1617/4819 | 1627/4825 |
+
+Reading the two side by side (warm machine, same harness and model):
+
+- **Platform time before the prompt leaves:** current Cloud 2,949–5,252 ms (request to `sent`). cloud-ts
+  0.2–0.3 ms (the prompt rides in `session.start`).
+- **Request to first text:** current 4,413–5,921 ms; cloud-ts p50 2,147 ms. In cloud-ts that time is almost all
+  the harness's first model call.
+- **The model leg itself is not like for like.** Current Cloud goes through its model route; this bench uses the
+  Mac's own Claude Code login. Current `sent` to `first_text` was 1.46–1.67 s, against cloud-ts's 1.6–2.1 s p50.
+  Part of that gap may be work Claude Code does on its first turn that the current Cloud does at session start.
+  Next measurement: the same model route on both sides.
+- **Cold harness start** (Claude Code `sdk-initialize`) is 0.4–4.5 s depending on the disk cache. The warm pool
+  takes it off the path.
+- **Harness login:** several Claude Code processes that refresh one OAuth login at the same moment failed with
+  "OAuth session expired" and answered that error as ordinary text. One run is discarded for it. That is why the
+  bench now checks replies, and why the model route (no login on the machine) is a parity item.
 
 ## Parity checklist
 

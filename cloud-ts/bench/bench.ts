@@ -62,11 +62,21 @@ async function run(body: Record<string, unknown>): Promise<ThreadInfo> {
     method: "POST",
     body: JSON.stringify({ prompt: a.prompt, agent, model: a.model, ...body }),
   }).then((x) => x.json())) as { thread: ThreadInfo };
-  return until(() => {
+  const t = await until(() => {
     const t = app.control.getThread(r.thread.id)!;
     if (t.status === "error") throw new Error(`thread error: ${JSON.stringify(app.store.events(t.id).slice(-2))}`);
     return t.marks.turn_end !== undefined && t;
   });
+  // A harness can answer an auth or model error as ordinary text: only a right answer counts.
+  const want = String(body.prompt ?? a.prompt).startsWith("Reply with exactly: ") ? String(body.prompt ?? a.prompt).slice(20).trim() : null;
+  const got = app.store
+    .events(t.id)
+    .filter((e) => e.ev.t === "text")
+    .map((e) => (e.ev as { text: string }).text)
+    .join("")
+    .trim();
+  if (want !== null && got !== want) throw new Error(`wrong reply on ${t.marks.path}: ${JSON.stringify(got.slice(0, 200))}`);
+  return t;
 }
 
 const results: Record<string, StartMarks[]> = {};
@@ -89,7 +99,11 @@ for (let i = 0; i < N; i++) {
     await app.control.pauseMachine(lastMachine);
     push("resume", (await run({ machineId: lastMachine })).marks);
   }
-  if (paths.includes("cold")) push("cold", (await run({ usePool: false })).marks);
+  if (paths.includes("cold")) {
+    const t = await run({ usePool: false });
+    push("cold", t.marks);
+    await app.control.deleteMachine(t.machineId!); // don't pile up warm harnesses
+  }
 }
 
 // Chat load: a thread with a long answer, opened by a fresh client over WS.
