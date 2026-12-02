@@ -80,44 +80,56 @@ import Testing
 @Suite struct RemoteTmuxRawQueryQueueTimeoutTests {
 
     /// A ``RemoteTmuxTimeoutClock`` that only moves when the test advances it.
+    ///
+    /// Setting and cancelling a timer are synchronous calls into this clock, and a due timer fires
+    /// inside ``advance(to:)``, so every count below is exact as soon as the call that changed it
+    /// returns. Nothing has to wait for scheduled work to run.
     @MainActor
     private final class ManualTimeoutClock {
         private(set) var now: Duration = .zero
-        private var sleepers: [UUID: (deadline: Duration, continuation: CheckedContinuation<Void, Never>)] = [:]
+        private var timers: [UUID: (deadline: Duration, fire: @MainActor @Sendable () -> Void)] = [:]
 
-        /// The deadlines timeouts are currently waiting for, earliest first.
-        var waitingDeadlines: [Duration] { sleepers.values.map(\.deadline).sorted() }
-        /// How many waits ended because the clock reached their deadline, not by cancellation.
-        private(set) var deadlineWakeups = 0
-        /// How many waits were started, one per timer arm.
-        private(set) var armedWaits = 0
+        /// The deadlines of the timers currently set, earliest first.
+        var waitingDeadlines: [Duration] { timers.values.map(\.deadline).sorted() }
+        /// How many timers were set.
+        private(set) var armedTimers = 0
+        /// How many timers were cancelled before they fired.
+        private(set) var cancelledTimers = 0
+        /// How many timers fired because the clock reached their deadline.
+        private(set) var firedTimers = 0
 
         var clock: RemoteTmuxTimeoutClock {
-            RemoteTmuxTimeoutClock(now: { self.now }, sleepUntil: { await self.sleep(until: $0) })
+            RemoteTmuxTimeoutClock(now: { self.now }, schedule: { self.schedule($0, $1) })
         }
 
+        /// Moves the clock to `time` and fires every timer due by then, earliest first, including
+        /// one a fired timer sets for a deadline already passed.
         func advance(to time: Duration) {
             now = time
-            for (id, sleeper) in sleepers where sleeper.deadline <= time {
-                sleepers.removeValue(forKey: id)
-                deadlineWakeups += 1
-                sleeper.continuation.resume()
+            var fired = 0
+            while let due = timers.filter({ $0.value.deadline <= time })
+                .min(by: { $0.value.deadline < $1.value.deadline }) {
+                fired += 1
+                guard fired <= 10_000 else {
+                    Issue.record("timers kept firing at \(time)")
+                    return
+                }
+                timers.removeValue(forKey: due.key)
+                firedTimers += 1
+                due.value.fire()
             }
         }
 
-        private func sleep(until deadline: Duration) async {
-            guard deadline > now else { return }
+        private func schedule(
+            _ deadline: Duration, _ fire: @escaping @MainActor @Sendable () -> Void
+        ) -> RemoteTmuxTimeoutTimer {
             let id = UUID()
-            armedWaits += 1
-            await withTaskCancellationHandler {
-                await withCheckedContinuation { sleepers[id] = (deadline, $0) }
-            } onCancel: {
-                Task { @MainActor in self.wake(id) }
-            }
-        }
-
-        private func wake(_ id: UUID) {
-            sleepers.removeValue(forKey: id)?.continuation.resume()
+            armedTimers += 1
+            timers[id] = (deadline, fire)
+            return RemoteTmuxTimeoutTimer(cancel: { [weak self] in
+                guard let self, self.timers.removeValue(forKey: id) != nil else { return }
+                self.cancelledTimers += 1
+            })
         }
     }
 
@@ -159,13 +171,6 @@ import Testing
             await Task.yield()
         }
         return condition()
-    }
-
-    /// Lets every main-actor task already scheduled run until it suspends: a timer task the code
-    /// under test created, and the cancellation hops of the waits it replaced. Without this a
-    /// count read right after synchronous replies would miss tasks that have not started yet.
-    private func settleScheduledTasks() async {
-        for _ in 0..<5 { await Task.yield() }
     }
 
     private func isUnanswered(_ outcome: RemoteTmuxRawQueryOutcome) -> Bool {
@@ -223,17 +228,16 @@ import Testing
             clock.advance(to: .milliseconds(9 * index))
             reply(connection, lines: ["\(index)"])
         }
-        await settleScheduledTasks()
-        #expect(await eventually { clock.waitingDeadlines == [.seconds(10)] },
-                "the answers moved the timer")
-        #expect(clock.armedWaits == 1, "answers set the timer \(clock.armedWaits - 1) more times")
-        #expect(clock.deadlineWakeups == 0)
+        #expect(clock.waitingDeadlines == [.seconds(10)], "the answers moved the timer")
+        #expect(clock.armedTimers == 1, "answers set the timer \(clock.armedTimers - 1) more times")
+        #expect(clock.cancelledTimers == 0)
+        #expect(clock.firedTimers == 0)
 
         clock.advance(to: .seconds(10))
-        #expect(await eventually { clock.waitingDeadlines == [.seconds(19)] },
+        #expect(clock.waitingDeadlines == [.seconds(19)],
                 "the timer did not wait for ten seconds after tmux's last answer")
-        #expect(clock.deadlineWakeups == 1)
-        #expect(clock.armedWaits == 2)
+        #expect(clock.firedTimers == 1)
+        #expect(clock.armedTimers == 2)
         #expect(connection.rawQueryCompletions.count == 1, "the query gave up while tmux was still answering")
         #expect(connection.connectionState == .connected)
 
@@ -254,17 +258,15 @@ import Testing
         #expect(await eventually { clock.waitingDeadlines == [.seconds(10)] })
 
         clock.advance(to: .milliseconds(9_999))
-        await settleScheduledTasks()
-        #expect(clock.deadlineWakeups == 0)
+        #expect(clock.firedTimers == 0)
         #expect(connection.rawQueryCompletions.count == 1, "the query timed out before its deadline")
 
         clock.advance(to: .seconds(10))
-        let settled = await eventually { connection.rawQueryCompletions.isEmpty }
-        #expect(settled, "the query did not time out at its deadline")
-        if !settled { connection.failPendingActivityQueries() }
+        #expect(connection.rawQueryCompletions.isEmpty, "the query did not time out at its deadline")
+        if !connection.rawQueryCompletions.isEmpty { connection.failPendingActivityQueries() }
         #expect(isUnanswered(await query.value))
-        #expect(clock.deadlineWakeups == 1)
-        #expect(clock.armedWaits == 1)
+        #expect(clock.firedTimers == 1)
+        #expect(clock.armedTimers == 1)
         #expect(clock.waitingDeadlines.isEmpty)
         #expect(connection.connectionState == .reconnecting)
     }

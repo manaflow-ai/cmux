@@ -182,9 +182,9 @@ final class RemoteTmuxControlConnection {
     var rawQueryCompletions: [UUID: (RemoteTmuxRawQueryOutcome) -> Void] = [:]
     /// The timeout of each raw query in ``rawQueryCompletions``, by the same token.
     var rawQueryTimeouts: [UUID: RemoteTmuxRawQueryTimeout] = [:]
-    /// The one task that waits for the earliest raw-query deadline (see
-    /// ``scheduleRawQueryTimer()``), and the deadline it waits for.
-    var rawQueryTimer: Task<Void, Never>?
+    /// The one timer set for the earliest raw-query deadline (see ``scheduleRawQueryTimer()``),
+    /// and the deadline it is set for.
+    var rawQueryTimer: RemoteTmuxTimeoutTimer?
     var rawQueryTimerDeadline: Duration?
     /// When tmux last answered a command, on ``rawQueryTimeoutClock``. A raw query's timeout
     /// counts from here or from its send, whichever is later

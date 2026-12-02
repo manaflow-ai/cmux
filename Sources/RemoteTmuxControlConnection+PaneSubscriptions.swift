@@ -453,12 +453,9 @@ extension RemoteTmuxControlConnection {
         // A timer already set for this deadline or an earlier one wakes in time and reschedules.
         if rawQueryTimer != nil, let current = rawQueryTimerDeadline, current <= next { return }
         rawQueryTimer?.cancel()
-        let clock = rawQueryTimeoutClock
         rawQueryTimerDeadline = next
-        rawQueryTimer = Task { @MainActor [weak self] in
-            await clock.sleepUntil(next)
-            guard !Task.isCancelled, let self else { return }
-            self.rawQueryTimerFired()
+        rawQueryTimer = rawQueryTimeoutClock.schedule(next) { [weak self] in
+            self?.rawQueryTimerFired()
         }
     }
 
