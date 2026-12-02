@@ -30,7 +30,9 @@ commit when that commit is on main between the green baseline and the push (2026
 refused commits that were already live on cmux.com cancelled every later push, an approved teammate merge
 included). The live commit is read from Vercel (`deploy_guard.production_domain`); when it cannot be read, is
 not READY, is older than the green baseline, or is not in the push's history, the green baseline stays. Anyone
-who can set it can deploy production directly, so trusting it grants nothing new. A push that does not contain
+who can set it can deploy production directly, so trusting it grants nothing new. Accepted trade-off: a refused
+commit whose deploy went live before the cancel step reached it passes the next push unless production is rolled
+back first (the cancel step's failure says so). A push that does not contain
 the baseline (a history rewrite) is refused, since its commits cannot all be listed.
 
 Leo, 2026-11-04: "apparently the api if we change it it'll auto deploy so we wanna make extra sure we dont change
@@ -355,6 +357,8 @@ def live_production_sha(config: dict, token: str, team: str,
     live = (request or _request)(f"{VERCEL_API}/v13/deployments/{domain}?{query}", token, accept="application/json")
     if not isinstance(live, dict) or live.get("target") != "production":
         return None
+    if live.get("name") != config["deploy_guard"]["vercel_project"]:
+        return None  # the domain moved to another project: its commit says nothing about classic's deploys
     if (live.get("readyState") or live.get("state")) != "READY":
         return None
     sha = str((live.get("meta") or {}).get("githubCommitSha") or "")

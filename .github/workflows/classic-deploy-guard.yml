@@ -99,9 +99,10 @@ jobs:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || github.event.after }}
           BASELINE: ${{ github.event_name == 'workflow_dispatch' && 'before' || 'auto' }}
-          # Read only: the commit cmux.com serves now. Commits production already serves are not judged again.
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          # Used here only to read the commit cmux.com serves now: commits production already serves are not
+          # judged again. A dispatch dry run judges one commit and never reads it.
+          VERCEL_TOKEN: ${{ github.event_name != 'workflow_dispatch' && secrets.VERCEL_TOKEN || '' }}
+          VERCEL_ORG_ID: ${{ github.event_name != 'workflow_dispatch' && secrets.VERCEL_ORG_ID || '' }}
         run: python3 scripts/ci/classic_deploy_guard.py check --repo "$REPOSITORY" --before "$BEFORE" --after "$AFTER" --baseline "$BASELINE"
 
       - name: Cancel the refused Vercel production deployment
