@@ -1,0 +1,261 @@
+#if os(iOS) && DEBUG
+@testable import CmuxMobileDesign
+import Testing
+import UIKit
+
+/// A list whose rows an engine lays out and draws (``PagedListRowEngine``, the agent chat's
+/// transcript): the list keeps a reader away from the newest end in place, counts what arrives while
+/// they are away, leaves the newest end to its host, applies no snapshot for rows the engine drew in
+/// place, and reads the older page ahead of the reader.
+@MainActor
+@Suite(.serialized) struct PagedListRowEngineTests {
+    struct Row: Identifiable, Equatable {
+        let id: Int
+        var height: CGFloat = 60
+        var text = ""
+    }
+
+    /// One column of rows at their items' heights: the transcript's layout in miniature. A row above
+    /// the reader that changes height moves the offset with it, as the transcript's layout does.
+    final class ColumnLayout: UICollectionViewLayout {
+        var rows: [Row] = []
+        var pending: [Row] = []
+        weak var link: PagedListEngineLink?
+        private var tops: [CGFloat] = []
+
+        override func prepare() {
+            super.prepare()
+            var y: CGFloat = 0
+            tops = rows.map { row in
+                defer { y += row.height }
+                return y
+            }
+        }
+
+        override var collectionViewContentSize: CGSize {
+            CGSize(width: collectionView?.bounds.width ?? 0, height: rows.reduce(0) { $0 + $1.height })
+        }
+
+        override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+            rows.indices.compactMap { row in
+                let attributes = attributes(row)
+                return attributes.frame.intersects(rect) ? attributes : nil
+            }
+        }
+
+        override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+            indexPath.item < rows.count ? attributes(indexPath.item) : nil
+        }
+
+        private func attributes(_ row: Int) -> UICollectionViewLayoutAttributes {
+            let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: row, section: 0))
+            attributes.frame = CGRect(x: 0, y: row < tops.count ? tops[row] : 0, width: collectionView?.bounds.width ?? 0, height: rows[row].height)
+            return attributes
+        }
+
+        /// Row `id` grows to `height` as a cell's measure would: above the reader, the offset moves with it.
+        func resize(_ id: Int, to height: CGFloat) {
+            guard let row = rows.firstIndex(where: { $0.id == id }), let collectionView else { return }
+            let before = attributes(row)
+            let delta = height - rows[row].height
+            rows[row].height = height
+            pending = rows
+            let context = UICollectionViewLayoutInvalidationContext()
+            let readerTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+            if before.frame.minY < readerTop - 0.5, link?.followsNewest == false {
+                context.contentOffsetAdjustment = CGPoint(x: 0, y: delta)
+                link?.corrected(delta, before)
+            }
+            link?.sized(before, height)
+            invalidateLayout(with: context)
+        }
+    }
+
+    final class Engine: PagedListRowEngine {
+        let column = ColumnLayout()
+        var layout: UICollectionViewLayout { column }
+        private let registration = UICollectionView.CellRegistration<UICollectionViewCell, Int> { cell, _, id in
+            cell.contentView.backgroundColor = id.isMultiple(of: 2) ? .systemGray5 : .systemGray6
+        }
+        var redrawnInPlace: [Int] = []
+        var reconfigureChanged = false
+
+        func attach(_ link: PagedListEngineLink) { column.link = link }
+
+        func cell(for id: Int, at indexPath: IndexPath, in collectionView: UICollectionView) -> UICollectionViewCell {
+            collectionView.dequeueConfiguredReusableCell(using: registration, for: indexPath, item: id)
+        }
+
+        func willApply() { column.rows = column.pending }
+
+        func redraw(_ changed: [Int]) -> PagedListRedraw<Int> {
+            if reconfigureChanged { return PagedListRedraw(reconfigure: changed) }
+            redrawnInPlace += changed
+            return .inPlace
+        }
+
+        /// The screen gives the list new rows: the engine stages them for its layout.
+        func stage(_ rows: [Row]) { column.pending = rows }
+    }
+
+    @MainActor final class Host {
+        let window: UIWindow
+        let engine = Engine()
+        let list: PagedListEngineList<Row>
+        var rows: [Row]
+        var loads = 0
+        var collectionView: PagedListCollectionView { list.collectionView }
+
+        init(count: Int = 60, edge: PagedListEdge = .end) {
+            window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            let root = UIViewController()
+            window.rootViewController = root
+            list = PagedListEngineList(direction: .up, engine: engine)
+            rows = (0 ..< count).map { Row(id: 1000 + $0) }
+            collectionView.frame = CGRect(x: 0, y: 100, width: 402, height: 600)
+            collectionView.contentInsetAdjustmentBehavior = .never
+            root.view.addSubview(collectionView)
+            window.makeKeyAndVisible()
+            list.loadMore = { [unowned self] in self.loads += 1 }
+            show(edge: edge)
+            // The host opens on the newest row and follows it.
+            collectionView.contentOffset.y = max(0, collectionView.contentSize.height - collectionView.bounds.height)
+            list.readerMoved()
+            settle()
+        }
+
+        func show(edge: PagedListEdge = .end) {
+            engine.stage(rows)
+            list.update(items: rows, edge: edge)
+        }
+
+        func settle() {
+            for _ in 0 ..< 4 {
+                collectionView.layoutIfNeeded()
+                CATransaction.flush()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+        }
+
+        /// The host's reader scrolls up to row `index`'s top and leaves the newest end.
+        func read(_ index: Int) {
+            list.followsNewest = false
+            collectionView.contentOffset.y = CGFloat(index) * 60
+            list.readerMoved()
+            settle()
+        }
+
+        func top(of id: Int) -> CGFloat? {
+            guard let indexPath = list.indexPath(of: id),
+                  let attributes = collectionView.layoutAttributesForItem(at: indexPath) else { return nil }
+            return collectionView.convert(attributes.frame.origin, to: nil).y
+        }
+
+        func close() { window.isHidden = true }
+    }
+
+    @Test func anOlderPageAboveAReaderMovesNothingTheyRead() throws {
+        let host = Host()
+        defer { host.close() }
+        host.read(20)
+        let before = try #require(host.top(of: 1020))
+        host.rows = (0 ..< 40).map { Row(id: 500 + $0) } + host.rows
+        host.show()
+        host.settle()
+        let after = try #require(host.top(of: 1020))
+        #expect(abs(after - before) <= 0.5, "an older page moved the row being read \(after - before) pt")
+    }
+
+    @Test func aRowAboveTheReaderThatGrowsAtRestMovesNothingTheyRead() throws {
+        let host = Host()
+        defer { host.close() }
+        host.read(20)
+        let before = try #require(host.top(of: 1022))
+        host.engine.column.resize(1010, to: 300)
+        host.settle()
+        let after = try #require(host.top(of: 1022))
+        #expect(abs(after - before) <= 0.5, "a row above that grew moved the row being read \(after - before) pt")
+    }
+
+    @Test func aRowThatChangesHeightAboveTheReaderInAnUpdateMovesNothingTheyRead() throws {
+        let host = Host()
+        defer { host.close() }
+        host.read(20)
+        let before = try #require(host.top(of: 1022))
+        host.rows[10].height = 240
+        host.rows[10].text = "grew"
+        host.show()
+        host.settle()
+        let after = try #require(host.top(of: 1022))
+        #expect(abs(after - before) <= 0.5, "an update that grew a row above moved the row being read \(after - before) pt")
+    }
+
+    @Test func rowsThatArriveWhileTheReaderIsAwayCountAndAJumpClearsThem() {
+        let host = Host()
+        defer { host.close() }
+        host.read(10)
+        host.rows += (0 ..< 3).map { Row(id: 2000 + $0) }
+        host.show()
+        host.settle()
+        #expect(host.list.newest.unseen == 3)
+        #expect(host.list.newest.isAway)
+        host.list.followsNewest = true
+        #expect(host.list.newest.unseen == 0)
+    }
+
+    @Test func rowsThatArriveWhileTheHostFollowsCountNothingAndMoveNothing() {
+        let host = Host()
+        defer { host.close() }
+        let offset = host.collectionView.contentOffset.y
+        host.rows += [Row(id: 3000)]
+        host.show()
+        host.settle()
+        #expect(host.list.newest.unseen == 0)
+        // The host moves to the newest row itself: the list leaves the offset alone.
+        #expect(abs(host.collectionView.contentOffset.y - offset) <= 0.5)
+    }
+
+    @Test func aRowTheEngineDrawsInPlaceAppliesNoSnapshot() {
+        let host = Host()
+        defer { host.close() }
+        let applies = host.list.snapshotApplies
+        host.rows[59].text = "a streamed token"
+        host.show()
+        host.settle()
+        #expect(host.engine.redrawnInPlace == [1059])
+        #expect(host.list.snapshotApplies == applies)
+        host.engine.reconfigureChanged = true
+        host.rows[59].text = "another token"
+        host.show()
+        host.settle()
+        #expect(host.list.snapshotApplies == applies + 1)
+    }
+
+    @Test func theOlderPageIsAskedForAheadOfTheReader() {
+        let host = Host(count: 60, edge: .more)
+        defer { host.close() }
+        #expect(host.loads == 0, "the reader opens 6 screens below the oldest row")
+        host.list.followsNewest = false
+        host.collectionView.contentOffset.y = 600
+        host.list.readerMoved()
+        host.settle()
+        #expect(host.loads > 0, "within 2 screens of the oldest row the older page is asked for")
+    }
+
+    @Test func aHeldPlaceKeepsNothingUntilItIsLetGo() throws {
+        let host = Host()
+        defer { host.close() }
+        host.read(20)
+        host.list.holdsPlace = true
+        // The host glides the rows itself (a disclosure opening): the list leaves them.
+        host.collectionView.contentOffset.y += 30
+        host.settle()
+        let held = try #require(host.top(of: 1022))
+        host.list.holdsPlace = false
+        host.engine.column.resize(1005, to: 200)
+        host.settle()
+        let after = try #require(host.top(of: 1022))
+        #expect(abs(after - held) <= 0.5, "after the hold the place is kept where the host left it (moved \(after - held) pt)")
+    }
+}
+#endif

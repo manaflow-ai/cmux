@@ -1,0 +1,165 @@
+#if os(iOS)
+import SwiftUI
+import UIKit
+
+/// The rows of a list that lays out and draws them itself in UIKit (the agent chat's transcript: a
+/// one-column layout whose rows are laid out off the main thread, native cells beside SwiftUI ones),
+/// on PagedList's list (verify/paged-list.md, "Row engines"). The engine owns the layout and the
+/// cells; the list owns everything else: the snapshot, keeping the reader in place when rows land,
+/// leave or change size above them (at rest and mid-scroll), reading the older page ahead of the
+/// reader, counting rows that arrive while the reader is away from the newest end, and the
+/// frame-shift measure.
+@MainActor
+public protocol PagedListRowEngine: AnyObject {
+    associatedtype ID: Hashable & Sendable
+
+    /// The list's layout: one section, its cells in the order of the rows the list was given (top to
+    /// bottom). A layout that moves the offset for a row above the reader that changed height reports
+    /// it (``PagedListEngineLink/corrected(_:_:)``), and so does every size a cell gave it
+    /// (``PagedListEngineLink/sized(_:_:)``): the shift measure tells both from a scroll.
+    var layout: UICollectionViewLayout { get }
+
+    /// The list is ready: `link` is how the layout talks back to it.
+    func attach(_ link: PagedListEngineLink)
+
+    /// Row `id`'s cell.
+    func cell(for id: ID, at indexPath: IndexPath, in collectionView: UICollectionView) -> UICollectionViewCell
+
+    /// The rows the list was last given go in now: the list calls this inside each update, after it
+    /// took the reader's place and before the rows are applied, so the layout gives the place taken
+    /// from the old rows and lays out the new ones.
+    func willApply()
+
+    /// Rows whose value changed since the last update: the engine draws them again in place itself
+    /// (the cells on screen), or says which the list reconfigures and which get a new cell.
+    func redraw(_ changed: [ID]) -> PagedListRedraw<ID>
+}
+
+/// What the list does for rows whose value changed (``PagedListRowEngine/redraw(_:)``).
+public struct PagedListRedraw<ID: Hashable & Sendable> {
+    /// Rows the list reconfigures (the same cell, drawn again by a snapshot apply).
+    public var reconfigure: [ID]
+    /// Rows that get a new cell (their cell's type changed).
+    public var reload: [ID]
+
+    public init(reconfigure: [ID] = [], reload: [ID] = []) {
+        self.reconfigure = reconfigure
+        self.reload = reload
+    }
+
+    /// The engine drew every changed row itself: no snapshot apply.
+    public static var inPlace: PagedListRedraw { PagedListRedraw() }
+}
+
+/// How an engine's layout tells the list what it did (``PagedListRowEngine/attach(_:)``).
+@MainActor
+public final class PagedListEngineLink {
+    var correctedHandler: ((CGFloat, UICollectionViewLayoutAttributes) -> Void)?
+    var sizedHandler: ((UICollectionViewLayoutAttributes, CGFloat) -> Void)?
+    var followsHandler: (() -> Bool)?
+
+    init() {}
+
+    /// The layout moved the offset by `delta` (its invalidation context's `contentOffsetAdjustment`)
+    /// for a row that changed height above the reader.
+    public func corrected(_ delta: CGFloat, _ attributes: UICollectionViewLayoutAttributes) {
+        correctedHandler?(delta, attributes)
+    }
+
+    /// A row's cell gave the layout `height` for a row the layout had at `attributes`.
+    public func sized(_ attributes: UICollectionViewLayoutAttributes, _ height: CGFloat) {
+        sizedHandler?(attributes, height)
+    }
+
+    /// The list follows its newest row: a row above that changes height moves the rows above it (the
+    /// host keeps the newest row on its bottom edge), not the reader's.
+    public var followsNewest: Bool { followsHandler?() ?? false }
+}
+
+/// A list on PagedList whose rows an engine lays out and draws (``PagedListRowEngine``), held by a
+/// UIKit host that owns its insets and the bottom edge (a composer and the keyboard), and whether the
+/// newest row is followed (``followsNewest``). The list keeps a reader away from the newest end in
+/// place through every update and layout pass, reads older rows ahead of them (``loadMore``) and
+/// counts rows that arrive while they are away (``newest``).
+@MainActor
+public final class PagedListEngineList<Item: Identifiable & Equatable> where Item.ID: Sendable {
+    let controller: PagedListController<Item, EmptyView>
+
+    /// The list's scroll view: the host lays it out, sets its insets and moves it to the newest end.
+    public var collectionView: PagedListCollectionView { controller.collectionView }
+
+    /// A list whose rows `engine` lays out and draws. The engine owns the list (it is held weakly).
+    public init<Engine: PagedListRowEngine>(direction: PagedListDirection, engine: Engine) where Engine.ID == Item.ID {
+        controller = PagedListController(direction: direction, engine: engine)
+    }
+
+    /// Shows `items` (top to bottom) and the older edge's state (only for paging: an engine draws
+    /// its own edge rows). Rows that came, went or changed height above a reader away from the newest
+    /// end leave what they read where it was.
+    public func update(items: [Item], edge: PagedListEdge) {
+        controller.update(items: items, edge: edge)
+    }
+
+    /// Asks for the older page: the list calls it while the reader is within ``readAheadScreens``
+    /// of the older end and the edge is `.more`.
+    public var loadMore: @MainActor () -> Void {
+        get { controller.loadMore }
+        set { controller.loadMore = newValue }
+    }
+
+    /// Screens ahead of the older end at which the older page is asked for.
+    public var readAheadScreens: CGFloat {
+        get { controller.readAheadScreens }
+        set { controller.readAheadScreens = newValue }
+    }
+
+    /// The host follows the newest row (it keeps it on the bottom edge): the list keeps no reader's
+    /// place and counts no arrivals then. The host sets it from the reader's scroll, its jumps and
+    /// its holds; set to true, the arrivals counted so far are cleared.
+    public var followsNewest: Bool {
+        get { controller.followsNewest }
+        set { controller.setHostFollows(newValue) }
+    }
+
+    /// While set the list keeps no reader's place (the host moves the rows on purpose: a disclosure
+    /// held while it opens). Cleared, the place is taken again from where the rows are.
+    public var holdsPlace: Bool {
+        get { controller.hostHoldsPlace }
+        set { controller.setHostHoldsPlace(newValue) }
+    }
+
+    /// The host moved the rows on purpose (a jump, a find, the keyboard): the reader's place is taken
+    /// again from where they are now.
+    public func readerMoved() {
+        controller.hostMovedReader()
+    }
+
+    /// Rows that arrived at the newest end while the reader was away (counted in each update), and
+    /// whether they are away (from each scroll step). The host reads it after both.
+    public var newest: PagedListNewest { controller.newest.value }
+
+    /// Collection view and scroll callbacks the list does not keep for itself (cells displayed, a
+    /// prefetch, the scroll's steps), forwarded after the list's own handling.
+    public weak var delegate: (any UICollectionViewDelegate & UICollectionViewDataSourcePrefetching)? {
+        get { controller.forward }
+        set { controller.forward = newValue }
+    }
+
+    /// What a lab or test learns as the list works.
+    public var probe: PagedListProbe? {
+        get { controller.probe }
+        set { controller.probe = newValue }
+    }
+
+    /// The row id at `indexPath`.
+    public func rowID(at indexPath: IndexPath) -> Item.ID? { controller.rowID(at: indexPath) }
+
+    /// Where row `id` is in the list now.
+    public func indexPath(of id: Item.ID) -> IndexPath? { controller.indexPath(of: id) }
+
+    /// Updates applied (tests).
+    public var applies: Int { controller.applies }
+    /// Snapshot applies among them (tests: a changed row the engine drew in place applies none).
+    public var snapshotApplies: Int { controller.snapshotApplies }
+}
+#endif

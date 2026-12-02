@@ -121,6 +121,33 @@ The indicator is the screen's own: `.pagedNewestIndicator { newest in ... }` dra
 bottom edge of an `.up` list, under the top edge of a `.down` one, so it never covers the older edge's
 spinner or Try Again. `PagedListNewestPill` is a ready-made one; no screen uses it yet.
 
+## Row engines
+
+A list that lays out and draws its own rows in UIKit (the agent chat's transcript: a one-column
+layout whose rows are laid out off the main thread, native cells beside SwiftUI ones) runs on the same
+list through a `PagedListRowEngine`, held by a `PagedListEngineList`:
+
+- The engine brings the layout and the cells. Its layout lays out one section in the order of the rows
+  the list was given, and reports every offset move it makes for a row above the reader that changed
+  height (`PagedListEngineLink.corrected`) and every size a cell gave it (`sized`): the frame-shift
+  measure tells both from a scroll.
+- The list owns the snapshot, keeping a reader away from the newest end in place (the update's anchor,
+  each layout pass at rest, the hold across a pass mid-scroll), reading the older page ahead of the
+  reader (`loadMore`, `readAheadScreens`), counting rows that arrive while the reader is away
+  (`newest`), and the shift probe.
+- The engine stages the next rows for its layout and installs them in `willApply`, which the list calls
+  after taking the reader's place from the old rows. Rows whose value changed go to `redraw`: the engine
+  draws them in place (no snapshot apply, so a streamed token is not a batch update over every visible
+  cell) or names the rows to reconfigure and those that need a new cell.
+- A UIKit host owns the newest end: its insets, the bottom edge (a composer, the keyboard), following
+  the newest row (`followsNewest`) and jumping to it. It tells the list when it moved the rows on purpose
+  (`readerMoved()`, after a jump or the keyboard) and while it moves them (`holdsPlace`, a disclosure
+  that opens). The engine draws its own edge rows: the edge only says when to read.
+
+Proof: `PagedListRowEngineTests` (a one-column engine: a page landing, a row growing at rest and in an
+update, arrivals counted and cleared, a row drawn in place applying no snapshot, the read-ahead, a held
+place).
+
 ## Memory
 
 `PagedListModel(direction:source:memory: .window(N))` (rows that are `Codable`) holds every row's id in
@@ -248,7 +275,7 @@ migration order: where PagedList clearly applies and the change is small comes f
 | 3 | Chief Home conversations (`ConversationsHome` / `MacHomeList`) | down | Next candidate. A SwiftUI `List` of every conversation, re-sorted live as messages land. Not paged by the Mac today; PagedList would keep the reader in place when a conversation moves to the top. Needs its swipe buttons and menus (`HomeRowSwipeButtons`, `HomeRowMenu`) ported to `PagedListAction`s and context menus |
 | 4 | Feed (`FeedCollection`, `UITableView`) | down | Already pages older events back from its disk spill (`FeedStore.loadOlder`, 30 rows before the end) and keeps its own off-main row layouts. Keep its table and swipe code until a PagedList port shows equal frame numbers on the FeedStress bench; then page it from the Mac's `hasMore` (`LiveFeed+FullReply`) |
 | 5 | Workspaces list (`WorkspacesCollection`) | down | Not paged (it lists all workspaces, already a `UICollectionView` list with a height cache). Move it to PagedList when the Mac pages it |
-| 6 | Agent chat transcript / Chief (`ChatTranscriptList`) | up | Not migrated: it lays rows out off the main thread (`ChatTranscriptLayout`, markdown while streaming). **Shares the paging measure** (`pagedScreensToEdge(.up)`) and the same anchor rules. Next: make `PagedListController`'s layout pluggable and move the transcript's controller onto it |
+| 6 | Agent chat transcript and subagent transcript (`ChatTranscriptList`) | up | The layout is pluggable (`PagedListRowEngine`, "Row engines"): the transcript's layout and cells run as an engine on `PagedListEngineList`, with the chat's dock as its host |
 | — | Artifacts (`ArtifactsBrowser`, terminal `ArtifactsSheet`) | — | Not paged: a session's artifacts, bounded and filtered on the phone |
 | — | Cloud machines, Cloud automations, the Cloud chats machine picker (`CloudMachinesScreen`, `CloudAutomationsScreen`, `CloudChatsScreen`) | — | Not paged: a team's machines and automations, tens of rows, no growth while open |
 | — | Diff (`DiffCodeList`) | — | Not a paged list: one file's lines, with its own virtualized layout |
