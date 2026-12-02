@@ -36,23 +36,17 @@ def requests(action: str, label: str | None = None, draft: bool = False, **varia
 
 
 class IosVerifyAutoAtLandTest(unittest.TestCase):
-    def test_trigger_listens_to_labeled(self) -> None:
+    def test_a_pull_request_does_not_start_the_workflow(self) -> None:
         on = DOC.get("on", DOC.get(True))
-        self.assertIn("labeled", on["pull_request"]["types"])
+        self.assertNotIn("pull_request", on)
 
-    def test_default_requests_only_at_the_land_handoff(self) -> None:
-        self.assertTrue(requests("labeled", "ready-to-land"))
-        self.assertTrue(requests("labeled", "full-ci"))
+    def test_a_pull_request_does_not_request_a_fleet_verify(self) -> None:
+        self.assertFalse(requests("labeled", "ready-to-land"))
+        self.assertFalse(requests("labeled", "full-ci"))
         for action in ("opened", "synchronize"):
             self.assertFalse(requests(action), action)
-        self.assertFalse(requests("labeled", "risk:low"))
-        self.assertFalse(requests("labeled", "ready-to-land", draft=True))
-
-    def test_either_switch_off_restores_every_head(self) -> None:
-        for switch in ("CI_HEAVY_AT_LAND", "CI_IOS_VERIFY_AT_LAND"):
-            for action in ("opened", "synchronize"):
-                self.assertTrue(requests(action, **{switch: "0"}), (switch, action))
-            self.assertFalse(requests("labeled", "ready-to-land", **{switch: "0"}), switch)
+        self.assertFalse(requests("labeled", "ready-to-land", CI_HEAVY_AT_LAND="0"))
+        self.assertFalse(requests("opened", CI_IOS_VERIFY_AT_LAND="0"))
 
     def test_the_existing_off_switches_still_win(self) -> None:
         self.assertFalse(requests("labeled", "ready-to-land", CI_IOS_VERIFY_AUTO="0"))

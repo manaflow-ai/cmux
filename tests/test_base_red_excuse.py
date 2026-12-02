@@ -19826,9 +19826,6 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-scale-fixture.yml",
             # PagedList stress (cmux#45778): an iOS simulator run over product code, never a guard.
             "cmux-next-ios-pagedlist-stress.yml",
-            # cmux ios verify per iOS PR head (ask-292c9fdd30): dispatches the protected-branch run that posts the
-            # ios-flows proof record; cmux/ios-fast (pr-router.yml) is the gate, this job never is.
-            "cmux-next-ios-verify-auto.yml",
             # Split latency measurements (#61185) and acpmux's transfer_cli product tests (#58314).
             "cmux-next-split-table.yml", "session-move-tests.yml",
             # Type-checks the measuring probes (scripts/measure/*.swift) on a Mac when a change touches them.

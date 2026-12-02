@@ -4,7 +4,8 @@ name: cmux ios verify (auto)
 # Quoted: an unquoted " #" starts a YAML comment and cut the expression short (workflow start lint, run 46219355187).
 run-name: "${{ github.event_name == 'workflow_dispatch' && format('cmux ios verify #{0} at {1}', inputs.pr, inputs.sha) || github.workflow }}"
 
-# `cmux ios verify` on every iOS pull request head, by itself. pr-router.yml's ios-fast-status holds `cmux/ios-fast`
+# A pull request does not run `cmux ios verify`. Those simulator steps were filling the fleet. Nightly and
+# iOS INTERNAL are the lanes that build and test the iPhone app. pr-router.yml's ios-fast-status holds `cmux/ios-fast`
 # at "Build passed; ... no proof record" until a passing ios-flows record (scripts/ci/proof_record.py) sits on the
 # head, and only a person or lane running `cmux ios verify` posted one: nothing ran it, so a head waited for someone
 # to remember (Leo, 2026-11-27: "do we have that kinda loop? ... some of those ought to be in the monorepo so it's
@@ -45,19 +46,6 @@ run-name: "${{ github.event_name == 'workflow_dispatch' && format('cmux ios veri
 # min on cmux-linux and dispatches the verify for each parked head still open; that run attaches to the steps by key,
 # posts the record if they ran, and parks again after 120 s if not, keeping the first park time (backoff, 12 h bound).
 on:
-  pull_request:
-    branches: [feat-cmux-next]
-    types: [opened, synchronize, labeled]
-    # A superset of cmux-next-ios/FlowSuite/flows.json's compile paths and flow paths (the Rust crates it builds
-    # through the FFI closure); ios_verify.py's own selection decides, and a head it does not reach stops at the plan.
-    paths:
-      - "cmux-next-ios/**"
-      - "Packages/**"
-      - "cmux-tui/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "scripts/ci/cmux-next-ios-sim.sh"
-      - "!**/*.md"
   push:
     branches: [feat-cmux-next]
     paths: [.github/workflows/cmux-next-ios-verify-auto.yml]
@@ -100,7 +88,8 @@ jobs:
     name: request cmux ios verify
     # Heavy-at-land (the header): with CI_HEAVY_AT_LAND and CI_IOS_VERIFY_AT_LAND on (unset is on), only a non-draft
     # head's ready-to-land or full-ci labeled event requests; with either 0, opened and synchronize do, as before.
-    if: ${{ github.event_name == 'pull_request' && github.repository == 'manaflow-ai/cmux' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' && ((github.event.action == 'labeled' && github.event.pull_request.draft != true && (vars.CI_HEAVY_AT_LAND || '1') != '0' && (vars.CI_IOS_VERIFY_AT_LAND || '1') != '0') || (github.event.action != 'labeled' && ((vars.CI_HEAVY_AT_LAND || '1') == '0' || (vars.CI_IOS_VERIFY_AT_LAND || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # Never: a pull request does not request a fleet verify, and this workflow no longer starts on pull_request.
+    if: ${{ github.event_name == 'pull_request' && github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' && ((github.event.action == 'labeled' && github.event.pull_request.draft != true && (vars.CI_HEAVY_AT_LAND || '1') != '0' && (vars.CI_IOS_VERIFY_AT_LAND || '1') != '0') || (github.event.action != 'labeled' && ((vars.CI_HEAVY_AT_LAND || '1') == '0' || (vars.CI_IOS_VERIFY_AT_LAND || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: cmux-linux
     # A spent pool parks the head (below) instead of holding this runner until its reset, so 10.
     timeout-minutes: 10
@@ -257,7 +246,8 @@ jobs:
   verify-fleet:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: cmux ios verify
-    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
+    # A dispatch does not take a simulator. The requeue on main still calls this workflow; the job stays skipped.
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event_name == 'pull_request' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
     # It fetches the fleet client, and the cmux-linux pool has no route to the tailnet-only controller (#64245).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     # Two simulator shards in parallel (their own bounds in ios_verify.py), plus queue time for a simulator worker.

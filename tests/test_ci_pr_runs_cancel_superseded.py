@@ -105,7 +105,6 @@ ALLOWED = {
 # superseded push run holds no runner: heavy-at-land, the job runs only on the land's labeled event, in a group of its
 # own per pull request. A job that starts on a push again fails here (jobs_on is no longer empty).
 PUSH_STARTS_NO_JOB = {
-    "cmux-next-ios-verify-auto.yml": "request runs only on the ready-to-land or full-ci labeled event (CI_IOS_VERIFY_AT_LAND)",
 }
 
 
