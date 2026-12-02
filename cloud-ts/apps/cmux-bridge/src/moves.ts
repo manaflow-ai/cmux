@@ -129,7 +129,7 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
     const r = await moveToCloud(
       d.client,
       { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId },
-      { size: d.size, prompt: o.prompt },
+      { size: d.size, prompt: o.prompt, model: chat.model },
     );
     if (!r.thread) throw new Error("Cloud stored the chat but started no thread");
     let policy = r.chat.policy;

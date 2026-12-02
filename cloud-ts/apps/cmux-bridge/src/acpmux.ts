@@ -20,6 +20,8 @@ export type LocalChat = {
   agentSessionId: string;
   cwd: string;
   title?: string;
+  /** The model the chat runs, when cmux knows it: the Cloud session runs the same one. */
+  model?: string;
   /** A turn runs, or a prompt waits. */
   working: boolean;
 };
@@ -52,6 +54,7 @@ type Summary = {
   cwd?: string;
   name?: string;
   nameGiven?: boolean;
+  model?: string | null;
   queued?: number;
   lane?: { state?: string; title?: string };
 };
@@ -135,6 +138,7 @@ export class AcpmuxSocket implements LocalChats {
       agentSessionId: s.agentSessionId,
       cwd: s.cwd,
       title: s.nameGiven ? s.name : s.lane?.title,
+      ...(s.model ? { model: s.model } : {}),
       working: (s.lane?.state !== undefined && s.lane.state !== "idle") || (s.queued ?? 0) > 0,
     };
   }
