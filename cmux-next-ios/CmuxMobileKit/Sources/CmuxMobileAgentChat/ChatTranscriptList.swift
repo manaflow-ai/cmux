@@ -439,6 +439,21 @@ final class ChatRowAttributes: UICollectionViewLayoutAttributes {
 final class ChatTranscriptCollectionView: UICollectionView {
     var didLayout: (() -> Void)?
 
+    /// Whether the list's bounds (its scroll offset) may animate now: only inside the
+    /// transcript's own glides (`ChatTranscriptController.glide(for:)`).
+    var boundsMayAnimate: () -> Bool = { true }
+
+    /// The offset moves only on the transcript's own glides. Any other animation the list is set
+    /// inside (a SwiftUI transaction laying out a hosted row, a page layout pass inside someone
+    /// else's animation) carried the controller's at-once placement as the content grew: the rows
+    /// on screen jumped by the growth and slid back over a dozen frames
+    /// (TranscriptLayoutShiftTests load-kept: +306 pt with `bounds.origin`/`bounds.size` on the list
+    /// and nothing on the rows, ios-fast runs 46526181975 and 46534462442).
+    override func action(for layer: CALayer, forKey event: String) -> (any CAAction)? {
+        if layer === self.layer, event == "bounds", !boundsMayAnimate() { return NSNull() }
+        return super.action(for: layer, forKey: event)
+    }
+
     /// Content insets are manual; the system top edge effect needs the same top
     /// boundary as the transcript content, even when the workspace host consumes
     /// the UIKit safe area.
@@ -455,7 +470,18 @@ final class ChatTranscriptCollectionView: UICollectionView {
     }
 
     override func layoutSubviews() {
-        super.layoutSubviews()
+        // Rows take the places the layout gives them at once. A layout pass that runs inside
+        // another animation (the keyboard's, the stack's spring) also lays out rows whose heights
+        // landed meanwhile (off-main layouts, a page of history); left to inherit it, those rows
+        // glided from their old frames while the controller placed the content at once
+        // (`transcriptLaidOut`), so the rows on screen jumped and slid back (TranscriptLayoutShiftTests,
+        // load-history: +306 pt then a 16-frame glide). A disclosure's spring (the layout holds its
+        // heights, `resizeForFold`) is the one row move that animates.
+        if UIView.inheritedAnimationDuration > 0, (collectionViewLayout as? ChatTranscriptLayout)?.holdsHeights != true {
+            UIView.performWithoutAnimation { super.layoutSubviews() }
+        } else {
+            super.layoutSubviews()
+        }
         didLayout?()
         // A composer can be ready while the transcript is still empty. Mark the
         // first frame with an actual visible transcript cell instead.
@@ -747,7 +773,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
               !UIAccessibility.isReduceMotionEnabled else { return }
         cell.contentView.alpha = 0
         // motion: allow a 0.15 s fade of a newly arrived row; Reduce Motion skips it.
-        UIView.animate(withDuration: 0.15, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { cell.contentView.alpha = 1 }
+        let fade = { UIView.animate(withDuration: 0.15, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { cell.contentView.alpha = 1 } }
+        // Shown in a layout pass that places rows with no animation (`ChatTranscriptCollectionView.layoutSubviews`):
+        // the fade starts after it.
+        if UIView.areAnimationsEnabled { fade() } else { DispatchQueue.main.async(execute: fade) }
     }
 
     /// The transcript controller's scroll handling (follow mode, the jump button, the keyboard).
@@ -1072,10 +1101,23 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var heldRows: [String] = []
         var heldMissing: [String] = []
         if !primed, lookup.layouts.environment != nil {
-            primed = true
-            for turn in built.reversed() where prime.count < 24 && opensOnNewest() {
-                for row in turn.rows.reversed() where prime.count < 24 && lookup.eligible(row) { prime.insert(row.id) }
+            // The newest 24 rows, and more while they fill less than a screen and a half (short rows),
+            // up to 80: every row the chat opens on is laid out at its real height.
+            let fill = collectionView.bounds.height * 1.5
+            var filled: CGFloat = 0
+            func wants() -> Bool { prime.count < 80 && (prime.count < 24 || filled < fill) }
+            let newest = opensOnNewest()
+            for turn in built.reversed() where newest && wants() {
+                for row in turn.rows.reversed() where wants() {
+                    filled += row.estimatedHeight(width: width) + row.gap
+                    if lookup.eligible(row) { prime.insert(row.id) }
+                }
             }
+            // Primed once there were rows to prime: a chat that opened before its history landed (an
+            // empty first reload) primes the history's newest rows when it lands. They took
+            // estimates before, then their real heights a few frames later, moving every row on screen.
+            // A chat that opens away from its newest rows (a jump target) primes none, as before.
+            primed = !prime.isEmpty || !newest
         }
         for turn in built {
             if !reweighTurns.contains(turn.turnID), let shown = shownTurns[turn.turnID], shown.generation == turn.generation,

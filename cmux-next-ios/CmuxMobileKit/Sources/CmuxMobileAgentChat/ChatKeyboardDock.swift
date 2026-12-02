@@ -91,6 +91,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// splits into the stack moving (the keyboard) and the stack growing (a composer line):
     /// only the move carries a scrolled-up reader's view (`updateInsets`).
     private var insetStackHeight: CGFloat?
+    /// The stack has taken a measured height once. Its first measure, as a chat opens, is not the
+    /// stack moving: it lands at once, so the rows drawn meanwhile keep their place
+    /// (TranscriptLayoutShiftTests `noRowMovesWhileAKeptChatOpens`).
+    private var stackMeasured = false
     private var positionedInitially = false
     private var shownIdentity: ObjectIdentifier?
     private var keyboardPin: NSLayoutConstraint?
@@ -183,6 +187,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             self?.keyboardWasReconciledHidden(frame)
         }
         list.collectionView.didLayout = { [weak self] in self?.transcriptLaidOut() }
+        // A held disclosure's pass places the content on the disclosure's spring (`holdFoldLine`,
+        // `transcriptLaidOut`): the hold is one of the transcript's own glides.
+        list.collectionView.boundsMayAnimate = { [weak self] in
+            guard let self else { return false }
+            return self.offsetGlides > 0 || self.foldHolding
+        }
         // A tapped disclosure in a row holds its line while it opens or closes (DisclosureReveal).
         list.context.foldHold = TranscriptFoldHold(
             begin: { [weak self] in self?.holdForDisclosure() },
@@ -627,6 +637,17 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if foldHolding { updateInsets() } else { UIView.performWithoutAnimation { updateInsets() } }
     }
 
+    /// The transcript's own offset animations running (the keyboard's, the stack's spring, a
+    /// disclosure's hold, a jump): only these animate the list's bounds
+    /// (`ChatTranscriptCollectionView.boundsMayAnimate`).
+    private var offsetGlides = 0
+
+    /// A spring settles a little after its duration; the count outlives it by half again.
+    private func glide(for duration: TimeInterval) {
+        offsetGlides += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(duration, 0) * 1.5 + 0.05) { [weak self] in self?.offsetGlides -= 1 }
+    }
+
     // MARK: Disclosures
 
     /// A disclosure in the transcript was tapped (a tool group, a tool call, a thought): its line
@@ -690,6 +711,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if UIAccessibility.isReduceMotionEnabled {
                 scrollView.contentOffset.y = target
             } else {
+                glide(for: 0.35)
                 UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
                     self.scrollView.contentOffset.y = target
                 }
@@ -713,6 +735,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// timing never has to match SwiftUI's.
     private func stackHeightFrame(_ height: CGFloat) {
         guard abs(stackHeight - height) > 0.01 else { return }
+        guard stackMeasured else {
+            stackMeasured = true
+            springTarget = nil
+            let measured = surface.stackHeight.flatMap { $0 > 0 ? $0 : nil } ?? height
+            // Set from inside SwiftUI's graph update: no layout here (see the spring below).
+            applyStackHeight(measured)
+            return
+        }
         // A frame of the stack's own spring toward the height it settles at
         // (`surface.stackHeight`, its laid-out height): the transcript takes that
         // height once, on a UIKit spring with the stack's timing
@@ -732,6 +762,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.springTarget == target else { return }
                 self.springTarget = nil
+                self.glide(for: 0.35)
                 UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
                     self.applyStackHeight(target)
                     self.view.layoutIfNeeded()
@@ -848,6 +879,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         notifiedKeyboardTop?.constant = top - view.bounds.maxY
         view.setNeedsLayout()
         let remaining = UIView.inheritedAnimationDuration
+        // The transcript rides the keyboard: its offset may animate for the keyboard's whole curve,
+        // including the guide's own layout pass that UIKit runs inside it.
+        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0
+        glide(for: max(remaining, duration))
         let layout = {
             self.view.layoutIfNeeded()
             // A docked keyboard the guide did not follow: switch to the
@@ -1112,6 +1147,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 scrollView.layoutIfNeeded()
                 CATransaction.commit()
             }
+            glide(for: 0.4)
             UIView.animate(springDuration: 0.4, bounce: 0) { self.scrollView.contentOffset = target }
         } else {
             scrollView.contentOffset = target
