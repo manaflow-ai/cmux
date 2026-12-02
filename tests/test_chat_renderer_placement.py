@@ -136,14 +136,14 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(snapshot.call_count, 2)
         self.assertEqual(evidence["startup"], {"before": before, "after": after})
 
-    def test_phase_snapshots_bracket_renderer_read(self):
+    def test_stage_without_focus_and_bracket_each_renderer_read(self):
         chats = {role: {"session": role} for role in PROBE.ROLES}
         events = []
 
         def rpc(_path, method, args, **_kwargs):
             if method == "action.run":
                 role = args["args"]["session"]
-                events.append(role)
+                events.append((role, args.get("focus")))
                 return role
             if args["interval_ms"] == 0:
                 events.append("renderer")
@@ -155,9 +155,11 @@ class StreamingTests(unittest.TestCase):
 
         receipt = {}
         with patch.object(PROBE, "rpc", side_effect=rpc):
-            PROBE.read_tabs("/scratch/socket", SimpleNamespace(find_tab=lambda result: result), chats, receipt, read_peers)
-        self.assertEqual(events, ["long", "short", "peer snapshot", "renderer", "peer snapshot", "composer",
-                                  "peer1", "peer2", "peer3", "peer4", "peer snapshot", "renderer", "peer snapshot"])
+            PROBE.read_tabs("/scratch/socket", SimpleNamespace(find_tab=lambda result: result), chats, receipt,
+                            lambda: events.append("start peers"), read_peers)
+        self.assertEqual(events, [("long", False), ("short", False), ("composer", False), ("composer", True),
+                                  "start peers", "peer snapshot", "renderer", "peer snapshot",
+                                  *((role, False) for role in PROBE.PEERS), "peer snapshot", "renderer", "peer snapshot"])
         self.assertTrue(receipt["pair"]["streams_advanced"])
         self.assertTrue(receipt["all_tabs"]["streams_advanced"])
 

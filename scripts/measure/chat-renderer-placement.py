@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Read renderer placement in a scratch, stock Nightly, not CPU or memory.
 
-Run through cmux-ci on a Mac with Nightly installed. Four synthetic peers
-stream before either measured chat loads and through both placement reads.
+Run through cmux-ci on a Mac with Nightly installed. Stage the measured chats
+unfocused, then focus the composer and start four synthetic peer streams, as
+the sampler does. The peers stream through both placement reads.
 Prints one JSON receipt with no renderer overrides. Exits nonzero unless both
 phases prove isolation under streaming load; never writes a performance sample.
 """
@@ -123,25 +124,38 @@ def start_peers(daemon, acp, peers, seconds, evidence):
     raise RuntimeError("four peer streams did not start before opening tabs")
 
 
-def read_tabs(path, fleet, chats, receipt, read_peers):
+def read_tabs(path, fleet, chats, receipt, start_load, read_peers):
     tabs = {}
-    for role, chat in chats.items():
-        open_result = rpc(path, "action.run", {"action": "agent.openSessionTab", "origin": "script",
-                                             "args": {"session": chat["session"]}, "focus": True}, timeout=120)
+
+    def open_role(role, *, focus=False):
+        open_result = rpc(path, "action.run", {"action": "agent.openSessionTab", "origin": "script", "focus": focus,
+                                             "args": {"session": chats[role]["session"]}}, timeout=120)
         tab = fleet.find_tab(open_result)
+        if role in tabs:
+            if tab != tabs[role]:
+                raise RuntimeError(f"could not focus the staged {role} tab")
+            return
         if not tab or tab in tabs.values():
             raise RuntimeError(f"could not open a distinct tab for {role}")
         tabs[role] = tab
-        if role in ("short", "peer4"):
-            key = "pair" if role == "short" else "all_tabs"
-            before = read_peers()
-            rpc(path, "renderers.list", {"interval_ms": 1500})
-            phase = placement(rpc(path, "renderers.list", {"interval_ms": 0}), tabs)
-            after = read_peers()
-            phase.update(peers_before=before, peers_after=after, streams_advanced=streams_advanced(before, after))
-            receipt[key] = phase
-        else:
-            rpc(path, "renderers.list", {"interval_ms": 1500})
+
+    def snapshot(key):
+        before = read_peers()
+        rpc(path, "renderers.list", {"interval_ms": 1500})
+        phase = placement(rpc(path, "renderers.list", {"interval_ms": 0}), tabs)
+        after = read_peers()
+        phase.update(peers_before=before, peers_after=after, streams_advanced=streams_advanced(before, after))
+        receipt[key] = phase
+
+    for role in ("long", "short", "composer"):
+        open_role(role)
+    rpc(path, "renderers.list", {"interval_ms": 1500})
+    open_role("composer", focus=True)
+    start_load()
+    snapshot("pair")
+    for role in PEERS:
+        open_role(role)
+    snapshot("all_tabs")
 
 
 def run(fleet, receipt):
@@ -183,8 +197,9 @@ def run(fleet, receipt):
                 peers = {role: chats[role]["session"] for role in PEERS}
                 acp = base.Acp(daemon.sock, timeout=5)
                 try:
-                    start_peers(daemon, acp, peers, fleet.MAX_STREAM_SECONDS, receipt)
-                    read_tabs(path, fleet, chats, receipt, lambda: peer_snapshot(acp, peers))
+                    read_tabs(path, fleet, chats, receipt,
+                              lambda: start_peers(daemon, acp, peers, fleet.MAX_STREAM_SECONDS, receipt),
+                              lambda: peer_snapshot(acp, peers))
                 finally:
                     acp.close()
                 return []
