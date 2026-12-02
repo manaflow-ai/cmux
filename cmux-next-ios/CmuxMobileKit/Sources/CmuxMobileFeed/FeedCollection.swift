@@ -1514,7 +1514,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard abs(collectionView.bounds.width - width) <= 0.5, !relayingOut else { return }
         // The true top, before or after the pass: rows arriving there show there (FEED-15).
         guard let was = laidOutReader, before > top + 0.5, collectionView.contentOffset.y > top + 0.5,
-              !collectionView.isTracking, !collectionView.isDecelerating, !jumpingToTop, !animatingScroll,
+              !fingerOnList(collectionView), !collectionView.isDecelerating, !jumpingToTop, !animatingScroll,
               let indexPath = dataSource?.indexPath(for: was.id) else { return }
         // How far the reader's row moved in the content since the last pass (a row above it took a
         // height: measured late, outside the pass or in it). The pass may instead have set the offset
@@ -1662,7 +1662,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// newer one's move, and its own place is older still (the field one line under the keyboard until the
     /// newer update ended).
     private func restoreAfterUpdate() {
-        guard let anchor = keptAnchor, let collectionView, !collectionView.isTracking, !collectionView.isDecelerating,
+        guard let anchor = keptAnchor, let collectionView, !fingerOnList(collectionView), !collectionView.isDecelerating,
               !jumpingToTop else { return }
         restore(anchor)
     }

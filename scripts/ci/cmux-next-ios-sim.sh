@@ -52,7 +52,8 @@
 #               (a suite, or TARGET/SUITE/test for an XCTest method).
 #               A filter naming TickHarnessCellsTests also sets
 #               CMUX_TICK_HARNESS=1, the suite's opt-in (it allocates and
-#               runs for seconds, so the kit's full run skips it)
+#               runs for seconds, so the kit's full run skips it); one naming
+#               FeedApplyCostTests sets CMUX_FEED_APPLY_COST=1 (minutes of main-thread work)
 #             ui=SUITE[,SUITE...]   also run those CmuxMobileAppUITests suites
 #               against the app in config= (below); with ui= and no only=, the kit run is skipped.
 #               A suite named *ColdUITests or *ColdLiveUITests runs each of its test*Cold methods
@@ -525,6 +526,7 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
           kit_only+=("-only-testing:$item")
           [[ "$item" == */TickHarnessCellsTests* ]] && kit_env+=(TEST_RUNNER_CMUX_TICK_HARNESS=1)
           [[ "$item" == */Resume*BenchTests* ]] && kit_env+=(TEST_RUNNER_CMUX_RESUME_LIVE_BENCH=1)
+          [[ "$item" == */FeedApplyCostTests* ]] && kit_env+=(TEST_RUNNER_CMUX_FEED_APPLY_COST=1)
         done ;;
       ui=?*)
         IFS=',' read -r -a items <<< "${sel#ui=}"
