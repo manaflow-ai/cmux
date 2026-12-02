@@ -135,6 +135,10 @@ impl SshBootstrapConfig {
     }
 }
 
+/// `remote-probe` capability: this daemon negotiates each link's CMXR version from the client's
+/// prelude range and frames at it, so any overlap of ranges links.
+pub const REMOTE_NEGOTIATED_FRAMES_CAPABILITY: &str = "remote-negotiated-frames";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteProbe {
     pub app: String,
@@ -641,10 +645,16 @@ impl SshBootstrapper {
         if probe.app != "cmux-tui" {
             return Err(Incompatibility::WrongApp { app: probe.app.clone() });
         }
-        // Graceful skew: a remote of another protocol version still links when each side
-        // decodes the other's frames, so a reader for N+1 can ship before anything writes it.
+        // Graceful skew: a remote of another protocol version still links. One that negotiates
+        // the link's version (hq RFD 0224) links on any overlap; an older one frames at its
+        // newest, so each side must decode the other's newest.
         let remote = ProtocolRange::of_peer(probe.remote_protocol, probe.remote_protocol_min);
-        if !ProtocolRange::ours().frames_interoperate(remote) {
+        let links = if probe.capabilities.iter().any(|c| c == REMOTE_NEGOTIATED_FRAMES_CAPABILITY) {
+            ProtocolRange::ours().common(remote).is_some()
+        } else {
+            ProtocolRange::ours().frames_interoperate(remote)
+        };
+        if !links {
             return Err(Incompatibility::RemoteProtocol {
                 remote: probe.remote_protocol,
                 local: REMOTE_PROTOCOL_VERSION,

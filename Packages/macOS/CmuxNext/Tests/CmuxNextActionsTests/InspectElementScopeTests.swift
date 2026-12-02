@@ -31,9 +31,11 @@ struct InspectElementScopeTests {
         }
     }
 
+    /// The workspace row's menu keeps it in the palette only (#66977: the row menu lists its everyday rows
+    /// and a short More, ContextMenuEssentials.workspaceMore).
     @Test func eachPlacedMenuShowsPointAtElement() throws {
         let catalog = ContextMenuCatalog.shared
-        for context in try placed {
+        for context in try placed where context != .workspaceRow {
             #expect(catalog.referencedIDs(catalog.entries(for: context)).contains(Self.inspector), "\(context)")
         }
     }

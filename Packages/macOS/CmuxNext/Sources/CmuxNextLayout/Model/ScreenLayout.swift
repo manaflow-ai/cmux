@@ -261,3 +261,13 @@ public nonisolated struct LayoutScreen: Hashable, Sendable, Identifiable {
         }
     }
 }
+
+extension LayoutScreen {
+    /// What a sync from `old` to this screen springs for, the name of a spring's resize gesture (`ResizeStepTimes`):
+    /// `zoom` (zoomed in or out), `split` (more panes), `close` (fewer) or `reflow` (the same panes, new sizes).
+    func springCause(from old: LayoutScreen?) -> String {
+        guard let old else { return "reflow" }
+        if old.zoomed != zoomed { return "zoom" }
+        return panes.count > old.panes.count ? "split" : panes.count < old.panes.count ? "close" : "reflow"
+    }
+}
