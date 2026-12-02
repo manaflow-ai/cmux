@@ -30,8 +30,6 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { formatElapsedDurationLabel, formatExpiresInLabel } from "../../timestampFormat";
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
-import { buildPairingAppLink } from "@cmux-engine/shared/remote";
-import { isCmuxEngineBridgeAvailable } from "~/cmux/bridgeTransport";
 import {
   canRevokeOtherClients,
   isQrShareableEndpoint,
@@ -79,15 +77,6 @@ import {
   endpointShareHint,
 } from "./ConnectionsSettings.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-/**
- * Inside the cmux app the QR code carries the `cmux-engine://pair` app link, so a phone camera
- * opens the cmux iOS app, which pairs from the wrapped link. The text and copy actions keep the
- * plain link (it also pairs a browser).
- */
-function pairingQrValue(pairingUrl: string): string {
-  return isCmuxEngineBridgeAvailable() ? buildPairingAppLink(pairingUrl) : pairingUrl;
-}
 
 function AccessScopeSummary({
   scopes,
@@ -384,7 +373,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 {isRevealValueUrl && isRevealValueQrShareable ? (
                   <div className="flex justify-center rounded-xl border border-border/60 bg-muted/30 p-4">
                     <QRCodeSvg
-                      value={pairingQrValue(revealValue)}
+                      value={revealValue}
                       size={132}
                       level="M"
                       marginSize={2}
@@ -487,7 +476,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
           {canRenderQrForSelection ? (
             <div className="w-fit shrink-0 self-center rounded-xl bg-white p-3 sm:self-start">
               <QRCodeSvg
-                value={pairingQrValue(qrPairingUrl)}
+                value={qrPairingUrl}
                 size={168}
                 level="M"
                 marginSize={1}

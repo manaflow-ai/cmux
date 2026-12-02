@@ -109,7 +109,10 @@ import {
   desktopNetworkAccessStateAtom,
   refreshDesktopNetworkAccessState,
 } from "~/state/desktopNetworkAccess";
-import { getNetworkAccessBridge } from "~/cmux/networkAccessBridge";
+import {
+  getNetworkAccessBridge,
+  networkAccessConfirmsNatively,
+} from "~/cmux/networkAccessBridge";
 import { desktopWslAccessStateAtom, refreshDesktopWslState } from "~/state/desktopWslState";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
 import {
@@ -873,6 +876,11 @@ function ConnectionsSettingsContent({
       checked={desktopServerExposureState?.mode === "network-accessible"}
       disabled={!desktopServerExposureState || isUpdatingDesktopServerExposure}
       onCheckedChange={(checked) => {
+        // In the cmux app the native sheet is the one confirmation for turning it on.
+        if (checked && networkAccessConfirmsNatively()) {
+          void handleDesktopServerExposureChange(true);
+          return;
+        }
         setPendingDesktopServerExposureMode(checked ? "network-accessible" : "local-only");
       }}
       aria-label={gt("Enable network access")}

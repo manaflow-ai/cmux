@@ -8,7 +8,8 @@
  * not assume), so Settings > Connections reads the network access methods from here instead. Each
  * call is a `host` message on the `cmuxEngine` handler that the app answers itself
  * (`EngineBridge.swift`, `EngineNetworkAccess.swift`); the engine never sees it, and only the app
- * changes what the engine listens on.
+ * changes what the engine listens on. Turning network access on is confirmed in a native sheet
+ * the app shows (`networkAccessConfirmsNatively`), so the page shows no dialog of its own for it.
  */
 import {
   AdvertisedEndpoint,
@@ -46,4 +47,10 @@ export function getNetworkAccessBridge(): NetworkAccessBridge | undefined {
   if (typeof window === "undefined") return undefined;
   if (window.desktopBridge !== undefined) return window.desktopBridge;
   return isCmuxEngineBridgeAvailable() ? cmuxNetworkAccessBridge : undefined;
+}
+
+/** True when the cmux app confirms "on" itself in a native sheet: the page then shows no dialog. */
+export function networkAccessConfirmsNatively(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.desktopBridge === undefined && isCmuxEngineBridgeAvailable();
 }
