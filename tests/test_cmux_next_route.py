@@ -31,6 +31,7 @@ import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_next_step_text import step_run  # noqa: E402
+from test_ci_pr_runs_cancel_superseded import condition, group_of, same_head_context  # noqa: E402
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -1931,14 +1932,9 @@ class PushAttribution(unittest.TestCase):
 
 
 class RouteLabels(unittest.TestCase):
-    """The route step reads the pull request's live labels on every attempt, and the event's only when that read fails.
-
-    #57329: a synchronize event delivered after full-ci was added carried no labels and, sharing the concurrency
-    group, cancelled the labeled run (docs/ci/cmux-next-workflow-notes.md#note-97). A re-run keeps its event, so
-    adding full-ci or dev-build and re-running routes on the live labels too.
-    """
-
-    def run_route(self, attempt: str, gh_fails: bool = False) -> tuple[str, list[str]]:
+    def run_route(self, attempt: str, gh_fails: bool = False, *, action: str = "synchronize",
+                  base: str = "feat-cmux-next", labels: str = "", fast_only: str = "true",
+                  one_shot: str = "1") -> tuple[str, list[str]]:
         import os
         import subprocess
         import tempfile
@@ -1973,7 +1969,9 @@ class RouteLabels(unittest.TestCase):
             step_env = {name: "" for name in step.get("env", {})}
             env = {**step_env, **os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "EVENT_NAME": "pull_request",
                    "PR_NUMBER": "7", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ATTEMPT": attempt,
-                   "EVENT_LABELS": "full-ci,risk:low", "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(out),
+                   "EVENT_ACTION": action, "PR_BASE_REF": base, "EVENT_LABELS": labels,
+                   "PR_FAST_ONLY": fast_only, "CI_FULL_CI_ONE_SHOT": one_shot,
+                   "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(out),
                    "GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary"), "DEV_DAILY": "false",
                    "DEV_DAILY_SHA": "", "SAME_TREE_SHA": "", "GH_TOKEN": "t"}
             result = subprocess.run(["bash", "-e", "-c", step_run(step)], cwd=repo, env=env,
@@ -1982,21 +1980,49 @@ class RouteLabels(unittest.TestCase):
             labels = (repo / "scripts/ci/labels.txt").read_text()
             return labels, gh_log.read_text().splitlines() if gh_log.exists() else []
 
-    def test_a_first_attempt_routes_on_the_event_labels(self):
-        """Only when the live read fails (#57329); otherwise the first attempt routes on the live labels."""
-        labels, gh_calls = self.run_route("1", gh_fails=True)
+    def test_an_unlabeled_opening_uses_the_event_without_a_rest_read(self):
+        labels, gh_calls = self.run_route("1", action="opened")
+        self.assertEqual(labels, "")
+        self.assertEqual(gh_calls, [])
+
+    def test_a_live_read_failure_routes_on_the_event_labels(self):
+        labels, gh_calls = self.run_route("1", gh_fails=True, base="main", labels="full-ci,risk:low")
         self.assertEqual(labels, "full-ci,risk:low")
         self.assertEqual(len(gh_calls), 1)
-        labels, gh_calls = self.run_route("1")
-        self.assertEqual(labels, "dev-build")
-        self.assertEqual(len(gh_calls), 1)
-        self.assertIn("issues/7/labels", gh_calls[0])
 
-    def test_a_rerun_routes_on_the_live_labels(self):
-        labels, gh_calls = self.run_route("2")
-        self.assertEqual(labels, "dev-build")
-        self.assertEqual(len(gh_calls), 1)
-        self.assertIn("issues/7/labels", gh_calls[0])
+    def test_other_events_and_tiers_still_read_live_labels(self):
+        cases = [
+            ("1", {"action": "synchronize"}),
+            ("1", {"action": "labeled"}),
+            ("1", {"action": "opened", "labels": "ready-to-land"}),
+            ("1", {"action": "opened", "base": "main"}),
+            ("1", {"action": "opened", "fast_only": "false"}),
+            ("1", {"action": "opened", "one_shot": "0"}),
+            ("2", {"action": "opened"}),
+        ]
+        for attempt, kwargs in cases:
+            with self.subTest(attempt=attempt, **kwargs):
+                labels, gh_calls = self.run_route(attempt, **kwargs)
+                self.assertEqual(labels, "dev-build")
+                self.assertEqual(len(gh_calls), 1)
+                self.assertIn("issues/7/labels", gh_calls[0])
+
+    def test_a_late_open_or_synchronize_cannot_cancel_the_label_handoff(self):
+        import yaml
+        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
+        concurrency = workflow["concurrency"]
+        contexts = [
+            same_head_context(workflow, "pull_request", action, draft=False, label=label)
+            for action, label in [("opened", None), ("synchronize", None),
+                                  ("labeled", "full-ci"), ("labeled", "ready-to-land")]
+        ]
+        opened, synchronize, full, land = [group_of(concurrency, ctx) for ctx in contexts]
+        self.assertEqual(opened, synchronize)
+        self.assertEqual(len({opened, full, land}), 3)
+        self.assertEqual(
+            [condition(concurrency["cancel-in-progress"], ctx) for ctx in contexts],
+            [True, True, False, False],
+        )
 
 
 class DevDailySuperseded(unittest.TestCase):
