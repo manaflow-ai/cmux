@@ -45,11 +45,8 @@ extension LiveCoordinator {
             // Step 2: the Mac. A failure from before this try is not this try's answer.
             self.store.macRecovery[macID] = MacRecoveryAttempt(step: .mac)
             self.store.macFailure[macID] = nil
-            if let session = self.sessions[macID], session.link.phase.isConnected {
-                self.retry(macID: macID)
-            } else {
-                self.openSurface(macID: macID)
-            }
+            // A link that is up asks again; one that waits dials now; none opens (`retry`).
+            self.retry(macID: macID)
             let started = self.instants.now()
             var sawDial = false
             while let attempt = self.store.macRecovery[macID], attempt.isRunning {

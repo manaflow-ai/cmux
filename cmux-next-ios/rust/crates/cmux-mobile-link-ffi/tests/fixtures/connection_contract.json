@@ -60,24 +60,23 @@
       ]
     },
     {
-      "name": "a surface opens (attach) while the redial is in flight",
+      "name": "a surface opened (attach) while the redial is in flight waits for it",
       "behaviour": "attach-during-reconnect",
       "steps": [
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
         {"do": "link", "event": "Disconnected", "reason": "peer closed", "phase": "connecting", "effects": ["close", "dial"]},
-        {"do": "open", "phase": "connecting", "effects": []},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []}
       ]
     },
     {
-      "name": "a surface opens (attach) while the redial waits out its backoff",
+      "name": "a surface opened (attach) while the redial waits out its backoff waits for the retry",
       "behaviour": "attach-during-reconnect",
       "steps": [
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
         {"do": "dial_failed", "phase": "connecting", "effects": ["dial"]},
         {"do": "dial_failed", "phase": "waiting", "effects": ["scheduleRetry"]},
-        {"do": "open", "phase": "connecting", "effects": ["dial"]},
+        {"do": "retry_due", "phase": "connecting", "effects": ["dial"]},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []}
       ]
     },
@@ -89,8 +88,6 @@
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []},
         {"do": "target_offline", "phase": "connected", "effects": ["quickProbe"]},
         {"do": "probe_failed", "phase": "macOffline", "effects": ["close"]},
-        {"do": "open", "phase": "connecting", "effects": ["dial"]},
-        {"do": "dial_failed", "phase": "macOffline", "effects": []},
         {"do": "target_online", "phase": "connecting", "effects": ["dial"]},
         {"do": "link", "event": "Connected", "path": "Direct", "phase": "connected", "effects": []}
       ]

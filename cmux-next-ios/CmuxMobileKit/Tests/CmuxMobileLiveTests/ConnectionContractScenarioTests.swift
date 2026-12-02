@@ -55,7 +55,6 @@ import Testing
         case "dial_failed": return machine.handle(.dialFailed(generation: generation, reason: "no answer"))
         case "probe_failed": return machine.handle(.probeFailed(generation: generation, reason: "probe timed out"))
         case "retry_due": return machine.handle(.retryDue(generation: generation))
-        case "open": return machine.handle(.open)
         case "background": return machine.handle(.background)
         case "foreground": return machine.handle(.foreground)
         case "network_changed": return machine.handle(.networkChanged)
