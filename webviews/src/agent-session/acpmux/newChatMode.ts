@@ -31,7 +31,9 @@ const MAX_AGENTS = 32;
 
 const listeners = new Set<() => void>();
 const eventListeners = new Set<(event: ModeEvent, version: number) => void>();
+const MAX_PAGE_EVENTS = 64;
 let pageVersion = 0;
+let pendingSubscribes = 0;
 const pageEvents: Array<{ version: number; event: ModeEvent }> = [];
 /// This page's copy, for a store that refuses writes (a full or blocked one): the pick still holds here.
 let fallback: Stored | undefined;
@@ -88,6 +90,8 @@ function applyEvent(state: HookState, event: ModeEvent, version: number): HookSt
 
 function createPageStore() {
   let state: HookState = { stored: parse(readRaw()), version: pageVersion };
+  let subscribed = false;
+  pendingSubscribes += 1;
   return {
     subscribe(notify: () => void) {
       const onEvent = (event: ModeEvent, version: number) => {
@@ -100,6 +104,11 @@ function createPageStore() {
       let caughtUp = state;
       for (const entry of pageEvents) {
         if (entry.version > caughtUp.version) caughtUp = applyEvent(caughtUp, entry.event, entry.version);
+      }
+      if (!subscribed) {
+        subscribed = true;
+        pendingSubscribes = Math.max(0, pendingSubscribes - 1);
+        if (pendingSubscribes === 0) pageEvents.length = 0;
       }
       if (caughtUp !== state) {
         state = caughtUp;
@@ -115,8 +124,11 @@ function createPageStore() {
 
 function emit(event: ModeEvent): void {
   pageVersion += 1;
-  if (event.kind === "replace") pageEvents.length = 0;
-  pageEvents.push({ version: pageVersion, event });
+  if (pendingSubscribes > 0) {
+    if (event.kind === "replace") pageEvents.length = 0;
+    pageEvents.push({ version: pageVersion, event });
+    if (pageEvents.length > MAX_PAGE_EVENTS) pageEvents.splice(0, pageEvents.length - MAX_PAGE_EVENTS);
+  }
   for (const listener of eventListeners) listener(event, pageVersion);
   for (const listener of listeners) listener();
 }

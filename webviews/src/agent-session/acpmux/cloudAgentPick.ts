@@ -134,13 +134,14 @@ function fromThisMac(local: { harness?: string; model?: string; family?: string 
 export function cloudPickShown(
   local: { harness?: string; model?: string; family?: string } | undefined,
   defaultModel?: (harness: string) => string | undefined,
-  picked: CloudAgentPick | undefined = held ?? rememberedCloudAgentPick(),
+  picked?: CloudAgentPick | null,
 ): CloudAgentPick {
-  const base = picked
+  const resolved = picked === undefined ? (held ?? rememberedCloudAgentPick()) : (picked ?? undefined);
+  const base = resolved
     ? {
-        harness: picked.harness,
-        ...(picked.model ? { model: picked.model } : {}),
-        ...(picked.effort ? { effort: picked.effort } : {}),
+        harness: resolved.harness,
+        ...(resolved.model ? { model: resolved.model } : {}),
+        ...(resolved.effort ? { effort: resolved.effort } : {}),
       }
     : fromThisMac(local);
   if (base.model && !isDefaultChoice({ id: base.model })) return base;
@@ -188,7 +189,7 @@ export function resolveCloudPick(
   picked: CloudAgentPick | undefined,
 ): CloudAgentPick {
   const row = (harness: string) => harnesses?.find((entry) => (entry.acpmuxHarness ?? entry.id) === harness);
-  const pick = cloudPickShown(local, (harness) => row(harness)?.defaultModel, picked);
+  const pick = cloudPickShown(local, (harness) => row(harness)?.defaultModel, picked ?? null);
   if (pick.effort || !pick.model) return pick;
   const effort = row(pick.harness)?.models.find((model) => model.id === pick.model)?.defaultEffort;
   return effort ? { ...pick, effort } : pick;
@@ -207,11 +208,8 @@ export function cloudStartPick(
   remembered?: CloudAgentPick | null,
 ): CloudAgentPick {
   if (shown) return shown;
-  return cloudPickShown(
-    local,
-    undefined,
-    held ?? (remembered !== undefined ? (remembered ?? undefined) : rememberedCloudAgentPick()),
-  );
+  const picked = held ?? (remembered !== undefined ? remembered : (rememberedCloudAgentPick() ?? null));
+  return cloudPickShown(local, undefined, picked);
 }
 
 /** The held pick, drawn again when it changes. */

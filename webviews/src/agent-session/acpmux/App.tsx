@@ -4894,7 +4894,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // and bucket belong to Cloud's agent (newChatMode.ts).
   const cloudModeHarness =
     cloudPicked || autoPicked
-      ? cloudPickShown(localPickForCloud(snapshot), undefined, cloudAgentPicked).harness
+      ? cloudPickShown(localPickForCloud(snapshot), undefined, cloudAgentPicked ?? null).harness
       : snapshot.summary?.harness;
   // The permission mode picked for that Cloud start, else Cloud's last pick (cloudModePick.ts).
   const cloudModePick = useCloudModePick(cloudModeHarness);

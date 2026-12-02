@@ -147,7 +147,7 @@ export function useNewTabChipPick(snapshot: AcpmuxSnapshot): NewTabChipPick {
   const picked = useCloudAgentPicked();
   const onCloud = isCloudPickerActive(snapshot);
   const thisMac = useMemo(() => localPickForCloud(snapshot), [snapshot]);
-  const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked).harness : undefined;
+  const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked ?? null).harness : undefined;
   const sessionHarness = onCloud ? cloudAgent : snapshot.summary?.harness;
   const picker = useMemo(
     () =>

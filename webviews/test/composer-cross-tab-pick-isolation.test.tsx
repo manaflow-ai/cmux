@@ -380,3 +380,24 @@ test("Cloud send helpers honor page-scoped snapshots instead of re-reading anoth
     cloudOnly: true,
   });
 });
+
+test("cloudStartPick and cloudPickShown with an explicit null snapshot do not fall back to another tab's cloudLastPick", async () => {
+  const { cloudPickShown, cloudStartPick, clearCloudAgentPick } =
+    await import("../src/agent-session/acpmux/cloudAgentPick");
+
+  clearCloudAgentPick();
+  // Another tab writes a Cloud pick to localStorage after this page mounted with no Cloud pick.
+  dom.window.localStorage.setItem(
+    "cmux.acpmux.cloudLastPick",
+    JSON.stringify({ pick: { harness: "antigravity", model: "gemini-4-neon" }, picked: true }),
+  );
+
+  expect(cloudStartPick({ harness: "claude", model: "claude-opus-5-5" }, null)).toEqual({
+    harness: "claude",
+    model: "claude-opus-5-5",
+  });
+  expect(cloudPickShown({ harness: "claude", model: "claude-opus-5-5" }, undefined, null)).toEqual({
+    harness: "claude",
+    model: "claude-opus-5-5",
+  });
+});

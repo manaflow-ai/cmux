@@ -60,16 +60,21 @@ type HookState = {
 const listeners = new Set<(event: PageEvent, version: number) => void>();
 /// Picks made on this page (in-memory only): another tab's write to localStorage never advances it,
 /// so `useChipPick` never mistakes another tab's pick for one made here.
+const MAX_PAGE_EVENTS = 64;
 let pageSeq = 0;
 let pageEventVersion = 0;
+let pendingSubscribes = 0;
 const pageEvents: Array<{ version: number; event: PageEvent }> = [];
 
 function emit(event: PageEvent): void {
   pageEventVersion += 1;
-  // An adoption replaces the full snapshot so earlier events are superseded; every other event is
-  // retained so a delayed subscriber replays all intermediate same-page picks in order.
-  if (event.kind === "adopt") pageEvents.length = 0;
-  pageEvents.push({ version: pageEventVersion, event });
+  // Only buffer events while a freshly created store has not subscribed yet; reclaim on full
+  // snapshot events and cap the buffer so discarded concurrent renders never leak memory.
+  if (pendingSubscribes > 0) {
+    if (event.kind === "adopt" || event.kind === "seed") pageEvents.length = 0;
+    pageEvents.push({ version: pageEventVersion, event });
+    if (pageEvents.length > MAX_PAGE_EVENTS) pageEvents.splice(0, pageEvents.length - MAX_PAGE_EVENTS);
+  }
   for (const listener of listeners) listener(event, pageEventVersion);
 }
 
@@ -102,6 +107,8 @@ function applyPageEvent(state: HookState, event: PageEvent, version: number): Ho
 
 function createPageStore() {
   let state: HookState = { stored: read(), pageSeq, seqAtOpen: pageSeq, version: pageEventVersion };
+  let subscribed = false;
+  pendingSubscribes += 1;
   return {
     subscribe(notify: () => void) {
       const onEvent = (event: PageEvent, version: number) => {
@@ -114,6 +121,11 @@ function createPageStore() {
       let caughtUp = state;
       for (const entry of pageEvents) {
         if (entry.version > caughtUp.version) caughtUp = applyPageEvent(caughtUp, entry.event, entry.version);
+      }
+      if (!subscribed) {
+        subscribed = true;
+        pendingSubscribes = Math.max(0, pendingSubscribes - 1);
+        if (pendingSubscribes === 0) pageEvents.length = 0;
       }
       if (caughtUp !== state) {
         state = caughtUp;
