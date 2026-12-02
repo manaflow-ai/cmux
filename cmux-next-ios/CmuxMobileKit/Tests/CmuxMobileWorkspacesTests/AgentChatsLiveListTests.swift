@@ -34,6 +34,9 @@ import Testing
         /// Holds the next first page until the test lets it go.
         var holdsFirstPage = false
         var gate: CheckedContinuation<Void, Never>?
+        /// Holds the next older page until the test lets it go.
+        var holdsOlderPage = false
+        var olderGate: CheckedContinuation<Void, Never>?
 
         func tell(_ live: AgentChatLive) {
             held[live.id] = live
@@ -52,6 +55,9 @@ import Testing
             if cursor == nil {
                 firstPageReads += 1
                 if holdsFirstPage { await withCheckedContinuation { gate = $0 } }
+            } else if holdsOlderPage {
+                holdsOlderPage = false
+                await withCheckedContinuation { olderGate = $0 }
             }
             return pages[cursor] ?? AgentChatPage(chats: [], nextCursor: nil)
         }
@@ -103,7 +109,8 @@ import Testing
         backend.lookups = 0
         model.liveChanged()
         #expect(backend.lookups == 3, "patched \(backend.lookups) rows for 3 chats told")
-        #expect(model.chats[1].status == "running" || model.chats[1].status == "waiting")
+        // The last notice for c1 (n = 49) said waiting: the last one told wins.
+        #expect(model.chats[1].status == "waiting")
         #expect(model.chats.count == 500)
     }
 
@@ -194,6 +201,72 @@ import Testing
         model.liveChanged()
         #expect(model.chats.map(\.status) == ["running", "idle", "idle"])
         #expect(model.chats.count == 3)
+    }
+    /// #72478 review, High: an older chat told while still older than the newest page (viewed or
+    /// attached on the Mac, a backfilled row) reads nothing, and is not left out for good: when it
+    /// works again on the Mac (dated newest) it reads the newest page and shows at the top while the
+    /// list is open. Before, the first notice read the page, didn't find the chat and left it out
+    /// for good, so the resumed chat never showed (and every backfilled row cost a 100-row read).
+    @Test func anOlderChatToldThenResumedShowsAtTheTop() async {
+        let (model, backend) = await Self.loaded()
+        backend.tell(Self.live("Y", status: "idle", updated: 10))
+        model.liveChanged()
+        await model.headRead?.value
+        #expect(backend.firstPageReads == 1, "a chat older than the newest page read the newest page")
+        backend.pages[nil] = AgentChatPage(chats: [Self.chat("Y", status: "running", updated: 9000), Self.chat("c0"), Self.chat("c1")],
+                                           nextCursor: "p2")
+        backend.tell(Self.live("Y", status: "running", updated: 9000))
+        model.liveChanged()
+        await model.headRead?.value
+        #expect(model.chats.first?.id == "Y", "the older chat resumed on the Mac never showed")
+        #expect(model.chats.first?.status == "running")
+        #expect(backend.firstPageReads == 2)
+    }
+
+    /// #72478 review, Med: a backfill batch naming many older chats (a cold connect, readRest)
+    /// costs no read of the newest page.
+    @Test func aBackfillOfOlderChatsReadsNothing() async {
+        let (model, backend) = await Self.loaded()
+        for n in 0..<500 { backend.tell(Self.live("old\(n)", status: "idle", updated: 900 - Double(n))) }
+        model.liveChanged()
+        await model.headRead?.value
+        #expect(backend.firstPageReads == 1, "a backfill of older chats read the newest page \(backend.firstPageReads - 1) times")
+        #expect(model.chats.map(\.id) == ["c0", "c1", "c2"])
+    }
+
+    /// #72478 review, Med: a read of the newest page for a new chat puts only that chat on top. A
+    /// listed chat that started working (patched in place earlier) keeps its place, so no row the
+    /// reader sees moves for it and the list counts one new chat, not every chat that changed.
+    @Test func aLiveHeadReadMovesNoListedRow() async {
+        let (model, backend) = await Self.loaded()
+        backend.tell(Self.live("c2", status: "running", updated: 4000))
+        model.liveChanged()
+        backend.pages[nil] = AgentChatPage(chats: [Self.chat("new", status: "running", updated: 5000),
+                                                   Self.chat("c2", status: "running", updated: 4000), Self.chat("c0")],
+                                           nextCursor: "p2")
+        backend.tell(Self.live("new", status: "running", updated: 5000))
+        model.liveChanged()
+        await model.headRead?.value
+        #expect(model.chats.map(\.id) == ["new", "c0", "c1", "c2"], "a live read re-sorted the rows listed")
+        #expect(model.chats[3].status == "running")
+    }
+
+    /// #72478 review, Low: a chat told while the older page holding it is read takes the told state
+    /// once the page lands, not the page's older one.
+    @Test func aChatToldWhileItsOlderPageLoadsTakesItsState() async throws {
+        let (model, backend) = await Self.loaded()
+        backend.pages["p2"] = AgentChatPage(chats: [Self.chat("c3", updated: 800)], nextCursor: nil)
+        backend.holdsOlderPage = true
+        let loading = Task { await model.loadMore() }
+        for _ in 0..<1000 where backend.olderGate == nil { await Task.yield() }
+        let gate = try #require(backend.olderGate)
+        backend.tell(Self.live("c3", status: "waiting", updated: 900))
+        model.liveChanged()
+        gate.resume()
+        await loading.value
+        await model.headRead?.value
+        #expect(model.chats.map(\.id) == ["c0", "c1", "c2", "c3"])
+        #expect(model.chats[3].status == "waiting", "the chat kept the older page's state")
     }
 }
 #endif
