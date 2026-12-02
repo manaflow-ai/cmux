@@ -53,6 +53,8 @@
 #               A filter naming TickHarnessCellsTests also sets
 #               CMUX_TICK_HARNESS=1, the suite's opt-in (it allocates and
 #               runs for seconds, so the kit's full run skips it)
+#               only=CmuxMobileAgentChatTests/ChatMathScrollFrameTests as the one filter
+#               sets CMUX_CHATMATH_FRAME_BUDGET=1 (its frame budgets hold only alone)
 #             ui=SUITE[,SUITE...]   also run those CmuxMobileAppUITests suites
 #               against the app in config= (below); with ui= and no only=, the kit run is skipped.
 #               A suite named *ColdUITests or *ColdLiveUITests runs each of its test*Cold methods
@@ -525,7 +527,12 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
           kit_only+=("-only-testing:$item")
           [[ "$item" == */TickHarnessCellsTests* ]] && kit_env+=(TEST_RUNNER_CMUX_TICK_HARNESS=1)
           [[ "$item" == */Resume*BenchTests* ]] && kit_env+=(TEST_RUNNER_CMUX_RESUME_LIVE_BENCH=1)
-        done ;;
+        done
+        # ChatMathScrollFrameTests charges a frame with the main thread's whole CPU time: its frame budget means
+        # something only when no other suite shares that thread, so it is checked only when it is the one filter (#72506).
+        if (( ${#items[@]} == 1 )) && [[ "${items[0]}" == CmuxMobileAgentChatTests/ChatMathScrollFrameTests* ]]; then
+          kit_env+=(TEST_RUNNER_CMUX_CHATMATH_FRAME_BUDGET=1)
+        fi ;;
       ui=?*)
         IFS=',' read -r -a items <<< "${sel#ui=}"
         for item in "${items[@]}"; do
