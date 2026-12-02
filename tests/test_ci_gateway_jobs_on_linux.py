@@ -26,6 +26,7 @@ LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux
 
 GATEWAY_MAC = frozenset({
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
+    "cmux-next-cef-shim-compile.yml#shim-compile-fleet",  # #68742, compile the CEF shim on the build fleet
     "cmux-next-head-compile.yml#compile",
     "cmux-next-ios-energy-nightly.yml#bench",
     "cmux-next-ios-keyboard-motion.yml#bench",
@@ -74,6 +75,10 @@ GATEWAY_MAC = frozenset({
     "nightly-pr-build.yml#swift-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
     "cmux-next.yml#release-compile-fleet",
+    # Existing NEXT push and DEV fleet clients use the same gateway route (#72420).
+    "cmux-next.yml#daemon-test-fleet",
+    "cmux-next.yml#dev-release-fleet",
+    "cmux-next.yml#swift-test-fleet",
 })
 
 MOVED = {
