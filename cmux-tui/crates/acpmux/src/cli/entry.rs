@@ -255,7 +255,10 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
         // Only a worker parks: a stall capture tells the workers from the blocking pool's threads,
         // which carry the same name, and a park is the stall watch's beat (`daemon/runtime_stall.rs`).
         builder.on_thread_park(crate::daemon::runtime_stall::parked);
-        builder.on_thread_unpark(crate::daemon::runtime_stall::unparked);
+        builder.on_thread_unpark(|| {
+            crate::daemon::runtime_stall::unparked();
+            crate::gauges::runtime_unparked();
+        });
     }
     if let Some(workers) = workers {
         builder.worker_threads(workers);

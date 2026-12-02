@@ -32,7 +32,9 @@ run_case() { # <name> [flag files...]
   local stub="$TMP/$1"; mkdir -p "$stub"; shift
   local f; for f in "$@"; do touch "$stub/$f"; done
   status=0
-  out=$(PATH="$TMP/bin:$PATH" STUB="$stub" GITHUB_REPOSITORY=o/r CMUX_TUI_PIN_SCRIPT="$TMP/pin.sh" \
+  # The job token the nightly step passes (GH_TOKEN: github.token), set here so the runner's own environment
+  # (a checks job has no GH_TOKEN; request-tree-publish.sh skips an empty token) never decides a case.
+  out=$(PATH="$TMP/bin:$PATH" STUB="$stub" GITHUB_REPOSITORY=o/r CMUX_TUI_PIN_SCRIPT="$TMP/pin.sh" GH_TOKEN=job GH_TOKEN_SPARES= \
     CMUX_TUI_TREE_REQUEST_GRACE_SECONDS=1 CMUX_TUI_TREE_REQUEST_POLL_SECONDS=1 \
     bash "$ROOT/scripts/cmux-next/request-tree-publish.sh" "$key" "$commit" 2>&1) || status=$?
   dispatched=$(cat "$stub/dispatched" 2>/dev/null || true)

@@ -41,7 +41,7 @@ extension WindowController {
     var prewarmHooks: WorkspacePrewarmer<WorkspaceContentController>.Hooks {
         .init(shown: { [weak self] in self?.state.workspaceID }, parked: { [weak self] in self?.parked[$0] },
               order: { [weak self] in self?.sidebar.container.sidebarView.workspaceListOrder.map(\.rawValue) ?? [] },
-              budget: { [weak self] in WorkspacePrewarmBudget(pressure: self?.services.cache.hibernation?.pressure ?? .normal, lowPower: LowPowerMode.system.isEnabled, physicalBytes: ProcessInfo.processInfo.physicalMemory) },
+              budget: { [weak self] in WorkspacePrewarmBudget(pressure: self?.services.memoryPressure.levelForWarming() ?? .normal, lowPower: LowPowerMode.system.isEnabled, physicalBytes: ProcessInfo.processInfo.physicalMemory) }, // the app's level, read again while not normal
               build: { [weak self] id in
                   guard let self, let (workspace, daemon) = services.machines.workspace(id: id) else { return nil }
                   let view = WorkspaceContentController(workspace: workspace, daemon: daemon, services: services, state: state, parked: true, parentThemeScope: themeScope)
