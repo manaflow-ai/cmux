@@ -144,7 +144,7 @@ public final class DaemonStore: StateResourceQueries {
     /// Bookmark and conversation events (not in the tree snapshot), on the main actor.
     @ObservationIgnored public let sideEvents = DaemonSideEvents()
     /// The workspace set (`listID`s) last reported to `onWorkspaceListChanged`.
-    @ObservationIgnored var notifiedWorkspaceList: Set<String>?
+    @ObservationIgnored var notifiedWorkspaceList: Set<WorkspaceModel.ListID>?
     /// Bumped by every sidebar flattening (`recomputeSidebar`, which every
     /// structural change runs): while it stays, the workspace set is the one
     /// last checked, so `workspaceListMayHaveChanged` skips its O(n) set
