@@ -25,6 +25,12 @@
 //! - `{"id", "cmd": "projection.files", "name", "paths_bytes"}`, then that many bytes of upper
 //!   paths, one per line: answered `{"id", "ok": true, "data": {}}`, then each file as
 //!   `cmux_projection::layer::send_files` writes it;
+//! - `{"id", "cmd": "projection.bases", "name", "paths_bytes"}`, then that many bytes of paths,
+//!   one per line: answered `{"id", "ok": true, "data": {"paths", "held"}}`, then 33 bytes a
+//!   path: 1 and the SHA-256 of the bytes this machine holds of the Mac's file there (what its
+//!   edit started from, `Overlay::base_digest`), or 0 and zeros when it holds none or the folder
+//!   is not mounted. Bring Back asks it for files whose change time moved on the Mac while their
+//!   size and modification time stayed, and to verify three-way git merge bases;
 //! - `{"id", "cmd": "projection.brought_back", "name", "mark"}`, once the Mac applied it all
 //!   (RFD 0007: "brought back at the mark it read (`projection.brought_back`), and it is
 //!   freed"): the record says so, the projection is unmounted and its state (upper layer,
@@ -138,6 +144,7 @@ pub const SERVE: &str = "projection.serve";
 /// Bring Back's dials (module docs).
 pub const LAYER: &str = "projection.layer";
 pub const FILES: &str = "projection.files";
+pub const BASES: &str = "projection.bases";
 pub const DROP: &str = "projection.drop";
 /// Bring Back carried the upper layer, as it was at a mark, to the Mac: free it.
 pub const BROUGHT_BACK: &str = "projection.brought_back";
@@ -417,7 +424,7 @@ pub fn frame_command(line: &str) -> Option<&'static str> {
     let cmd = object.get("cmd")?.as_str()?;
     [SERVE, LAYER, FILES, DROP, BROUGHT_BACK, RELEASE, DETACH, PIN, UNPIN, PINS, WARM, UNSYNCED]
         .into_iter()
-        .chain([SYNC_STATUS])
+        .chain([SYNC_STATUS, BASES])
         .find(|known| *known == cmd)
 }
 
@@ -788,19 +795,13 @@ fn way_back_answer(
             Ok((unsynced(&state, line.prune).map_err(|error| io(&error))?, WayBackBody::None))
         }
         FILES => {
-            if line.paths_bytes > MAX_PATHS_BYTES {
-                return Err(("projection.too_large", "too many paths".into()));
-            }
-            let mut raw = Vec::new();
-            reader.take(line.paths_bytes).read_to_end(&mut raw).map_err(|error| io(&error))?;
-            if raw.len() as u64 != line.paths_bytes {
-                return Err(("projection.io", "the dial ended inside the paths".into()));
-            }
-            let text = String::from_utf8(raw)
-                .map_err(|_| ("projection.params_invalid", "paths are not UTF-8".to_owned()))?;
-            let paths: Vec<String> =
-                text.lines().filter(|path| !path.is_empty()).map(str::to_owned).collect();
+            let paths = sent_paths(&line, reader)?;
             Ok((json!({}), WayBackBody::Files(state, paths)))
+        }
+        BASES => {
+            let paths = sent_paths(&line, reader)?;
+            let (held, body) = bases(&line.name, &paths);
+            Ok((json!({"paths": paths.len(), "held": held}), WayBackBody::Bytes(body)))
         }
         BROUGHT_BACK | RELEASE => Ok((free(cmd, &line, &state)?, WayBackBody::None)),
         DETACH => Ok((detach(&line, &state)?, WayBackBody::None)),
@@ -819,6 +820,43 @@ fn way_back_answer(
             Ok((json!({"dropped": dropped}), WayBackBody::None))
         }
     }
+}
+
+/// The paths a [`FILES`] or [`BASES`] dial sends after its line, one per line.
+fn sent_paths(line: &WayBackLine, reader: &mut impl Read) -> Result<Vec<String>, Refusal> {
+    if line.paths_bytes > MAX_PATHS_BYTES {
+        return Err(("projection.too_large", "too many paths".into()));
+    }
+    let mut raw = Vec::new();
+    reader
+        .take(line.paths_bytes)
+        .read_to_end(&mut raw)
+        .map_err(|error| ("projection.io", error.to_string()))?;
+    if raw.len() as u64 != line.paths_bytes {
+        return Err(("projection.io", "the dial ended inside the paths".into()));
+    }
+    let text = String::from_utf8(raw)
+        .map_err(|_| ("projection.params_invalid", "paths are not UTF-8".to_owned()))?;
+    Ok(text.lines().filter(|path| !path.is_empty()).map(str::to_owned).collect())
+}
+
+/// [`BASES`]'s body for projection `name` (module docs), and how many of `paths` it holds.
+fn bases(name: &str, paths: &[String]) -> (usize, Vec<u8>) {
+    let projected = projections().lock().unwrap_or_else(PoisonError::into_inner).get(name).cloned();
+    let overlay = projected.as_ref().and_then(|projected| projected.pins());
+    let mut body = Vec::with_capacity(paths.len().saturating_mul(33));
+    let mut held = 0usize;
+    for path in paths {
+        match overlay.and_then(|overlay| overlay.base_digest(path)) {
+            Some(digest) => {
+                held = held.saturating_add(1);
+                body.push(1);
+                body.extend_from_slice(&digest);
+            }
+            None => body.extend_from_slice(&[0u8; 33]),
+        }
+    }
+    (held, body)
 }
 
 /// The most pruned folders [`UNSYNCED`]'s answer names.

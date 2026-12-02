@@ -488,7 +488,7 @@ fn plan_alone(files: usize) -> Value {
         let mac: BTreeMap<String, MacStat> = touched
             .into_iter()
             .map(|path| {
-                (path, MacStat { kind: Kind::File, size: 10, mode: 0o644, mtime_ns: 1, link: None })
+                (path, MacStat { kind: Kind::File, size: 10, mode: 0o644, mtime_ns: 1, link: None, touched: false })
             })
             .collect();
         let plan = way_back::plan(&manifest, &upper, &[], &mac, &|path: &str| path.to_lowercase());
@@ -565,5 +565,200 @@ fn an_agent_touching_many_files_comes_back_without_its_build_tree() {
     });
     println!("MANY-FILES {row}");
     let _ = name;
+    stop(&state, &remote);
+}
+
+fn rewrite_keeping_mtime(path: &Path, text: &str) {
+    let before = std::fs::metadata(path).unwrap();
+    let mtime = before.modified().unwrap();
+    assert_eq!(before.len() as usize, text.len(), "test helper requires matching byte length");
+    let file = std::fs::OpenOptions::new().write(true).truncate(true).open(path).unwrap();
+    (&file).write_all(text.as_bytes()).unwrap();
+    file.set_modified(mtime).unwrap();
+}
+
+#[test]
+fn mac_edit_keeping_size_and_mtime_is_never_overwritten_or_deleted_on_bring_back() {
+    if !fuse_here() {
+        eprintln!("skipping: no FUSE here");
+        return;
+    }
+    let w = world(20);
+    let state = w.base.join("state");
+    past_the_limits(&w.local);
+    let key = "b0ac0004-0b0a-4908-8706-050403020103";
+    let (remote, _) = start_chat(&state, &w.socket, &w.local, &w.home.join("work"), true, key);
+
+    // 1. Cloud reads first (caches base), then Mac edits keeping exact size+mtime, then Cloud edits.
+    let f10 = "notes/d0000/f000010.md";
+    assert_eq!(std::fs::read_to_string(remote.join(f10)).unwrap(), "note 10\n");
+    rewrite_keeping_mtime(&w.local.join(f10), "MAC! 10\n");
+    write(&remote.join(f10), "cloud edit 10\n");
+
+    // 2. Cloud overwrites directly without reading (no cached base), Mac edits keeping size+mtime.
+    let f11 = "notes/d0000/f000011.md";
+    write(&remote.join(f11), "cloud direct 11\n");
+    rewrite_keeping_mtime(&w.local.join(f11), "MAC! 11\n");
+
+    // 3. Mac edits keeping size+mtime, Cloud deletes the file.
+    let f12 = "notes/d0000/f000012.md";
+    assert_eq!(std::fs::read_to_string(remote.join(f12)).unwrap(), "note 12\n");
+    rewrite_keeping_mtime(&w.local.join(f12), "MAC! 12\n");
+    std::fs::remove_file(remote.join(f12)).unwrap();
+
+    // 4. Mac touches metadata (ctime moves) without changing bytes, Cloud reads then edits.
+    // Must NOT be a false-positive conflict: Cloud's edit lands cleanly.
+    let f13 = "notes/d0000/f000013.md";
+    assert_eq!(std::fs::read_to_string(remote.join(f13)).unwrap(), "note 13\n");
+    std::fs::set_permissions(w.local.join(f13), std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::set_permissions(w.local.join(f13), std::fs::Permissions::from_mode(0o644)).unwrap();
+    write(&remote.join(f13), "cloud only 13\n");
+
+    // 5. Mac edits keeping size+mtime BEFORE Cloud writes (bulk copy may have already cached
+    // the original base bytes, or not): neither side may be lost.
+    let f14 = "notes/d0000/f000014.md";
+    rewrite_keeping_mtime(&w.local.join(f14), "MAC! 14\n");
+    write(&remote.join(f14), "cloud edit 14\n");
+
+    let (answer, _) = bring_back(&state, &w.socket, &w.local, &remote);
+    assert_eq!(answer["ok"], true, "{answer}");
+    let read = |p: &str| std::fs::read_to_string(w.local.join(p)).ok();
+
+    assert_eq!(read(f10).as_deref(), Some("MAC! 10\n"), "Mac edit (order 1) must not be lost");
+    assert_eq!(
+        read("notes/d0000/f000010.md.cmux-sync-conflict").as_deref(),
+        Some("cloud edit 10\n"),
+        "Cloud edit (order 1) must be kept beside"
+    );
+    assert_eq!(read(f11).as_deref(), Some("MAC! 11\n"), "Mac edit (order 2) must not be lost");
+    assert_eq!(
+        read("notes/d0000/f000011.md.cmux-sync-conflict").as_deref(),
+        Some("cloud direct 11\n"),
+        "Cloud edit (order 2) must be kept beside"
+    );
+    assert_eq!(read(f12).as_deref(), Some("MAC! 12\n"), "Mac edit (order 3) must not be deleted");
+    assert_eq!(read(f13).as_deref(), Some("cloud only 13\n"), "unchanged-bytes touch should apply");
+    assert_eq!(read("notes/d0000/f000013.md.cmux-sync-conflict"), None);
+    assert_eq!(read(f14).as_deref(), Some("MAC! 14\n"), "Mac edit (order 5) must not be lost");
+    assert_eq!(
+        read("notes/d0000/f000014.md.cmux-sync-conflict").as_deref(),
+        Some("cloud edit 14\n"),
+        "Cloud edit (order 5) must be kept beside"
+    );
+    stop(&state, &remote);
+}
+
+#[test]
+fn every_order_of_mac_and_cloud_edits_preserves_both_sides() {
+    if !fuse_here() {
+        eprintln!("skipping: no FUSE here");
+        return;
+    }
+    let w = world(20);
+    let state = w.base.join("state");
+    past_the_limits(&w.local);
+
+    // Pre-move dirty git file: line 1 edited on Mac BEFORE Move to Cloud (uncommitted).
+    let dirty_git = "app/src/m04.rs";
+    write(&w.local.join(dirty_git), "// pre-move dirty\nfn f4() {}\n// tail\n");
+
+    let key = "b0ac0005-0b0a-4908-8706-050403020104";
+    let (remote, _) = start_chat(&state, &w.socket, &w.local, &w.home.join("work"), true, key);
+
+    // A. Mac edits first -> Cloud edits (different size/mtime).
+    let fa = "notes/d0000/f000001.md";
+    write(&w.local.join(fa), "mac first edit\n");
+    write(&remote.join(fa), "cloud second edit\n");
+
+    // B. Cloud edits first -> Mac edits (different size/mtime).
+    let fb = "notes/d0000/f000002.md";
+    write(&remote.join(fb), "cloud first edit\n");
+    write(&w.local.join(fb), "mac second edit\n");
+
+    // C. Mac edits first -> Cloud deletes.
+    let fc = "notes/d0000/f000003.md";
+    write(&w.local.join(fc), "mac edit before cloud delete\n");
+    std::fs::remove_file(remote.join(fc)).unwrap();
+
+    // D. Cloud deletes first -> Mac edits.
+    let fd = "notes/d0000/f000004.md";
+    std::fs::remove_file(remote.join(fd)).unwrap();
+    write(&w.local.join(fd), "mac edit after cloud delete\n");
+
+    // E. Mac deletes -> Cloud edits.
+    let fe = "notes/d0000/f000005.md";
+    std::fs::remove_file(w.local.join(fe)).unwrap();
+    write(&remote.join(fe), "cloud edit after mac delete\n");
+
+    // F. Cloud edits -> Mac deletes.
+    let ff = "notes/d0000/f000006.md";
+    write(&remote.join(ff), "cloud edit before mac delete\n");
+    std::fs::remove_file(w.local.join(ff)).unwrap();
+
+    // G. Both create the same new path (Mac first, then Cloud; and Cloud first, then Mac).
+    let fg1 = "notes/d0000/both_mac_first.md";
+    write(&w.local.join(fg1), "mac new 1\n");
+    write(&remote.join(fg1), "cloud new 1\n");
+
+    let fg2 = "notes/d0000/both_cloud_first.md";
+    write(&remote.join(fg2), "cloud new 2\n");
+    write(&w.local.join(fg2), "mac new 2\n");
+
+    // H. Pre-move dirty git file: Mac reverts line 1 to HEAD while Cloud edits line 3.
+    // HEAD is NOT the projection's base, so Bring Back must NOT 3-way merge against HEAD
+    // and silently restore `// pre-move dirty` over Mac's revert!
+    assert_eq!(
+        std::fs::read_to_string(remote.join(dirty_git)).unwrap(),
+        "// pre-move dirty\nfn f4() {}\n// tail\n"
+    );
+    write(&w.local.join(dirty_git), "fn f4() {}\n");
+    write(&remote.join(dirty_git), "// pre-move dirty\nfn f4() {}\n// tail cloud\n");
+
+    // I. Clean git file: Mac edits line 1 FIRST, Cloud edits line 5 SECOND -> clean 3-way merge.
+    let fi = "app/src/long.rs";
+    write(&w.local.join(fi), "// one, mac\n// two\n// three\n// four\n// five\n");
+    write(&remote.join(fi), "// one\n// two\n// three\n// four\n// five, cloud\n");
+
+    let (answer, _) = bring_back(&state, &w.socket, &w.local, &remote);
+    assert_eq!(answer["ok"], true, "{answer}");
+    let read = |p: &str| std::fs::read_to_string(w.local.join(p)).ok();
+
+    assert_eq!(read(fa).as_deref(), Some("mac first edit\n"));
+    assert_eq!(read("notes/d0000/f000001.md.cmux-sync-conflict").as_deref(), Some("cloud second edit\n"));
+
+    assert_eq!(read(fb).as_deref(), Some("mac second edit\n"));
+    assert_eq!(read("notes/d0000/f000002.md.cmux-sync-conflict").as_deref(), Some("cloud first edit\n"));
+
+    assert_eq!(read(fc).as_deref(), Some("mac edit before cloud delete\n"));
+    assert_eq!(read(fd).as_deref(), Some("mac edit after cloud delete\n"));
+
+    assert_eq!(read(fe), None);
+    assert_eq!(read("notes/d0000/f000005.md.cmux-sync-conflict").as_deref(), Some("cloud edit after mac delete\n"));
+
+    assert_eq!(read(ff), None);
+    assert_eq!(read("notes/d0000/f000006.md.cmux-sync-conflict").as_deref(), Some("cloud edit before mac delete\n"));
+
+    assert_eq!(read(fg1).as_deref(), Some("mac new 1\n"));
+    assert_eq!(read("notes/d0000/both_mac_first.md.cmux-sync-conflict").as_deref(), Some("cloud new 1\n"));
+
+    assert_eq!(read(fg2).as_deref(), Some("mac new 2\n"));
+    assert_eq!(read("notes/d0000/both_cloud_first.md.cmux-sync-conflict").as_deref(), Some("cloud new 2\n"));
+
+    assert_eq!(
+        read(dirty_git).as_deref(),
+        Some("fn f4() {}\n"),
+        "Mac's revert of pre-move dirty git file must not be overwritten by stale HEAD 3-way merge"
+    );
+    assert_eq!(
+        read("app/src/m04.rs.cmux-sync-conflict").as_deref(),
+        Some("// pre-move dirty\nfn f4() {}\n// tail cloud\n"),
+        "Cloud's edit of pre-move dirty git file must be preserved beside"
+    );
+
+    assert_eq!(
+        read(fi).as_deref(),
+        Some("// one, mac\n// two\n// three\n// four\n// five, cloud\n"),
+        "Clean git file edited on different lines should still 3-way merge cleanly"
+    );
     stop(&state, &remote);
 }
