@@ -108,10 +108,18 @@ extension AgentPaneCloudStart {
                                           details: nil, retryable: false, origin: "native")
         }
         guard case .setup(let family, let model) = choice else { return nil }
-        if family == "codex" { return nil }
+        if allowsCodexDeviceLogin(for: choice) { return nil }
         // A project needs the planner's sized destination before Settings can sign in on it.
         if family == "claude", !home { return nil }
         return Self.cloudSetupReply(family: family, model: model, machine: machine)
+    }
+
+    public func allowsCodexDeviceLogin(for choice: CloudSetup.Choice) -> Bool {
+        guard CloudSetup.family(of: harness) == "codex" else { return false }
+        switch choice {
+        case .setup(family: "codex", model: _), .fallback: return true
+        default: return false
+        }
     }
 
     private static func cloudSetupReply(family: String, model: String?, machine: String? = nil) -> [String: Any] {
