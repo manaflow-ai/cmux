@@ -51,3 +51,9 @@ env -u BUN_OPTIONS bun apps/cmux-bridge/src/cli.ts enable     # on (CMUX_CLOUD_V
 env -u BUN_OPTIONS bun apps/cmux-bridge/src/cli.ts disable    # off
 CMUX_ACPMUX_BIN=<app>/Contents/Resources/bin/acpmux bun test test/cmux-daemon.test.ts   # through a real agent daemon
 ```
+
+A machine agent that starts from an image (`apps/machine/src/boot.ts`) takes `CLOUD_TS_BOOT_FILE` instead of
+the machine id, token and control URL: it warms its harnesses, waits for that file and dials when it arrives.
+`CLOUD_TS_INSTANCE_PROBE` (a command printing the host's instance id) keeps a clone from dialing as its source,
+and `CLOUD_TS_PID_FILE` lets the host signal `SIGUSR1` to close the link before a pause. Real machines:
+`server/control/src/drivers/` (driver, conformance suite), `server/image/` (image build), `server/bench/`.
