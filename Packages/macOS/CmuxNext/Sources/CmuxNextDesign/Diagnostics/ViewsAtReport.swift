@@ -7,7 +7,8 @@ public import AppKit
 /// the wrong thing (a zoomed pane that stayed dark at its old left edge): which view and layer is on top there, and
 /// whether a move or a mask is still on it. Plain Foundation values (the App's route makes them the socket's JSON).
 @MainActor
-public enum ViewsAtReport {
+public struct ViewsAtReport {
+    public init() {}
     public static func report(in window: NSWindow, x: Double, y: Double) -> [String: Any] {
         guard let root = window.contentView else { return ["error": "no window"] }
         let point = NSPoint(x: x, y: window.frame.height - y)
