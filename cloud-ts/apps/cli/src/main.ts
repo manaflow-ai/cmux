@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
-import { CloudClient } from "../../../packages/client/src/index.ts";
+import { CloudClient, CloudError } from "../../../packages/client/src/index.ts";
 import { EXIT, OpError, Ops, toOpError } from "../../../packages/client/src/ops.ts";
-import { type FlagSpec, integer, type Parsed, parseArgs, seconds, usage } from "./args.ts";
+import { type FlagSpec, integer, MULTI_SEP, type Parsed, parseArgs, seconds, usage } from "./args.ts";
 import { clearLogin, lastChat, type Resolved, resolve, saveLogin, setLastChat } from "./config.ts";
 
 // The cloud-ts CLI: every verb is one Ops function (packages/client/src/ops.ts), the same one
@@ -53,6 +53,77 @@ async function text(v: string): Promise<string> {
   return v === "-" ? (await Bun.stdin.text()).trimEnd() : v;
 }
 
+const firstLine = (s: string) => s.split("\n")[0]!.trim();
+/** A secret from a file (never from an argument, which other processes can read). */
+const secretFile = async (path: string | undefined) => (path === undefined ? undefined : firstLine(await Bun.file(path).text()));
+
+// Some calls need the person and not a token acting for them (a new team, a new token, approving
+// a sign-in). `--email` with a password signs in for that one command and signs out again.
+const PERSON: FlagSpec = { email: "s", "password-stdin": "b", "password-file": "s" };
+
+async function password(c: Ctx): Promise<string> {
+  const file = await secretFile(str(c.flags["password-file"]));
+  const pw = file ?? (c.flags["password-stdin"] ? firstLine(await Bun.stdin.text()) : process.env.CLOUD_TS_PASSWORD);
+  if (!pw) throw usage("pass the password with --password-stdin, --password-file PATH or CLOUD_TS_PASSWORD");
+  return pw;
+}
+
+async function session(c: Ctx, o: { signup?: boolean; name?: string } = {}) {
+  const { passwordSession } = await import("../../../packages/client/src/auth.ts");
+  try {
+    return await passwordSession({ baseUrl: c.cfg.url, email: String(c.flags.email), password: await password(c), ...o });
+  } catch (e) {
+    if (e instanceof CloudError && e.status === 401) throw new OpError("auth.wrong_password", e.message, EXIT.auth);
+    if (e instanceof CloudError && e.status === 404) throw new OpError("server.unavailable", `${c.cfg.url} has no accounts`, EXIT.unavailable);
+    throw e;
+  }
+}
+
+/** Runs `fn` as the person when `--email` is given (in `--team`, when named), else with the saved token. */
+async function asPerson<T>(c: Ctx, fn: (ops: Ops) => Promise<T>): Promise<T> {
+  if (!c.flags.email) return fn(c.ops);
+  const s = await session(c);
+  try {
+    const team = str(c.flags.team);
+    const teamId = team ? (await new Ops(s.client()).team(team)).team_id : undefined;
+    return await fn(new Ops(s.client(teamId)));
+  } finally {
+    await s.end();
+  }
+}
+
+/** A sign-in with a password: the session approves a device code of its own, which yields the API token to save. */
+async function passwordLogin(c: Ctx, o: { signup?: boolean; name?: string } = {}): Promise<string> {
+  const s = await session(c, o);
+  try {
+    const person = new Ops(s.client());
+    const team = str(c.flags.team);
+    const teamId = team ? (await person.team(team)).team_id : undefined;
+    const anon = new Ops(new CloudClient({ baseUrl: c.cfg.url }));
+    const start = await anon.loginStart();
+    await person.loginApprove({ user_code: start.userCode, team: teamId });
+    const got = await anon.loginPoll(start.deviceCode);
+    if (!got) throw new OpError("login.failed", "the server did not hand out a token");
+    return got.token;
+  } finally {
+    await s.end();
+  }
+}
+
+/** `--env K=V` (repeatable) as an object. */
+function envVars(v: string | boolean | undefined): Record<string, string> | undefined {
+  if (typeof v !== "string") return undefined;
+  const out: Record<string, string> = {};
+  for (const kv of v.split(MULTI_SEP)) {
+    const i = kv.indexOf("=");
+    if (i <= 0) throw usage(`--env takes NAME=VALUE, not ${kv}`);
+    out[kv.slice(0, i)] = kv.slice(i + 1);
+  }
+  return out;
+}
+
+const when = (ms: unknown) => (typeof ms === "number" ? new Date(ms).toISOString().slice(0, 19).replace("T", " ") : "-");
+
 /** Streams the reply to stdout as it arrives (text mode); the newline that ends it comes from `replyText`. */
 const stream = (c: Ctx) => (c.json ? undefined : (s: string) => void process.stdout.write(s));
 
@@ -103,6 +174,9 @@ const chatStart: Cmd = {
     repo: "s",
     ref: "s",
     environment: "s",
+    env: "=environment",
+    "git-token-file": "s",
+    "github-token-file": "s",
     "chat-name": "s",
     project: "s",
     "no-pool": "b",
@@ -126,6 +200,8 @@ const chatStart: Cmd = {
       repo: str(f.repo),
       ref: str(f.ref),
       environment: str(f.environment),
+      git_token: await secretFile(str(f["git-token-file"])),
+      github_token: await secretFile(str(f["github-token-file"])),
       title: str(f["chat-name"]),
       project: str(f.project),
       use_pool: f["no-pool"] ? false : undefined,
@@ -224,6 +300,25 @@ const chat: Record<string, Cmd> = {
     },
     text: (r) => `answered ${r.request_id} with ${r.option_id}`,
   },
+  cd: {
+    spec: { repo: "s", ref: "s", prompt: "s", p: "=prompt", update: "b", "git-token-file": "s" },
+    async run(c) {
+      const repo = str(c.flags.repo) ?? c.pos.at(-1);
+      if (!repo) throw usage("usage: cloud-ts chat cd [THREAD|last] REPO [--ref REF] [--prompt TEXT] [--update]");
+      const thread = threadSel(c, c.pos.length > (c.flags.repo ? 0 : 1) ? c.pos[0] : undefined);
+      const r = await c.ops.chatCd({
+        thread,
+        repo,
+        ref: str(c.flags.ref),
+        prompt: str(c.flags.prompt),
+        update: c.flags.update ? true : undefined,
+        git_token: await secretFile(str(c.flags["git-token-file"])),
+      });
+      setLastChat(c.cfg.url, r.thread_id);
+      return r;
+    },
+    text: (r) => `${r.cwd}  ${String(r.head).slice(0, 12)}${r.branch ? `  ${r.branch}` : ""}${r.reused ? "  (reused)" : ""}`,
+  },
   ls: {
     spec: { limit: "s" },
     run: (c) => c.ops.chatList({ limit: c.flags.limit ? integer(String(c.flags.limit), "--limit") : undefined }),
@@ -248,9 +343,16 @@ const snapshot: Cmd = {
       if (!c.flags.yes) throw usage("deleting a snapshot needs --yes");
       return c.ops.snapshotDelete({ snapshot: id });
     }
-    return c.ops.machineSnapshot({ machine: machineSel(c, sub === "new" ? 1 : 0) });
+    return c.ops.machineSnapshot({ machine: machineSel(c, sub === "new" ? 1 : 0), name: str(c.flags.name) });
   },
-  text: (r) => (r.snapshot_id && !r.deleted ? String(r.snapshot_id) : Array.isArray(r.snapshots) ? table(r.snapshots as Result[], ["id", "machineId", "createdAt"]) : lines(r)),
+  text: (r) =>
+    Array.isArray(r.snapshots)
+      ? table((r.snapshots as Result[]).map((x) => ({ ...x, created: when(x.created_at) })), ["snapshot_id", "name", "machine_id", "size", "created"])
+      : r.deleted
+        ? `deleted ${r.snapshot_id}`
+        : r.new_machine
+          ? machineLine(r)
+          : String(r.snapshot_id),
 };
 
 const machine: Record<string, Cmd> = {
@@ -260,8 +362,11 @@ const machine: Record<string, Cmd> = {
     text: (r) => table(r.machines as Result[], ["name", "machine_id", "size", "state", "pooled"]),
   },
   new: {
-    spec: { size: "s", name: "s" },
-    run: (c) => c.ops.machineCreate({ size: str(c.flags.size), name: str(c.flags.name) ?? c.pos[0] }),
+    spec: { size: "s", name: "s", snapshot: "s" },
+    run: (c) =>
+      c.flags.snapshot
+        ? c.ops.snapshotRestore({ snapshot: String(c.flags.snapshot), size: str(c.flags.size), name: str(c.flags.name) ?? c.pos[0] })
+        : c.ops.machineCreate({ size: str(c.flags.size), name: str(c.flags.name) ?? c.pos[0] }),
     text: machineLine,
   },
   status: one((c) => c.ops.machineStatus({ machine: machineSel(c) })),
@@ -321,9 +426,13 @@ const machine: Record<string, Cmd> = {
     text: (r) => `ssh -p ${r.port} ${r.user}@${r.host}`,
   },
   resize: {
-    spec: { ...MACHINE, size: "s", disk: "s" },
-    run: (c) =>
-      c.ops.machineResize({ machine: machineSel(c), size: str(c.flags.size), disk_gib: c.flags.disk ? integer(String(c.flags.disk), "--disk") : undefined }),
+    spec: { ...MACHINE, size: "s" },
+    run: (c) => {
+      // `resize SIZE`, `resize NAME SIZE` or `resize [NAME] --size SIZE`.
+      const size = str(c.flags.size) ?? c.pos.at(-1);
+      const sel = str(c.flags.machine) ?? str(c.flags.target) ?? (c.pos.length > (c.flags.size ? 0 : 1) ? c.pos[0] : undefined);
+      return c.ops.machineResize({ machine: sel, size });
+    },
     text: machineLine,
   },
   rename: {
@@ -337,9 +446,23 @@ const machine: Record<string, Cmd> = {
     text: machineLine,
   },
   keep: {
-    spec: { ...MACHINE, off: "b" },
-    run: (c) => c.ops.machineKeep({ machine: machineSel(c), off: !!c.flags.off }),
-    text: (r) => `${r.name}  ${r.machine_id}  keep: ${r.keep}`,
+    spec: { ...MACHINE, off: "b", for: "s" },
+    run: (c) => c.ops.machineKeep({ machine: machineSel(c), off: !!c.flags.off, for_s: c.flags.for ? seconds(String(c.flags.for), "--for") : undefined }),
+    text: (r) => `${r.name}  ${r.machine_id}  keep: ${r.keep}${r.keep_until ? ` until ${when(r.keep_until)}` : ""}`,
+  },
+  ttl: {
+    spec: { ...MACHINE, off: "b", in: "s" },
+    async run(c) {
+      const v = c.flags.off ? "off" : (str(c.flags.in) ?? c.pos.at(-1));
+      if (v === undefined) throw usage("usage: cloud-ts machine ttl [NAME|ID] DURATION|off");
+      const sel = str(c.flags.machine) ?? str(c.flags.target) ?? (c.pos.length > (c.flags.in || c.flags.off ? 0 : 1) ? c.pos[0] : undefined);
+      return c.ops.machineTtl({ machine: sel, ttl_s: v === "off" ? null : seconds(v, "the time to live") });
+    },
+    text: (r) => `${r.name}  ${r.machine_id}  ${r.ttl_at ? `deleted at ${when(r.ttl_at)}` : "no time to live"}`,
+  },
+  spares: {
+    run: (c) => c.ops.spares(),
+    text: (r) => table(r.spares as Result[], ["size", "running", "warming", "paused", "want_paused"]),
   },
   "keep-warm": {
     spec: { ...MACHINE, for: "s", minutes: "s", off: "b" },
@@ -351,13 +474,23 @@ const machine: Record<string, Cmd> = {
     text: (r) => `${r.name}  ${r.machine_id}  idle_pause_ms: ${r.idle_pause_ms ?? "default"}`,
   },
   fork: {
-    spec: { ...MACHINE, name: "s" },
-    run: (c) => c.ops.machineFork({ machine: machineSel(c), name: str(c.flags.name) }),
+    spec: { ...MACHINE, name: "s", size: "s" },
+    run: (c) => c.ops.machineFork({ machine: machineSel(c), name: str(c.flags.name), size: str(c.flags.size) }),
     text: machineLine,
   },
   snapshot,
   snapshots: { ...snapshot, run: (c) => c.ops.snapshotList({ machine: machineSel(c) }) },
-  restore: { ...snapshot, run: (c) => snapshot.run({ ...c, pos: ["restore", ...c.pos] }) },
+  restore: {
+    spec: { ...MACHINE, snapshot: "s", "keep-original": "b" },
+    async run(c) {
+      // `restore SNAPSHOT`, `restore NAME SNAPSHOT` or `restore [NAME] --snapshot SNAPSHOT`.
+      const snap = str(c.flags.snapshot) ?? c.pos.at(-1);
+      if (!snap) throw usage("usage: cloud-ts machine restore [NAME|ID] SNAPSHOT [--keep-original]");
+      const sel = str(c.flags.machine) ?? str(c.flags.target) ?? (c.pos.length > (c.flags.snapshot ? 0 : 1) ? c.pos[0] : undefined);
+      return c.ops.machineRestore({ machine: sel, snapshot: snap, keep_original: !!c.flags["keep-original"] });
+    },
+    text: (r) => `${machineLine(r)}  (from ${r.restored_from}${r.replaced ? `, replaced ${r.replaced}` : ""})`,
+  },
 };
 const MACHINE_ALIAS: Record<string, string> = {
   list: "ls",
@@ -372,61 +505,284 @@ const MACHINE_ALIAS: Record<string, string> = {
   attach: "shell",
 };
 
+const whoLine = (r: Result) => `${r.email ?? r.user_id} (team ${r.team_name ?? r.team_id}, ${r.role}) on ${r.server}`;
+
 const top: Record<string, Cmd> = {
   whoami: {
     run: async (c) => ({ ...(await c.ops.whoami()), token: c.cfg.tokenSource }),
-    text: (r) => (r.signed_in ? `${r.user_id} (team ${r.team_id}, ${r.role}) on ${r.server}` : `not signed in to ${r.server}`),
+    text: (r) => (r.signed_in ? whoLine(r) : `not signed in to ${r.server}`),
   },
   login: {
-    spec: { "token-stdin": "b", "no-browser": "b", timeout: "s" },
+    spec: { ...PERSON, "token-stdin": "b", "no-browser": "b", timeout: "s", device: "b", team: "s", approve: "s" },
     async run(c) {
       const url = c.cfg.url;
       const check = async (token: string | undefined) => new Ops(new CloudClient({ baseUrl: url, token })).whoami();
-      let token = c.flags["token-stdin"] ? (await Bun.stdin.text()).split("\n")[0]!.trim() : c.cfg.tokenSource === "flag" ? c.cfg.token : undefined;
+      if (c.flags.approve) {
+        // Approve a code another terminal (or machine) shows: the person signs in here for this one call.
+        if (!c.flags.email) throw usage("usage: cloud-ts login --approve CODE --email EMAIL --password-stdin [--team TEAM]");
+        return asPerson(c, (person) => person.loginApprove({ user_code: String(c.flags.approve) }));
+      }
+      let token = c.flags["token-stdin"] ? firstLine(await Bun.stdin.text()) : c.cfg.tokenSource === "flag" ? c.cfg.token : undefined;
+      let method = "token";
+      if (!token && c.flags.email) {
+        token = await passwordLogin(c);
+        method = "password";
+      }
       if (!token) {
+        // A server that takes anyone (a local one with no token set) needs no sign-in; --device asks for an account anyway.
+        const open = c.flags.device ? null : await check(undefined).catch(() => null);
+        if (open?.signed_in) {
+          saveLogin(url, undefined);
+          return { ...open, method: "none", note: "this server needs no sign-in" };
+        }
+        const anon = new Ops(new CloudClient({ baseUrl: url }));
         let start: Awaited<ReturnType<Ops["loginStart"]>>;
         try {
-          start = await new Ops(new CloudClient({ baseUrl: url })).loginStart();
+          start = await anon.loginStart();
         } catch (e) {
           if (!(e instanceof OpError) || e.exit !== EXIT.unavailable) throw e;
-          // No accounts on this server: it either takes anyone (local) or wants a token.
-          const who = await check(undefined).catch(() => null);
-          if (!who?.signed_in)
-            throw new OpError("server.unavailable", `${url} has no browser sign-in; pass a token with --token-stdin or --token-file PATH`, EXIT.unavailable);
-          saveLogin(url, undefined);
-          return { ...who, method: "none", note: "this server needs no sign-in" };
+          throw new OpError("server.unavailable", `${url} has no browser sign-in; pass a token with --token-stdin or --token-file PATH`, EXIT.unavailable);
         }
-        err(`Open ${start.verificationUrl}\nand enter the code ${start.userCode}\n`);
+        err(`Open ${start.verificationUrl}\nand check that it shows the code ${start.userCode}\n`);
         if (!c.flags["no-browser"] && process.stderr.isTTY) Bun.spawn([process.platform === "darwin" ? "open" : "xdg-open", start.verificationUrl], { stderr: "ignore", stdout: "ignore" });
-        const end = Date.now() + Math.min(start.expiresInMs ?? 600_000, c.flags.timeout ? seconds(String(c.flags.timeout)) * 1000 : Number.POSITIVE_INFINITY);
-        const anon = new Ops(new CloudClient({ baseUrl: url }));
+        const end = Date.now() + Math.min(start.expiresInSec * 1000, c.flags.timeout ? seconds(String(c.flags.timeout)) * 1000 : Number.POSITIVE_INFINITY);
+        const every = Math.max(100, Number(process.env.CLOUD_TS_LOGIN_POLL_MS) || start.intervalSec * 1000);
         while (!token) {
           if (Date.now() > end) throw new OpError("login.timeout", "the sign-in was not approved in time", EXIT.timeout);
-          await Bun.sleep(start.intervalMs ?? 1000);
+          await Bun.sleep(every);
           token = (await anon.loginPoll(start.deviceCode))?.token;
         }
+        method = "device";
       }
       const who = await check(token);
       if (!who.signed_in) throw new OpError("auth.required", "the server refused that token", EXIT.auth);
       saveLogin(url, token);
-      return { ...who, method: c.flags["token-stdin"] || c.cfg.tokenSource === "flag" ? "token" : "device" };
+      return { ...who, method };
     },
-    text: (r) => `signed in to ${r.server} as ${r.user_id}${r.note ? ` (${r.note})` : ""}`,
+    text: (r) => (r.approved ? `approved ${r.user_code}` : `signed in to ${r.server} as ${r.email ?? r.user_id}${r.note ? ` (${r.note})` : ""}`),
+  },
+  signup: {
+    spec: { ...PERSON, name: "s", team: "s" },
+    async run(c) {
+      if (!c.flags.email) throw usage("usage: cloud-ts signup --email EMAIL [--name NAME] --password-stdin");
+      const token = await passwordLogin(c, { signup: true, name: str(c.flags.name) });
+      const who = await new Ops(new CloudClient({ baseUrl: c.cfg.url, token })).whoami();
+      saveLogin(c.cfg.url, token);
+      return { ...who, method: "signup" };
+    },
+    text: (r) => `signed up and in to ${r.server} as ${r.email ?? r.user_id}`,
   },
   logout: {
     async run(c) {
-      let revoked = false;
-      if (c.cfg.token) revoked = await c.ops.logoutRemote().then(() => true, () => false);
+      // Revoke the saved token on the server too, so a copy of it stops working.
+      const revoked = c.cfg.token ? await c.ops.logoutRemote().catch(() => false) : false;
       return { server: c.cfg.url, signed_out: true, had_token: clearLogin(c.cfg.url), revoked };
     },
     text: (r) => `signed out of ${r.server}`,
   },
-  env: {
+  token: {
+    spec: { ...PERSON, name: "s", days: "s", "no-expiry": "b", team: "s", yes: "b", y: "=yes" },
     async run(c) {
-      if (c.pos[0] && c.pos[0] !== "ls" && c.pos[0] !== "list") throw usage("usage: cloud-ts env ls");
-      return c.ops.environmentList();
+      const [sub, id] = c.pos;
+      if (sub === undefined || sub === "ls" || sub === "list") return asPerson(c, (o) => o.tokenList());
+      if (sub === "create" || sub === "new") {
+        const days = c.flags["no-expiry"] ? null : c.flags.days ? integer(String(c.flags.days), "--days") : undefined;
+        return asPerson(c, (o) => o.tokenCreate({ name: str(c.flags.name) ?? id, expires_in_days: days }));
+      }
+      if (sub === "revoke" || sub === "rm") {
+        if (!id) throw usage("usage: cloud-ts token revoke TOKEN_ID|NAME");
+        return asPerson(c, (o) => o.tokenRevoke({ token: id }));
+      }
+      throw usage("usage: cloud-ts token ls | create [NAME] [--days N | --no-expiry] [--team TEAM] --email EMAIL --password-stdin | revoke TOKEN_ID|NAME");
     },
-    text: (r) => table(r.environments as Result[], ["id", "name"]),
+    text: (r) =>
+      Array.isArray(r.tokens)
+        ? table((r.tokens as Result[]).map((t) => ({ ...t, expires: when(t.expires_at) })), ["token_id", "name", "team_id", "hint", "expires"])
+        : r.revoked
+          ? `revoked ${r.token_id}`
+          : String(r.token),
+  },
+  team: {
+    spec: { ...PERSON, user: "s", invite: "s", role: "s", team: "s" },
+    async run(c) {
+      const [sub, ...rest] = c.pos;
+      if (sub === undefined || sub === "ls" || sub === "list") return asPerson(c, (o) => o.teamList());
+      if (sub === "create" || sub === "new") {
+        if (!rest[0]) throw usage("usage: cloud-ts team create NAME --email EMAIL --password-stdin");
+        const made = { ...c, flags: { ...c.flags, team: false } }; // a new team is not made inside another
+        return asPerson(made, (o) => o.teamCreate({ name: rest.join(" ") }));
+      }
+      const named = str(c.flags.team);
+      if (sub === "members") return c.ops.teamMembers({ team: named ?? rest[0] });
+      if (sub === "add" || sub === "invite") {
+        if (!c.flags.user && !c.flags.invite) throw usage("usage: cloud-ts team add [TEAM] (--user USER_ID | --invite EMAIL) [--role admin|member]");
+        return c.ops.teamAdd({ team: named ?? rest[0], user: str(c.flags.user), email: str(c.flags.invite), role: str(c.flags.role) });
+      }
+      if (sub === "remove" || sub === "rm") {
+        const user = str(c.flags.user) ?? rest.at(-1);
+        if (!user) throw usage("usage: cloud-ts team remove [TEAM] USER_ID");
+        return c.ops.teamRemove({ team: named ?? (rest.length > (c.flags.user ? 0 : 1) ? rest[0] : undefined), user });
+      }
+      throw usage("usage: cloud-ts team ls | create NAME | members [TEAM] | add [TEAM] --user ID | remove [TEAM] USER_ID");
+    },
+    text: (r) =>
+      Array.isArray(r.teams)
+        ? table(r.teams as Result[], ["team_id", "name", "role", "personal"])
+        : Array.isArray(r.members)
+          ? [table(r.members as Result[], ["user_id", "email", "role"]), ...(r.invites as Result[]).map((i) => `invited: ${i.email} (${i.role})`)].join("\n")
+          : r.created
+            ? `${r.name}  ${r.team_id}`
+            : lines(r),
+  },
+  limits: {
+    spec: { team: "s", "max-machines": "s", "max-running": "s" },
+    async run(c) {
+      if (c.pos[0] === undefined || c.pos[0] === "show") return c.ops.limits();
+      if (c.pos[0] !== "set" || !c.flags.team) throw usage("usage: cloud-ts limits | limits set --team TEAM_ID [--max-machines N|none] [--max-running N|none]");
+      const cap = (k: string) => (c.flags[k] === undefined ? undefined : c.flags[k] === "none" ? null : integer(String(c.flags[k]), `--${k}`));
+      return c.ops.limitsSet({ team: String(c.flags.team), max_machines: cap("max-machines"), max_running: cap("max-running") });
+    },
+    text: (r) => `machines: ${r.machines} of ${r.max_machines ?? "no limit"}\nrunning: ${r.running} of ${r.max_running ?? "no limit"}`,
+  },
+  env: {
+    spec: {
+      ...WAIT,
+      name: "s",
+      repo: "s",
+      ref: "s",
+      setup: "s",
+      "setup-file": "s",
+      env: "m",
+      "git-token-file": "s",
+      size: "s",
+      spares: "s",
+      "fetch-on-start": "b",
+      "no-build": "b",
+      build: "s",
+      since: "s",
+      follow: "b",
+      f: "=follow",
+      yes: "b",
+      y: "=yes",
+    },
+    async run(c) {
+      const [sub, id] = c.pos;
+      const f = c.flags;
+      const timeout_s = f.timeout ? seconds(String(f.timeout)) : undefined;
+      const need = (what: string) => {
+        if (!id) throw usage(`usage: cloud-ts env ${what}`);
+        return id;
+      };
+      const body = async () => ({
+        repo: str(f.repo),
+        ref: str(f.ref),
+        setup: f["setup-file"] ? await Bun.file(String(f["setup-file"])).text() : str(f.setup),
+        env: envVars(f.env),
+        git_token: await secretFile(str(f["git-token-file"])),
+        size: str(f.size),
+        spares: f.spares ? integer(String(f.spares), "--spares") : undefined,
+        fetch_on_start: has(f, "fetch-on-start") ? !!f["fetch-on-start"] : undefined,
+        wait: !!f.wait,
+        timeout_s,
+      });
+      switch (sub) {
+        case undefined:
+        case "ls":
+        case "list":
+          return c.ops.environmentList();
+        case "new":
+        case "create": {
+          const b = await body();
+          const name = str(f.name) ?? id;
+          if (!name || !b.repo) throw usage("usage: cloud-ts env new NAME --repo REPO [--ref REF] [--setup SCRIPT | --setup-file PATH] [--env K=V]... [--wait]");
+          return c.ops.environmentCreate({ ...b, name, repo: b.repo, build: f["no-build"] ? false : undefined });
+        }
+        case "show":
+        case "status":
+          return c.ops.environmentGet({ environment: need("show ENV") });
+        case "update":
+        case "set":
+          return c.ops.environmentUpdate({ ...(await body()), environment: need("update ENV [--setup SCRIPT] [--env K=V]... [--wait]"), name: str(f.name) });
+        case "build":
+          return c.ops.environmentBuild({ environment: need("build ENV [--wait]"), wait: !!f.wait, timeout_s });
+        case "log":
+        case "logs": {
+          const environment = need("log ENV [--build BUILD_ID] [--follow]");
+          let r = await c.ops.environmentBuildLog({ environment, build: str(f.build), since: f.since ? integer(String(f.since), "--since") : undefined });
+          if (!f.follow || c.json) return r;
+          // Tail a running build: print what is new until it is ready or failed.
+          process.stdout.write(r.log);
+          while (r.build.status !== "ready" && r.build.status !== "failed") {
+            await Bun.sleep(300);
+            r = await c.ops.environmentBuildLog({ environment, build: r.build.build_id, since: r.log_offset });
+            process.stdout.write(r.log);
+          }
+          return r.build.status === "failed" ? EXIT.failed : EXIT.ok;
+        }
+        case "rm":
+        case "delete":
+          need("rm ENV --yes");
+          if (!f.yes) throw usage("deleting an environment needs --yes");
+          return c.ops.environmentDelete({ environment: id! });
+      }
+      throw usage("usage: cloud-ts env ls | new NAME --repo REPO | show ENV | update ENV | build ENV | log ENV | rm ENV --yes");
+    },
+    text(r) {
+      if (Array.isArray(r.environments)) return table((r.environments as Result[]).map((e) => ({ ...e, built: when((e.snapshot as { built_at?: number } | null)?.built_at) })), ["name", "environment_id", "status", "size", "repo", "built"]);
+      if (typeof r.log === "string") return r.log.trimEnd();
+      if (r.deleted) return `deleted ${r.name} (${r.environment_id})`;
+      const b = r.build as { build_id: string; status: string; error: string | null } | null;
+      return `${r.name}  ${r.environment_id}  ${r.status ?? b?.status}${b ? `  build ${b.build_id}: ${b.status}${b.error ? ` (${b.error})` : ""}` : ""}${r.timed_out ? "  (timed out)" : ""}`;
+    },
+  },
+  repo: {
+    spec: MACHINE,
+    async run(c) {
+      if (c.pos[0] !== undefined && c.pos[0] !== "ls" && c.pos[0] !== "list") throw usage("usage: cloud-ts repo ls [MACHINE]  (start in one: start-chat --repo; move a chat: chat cd)");
+      return c.ops.repoList({ machine: machineSel(c, 1) });
+    },
+    text: (r) => table((r.repos as Result[]).map((x) => ({ ...x, head: String(x.head ?? "").slice(0, 12) })), ["dir", "branch", "head", "url"]),
+  },
+  github: {
+    spec: { refresh: "b", "return-to": "s", "no-browser": "b", query: "s", q: "=query", installation: "s", "github-token-stdin": "b", "github-token-file": "s" },
+    async run(c) {
+      const [sub, id] = c.pos;
+      const f = c.flags;
+      switch (sub) {
+        case undefined:
+        case "status":
+          return c.ops.githubStatus({ refresh: !!f.refresh });
+        case "connect": {
+          const r = await c.ops.githubConnect({ return_to: str(f["return-to"]) });
+          if (!c.json && !f["no-browser"] && process.stderr.isTTY) Bun.spawn([process.platform === "darwin" ? "open" : "xdg-open", r.url], { stderr: "ignore", stdout: "ignore" });
+          return r;
+        }
+        case "disconnect":
+          if (!id) throw usage("usage: cloud-ts github disconnect INSTALLATION_ID");
+          return c.ops.githubDisconnect({ installation: integer(id, "the installation id") });
+        case "repos":
+          return c.ops.githubRepos({ query: str(f.query) ?? id, installation: f.installation ? integer(String(f.installation), "--installation") : undefined });
+        case "thread":
+          return c.ops.githubThread({ thread: threadSel(c, id) });
+        case "login": {
+          const token = (await secretFile(str(f["github-token-file"]))) ?? (f["github-token-stdin"] ? firstLine(await Bun.stdin.text()) : undefined);
+          if (!token) throw usage("usage: cloud-ts github login [THREAD|last] --github-token-stdin | --github-token-file PATH");
+          return c.ops.githubThreadLogin({ thread: threadSel(c, id), token });
+        }
+        case "logout":
+          return c.ops.githubThreadLogout({ thread: threadSel(c, id) });
+      }
+      throw usage("usage: cloud-ts github status | connect | repos [QUERY] | disconnect ID | thread [THREAD] | login [THREAD] | logout [THREAD]");
+    },
+    text(r) {
+      if (typeof r.url === "string") return `Open ${r.url}`;
+      if (Array.isArray(r.repos)) return table(r.repos as Result[], ["repo", "private", "default_branch", "can_push"]);
+      if (Array.isArray(r.installations))
+        return [`configured: ${r.configured}  connected: ${r.connected}${r.app_slug ? `  app: ${r.app_slug}` : ""}`, table(r.installations as Result[], ["installation_id", "account", "account_type", "repository_selection", "suspended"])]
+          .filter(Boolean)
+          .join("\n");
+      return lines(r);
+    },
   },
   mcp: {
     async run(c) {
@@ -462,6 +818,11 @@ const TOP_ALIAS: Record<string, string[]> = {
   shell: ["machine", "shell"],
   ssh: ["machine", "ssh"],
   vm: ["machine"],
+  environment: ["env"],
+  environments: ["env", "ls"],
+  tokens: ["token", "ls"],
+  teams: ["team", "ls"],
+  gh: ["github"],
   cloud: [],
 };
 

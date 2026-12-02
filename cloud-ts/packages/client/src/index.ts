@@ -30,9 +30,11 @@ export class CloudClient {
       headers: this.headers(),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    const j = (await r.json().catch(() => ({}))) as T & { error?: string };
-    if (!r.ok) throw new CloudError(r.status, j.error ?? r.statusText);
-    return j;
+    const j = (await r.json().catch(() => null)) as (T & { error?: string }) | null;
+    // The server answers a route it has with JSON, also when a record is missing; only a path it
+    // does not know answers 404 with plain text.
+    if (!r.ok) throw new CloudError(r.status, j?.error ?? r.statusText, (r.status === 404 || r.status === 405) && j === null);
+    return (j ?? {}) as T;
   }
 
   machines() {
@@ -76,6 +78,8 @@ export class CloudError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** True when the server has no such route at all (a feature it lacks), not a missing record. */
+    readonly noRoute = false,
   ) {
     super(message);
   }

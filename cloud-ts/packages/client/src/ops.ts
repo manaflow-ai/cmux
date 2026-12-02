@@ -12,7 +12,12 @@ import type {
   ThreadInfo,
   ToControl,
 } from "@cloud-ts/protocol";
-import { CloudClient, CloudError } from "./index.ts";
+import type { ApiToken, DevicePollResponse, DeviceStartResponse, Me, Member, Invite, TeamWithRole } from "@cloud-ts/protocol/ext/auth";
+import type { EnvironmentBuild, EnvironmentBuildResponse, EnvironmentInfo } from "@cloud-ts/protocol/ext/env";
+import type { GithubConnectResponse, GithubReposResponse, GithubStatus, GithubThreadStatus } from "@cloud-ts/protocol/ext/github";
+import type { LimitsResponse, MachineLifecycleResponse, SnapshotInfo, SparesResponse } from "@cloud-ts/protocol/ext/lifecycle";
+import type { RepoCdResponse, RepoListResponse, RepoSpec } from "@cloud-ts/protocol/ext/repo";
+import { type CloudClient, CloudError } from "./index.ts";
 
 // The operations behind both the CLI (apps/cli) and the MCP tools (mcp.ts): one function per
 // verb, plain JSON in and out (snake_case keys, like the current Cloud's answers), so a command
@@ -69,6 +74,8 @@ export type OpsOpts = {
   watch?: "ws" | "poll";
   /** Sends one live-socket message; default opens /v1/live with the client's token. */
   sendLive?: (m: ToControl) => Promise<void>;
+  /** Aborted when the caller went away: a waiting op answers the state so far. */
+  signal?: AbortSignal;
 };
 
 export type MachineView = ReturnType<typeof machineView>;
@@ -87,6 +94,50 @@ export function machineView(m: MachineInfo) {
     created_at: m.createdAt,
     last_active_at: m.lastActiveAt,
   };
+}
+
+export function snapshotView(s: SnapshotInfo) {
+  return { snapshot_id: s.id, name: s.name, machine_id: s.machineId, size: s.size, created_at: s.createdAt, created_by: s.createdBy };
+}
+
+export function environmentView(e: EnvironmentInfo) {
+  return {
+    environment_id: e.id,
+    name: e.name,
+    status: e.status,
+    stale_reason: e.staleReason,
+    repo: e.repo.url,
+    ref: e.repo.ref ?? null,
+    setup: e.setup,
+    env_keys: e.envKeys,
+    has_git_token: e.hasGitToken,
+    size: e.size,
+    spares: e.spares,
+    max_age_ms: e.maxAgeMs,
+    fetch_on_start: e.fetchOnStart,
+    snapshot: e.snapshot ? { built_at: e.snapshot.builtAt, head: e.snapshot.head, build_id: e.snapshot.buildId } : null,
+    build: e.build ? buildView(e.build) : null,
+    created_at: e.createdAt,
+    updated_at: e.updatedAt,
+  };
+}
+
+export function buildView(b: EnvironmentBuild) {
+  return { build_id: b.id, status: b.status, reason: b.reason, error: b.error, head: b.head, started_at: b.startedAt, finished_at: b.finishedAt, log_bytes: b.logBytes };
+}
+
+const teamView = (t: TeamWithRole) => ({ team_id: t.id, name: t.name, personal: t.personal, role: t.role });
+const tokenView = (t: ApiToken) => ({ token_id: t.id, name: t.name, team_id: t.teamId, hint: t.hint, created_at: t.createdAt, last_used_at: t.lastUsedAt, expires_at: t.expiresAt });
+
+/**
+ * A repository as people type it: OWNER/NAME[@REF] (or its github.com URL), or any clone URL
+ * (https, ssh, git, file). `ref` picks a branch, tag or commit.
+ */
+export function repoSpec(s: string, ref?: string): RepoSpec {
+  const short = /^(?:https:\/\/github\.com\/)?([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:@(.+))?$/.exec(s);
+  if (short) return { owner: short[1]!, name: short[2]!, ref: ref ?? short[3] };
+  if (/^(?:[a-z][a-z0-9+.-]*:\/\/|[\w.-]+@[\w.-]+:)\S+$/i.test(s)) return { url: s, ref };
+  throw new OpError("usage", `a repo is OWNER/NAME[@REF] or a clone URL, not ${s}`, EXIT.usage);
 }
 
 export function threadView(t: ThreadInfo) {
@@ -214,7 +265,7 @@ export class Ops {
     }
   }
 
-  /** A route another area adds: 404/405 means this server does not have it yet. */
+  /** A route a feature adds: a server without that feature answers server.unavailable. */
   private async area<T>(route: string, body?: unknown): Promise<T> {
     const [method, path] = route.split(" ") as [string, string];
     try {
@@ -303,21 +354,25 @@ export class Ops {
     let timedOut = false;
     if (a.waitMs > 0 && !(a.since === undefined && settled(turn.state(thread)))) {
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
+        const giveUp = () => {
           timedOut = true;
           done();
-        }, a.waitMs);
+        };
+        const timer = setTimeout(giveUp, a.waitMs);
         const done = (err?: Error) => {
           clearTimeout(timer);
+          this.o.signal?.removeEventListener("abort", giveUp);
           stop();
           err ? reject(err) : resolve();
         };
+        this.o.signal?.addEventListener("abort", giveUp, { once: true });
         const stop = this.watch(threadId, turn.lastSeq, (m) => {
           if (m.error) return done(new OpError("chat.watch_failed", m.error));
           if (m.thread) thread = m.thread;
           for (const e of m.events ?? []) turn.feed(e, a.onText);
           if (settled(turn.state(thread))) done();
         });
+        if (this.o.signal?.aborted) giveUp();
       });
     }
     return { turn, thread, timedOut };
@@ -343,26 +398,125 @@ export class Ops {
   async whoami() {
     const r = await this.core("account", this.client.call<{ principal: Principal | null }>("GET", "/v1/me"));
     const p = r.principal;
-    return { signed_in: !!p, user_id: p?.userId ?? null, team_id: p?.teamId ?? null, role: p?.role ?? null, kind: p?.kind ?? null, server: this.client.o.baseUrl };
+    const out: Record<string, unknown> = {
+      signed_in: !!p,
+      user_id: p?.userId ?? null,
+      team_id: p?.teamId ?? null,
+      role: p?.role ?? null,
+      kind: p?.kind ?? null,
+      server: this.client.o.baseUrl,
+    };
+    // An account (not the built-in local or operator principal) has a profile and teams.
+    const me = p && p.userId !== "local" ? await this.client.call<Me>("GET", "/v1/auth/me").catch(() => null) : null;
+    if (me) Object.assign(out, { email: me.user.email, name: me.user.name, team_name: me.team.name, via: me.via, teams: me.teams.map(teamView) });
+    return out as Record<string, unknown> & { signed_in: boolean; user_id: string | null; team_id: string | null; server: string };
   }
 
-  /** Starts the CLI device-code sign-in (accounts workstream). */
-  loginStart() {
-    return this.area<{ deviceCode: string; userCode: string; verificationUrl: string; intervalMs?: number; expiresInMs?: number }>(
-      "POST /v1/auth/device",
-      { client: "cloud-ts-cli" },
-    );
+  /** Starts the CLI device-code sign-in: a code to show, a page to open, and the secret to poll with. */
+  loginStart(a: { client_name?: string } = {}) {
+    return this.area<DeviceStartResponse>("POST /v1/auth/device", { clientName: a.client_name ?? "cloud-ts-cli" });
   }
 
   /** One poll of a device-code sign-in: the token once the person approved it, else null. */
-  async loginPoll(deviceCode: string): Promise<{ token: string } | null> {
-    const r = await this.area<{ token?: string; pending?: boolean }>("POST /v1/auth/device/token", { deviceCode });
-    return r.token ? { token: r.token } : null;
+  async loginPoll(deviceCode: string): Promise<DevicePollResponse | null> {
+    try {
+      return await this.client.call<DevicePollResponse>("POST", "/v1/auth/device/token", { deviceCode });
+    } catch (e) {
+      if (e instanceof CloudError && e.status === 400) {
+        if (e.message === "authorization_pending") return null;
+        if (e.message === "access_denied") throw new OpError("login.denied", "the sign-in was denied", EXIT.auth);
+        if (e.message === "expired_token") throw new OpError("login.expired", "the sign-in code expired; run `cloud-ts login` again", EXIT.timeout);
+      }
+      throw toOpError(e, "POST /v1/auth/device/token", true);
+    }
   }
 
-  /** Revokes the current token on the server (accounts workstream). */
-  logoutRemote() {
-    return this.area<unknown>("POST /v1/auth/logout");
+  /** Approves a device code as the signed-in person (needs a session, not an API token). */
+  async loginApprove(a: { user_code: string; team?: string }) {
+    await this.area("POST /v1/auth/device/approve", { userCode: a.user_code, teamId: a.team });
+    return { user_code: a.user_code, approved: true };
+  }
+
+  /** Revokes the token this client uses, so a copy of it stops working. False when it is not an account's token. */
+  async logoutRemote(): Promise<boolean> {
+    const token = this.client.o.token;
+    if (!token) return false;
+    const { tokens } = await this.area<{ tokens: ApiToken[] }>("GET /v1/tokens");
+    const mine = tokens.filter((t) => token.startsWith(t.hint.replace(/…$/, "")));
+    if (mine.length !== 1) return false;
+    await this.area(`DELETE /v1/tokens/${mine[0]!.id}`);
+    return true;
+  }
+
+  async tokenList() {
+    return { tokens: (await this.area<{ tokens: ApiToken[] }>("GET /v1/tokens")).tokens.map(tokenView) };
+  }
+
+  /** A new API token for the current team. The secret is in the answer once and never again. */
+  async tokenCreate(a: { name?: string; expires_in_days?: number | null } = {}) {
+    const r = await this.area<{ token: string; info: ApiToken }>("POST /v1/tokens", { name: a.name, expiresInDays: a.expires_in_days });
+    return { ...tokenView(r.info), token: r.token };
+  }
+
+  async tokenRevoke(a: { token: string }) {
+    const { tokens } = await this.area<{ tokens: ApiToken[] }>("GET /v1/tokens");
+    const hits = tokens.filter((t) => t.id === a.token || t.name === a.token);
+    if (hits.length > 1) throw new OpError("token.ambiguous", `${hits.length} tokens are named ${a.token}; use an id`, EXIT.usage);
+    if (!hits.length) throw new OpError("token.not_found", `no token ${a.token}`, EXIT.notFound);
+    await this.area(`DELETE /v1/tokens/${hits[0]!.id}`);
+    return { token_id: hits[0]!.id, name: hits[0]!.name, revoked: true };
+  }
+
+  // ---------- teams ----------
+
+  async teamList() {
+    return { teams: (await this.area<{ teams: TeamWithRole[] }>("GET /v1/teams")).teams.map(teamView) };
+  }
+
+  /** A team by id or name; with no selector, the one this client acts in. */
+  async team(sel?: string): Promise<{ team_id: string; name: string | null }> {
+    if (!sel) {
+      const who = await this.whoami();
+      if (!who.team_id) throw new OpError("auth.required", "not signed in", EXIT.auth);
+      return { team_id: who.team_id, name: (who.team_name as string | undefined) ?? null };
+    }
+    if (sel.startsWith("team_")) return { team_id: sel, name: null };
+    const hits = (await this.teamList()).teams.filter((t) => t.name === sel);
+    if (hits.length === 1) return hits[0]!;
+    if (!hits.length) throw new OpError("team.not_found", `no team ${sel}`, EXIT.notFound);
+    throw new OpError("team.ambiguous", `${hits.length} teams are named ${sel}; use an id`, EXIT.usage);
+  }
+
+  /** A new team the caller administers (needs a session, not an API token). */
+  async teamCreate(a: { name: string }) {
+    return { ...teamView((await this.area<{ team: TeamWithRole }>("POST /v1/teams", { name: a.name })).team), created: true };
+  }
+
+  async teamMembers(a: { team?: string } = {}) {
+    const t = await this.team(a.team);
+    const r = await this.area<{ members: Member[]; invites: Invite[] }>(`GET /v1/teams/${t.team_id}/members`);
+    return {
+      team_id: t.team_id,
+      members: r.members.map((m) => ({ user_id: m.userId, email: m.email, name: m.name, role: m.role, joined_at: m.joinedAt })),
+      invites: r.invites.map((i) => ({ email: i.email, role: i.role, invited_by: i.invitedBy, created_at: i.createdAt })),
+    };
+  }
+
+  /** Adds a person by user id, or by email (an email the server cannot verify yet becomes an invite). */
+  async teamAdd(a: { team?: string; user?: string; email?: string; role?: string }) {
+    if (!a.user === !a.email) throw new OpError("usage", "name the person one way: a user id or an email", EXIT.usage);
+    const t = await this.team(a.team);
+    const role = oneOf("role", a.role, ["admin", "member"]);
+    const r = await this.area<{ member?: Member; invite?: Invite }>(`POST /v1/teams/${t.team_id}/members`, { userId: a.user, email: a.email, role });
+    return r.member
+      ? { team_id: t.team_id, user_id: r.member.userId, email: r.member.email, role: r.member.role, added: true }
+      : { team_id: t.team_id, email: r.invite?.email ?? a.email, role: r.invite?.role ?? role ?? "member", invited: true };
+  }
+
+  async teamRemove(a: { team?: string; user: string }) {
+    const t = await this.team(a.team);
+    await this.area(`DELETE /v1/teams/${t.team_id}/members/${encodeURIComponent(a.user)}`);
+    return { team_id: t.team_id, user_id: a.user, removed: true };
   }
 
   // ---------- machines ----------
@@ -405,14 +559,16 @@ export class Ops {
   }
 
   async machineStatus(a: { machine?: string } = {}) {
-    return machineView(await this.machine(a.machine));
+    const m = await this.machine(a.machine);
+    const l = await this.client.call<MachineLifecycleResponse>("GET", `/v1/machines/${m.id}/lifecycle`).catch(() => null);
+    return { ...machineView(l?.machine ?? m), ...(l ? { keep_until: l.keepUntil } : {}) };
   }
 
   private async act(sel: string | undefined, action: "pause" | "resume" | "delete") {
     const m = await this.machine(sel);
     await this.core(`machine ${m.id}`, this.client.machineAction(m.id, action));
     if (action === "delete") return { machine_id: m.id, name: m.name, deleted: true };
-    const after = (await this.machines(true)).find((x) => x.id === m.id) ?? m;
+    const after = await this.client.call<{ machine: MachineInfo }>("GET", `/v1/machines/${m.id}`).then((r) => r.machine, () => m);
     return machineView(after);
   }
   machinePause(a: { machine?: string } = {}) {
@@ -425,10 +581,13 @@ export class Ops {
     return this.act(a.machine, "delete");
   }
 
-  async machineSnapshot(a: { machine?: string } = {}) {
+  async machineSnapshot(a: { machine?: string; name?: string } = {}) {
     const m = await this.machine(a.machine);
-    const r = (await this.core(`machine ${m.id}`, this.client.machineAction(m.id, "snapshot"))) as { snapshotId: string };
-    return { machine_id: m.id, snapshot_id: r.snapshotId };
+    const r = (await this.core(`machine ${m.id}`, this.client.machineAction(m.id, "snapshot", a.name ? { name: a.name } : {}))) as {
+      snapshotId: string;
+      snapshot?: SnapshotInfo;
+    };
+    return { machine_id: m.id, snapshot_id: r.snapshotId, ...(r.snapshot ? { name: r.snapshot.name, size: r.snapshot.size, created_at: r.snapshot.createdAt } : {}) };
   }
 
   /**
@@ -444,28 +603,33 @@ export class Ops {
     return { machine_id: m.id, exit_code: r.code, stdout: r.stdout, stderr: r.stderr };
   }
 
-  // Routes of the machine lifecycle workstream.
+  // Machine lifecycle (server/control/src/features/machines-lifecycle.ts).
 
   private async patch(sel: string | undefined, body: Record<string, unknown>) {
     const m = await this.machine(sel);
-    const r = await this.area<{ machine?: MachineInfo }>(`PATCH /v1/machines/${m.id}`, body);
-    return machineView(r.machine ?? { ...m, ...(body as Partial<MachineInfo>) });
+    const r = await this.area<MachineLifecycleResponse>(`PATCH /v1/machines/${m.id}`, body);
+    return { ...machineView(r.machine), keep_until: r.keepUntil };
   }
 
-  async machineResize(a: { machine?: string; size?: string; disk_gib?: number }) {
-    if (!a.size && !a.disk_gib) throw new OpError("usage", "resize needs --size or --disk", EXIT.usage);
+  async machineResize(a: { machine?: string; size?: string }) {
+    const to = size(a.size);
+    if (!to) throw new OpError("usage", "resize needs a size: sm, md, lg, xl or 2xl", EXIT.usage);
     const m = await this.machine(a.machine);
-    const r = await this.area<{ machine?: MachineInfo }>(`POST /v1/machines/${m.id}/resize`, { size: size(a.size), diskGiB: a.disk_gib });
-    return machineView(r.machine ?? { ...m, size: size(a.size) ?? m.size });
+    const r = await this.area<{ machine: MachineInfo }>(`POST /v1/machines/${m.id}/resize`, { size: to });
+    return { ...machineView(r.machine), resized_from: m.size };
   }
 
   machineRename(a: { machine?: string; name: string }) {
     return this.patch(a.machine, { name: a.name });
   }
 
-  /** Keep a machine from automatic deletion (and idle pause); `off` lets retention apply again. */
-  machineKeep(a: { machine?: string; off?: boolean }) {
-    return this.patch(a.machine, a.off ? { keep: false } : { keep: true, ttlAt: null });
+  /**
+   * Keep a machine: it is never idle-paused and nothing deletes it. `for_s` ends the keep after
+   * that long; `off` lets idle pause apply again.
+   */
+  machineKeep(a: { machine?: string; off?: boolean; for_s?: number }) {
+    if (a.off) return this.patch(a.machine, { keep: false });
+    return this.patch(a.machine, { keep: true, ttlAt: null, ...(a.for_s ? { keepForMs: Math.round(a.for_s * 1000) } : { keepUntil: null }) });
   }
 
   /** Let a machine sit idle this long before it pauses; 0 means never, null the server default. */
@@ -473,28 +637,76 @@ export class Ops {
     return this.patch(a.machine, { idlePauseMs: a.idle_ms });
   }
 
-  async machineFork(a: { machine?: string; name?: string }) {
+  /** Delete the machine by itself after this long; null clears it. */
+  machineTtl(a: { machine?: string; ttl_s: number | null }) {
+    return this.patch(a.machine, a.ttl_s === null ? { ttlAt: null } : { ttlMs: Math.round(a.ttl_s * 1000) });
+  }
+
+  async machineFork(a: { machine?: string; name?: string; size?: string }) {
     const m = await this.machine(a.machine);
-    const r = await this.area<{ machine: MachineInfo }>(`POST /v1/machines/${m.id}/fork`, { name: a.name });
-    return { ...machineView(r.machine), forked_from: m.id };
+    const r = await this.area<{ machine: MachineInfo }>(`POST /v1/machines/${m.id}/fork`, { name: a.name, size: size(a.size) });
+    return { ...machineView(r.machine), new_machine: true, forked_from: m.id };
+  }
+
+  /**
+   * Puts a snapshot's disk in a machine's place: the same name, size and settings on a new
+   * machine_id. The original is deleted unless `keep_original`.
+   */
+  async machineRestore(a: { machine?: string; snapshot: string; keep_original?: boolean }) {
+    const m = await this.machine(a.machine);
+    const snap = await this.snapshot(a.snapshot);
+    const r = await this.area<{ machine: MachineInfo; replaced: string | null }>(`POST /v1/machines/${m.id}/restore`, {
+      snapshotId: snap.id,
+      keepOriginal: !!a.keep_original,
+    });
+    return { ...machineView(r.machine), restored_from: snap.id, replaced: r.replaced };
+  }
+
+  /** A snapshot by id, or by name when one snapshot has it. */
+  private async snapshot(sel: string): Promise<SnapshotInfo> {
+    const { snapshots } = await this.area<{ snapshots: SnapshotInfo[] }>("GET /v1/snapshots");
+    const hits = snapshots.filter((x) => x.id === sel);
+    if (!hits.length) hits.push(...snapshots.filter((x) => x.name === sel));
+    if (hits.length === 1) return hits[0]!;
+    if (!hits.length) throw new OpError("snapshot.not_found", `no snapshot ${sel}`, EXIT.notFound);
+    throw new OpError("snapshot.ambiguous", `${hits.length} snapshots are named ${sel}; use an id`, EXIT.usage);
   }
 
   async snapshotList(a: { machine?: string } = {}) {
-    const q = a.machine ? `?machine=${encodeURIComponent((await this.machine(a.machine)).id)}` : "";
-    return this.area<{ snapshots: unknown[] }>(`GET /v1/snapshots${q}`);
+    const path = a.machine ? `/v1/machines/${(await this.machine(a.machine)).id}/snapshots` : "/v1/snapshots";
+    return { snapshots: (await this.area<{ snapshots: SnapshotInfo[] }>(`GET ${path}`)).snapshots.map(snapshotView) };
   }
 
+  /** A new machine from a snapshot (`machineRestore` replaces an existing machine instead). */
   async snapshotRestore(a: { snapshot: string; name?: string; size?: string }) {
-    const r = await this.area<{ machine: MachineInfo }>(`POST /v1/snapshots/${encodeURIComponent(a.snapshot)}/restore`, {
-      name: a.name,
-      size: size(a.size),
-    });
-    return { ...machineView(r.machine), new_machine: true, restored_from: a.snapshot };
+    const snap = await this.snapshot(a.snapshot);
+    const r = await this.area<{ machine: MachineInfo }>(`POST /v1/snapshots/${encodeURIComponent(snap.id)}/machines`, { name: a.name, size: size(a.size) });
+    return { ...machineView(r.machine), new_machine: true, restored_from: snap.id };
   }
 
   async snapshotDelete(a: { snapshot: string }) {
-    await this.area(`DELETE /v1/snapshots/${encodeURIComponent(a.snapshot)}`);
-    return { snapshot_id: a.snapshot, deleted: true };
+    const snap = await this.snapshot(a.snapshot);
+    await this.area(`DELETE /v1/snapshots/${encodeURIComponent(snap.id)}`);
+    return { snapshot_id: snap.id, deleted: true };
+  }
+
+  /** The team's machine caps and how much of them is used. */
+  async limits() {
+    return limitsView(await this.area<LimitsResponse>("GET /v1/limits"));
+  }
+
+  /** Sets a team's caps (the operator only). null puts a cap back to the server's default. */
+  async limitsSet(a: { team: string; max_machines?: number | null; max_running?: number | null }) {
+    const body = { ...(a.max_machines !== undefined ? { maxMachines: a.max_machines } : {}), ...(a.max_running !== undefined ? { maxRunning: a.max_running } : {}) };
+    return limitsView(await this.area<LimitsResponse>(`PUT /v1/teams/${encodeURIComponent(a.team)}/limits`, body));
+  }
+
+  /** Machines waiting for a claim, per size: running pool spares and paused spares. */
+  async spares() {
+    const r = await this.area<SparesResponse>("GET /v1/spares");
+    return {
+      spares: Object.entries(r.spares).map(([sz, v]) => ({ size: sz, running: v!.running, warming: v!.warming, paused: v!.paused, want_paused: v!.wantPaused })),
+    };
   }
 
   /** What `ssh` needs to reach the machine (terminals/SSH workstream). */
@@ -507,8 +719,215 @@ export class Ops {
     return { machine_id: m.id, host: r.host, port: r.port ?? 22, user: r.user ?? "cmux", identity_file: r.identityFile, private_key: r.privateKey, proxy_command: r.proxyCommand };
   }
 
-  environmentList() {
-    return this.area<{ environments: { id: string; name: string }[] }>("GET /v1/environments");
+  // ---------- environments ----------
+
+  async environmentList() {
+    return { environments: (await this.area<{ environments: EnvironmentInfo[] }>("GET /v1/environments")).environments.map(environmentView) };
+  }
+
+  /** An environment by id or name. */
+  private async environment(sel: string): Promise<EnvironmentInfo> {
+    const all = (await this.area<{ environments: EnvironmentInfo[] }>("GET /v1/environments")).environments;
+    const hit = all.find((e) => e.id === sel) ?? all.find((e) => e.name === sel);
+    if (!hit) throw new OpError("environment.not_found", `no environment ${sel}`, EXIT.notFound);
+    return hit;
+  }
+
+  async environmentGet(a: { environment: string }) {
+    return environmentView(await this.environment(a.environment));
+  }
+
+  /** Waits until the environment has a current snapshot (ready) or its build failed. */
+  private async environmentSettle(id: string, timeoutS: number | undefined, buildId?: string): Promise<OpResult> {
+    const end = Date.now() + this.waitMs(timeoutS, 1800);
+    for (let wait = 50; ; wait = Math.min(wait * 1.5, 1000)) {
+      const e = (await this.area<{ environment: EnvironmentInfo }>(`GET /v1/environments/${id}`)).environment;
+      const b = e.build;
+      const done = b && (!buildId || b.id === buildId) && (b.status === "ready" || b.status === "failed");
+      if (done) return { ...environmentView(e), timed_out: false, exit: b.status === "failed" ? EXIT.failed : EXIT.ok };
+      if (Date.now() >= end || this.o.signal?.aborted) return { ...environmentView(e), timed_out: true, exit: EXIT.timeout };
+      await sleep(wait);
+    }
+  }
+
+  /**
+   * Defines an environment (a repo, a setup script and env vars) and builds its snapshot. With
+   * `wait` it answers once the build is ready or failed.
+   */
+  async environmentCreate(a: {
+    name: string;
+    repo: string;
+    ref?: string;
+    setup?: string;
+    env?: Record<string, string>;
+    git_token?: string;
+    size?: string;
+    spares?: number;
+    fetch_on_start?: boolean;
+    build?: boolean;
+    wait?: boolean;
+    timeout_s?: number;
+  }): Promise<OpResult> {
+    const r = await this.area<{ environment: EnvironmentInfo }>("POST /v1/environments", {
+      name: a.name,
+      repo: repoSpec(a.repo, a.ref),
+      setup: a.setup,
+      env: a.env,
+      gitToken: a.git_token,
+      size: size(a.size),
+      spares: a.spares,
+      fetchOnStart: a.fetch_on_start,
+      build: a.build,
+    });
+    const e = r.environment;
+    if (a.wait && a.build !== false) return { ...(await this.environmentSettle(e.id, a.timeout_s)), created: true };
+    return { ...environmentView(e), created: true, exit: EXIT.ok };
+  }
+
+  /** Changes an environment. A changed repo, setup, env or size rebuilds the snapshot. */
+  async environmentUpdate(a: {
+    environment: string;
+    name?: string;
+    repo?: string;
+    ref?: string;
+    setup?: string;
+    env?: Record<string, string>;
+    git_token?: string | null;
+    size?: string;
+    spares?: number;
+    fetch_on_start?: boolean;
+    wait?: boolean;
+    timeout_s?: number;
+  }): Promise<OpResult> {
+    const cur = await this.environment(a.environment);
+    const repo = a.repo ? repoSpec(a.repo, a.ref) : a.ref ? { url: cur.repo.url, ref: a.ref } : undefined;
+    const r = await this.area<{ environment: EnvironmentInfo }>(`PATCH /v1/environments/${cur.id}`, {
+      name: a.name,
+      repo,
+      setup: a.setup,
+      env: a.env,
+      gitToken: a.git_token,
+      size: size(a.size),
+      spares: a.spares,
+      fetchOnStart: a.fetch_on_start,
+    });
+    const e = r.environment;
+    const rebuilding = e.build && e.build.id !== cur.build?.id && e.build.status !== "ready" && e.build.status !== "failed";
+    if (a.wait && rebuilding) return this.environmentSettle(e.id, a.timeout_s, e.build!.id);
+    return { ...environmentView(e), exit: EXIT.ok };
+  }
+
+  /** Rebuilds an environment's snapshot (answers the running build when there is one). */
+  async environmentBuild(a: { environment: string; wait?: boolean; timeout_s?: number }): Promise<OpResult> {
+    const e = await this.environment(a.environment);
+    const { build } = await this.area<{ build: EnvironmentBuild }>(`POST /v1/environments/${e.id}/build`);
+    if (a.wait) return this.environmentSettle(e.id, a.timeout_s, build.id);
+    return { environment_id: e.id, name: e.name, build: buildView(build), exit: EXIT.ok };
+  }
+
+  /** A build's status and log (the newest build when none is named); `since` tails a running one. */
+  async environmentBuildLog(a: { environment: string; build?: string; since?: number }) {
+    const e = await this.environment(a.environment);
+    const buildId = a.build ?? e.build?.id;
+    if (!buildId) throw new OpError("environment.no_build", `${e.name} was never built`, EXIT.notFound);
+    const r = await this.area<EnvironmentBuildResponse>(`GET /v1/environments/${e.id}/builds/${buildId}?since=${a.since ?? 0}`);
+    return { environment_id: e.id, build: buildView(r.build), log: r.log, log_offset: r.logOffset };
+  }
+
+  async environmentDelete(a: { environment: string }) {
+    const e = await this.environment(a.environment);
+    await this.area(`DELETE /v1/environments/${e.id}`);
+    return { environment_id: e.id, name: e.name, deleted: true };
+  }
+
+  // ---------- repos ----------
+
+  /** The checkouts on a machine and the folder each live chat runs in. */
+  async repoList(a: { machine?: string } = {}) {
+    const m = await this.machine(a.machine);
+    if (m.state === "paused") await this.core(`machine ${m.id}`, this.client.machineAction(m.id, "resume"));
+    const r = await this.area<RepoListResponse>(`GET /v1/machines/${m.id}/repos`);
+    return { machine_id: m.id, repos: r.repos, sessions: r.sessions.map((x) => ({ session_id: x.sessionId, cwd: x.cwd })) };
+  }
+
+  /**
+   * Moves a chat into a repository on its machine ("cd"): the checkout is made or reused, and the
+   * chat's agent starts again in that folder with a fresh context.
+   */
+  async chatCd(a: { thread: string; repo: string; ref?: string; prompt?: string; update?: boolean; git_token?: string }) {
+    const t = await this.thread(a.thread);
+    const r = await this.area<RepoCdResponse>(`POST /v1/threads/${t.id}/repo`, {
+      repo: repoSpec(a.repo, a.ref),
+      prompt: a.prompt || undefined,
+      update: a.update,
+      gitToken: a.git_token,
+    });
+    const c = r.checkout;
+    return { thread_id: t.id, machine_id: r.thread.machineId, cwd: c.cwd, dir: c.dir, head: c.head, branch: c.branch, reused: c.reused, sent: !!a.prompt, after: t.lastSeq, ...(c.warning ? { warning: c.warning } : {}) };
+  }
+
+  // ---------- GitHub ----------
+
+  async githubStatus(a: { refresh?: boolean } = {}) {
+    const r = await this.area<GithubStatus>(`GET /v1/github/status${a.refresh ? "?refresh=1" : ""}`);
+    return {
+      configured: r.configured,
+      connected: r.connected,
+      app_slug: r.appSlug,
+      installations: r.installations.map((i) => ({
+        installation_id: i.id,
+        account: i.account,
+        account_type: i.accountType,
+        repository_selection: i.repositorySelection,
+        suspended: i.suspended,
+        connected_by: i.connectedBy,
+        connected_at: i.connectedAt,
+      })),
+    };
+  }
+
+  /** The page to open in a browser to install the GitHub App for this team. */
+  async githubConnect(a: { return_to?: string } = {}) {
+    const r = await this.area<GithubConnectResponse>("POST /v1/github/connect", { returnTo: a.return_to });
+    return { url: r.url, state: r.state };
+  }
+
+  /** Forgets an installation for this team (it does not uninstall the App on GitHub). */
+  async githubDisconnect(a: { installation: number }) {
+    await this.area(`DELETE /v1/github/installations/${a.installation}`);
+    return { installation_id: a.installation, disconnected: true };
+  }
+
+  async githubRepos(a: { query?: string; installation?: number } = {}) {
+    const q = new URLSearchParams();
+    if (a.query) q.set("q", a.query);
+    if (a.installation) q.set("installation_id", String(a.installation));
+    const r = await this.area<GithubReposResponse>(`GET /v1/github/repos${q.size ? `?${q}` : ""}`);
+    return {
+      repos: r.repos.map((x) => ({ repo: x.fullName, private: x.private, default_branch: x.defaultBranch, can_push: x.canPush, installation_id: x.installationId })),
+      truncated: r.truncated,
+    };
+  }
+
+  private githubThreadView(threadId: string, r: GithubThreadStatus) {
+    return { thread_id: threadId, github_login: r.githubLogin, github_user: r.githubUser, login_rejected: !!r.loginRejected, repo: r.repo, source: r.source, needs: r.needs };
+  }
+
+  /** Which GitHub credential serves a chat's repo, and what it needs when none does. */
+  async githubThread(a: { thread: string }) {
+    const t = await this.thread(a.thread);
+    return this.githubThreadView(t.id, await this.area<GithubThreadStatus>(`GET /v1/github/threads/${t.id}`));
+  }
+
+  /** Carries the caller's own GitHub token for one chat (kept in the control plane's memory only). */
+  async githubThreadLogin(a: { thread: string; token: string }) {
+    const t = await this.thread(a.thread);
+    return this.githubThreadView(t.id, await this.area<GithubThreadStatus>(`PUT /v1/github/threads/${t.id}/login`, { token: a.token }));
+  }
+
+  async githubThreadLogout(a: { thread: string }) {
+    const t = await this.thread(a.thread);
+    return this.githubThreadView(t.id, await this.area<GithubThreadStatus>(`DELETE /v1/github/threads/${t.id}/login`));
   }
 
   // ---------- chats ----------
@@ -548,6 +967,8 @@ export class Ops {
     repo?: string;
     ref?: string;
     environment?: string;
+    git_token?: string;
+    github_token?: string;
     size?: string;
     machine?: string;
     machine_name?: string;
@@ -563,7 +984,7 @@ export class Ops {
     let agent = a.agent;
     let model = a.model;
     if (agent?.includes("/")) [agent, model] = [agent.split("/")[0], model ?? agent.split("/").slice(1).join("/")];
-    const req: CreateThreadRequest = {
+    const req: Omit<CreateThreadRequest, "repo"> & { repo?: RepoSpec; gitToken?: string; github?: { token: string } } = {
       prompt: a.prompt || undefined,
       agent: oneOf("agent", agent, AGENTS) as AgentKind | undefined,
       model,
@@ -577,11 +998,13 @@ export class Ops {
     };
     if (a.cwd && a.repo) throw new OpError("usage", "--cwd and --repo do not go together", EXIT.usage);
     if (a.machine && a.machine_name) throw new OpError("usage", "name the machine one way: --machine or --name", EXIT.usage);
-    if (a.repo) {
-      const m = /^(?:https:\/\/github\.com\/)?([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:@(.+))?$/.exec(a.repo);
-      if (!m) throw new OpError("usage", `--repo takes OWNER/NAME[@REF], not ${a.repo}`, EXIT.usage);
-      req.repo = { owner: m[1]!, name: m[2]!, ref: a.ref ?? m[3] };
+    if (a.repo) req.repo = repoSpec(a.repo, a.ref);
+    else if (a.ref) {
+      if (!a.environment) throw new OpError("usage", "--ref goes with --repo or --environment", EXIT.usage);
+      req.repo = { ref: a.ref }; // another branch of the environment's repo
     }
+    if (a.git_token) req.gitToken = a.git_token;
+    if (a.github_token) req.github = { token: a.github_token };
     let newMachine = false;
     let machineName: string | undefined;
     if (a.machine) {
@@ -596,18 +1019,10 @@ export class Ops {
       req.machineId = m.id;
       machineName = m.name;
     }
-    if (a.environment) {
-      if ((a.machine || a.machine_name) && !newMachine) throw new OpError("usage", "--environment boots a new machine; not with an existing one", EXIT.usage);
-      if (a.environment.startsWith("env_")) req.environmentId = a.environment;
-      else {
-        const envs = (await this.environmentList()).environments ?? [];
-        const e = envs.find((x) => x.name === a.environment);
-        if (!e) throw new OpError("environment.not_found", `no environment ${a.environment}`, EXIT.notFound);
-        req.environmentId = e.id;
-      }
-    }
+    // Resolved here so an unknown name fails this call, not the chat a moment later.
+    if (a.environment) req.environmentId = (await this.environment(a.environment)).id;
     const tReq = performance.now();
-    let thread = await this.core("chat", this.client.createThread(req));
+    let thread = await this.core("chat", this.client.createThread(req as CreateThreadRequest));
     const request = performance.now() - tReq;
     a.onCreated?.(thread);
     const out: Record<string, unknown> = {
@@ -632,6 +1047,8 @@ export class Ops {
     }
     const { path, ...marks } = thread.marks;
     out.path = path ?? null;
+    if (thread.cwd) out.cwd = thread.cwd;
+    if (thread.repo) out.repo = thread.repo;
     out.stages = {
       request: round(request),
       ...marks,
@@ -710,6 +1127,10 @@ export class Ops {
   }
 }
 
+function limitsView(r: LimitsResponse) {
+  return { team_id: r.teamId, max_machines: r.caps.maxMachines, max_running: r.caps.maxRunning, machines: r.usage.machines, running: r.usage.running };
+}
+
 function exitOf(s: TurnState, timedOut: boolean): number {
   if (s === "failed") return EXIT.failed;
   if (s === "permission_waiting") return EXIT.usage;
@@ -733,11 +1154,10 @@ function oneOf(what: string, v: string | undefined, allowed: readonly string[]):
 export function toOpError(e: unknown, what = "request", areaRoute = false): OpError {
   if (e instanceof OpError) return e;
   if (e instanceof CloudError) {
-    if (e.status === 401 || e.status === 403)
-      return new OpError("auth.required", `not signed in to this server (${e.message}); run \`cloud-ts login\``, EXIT.auth);
-    if ((e.status === 404 || e.status === 405) && areaRoute)
-      return new OpError("server.unavailable", `not available on this server: ${what} (${e.status})`, EXIT.unavailable, { route: what });
-    if (e.status === 404) return new OpError("not_found", `${what}: not found`, EXIT.notFound);
+    if (e.status === 401) return new OpError("auth.required", `not signed in to this server (${e.message}); run \`cloud-ts login\``, EXIT.auth);
+    if (e.status === 403) return new OpError("auth.forbidden", `not allowed: ${e.message}`, EXIT.auth, { status: 403 });
+    if (e.noRoute && areaRoute) return new OpError("server.unavailable", `not available on this server: ${what} (${e.status})`, EXIT.unavailable, { route: what });
+    if (e.status === 404) return new OpError("not_found", e.message && !/^not found$/i.test(e.message) ? e.message : `${what}: not found`, EXIT.notFound);
     return new OpError("server.refused", e.message || `${what} failed (${e.status})`, EXIT.failed, { status: e.status });
   }
   const msg = (e as Error)?.message ?? String(e);

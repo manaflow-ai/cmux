@@ -2,8 +2,9 @@ import { EXIT, OpError } from "../../../packages/client/src/ops.ts";
 
 // Hand-rolled argument parsing: no dependency, nothing to load at startup.
 
-/** A flag takes a value ("s"), is a switch ("b"), or is another flag's alias ("=name"). */
-export type FlagSpec = Record<string, "s" | "b" | `=${string}`>;
+/** A flag takes a value ("s"), may repeat ("m": values joined by MULTI_SEP), is a switch ("b"), or is another flag's alias ("=name"). */
+export type FlagSpec = Record<string, "s" | "m" | "b" | `=${string}`>;
+export const MULTI_SEP = "\u0000";
 export type Parsed = {
   flags: Record<string, string | boolean>;
   pos: string[];
@@ -59,7 +60,8 @@ export function parseArgs(argv: string[], spec: FlagSpec): Parsed {
       value = argv[++i];
       if (value === undefined) throw usage(`--${name} needs a value`);
     }
-    out.flags[name] = value;
+    const prev = out.flags[name];
+    out.flags[name] = kind === "m" && typeof prev === "string" ? `${prev}${MULTI_SEP}${value}` : value;
   }
   return out;
 }

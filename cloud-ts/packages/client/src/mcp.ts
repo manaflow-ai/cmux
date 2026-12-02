@@ -40,6 +40,12 @@ const timeout = int("How long to wait, in seconds. A server may cap it; a wait t
   maximum: 14400,
 });
 
+const environment = str("The environment: its env_ id or name from environment_list.");
+const repoProp = str("A repository: OWNER/NAME, OWNER/NAME@REF, or any clone URL (https, ssh, file).");
+const refProp = str("The branch, tag or commit to check out. Default: the repository's default branch.");
+const envVars = { type: "object", description: "Environment variables as an object of strings. Values are stored and never returned.", additionalProperties: { type: "string" } };
+const team = str("The team: its team_ id or name from team_list. Default: the team the caller acts in.");
+
 const ann = (title: string, kind: "read" | "write" | "destroy", idempotent = kind === "read", openWorld = false): Annotations => ({
   title,
   readOnlyHint: kind === "read",
@@ -55,6 +61,78 @@ export const MCP_TOOLS: readonly McpTool[] = [
     inputSchema: obj({}),
     annotations: ann("Who am I", "read"),
     run: (ops) => ops.whoami(),
+  },
+  {
+    name: "token_list",
+    description: "List the caller's API tokens (ids, names and how each starts; never the secrets).",
+    inputSchema: obj({}),
+    annotations: ann("List API tokens", "read"),
+    run: (ops) => ops.tokenList(),
+  },
+  {
+    name: "token_create",
+    description:
+      "Mint an API token for the team the caller acts in. The secret is in the answer once. The server only lets a signed-in person do this " +
+      "(a web session), not another API token.",
+    inputSchema: obj({ name: str("A name to recognize the token by."), expires_in_days: int("Days until it expires. Default 90.", { minimum: 1, maximum: 3650 }) }),
+    annotations: ann("Create API token", "write"),
+    run: (ops, a) => ops.tokenCreate(a),
+  },
+  {
+    name: "token_revoke",
+    description: "Revoke an API token by its token_id or name. Anything using it stops working at once.",
+    inputSchema: obj({ token: str("The token_id (pat_…) or the token's name.") }, ["token"]),
+    annotations: ann("Revoke API token", "destroy", true),
+    run: (ops, a) => ops.tokenRevoke(a),
+  },
+  {
+    name: "team_list",
+    description: "List the teams the caller can act in, with the caller's role in each.",
+    inputSchema: obj({}),
+    annotations: ann("List teams", "read"),
+    run: (ops) => ops.teamList(),
+  },
+  {
+    name: "team_create",
+    description: "Make a team the caller administers. The server only lets a signed-in person do this (a web session), not an API token.",
+    inputSchema: obj({ name: str("The team's name.") }, ["name"]),
+    annotations: ann("Create team", "write"),
+    run: (ops, a) => ops.teamCreate(a),
+  },
+  {
+    name: "team_members",
+    description: "List a team's members and pending invites.",
+    inputSchema: obj({ team }),
+    annotations: ann("List team members", "read"),
+    run: (ops, a) => ops.teamMembers(a),
+  },
+  {
+    name: "team_add_member",
+    description: "Add a person to a team by user id, or by email (an email the server cannot verify yet becomes an invite). Team admins only.",
+    inputSchema: obj({ team, user: str("The person's user id (user_…)."), email: str("The person's email."), role: str("Their role. Default member.", { enum: ["admin", "member"] }) }),
+    annotations: ann("Add team member", "write", true),
+    run: (ops, a) => ops.teamAdd(a),
+  },
+  {
+    name: "team_remove_member",
+    description: "Remove a person from a team; their API tokens for it stop working. Team admins only (anyone may remove themselves).",
+    inputSchema: obj({ team, user: str("The person's user id (user_…).") }, ["user"]),
+    annotations: ann("Remove team member", "destroy", true),
+    run: (ops, a) => ops.teamRemove(a),
+  },
+  {
+    name: "limits_get",
+    description: "The team's machine caps (max_machines, max_running; null is no limit) and how many machines it has and runs now.",
+    inputSchema: obj({}),
+    annotations: ann("Machine limits", "read"),
+    run: (ops) => ops.limits(),
+  },
+  {
+    name: "spare_list",
+    description: "Machines waiting to be claimed by a new chat, per size: running pool spares, and paused spares (warming, paused, wanted).",
+    inputSchema: obj({}),
+    annotations: ann("List spares", "read"),
+    run: (ops) => ops.spares(),
   },
   {
     name: "machine_list",
@@ -116,8 +194,8 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: "machine_resize",
-    description: "Change a machine's size, or grow its disk.",
-    inputSchema: obj({ machine, size: sizeProp, disk_gib: int("The new disk size in GiB; a disk only grows.", { minimum: 1 }) }),
+    description: "Change a machine's size. The machine must be ready or paused, with no turn running.",
+    inputSchema: obj({ machine, size: sizeProp }, ["size"]),
     annotations: ann("Resize machine", "write", true),
     run: (ops, a) => ops.machineResize(a),
   },
@@ -130,8 +208,8 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: "machine_keep",
-    description: "Keep a machine: nothing deletes it automatically. off: true lets the plan's retention apply again.",
-    inputSchema: obj({ machine, off: bool("Stop keeping it. Default false.") }),
+    description: "Keep a machine: it is never paused for being idle and nothing deletes it automatically. off: true ends the keep.",
+    inputSchema: obj({ machine, off: bool("Stop keeping it. Default false."), for_s: int("End the keep by itself after this many seconds.", { minimum: 1 }) }),
     annotations: ann("Keep machine", "write", true),
     run: (ops, a) => ops.machineKeep(a),
   },
@@ -147,17 +225,26 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: "machine_snapshot",
-    description: "Snapshot a machine's disk. Answers snapshot_id, which snapshot_restore starts a new machine from.",
-    inputSchema: machineOnly,
+    description: "Snapshot a machine's disk. Answers snapshot_id: snapshot_restore starts a new machine from it, machine_restore puts it back in a machine's place.",
+    inputSchema: obj({ machine, name: str("A name for the snapshot.") }),
     annotations: ann("Snapshot machine", "write"),
     run: (ops, a) => ops.machineSnapshot(a),
   },
   {
     name: "machine_fork",
-    description: "Copy a machine into a new one.",
-    inputSchema: obj({ machine, name: str("A name for the copy.") }),
+    description: "Copy a machine (its disk as it is now) into a new machine.",
+    inputSchema: obj({ machine, name: str("A name for the copy."), size: sizeProp }),
     annotations: ann("Fork machine", "write"),
     run: (ops, a) => ops.machineFork(a),
+  },
+  {
+    name: "machine_restore",
+    description:
+      "Put a snapshot's disk in a machine's place: same name, size and settings, on a new machine_id. The original machine is deleted " +
+      "unless keep_original is true.",
+    inputSchema: obj({ machine, snapshot: str("The snapshot_id or snapshot name."), keep_original: bool("Keep the original machine too. Default false.") }, ["snapshot"]),
+    annotations: ann("Restore machine", "destroy"),
+    run: (ops, a) => ops.machineRestore(a),
   },
   {
     name: "machine_ssh",
@@ -175,8 +262,8 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: "snapshot_restore",
-    description: "Start a new machine from a snapshot.",
-    inputSchema: obj({ snapshot: str("The snapshot_id."), name: str("A name for the new machine."), size: sizeProp }, ["snapshot"]),
+    description: "Start a new machine from a snapshot (machine_restore replaces an existing machine instead).",
+    inputSchema: obj({ snapshot: str("The snapshot_id or snapshot name."), name: str("A name for the new machine."), size: sizeProp }, ["snapshot"]),
     annotations: ann("Restore snapshot", "write"),
     run: (ops, a) => ops.snapshotRestore(a),
   },
@@ -210,8 +297,11 @@ export const MCP_TOOLS: readonly McpTool[] = [
       machine_name: str("Start on the machine with this name, making it when none has it."),
       size: sizeProp,
       cwd: str("A folder on the machine to start in. Default: a new folder of the chat's own."),
-      repo: str("A GitHub repository, OWNER/NAME or OWNER/NAME@REF, cloned on the machine; the chat starts in the clone."),
-      environment: str("The Cloud environment (its env_ id or name) a new machine boots in."),
+      repo: str("A repository, OWNER/NAME, OWNER/NAME@REF or a clone URL, cloned on the machine (or reused there); the chat starts in the checkout."),
+      ref: refProp,
+      environment: str("The Cloud environment (its env_ id or name): a new machine boots from its snapshot with the repo and its dependencies in place."),
+      git_token: str("A git credential for this chat's clone and its session only. Never stored."),
+      github_token: str("The caller's own GitHub token, carried for this chat only (kept in memory, never stored)."),
       title: str("The chat's name."),
       wait: bool("Wait for the turn to end and answer the reply. Default false."),
       timeout_s: timeout,
@@ -251,6 +341,25 @@ export const MCP_TOOLS: readonly McpTool[] = [
     run: (ops, a) => ops.chatRead(a),
   },
   {
+    name: "chat_cd",
+    description:
+      "Move a chat into a repository on its machine: the checkout is made or reused, and the chat's agent starts again in that folder " +
+      "with a fresh context (the transcript continues). The chat must not be in the middle of a turn.",
+    inputSchema: obj(
+      {
+        thread,
+        repo: repoProp,
+        ref: refProp,
+        prompt: str("A first prompt in the new folder."),
+        update: bool("Fetch and fast-forward a checkout that is already there. Default false."),
+        git_token: str("A git credential for this clone and session only. Never stored."),
+      },
+      ["thread", "repo"],
+    ),
+    annotations: ann("Move chat to a repo", "write", false, true),
+    run: (ops, a) => ops.chatCd(a),
+  },
+  {
     name: "chat_interrupt",
     description: "Stop a chat's running turn. The chat stays; chat_send starts the next turn.",
     inputSchema: obj({ thread }, ["thread"]),
@@ -267,6 +376,131 @@ export const MCP_TOOLS: readonly McpTool[] = [
     ]),
     annotations: ann("Answer permission", "write", false, true),
     run: (ops, a) => ops.chatPermission(a),
+  },
+  {
+    name: "repo_list",
+    description: "The repository checkouts on a machine (folder, remote, branch, commit) and the folder each live chat runs in.",
+    inputSchema: machineOnly,
+    annotations: ann("List checkouts", "read"),
+    run: (ops, a) => ops.repoList(a),
+  },
+  {
+    name: "environment_list",
+    description: "List the team's environments: a repo, a setup script and env vars, built once into a snapshot that new chats boot from.",
+    inputSchema: obj({}),
+    annotations: ann("List environments", "read"),
+    run: (ops) => ops.environmentList(),
+  },
+  {
+    name: "environment_get",
+    description: "One environment: its definition, status (none, building, ready, stale, failed), snapshot and newest build.",
+    inputSchema: obj({ environment }, ["environment"]),
+    annotations: ann("Environment", "read"),
+    run: (ops, a) => ops.environmentGet(a),
+  },
+  {
+    name: "environment_create",
+    description:
+      "Define an environment and build its snapshot: a machine boots, clones the repo, runs the setup script and is snapshotted. " +
+      "chat_start with `environment` then boots from that snapshot. With wait: true, answers once the build is ready or failed.",
+    inputSchema: obj(
+      {
+        name: str("The environment's name."),
+        repo: repoProp,
+        ref: refProp,
+        setup: str("A shell script run in the checkout to install dependencies. It stops at the first failing command."),
+        env: envVars,
+        git_token: str("A git credential for builds and for chats of this environment. Stored; never returned."),
+        size: sizeProp,
+        spares: int("Machines kept booted from the snapshot, so a new chat claims one with no boot. Default 0.", { minimum: 0, maximum: 5 }),
+        fetch_on_start: bool("Fetch the repo on every chat start. Default false."),
+        build: bool("Build now. Default true."),
+        wait: bool("Wait for the build. Default false."),
+        timeout_s: timeout,
+      },
+      ["name", "repo"],
+    ),
+    annotations: ann("Create environment", "write", false, true),
+    run: (ops, a) => ops.environmentCreate(a),
+  },
+  {
+    name: "environment_update",
+    description: "Change an environment. A changed repo, ref, setup, env or size makes its snapshot stale and rebuilds it; chats keep booting from the old one meanwhile.",
+    inputSchema: obj(
+      {
+        environment,
+        name: str("A new name."),
+        repo: repoProp,
+        ref: refProp,
+        setup: str("The setup script."),
+        env: envVars,
+        git_token: str("A new git credential."),
+        size: sizeProp,
+        spares: int("Machines kept booted from the snapshot.", { minimum: 0, maximum: 5 }),
+        fetch_on_start: bool("Fetch the repo on every chat start."),
+        wait: bool("Wait for the rebuild, when the change starts one. Default false."),
+        timeout_s: timeout,
+      },
+      ["environment"],
+    ),
+    annotations: ann("Update environment", "write", true, true),
+    run: (ops, a) => ops.environmentUpdate(a),
+  },
+  {
+    name: "environment_build",
+    description: "Rebuild an environment's snapshot (answers the running build when there is one). With wait: true, answers once it is ready or failed.",
+    inputSchema: obj({ environment, wait: bool("Wait for the build. Default false."), timeout_s: timeout }, ["environment"]),
+    annotations: ann("Build environment", "write", false, true),
+    run: (ops, a) => ops.environmentBuild(a),
+  },
+  {
+    name: "environment_build_log",
+    description: "A build's status and log (the newest build when none is named). Pass the answer's log_offset as `since` to tail a running build.",
+    inputSchema: obj({ environment, build: str("The build_id. Default: the newest."), since: int("Only the log after this offset.", { minimum: 0 }) }, ["environment"]),
+    annotations: ann("Environment build log", "read"),
+    run: (ops, a) => ops.environmentBuildLog(a),
+  },
+  {
+    name: "environment_delete",
+    description: "Delete an environment, its snapshot and its spare machines. Chats already started from it keep running.",
+    inputSchema: obj({ environment }, ["environment"]),
+    annotations: ann("Delete environment", "destroy", true),
+    run: (ops, a) => ops.environmentDelete(a),
+  },
+  {
+    name: "github_status",
+    description: "Whether this Cloud has a GitHub App set up, and the team's installations of it.",
+    inputSchema: obj({ refresh: bool("Ask GitHub about each installation again first. Default false.") }),
+    annotations: ann("GitHub status", "read", true, true),
+    run: (ops, a) => ops.githubStatus(a),
+  },
+  {
+    name: "github_connect",
+    description: "Start connecting GitHub for the team: answers the url a person opens in a browser to install the GitHub App.",
+    inputSchema: obj({ return_to: str("A path of the web app to land on afterwards, for example /app/integrations.") }),
+    annotations: ann("Connect GitHub", "write", false, true),
+    run: (ops, a) => ops.githubConnect(a),
+  },
+  {
+    name: "github_repo_list",
+    description: "The repositories the team's GitHub App installations cover.",
+    inputSchema: obj({ query: str("Only repositories whose OWNER/NAME contains this."), installation: int("Only this installation_id.", { minimum: 1 }) }),
+    annotations: ann("List GitHub repos", "read", true, true),
+    run: (ops, a) => ops.githubRepos(a),
+  },
+  {
+    name: "github_thread_status",
+    description: "Which GitHub credential serves a chat's repo (source: app or login), and what the chat needs when none does.",
+    inputSchema: obj({ thread }, ["thread"]),
+    annotations: ann("GitHub status of a chat", "read", true, true),
+    run: (ops, a) => ops.githubThread(a),
+  },
+  {
+    name: "github_thread_login",
+    description: "Carry the caller's own GitHub token for one chat, so git and gh on its machine act as that person. Kept in memory only; clear: true forgets it.",
+    inputSchema: obj({ thread, token: str("The GitHub token to carry."), clear: bool("Forget the carried login instead. Default false.") }, ["thread"]),
+    annotations: ann("Carry a GitHub login", "write", true, true),
+    run: (ops, a) => (a.clear ? ops.githubThreadLogout(a) : ops.githubThreadLogin(a)),
   },
 ];
 
@@ -296,6 +530,8 @@ function typeOk(v: unknown, s: Json): boolean {
       return typeof v === "boolean";
     case "array":
       return Array.isArray(v) && v.every((x) => typeOk(x, (s.items as Json) ?? {})) && v.length >= ((s.minItems as number) ?? 0);
+    case "object":
+      return v !== null && typeof v === "object" && !Array.isArray(v) && Object.values(v).every((x) => typeOk(x, (s.additionalProperties as Json) ?? {}));
     default:
       return true;
   }
@@ -310,7 +546,7 @@ export function validateArgs(schema: Schema, args: unknown): string | null {
     const s = schema.properties[k];
     if (!s) return `unknown argument ${k}; this tool takes ${Object.keys(schema.properties).join(", ") || "none"}`;
     if (v === undefined) continue;
-    if (!typeOk(v, s)) return `${k} must be ${s.type === "array" ? "an array of strings" : `a ${s.type}`}`;
+    if (!typeOk(v, s)) return `${k} must be ${s.type === "array" ? "an array of strings" : s.type === "object" ? "an object of strings" : `a ${s.type}`}`;
     if (Array.isArray(s.enum) && !s.enum.includes(v)) return `${k} must be one of ${s.enum.join(", ")}`;
     if (typeof v === "number" && typeof s.minimum === "number" && v < s.minimum) return `${k} must be at least ${s.minimum}`;
     if (typeof v === "number" && typeof s.maximum === "number" && v > s.maximum) return `${k} must be at most ${s.maximum}`;
@@ -347,6 +583,7 @@ type RpcResponse = { jsonrpc: "2.0"; id: string | number | null; result?: unknow
 const INSTRUCTIONS =
   "cmux Cloud v2 (cloud-ts): machines and the agent chats on them. Start work with chat_start (it places a machine itself), " +
   "follow it with chat_state (wait_s) or chat_send with wait, read transcripts with chat_read, and run commands with machine_exec. " +
+  "chat_start takes a repo (cloned on the machine) or an environment (a prebuilt snapshot: environment_create). " +
   "A tool whose route this server lacks answers server.unavailable.";
 
 /** One JSON-RPC message in, its response out (null for a notification). */

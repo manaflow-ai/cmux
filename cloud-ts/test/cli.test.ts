@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { MCP_TOOLS } from "../packages/client/src/mcp.ts";
@@ -128,24 +128,67 @@ test("machine verbs: new, ls, exec, pause, resume, snapshot, rm, and exit codes"
   expect(gone.json()).toMatchObject({ ok: false, error: { code: "machine.not_found" } });
 });
 
-test("a verb whose route another area adds says so and exits 6", async () => {
+test("a verb whose route no merged area has says so and exits 6", async () => {
   const m = (await cli(["machine", "new", "--name", "later", "--json"])).json<{ machine_id: string }>();
-  for (const args of [
-    ["machine", "resize", "later", "--size", "lg"],
-    ["machine", "rename", "later", "newer"],
-    ["machine", "keep-warm", "later", "--for", "4h"],
-    ["machine", "keep", "later"],
-    ["machine", "fork", "later"],
-    ["machine", "ssh", "later"],
-    ["machine", "snapshot", "ls"],
-    ["env", "ls"],
-  ]) {
-    const r = await cli([...args, "--json"]);
-    expect([args.join(" "), r.code]).toEqual([args.join(" "), 6]);
-    expect(r.json<{ error: { code: string; message: string } }>().error.code).toBe("server.unavailable");
-    expect(r.stderr).toContain("not available on this server");
-  }
+  // SSH belongs to the terminals area, which this server does not have yet.
+  const r = await cli(["machine", "ssh", "later", "--json"]);
+  expect(r.code).toBe(6);
+  expect(r.json<{ error: { code: string } }>().error.code).toBe("server.unavailable");
+  expect(r.stderr).toContain("not available on this server");
   await cli(["machine", "rm", m.machine_id, "--yes"]);
+});
+
+test("lifecycle verbs reach the machine lifecycle routes: resize, rename, keep, keep-warm, ttl, snapshots, fork, restore, limits, spares", async () => {
+  const m = (await cli(["machine", "new", "--name", "life", "--json"])).json<{ machine_id: string }>();
+  const ok = async (args: string[]) => {
+    const r = await cli([...args, "--json"]);
+    expect([args.join(" "), r.code, r.stderr]).toEqual([args.join(" "), 0, ""]);
+    return r.json<Record<string, any>>();
+  };
+  await cli(["machine", "exec", "life", "--", "echo v1 > note.txt"]);
+  expect(await ok(["machine", "resize", "life", "--size", "lg"])).toMatchObject({ size: "lg", resized_from: "sm" });
+  expect(await ok(["machine", "rename", "life", "life2"])).toMatchObject({ name: "life2", machine_id: m.machine_id });
+  expect(await ok(["machine", "keep-warm", "life2", "--for", "4h"])).toMatchObject({ idle_pause_ms: 4 * 3600_000 });
+  const kept = await ok(["machine", "keep", "life2", "--for", "1h"]);
+  expect(kept.keep).toBe(true);
+  expect(kept.keep_until).toBeGreaterThan(Date.now() + 3500_000);
+  expect(await ok(["machine", "keep", "life2", "--off"])).toMatchObject({ keep: false, keep_until: null });
+  expect((await ok(["machine", "ttl", "life2", "2h"])).ttl_at).toBeGreaterThan(Date.now() + 7000_000);
+  expect(await ok(["machine", "ttl", "life2", "off"])).toMatchObject({ ttl_at: null });
+  expect(await ok(["machine", "status", "life2"])).toMatchObject({ size: "lg", keep_until: null });
+
+  const snap = await ok(["machine", "snapshot", "life2", "--name", "before"]);
+  expect(snap).toMatchObject({ machine_id: m.machine_id, name: "before" });
+  const mine = async () => ((await ok(["machine", "snapshot", "ls"])).snapshots as { machine_id: string }[]).filter((x) => x.machine_id === m.machine_id);
+  expect(await mine()).toMatchObject([{ snapshot_id: snap.snapshot_id, name: "before", machine_id: m.machine_id }]);
+  expect((await ok(["machine", "snapshot", "ls", "life2"])).snapshots).toHaveLength(1);
+
+  // A fork has the disk as it is now; a restore puts the snapshot's disk back under the same name.
+  await cli(["machine", "exec", "life2", "--", "echo v2 > note.txt"]);
+  const fork = await ok(["machine", "fork", "life2", "--name", "life-fork"]);
+  expect(fork).toMatchObject({ name: "life-fork", forked_from: m.machine_id });
+  expect((await cli(["machine", "exec", "life-fork", "--", "cat note.txt"])).stdout).toBe("v2\n");
+  const restored = await ok(["machine", "restore", "life2", "before"]);
+  expect(restored).toMatchObject({ name: "life2", size: "lg", replaced: m.machine_id, restored_from: snap.snapshot_id });
+  expect(restored.machine_id).not.toBe(m.machine_id);
+  expect((await cli(["machine", "exec", "life2", "--", "cat note.txt"])).stdout).toBe("v1\n");
+  const fromSnap = await ok(["machine", "new", "from-snap", "--snapshot", "before"]);
+  expect(fromSnap).toMatchObject({ name: "from-snap", new_machine: true });
+  expect((await cli(["machine", "exec", "from-snap", "--", "cat note.txt"])).stdout).toBe("v1\n");
+  expect(await ok(["machine", "snapshot", "rm", "before", "--yes"])).toMatchObject({ deleted: true });
+  expect(await mine()).toEqual([]);
+
+  // Caps: the operator (the local admin here) sets them; a create over the cap is refused, exit 1.
+  const usage = await ok(["limits"]);
+  expect(usage).toMatchObject({ team_id: "local", max_machines: null });
+  expect(await ok(["limits", "set", "--team", "local", "--max-machines", String(usage.machines)])).toMatchObject({ max_machines: usage.machines });
+  const refused = await cli(["machine", "new", "--name", "over", "--json"]);
+  expect(refused.code).toBe(1);
+  expect(refused.json<{ error: { message: string } }>().error.message).toContain("machine limit reached");
+  expect(await ok(["limits", "set", "--team", "local", "--max-machines", "none"])).toMatchObject({ max_machines: null });
+  expect((await ok(["machine", "spares"])).spares).toMatchObject([{ size: "sm", want_paused: 0 }]);
+  expect((await ok(["env", "ls"])).environments).toEqual([]);
+  for (const name of ["life2", "life-fork", "from-snap"]) await cli(["machine", "rm", name, "--yes"]);
 });
 
 test("machine shell passes piped input to a terminal on the machine and exits with its code", async () => {
@@ -208,6 +251,79 @@ test("whoami, login with a token, logout", async () => {
   expect((await cli(["logout", "--json"], { url: locked.url })).json()).toMatchObject({ signed_out: true, had_token: true });
   expect((await cli(["whoami"], { url: locked.url })).code).toBe(4);
 });
+
+test("accounts: signup, password and device-code login, tokens, teams and team scope", async () => {
+  // Each person has their own config folder, as on their own computer.
+  const home = (n: string) => join(cfg, n);
+  const as = async (who: string, args: string[], stdin?: string) => {
+    const p = Bun.spawn(["bun", MAIN, ...args], {
+      env: { ...process.env, BUN_OPTIONS: "", CLOUD_TS_URL: locked.url, CLOUD_TS_CONFIG_DIR: home(who), CLOUD_TS_TOKEN: "", CLOUD_TS_API_TOKEN: "", CLOUD_TS_LOGIN_POLL_MS: "100" },
+      stdin: stdin === undefined ? "ignore" : new Response(stdin).body!,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return { code, stdout, stderr, json: <T = Record<string, any>>() => JSON.parse(stdout) as T };
+  };
+  const ann = (await as("ann", ["signup", "--email", "ann@example.com", "--name", "Ann", "--password-stdin", "--json"], "correct horse\n")).json();
+  expect(ann).toMatchObject({ signed_in: true, email: "ann@example.com", method: "signup", team_name: "Personal", role: "admin" });
+  expect((await as("ann", ["whoami", "--json"])).json()).toMatchObject({ user_id: ann.user_id, token: "saved", via: "token" });
+  expect((await as("ann", ["login", "--email", "ann@example.com", "--password-stdin"], "wrong password\n")).code).toBe(4);
+
+  // Device code: one terminal shows a code, the person approves it elsewhere, the first terminal gets a token.
+  const waiting = Bun.spawn(["bun", MAIN, "login", "--device", "--no-browser", "--json"], {
+    env: { ...process.env, BUN_OPTIONS: "", CLOUD_TS_URL: locked.url, CLOUD_TS_CONFIG_DIR: home("ann-laptop"), CLOUD_TS_TOKEN: "", CLOUD_TS_API_TOKEN: "", CLOUD_TS_LOGIN_POLL_MS: "100" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  let shown = "";
+  const dec = new TextDecoder();
+  const errs = waiting.stderr.getReader();
+  while (!/the code [A-Z]{4}-[A-Z]{4}/.test(shown)) {
+    const { value, done } = await errs.read();
+    if (done) break;
+    shown += dec.decode(value);
+  }
+  errs.releaseLock();
+  const code = /the code ([A-Z]{4}-[A-Z]{4})/.exec(shown)![1]!;
+  expect((await as("ann", ["login", "--approve", code, "--email", "ann@example.com", "--password-stdin", "--json"], "correct horse\n")).json()).toMatchObject({ approved: true });
+  expect(await waiting.exited).toBe(0);
+  expect(JSON.parse(await new Response(waiting.stdout).text())).toMatchObject({ method: "device", user_id: ann.user_id });
+
+  // Tokens: only the person mints one; it works until revoked.
+  expect((await as("ann", ["token", "create", "ci", "--json"])).code).toBe(4); // a token cannot mint a token
+  const tok = (await as("ann", ["token", "create", "ci", "--email", "ann@example.com", "--password-stdin", "--json"], "correct horse\n")).json();
+  expect(tok.token).toStartWith("cmux_pat_");
+  writeFileSync(join(cfg, "ci.token"), `${tok.token}\n`, { mode: 0o600 });
+  expect((await as("nobody", ["whoami", "--token-file", join(cfg, "ci.token"), "--json"])).json()).toMatchObject({ user_id: ann.user_id, token: "flag" });
+  expect((await as("ann", ["token", "ls", "--json"])).json().tokens.map((t: { name: string }) => t.name)).toContain("ci");
+  expect((await as("ann", ["token", "revoke", "ci", "--json"])).json()).toMatchObject({ revoked: true, token_id: tok.token_id });
+  expect((await as("nobody", ["whoami", "--token-file", join(cfg, "ci.token"), "--json"])).code).toBe(4);
+
+  // Teams: a machine belongs to the team it was made in; another account sees it only once added to that team.
+  const team = (await as("ann", ["team", "create", "Crew", "--email", "ann@example.com", "--password-stdin", "--json"], "correct horse\n")).json();
+  expect(team).toMatchObject({ name: "Crew", role: "admin" });
+  expect((await as("ann", ["login", "--email", "ann@example.com", "--password-stdin", "--team", "Crew", "--json"], "correct horse\n")).json()).toMatchObject({ team_id: team.team_id, team_name: "Crew" });
+  const m = (await as("ann", ["machine", "new", "--name", "shared", "--json"])).json();
+  const bob = (await as("bob", ["signup", "--email", "bob@example.com", "--password-stdin", "--json"], "battery staple\n")).json();
+  expect((await as("bob", ["machine", "status", m.machine_id, "--json"])).code).toBe(5);
+  expect((await as("bob", ["team", "members", team.team_id, "--json"])).code).toBe(5); // not a member: to him there is no such team
+  expect((await as("bob", ["login", "--email", "bob@example.com", "--password-stdin", "--team", team.team_id], "battery staple\n")).code).toBe(5);
+  expect((await as("ann", ["team", "add", "--user", bob.user_id, "--json"])).json()).toMatchObject({ added: true, role: "member" });
+  expect((await as("ann", ["team", "members", "--json"])).json().members.map((x: { email: string }) => x.email)).toEqual(["ann@example.com", "bob@example.com"]);
+  expect((await as("bob", ["login", "--email", "bob@example.com", "--password-stdin", "--team", "Crew", "--json"], "battery staple\n")).json()).toMatchObject({ team_id: team.team_id, role: "member" });
+  expect((await as("bob", ["machine", "status", "shared", "--json"])).json()).toMatchObject({ machine_id: m.machine_id });
+  expect((await as("bob", ["team", "add", "--invite", "eve@example.com"])).code).toBe(4); // admins only
+  expect((await as("ann", ["team", "remove", bob.user_id, "--json"])).json()).toMatchObject({ removed: true });
+  expect((await as("bob", ["machine", "status", "shared", "--json"])).code).toBe(4); // his token for that team died with the membership
+
+  // logout revokes the saved token on the server, not only on this computer.
+  const saved = JSON.parse(readFileSync(join(home("ann"), "config.json"), "utf8")).servers[locked.url].token as string;
+  await as("ann", ["machine", "rm", "shared", "--yes"]);
+  expect((await as("ann", ["logout", "--json"])).json()).toMatchObject({ signed_out: true, had_token: true, revoked: true });
+  writeFileSync(join(cfg, "old.token"), saved, { mode: 0o600 });
+  expect((await as("nobody", ["whoami", "--token-file", join(cfg, "old.token")])).code).toBe(4);
+}, 60_000);
 
 // ---------- MCP ----------
 
