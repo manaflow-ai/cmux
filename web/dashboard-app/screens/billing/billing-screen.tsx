@@ -4,6 +4,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 
 import { PricingView } from "@/app/components/pricing-checkout";
+import { APPLE_MANAGE_SUBSCRIPTIONS_URL } from "@/services/billing/apple/config";
 import type { PersonalBillingJson } from "@/services/billing/dashboardBilling";
 import { localeHref } from "../../lib/locale-href";
 import { dashboardBillingQuery } from "../../queries/billing";
@@ -11,6 +12,7 @@ import { BillingPageFrame } from "./billing-frame";
 import { personalPlanCards, type SwitchPlanId } from "./plan-model";
 import { PlanPicker } from "./plan-picker";
 import { PlanWelcome, welcomePlan } from "./plan-welcome";
+import { NextCloudPlans } from "./next-cloud-plans";
 import { TeamBillingPanel } from "./team-billing-panel";
 
 export type BillingScreenSearch = {
@@ -28,6 +30,7 @@ export type BillingScreenSearch = {
  */
 export function BillingScreen({ search }: { search: BillingScreenSearch }) {
   const t = useTranslations("dashboard.billing");
+  const locale = useLocale();
   const { data } = useSuspenseQuery(dashboardBillingQuery(search.team));
   const banner = billingBanner(search.billing);
   const welcome = welcomePlan(search.welcome);
@@ -45,6 +48,7 @@ export function BillingScreen({ search }: { search: BillingScreenSearch }) {
       ) : data.team ? (
         <TeamBillingPanel view={data.team} welcome={search.welcome === "team"} />
       ) : null}
+      {data.next ? <NextCloudPlans next={data.next} returnTo={localeHref(locale, "/dashboard/billing")} /> : null}
     </BillingPageFrame>
   );
 }
@@ -54,10 +58,10 @@ function PersonalBilling({ data, change }: { data: PersonalBillingJson; change?:
   // Stripe checkout here would bill them twice for one plan. A Stripe
   // subscription that still bills them alongside it keeps its controls, so it
   // can be cancelled or its payment fixed here.
-  if (data.planStatus.billingSource === "apple") {
+  if (data.planStatus.billingSource === "apple" || data.planStatus.appStoreSubscription) {
     return (
       <>
-        <AppStoreBilling manageUrl={data.planStatus.manageUrl} />
+        <AppStoreBilling manageUrl={data.planStatus.manageUrl ?? APPLE_MANAGE_SUBSCRIPTIONS_URL} />
         {data.planStatus.billingManagement === "stripe" ? (
           <div className="mt-3">
             <StripePersonalBilling data={data} change={change} />
@@ -133,6 +137,7 @@ const BILLING_BANNERS = [
   "team_not_found",
   "authorization_unavailable",
   "personal_team_not_upgradable_to_team",
+  "plan_unavailable",
 ] as const;
 
 function billingBanner(value: string | undefined): (typeof BILLING_BANNERS)[number] | null {

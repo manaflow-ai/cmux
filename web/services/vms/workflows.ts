@@ -19,7 +19,7 @@ import { eq } from "drizzle-orm";
 import { cloudDb } from "../../db/client";
 import { cloudVms } from "../../db/schema";
 import { hasProviderTlsRuleLimitCause, ProviderGuestUnresponsiveError, ProviderStateConflictError, type CreateOptions, type ProviderCustomer } from "./drivers/types";
-import { isVmProviderHang, withVmAnswerDeadline, withVmRouteDeadline, type VmRouteDeadline } from "./routeDeadline";
+import { isVmProviderHang, VM_ROUTE_ANSWER_MARGIN_MS, withVmAnswerDeadline, withVmRouteDeadline, type VmRouteDeadline } from "./routeDeadline";
 import * as Layer from "effect/Layer";
 import type {
   AttachEndpoint,
@@ -39,7 +39,7 @@ import type {
   VMStats,
   VMStatus,
 } from "./drivers";
-import { isProviderId, vmCapabilitiesFor } from "./drivers";
+import { isProviderId, providerExecTimeoutMs, vmCapabilitiesFor } from "./drivers";
 import {
   VmBillingGateway,
   VmBillingGatewayLive,
@@ -115,6 +115,7 @@ import {
   maxVcpusForPlan,
   legacyPoolReservationForPlan,
   resourcePoolPolicyForPlan,
+  type TeamEntitlementOverride,
   VM_PLAN_MEMORY_MB_PER_VCPU,
   vmFreeAccessWindowDays,
   type VmResourcePoolPolicy,
@@ -125,7 +126,7 @@ import { networkSlugForTeam, networkSlugForUser, privateNetworkUnavailableReason
 import { listTeamMemberIdsWithTimeout, type VmTeamDirectory } from "./teamDirectory";
 import { detachNetworkTunnels } from "./teamNetworkAccess";
 import { isProviderDeletionConfirmed, isProviderIdentityNotFoundError, isProviderMachineGone, isProviderNotFoundError } from "./providerErrors";
-import { withVmReadDeadline, type VmReadDeadline } from "./routeDeadline";
+import { withVmDatabaseReadDeadline, withVmReadDeadline, type VmDatabaseReadDeadline, type VmReadDeadline } from "./routeDeadline";
 import { VmProviderGateway, VmProviderGatewayLive, type VmProviderGatewayShape } from "./providerGateway";
 import { isProviderCreateCleanupError } from "./drivers/providerCreateCleanup";
 import {
@@ -338,7 +339,11 @@ const LEGACY_RESOURCE_RECONCILE_PROVIDER_TIMEOUT = "2 seconds";
 const FOREGROUND_PROVIDER_STATS_TIMEOUT = "2 seconds";
 /** A pause retry must not wait on a provider status read that has stopped answering. */
 export const PAUSE_STATE_PROBE_TIMEOUT_MS = 5_000;
-/** A provider pause is an out-of-band lifecycle operation; bound its foreground wait. */
+/**
+ * Bounds provider pause and resume calls the crons make, which have no route
+ * deadline. A person's pause is bounded by the pause route's deadline instead
+ * (routeDeadline.ts): Freestyle pauses can take longer than this.
+ */
 export const PAUSE_OPERATION_TIMEOUT_MS = 30_000;
 /**
  * How long the status cron waits before pausing a machine it found running
@@ -401,9 +406,14 @@ export const vmWorkflowRuntime = ManagedRuntime.make(VmWorkflowLive);
  */
 export function runVmWorkflowExit<A>(
   program: VmWorkflowProgram<A>,
-  options: { readonly readDeadline?: VmReadDeadline; readonly deadline?: VmRouteDeadline } = {},
+  options: {
+    readonly readDeadline?: VmReadDeadline;
+    readonly deadline?: VmRouteDeadline;
+    readonly databaseDeadline?: VmDatabaseReadDeadline;
+  } = {},
 ): Promise<Exit.Exit<A, VmWorkflowError>> {
-  const bounded = options.deadline ? withVmRouteDeadline(program, options.deadline) : program;
+  const databaseBounded = options.databaseDeadline ? withVmDatabaseReadDeadline(program, options.databaseDeadline) : program;
+  const bounded = options.deadline ? withVmRouteDeadline(databaseBounded, options.deadline) : databaseBounded;
   return vmWorkflowRuntime.runPromiseExit(options.readDeadline ? withVmReadDeadline(bounded, options.readDeadline) : bounded);
 }
 
@@ -1000,9 +1010,14 @@ function isFailedVmCreate(vm: Pick<CloudVmRow, "status" | "failureCode">): boole
 }
 
 /** Check the copied or requested shape before provisioning side effects. */
-function requireMemoryPlan(planId: string, memoryMb: number | null, vcpus: number | null = null) {
-  const maxMemoryMb = maxMemoryMbForPlan(planId);
-  const maxVcpus = maxVcpusForPlan(planId);
+function requireMemoryPlan(
+  planId: string,
+  memoryMb: number | null,
+  vcpus: number | null = null,
+  override?: TeamEntitlementOverride | null,
+) {
+  const maxMemoryMb = maxMemoryMbForPlan(planId, process.env, override);
+  const maxVcpus = maxVcpusForPlan(planId, process.env, override);
   const memoryFromVcpus = vcpus === null ? 0 : vcpus * VM_PLAN_MEMORY_MB_PER_VCPU;
   const exceedsMemory = memoryMb === null ? maxMemoryMb < 65536 : memoryMb > maxMemoryMb;
   const exceedsVcpus = vcpus !== null && vcpus > maxVcpus;
@@ -1215,6 +1230,8 @@ type CreateVmInput = {
   readonly billingTeamId: string;
   readonly billingPlanId: string;
   readonly maxActiveVms: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
   readonly provider: ProviderId;
   readonly image: string;
   readonly imageVersion?: string | null;
@@ -1283,12 +1300,12 @@ function createVmBeginInput(input: CreateVmInput): CreateVmInput & Pick<Paramete
     // may instead provide only imageSize; in that form the image is the
     // authoritative request.
     resourceReservation,
-    planMaxMemoryMb: maxMemoryMbForPlan(input.billingPlanId),
-    planMaxVcpus: maxVcpusForPlan(input.billingPlanId),
+    planMaxMemoryMb: maxMemoryMbForPlan(input.billingPlanId, process.env, input.entitlementOverride),
+    planMaxVcpus: maxVcpusForPlan(input.billingPlanId, process.env, input.entitlementOverride),
     // The machine draws from the billing scope's shared vCPU/memory pool.
     ...(isPaidVmPlan(input.billingPlanId)
       ? {
-        resourcePool: resourcePoolPolicyForPlan(input.billingPlanId, input.maxActiveVms),
+        resourcePool: resourcePoolPolicyForPlan(input.billingPlanId, input.maxActiveVms, process.env, input.entitlementOverride),
         resourcePoolPhase: input.origin === "fork" ? "fork" as const : "create" as const,
       }
       : {}),
@@ -1320,6 +1337,7 @@ export function createVm(input: CreateVmInput): Effect.Effect<VmEntry, VmWorkflo
         input.billingPlanId,
         requestedCreateMemory(input as { memoryMb?: number; imageSize?: { memoryMb: number }; resourceReservation?: { memoryMb: number } }),
         requestedCreateVcpus(input as { imageSize?: { cpu: number }; resourceReservation?: { vcpus: number } }),
+        input.entitlementOverride,
       );
     }
     // Record paid machine shapes for snapshot, fork, and resize recovery.
@@ -1714,6 +1732,8 @@ export function openBaseVm(input: {
   readonly billingTeamId: string;
   readonly billingPlanId: string;
   readonly maxActiveVms: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
   readonly provider: ProviderId;
   readonly image: string;
   readonly imageVersion?: string | null;
@@ -1737,12 +1757,12 @@ export function openBaseVm(input: {
     const resourceReservation = vmResourceReservationForCreate({ imageSize: input.imageSize });
     const beginInput = {
       ...input,
-      planMaxMemoryMb: maxMemoryMbForPlan(input.billingPlanId),
-      planMaxVcpus: maxVcpusForPlan(input.billingPlanId),
+      planMaxMemoryMb: maxMemoryMbForPlan(input.billingPlanId, process.env, input.entitlementOverride),
+      planMaxVcpus: maxVcpusForPlan(input.billingPlanId, process.env, input.entitlementOverride),
       resourceReservation,
       ...(isPaidVmPlan(input.billingPlanId)
         ? {
-          resourcePool: resourcePoolPolicyForPlan(input.billingPlanId, input.maxActiveVms),
+          resourcePool: resourcePoolPolicyForPlan(input.billingPlanId, input.maxActiveVms, process.env, input.entitlementOverride),
         }
         : {}),
     };
@@ -1762,6 +1782,8 @@ export function resetBaseVm(input: {
   readonly billingTeamId: string;
   readonly billingPlanId: string;
   readonly maxActiveVms: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
   readonly provider: ProviderId;
   readonly image: string;
   readonly imageVersion?: string | null;
@@ -1774,7 +1796,7 @@ export function resetBaseVm(input: {
   readonly deferAfterResponse?: (work: Effect.Effect<void>) => void;
 }): Effect.Effect<BaseVmEntry, VmWorkflowError, VmRepository | VmProviderGateway | VmBillingGateway> {
   return Effect.gen(function* () {
-    yield* requireMemoryPlan(input.billingPlanId, input.imageSize?.memoryMb ?? 0, input.imageSize?.cpu ?? null);
+    yield* requireMemoryPlan(input.billingPlanId, input.imageSize?.memoryMb ?? 0, input.imageSize?.cpu ?? null, input.entitlementOverride);
     yield* requireGoShape(input.billingPlanId, input.imageSize ? {
       vcpus: input.imageSize.cpu, memoryMb: input.imageSize.memoryMb, diskMb: input.imageSize.storageMb,
     } : null);
@@ -1784,11 +1806,11 @@ export function resetBaseVm(input: {
     const billing = yield* VmBillingGateway;
     const beginInput = {
       ...input,
-      planMaxMemoryMb: maxMemoryMbForPlan(input.billingPlanId),
-      planMaxVcpus: maxVcpusForPlan(input.billingPlanId),
+      planMaxMemoryMb: maxMemoryMbForPlan(input.billingPlanId, process.env, input.entitlementOverride),
+      planMaxVcpus: maxVcpusForPlan(input.billingPlanId, process.env, input.entitlementOverride),
       resourceReservation: vmResourceReservationForCreate({ imageSize: input.imageSize }),
       ...(isPaidVmPlan(input.billingPlanId)
-        ? { resourcePool: resourcePoolPolicyForPlan(input.billingPlanId, input.maxActiveVms) }
+        ? { resourcePool: resourcePoolPolicyForPlan(input.billingPlanId, input.maxActiveVms, process.env, input.entitlementOverride) }
         : {}),
     };
     const create = yield* measureVmEffect(
@@ -1811,6 +1833,8 @@ function finishBaseCreate(
     readonly billingTeamId: string;
     readonly billingPlanId: string;
     readonly maxActiveVms: number | null;
+    /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+    readonly entitlementOverride?: TeamEntitlementOverride | null;
     readonly provider: ProviderId;
     readonly image: string;
     readonly imageVersion?: string | null;
@@ -2069,6 +2093,7 @@ function reopenBaseIfProviderDeleted(
     readonly timing?: VmTimingSink;
     readonly imageSize?: CreateOptions["imageSize"];
     readonly modelPlane?: VmModelPlaneRevoker;
+    readonly entitlementOverride?: TeamEntitlementOverride | null;
   },
   create: Extract<BeginBaseCreateResult, { readonly kind: "existing" }>,
   existing: CloudVmRow,
@@ -2109,11 +2134,11 @@ function reopenBaseIfProviderDeleted(
             "begin_base_open",
             Effect.suspend(() => repo.beginBaseOpen({
               ...input,
-              planMaxMemoryMb: maxMemoryMbForPlan(input.billingPlanId),
-              planMaxVcpus: maxVcpusForPlan(input.billingPlanId),
+              planMaxMemoryMb: maxMemoryMbForPlan(input.billingPlanId, process.env, input.entitlementOverride),
+              planMaxVcpus: maxVcpusForPlan(input.billingPlanId, process.env, input.entitlementOverride),
               resourceReservation: vmResourceReservationForCreate({ imageSize: input.imageSize }),
               ...(isPaidVmPlan(input.billingPlanId)
-                ? { resourcePool: resourcePoolPolicyForPlan(input.billingPlanId, input.maxActiveVms) }
+                ? { resourcePool: resourcePoolPolicyForPlan(input.billingPlanId, input.maxActiveVms, process.env, input.entitlementOverride) }
                 : {}),
             })),
           );
@@ -2500,20 +2525,24 @@ function pauseRow(vm: CloudVmRow, requestedProviderVmId: string, reason: VmPause
         if (vm.billingPlanId === "go") yield* setRuntimeBudget(providers, vm, providerVmId, 0);
         yield* pause(vm.provider, providerVmId);
       });
-      const attempt = pauseOperation.pipe(
-        Effect.timeoutFail({
-          duration: PAUSE_OPERATION_TIMEOUT_MS,
-          onTimeout: () => new VmOperationDeadlineError({
-            operation: "pause",
-            mutating: true,
-            waitedMs: PAUSE_OPERATION_TIMEOUT_MS,
-          }),
-        }),
-      );
-      // The idle cron reads a failed pause back: a lost answer may hide a pause that went through.
+      // A person's pause is not capped here: the route answers in progress at
+      // the client's budget and its continuation finishes the pause by
+      // maxDuration (routeDeadline.ts). The idle cron has no route deadline,
+      // so it bounds the call and reads a failed pause back: a lost answer may
+      // hide a pause that went through.
       yield* expectIdleEpoch === undefined
-        ? attempt.pipe(clearPauseIntentOnFailure(repo, vm.id, intent))
-        : attempt.pipe(Effect.catchAll((error) => pausedDespite(vm, providerVmId, error)));
+        ? pauseOperation.pipe(clearPauseIntentOnFailure(repo, vm.id, intent))
+        : pauseOperation.pipe(
+          Effect.timeoutFail({
+            duration: PAUSE_OPERATION_TIMEOUT_MS,
+            onTimeout: () => new VmOperationDeadlineError({
+              operation: "pause",
+              mutating: true,
+              waitedMs: PAUSE_OPERATION_TIMEOUT_MS,
+            }),
+          }),
+          Effect.catchAll((error) => pausedDespite(vm, providerVmId, error)),
+        );
     }
     const recorded = yield* repo.markProviderObservedStatus({
       id: vm.id,
@@ -2611,6 +2640,8 @@ export function resumeVm(input: {
   readonly teamIds?: readonly string[];
   readonly providerVmId: string;
   readonly maxActiveVms?: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
   readonly callerPlanId?: string | null;
   readonly modelPlane?: VmModelPlaneRevoker;
 }) {
@@ -2632,7 +2663,7 @@ export function resumeVm(input: {
       vm,
       providerVmId,
       "user",
-      { forceProviderProbe: true, maxActiveVms: input.maxActiveVms, callerPlanId: input.callerPlanId, modelPlane: input.modelPlane },
+      { forceProviderProbe: true, maxActiveVms: input.maxActiveVms, entitlementOverride: input.entitlementOverride, callerPlanId: input.callerPlanId, modelPlane: input.modelPlane },
     );
     return { id: providerVmId, status: "running" } satisfies VmPauseResumeResult;
   });
@@ -2747,6 +2778,8 @@ export function restoreVm(input: {
   readonly billingTeamId: string;
   readonly billingPlanId: string;
   readonly maxActiveVms: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
   readonly provider: ProviderId;
   readonly snapshotId: string;
   readonly idempotencyKey?: string;
@@ -2791,7 +2824,7 @@ export function restoreVm(input: {
       : null;
     if (!existingRetry || isFailedVmCreate(existingRetry)) {
       yield* requireGoShape(input.billingPlanId, snapshotReservation);
-      yield* requireMemoryPlan(input.billingPlanId, snapshotReservation?.memoryMb ?? null, snapshotReservation?.vcpus ?? null);
+      yield* requireMemoryPlan(input.billingPlanId, snapshotReservation?.memoryMb ?? null, snapshotReservation?.vcpus ?? null, input.entitlementOverride);
     }
     return yield* createVm({
       userId: input.userId,
@@ -2799,6 +2832,7 @@ export function restoreVm(input: {
       billingTeamId: input.billingTeamId,
       billingPlanId: input.billingPlanId,
       maxActiveVms: input.maxActiveVms,
+      entitlementOverride: input.entitlementOverride,
       provider: input.provider,
       image: input.snapshotId,
       imageVersion: null,
@@ -2916,7 +2950,13 @@ function finalizeNativeForkReservation(
   );
 }
 
-function requireForkMemoryPlan(source: CloudVmRow, providers: VmProviderGatewayShape, providerVmId: string, planId: string) {
+function requireForkMemoryPlan(
+  source: CloudVmRow,
+  providers: VmProviderGatewayShape,
+  providerVmId: string,
+  planId: string,
+  override?: TeamEntitlementOverride | null,
+) {
   return Effect.gen(function* () {
     const sourceShape = hasVmResourceReservationMetadata(source.providerMetadata)
       ? vmResourceReservationFromMetadata(source.providerMetadata)
@@ -2930,7 +2970,7 @@ function requireForkMemoryPlan(source: CloudVmRow, providers: VmProviderGatewayS
             Effect.catchAll(() => Effect.succeed({ memoryMb: null, vcpus: null })),
           )
         : Effect.succeed({ memoryMb: null, vcpus: null }));
-    yield* requireMemoryPlan(planId, sourceShape.memoryMb, sourceShape.vcpus);
+    yield* requireMemoryPlan(planId, sourceShape.memoryMb, sourceShape.vcpus, override);
   });
 }
 
@@ -2947,6 +2987,8 @@ export function forkVm(input: {
   readonly teamIds?: readonly string[];
   readonly billingPlanId: string;
   readonly maxActiveVms: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
   readonly providerVmId: string;
   readonly name?: string;
   readonly idempotencyKey?: string;
@@ -2974,7 +3016,7 @@ export function forkVm(input: {
       return { snapshot: null, fork: vmEntryFromRow(existingWithReservation) };
     }
     yield* requireGoMetadataShape(input.billingPlanId, source.providerMetadata);
-    yield* requireForkMemoryPlan(source, providers, input.providerVmId, input.billingPlanId);
+    yield* requireForkMemoryPlan(source, providers, input.providerVmId, input.billingPlanId, input.entitlementOverride);
     // Kill-switch parity with POST /api/vm: fork provisions a brand-new
     // machine on the source VM's provider and spends the same provider money.
     // The check lives here rather than in the route because the provider is
@@ -3000,6 +3042,7 @@ export function forkVm(input: {
         forceProviderProbe: true,
         allowPausedSnapshot: !nativeFork,
         maxActiveVms: input.maxActiveVms,
+        entitlementOverride: input.entitlementOverride,
         callerPlanId: input.billingPlanId,
         modelPlane: input.modelPlane,
       },
@@ -3042,7 +3085,7 @@ export function forkVm(input: {
         ...(isPaidVmPlan(input.billingPlanId)
           ? {
             resourceReservation: sourceReservation,
-            resourcePool: resourcePoolPolicyForPlan(input.billingPlanId, input.maxActiveVms),
+            resourcePool: resourcePoolPolicyForPlan(input.billingPlanId, input.maxActiveVms, process.env, input.entitlementOverride),
             resourcePoolPhase: "fork" as const,
             forkPending: true,
             forkMinimumResourceReservation: sourceHasReservation
@@ -3220,6 +3263,7 @@ export function forkVm(input: {
       billingTeamId: input.billingTeamId,
       billingPlanId: input.billingPlanId,
       maxActiveVms: input.maxActiveVms,
+      entitlementOverride: input.entitlementOverride,
       provider: source.provider,
       image: snapshot.id,
       imageVersion: null,
@@ -3973,6 +4017,8 @@ type VmResumeSource = "exec" | "attach" | "ssh" | "scp" | "fork" | "open_port" |
 type ResumePreflightOptions = {
   /** Resolved billing-scope allowance; null is unlimited, undefined uses the plan default. */
   readonly maxActiveVms?: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
   /** The caller's current plan, whose shared pool a resumed machine draws from. */
   readonly callerPlanId?: string | null;
   /** Revokes coderouter tokens if the provider reports that compute is gone. */
@@ -4115,26 +4161,31 @@ function resumeResourcePoolForMachine(
   vm: CloudVmRow,
   planId: string | null | undefined,
   maxActiveVms: number | null,
+  override?: TeamEntitlementOverride | null,
 ): VmResourcePoolPolicy | null {
   const normalizedPlanId = planId || vm.billingPlanId || "free";
   if (!isPaidVmPlan(normalizedPlanId) || normalizedPlanId === "go") {
-    return resourcePoolPolicyForPlan(normalizedPlanId, maxActiveVms);
+    return resourcePoolPolicyForPlan(normalizedPlanId, maxActiveVms, process.env, override);
   }
-  return isGrandfatheredMachine(vm, normalizedPlanId)
+  return isGrandfatheredMachine(vm, normalizedPlanId, override)
     ? null
-    : resourcePoolPolicyForPlan(normalizedPlanId, maxActiveVms);
+    : resourcePoolPolicyForPlan(normalizedPlanId, maxActiveVms, process.env, override);
 }
 
 /** Identify an existing paid-plan VM that exceeds the caller's current tier. */
-function isGrandfatheredMachine(vm: CloudVmRow, planId: string | null | undefined): boolean {
+function isGrandfatheredMachine(
+  vm: CloudVmRow,
+  planId: string | null | undefined,
+  override?: TeamEntitlementOverride | null,
+): boolean {
   const normalizedPlanId = planId || vm.billingPlanId || "free";
   if (!isPaidVmPlan(normalizedPlanId) || normalizedPlanId === "go") return false;
   // A legacy row without a marker is deliberately usable during migration;
   // the repository's conservative fallback protects the shared pool.
   if (!hasVmResourceReservationMetadata(vm.providerMetadata)) return true;
   const reservation = vmResourceReservationFromMetadata(vm.providerMetadata);
-  return reservation.memoryMb > maxMemoryMbForPlan(normalizedPlanId) ||
-    reservation.vcpus > maxVcpusForPlan(normalizedPlanId);
+  return reservation.memoryMb > maxMemoryMbForPlan(normalizedPlanId, process.env, override) ||
+    reservation.vcpus > maxVcpusForPlan(normalizedPlanId, process.env, override);
 }
 
 /** Reserve a paused team's VM without re-gating grandfathered capacity. */
@@ -4144,6 +4195,7 @@ function reservePausedResumeIfTeam(
   providerVmId: string,
   maxActiveVms: number | null = maxActiveVmsForPlan(vm.billingPlanId),
   planId: string | null | undefined = vm.billingPlanId,
+  override?: TeamEntitlementOverride | null,
 ): Effect.Effect<boolean, VmWorkflowError> {
   if (!vm.billingTeamId) return Effect.succeed(false);
   return Effect.gen(function* () {
@@ -4153,8 +4205,8 @@ function reservePausedResumeIfTeam(
       billingTeamId: vm.billingTeamId,
       providerVmId,
       maxActiveVms,
-      skipActiveLimit: isGrandfatheredMachine(vm, planId),
-      resourcePool: resumeResourcePoolForMachine(vm, planId, maxActiveVms),
+      skipActiveLimit: isGrandfatheredMachine(vm, planId, override),
+      resourcePool: resumeResourcePoolForMachine(vm, planId, maxActiveVms, override),
     });
     if (!reserved) {
       return yield* Effect.fail(new VmNotFoundError({ vmId: providerVmId }));
@@ -4436,7 +4488,7 @@ function preflightResumeIfSuspended(
     if (status !== "paused") return false;
     if (options.allowPausedSnapshot) return false;
 
-    const reserved = yield* reservePausedResumeIfTeam(repo, vm, providerVmId, options.maxActiveVms, options.callerPlanId);
+    const reserved = yield* reservePausedResumeIfTeam(repo, vm, providerVmId, options.maxActiveVms, options.callerPlanId, options.entitlementOverride);
     yield* resumeUntilRunning(providers, vm, providerVmId).pipe(
       Effect.tapError(() => rollbackPausedResumeReservation(repo, vm, providerVmId, reserved)),
     );
@@ -4495,6 +4547,8 @@ function withResumeOnSuspendedAfterFailure<A>(
   callerPlanId?: string | null,
   /** Failures a status probe and resume cannot fix; they are returned as they are. */
   isUnrecoverable: (error: VmWorkflowError) => boolean = () => false,
+  /** The billing team's custom deal, whose pool a resumed machine draws from. */
+  entitlementOverride?: TeamEntitlementOverride | null,
 ): Effect.Effect<A, VmWorkflowError> {
   return op.pipe(
     Effect.catchAll((originalError) => {
@@ -4521,7 +4575,7 @@ function withResumeOnSuspendedAfterFailure<A>(
           return yield* Effect.fail(originalError);
         }
 
-        const reserved = yield* reservePausedResumeIfTeam(repo, vm, providerVmId, maxActiveVms, callerPlanId);
+        const reserved = yield* reservePausedResumeIfTeam(repo, vm, providerVmId, maxActiveVms, callerPlanId, entitlementOverride);
         yield* resumeUntilRunning(providers, vm, providerVmId).pipe(
           Effect.tapError(() => rollbackPausedResumeReservation(repo, vm, providerVmId, reserved)),
           // An allowance refusal is the answer the caller needs; any other
@@ -4819,6 +4873,8 @@ export function execVm(input: {
   readonly providerVmId: string;
   /** Current billing-scope machine allowance; null means unlimited. */
   readonly maxActiveVms?: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
   readonly command: string;
   readonly timeoutMs: number;
   /**
@@ -4847,13 +4903,16 @@ export function execVm(input: {
       vm,
       input.providerVmId,
       "exec",
-      { maxActiveVms: input.maxActiveVms, callerPlanId: input.callerPlanId, modelPlane: input.modelPlane },
+      { maxActiveVms: input.maxActiveVms, entitlementOverride: input.entitlementOverride, callerPlanId: input.callerPlanId, modelPlane: input.modelPlane },
     );
     const execStartedAtMs = yield* Clock.currentTimeMillis;
+    // The provider may cap the command below what the caller asked for; that
+    // cap is the command's real timeout.
+    const commandTimeoutMs = providerExecTimeoutMs(vm.provider, input.timeoutMs);
     // A dispatched command always gets its own timeout window, so a slow
     // resume can never turn into a 124 for a command that had no time to run;
     // in the normal case the request deadline is the later of the two.
-    const answerWithinMs = Math.max(input.timeoutMs, deadlineAtMs - execStartedAtMs);
+    const answerWithinMs = Math.max(commandTimeoutMs, deadlineAtMs - execStartedAtMs);
     const result = yield* providers.exec(vm.provider, input.providerVmId, input.command, {
       timeoutMs: input.timeoutMs,
       providerMetadata: vm.providerMetadata,
@@ -4861,16 +4920,16 @@ export function execVm(input: {
       // A provider failure after the command's own timeout has elapsed says
       // nothing about the machine: the command ran out of time, and that is
       // the answer. Earlier failures stay provider errors.
-      Effect.catchAll((err) => Effect.flatMap(Clock.currentTimeMillis, (nowMs) => nowMs - execStartedAtMs >= input.timeoutMs
+      Effect.catchAll((err) => Effect.flatMap(Clock.currentTimeMillis, (nowMs) => nowMs - execStartedAtMs >= commandTimeoutMs
         ? Effect.sync(() => {
           // Kept for operators: the answer is the timeout, the cause is the provider's.
           console.error(`[vm] exec failed after its command timeout for ${input.providerVmId}`, errorMessage("cause" in err ? err.cause : err));
-          return execTimedOutResult(input.timeoutMs);
+          return execTimedOutResult(commandTimeoutMs);
         })
         : Effect.fail(err))),
       (dispatched) => withVmAnswerDeadline(dispatched, {
         answerWithinMs,
-        onDeadline: () => Effect.succeed(execTimedOutResult(input.timeoutMs)),
+        onDeadline: () => Effect.succeed(execTimedOutResult(commandTimeoutMs)),
         // The answer is the timeout and nothing is recorded later, so a hung
         // provider call is not kept alive up to the route's maxDuration.
         continueForMs: 0,
@@ -5079,6 +5138,8 @@ type VmFileInput = {
   readonly providerVmId: string;
   readonly callerPlanId?: string | null;
   readonly maxActiveVms?: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
 };
 
 function fileVm<A>(input: VmFileInput, run: (provider: VmProviderGatewayShape, vm: CloudVmRow) => Effect.Effect<A, VmProviderOperationError | VmOperationUnsupportedError | VmFileNotFoundError>): VmWorkflowProgram<A> {
@@ -5090,6 +5151,8 @@ function fileVm<A>(input: VmFileInput, run: (provider: VmProviderGatewayShape, v
     yield* noteVmApiActivity(vm);
     yield* preflightResumeIfSuspended(repo, providers, vm, input.providerVmId, "user", {
       maxActiveVms: input.maxActiveVms,
+      entitlementOverride: input.entitlementOverride,
+      callerPlanId: input.callerPlanId,
     });
     return yield* run(providers, vm);
   });
@@ -5257,6 +5320,8 @@ export function resizeVm(input: {
   readonly billingPlanId?: string | null;
   /** Current machine-count allowance, also used when resuming a paused VM. */
   readonly maxActiveVms?: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
   readonly modelPlane?: VmModelPlaneRevoker;
 }): VmWorkflowProgram<VMStats> {
   // oxlint-disable-next-line complexity -- Resize orchestration must keep reservation, provider, rollback, and confirmation order explicit.
@@ -5266,8 +5331,8 @@ export function resizeVm(input: {
     let vm = yield* requireAccessibleUserVm({ ...input, callerPlanId: input.billingPlanId });
     const planId = input.billingPlanId ?? vm.billingPlanId ?? "free";
     for (const [resource, requested, max] of [
-      ["cpu", input.cpu, maxVcpusForPlan(planId)],
-      ["memory", input.memoryMb, maxMemoryMbForPlan(planId)],
+      ["cpu", input.cpu, maxVcpusForPlan(planId, process.env, input.entitlementOverride)],
+      ["memory", input.memoryMb, maxMemoryMbForPlan(planId, process.env, input.entitlementOverride)],
       ["storage", input.storageMb, maxDiskMbForPlan(planId)],
     ] as const) {
       if (requested !== undefined && requested > max) {
@@ -5287,7 +5352,7 @@ export function resizeVm(input: {
     }
     yield* preflightResumeIfSuspended(repo, providers, vm, input.providerVmId, "resize", {
       forceProviderProbe: true,
-      maxActiveVms: input.maxActiveVms, callerPlanId: input.billingPlanId,
+      maxActiveVms: input.maxActiveVms, entitlementOverride: input.entitlementOverride, callerPlanId: input.billingPlanId,
       modelPlane: input.modelPlane,
     });
     const current = yield* providers.getStats(vm.provider, input.providerVmId);
@@ -5540,6 +5605,8 @@ function reserveComputeResize(
     readonly cpu?: number;
     readonly memoryMb?: number;
     readonly maxActiveVms?: number | null;
+    /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+    readonly entitlementOverride?: TeamEntitlementOverride | null;
   },
   current: VMStats,
   planId: string,
@@ -5548,6 +5615,8 @@ function reserveComputeResize(
   const pool = resourcePoolPolicyForPlan(
     planId,
     input.maxActiveVms === undefined ? maxActiveVmsForPlan(planId) : input.maxActiveVms,
+    process.env,
+    input.entitlementOverride,
   );
   if (!reserve || !pool || current.cpus === undefined || current.memoryTotalMb === undefined) {
     return Effect.succeed(null);
@@ -5639,6 +5708,8 @@ export function openVmPort(input: {
   readonly providerVmId: string;
   /** Current billing-scope machine allowance; null means unlimited. */
   readonly maxActiveVms?: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
   readonly port: number;
   /** Caller's CURRENT billing plan; used for the free access window. */
   readonly callerPlanId?: string | null;
@@ -5666,7 +5737,7 @@ export function openVmPort(input: {
       vm,
       input.providerVmId,
       "open_port",
-      { forceProviderProbe: true, maxActiveVms: input.maxActiveVms, callerPlanId: input.callerPlanId, modelPlane: input.modelPlane },
+      { forceProviderProbe: true, maxActiveVms: input.maxActiveVms, entitlementOverride: input.entitlementOverride, callerPlanId: input.callerPlanId, modelPlane: input.modelPlane },
     );
     const endpoint = yield* providers.openPort(vm.provider, input.providerVmId, input.port);
     // Keep the preview token in the same revocation ledger as terminal/RPC
@@ -5716,6 +5787,8 @@ export function openVmCmuxRemote(input: {
   readonly providerVmId: string;
   /** Current billing-scope machine allowance; null means unlimited. */
   readonly maxActiveVms?: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
   readonly deviceFingerprint?: string;
   readonly clientCapabilities?: readonly string[];
   /** Caller's CURRENT billing plan; the free access window applies to cmux-tui attaches too. */
@@ -5759,7 +5832,7 @@ export function openVmCmuxRemote(input: {
       vm,
       input.providerVmId,
       "attach",
-      { forceProviderProbe: true, maxActiveVms: input.maxActiveVms, callerPlanId: input.callerPlanId, modelPlane: input.modelPlane },
+      { forceProviderProbe: true, maxActiveVms: input.maxActiveVms, entitlementOverride: input.entitlementOverride, callerPlanId: input.callerPlanId, modelPlane: input.modelPlane },
     );
     const endpoint = yield* withResumeOnSuspendedAfterFailure(
       repo,
@@ -5775,6 +5848,8 @@ export function openVmCmuxRemote(input: {
       }),
       input.maxActiveVms,
       input.callerPlanId,
+      undefined,
+      input.entitlementOverride,
     );
     yield* repo.recordLease({
       vmId: vm.id,
@@ -5896,6 +5971,8 @@ type OpenAttachEndpointInput = {
   readonly providerVmId: string;
   /** Current billing-scope machine allowance; null means unlimited. */
   readonly maxActiveVms?: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
   readonly options?: AttachOptions;
   readonly sessionTitle?: string | null;
   /** Caller's CURRENT billing plan; used for the free access window. */
@@ -5968,8 +6045,12 @@ export function openAttachEndpoint(input: OpenAttachEndpointInput) {
  * 2026-10-11) reaches nobody. 45 s leaves room for the response to arrive.
  */
 export const SCP_ANSWER_BUDGET_MS = 45_000;
-/** How long an unfinished SCP setup may continue after the answer (well inside the route's 300 s maxDuration). */
-const SCP_BACKGROUND_CONTINUE_MS = 60_000;
+/**
+ * The scp-endpoint route's maxDuration (app/api/vm/[id]/scp-endpoint/route.ts).
+ * Unfinished setup continues after the answer until then: a resume takes
+ * ~107 s at the median, longer than the answer budget.
+ */
+const SCP_ROUTE_MAX_DURATION_MS = 300_000;
 /** The operation always gets this long, even when auth and lookup spent the budget. */
 const SCP_PREPARE_MIN_WINDOW_MS = 25_000;
 
@@ -5988,10 +6069,16 @@ export function prepareScpEndpoint(input: {
   readonly providerVmId: string;
   readonly callerPlanId?: string | null;
   readonly maxActiveVms?: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
   readonly modelPlane?: VmModelPlaneRevoker;
 }) {
   return Effect.gen(function* () {
-    const deadlineAtMs = (yield* Clock.currentTimeMillis) + (input.answerWithinMs ?? SCP_ANSWER_BUDGET_MS);
+    const startedAtMs = yield* Clock.currentTimeMillis;
+    const answerWithinMs = input.answerWithinMs ?? SCP_ANSWER_BUDGET_MS;
+    const deadlineAtMs = startedAtMs + answerWithinMs;
+    // The route started when the answer budget did; auth and lookup spent the difference.
+    const routeStartedAtMs = startedAtMs - Math.max(0, SCP_ANSWER_BUDGET_MS - answerWithinMs);
     const repo = yield* VmRepository;
     const providers = yield* VmProviderGateway;
     const vm = yield* requireAccessibleUserVm(input);
@@ -6003,27 +6090,41 @@ export function prepareScpEndpoint(input: {
     // The first setup failure, kept so a deadline that fires during recovery
     // answers with it: an early refusal (a 401, a fast 500) keeps its own code.
     let firstSetupFailure: VmWorkflowError | undefined;
-    const atDeadline = (): VmWorkflowError => firstSetupFailure && !isVmProviderHang(firstSetupFailure)
-      ? firstSetupFailure
-      : new VmProviderOperationError({
+    // A machine still waking (the preflight resume, or the first setup after
+    // it) is in progress, not stuck: the work continues and a retry finds it running.
+    let preflightFinished = false;
+    let resumedThisRequest = false;
+    const atDeadline = (): VmWorkflowError => {
+      if (firstSetupFailure && !isVmProviderHang(firstSetupFailure)) return firstSetupFailure;
+      if (!preflightFinished || (resumedThisRequest && !firstSetupFailure)) {
+        return new VmOperationDeadlineError({
+          operation: preflightFinished ? "prepareSCP" : `resume(${input.providerVmId})`,
+          mutating: true,
+          waitedMs: setupWindowMs,
+        });
+      }
+      return new VmProviderOperationError({
         provider: vm.provider,
         operation: "prepareSCP",
         cause: new ProviderGuestUnresponsiveError(vm.provider, `SCP preparation in ${input.providerVmId}: no answer within ${Math.round(setupWindowMs / 1000)}s`),
       });
+    };
     const setup = prepareSCP(vm.provider, input.providerVmId, input.publicKey).pipe(
       Effect.tapError((error) => Effect.sync(() => { firstSetupFailure ??= error; })),
     );
     // One deadline covers the preflight resume, the setup, and any status
     // probe, resume and second attempt after it: a later answer reaches no
     // one. At the deadline the answer is the first setup failure when there
-    // was one that is not a hang, else the stuck guest. withVmAnswerDeadline
+    // was one that is not a hang, "in progress" while the machine is still
+    // waking, else the stuck guest. withVmAnswerDeadline
     // never interrupts the work, so a resume past the deadline still finishes
     // its bookkeeping in the background. A guest that did not answer is not
     // retried here: a probe or resume inside the same request does not fix it.
     const endpoint = yield* Effect.gen(function* () {
-      yield* preflightResumeIfSuspended(repo, providers, vm, input.providerVmId, "scp", {
-        forceProviderProbe: true, maxActiveVms: input.maxActiveVms, callerPlanId: input.callerPlanId, modelPlane: input.modelPlane,
+      resumedThisRequest = yield* preflightResumeIfSuspended(repo, providers, vm, input.providerVmId, "scp", {
+        forceProviderProbe: true, maxActiveVms: input.maxActiveVms, entitlementOverride: input.entitlementOverride, callerPlanId: input.callerPlanId, modelPlane: input.modelPlane,
       });
+      preflightFinished = true;
       return yield* withResumeOnSuspendedAfterFailure(
         repo,
         providers,
@@ -6034,14 +6135,15 @@ export function prepareScpEndpoint(input: {
         input.maxActiveVms,
         input.callerPlanId,
         isVmProviderHang,
+        input.entitlementOverride,
       );
     }).pipe(
       (work) => withVmAnswerDeadline(work, {
         answerWithinMs: setupWindowMs,
         onDeadline: () => Effect.fail(atDeadline()),
-        // A resume still under way finishes its bookkeeping inside the
-        // route's 300 s maxDuration, then the call is interrupted.
-        continueForMs: SCP_BACKGROUND_CONTINUE_MS,
+        // A resume still under way finishes, with its setup, inside the
+        // route's maxDuration, then the call is interrupted.
+        continueForMs: Math.max(0, routeStartedAtMs + SCP_ROUTE_MAX_DURATION_MS - VM_ROUTE_ANSWER_MARGIN_MS - (setupStartedAtMs + setupWindowMs)),
         label: "/api/vm/[id]/scp-endpoint",
       }),
     );
@@ -6066,6 +6168,8 @@ export function openVmSession(input: {
   readonly providerVmId: string;
   /** Current billing-scope machine allowance; null means unlimited. */
   readonly maxActiveVms?: number | null;
+  /** The billing team's custom deal (pool and machine-size ceiling); absent means plan defaults. */
+  readonly entitlementOverride?: TeamEntitlementOverride | null;
   readonly sessionId?: string;
   readonly attachmentId?: string;
   readonly title?: string | null;
@@ -6082,6 +6186,7 @@ export function openVmSession(input: {
     providerVmId: input.providerVmId,
     callerPlanId: input.callerPlanId,
     maxActiveVms: input.maxActiveVms,
+    entitlementOverride: input.entitlementOverride,
     modelPlane: input.modelPlane,
     sessionTitle: input.title,
     options: {
@@ -6134,7 +6239,7 @@ function openAttachEndpointResult(input: OpenAttachEndpointInput) {
       vm,
       input.providerVmId,
       "attach",
-      { forceProviderProbe: true, maxActiveVms: input.maxActiveVms, callerPlanId: input.callerPlanId, modelPlane: input.modelPlane },
+      { forceProviderProbe: true, maxActiveVms: input.maxActiveVms, entitlementOverride: input.entitlementOverride, callerPlanId: input.callerPlanId, modelPlane: input.modelPlane },
     );
     // Once preflight records the VM as running, that state is externally
     // visible to concurrent attach/SSH requests. Later cleanup failures must
@@ -6152,6 +6257,8 @@ function openAttachEndpointResult(input: OpenAttachEndpointInput) {
       }),
       input.maxActiveVms,
       input.callerPlanId,
+      undefined,
+      input.entitlementOverride,
     );
     yield* storeEndpointLeases(vm, endpoint).pipe(
       Effect.catchAll((err) =>
