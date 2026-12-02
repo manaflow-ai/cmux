@@ -115,22 +115,26 @@ nonisolated final class ResizeStepLines: Sendable {
     }
 
     /// Writes every queued line, oldest first, until none is left; the next line queued after that schedules a drain
-    /// of its own.
+    /// of its own. Each batch's drops follow it: they all came after the lines it holds.
     private func drain() {
-        while true {
-            let (lines, dropped) = queued.withLock { state -> ([Line], Dropped) in
-                guard !state.lines.isEmpty else {
-                    state.draining = false
-                    return ([], Dropped())
-                }
-                let taken = (state.lines, state.dropped)
-                state.lines = []
-                state.dropped = Dropped()
-                return taken
+        while let batch = take() {
+            for line in batch.lines { sink(line.text) }
+            if batch.dropped.lines > 0 { sink(batch.dropped.text) }
+        }
+    }
+
+    /// The queued lines and the drops since the last batch, or nil with the drain marked over when none is left (in the
+    /// same lock, so a line queued after it schedules a new drain).
+    private func take() -> (lines: [Line], dropped: Dropped)? {
+        queued.withLock { state -> (lines: [Line], dropped: Dropped)? in
+            guard !state.lines.isEmpty else {
+                state.draining = false
+                return nil
             }
-            guard !lines.isEmpty else { return }
-            for line in lines { sink(line.text) }
-            if dropped.lines > 0 { sink(dropped.text) }
+            let taken = (lines: state.lines, dropped: state.dropped)
+            state.lines = []
+            state.dropped = Dropped()
+            return taken
         }
     }
 }
