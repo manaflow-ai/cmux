@@ -269,12 +269,15 @@ actor FrameCounter {
 
 @Suite struct ReviewRegressionTests {
     /// A fake SDK whose `adb` hangs, to prove the timeout terminates it instead of waiting forever.
-    func hangingSDK() throws -> (AndroidSDK, URL) {
+    func hangingSDK(ignoringTerm: Bool = false) throws -> (AndroidSDK, URL) {
         let root = FileManager.default.temporaryDirectory.appending(path: "cmux-fake-sdk-\(UUID().uuidString)")
         let tools = root.appending(path: "platform-tools")
         try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
         let adb = tools.appending(path: "adb")
-        try "#!/bin/sh\nexec sleep 30\n".write(to: adb, atomically: true, encoding: .utf8)
+        let script = ignoringTerm
+            ? "#!/bin/sh\ntrap '' TERM\nwhile :; do sleep 1; done\n"
+            : "#!/bin/sh\nexec sleep 30\n"
+        try script.write(to: adb, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: adb.path)
         return (AndroidSDK(root: root), root)
     }
@@ -288,6 +291,14 @@ actor FrameCounter {
             _ = try await AndroidDebugBridge(sdk: sdk, serial: "emulator-5554").run(["shell", "true"], timeout: .milliseconds(300))
         }
         #expect(clock.now - start < .seconds(5))
+    }
+
+    @Test func adbTimeoutReturnsEvenWhenChildIgnoresSIGTERM() async throws {
+        let (sdk, root) = try hangingSDK(ignoringTerm: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        await #expect(throws: AndroidDebugBridge.CommandError.self) {
+            _ = try await AndroidDebugBridge(sdk: sdk, serial: "emulator-5554").run(["shell", "true"], timeout: .milliseconds(300))
+        }
     }
 
     @Test func blockingKillGivesUpOnAHungAdb() throws {

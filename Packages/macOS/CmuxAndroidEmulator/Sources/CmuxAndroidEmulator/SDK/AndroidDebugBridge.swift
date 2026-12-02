@@ -40,13 +40,18 @@ public struct AndroidDebugBridge: Sendable {
                     return false
                 }
                 let first = await group.next() ?? false
-                // Unblock the exit waiter before the group drains its children.
-                if !first, process.isRunning { process.terminate() }
+                // Unblock the exit waiter before the group drains its children: a child that
+                // ignores SIGTERM must not keep the caller waiting past its timeout.
+                if !first {
+                    Self.terminateEscalating(process)
+                    exit.signal()
+                }
                 group.cancelAll()
                 return first
             }
         } onCancel: {
-            if process.isRunning { process.terminate() }
+            Self.terminateEscalating(process)
+            exit.signal()
         }
         if !finished {
             throw CommandError(status: -1, output: "timed out after \(timeout)")
@@ -58,6 +63,15 @@ public struct AndroidDebugBridge: Sendable {
             throw CommandError(status: process.terminationStatus, output: message.isEmpty ? String(decoding: data, as: UTF8.self) : message)
         }
         return data
+    }
+
+    /// SIGTERM now, SIGKILL after `grace` if the child is still running. Never blocks.
+    static func terminateEscalating(_ process: Process, grace: TimeInterval = 1) {
+        guard process.isRunning else { return }
+        process.terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + grace) {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
     }
 
     /// The current UI hierarchy as uiautomator XML (labels, resource ids and pixel bounds).
@@ -105,6 +119,10 @@ public struct AndroidDebugBridge: Sendable {
         guard (try? process.run()) != nil else { return false }
         if exited.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
+            // Give SIGTERM a moment, then make sure a hung adb cannot outlive the app.
+            if exited.wait(timeout: .now() + 0.5) == .timedOut, process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
             return false
         }
         return process.terminationStatus == 0
