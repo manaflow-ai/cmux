@@ -30,7 +30,9 @@ import UIKit
         unseen.update(rows: seen, following: false)
         #expect(unseen.lastSeen == "m-b")
         #expect(unseen.count == 0)
-        #expect(unseen.update(rows: seen + [Self.message("c")], following: false), "a new row changes the count")
+        // Mutating calls stay out of #expect: its expansion takes the value as an immutable `$0`.
+        let changed = unseen.update(rows: seen + [Self.message("c")], following: false)
+        #expect(changed, "a new row changes the count")
         #expect(unseen.count == 1)
         unseen.update(rows: seen + [Self.message("c"), Self.message("d"), Self.message("e")], following: false)
         #expect(unseen.count == 3)
@@ -40,7 +42,8 @@ import UIKit
         var unseen = SubagentUnseen()
         unseen.update(rows: [Self.message("a", "Hel")], following: false)
         // The answer streams more text, and a run of reads takes another call: the same rows.
-        #expect(!unseen.update(rows: [Self.message("a", "Hello there")], following: false))
+        let grew = unseen.update(rows: [Self.message("a", "Hello there")], following: false)
+        #expect(!grew)
         unseen.update(rows: [Self.message("a"), Self.tools("c1", 1)], following: false)
         #expect(unseen.count == 1)
         unseen.update(rows: [Self.message("a"), Self.tools("c1", 4)], following: false)
@@ -52,7 +55,8 @@ import UIKit
         unseen.update(rows: [Self.message("a")], following: false)
         unseen.update(rows: [Self.message("a"), Self.message("b")], following: false)
         #expect(unseen.count == 1)
-        #expect(unseen.update(rows: [Self.message("a"), Self.message("b")], following: true))
+        let cleared = unseen.update(rows: [Self.message("a"), Self.message("b")], following: true)
+        #expect(cleared)
         #expect(unseen.count == 0)
         // Away again: counted from the newest row now.
         unseen.update(rows: [Self.message("a"), Self.message("b")], following: false)
