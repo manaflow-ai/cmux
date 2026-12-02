@@ -41,9 +41,14 @@ def apply(choice, env=None):
 
 
 def read(rpc):
-    """The app's mode, `debug.cef` `in_tree`: off, pending, on, `unsupported_fork: ...`, or None (a build without it)."""
-    reply = rpc("debug.cef") or {}
-    return reply.get("in_tree") if isinstance(reply, dict) else None
+    """The app's mode, `debug.cef` `in_tree`: off, pending, on, `unsupported_fork: ...`, `unread: ...` (the socket
+    answered an error or nothing, which `mismatch` refuses for on and off), or None (a build without the field)."""
+    reply = rpc("debug.cef")
+    if not isinstance(reply, dict) or not reply:
+        return "unread: no reply"
+    if "in_tree" not in reply and reply.get("error"):
+        return f"unread: {str(reply['error'])[:200]}"
+    return reply.get("in_tree")
 
 
 def mismatch(choice, status):

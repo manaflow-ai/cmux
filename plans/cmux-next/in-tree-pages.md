@@ -123,13 +123,17 @@ run whose app reports another mode, and records both in its JSON (`scripts/cmux-
 
 Harnesses that drive a page's own window (`debug.key` or `debug.mouse` scroll with `target: page`, `debug.first_click
 make_key: page`, `child_windows`, a plane in the overlay panel) launch with `CMUX_IN_TREE_PAGES=0` on the path that needs
-it and stop when the app reports in-tree pages active; an engine without the calls (`unsupported_fork`) counts as off.
-They drop that pin once `debug.key` and `debug.mouse` scroll have in-tree routes (the page click has one).
+it and stop when the app reports in-tree pages active (or does not answer); an engine without the calls
+(`unsupported_fork`) counts as off. The media tours that key a page (`scripts/cmux-next/media/tours/`: composer-status-dot,
+image-copy-menu, key-style-vim-newtab, new-tab-resume, new-tab-return-navigates, new-tab-slash-menu) set it in their
+`env`. They drop that pin once `debug.key` and `debug.mouse` scroll have in-tree routes (the page click has one).
 
 ## Left now that the mode is the default
 
 - `debug.key {"target":"page"}` and `debug.mouse {"action":"scroll","target":"page"}` in-tree routes, then the
-  harnesses above measure the default.
+  harnesses above measure the default. Until then the capture states
+  `scripts/cmux-next/media/states/browser-shortcuts-{cmd-b,focus-mode,in-focus-mode}.json` fail their page keys on an
+  in-tree build (`cmux-ci capture --state` sets no in-tree pin for them), so they wait on these routes.
 - `InTreePages.shared` out of a static: one instance made in AppServices and passed to the overlay host factory, the
   browser, the layout and the responder gate (the removal named by arch exception `47146-in-tree-singletons`, whose
   trigger was this default).
