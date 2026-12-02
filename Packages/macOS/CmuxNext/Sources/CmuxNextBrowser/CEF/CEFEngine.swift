@@ -157,7 +157,7 @@ public final class CEFEngine: BrowserEngine {
     /// Overlap the keychain preparation with the launch window when it is restoring a Chromium chat.
     /// The first start shares this task and still owns framework loading and initialization.
     func prepareKeychainForRestoredChat() {
-        guard layout != nil, unavailableReason == nil, !isRunning else { return }
+        guard unavailableReason == nil, !isRunning else { return }
         adoptStores()
         _ = CEFRuntime.shared.prepareKeychain(environment: ProcessInfo.processInfo.environment)
     }

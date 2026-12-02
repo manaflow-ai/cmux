@@ -44,7 +44,7 @@ public nonisolated final class CEFLaunchPrefetch: Sendable {
 
     /// On `work`'s files lane at ``WorkPriority/userVisible`` (its own serial slot, beside the launch snapshot and the
     /// saved pages' reads at user-blocking): asks `likely` whether the last quit left a page on screen, records the
-    /// answer for ``initializeGate(_:)``, and when it did, finds the runtime and reads its framework binary into the
+    /// answer for ``initializeGate(_:onRestore:)``, and when it did, finds the runtime and reads its framework binary into the
     /// file cache.
     public func start(on work: BackgroundWork, when likely: @escaping @Sendable () -> Bool) {
         work.post(.userVisible, mayBlock: .files) { [self] in
