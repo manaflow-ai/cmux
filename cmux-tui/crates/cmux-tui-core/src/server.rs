@@ -1211,8 +1211,7 @@ enum Command {
         title: String,
     },
     ClearWindowTitle,
-    /// `known`, `limit`, `after` and `order`: server/list_workspaces_page.rs; `since`:
-    /// server/list_workspaces_delta.rs.
+    /// See `list_workspaces_page` and `list_workspaces_delta`.
     ListWorkspaces {
         known: Option<cmd_workspaces::KnownTree>,
         limit: Option<usize>,
