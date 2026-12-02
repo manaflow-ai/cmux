@@ -369,6 +369,25 @@ final class PagedListCollectionView: UICollectionView {
     /// VoiceOver's three-finger scroll down at the top refreshes, as it does with `UIRefreshControl`.
     var accessibilityRefresh: (() -> Bool)?
 
+    /// The screen's content scroll view, as Workspaces' and the Feed's collections are, so the
+    /// navigation bar's search drawer (`.searchable` with `.navigationBarDrawer`) and its scroll
+    /// edge follow this list. Without it the drawer never collapses over the list, and the
+    /// pull-down search's tuck (`cmuxMobilePullDownSearch`) undoes itself. Each controller from the
+    /// list's own up to the one in the navigation stack is told, unless it already names one (a
+    /// chat's keyboard dock keeps its own).
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        var responder: UIResponder? = self
+        while let next = responder?.next {
+            if let controller = next as? UIViewController {
+                if controller.contentScrollView(for: .top) == nil { controller.setContentScrollView(self, for: .top) }
+                if controller.parent is UINavigationController || controller.parent == nil { break }
+            }
+            responder = next
+        }
+    }
+
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
         if direction == .up, accessibilityRefresh?() == true { return true }
         return super.accessibilityScroll(direction)
