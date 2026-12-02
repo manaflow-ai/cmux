@@ -152,14 +152,15 @@ jobs:
           grep -E '^- (UI tests|exit status)' artifacts/ios-sim/SUMMARY.md 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true
           exit 0
       - name: Judge layout shift (hitches reported only)
-        if: always() && inputs.suite != 'workspaces'
+        if: always() && !cancelled() && inputs.suite != 'workspaces'
         run: python3 -I cmux-next-ios/scripts/pagedlist_stress_gate.py artifacts/ios-sim
       # The Workspaces suite's own assertions are the verdict (no hitch assertions in it).
       - name: Run WorkspacesStressUITests
         if: inputs.suite == 'workspaces'
         timeout-minutes: 90
         run: |
-          set -uo pipefail
+          # The suite's exit code is kept and returned after its lines are copied (no errexit).
+          set +e -uo pipefail
           perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 5100 \
             bash scripts/ci/cmux-next-ios-sim.sh test ui=WorkspacesStressUITests
           code=$?

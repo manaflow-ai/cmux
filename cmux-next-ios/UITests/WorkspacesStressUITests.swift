@@ -101,15 +101,15 @@ final class WorkspacesStressUITests: XCTestCase {
     private func read(_ watch: XCUIElement) -> Reading { Reading(watch.label) }
 
     /// Waits until the watch has measured `frames` more frames and seen the rows above the reader
-    /// change `changes` more times (the Mac adds a row a second), or `timeout`.
+    /// change `changes` more times (the Mac adds a row a second), or `timeout`: whether it did.
     @MainActor
-    private func rest(_ watch: XCUIElement, frames: Int, changes: Int, timeout: TimeInterval) {
+    private func rest(_ watch: XCUIElement, frames: Int, changes: Int, timeout: TimeInterval) -> Bool {
         let start = read(watch)
         let enough = NSPredicate { _, _ in
             let now = self.read(watch)
             return now.samples >= start.samples + frames && now.above >= start.above + changes
         }
-        _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: enough, object: nil)], timeout: timeout)
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: enough, object: nil)], timeout: timeout) == .completed
     }
 
     @MainActor
@@ -130,7 +130,7 @@ final class WorkspacesStressUITests: XCTestCase {
                    thenHoldForDuration: 4)
         let held = read(watch)
         // No finger: rows keep arriving above the reader.
-        rest(watch, frames: 120, changes: 3, timeout: 20)
+        let rested = rest(watch, frames: 120, changes: 3, timeout: 20)
         let reading = read(watch)
         edgeShot(app, "\(name)-rested")
         let line = "{\"direction\":\"\(direction)\",\"speed\":\"\(speed.rawValue)\",\"samples\":\(reading.samples),\"dragged\":\(reading.dragged),"
@@ -139,8 +139,11 @@ final class WorkspacesStressUITests: XCTestCase {
         edgeNote(line, name)
         print("WORKSPACES \(name) \(line)")
         XCTAssertEqual(app.state, .runningForeground, "\(name): the app stopped")
-        XCTAssertGreaterThan(reading.samples, 30, "\(name): the watch measured \(reading.samples) frames (\(reading.raw))")
-        XCTAssertGreaterThan(reading.dragged, 30, "\(name): the watch measured \(reading.dragged) frames under the finger (\(reading.raw))")
+        XCTAssertTrue(rested, "\(name): at rest, the watch did not see 120 frames and 3 changes above the reader in 20 s (\(reading.raw))")
+        XCTAssertGreaterThanOrEqual(reading.samples, 30, "\(name): the watch measured \(reading.samples) frames (\(reading.raw))")
+        XCTAssertGreaterThanOrEqual(reading.dragged, 30, "\(name): the watch measured \(reading.dragged) frames under the finger (\(reading.raw))")
+        XCTAssertGreaterThanOrEqual(held.dragged - moving.dragged, 30,
+                                    "\(name): the watch measured \(held.dragged - moving.dragged) frames under the resting finger (\(held.raw))")
         XCTAssertGreaterThan(reading.above, 0, "\(name): nothing changed above the row being read (\(reading.raw))")
         XCTAssertLessThanOrEqual(reading.maxShift, 0.5,
                                  "\(name): the row being read moved \(reading.maxShift) pt more than the finger moved it (\(reading.shifted) frames; \(reading.raw))")

@@ -24,9 +24,17 @@ import CoreGraphics
 ///   drawer changing its inset) or the finger lands or lifts. Not measured.
 ///
 /// A counted frame's shift is how far the reader's move on screen (its move in content less the
-/// offset's) differs from the finger's. A row drawn away from its laid-out place once the offset is
-/// still (`slide`: an animated apply sliding it) is a shift too. `aboveChanges` counts the counted
-/// frames in which the reader's place in the list changed, so a run shows the load reached it.
+/// offset's) differs from the finger's. A row drawn away from its laid-out place on screen once the
+/// offset is still (`slide`: an animated apply sliding it under bounds that do not move with it) is
+/// a shift too.
+///
+/// The reader is the list's rule (`WorkspacesListController.restore`): the first row at or below
+/// the one being read that kept its place in the list order. A row that itself left for another
+/// place (the reader going into Needs You) is not followed: the list keeps the row after it in
+/// place, and that row is measured. Rows that kept their order are the longest run of the reader's
+/// neighbours (`around` each side) still in increasing order; a slide moves every one of them, so
+/// it still counts. `aboveChanges` counts the counted frames in which the rows above the reader
+/// changed (which rows, in which order), so a run shows the load reached it.
 struct ListReaderWatch: Equatable {
     enum Motion: Equatable {
         case still
@@ -38,24 +46,30 @@ struct ListReaderWatch: Equatable {
     static let shiftBar: CGFloat = 0.5
     /// Still frames after UIKit's or the finger's last move before still frames count.
     static let quietFrames = 2
+    /// The reader's neighbours each side kept to tell a row that moved from rows that kept order.
+    static let around = 3
 
     private(set) var samples = 0
     private(set) var draggedSamples = 0
     private(set) var shiftedFrames = 0
     private(set) var maxShift: CGFloat = 0
     private(set) var aboveChanges = 0
-    private var lastID: String?
-    private var lastY: CGFloat = 0
-    private var lastIndex = 0
+    /// The reader's neighbourhood in the list order last frame, the reader's place in it, and
+    /// where the reader and the rows after it were laid out (their top in content space).
+    private var window: [String] = []
+    private var readerAt = 0
+    private var lastY: [String: CGFloat] = [:]
+    private var lastAbove = 0
     private var lastOffset: CGFloat = 0
     private var quiet = 0
 
-    /// One display frame. `offset`: the content offset now. `reader`: the row being read now (nil
-    /// at the top of the list, where a new row shows at the top). `laid`: where a row is laid out
-    /// now (its top in content space) and its place in the list, nil when it is not listed or not
-    /// laid out. `slide`: how far a row is drawn from where it is laid out (nil when not drawn).
-    mutating func frame(_ motion: Motion, offset: CGFloat, reader: String?,
-                        laid: (String) -> (y: CGFloat, index: Int)?, slide: (String) -> CGFloat? = { _ in nil }) {
+    /// One display frame. `offset`: the content offset now. `order`: the list's rows in order now.
+    /// `reader`: the row being read now (nil at the top of the list, where a new row shows at the
+    /// top). `laid`: where a row is laid out now (its top in content space), nil when it is not
+    /// laid out. `slide`: how far a row is drawn on screen from where it is laid out on screen (nil
+    /// when not drawn).
+    mutating func frame(_ motion: Motion, offset: CGFloat, order: [String], reader: String?,
+                        laid: (String) -> CGFloat?, slide: (String) -> CGFloat? = { _ in nil }) {
         let finger: CGFloat?
         switch motion {
         case .still:
@@ -67,26 +81,76 @@ struct ListReaderWatch: Equatable {
             quiet = 0
             finger = nil
         }
-        if let finger, let lastID, let now = laid(lastID) {
+        var place: [String: Int] = [:]
+        for (index, id) in order.enumerated() { place[id] = index }
+        if let finger, let measured = keptRow(place), let now = laid(measured.id) {
+            let id = measured.id
             samples += 1
             if case .dragging = motion { draggedSamples += 1 }
-            let onScreen = (now.y - offset) - (lastY - lastOffset)
+            let onScreen = (now - offset) - (measured.y - lastOffset)
             var shift = abs(onScreen - finger)
-            // Drawn away from its place only once the offset is still (the list's bounds are drawn
-            // where they are laid out).
-            if abs(offset - lastOffset) < 0.01, let drawn = slide(lastID) { shift = max(shift, abs(drawn)) }
+            // Drawn away from its place only once the offset is still (the frame on screen is the
+            // last one committed, which an offset change this frame has not reached yet).
+            if abs(offset - lastOffset) < 0.01, let drawn = slide(id) { shift = max(shift, abs(drawn)) }
             maxShift = max(maxShift, shift)
             if shift > Self.shiftBar { shiftedFrames += 1 }
-            if now.index != lastIndex { aboveChanges += 1 }
+            if let index = place[id], Self.key(order[..<index]) != lastAbove { aboveChanges += 1 }
         }
-        if let reader, let now = laid(reader) {
-            lastID = reader
-            lastY = now.y
-            lastIndex = now.index
+        if let reader, let index = place[reader] {
+            let low = max(0, index - Self.around)
+            window = Array(order[low..<min(order.count, index + Self.around + 1)])
+            readerAt = index - low
+            lastY = [:]
+            for id in window[readerAt...] { lastY[id] = laid(id) }
+            lastAbove = Self.key(order[..<index])
         } else {
-            lastID = nil
+            window = []
         }
         lastOffset = offset
+    }
+
+    /// The row measured this frame and where it was laid out last frame: the first of the last
+    /// reader and the rows after it that is still listed and kept its order among its neighbours.
+    private func keptRow(_ place: [String: Int]) -> (id: String, y: CGFloat)? {
+        guard !window.isEmpty else { return nil }
+        let run = Self.keptOrder(window.map { place[$0] })
+        for at in readerAt..<window.count where run.contains(at) {
+            guard let y = lastY[window[at]] else { continue }
+            return (window[at], y)
+        }
+        return nil
+    }
+
+    /// The places (in `indices`) of the longest run still in increasing order: the rows that kept
+    /// their order. Nil indices (rows gone) are in no run. Ties keep the earlier rows.
+    static func keptOrder(_ indices: [Int?]) -> Set<Int> {
+        var best: [Int] = Array(repeating: 0, count: indices.count)
+        var previous: [Int?] = Array(repeating: nil, count: indices.count)
+        var end: Int?
+        for at in indices.indices {
+            guard let value = indices[at] else { continue }
+            best[at] = 1
+            for before in 0..<at {
+                guard let earlier = indices[before], earlier < value, best[before] + 1 > best[at] else { continue }
+                best[at] = best[before] + 1
+                previous[at] = before
+            }
+            if end.map({ best[at] > best[$0] }) ?? true { end = at }
+        }
+        var run: Set<Int> = []
+        var at = end
+        while let current = at {
+            run.insert(current)
+            at = previous[current]
+        }
+        return run
+    }
+
+    /// A key of the rows above a row (their ids, in order): it changes exactly when they do.
+    private static func key(_ above: ArraySlice<String>) -> Int {
+        var hasher = Hasher()
+        for id in above { hasher.combine(id) }
+        return hasher.finalize()
     }
 
     /// The accessibility value a UI test reads.
@@ -101,9 +165,9 @@ import UIKit
 
 /// `CMUX_MOBILE_LIST_READER_WATCH=1` (the list rig, `LIST_PASSES=0`): feeds `ListReaderWatch` from
 /// the list on screen every display frame, and shows its counts as an invisible element
-/// ("list.reader.watch", the counts as its label, every 10 frames) for a UI test. The rows are a
-/// diffable list's (`String` item ids): their laid-out frames, and their cells' presentation
-/// layers for a slide drawn while the offset is still.
+/// ("list.reader.watch", the counts as its label, set in the frame they change) for a UI test. The rows are a
+/// diffable list's (`String` item ids): their order, their laid-out frames, and their cells'
+/// presentation layers against the list's for a slide drawn while the offset is still.
 @MainActor
 final class ListReaderWatchProbe: NSObject {
     private let find: () -> UIScrollView?
@@ -115,7 +179,6 @@ final class ListReaderWatchProbe: NSObject {
     private var lastPanState: UIGestureRecognizer.State = .possible
     private var lastInBounds = false
     private var lastInset: UIEdgeInsets?
-    private var frames = 0
 
     init(find: @escaping () -> UIScrollView?) {
         self.find = find
@@ -173,25 +236,22 @@ final class ListReaderWatchProbe: NSObject {
         lastPanState = state
         lastInBounds = inBounds
         lastInset = inset
-        let snapshot = source.snapshot()
-        var starts: [String: Int] = [:]
-        var running = 0
-        for section in snapshot.sectionIdentifiers {
-            starts[section] = running
-            running += snapshot.numberOfItems(inSection: section)
-        }
-        watch.frame(motion, offset: offset, reader: reader(list, source), laid: { id in
-            guard let path = source.indexPath(for: id), let frame = list.layoutAttributesForItem(at: path)?.frame,
-                  let section = source.sectionIdentifier(for: path.section) else { return nil }
-            return (frame.minY, (starts[section] ?? 0) + path.item)
+        let order = source.snapshot().itemIdentifiers
+        watch.frame(motion, offset: offset, order: order, reader: reader(list, source), laid: { id in
+            guard let path = source.indexPath(for: id) else { return nil }
+            return list.layoutAttributesForItem(at: path)?.frame.minY
         }, slide: { id in
+            // On screen: the cell as drawn against the list's bounds as drawn, less the same as laid
+            // out. An animated apply that moves the offset to keep a row in place animates the
+            // bounds with the cells, so that row stays where it is on screen.
             guard let path = source.indexPath(for: id), let cell = list.cellForItem(at: path),
-                  let drawn = cell.layer.presentation() else { return nil }
-            return drawn.frame.minY - cell.layer.frame.minY
+                  let drawn = cell.layer.presentation(), let bounds = list.layer.presentation() else { return nil }
+            return (drawn.frame.minY - bounds.bounds.minY) - (cell.layer.frame.minY - list.layer.bounds.minY)
         })
-        frames += 1
-        if frames % 10 == 0, let label {
-            label.accessibilityLabel = watch.summary
+        // Every frame it changes: a test reads the counts of the frame it asks in.
+        let summary = watch.summary
+        if let label, label.accessibilityLabel != summary {
+            label.accessibilityLabel = summary
             label.superview?.bringSubviewToFront(label)
         }
     }

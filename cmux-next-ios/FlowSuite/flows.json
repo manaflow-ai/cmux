@@ -480,6 +480,9 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ListReaderWatch.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ListStressRig.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveFloodRig.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ListStressSettings.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/ListReaderWatchTests.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesArrivalsUnderFingerTests.swift",
         "cmux-next-ios/UITests/WorkspacesStressUITests.swift"
       ]
     }

@@ -13,7 +13,8 @@ import UIKit
 /// (`isScrolling`), so such a change applies without animation and the list restores the row being
 /// read itself (`readingAnchor`, `restore`). That row must stay where it is on screen: a new
 /// workspace at the top of Recent, or a row from below the screen into a Needs You section over
-/// Recent (a new section above the reader).
+/// Recent (a new section above the reader, with its title, as the list builds it). At the default
+/// text size and the largest, where every row is far from the list's estimated height.
 @MainActor
 @Suite(.serialized) struct WorkspacesArrivalsUnderFingerTests {
     struct Host {
@@ -30,10 +31,21 @@ import UIKit
 
     static let now = Date(timeIntervalSince1970: 2_000_000_000)
 
-    static func row(_ index: Int) -> WorkspacesListItem {
+    enum TextSize: String, CustomStringConvertible, CaseIterable {
+        case standard, largest
+        var description: String { rawValue }
+        var category: UIContentSizeCategory {
+            switch self {
+            case .standard: .large
+            case .largest: .accessibilityExtraExtraExtraLarge
+            }
+        }
+    }
+
+    static func row(_ index: Int, status: WorkspaceStatus = .idle) -> WorkspacesListItem {
         let ws = Workspace(id: "w\(index)", macID: "mac-1", title: "agent \(index)", directory: "~/p\(index)",
                            branch: "main", tabs: [], lastActivityAt: now)
-        return .row(WorkspaceRowModel(workspace: ws, status: .idle, isStale: false, tracksMacData: false, canManage: true,
+        return .row(WorkspaceRowModel(workspace: ws, status: status, isStale: false, tracksMacData: false, canManage: true,
                                       canArrange: true, canDuplicate: true, canMoveUp: false, canMoveDown: false))
     }
 
@@ -54,15 +66,18 @@ import UIKit
             next.items[key] = row(999)
             next.sections[0].items.insert(key, at: 0)
         case .needsYou:
+            // As `WorkspacesList` builds it: the section's title, then the row, now needing you.
             let key = WorkspacesListModel.rowID("w190")
             next.sections[0].items.removeAll { $0 == key }
-            next.sections.insert(ListSectionIDs(id: "needs", items: [key]), at: 0)
+            next.items["title.needs"] = .title("Needs You")
+            next.items[key] = row(190, status: .needsYou)
+            next.sections.insert(ListSectionIDs(id: "needs", items: ["title.needs", key]), at: 0)
         }
         next.version = base.version + 1
         return next
     }
 
-    private func host() -> Host {
+    private func host(textSize: TextSize) -> Host {
         let store = AppStore.mock()
         let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
         let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
@@ -73,6 +88,7 @@ import UIKit
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         screen.view.addSubview(view)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.traitOverrides.preferredContentSizeCategory = textSize.category
         window.rootViewController = screen
         window.makeKeyAndVisible()
         let actions = WorkspacesCollectionActions(
@@ -100,9 +116,9 @@ import UIKit
         }
     }
 
-    @Test(arguments: Arrival.allCases)
-    func rowsArrivingAboveTheRowBeingReadUnderARestingFingerLeaveItInPlace(_ arrival: Arrival) throws {
-        let host = host()
+    @Test(arguments: Arrival.allCases, TextSize.allCases)
+    func rowsArrivingAboveTheRowBeingReadUnderARestingFingerLeaveItInPlace(_ arrival: Arrival, _ textSize: TextSize) throws {
+        let host = host(textSize: textSize)
         defer { host.window.isHidden = true }
         let base = Self.model(200)
         host.list.update(model: base, actions: host.actions, animated: false, membershipKey: 0)
@@ -119,9 +135,11 @@ import UIKit
         host.list.update(model: Self.arriving(arrival, to: base), actions: host.actions, animated: false, membershipKey: 1)
         turn()
         host.view.layoutIfNeeded()
-        #expect(host.list.animatedApplyCount == animated, "no animation under a finger (\(arrival))")
+        #expect(host.list.animatedApplyCount == animated, "no animation under a finger (\(arrival), \(textSize))")
+        #expect(host.list.unsettledRestoreCount == 0, "the restore ran out of passes (\(arrival), \(textSize))")
         let after = try #require(host.list.readingAnchor()?.ids.first { $0.id == anchor.id })
-        #expect(abs(after.delta - anchor.delta) <= 0.5, "the row being read moved \(after.delta - anchor.delta) pt under a resting finger (\(arrival))")
+        #expect(abs(after.delta - anchor.delta) <= 0.5,
+                "the row being read moved \(after.delta - anchor.delta) pt under a resting finger (\(arrival), \(textSize))")
     }
 }
 #endif
