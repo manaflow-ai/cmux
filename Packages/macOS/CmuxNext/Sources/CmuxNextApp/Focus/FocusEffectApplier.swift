@@ -213,6 +213,9 @@ final class FocusEffectApplier: FocusEffectApplying {
             inTreePage = page
             if !responder(of: window, isInside: page.contentView) { setPageFocus(page, true) }
         case .childWindow:
+            // An in-tree page this window focused before (a page that fell back to its own window can follow one) keeps
+            // no kept ask: else it takes focus when it next shows while this page has it. Nothing with in-tree pages off.
+            dropInTreeFocusAsk()
             // The page the person left for a creation keeps no keys while it is on its way: this window takes them now (P0 INVERSE-KEY).
             if controller.services.keyRouter.creationInputCoordinator.keepsKeysFromLeftPage(controller.focus.state, in: window) { return blurChildWindowPage() }
             // Chromium's page is a child window. Its focus is sticky: while
@@ -469,6 +472,8 @@ final class FocusEffectApplier: FocusEffectApplying {
 
     /// The CEF page this window focused, for `debug.focus`.
     var focusedChildWindowPageID: String? { (pageFocus.page as? any BrowserTab)?.id.rawValue }
+    /// Tests: the in-tree page this window focused last, whose kept focus ask is still live.
+    var focusedInTreePageID: String? { inTreePage?.id.rawValue }
     /// Tests: a click into this window returned the keys while the page stayed focused.
     func noteOwnerClickReturnedKeys() { pageFocus.noteClickReturnedKeys() }
 
