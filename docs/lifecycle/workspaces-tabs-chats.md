@@ -12,7 +12,7 @@ running twice.
 
 | Flow | Workspace | Tab | Chat |
 |------|-----------|-----|------|
-| Create | Sidebar `+` → `workspace.create` (`initial_content` terminal or empty); added at the end and focused | `⌘T` → `tab.create_terminal` / `tab.create_browser`; added after the others and focused | New chat → `session/new` on the chosen machine |
+| Create | Sidebar `+` → `workspace.create` (`initial_content` terminal or empty); placed on top (the default `NewWorkspacePlacement::Top`; Settings can say bottom or after current) and focused | `⌘T` → `tab.create_terminal` / `tab.create_browser`; added after the others and focused | New chat → `session/new` on the chosen machine |
 | Switch | Click a row / `⌃⌘]` → `workspace.focus`; exactly one row is focused | Click / `⌃Tab` → `tab.focus`; one focused tab per pane | Open a chat in the chat pane (app-side; `session/load` attaches its history) |
 | Rename | Double-click → `workspace.rename`; blank names refused | Double-click → `tab.rename` | Title bar → `_acpmux/rename` (an agent-made title until the person names it) |
 | Close | `workspace.close` (all its tabs); a retry replays, a second close is `selector.not_found` | `⌘W` → `tab.close`; focus moves to the tab left; the last tab's close removes the workspace | Archive → `_acpmux/archive` (unarchive brings it back); delete → `session/delete` |

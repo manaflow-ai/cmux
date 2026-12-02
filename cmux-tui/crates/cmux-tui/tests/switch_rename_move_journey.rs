@@ -136,7 +136,8 @@ fn workspaces_and_tabs_switch_rename_and_move_and_keep_it_across_a_relaunch() {
         .expect("tab_id")
         .to_string();
     let (order, _) = workspaces(&s);
-    assert_eq!(names(&order), ["alpha", "beta", "gamma"], "creates add at the end");
+    // The sidebar puts a new workspace on top by default (`NewWorkspacePlacement::Top`).
+    assert_eq!(names(&order), ["gamma", "beta", "alpha"], "a new workspace goes on top");
 
     // Switch: clicking a sidebar row focuses that workspace; only one row is focused.
     for (target, key) in
@@ -173,7 +174,7 @@ fn workspaces_and_tabs_switch_rename_and_move_and_keep_it_across_a_relaunch() {
         "srm-rename-beta",
     );
     assert_eq!(replay["ok"], true, "a retried rename answers the first: {replay}");
-    assert_eq!(names(&workspaces(&s).0), ["alpha", "beta renamed", "gamma"]);
+    assert_eq!(names(&workspaces(&s).0), ["gamma", "beta renamed", "alpha"]);
     let empty = attempt(
         &s,
         "workspace.rename",
@@ -184,7 +185,7 @@ fn workspaces_and_tabs_switch_rename_and_move_and_keep_it_across_a_relaunch() {
     assert_eq!(empty["ok"], false, "a blank workspace name is refused: {empty}");
     assert_eq!(
         names(&workspaces(&s).0),
-        ["alpha", "beta renamed", "gamma"],
+        ["gamma", "beta renamed", "alpha"],
         "a refused rename keeps the name"
     );
 
@@ -196,18 +197,18 @@ fn workspaces_and_tabs_switch_rename_and_move_and_keep_it_across_a_relaunch() {
         attempt(&s, "tab.rename", json!({"tab": b1, "name": ""}), "srm-rename-b1-empty");
     eprintln!("SRM-JOURNEY tab.rename empty -> {empty_tab}");
 
-    // Move a workspace in the sidebar: gamma to the top, then alpha to the end.
-    step(&s, "workspace.move", json!({"workspace": gamma, "index": 0}), "srm-move-gamma");
+    // Move a workspace in the sidebar: alpha to the top, then gamma to the end.
+    step(&s, "workspace.move", json!({"workspace": alpha, "index": 0}), "srm-move-alpha");
     assert_eq!(
         names(&workspaces(&s).0),
-        ["gamma", "alpha", "beta renamed"],
-        "gamma moved to the top"
+        ["alpha", "gamma", "beta renamed"],
+        "alpha moved to the top"
     );
-    step(&s, "workspace.move", json!({"workspace": alpha, "index": 2}), "srm-move-alpha");
+    step(&s, "workspace.move", json!({"workspace": gamma, "index": 2}), "srm-move-gamma");
     assert_eq!(
         names(&workspaces(&s).0),
-        ["gamma", "beta renamed", "alpha"],
-        "alpha moved to the end"
+        ["alpha", "beta renamed", "gamma"],
+        "gamma moved to the end"
     );
     assert_eq!(
         workspaces(&s).1.as_deref(),
