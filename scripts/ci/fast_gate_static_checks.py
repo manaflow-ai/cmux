@@ -92,7 +92,9 @@ def git(repo: Path, *args: str) -> str:
 
 
 def changed_files(repo: Path, base: str, head: str) -> list[str]:
-    return [p for p in git(repo, "diff", "--no-renames", "--name-only", base, head).splitlines() if p]
+    result = subprocess.run(["git", "-C", str(repo), "diff", "--no-renames", "--name-only", "-z", base, head],
+                            check=True, capture_output=True)
+    return [os.fsdecode(path) for path in result.stdout.split(b"\0") if path]
 
 
 def matches(path: str, pattern: str) -> bool:
