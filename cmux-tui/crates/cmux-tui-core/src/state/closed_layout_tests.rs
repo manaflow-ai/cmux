@@ -550,3 +550,131 @@ fn a_reopened_right_agent_pane_opens_in_its_split_never_in_the_main_pane() {
         mux.shutdown();
     }
 }
+
+/// Snapshot of a workspace's active screen viewport columns: `(width_pct, dock)`
+/// for each column, so tests can assert exact column widths and dock flags.
+fn viewport_columns_of(mux: &Mux, name: &str) -> Vec<(i64, Option<crate::model::ColumnDock>)> {
+    mux.with_state(|state| {
+        let workspace = state
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.name == name)
+            .unwrap_or_else(|| panic!("no workspace named {name}"));
+        let screen = workspace.active_screen_ref().expect("active screen");
+        screen
+            .layout_columns
+            .iter()
+            .map(|column| ((column.width * 100.0).round() as i64, column.dock))
+            .collect()
+    })
+}
+
+/// A workspace with a left-docked `agent_chat` column at 0.5 width and a
+/// scrolling browser column at 1.0 width (visually 50/50) must reopen as the
+/// same viewport columns, not as the 1/3 vs 2/3 compatibility split projection.
+#[test]
+fn a_reopened_workspace_preserves_docked_viewport_columns_and_half_half_widths() {
+    let mux = Mux::new_for_test("closed-layout-viewport-dock", SurfaceOptions::default());
+    mux.new_workspace(Some("keeper".into()), None).unwrap();
+    let first = mux.new_workspace(Some("chat-browser".into()), None).unwrap().id;
+    assert!(mux.rename_surface(first, "shell".into()));
+    let left = pane_of(&mux, first);
+    let chat = named_conversation(
+        &mux,
+        left,
+        false,
+        json!({"agent_session": {"host": "install:mac-test", "session": "ses-oauth"}}),
+        "chat",
+    );
+    let browser = named_browser(&mux, left, "pr");
+    let right = mux.move_tab_to_column(browser, left, None, Some(1.0), None, None).unwrap().pane;
+    assert!(mux.set_viewport_pane_width(left, 0.5));
+    let chat_dock = crate::model::ColumnDock {
+        role: Some(crate::model::DockRole::AgentChat),
+        ..crate::model::ColumnDock::new(
+            crate::model::DockEdge::Left,
+            crate::model::DockMode::Docked,
+        )
+    };
+    mux.set_column_dock(left, Some(chat_dock), None).unwrap();
+    mux.select_tab(Some(left), Some(1), None);
+    assert!(mux.focus_pane(left));
+    assert_eq!(pane_of(&mux, chat), left);
+    assert_eq!(pane_of(&mux, browser), right);
+
+    let before_columns = viewport_columns_of(&mux, "chat-browser");
+    let before_layout = layout_of(&mux, "chat-browser");
+    assert_eq!(before_columns, vec![(50, Some(chat_dock)), (100, None)]);
+
+    let workspace = mux.with_state(|state| {
+        let (index, _) = state.screen_of(left).unwrap();
+        state.workspaces[index].id
+    });
+    assert!(mux.close_workspace(workspace));
+
+    mutate(&mux, "closed.reopen", json!({}), "reopen-viewport-dock");
+
+    assert_eq!(
+        viewport_columns_of(&mux, "chat-browser"),
+        before_columns,
+        "reopened workspace must keep its viewport columns, 0.5/1.0 widths, and agent_chat dock"
+    );
+    assert_eq!(layout_of(&mux, "chat-browser"), before_layout);
+    let focused = mux.with_state(|state| {
+        state
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.name == "chat-browser")
+            .and_then(|workspace| workspace.active_screen_ref())
+            .map(|screen| screen.active_pane)
+            .unwrap()
+    });
+    let error = mux.undo_layout(focused, None, false).unwrap_err();
+    assert_eq!(error.downcast_ref::<LayoutUndoError>(), Some(&LayoutUndoError::Unavailable));
+    mux.shutdown();
+}
+
+/// Closing and reopening a single screen preserves viewport column widths,
+/// inner splits inside a column, and a top band dock stored in
+/// `resource_column_docks`.
+#[test]
+fn a_reopened_screen_preserves_viewport_columns_with_inner_splits_and_band_dock() {
+    let mux = Mux::new_for_test("closed-layout-viewport-screen", SurfaceOptions::default());
+    let anchor = mux.new_workspace(Some("multi".into()), None).unwrap().id;
+    let workspace = mux.with_state(|state| {
+        let (index, _) = state.screen_of(pane_of(&mux, anchor)).unwrap();
+        state.workspaces[index].id
+    });
+    let first = mux.new_screen(Some(workspace), None).unwrap().id;
+    assert!(mux.rename_surface(first, "c0-top".into()));
+    let col0_top = pane_of(&mux, first);
+    let col1_tab = named_tab(&mux, col0_top, "c1");
+    let col1 =
+        mux.move_tab_to_column(col1_tab, col0_top, None, Some(0.6), None, None).unwrap().pane;
+    let col2_tab = named_tab(&mux, col0_top, "c2-band");
+    let col2 =
+        mux.move_tab_to_column(col2_tab, col0_top, None, Some(0.35), None, None).unwrap().pane;
+    assert!(mux.set_viewport_pane_width(col0_top, 0.4));
+    let top_dock =
+        crate::model::ColumnDock::new(crate::model::DockEdge::Top, crate::model::DockMode::Docked);
+    mux.set_column_dock(col2, Some(top_dock), None).unwrap();
+    let col0_bottom = split_named(&mux, col0_top, SplitDir::Down, "c0-bottom");
+    assert!(mux.set_ratio(col0_bottom, SplitDir::Down, 0.7));
+    assert!(mux.focus_pane(col1));
+
+    let before_columns = viewport_columns_of(&mux, "multi");
+    let before_layout = layout_of(&mux, "multi");
+    assert_eq!(before_columns, vec![(40, None), (60, None), (35, Some(top_dock))]);
+
+    let screen = mux.with_state(|state| {
+        let (wi, si) = state.screen_of(col0_top).unwrap();
+        state.workspaces[wi].screens[si].id
+    });
+    assert!(mux.close_screen(screen).unwrap());
+
+    mutate(&mux, "closed.reopen", json!({}), "reopen-viewport-screen");
+
+    assert_eq!(viewport_columns_of(&mux, "multi"), before_columns);
+    assert_eq!(layout_of(&mux, "multi"), before_layout);
+    mux.shutdown();
+}

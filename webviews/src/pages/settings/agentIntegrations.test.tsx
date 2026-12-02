@@ -8,7 +8,8 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { ops, renderPage, settle } = await import("./testing");
+const { ops, renderCard, settle } = await import("./testing");
+const { AgentIntegrations } = await import("./components/AgentIntegrations");
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="agentIntegrations"]')!;
 const ids = (element: HTMLElement) =>
@@ -19,7 +20,7 @@ const actions = (element: HTMLElement, id: string) =>
   );
 
 test("closed, the card reads and runs nothing", async () => {
-  const page = await renderPage({ path: "/settings/agents" });
+  const page = await renderCard(<AgentIntegrations focus={null} />);
   await settle();
   const element = card(page.container);
   expect(element.querySelector("details")!.open).toBe(false);
@@ -30,7 +31,7 @@ test("closed, the card reads and runs nothing", async () => {
 });
 
 test("opened, it lists each agent's hooks with the gestures its state allows", async () => {
-  const page = await renderPage({ path: "/settings/agents?focus=agents.integrations" });
+  const page = await renderCard(<AgentIntegrations focus="agents.integrations" />);
   await settle();
   const element = card(page.container);
   expect(element.querySelector("details")!.open).toBe(true);
@@ -53,7 +54,7 @@ test("opened, it lists each agent's hooks with the gestures its state allows", a
 });
 
 test("a click sends that gesture for that agent and shows the new state", async () => {
-  const page = await renderPage({ path: "/settings/agents?focus=agents.integrations" });
+  const page = await renderCard(<AgentIntegrations focus="agents.integrations" />);
   await settle();
   const element = card(page.container);
   const press = async (selector: string) => {
@@ -76,7 +77,7 @@ test("a click sends that gesture for that agent and shows the new state", async 
 });
 
 test("without the cmux CLI the card says so and still gives the command", async () => {
-  const page = await renderPage({ path: "/settings/agents?focus=agents.integrations" });
+  const page = await renderCard(<AgentIntegrations focus="agents.integrations" />);
   page.provider.integrations = {
     loading: false,
     problem: "unavailable",
@@ -96,7 +97,7 @@ test("without the cmux CLI the card says so and still gives the command", async 
 });
 
 test("the link rows come first, under Your other apps, with Connect, Reconnect and Disconnect", async () => {
-  const page = await renderPage({ path: "/settings/agents?focus=agents.integrations" });
+  const page = await renderCard(<AgentIntegrations focus="agents.integrations" />);
   const link = (app: string, state: "installed" | "absent" | "partial" | "conflict", path: string) => ({
     id: `link-${app}`,
     path,
@@ -138,7 +139,7 @@ test("the link rows come first, under Your other apps, with Connect, Reconnect a
 });
 
 test("a cmux server another tool added is named, with no Connect and no command to copy", async () => {
-  const page = await renderPage({ path: "/settings/agents?focus=agents.integrations" });
+  const page = await renderCard(<AgentIntegrations focus="agents.integrations" />);
   page.provider.integrations = {
     ...page.provider.integrations,
     providers: [

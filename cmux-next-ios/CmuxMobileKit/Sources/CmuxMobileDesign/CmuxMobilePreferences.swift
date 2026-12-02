@@ -16,15 +16,13 @@ public enum CmuxMobilePreferences {
         public static let predictiveEchoFullScreen = "cmuxMobile.settings.predictiveEchoFullScreen"
         /// Settings → Terminal → Fit to Phone: on resizes the Mac's terminal to
         /// the phone (as before); off, the phone re-wraps it at its own width.
-        public static let terminalFitToPhone = "cmuxMobile.settings.terminalFitToPhone"
+        public static let terminalFitToPhone = TerminalFitDefault.globalKey
         /// Settings → Terminal → Jump to Bottom Button (CMUX-10): off removes the
         /// terminal's Jump to bottom row above the composer.
         public static let terminalJumpToBottom = "cmuxMobile.settings.terminalJumpToBottom"
-        /// The terminal composer's Autocorrect toggle (its + menu, Settings → Terminal).
-        public static let terminalComposerAutocorrect = "cmuxMobile.settings.terminalComposerAutocorrect"
-        /// Settings → Terminal → Terminal and Chat Toggle (off by default; Leo, 2026-11-17: "the
-        /// toggle js just so a** rn it needs more baking tiem"): on, a Claude Code or Codex tab's
-        /// page menu offers Show Chat / Show Terminal where both faces work.
+        /// The Terminal and Chat toggle (on by default, no Settings row): on, a Claude Code or Codex
+        /// tab's page menu offers Show Chat / Show Terminal where both faces work. A launch argument
+        /// (`-cmuxMobile.settings.terminalChatToggle NO`) or a test turns it off.
         public static let terminalChatToggle = "cmuxMobile.settings.terminalChatToggle"
         /// Settings → Terminal → Plain Scroll in Full-Screen Apps (off by default; Leo, 2026-11-24: "we can
         /// just treat the scroll like any pedestrian scroll"): on, a drag toward older rows in a full-screen
@@ -88,16 +86,13 @@ public enum CmuxMobilePreferences {
     /// The sizes Settings offers (and the terminal accepts).
     public static let terminalFontSizes = 9...24
     public static let defaultWrapCode = false
-    public static let defaultKeyClicks = false
+    public static let defaultKeyClicks = true
     public static let defaultPredictiveEcho = true
     public static let defaultPredictiveEchoFullScreen = false
     /// `TerminalFitDefault` holds the value Settings reads too.
     public static let defaultTerminalFitToPhone = TerminalFitDefault.fitToPhone
     public static let defaultTerminalJumpToBottom = true
-    /// Off: a shell line is not prose. On for talking to an agent CLI in
-    /// prose (Leo, 2026-11-24: "an autocorect toggle in the terminal composer").
-    public static let defaultTerminalComposerAutocorrect = false
-    public static let defaultTerminalChatToggle = false
+    public static let defaultTerminalChatToggle = true
     /// Off again (iOS regression row 18, Aziz 2026-11-26, Leo "Ok"); `TerminalScrollDefault` holds the value Settings reads too.
     public static let defaultTerminalPlainScroll = TerminalScrollDefault.plainScroll
     public static let defaultQuietCloudConnect = false
@@ -125,19 +120,13 @@ public enum CmuxMobilePreferences {
         defaults.object(forKey: Key.keyClicks) as? Bool ?? defaultKeyClicks
     }
 
-    public static func terminalComposerAutocorrect(_ defaults: UserDefaults = .standard) -> Bool {
-        // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string.
-        defaults.object(forKey: Key.terminalComposerAutocorrect) == nil
-            ? defaultTerminalComposerAutocorrect : defaults.bool(forKey: Key.terminalComposerAutocorrect)
-    }
-
     public static func terminalJumpToBottom(_ defaults: UserDefaults = .standard) -> Bool {
         // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string.
         defaults.object(forKey: Key.terminalJumpToBottom) == nil
             ? defaultTerminalJumpToBottom : defaults.bool(forKey: Key.terminalJumpToBottom)
     }
 
-    /// Whether a Claude Code or Codex tab offers Show Chat / Show Terminal (off by default).
+    /// Whether a Claude Code or Codex tab offers Show Chat / Show Terminal (on by default).
     public static func terminalChatToggle(_ defaults: UserDefaults = .standard) -> Bool {
         // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string.
         defaults.object(forKey: Key.terminalChatToggle) == nil
