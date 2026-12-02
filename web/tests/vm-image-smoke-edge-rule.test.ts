@@ -1,6 +1,26 @@
 import { describe, expect, test } from "bun:test";
-import { EDGE_RULE_CHECKS, EDGE_RULE_DOMAIN, edgeRuleCreateRules, edgeRuleFacts, edgeRuleGuestCommand, edgeRuleResolveProblems, excuseLiveFailing } from "../scripts/cmux-vm-image/smoke";
+import { EDGE_RULE_CHECKS, EDGE_RULE_DOMAIN, edgeRuleChecks, edgeRuleCreateRules, edgeRuleFacts, edgeRuleGuestCommand, edgeRuleResolveProblems, excuseLiveFailing } from "../scripts/cmux-vm-image/smoke";
 import { freestyleEdgeRules } from "../services/vms/drivers/freestyle";
+
+function edgeClones(resolveGuest: (attempt: number) => { statusCode: number; stdout: string }) {
+  const created: string[] = [];
+  const deleted: string[] = [];
+  const fs = { vms: {
+    create: async ({ displayName }: { displayName: string }) => {
+      const attempt = created.length;
+      created.push(displayName);
+      return { vmId: displayName, vm: {
+        exec: async ({ command }: { command: string }) => {
+          if (command.includes('echo "resolve-public: ')) return resolveGuest(attempt);
+          return { statusCode: 0, stdout: "bind: refused test token" };
+        },
+        delete: async () => { deleted.push(displayName); },
+      } };
+    },
+  } } as unknown as Parameters<typeof edgeRuleChecks>[0];
+  const ledger = { record() {} } as Parameters<typeof edgeRuleChecks>[1];
+  return { fs, ledger, created, deleted };
+}
 
 describe("smoke edge-rule clone", () => {
   test("its create carries the rule a gateway-mode create carries", () => {
@@ -30,6 +50,37 @@ describe("smoke edge-rule clone", () => {
     const facts = edgeRuleFacts("resolve-public: FAILED rc=2 ; \nresolve-api: 104.21.1.1 cmux-api-development.debussy.workers.dev ; ");
     expect(edgeRuleResolveProblems(facts)).toEqual(["resolve-public: FAILED rc=2 ;"]);
     expect(edgeRuleResolveProblems({})).toEqual(["resolve-public: no answer", "resolve-api: no answer"]);
+  });
+
+  test("replaces a clone whose guest agent stopped responding before returning DNS evidence", async () => {
+    const { fs, ledger, created, deleted } = edgeClones((attempt) => {
+      if (attempt === 0) throw new Error("vm stopped responding: timed out reading from guest agent");
+      return { statusCode: 0, stdout: "resolve-public: 140.82.112.3\nresolve-api: 104.21.1.1" };
+    });
+    const report: Parameters<typeof edgeRuleChecks>[4] = { checks: {}, pending: [] };
+    const budget = { left: 1, unfinished: [] as string[] };
+    await edgeRuleChecks(fs, ledger, "tag", "snapshot", report, { budget, backoffMs: 0 });
+
+    expect(created).toEqual(["cmuxnp-dev-vmimg-tag-smoke-edge", "cmuxnp-dev-vmimg-tag-smoke-edger1"]);
+    expect(deleted).toEqual(created);
+    expect(budget.left).toBe(0);
+    expect(budget.unfinished[0]).toContain("resolver exec: Error: vm stopped responding");
+    expect(report.checks["edge-rule-resolve"].ok).toBe(true);
+    expect(report.checks["edge-rule-bind-probe"].ok).toBe(true);
+  });
+
+  test("keeps a completed guest's DNS failure without using another clone", async () => {
+    const { fs, ledger, created, deleted } = edgeClones(() => ({
+      statusCode: 2, stdout: "resolve-public: FAILED rc=2\nresolve-api: 104.21.1.1",
+    }));
+    const report: Parameters<typeof edgeRuleChecks>[4] = { checks: {}, pending: [] };
+    const budget = { left: 1, unfinished: [] as string[] };
+    await edgeRuleChecks(fs, ledger, "tag", "snapshot", report, { budget, backoffMs: 0 });
+
+    expect(created).toHaveLength(1);
+    expect(deleted).toEqual(created);
+    expect(budget).toEqual({ left: 1, unfinished: [] });
+    expect(report.checks["edge-rule-resolve"]).toEqual({ ok: false, detail: "resolve-public: FAILED rc=2" });
   });
 
   describe("live-image control", () => {
