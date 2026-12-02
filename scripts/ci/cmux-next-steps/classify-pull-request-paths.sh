@@ -83,14 +83,15 @@ elif [[ "$EVENT_NAME" == workflow_dispatch && "$TIP_SWIFT_SUITE" == true ]]; the
     exit 1
   }
   # main's dispatcher names the suites whose test files changed since the last tip verdict (tip_priority_suites).
-  # They run first, as a pull request's changed suites do (swift-test's SWIFT_PRIORITY_FILTER, the router's
-  # `.*(A|B)\.`), so a new test runs in the first minutes even when the broad pass spills its later shards. At most
-  # 40 names (the router's MAX_PRIORITY_SUITES: a longer regex stalls swift-testing's filter); anything else is no
-  # priority pass, never a refusal.
+  # They run first, as a pull request's changed suites do (swift-test's SWIFT_PRIORITY_FILTER), so a new test runs
+  # in the first minutes even when the broad pass spills its later shards. The filter takes each name as a whole
+  # part of a test's ID (`Target.Suite/test()`, as `swift test list` prints it), whichever file of the suite holds
+  # the test. At most 40 names (the router's MAX_PRIORITY_SUITES: a longer regex stalls swift-testing's filter);
+  # anything else is no priority pass, never a refusal.
   priority=""
   names_re='^[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*){0,39}$'
   if [[ "${TIP_PRIORITY_SUITES:-}" =~ $names_re ]]; then
-    priority=".*(${TIP_PRIORITY_SUITES//,/|})\\."
+    priority=".*[./](${TIP_PRIORITY_SUITES//,/|})[./]"
   fi
   [[ -n "$priority" || -z "${TIP_PRIORITY_SUITES:-}" ]] ||
     echo "::warning title=tip_priority_suites ignored::not up to 40 comma-separated suite names: ${TIP_PRIORITY_SUITES:0:200}"

@@ -116,25 +116,26 @@ class TipSwiftSuitePriority(unittest.TestCase):
     def test_the_named_suites_run_first(self):
         outputs, summary, _ = classify_tip_dispatch(TIP_PRIORITY_SUITES=self.SUITES)
         self.assertEqual(outputs["swift_priority_filter"],
-                         r".*(InTreePageWindowPlacementTests|NewTabSparePressureTests|RelaunchBeforeHomeEnsuredTests)\.")
-        # The same shape as a pull request's changed suites (the router's swift_priority_filter).
-        sys.path.insert(0, str(ROOT / "scripts/ci"))
-        import cmux_next_route  # noqa: E402
-        route = cmux_next_route.Route()
-        route.priority_suites = set(self.SUITES.split(","))
-        self.assertEqual(outputs["swift_priority_filter"], cmux_next_route.swift_priority_filter(route))
+                         r".*[./](InTreePageWindowPlacementTests|NewTabSparePressureTests|RelaunchBeforeHomeEnsuredTests)[./]")
         self.assertEqual(outputs["swift_targets"], "all")
         self.assertEqual(outputs["swift_filter"], "")
         self.assertIn("NewTabSparePressureTests", summary)
 
     def test_the_filter_selects_only_those_suites(self):
-        outputs, _, _ = classify_tip_dispatch(TIP_PRIORITY_SUITES=self.SUITES)
+        outputs, _, _ = classify_tip_dispatch(TIP_PRIORITY_SUITES=self.SUITES + ",PaneCommitMotionTests")
         pattern = re.compile(outputs["swift_priority_filter"])
-        # swift test --filter matches TARGET.SUITE/test (XCTest) or TARGET.SUITE/test() (Swift Testing).
-        self.assertTrue(pattern.search("CmuxNextAppTests.NewTabSparePressureTests/aMissedNormalEventRefills()"))
-        self.assertTrue(pattern.search("CmuxNextAppTests.InTreePageWindowPlacementTests/aFellBackPageKeepsItsPanel()"))
-        self.assertIsNone(pattern.search("CmuxNextAppTests.NewTabSparePoolTests/aSpareIsParked()"))
-        self.assertIsNone(pattern.search("CmuxNextAppTests.SidebarRowTests/aRowDraws()"))
+        # A test's ID as `swift test list` prints it (TARGET.SUITE/test(), XCTest's TARGET.CLASS/testX), with the
+        # source location Swift Testing may add when it matches a filter, and in an extension file of the suite.
+        for test in ("CmuxNextAppTests.NewTabSparePressureTests/aMissedNormalEventRefills()",
+                     "CmuxNextAppTests.NewTabSparePressureTests/aMissedNormalEventRefills()/NewTabSparePressureTests.swift:57:6",
+                     "CmuxNextAppTests.InTreePageWindowPlacementTests/testAFellBackPageKeepsItsPanel",
+                     "CmuxNextAppTests.PaneCommitMotionTests/aRideEnds()/PaneCommitMotionTests+RideEnds.swift:12:6"):
+            self.assertTrue(pattern.search(test), test)
+        for test in ("CmuxNextAppTests.NewTabSparePoolTests/aSpareIsParked()/NewTabSparePoolTests.swift:9:6",
+                     "CmuxNextAppTests.SidebarRowTests/aRowDraws()",
+                     "CmuxNextAppTests.OldNewTabSparePressureTests/x()",
+                     "CmuxNextAppTests.NewTabSparePressureTestsTwo/x()"):
+            self.assertIsNone(pattern.search(test), test)
 
     def test_no_names_or_bad_names_leave_the_plain_tip_suite(self):
         for value in ("", "Foo Tests", "Foo;rm -rf /", "A,", ",".join(f"S{i}Tests" for i in range(41))):
@@ -146,7 +147,7 @@ class TipSwiftSuitePriority(unittest.TestCase):
             if value:
                 self.assertIn("tip_priority_suites ignored", stdout, value)
         outputs, _, _ = classify_tip_dispatch(TIP_PRIORITY_SUITES=",".join(f"S{i}Tests" for i in range(40)))
-        self.assertTrue(outputs["swift_priority_filter"].startswith(".*(S0Tests|"), "40 names still go first")
+        self.assertTrue(outputs["swift_priority_filter"].startswith(".*[./](S0Tests|"), "40 names still go first")
         # An old dispatcher sends no input at all: the env value is empty.
         outputs, _, _ = classify_tip_dispatch()
         self.assertEqual(outputs["swift_priority_filter"], "")
