@@ -175,8 +175,12 @@ PROBE_TOOK_FRONT = ("terminal.probe_app_inactive", "terminal.probe_window_not_ke
 # round's input_ms. These come late in launch order, so under KEPT_MARK_PREFIXES alone a round with many earlier
 # cef./home./after_open. marks hit KEPT_MARKS_MAX and dropped them, and the line could not say whether the wait was
 # the page load, the transport or the paint.
-CHAT_PATH_MARKS = ("agent_pane.view_created", "agent_pane.handshake_start", "agent_pane.handshake_end",
-                   "agent_pane.transport_open", "agent_pane.ready_received", "agent_pane.page_loaded",
+CHAT_PATH_MARKS = ("agent_pane.view_created", "agent_pane.ready_received", "agent_pane.handshake_task_start",
+                   "agent_pane.handshake_start", "agent_pane.handshake_endpoint", "agent_pane.handshake_machine",
+                   "agent_pane.handshake_folders", "agent_pane.handshake_github", "agent_pane.handshake_wake",
+                   "agent_pane.ready.host", "agent_pane.ready.folders", "agent_pane.ready.repository",
+                   "agent_pane.ready.wake", "agent_pane.handshake_end", "agent_pane.transport_open_start",
+                   "agent_pane.transport_open", "agent_pane.page_loaded",
                    "agent_pane.page_painted", "agent_pane.painted_settled", "agent_pane.newtab_painted",
                    "cef.ready", "chromium_page.make_start", "chromium_page.browser_created",
                    "chat_page.setup_done", "chat_page.committed", "chat_page.painted")
