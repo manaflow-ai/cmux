@@ -22,6 +22,11 @@
 //     whether that diff reaches the suite's tier, and dispatches only then.
 // A verdict is read from the suite's job, never from the run's overall conclusion.
 //
+// The Swift suite runs first the suites whose test files changed since the newest tip suite run with a
+// verdict (cmux-next.yml's tip_priority_suites input, its SWIFT_PRIORITY_FILTER): the broad pass runs
+// largest shards first and spills what its deadline leaves, so on 2026-12-02 three suites merged that
+// morning had run nowhere by evening (four tip runs red or cancelled, the later shards never reached).
+//
 // A run is a tip suite run by its name, `<title><tested sha>`. The daemon suite's tree may still be
 // publishing when it starts; its same-tree run then tests the recorded sha after the tip has moved
 // (cmux_next_tree_notify.py), so the tested commit is read from the name, not the run's head_sha.
@@ -30,7 +35,8 @@
 const SOURCE = 'feat-cmux-next';
 const WORKFLOW = 'cmux-next.yml';
 const SUITES = {
-  swift: { title: 'cmux-next tip Swift suite · ', job: 'cmux-next swift test', input: 'tip_swift_suite' },
+  swift: { title: 'cmux-next tip Swift suite · ', job: 'cmux-next swift test', input: 'tip_swift_suite',
+           priorityInput: 'tip_priority_suites' },
   // Most landings reach the daemon tier, but a burst that does not still leaves base_red_excuse.py a
   // fresh base verdict to compare with every 20 landings.
   daemon: { title: 'cmux-next tip daemon suite · ', job: 'cmux-next daemon tests', input: 'tip_daemon_suite',
@@ -50,6 +56,19 @@ const MAX_JOB_READS = 10;
 // run of the same sha. A tree publishes within the hour; after DEFERRED_GRACE_MS it is a lost run.
 const DEFERRED_GRACE_MS = 90 * 60 * 1000;
 const SWIFT_JOB = SUITES.swift.job;
+const SHA = /^[0-9a-f]{40}$/;
+// A CmuxNext test file and the suite it holds: `FooTests.swift` holds FooTests, as feat-cmux-next's router
+// names a pull request's changed suites (priority_suites in cmux_next_route.py), and `FooTests+Part.swift`
+// extends it.
+const TEST_FILE = /^Packages\/macOS\/CmuxNext\/Tests\/[^/]+\/(?:[^/]+\/)*([A-Za-z_][A-Za-z0-9_]*Tests)(?:\+[^/]*)?\.swift$/;
+// Suites with steps of their own after the broad pass (the router's ISOLATED_PRIORITY_SUITES): never first.
+const OWN_STEP_SUITES = new Set(['CmuxNextControlTests', 'BranchStateResourcesTests', 'CLISurfaceParityTests']);
+// GitHub lists at most this many files of a comparison; a longer diff may leave a changed suite out (it
+// still runs in the broad pass, as before).
+const COMPARE_FILES_CAP = 300;
+// More changed suites than this get no first shard: the router's MAX_PRIORITY_SUITES, whose regex past it
+// stalled swift-testing's filter before any test ran (cmux#27236).
+const MAX_PRIORITY_SUITES = 40;
 
 function suiteOf(name) {
   const suite = SUITES[name || 'swift'];
@@ -96,8 +115,8 @@ async function plan({ github, context, now = Date.now(), suite: requested }) {
   const runs = (data.workflow_runs || []).filter((r) => testedSha(suite, r))
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   const stale = [];
-  const out = (action, reason, base = '') => ({
-    action, reason: stale.length ? `${reason} (${stale.join('; ')})` : reason, tip, base, suite: name,
+  const out = (action, reason, base = '', since = '') => ({
+    action, reason: stale.length ? `${reason} (${stale.join('; ')})` : reason, tip, base, since, suite: name,
   });
 
   const reads = { count: 0 };
@@ -129,7 +148,15 @@ async function plan({ github, context, now = Date.now(), suite: requested }) {
     if (onTip.length >= MAX_ATTEMPTS) {
       return out('skip', `${onTip.length} runs on the tip gave no ${suite.job} verdict; not retrying`);
     }
-    return out('dispatch', `retry: ${onTip.length} run(s) on the tip gave no ${suite.job} verdict`);
+    let since = '';
+    if (suite.priorityInput) {
+      for (const run of runs.filter((r) => testedSha(suite, r) !== tip)) {
+        const v = await verdict({ github, owner, repo, run, reads, suite });
+        if (v === undefined) break;
+        if (v === 'pass' || v === 'fail') { since = testedSha(suite, run); break; }
+      }
+    }
+    return out('dispatch', `retry: ${onTip.length} run(s) on the tip gave no ${suite.job} verdict`, '', since);
   }
 
   // The base to diff from: the last green, else (a red streak, or one longer than the read
@@ -149,13 +176,15 @@ async function plan({ github, context, now = Date.now(), suite: requested }) {
     if (v === 'fail' && !red) red = testedSha(suite, run);
   }
   const base = green || red;
+  // The suites changed since the newest verdict run first (dispatch()); the daemon suite has no such order.
+  const since = suite.priorityInput ? latest : '';
   if (!base) return out('dispatch', `no tip suite run with a ${suite.job} verdict found`);
   const { data: cmp } = await github.rest.repos.compareCommitsWithBasehead({
     owner, repo, basehead: `${base}...${tip}`, per_page: 1,
   });
   const what = green ? 'the last green' : 'the last red';
-  if (cmp.status === 'identical') return out('skip', `the tip is ${what} commit`, base);
-  if (cmp.status !== 'ahead') return out('dispatch', `${what} ${base} is not an ancestor of the tip`, base);
+  if (cmp.status === 'identical') return out('skip', `the tip is ${what} commit`, base, since);
+  if (cmp.status !== 'ahead') return out('dispatch', `${what} ${base} is not an ancestor of the tip`, base, since);
   if (suite.everyLandings) {
     let since = { sha: base, by: cmp.ahead_by };
     if (latest && latest !== base) {
@@ -170,20 +199,69 @@ async function plan({ github, context, now = Date.now(), suite: requested }) {
       return out('dispatch', `the tip is ${since.by} commits past the newest verdict ${since.sha}`, base);
     }
   }
-  return out('route', `diff ${what} ${base} with the tip`, base);
+  return out('route', `diff ${what} ${base} with the tip`, base, since);
 }
 
-async function dispatch({ github, context, suite: requested, core }) {
+// The CmuxNext test suites whose files changed (added, modified or renamed; a removed file's suite is gone)
+// from `since` to `tip`, sorted, and a note for the tick's log. None when there is no earlier verdict, it is
+// not an ancestor of the tip, GitHub cannot compare them, or more than MAX_PRIORITY_SUITES changed.
+async function changedSuites({ github, owner, repo, since, tip }) {
+  if (!SHA.test(since || '') || !SHA.test(tip || '')) return { names: [], note: 'no earlier tip suite verdict' };
+  if (since === tip) return { names: [], note: 'the tip is the newest verdict commit' };
+  let data;
+  try {
+    ({ data } = await github.rest.repos.compareCommitsWithBasehead({
+      owner, repo, basehead: `${since}...${tip}`, per_page: 1,
+    }));
+  } catch (error) {
+    return { names: [], note: `cannot compare ${since} with the tip: ${error.message}` };
+  }
+  if (data.status !== 'ahead') return { names: [], note: `${since} is not an ancestor of the tip (${data.status})` };
+  const files = data.files || [];
+  const names = new Set();
+  for (const file of files) {
+    const match = file.status === 'removed' ? null : TEST_FILE.exec(file.filename || '');
+    if (match && !OWN_STEP_SUITES.has(match[1])) names.add(match[1]);
+  }
+  const sorted = [...names].sort();
+  const partial = files.length >= COMPARE_FILES_CAP ? `; GitHub listed only ${files.length} changed files` : '';
+  if (sorted.length > MAX_PRIORITY_SUITES) {
+    return { names: [], note: `${sorted.length} suites changed since ${since}, over ${MAX_PRIORITY_SUITES}: none first${partial}` };
+  }
+  return { names: sorted, note: `${sorted.length} suite(s) changed since ${since}${partial}` };
+}
+
+// Asks cmux-next.yml for the suite's run on the feat-cmux-next tip. The Swift suite's run takes the suites
+// changed since `since` (the plan's newest verdict commit) first.
+async function dispatch({ github, context, suite: requested, core, tip = '', since = '' }) {
   const name = requested || 'swift';
   const suite = suiteOf(name);
   const { owner, repo } = context.repo;
+  const inputs = { [suite.input]: 'true' };
+  if (suite.priorityInput) {
+    const { names, note } = await changedSuites({ github, owner, repo, since, tip });
+    if (core) core.notice(`suites first: ${names.length ? names.join(', ') : 'none'} (${note})`);
+    if (names.length) inputs[suite.priorityInput] = names.join(',');
+  }
+  const create = (with_) => github.rest.actions.createWorkflowDispatch({
+    owner, repo, workflow_id: WORKFLOW,
+    // Fully qualified: a tag named feat-cmux-next must never be picked.
+    ref: `refs/heads/${SOURCE}`,
+    inputs: with_,
+  });
   try {
-    await github.rest.actions.createWorkflowDispatch({
-      owner, repo, workflow_id: WORKFLOW,
-      // Fully qualified: a tag named feat-cmux-next must never be picked.
-      ref: `refs/heads/${SOURCE}`,
-      inputs: { [suite.input]: 'true' },
-    });
+    try {
+      await create(inputs);
+    } catch (error) {
+      // feat-cmux-next's cmux-next.yml does not take the priority input yet: run the suite without it.
+      const priority = suite.priorityInput;
+      if (!(priority && priority in inputs && error.status === 422 && /Unexpected inputs provided/.test(error.message || '')
+            && (error.message || '').includes(priority))) throw error;
+      if (core) core.warning(`feat-cmux-next's ${WORKFLOW} refused ${priority}: ${error.message}; dispatching without it`);
+      const without = { ...inputs };
+      delete without[priority];
+      await create(without);
+    }
   } catch (error) {
     // The tip's cmux-next.yml does not take the input yet (it lands on feat-cmux-next separately):
     // a warning, not a red tick. The Swift suite's input is long there; its refusal stays an error.
@@ -200,5 +278,6 @@ async function dispatch({ github, context, suite: requested, core }) {
 }
 
 module.exports = {
-  plan, dispatch, verdict, testedSha, SUITES, MIN_GAP_MS, MAX_ATTEMPTS, DEFERRED_GRACE_MS, STALE_INFLIGHT_MS, SWIFT_JOB,
+  plan, dispatch, verdict, testedSha, changedSuites, SUITES, MIN_GAP_MS, MAX_ATTEMPTS, DEFERRED_GRACE_MS,
+  STALE_INFLIGHT_MS, SWIFT_JOB, MAX_PRIORITY_SUITES,
 };
