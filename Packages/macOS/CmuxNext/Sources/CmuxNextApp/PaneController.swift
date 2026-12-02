@@ -145,7 +145,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     }
 
     func teardown() {
-        observation?.cancel()
+        observation?.cancel(); services.newTabSpares.stage.release(view.contentHost) // a New Tab spare staged here goes back to parking first
         hoverLoad.cancel()
         tabItems.cancelAll()
         services.presentation.cancel(self)

@@ -20,6 +20,8 @@ public final class AgentPaneSpareStage {
     /// The content host the spare waits in now.
     public private(set) weak var host: NSView?
     private weak var view: AgentPaneView?
+    /// The parking view the staged spare came from (``release(_:)`` takes it back there).
+    private weak var parking: NSView?
     /// The spare's own identifier while the stage marks it (``AgentPaneView/isStagedAway``).
     private var identifier: NSUserInterfaceItemIdentifier?
 
@@ -44,13 +46,20 @@ public final class AgentPaneSpareStage {
         // Its size, far outside the host, before the move: it is never inside the host's bounds while it waits.
         view.frame = PageOffscreenParking.frame(in: host.bounds, size: view.frame.size)
         host.addSubview(view, positioned: .below, relativeTo: nil)
-        (self.host, self.view) = (host, view)
+        (self.host, self.view, self.parking) = (host, view, parking)
     }
 
     /// Takes the staged spare back to `parking` when it no longer waits for the pane `host` names, or the pool's
     /// preparation for that pane is no longer `still` current.
     public func recall(unless host: NSView?, still: Bool, into parking: NSView) {
         guard self.view != nil, !still || host == nil || self.host !== host else { return }
+        unstage(into: parking)
+    }
+
+    /// The pane whose content host is `host` closes: a spare staged there goes back to its parking view now, before the pane
+    /// detaches its content and the host leaves the window (it would go with them, out of the pool's reach).
+    public func release(_ host: NSView) {
+        guard self.host === host, let parking else { return }
         unstage(into: parking)
     }
 
@@ -77,7 +86,7 @@ public final class AgentPaneSpareStage {
             view.setAccessibilityHidden(false)
             if view.isStagedAway { view.identifier = identifier }
         }
-        (host, view, identifier) = (nil, nil, nil)
+        (host, view, identifier, parking) = (nil, nil, nil, nil)
     }
 }
 
