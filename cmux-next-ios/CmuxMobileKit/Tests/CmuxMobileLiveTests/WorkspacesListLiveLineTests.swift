@@ -65,40 +65,39 @@ import Testing
         }
     }
 
-    /// L1: the redial's link is served while a standby's line holds the list, and its dial-step open is
-    /// refused (said nothing: the standby's line still held the list). The standby's line then goes,
-    /// and the Mac asks its person "Allow … to connect?" on the new link, so the bind's deadline waits
-    /// for the prompt. When the person allows, the deadline starts again: before, it did only when the
-    /// store did not read live, and the list read live with no line for good (edits off, no Retry).
-    @Test func aListWithNoLineAfterAPromptOnTheRedialIsSaidAtTheDeadline() async throws {
+    /// L1: the redial's link is served while a standby's line holds the list, and its dial-step channel
+    /// binds in place of the standby's line, but the Mac answers nothing on it while it asks its person
+    /// "Allow … to connect?" on the new link. The store still reads live (the standby's rows), and the
+    /// bind's deadline waits for the prompt. When the person allows, the deadline starts again unless
+    /// the list is live on an answered line: before, it started only when the store did not read live,
+    /// and the list read live on a line that never answered, for good (edits off, no Retry).
+    @Test func aListOnALineThatNeverAnswersAfterAPromptOnTheRedialIsSaidAtTheDeadline() async throws {
         let (rig, dialer) = try await pairingRig()
         defer { rig.stop(); dialer.releaseAll() }
         let standby = try #require(rig.session.currentLink as? PromptingDialer.Link)
         try await lost.keepAsStandbyWithItsListLive(rig)
 
         dialer.holdsPairing = true
-        rig.dialer.refusesDaemon = true
+        rig.dialer.mutesDaemon = true
         rig.dialer.silent = false
         rig.dialer.releaseDials()
-        try await lost.eventually("the redial's link served, its open refused, the Mac asking its person") {
+        try await lost.eventually("the redial's link served, its line in a setup with no answer, the Mac asking its person") {
             rig.session.servedLink.map { $0 !== standby } ?? false
-                && rig.dialer.daemonOpens(on: (rig.session.servedLink as? PromptingDialer.Link)?.inner) == 1
+                && rig.session.workspaces.daemon != nil && !rig.session.workspaces.isBound
                 && rig.session.pairingState.isWaiting
         }
-        for channel in rig.dialer.channels(on: standby.inner) { channel.closeFromMac() }
-        try await lost.eventually("the standby's line to go") { rig.session.workspaces.daemon == nil }
+        #expect(rig.phase == .live, "the standby's rows no longer read live")
 
         // The bind's deadline passes while the Mac asks: it waits for the answer.
         rig.clock.advance(by: Self.deadline)
         try await lost.letWokenTasksRun()
         #expect(rig.failure == nil)
 
-        rig.dialer.refusesDaemon = false
         dialer.allow()
         try await lost.eventually("the pairing") { rig.session.pairingState == .paired }
         try await lost.nextTry(rig, in: Self.deadline, "the deadline started again after the Allow")
         try await lost.eventually("the deadline to say cmux isn't answering") { rig.failure == .serviceDown }
-        #expect(rig.phase == .cached(.failed("Offline")), "the list read live with no line")
+        #expect(rig.phase == .cached(.failed("Offline")), "the list read live on a line that never answered")
         #expect(rig.reachability.offersRetry)
     }
 
@@ -155,6 +154,11 @@ import Testing
         for channel in rig.dialer.channels(on: link.inner) { channel.closeFromMac() }
         try await lost.eventually("the line to go") { rig.session.workspaces.daemon == nil }
         try await lost.eventually("the phone's close of it to wait on the link") { dialer.heldCloses > 0 }
+        // The rebind's first try, if the loss was said, sleeps before the clock moves (it then runs in
+        // the same move); the base says no loss, so this is bounded and not required.
+        let firstTry = rig.clock.now.advanced(by: .milliseconds(250))
+        var watchdog = AwakeDeadline(.milliseconds(500))
+        while !rig.clock.isSleeping(until: firstTry), watchdog.hasTimeLeft() { try await Task.sleep(for: .milliseconds(1)) } // test: polls the condition
 
         rig.clock.advance(by: Self.deadline)
         try await lost.letWokenTasksRun()
