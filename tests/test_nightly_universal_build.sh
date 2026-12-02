@@ -114,12 +114,20 @@ if ! grep -Fq 'const headSha = context.sha;' "$WORKFLOW_FILE"; then
 fi
 
 if ! awk '
+  # A job may name its runner by a YAML alias (runs-on: *nightly-control-runner, #69631): keep each runs-on
+  # anchor, which YAML defines before any alias to it, and read the alias as its value.
+  match($0, /^    runs-on: &[A-Za-z0-9_-]+ /) { anchors[substr($0, 15, RLENGTH - 15)] = substr($0, RLENGTH + 1) }
   /^  decide:/ { in_decide=1; next }
   in_decide && /^  [a-zA-Z0-9_-]+:/ { in_decide=0 }
   # Nightlies run only on our own Mac minis (Lawrence, 2026-10-30; tests/test_nightly_owned_minis_only.py):
   # the secret-free decide gate takes the owned nightly-only pool, never Blacksmith or a Linux pool.
-  in_decide && /^    runs-on: .*vars\.CI_NIGHTLY_ONLY_RUNNER \|\| .glaeda-nightly-only-m4pro./ { saw_runner_override=1 }
-  in_decide && /^    runs-on: .*(blacksmith|LINUX_RUNNER|RUNNER_POOLS)/ { saw_off_mini=1 }
+  in_decide && /^    runs-on: / {
+    runner = substr($0, 14)
+    sub(/[ \t]+$/, "", runner)
+    if (runner ~ /^\*/) runner = anchors[substr(runner, 2)]
+    if (runner ~ /vars\.CI_NIGHTLY_ONLY_RUNNER \|\| .glaeda-nightly-only-m4pro./) saw_runner_override=1
+    if (runner ~ /(blacksmith|LINUX_RUNNER|RUNNER_POOLS)/) saw_off_mini=1
+  }
   END { exit !(saw_runner_override && !saw_off_mini) }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: the short nightly decide gate must take the owned nightly-only Mac pool, never Blacksmith or a Linux pool"
