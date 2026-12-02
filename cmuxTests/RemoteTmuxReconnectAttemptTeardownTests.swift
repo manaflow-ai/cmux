@@ -197,9 +197,11 @@ import Testing
         let eventsURL = root.appendingPathComponent("events")
         #expect(mkfifo(eventsURL.path, 0o600) == 0)
 
-        // The first client reaches control mode. Every later one prints a prompt and waits, the way
-        // a client does when its sign-in has lapsed. Each reports when it starts and when it is
-        // signalled to stop. Closing its stdin does not end it, as it does not end a real one.
+        // The first client reaches control mode. The second prints a prompt and waits, the way a
+        // client does when its sign-in has lapsed, and nobody answers it. The third gets straight
+        // in, as a new connection does once something else has signed in to the host. Each reports
+        // when it starts and when it is signalled to stop. Closing its stdin does not end it, as it
+        // does not end a real one.
         let clientURL = root.appendingPathComponent("client")
         try """
         #!/bin/sh
@@ -207,10 +209,10 @@ import Testing
         launches=$(wc -l < '\(countURL.path)' | tr -d ' ')
         trap 'echo "ended $launches" > '\\''\(eventsURL.path)'\\''; exit 0' TERM
         echo "started $launches" > '\(eventsURL.path)'
-        if [ "$launches" -eq 1 ]; then
-          printf '\\033P1000p%%begin 1 1 0\\n%%end 1 1 0\\n'
-        else
+        if [ "$launches" -eq 2 ]; then
           printf 'Passcode: '
+        else
+          printf '\\033P1000p%%begin 1 1 0\\n%%end 1 1 0\\n'
         fi
         sleep 60 &
         wait $!
@@ -227,22 +229,72 @@ import Testing
             sessionName: "dev",
             transportProfile: SelfAuthenticatingProfile(executable: clientURL.path)
         )
+        // Short, so the unanswered login runs out inside the test.
+        connection.transportLoginWindow = .milliseconds(500)
         try connection.start()
         defer { connection.stop() }
         try #require(await connection.waitUntilConnected())
 
         connection.beginReconnecting()
 
+        // A connection that never starts the third client must fail the test, not hang it. The
+        // fifo is open read-write here, so the test can end its own read.
+        let deadline = Task {
+            try await Task.sleep(for: .seconds(30))
+            events.write(Data("deadline\n".utf8))
+        }
+        defer { deadline.cancel() }
         var seen: [String] = []
         for try await line in events.bytes.lines {
             seen.append(line)
-            if line == "started 3" { break }
+            if line == "started 3" || line == "deadline" { break }
         }
+        try #require(seen.contains("started 3"), "no retry was started after the login window closed: \(seen)")
 
         let secondEnded = seen.firstIndex(of: "ended 2")
         #expect(
             secondEnded != nil,
             "the second client was still waiting at its prompt when the third was started: \(seen)"
         )
+        #expect(
+            await connection.waitUntilConnected(),
+            "once the unanswered login runs out, a retry must still be able to get in"
+        )
+    }
+
+    /// The window only bounds a login that never finishes. An attempt that got in before it closed
+    /// is a working connection, and the window closing must not touch it.
+    @Test(.timeLimit(.minutes(1)))
+    func aLoginThatFinishedIsNotEndedWhenItsWindowCloses() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-login-window-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let client = try securityKeyClient(in: root, connectingLaunches: [1])
+
+        let connection = RemoteTmuxControlConnection(
+            host: RemoteTmuxHost(destination: "login-window-\(UUID().uuidString)@example.test"),
+            sessionName: "dev",
+            transportProfile: SelfAuthenticatingProfile(executable: client.path)
+        )
+        connection.transportLoginWindow = .seconds(2)
+        try connection.start()
+        defer { connection.stop() }
+        try #require(await connection.waitUntilConnected())
+
+        connection.beginReconnecting()
+        let prompted = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.connectionState == .reconnecting && connection.isAwaitingCredentials
+        }
+        try #require(prompted, "the second client's prompt never reached the connection")
+        try tap(2, in: root)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.connectionState == .connected
+        })
+
+        try await Task.sleep(for: .seconds(3))
+        await AppKitTestEventPump().drain()
+        #expect(connection.connectionState == .connected, "the closing window tore down a working connection")
+        #expect(launchCount(in: root) == 2, "the closing window started a retry over a working connection")
     }
 }

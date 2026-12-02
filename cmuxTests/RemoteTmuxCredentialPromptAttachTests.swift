@@ -51,15 +51,21 @@ struct RemoteTmuxCredentialPromptAttachTests {
         )
     }
 
-    /// A prompt on a first attach ends the attach's wait at once. Nothing else arrives until the
-    /// prompt is answered, and nothing in the stream can answer it, so waiting out the deadline only
-    /// delays the error. A transport that reconnects by itself must also not retry: each attempt is a
-    /// new connection that asks again.
-    @Test func aPromptOnAFirstAttachEndsTheWaitWithoutRetrying() {
+    /// A prompt on a first attach does not end the attach while its login can still finish: the
+    /// answer can come from outside the stream, such as a security-key tap. Once the login window
+    /// closes the attach ends, and it must not retry, because each attempt is a new connection that
+    /// asks again.
+    @Test func aPromptOnAFirstAttachEndsTheWaitWhenItsLoginWindowCloses() async {
         let connection = brokeredConnection()
+        connection.transportLoginWindow = .milliseconds(50)
         connection.ingest(Data("Passcode: ".utf8))
-        #expect(connection.initialTopologyState == .failed, "the attach must learn now, not at its deadline")
-        #expect(connection.connectionState == .ended, "a retry would open another connection that prompts again")
+        #expect(connection.connectionState == .connecting, "the login may still finish, so the attach waits")
+        #expect(connection.initialTopologyState == .pending)
+        let ended = await AppKitTestEventPump().waitUntil(timeout: .seconds(10)) {
+            connection.connectionState == .ended
+        }
+        #expect(ended, "a retry would open another connection that prompts again")
+        #expect(connection.initialTopologyState == .failed, "the attach must learn when the window closes")
         #expect(connection.isAwaitingCredentials, "the error must still say the host wants a sign-in")
     }
 
