@@ -410,6 +410,35 @@ def test_diff_reads_files_json_plain_and_gzipped(tmp: Path) -> None:
     assert ann["shrinkers"] == [], ann
 
 
+def test_diff_compares_terminal_code_only_with_both_terminal_maps(tmp: Path) -> None:
+    old, new = tmp / "old.app", tmp / "new.app"
+    for app, app_size, terminal_size in ((old, 100, 300), (new, 200, 500)):
+        symbol = "_ZN5serde2de4read17h0123456789abcdefE"
+        write(app, "Contents/Resources/cmux-symbols.bin", 0)
+        (app / "Contents/Resources/cmux-symbols.bin").write_bytes(symbol_map([(symbol, app_size)]))
+        (app / "Contents/Resources/cmux-tui-symbols.bin").write_bytes(symbol_map([
+            (symbol + ".llvm.123", terminal_size),
+            ("_ZN7_$LT$T$4read17h0123456789abcdefE.llvm.456", terminal_size),
+            ("_ZN7simdutf5arm643detectEv", 40),
+        ]))
+
+    result = run("files", str(new), "--json", str(tmp / "terminal.json"))
+    assert result.returncode == 0, result.stderr
+    modules = json.loads((tmp / "terminal.json").read_text())["terminal_code_modules"]
+    assert modules == {"C++": 40, "Rust (qualified symbols)": 500, "Rust serde": 500}, modules
+    result = run("diff", str(old), str(new), "--annotation")
+    assert result.returncode == 0, result.stderr
+    rows = json.loads(result.stdout)["module_growers"]
+    assert rows == [["Terminal CLI / Rust (qualified symbols)", 200], ["Terminal CLI / Rust serde", 200],
+                    ["Rust serde", 100]], rows
+
+    (old / "Contents/Resources/cmux-tui-symbols.bin").unlink()
+    result = run("diff", str(old), str(new), "--annotation")
+    assert result.returncode == 0, result.stderr
+    rows = json.loads(result.stdout)["module_growers"]
+    assert rows == [["Rust serde", 100]], rows
+
+
 def test_diff_of_identical_apps_and_of_a_non_manifest(tmp: Path) -> None:
     a = tmp / "a.app"
     write(a, "Contents/MacOS/cmux", 100)

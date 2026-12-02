@@ -21,9 +21,9 @@ annotation (one line of JSON) that cmuxterm-hq's NOW reads.
 nightly's 8,000 files; stable to diff). `diff` compares two of them, each a
 `files` JSON (plain or .gz) or an app directory, and prints the top N growers
 and shrinkers by bytes, per file and per component; a file that is added or
-removed counts with its whole size. When both apps ship cmux-symbols.bin, it
-also ranks the app code binary's code by Swift module and Rust crate, so growth
-spread over the one CmuxNextApp file row is named by module. It is a report: it always exits 0. The
+removed counts with its whole size. When both apps ship a symbol map for the
+app framework or terminal CLI, it also ranks code growth in that binary by
+Swift module and Rust crate. It is a report: it always exits 0. The
 nightly's size step runs it against the previous nightly's DMG and emits the
 top rows as a `Bundle size growers` annotation (--annotation, one line of JSON).
 
@@ -398,12 +398,13 @@ def file_facts(job: tuple[str, str]) -> dict:
 
 
 SYMBOL_MAP = "Contents/Resources/cmux-symbols.bin"
+TERMINAL_SYMBOL_MAP = "Contents/Resources/cmux-tui-symbols.bin"
 # Unmangled names that are not C: Ghostty's C API is Zig, the app's Rust crates export C-ABI
 # entry points, and Swift emits a few helpers without its mangling.
 ZIG_PREFIXES = ("ghostty_",)
 RUST_PREFIXES = ("cmux_", "uniffi_", "ffi_", "rust_")
 SWIFT_PREFIXES = ("objectdestroy", "__swift_", "swift_")
-RUST_LEGACY = re.compile(r"17h[0-9a-f]{16}E$")
+RUST_LEGACY = re.compile(r"17h[0-9a-f]{16}E(?:\.[A-Za-z0-9_]+)*$")
 
 
 def symbol_language(name: str) -> str:
@@ -489,8 +490,8 @@ RUST_V0_CRATE = re.compile(r"C(?:s[0-9A-Za-z]*_)?(\d+)")
 def code_module(name: str) -> str:
     """The Swift module or Rust crate a symbol map name belongs to, else its language.
 
-    Swift code with no module at the front of its name (generic specializations, standard library
-    types) is one row, as is Rust's C ABI (`cmux_...`, which names no crate)."""
+    Swift code with no leading module, Rust paths starting with a qualified type, and Rust's
+    unmangled C ABI exports each have their own row."""
     language = symbol_language(name)
     if language == "Swift":
         m = SWIFT_MODULE.match(name)
@@ -499,13 +500,17 @@ def code_module(name: str) -> str:
             return f"Swift {name[start:start + n]}"
         return "Swift (generic and standard library)"
     if language == "Rust":
-        m = RUST_LEGACY_CRATE.match(name) if name.startswith("_ZN") else RUST_V0_CRATE.search(name) if name.startswith("_R") else None
+        if not name.startswith(("_ZN", "_R")):
+            return "Rust (C ABI exports)"
+        m = RUST_LEGACY_CRATE.match(name) if name.startswith("_ZN") else RUST_V0_CRATE.search(name)
         if m:
             start, n = m.end(), int(m.group(1))
             if name.startswith("_R") and name[start:start + 1] == "_":
                 start += 1
-            return f"Rust {name[start:start + n]}"
-        return "Rust (C ABI exports)"
+            crate = name[start:start + n]
+            if len(crate) == n and crate.isidentifier():
+                return f"Rust {crate}"
+        return "Rust (qualified symbols)"
     return language
 
 
@@ -787,11 +792,11 @@ def files_manifest(app: Path) -> dict:
     m = measure(app)
     out = {"schema": FILES_SCHEMA, "kind": "bundle-files", "app": app.name, "app_bytes": m["app_bytes"],
            "files": dict(sorted(m["files"].items()))}
-    # The app code binary's code by Swift module and Rust crate, so a grower inside one binary is named.
-    symbol_map = app / SYMBOL_MAP
-    modules = code_by_module(symbol_map.read_bytes()) if symbol_map.is_file() else None
-    if modules:
-        out["code_modules"] = modules
+    for key, relative_path in (("code_modules", SYMBOL_MAP), ("terminal_code_modules", TERMINAL_SYMBOL_MAP)):
+        symbol_map = app / relative_path
+        modules = code_by_module(symbol_map.read_bytes()) if symbol_map.is_file() else None
+        if modules:
+            out[key] = modules
     return out
 
 
@@ -850,13 +855,18 @@ def diff_manifests(old: dict, new: dict, top: int = 20) -> dict:
     def shrink(rs):
         return sorted((r for r in rs if r["delta"] < 0), key=lambda r: (r["delta"], r.get("path") or r.get("component") or r["module"]))[:top]
 
-    # Code by module, when both apps ship a symbol map: the app code binary is one file row, so its
-    # growth is spread over its modules here.
+    # Compare each binary only when both builds ship its symbol map.
     mrows = []
-    om, nm = old.get("code_modules"), new.get("code_modules")
-    if isinstance(om, dict) and isinstance(nm, dict):
-        mrows = [{"module": k, "old": om.get(k, 0), "new": nm.get(k, 0), "delta": nm.get(k, 0) - om.get(k, 0)}
-                 for k in sorted(set(om) | set(nm)) if om.get(k, 0) != nm.get(k, 0)]
+    has_code_modules = False
+    for key, prefix in (("code_modules", ""), ("terminal_code_modules", "Terminal CLI / ")):
+        old_modules, new_modules = old.get(key), new.get(key)
+        if not (isinstance(old_modules, dict) and old_modules and isinstance(new_modules, dict) and new_modules):
+            continue
+        has_code_modules = True
+        for module in set(old_modules) | set(new_modules):
+            old_size, new_size = old_modules.get(module, 0), new_modules.get(module, 0)
+            if old_size != new_size:
+                mrows.append({"module": prefix + module, "old": old_size, "new": new_size, "delta": new_size - old_size})
     old_total = sum(of.values())
     new_total = sum(nf.values())
     return {"old_app": old.get("app"), "new_app": new.get("app"), "old_bytes": old_total, "new_bytes": new_total,
@@ -865,7 +875,7 @@ def diff_manifests(old: dict, new: dict, top: int = 20) -> dict:
             "shrank_bytes": -sum(r["delta"] for r in rows if r["delta"] < 0),
             "growers": grow(rows), "shrinkers": shrink(rows),
             "component_growers": grow(crows), "component_shrinkers": shrink(crows),
-            "has_code_modules": bool(om and nm), "module_growers": grow(mrows), "module_shrinkers": shrink(mrows)}
+            "has_code_modules": has_code_modules, "module_growers": grow(mrows), "module_shrinkers": shrink(mrows)}
 
 
 def diff_lines(d: dict, top: int = 20) -> list[str]:
