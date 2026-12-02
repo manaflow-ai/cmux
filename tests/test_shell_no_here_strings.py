@@ -18,6 +18,7 @@ test writes out with a here-document is read only if it is a shell file of its o
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -90,6 +91,30 @@ class NoHereStrings(unittest.TestCase):
                 p = Path(d) / name
                 p.write_text(head + "true\n")
                 self.assertEqual(is_shell(p), want, name)
+
+    def test_the_printf_form_reads_what_a_here_string_reads(self) -> None:
+        # The conversion is `<<<WORD` -> `< <(printf '%s\n' WORD)`: the same bytes (WORD and one newline, also for an
+        # empty WORD), so `read`, `read -a` and a `while read` loop see the same input, under each bash on this host.
+        # Values stay under 512 bytes, so the here-string side cannot hang on macOS 27.
+        probe = r'''
+        for v in "" "a,b" " lead and trail " $'two\nlines' "$(printf 'x%.0s' {1..300})"; do
+          h=$(cat <<<"$v"; echo .); p=$(cat < <(printf '%s\n' "$v"); echo .)
+          [[ "$h" == "$p" ]] || { printf 'bytes differ for %q\n' "$v"; exit 1; }
+          IFS=, read -r -a ha <<<"$v,"; IFS=, read -r -a pa < <(printf '%s\n' "$v,")
+          [[ "${ha[*]-}|${#ha[@]}" == "${pa[*]-}|${#pa[@]}" ]] || { printf 'read -a differs for %q\n' "$v"; exit 1; }
+          read -r h1 h2 <<<"$v"; read -r p1 p2 < <(printf '%s\n' "$v")
+          [[ "$h1|$h2" == "$p1|$p2" ]] || { printf 'read differs for %q\n' "$v"; exit 1; }
+          hn=0; while IFS= read -r _; do hn=$((hn + 1)); done <<<"$v"
+          pn=0; while IFS= read -r _; do pn=$((pn + 1)); done < <(printf '%s\n' "$v")
+          [[ $hn == "$pn" ]] || { printf 'line count differs for %q\n' "$v"; exit 1; }
+        done
+        '''
+        shells = {s for s in (shutil.which("bash"), "/bin/bash") if s and Path(s).exists()}
+        self.assertTrue(shells)
+        for sh in sorted(shells):
+            with self.subTest(bash=sh):
+                r = subprocess.run([sh, "-c", probe], capture_output=True, text=True, timeout=60)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
 
     def test_no_here_strings_in_scripts(self) -> None:
         found = [f"{p.relative_to(ROOT)}: {h}" for p in shell_files() for h in hits(p.read_text(errors="replace"))]
