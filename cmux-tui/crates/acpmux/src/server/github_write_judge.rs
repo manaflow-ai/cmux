@@ -25,6 +25,8 @@ pub const OVERRIDE_ENV: &str = "ACPMUX_GH_WRITE_OVERRIDE";
 pub const RECEIPT_ENV: &str = "ACPMUX_GH_WRITE_OVERRIDE_RECEIPT";
 /// How long the judge may take (it may read the PR's checks and holds).
 const JUDGE_TIMEOUT: Duration = Duration::from_secs(90);
+/// How many times a judge that did not answer in [`JUDGE_TIMEOUT`] is asked before the write is refused.
+const JUDGE_ASKS: u32 = 2;
 /// The most characters of the judge's answer kept in a refusal.
 const MAX_WHY: usize = 2000;
 /// The most characters of an override reason or receipt.
@@ -156,18 +158,24 @@ pub(super) async fn check(
     let failed = |why: String| {
         refused(
             "github.write.judge_failed",
-            format!("this {} was not judged ({why}); nothing ran. Try again", kind.word()),
+            format!("this {} was not judged ({why}); nothing ran", kind.word()),
         )
     };
-    let out = match tokio::time::timeout(JUDGE_TIMEOUT, cmd.output()).await {
-        Err(_) => {
-            return Err(failed(format!(
-                "the judge did not answer in {}s",
-                JUDGE_TIMEOUT.as_secs()
-            )));
+    // A judge that did not answer in time is asked once more by itself (JUDGE_ASKS) before
+    // the write is refused; one that could not run at all would not run the second time either.
+    let mut ask = 1;
+    let out = loop {
+        match tokio::time::timeout(JUDGE_TIMEOUT, cmd.output()).await {
+            Err(_) if ask < JUDGE_ASKS => ask += 1,
+            Err(_) => {
+                return Err(failed(format!(
+                    "the judge did not answer in {}s, asked {JUDGE_ASKS} times",
+                    JUDGE_TIMEOUT.as_secs()
+                )));
+            }
+            Ok(Err(e)) => return Err(failed(format!("the judge could not run: {e}"))),
+            Ok(Ok(out)) => break out,
         }
-        Ok(Err(e)) => return Err(failed(format!("the judge could not run: {e}"))),
-        Ok(Ok(out)) => out,
     };
     if out.status.success() {
         return Ok(());

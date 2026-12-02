@@ -19,6 +19,7 @@ use cmux_auto_session::cloud::AutoCloudError;
 use cmux_auto_session::holder::{CopyState, Event, Side, State};
 use cmux_auto_session::wire::{ErrorCode, MoveRefusal, MoveRequest, MoveTo, SessionView};
 use serde_json::json;
+use std::time::Duration;
 
 use super::chats::auto;
 use super::run::Loop;
@@ -55,19 +56,38 @@ fn auto_is_off(to: MoveTo) -> RpcError {
 /// A request this computer could not send the store for want of a cmux sign-in.
 pub(super) const SIGNED_OUT: &str = "auto.signed_out";
 
+/// How many times [`Ctx::move_chat`] asks the store for a move it may take a moment later
+/// ([`asked_again`]), and the first wait between asks (doubling): 3 asks over 6 s.
+const MOVE_ASKS: u32 = 3;
+const MOVE_ASK_GAP: Duration = Duration::from_secs(2);
+
+/// A move the store may take a moment later as it is: this computer not ready yet, the Cloud's
+/// copy not made yet, or no answer at all. Not a refusal that stands, nor a missing sign-in.
+fn asked_again(error: &AutoCloudError) -> bool {
+    match (error.move_refusal(), error.code()) {
+        (Some(MoveRefusal::NoLaptop | MoveRefusal::NotCopied), _) => true,
+        (None, None) => error.status().is_none() && error.sign_in_problem().is_none(),
+        _ => false,
+    }
+}
+
 /// Why the store did not take a move `to`, for the person.
 pub(super) fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
+    move_error_after(error, to, 1)
+}
+
+/// [`move_error`] for a move asked `asks` times: more than one is said ("asked 3 times").
+fn move_error_after(error: &AutoCloudError, to: MoveTo, asks: u32) -> RpcError {
     let stays = "It stays where it is.";
     let (reason, why) = match (error.move_refusal(), error.code()) {
         (Some(MoveRefusal::Off), _) => return auto_is_off(to),
         (Some(MoveRefusal::NoLaptop), _) => (
             MoveRefusal::NoLaptop.as_str(),
-            "this computer is not ready to take it back yet; try again in a moment".to_owned(),
+            "this computer is not ready to take it back yet".to_owned(),
         ),
-        (Some(MoveRefusal::NotCopied), _) => (
-            MoveRefusal::NotCopied.as_str(),
-            "the Cloud does not have a copy of it yet; try again in a moment".to_owned(),
-        ),
+        (Some(MoveRefusal::NotCopied), _) => {
+            (MoveRefusal::NotCopied.as_str(), "the Cloud does not have a copy of it yet".to_owned())
+        }
         (Some(refusal @ MoveRefusal::NoMove), _) => {
             (refusal.as_str(), "the move was called off".to_owned())
         }
@@ -82,6 +102,7 @@ pub(super) fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
         // in yet, or is signed out). The person's to fix, not the network's.
         (None, None) if error.sign_in_problem().is_some() => (
             SIGNED_OUT,
+            // retry-prompt-ok: only the person can sign in; the move is theirs to ask for again after.
             "cmux is not signed in on this computer yet; sign in, then try again".to_owned(),
         ),
         (None, None) => {
@@ -92,10 +113,11 @@ pub(super) fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
                 }
                 _ => String::new(),
             };
-            ("auto.unreachable", format!("the Cloud did not answer{detail}; try again"))
+            ("auto.unreachable", format!("the Cloud did not answer{detail}"))
         }
     };
-    let text = format!("This chat was not moved to {}: {why}. {stays}", place(to));
+    let asked = if asks > 1 { format!(" (cmux asked {asks} times)") } else { String::new() };
+    let text = format!("This chat was not moved to {}: {why}{asked}. {stays}", place(to));
     refused(reason, error.retryable(), text)
 }
 
@@ -213,6 +235,8 @@ impl<C: AutoCloud + 'static> Loop<C> {
         }
         let result = match &error {
             None => Ok(row(&self.hub, id)),
+            // Ctx::move_chat asked again for a move the store may take later.
+            Some(error) if asked_again(error) => Err(move_error_after(error, to, MOVE_ASKS)),
             Some(error) => Err(move_error(error, to)),
         };
         answer(Some(reply), result);
@@ -284,7 +308,18 @@ impl<C: AutoCloud + 'static> Ctx<C> {
         request: MoveRequest,
         reply: Reply,
     ) {
-        let result = answered(self.cloud.move_(&id, &request)).await;
+        // A move the store may take a moment later is asked again by itself, MOVE_ASKS times.
+        let mut result = answered(self.cloud.move_(&id, &request)).await;
+        for ask in 1..MOVE_ASKS {
+            match &result {
+                Err(error) if asked_again(error) => {
+                    tracing::info!(session = %id, ask, "auto session: asking for the move again: {error}");
+                    tokio::time::sleep(MOVE_ASK_GAP * ask).await;
+                    result = answered(self.cloud.move_(&id, &request)).await;
+                }
+                _ => break,
+            }
+        }
         self.tell(Command::Moved { id, to, leave, result, reply });
     }
 }

@@ -208,7 +208,7 @@ pub fn cannot(reach: Reach, repo: &str) -> String {
             "GitHub rejected your GitHub login on this machine (revoked, expired or replaced): {REJECTED_NEXT}."
         ),
         Reach::Sso => format!(
-            "your GitHub login is not authorized for the single sign-on of the organization that owns {repo}: authorize it there in your GitHub settings (Applications, GitHub CLI), then try again."
+            "your GitHub login is not authorized for the single sign-on of the organization that owns {repo}: authorize it there in your GitHub settings (Applications, GitHub CLI); the next push uses it."
         ),
         Reach::Write | Reach::None => format!("your GitHub login can't reach {repo}."),
     }
@@ -296,6 +296,9 @@ pub fn login_command(args: &[String]) -> u8 {
     }
 }
 
+/// How many times `check` asks GitHub before it says GitHub did not answer.
+const CHECK_ASKS: u32 = 3;
+
 /// `cmux github login check`: asks GitHub whether the carried login still works, and says the next
 /// step when it does not (0 works, 3 rejected, 4 no answer, 1 no login or unreadable).
 fn check(home: &Path) -> u8 {
@@ -312,8 +315,17 @@ fn check(home: &Path) -> u8 {
             return 1;
         }
     };
-    let health =
-        run_gh_i(&probe_gh(), &token, "user").map_or(Health::Unknown, |raw| health_of(&raw));
+    // No answer is asked again by itself, CHECK_ASKS times 2 s and 4 s apart, before it is said.
+    let ask =
+        || run_gh_i(&probe_gh(), &token, "user").map_or(Health::Unknown, |raw| health_of(&raw));
+    let mut health = ask();
+    for n in 1..CHECK_ASKS {
+        if !matches!(health, Health::Unknown) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2 * u64::from(n)));
+        health = ask();
+    }
     match health {
         Health::Active { login, scopes } => {
             let who = if login.is_empty() {
@@ -337,7 +349,9 @@ fn check(home: &Path) -> u8 {
             3
         }
         Health::Unknown => {
-            println!("could not reach GitHub to check the carried login; try again in a moment");
+            println!(
+                "could not reach GitHub to check the carried login (asked {CHECK_ASKS} times over 6 s)"
+            );
             4
         }
     }
