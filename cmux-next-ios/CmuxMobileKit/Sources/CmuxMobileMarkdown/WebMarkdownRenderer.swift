@@ -444,16 +444,6 @@ final class PooledWebView: UIView, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { pageTrace.loaded += 1 }
-
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
-        pageTrace.failed += 1
-        pageTrace.lastError = (error as NSError).code
-    }
-
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-        pageTrace.failed += 1
-        pageTrace.lastError = (error as NSError).code
-    }
     #endif
 
     let webView: WKWebView
@@ -546,6 +536,7 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         switch type {
         case "ready":
             isReady = true
+            failedLoads = 0
             #if DEBUG
             pageTrace.ready += 1
             #endif
@@ -677,6 +668,11 @@ final class PooledWebView: UIView, WKNavigationDelegate {
     static var failingTemplateLoads = 0
     #endif
 
+    /// Template loads that failed in a row (none once the page is ready).
+    private var failedLoads = 0
+    /// Loads after the first that a view tries before it stays as it is (its host shows its text).
+    static let templateLoadRetries = 3
+
     /// Loads the page template. Until it posts `ready`, renders wait (`pending`).
     private func loadTemplate() {
         guard let directory = WebMarkdownRenderer.resourceDirectory else { return }
@@ -688,6 +684,36 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         }
         #endif
         webView.loadFileURL(page, allowingReadAccessTo: directory)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        loadFailed(error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        loadFailed(error)
+    }
+
+    /// A load failed. Before the page is ready that is the template's: it loads again (a few times), or the view
+    /// would never render, measure or paint, and its host would show its text for good (cmux#72002). Once ready, a
+    /// failed navigation (a link the policy cancelled) leaves the page as it is, and a load a newer one replaced
+    /// (cancelled) is not a failure: the newer one reports its own.
+    private func loadFailed(_ error: any Error) {
+        #if DEBUG
+        pageTrace.failed += 1
+        pageTrace.lastError = (error as NSError).code
+        #endif
+        let error = error as NSError
+        guard !isReady, failedLoads < Self.templateLoadRetries,
+              !(error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled) else { return }
+        failedLoads += 1
+        // Not inside WebKit's callback: the next turn of the run loop.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.isReady else { return }
+                self.loadTemplate()
+            }
+        }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
