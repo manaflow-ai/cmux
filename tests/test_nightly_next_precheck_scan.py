@@ -772,6 +772,21 @@ class TickWalkReachesNightlyNextTests(unittest.TestCase):
         self.assertEqual(self.scanned(), self.shas[:150])
         self.assertEqual(self.asked.read_text().split(), [])
 
+    def test_a_nightly_next_read_but_never_fetched_asks_nothing(self) -> None:
+        # git ls-remote reads nightly-next, every deepening fetch fails: no commit's fast-forward from it can be
+        # checked, so the step asks none (a first-parent walk would ask lines without it).
+        broken = self.tmp / "broken-fetch"
+        broken.mkdir()
+        (broken / "timeout").write_text("#!/usr/bin/env bash\n"
+                                        'for arg; do [[ "$arg" == fetch ]] && exit 128; done\n'
+                                        f'exec {shutil.which("timeout")} "$@"\n')
+        (broken / "timeout").chmod(0o755)
+        result = self.run_step(PATH=f"{broken}{os.pathsep}{self.bin}{os.pathsep}{os.environ['PATH']}")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"nightly-next ({self.promoted[:12]}) is not in this checkout after deepening it", result.stdout)
+        self.assertEqual(self.asked.read_text().split(), [])
+        self.assertFalse(self.args.exists(), "no walk, so no scan")
+
 
 @unittest.skipUnless(shutil.which("timeout") and shutil.which("git"), "needs coreutils timeout and git")
 class TickWalkFastForwardTests(unittest.TestCase):
