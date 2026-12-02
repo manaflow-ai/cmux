@@ -2687,3 +2687,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_cloud_internals_stay_private.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_check_mcp_config_urls.py"
+lane = "linux-guard"
