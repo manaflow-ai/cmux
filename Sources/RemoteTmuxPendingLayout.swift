@@ -23,13 +23,3 @@ extension RemoteTmuxPendingLayout {
         RemoteTmuxRawWindowLayout(node: node, visibleNode: visibleNode, zoomed: zoomed)
     }
 }
-
-/// A window's layout exactly as tmux reported it, before `list-panes` corrects the pane rects.
-///
-/// Two equal values describe the same pane geometry, with one exception the connection tracks
-/// itself: a `pane-border-status` change moves pane rows without changing the layout string.
-struct RemoteTmuxRawWindowLayout: Equatable {
-    var node: RemoteTmuxLayoutNode
-    var visibleNode: RemoteTmuxLayoutNode?
-    var zoomed: Bool
-}
