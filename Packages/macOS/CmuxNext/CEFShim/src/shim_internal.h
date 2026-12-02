@@ -134,7 +134,7 @@ struct ForkApi {
   int (*browser_set_draw_on_input)(int, int) = nullptr;
   // API version 35: frames that mode drew for a key, so a bench can prove it is live, not inert.
   int (*draw_on_input_key_frames)(int) = nullptr;
-  // API version 36: in-tree pages (shim_in_tree.mm).
+  // API version 39: in-tree pages (shim_in_tree.mm).
   void* (*browser_set_in_tree_hosting)(int, void*) = nullptr;
   void* (*browser_in_tree_content_view)(int) = nullptr;
   int (*browser_in_tree_widget_drawing)(int) = nullptr;
