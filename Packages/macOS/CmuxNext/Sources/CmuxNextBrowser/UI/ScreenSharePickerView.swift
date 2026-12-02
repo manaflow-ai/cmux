@@ -10,7 +10,7 @@ final class ScreenSharePickerView: NSView {
     /// A row's double click: share it now.
     var onChoose: (() -> Void)?
 
-    private let menu = ThemedPopUpButton(frame: .zero, pullsDown: false)
+    private let popUp = ThemedPopUpButton(frame: .zero, pullsDown: false)
     private let scroll = NSScrollView()
     private let rows = NSStackView()
     private var scrollHeight: NSLayoutConstraint?
@@ -21,9 +21,9 @@ final class ScreenSharePickerView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        menu.translatesAutoresizingMaskIntoConstraints = false
-        menu.target = self
-        menu.action = #selector(menuPicked)
+        popUp.translatesAutoresizingMaskIntoConstraints = false
+        popUp.target = self
+        popUp.action = #selector(menuPicked)
         rows.orientation = .vertical
         rows.alignment = .leading
         rows.spacing = 0
@@ -33,14 +33,14 @@ final class ScreenSharePickerView: NSView {
         scroll.borderType = .noBorder
         scroll.autohidesScrollers = true
         scroll.documentView = rows
-        addSubview(menu)
+        addSubview(popUp)
         addSubview(scroll)
         let height = scroll.heightAnchor.constraint(equalToConstant: 0)
         scrollHeight = height
         NSLayoutConstraint.activate([
-            menu.leadingAnchor.constraint(equalTo: leadingAnchor),
-            menu.trailingAnchor.constraint(equalTo: trailingAnchor),
-            menu.topAnchor.constraint(equalTo: topAnchor),
+            popUp.leadingAnchor.constraint(equalTo: leadingAnchor),
+            popUp.trailingAnchor.constraint(equalTo: trailingAnchor),
+            popUp.topAnchor.constraint(equalTo: topAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor),
@@ -48,7 +48,7 @@ final class ScreenSharePickerView: NSView {
             height,
         ])
         density.update { [weak self] in
-            self?.menu.font = BrowserMetrics.bodyFont
+            self?.popUp.font = BrowserMetrics.bodyFont
             self?.invalidateIntrinsicContentSize()
         }
         density.start()
@@ -60,7 +60,7 @@ final class ScreenSharePickerView: NSView {
     private var style = ScreenShareDesign.Picker.menu
 
     override var intrinsicContentSize: NSSize {
-        let height = style == .menu ? menu.intrinsicContentSize.height : scrollHeight?.constant ?? 0
+        let height = style == .menu ? popUp.intrinsicContentSize.height : scrollHeight?.constant ?? 0
         return NSSize(width: NSView.noIntrinsicMetric, height: height)
     }
 
@@ -68,22 +68,22 @@ final class ScreenSharePickerView: NSView {
         self.style = style
         let names = ScreenShareSourceNames(sources)
         selectedID = sources.first?.id
-        menu.isHidden = style != .menu
+        popUp.isHidden = style != .menu
         scroll.isHidden = style != .list
-        menu.removeAllItems()
+        popUp.removeAllItems()
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
         switch style {
         case .menu:
             var previous: BrowserCaptureSource.Kind?
             for source in sources {
                 // The displays, a line, the windows.
-                if source.kind == .window, previous == .display { menu.menu?.addItem(.separator()) }
+                if source.kind == .window, previous == .display { popUp.menu?.addItem(.separator()) }
                 previous = source.kind
                 let item = NSMenuItem(title: names.menuTitle(of: source), action: nil, keyEquivalent: "")
                 item.representedObject = source.id
-                menu.menu?.addItem(item)
+                popUp.menu?.addItem(item)
             }
-            menu.selectItem(at: 0)
+            popUp.selectItem(at: 0)
         case .list:
             for source in sources {
                 let row = ScreenShareSourceRow(title: names.title(of: source), detail: names.detail(of: source))
@@ -102,7 +102,7 @@ final class ScreenSharePickerView: NSView {
     }
 
     @objc private func menuPicked() {
-        selectedID = menu.selectedItem?.representedObject as? String
+        selectedID = popUp.selectedItem?.representedObject as? String
     }
 
     @objc private func rowPicked(_ sender: ScreenShareSourceRow) {
