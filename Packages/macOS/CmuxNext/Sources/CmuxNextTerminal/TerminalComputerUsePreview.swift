@@ -424,14 +424,16 @@ public final class TerminalComputerUsePreview: NSView {
             // so its points are the frame's divided by the scale.
             let target = CGPoint(x: pointer.x * bounds.width / Self.cursorScale,
                                  y: (1 - pointer.y) * bounds.height / Self.cursorScale)
-            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            if animateCursor, cursorPositioned, !reduceMotion {
-                agentCursor.glide(to: target, animated: true, speed: 1)
+            // The cursor gate (the agent cursor's switch, the master switch, the speed, Reduce Motion,
+            // a live resize): nil moves the cursor at once and draws no ripple.
+            let speed = Motion.cursor.agentCursorSpeed(in: window)
+            if animateCursor, cursorPositioned, let speed {
+                agentCursor.glide(to: target, animated: true, speed: speed)
             } else {
                 agentCursor.place(at: target)
             }
             cursorPositioned = true
-            if clicked { agentCursor.ripple(animated: !reduceMotion, speed: 1) }
+            if clicked { agentCursor.ripple(animated: speed != nil, speed: speed ?? 1) }
         } else {
             agentCursor.root.isHidden = true
             cursorPositioned = false

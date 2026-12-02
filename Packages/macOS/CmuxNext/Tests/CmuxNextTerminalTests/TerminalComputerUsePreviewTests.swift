@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 @testable import CmuxNextTerminal
 import ImageIO
 import Testing
@@ -217,9 +218,11 @@ struct TerminalComputerUsePreviewTests {
         moved.clicks = 3
         card.show(moved)
         #expect(Self.near(card.cursorTip, CGPoint(x: 150, y: 50)))
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if Motion.cursor.agentCursorSpeed(in: card.window) != nil {
             #expect(card.agentCursor.body.animation(forKey: "glide") != nil)
             #expect(card.agentCursor.root.sublayers?.contains { $0.animation(forKey: "ripple") != nil } == true)
+        } else {
+            #expect(card.agentCursor.body.animation(forKey: "glide") == nil, "the cursor gate moves it at once")
         }
     }
 }
