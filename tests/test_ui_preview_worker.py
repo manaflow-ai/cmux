@@ -107,18 +107,20 @@ class PlanTests(unittest.TestCase):
     def test_the_view_modules_shoot_their_own_hosts_scenes(self):
         # Goal auto-ui-preview-under-60s: the biggest needs-an-app-build misses since 13Z, each its own host.
         src = "Packages/macOS/CmuxNext/Sources/"
-        for path, scene in [
-            (src + "CmuxNextAgentPane/AgentPaneModel.swift", "agentpane-native"),
-            (src + "CmuxNextAgentPane/AgentPaneActAsMeCard.swift", "agentpane-native"),
-            (src + "CmuxNextMacScreen/MacScreenHub.swift", "mac-screen-home"),
-            (src + "CmuxNextBrowser/CEF/CEFTab.swift", "browser-chrome"),
-            (src + "CmuxNextLayout/Geometry/LayoutGeometry.swift", "layout-columns"),
-            ("Prototypes/UiLayerHost/Sources/UiScreenHost/UiScreenHostMain.swift", "mac-screen-home"),
+        # CmuxNextBrowser's host draws the browser chrome and the Screen Sharing helper's screen-share states.
+        browser = ["browser-chrome", "screen-share-picker", "screen-share-grant"]
+        for path, scenes in [
+            (src + "CmuxNextAgentPane/AgentPaneModel.swift", ["agentpane-native"]),
+            (src + "CmuxNextAgentPane/AgentPaneActAsMeCard.swift", ["agentpane-native"]),
+            (src + "CmuxNextMacScreen/MacScreenHub.swift", ["mac-screen-home"]),
+            (src + "CmuxNextBrowser/CEF/CEFTab.swift", browser),
+            (src + "CmuxNextLayout/Geometry/LayoutGeometry.swift", ["layout-columns"]),
+            ("Prototypes/UiLayerHost/Sources/UiScreenHost/UiScreenHostMain.swift", ["mac-screen-home"]),
         ]:
             p = w.plan([path])
-            self.assertEqual((p["swift"], p["needs_build"]), ([scene], []), path)
+            self.assertEqual((p["swift"], p["needs_build"]), (scenes, []), path)
         both = w.plan([src + "CmuxNextLayout/A.swift", src + "CmuxNextBrowser/B.swift"])
-        self.assertEqual(both["swift"], ["browser-chrome", "layout-columns"])
+        self.assertEqual(both["swift"], browser + ["layout-columns"])
         self.assertEqual({w.HEAVY_SCENES[s] for s in both["swift"]}, {"cmux-ui-browser", "cmux-ui-layout"})
 
     def test_a_module_that_draws_a_bundled_page_shows_that_page(self):

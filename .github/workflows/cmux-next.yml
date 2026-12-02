@@ -817,6 +817,10 @@ on:
         required: false
         default: false
         type: boolean
+      tip_priority_suites:
+        description: "With tip_swift_suite: suites to run first, comma-separated (test files changed since the last tip verdict)"
+        required: false
+        default: ""
       # Why: note-419
       tip_daemon_suite:
         description: "Run only the live-daemon suites (daemon-test) on the feat-cmux-next tip"
@@ -1120,6 +1124,7 @@ jobs:
           DEV_DAILY: ${{ inputs.dev_daily || false }}
           DEV_DAILY_SHA: ${{ inputs.dev_daily_sha }}
           TIP_SWIFT_SUITE: ${{ inputs.tip_swift_suite || false }}
+          TIP_PRIORITY_SUITES: ${{ inputs.tip_priority_suites }}
           TIP_DAEMON_SUITE: ${{ inputs.tip_daemon_suite || false }}
           BASE_TIER: ${{ inputs.base_tier || false }}
           # Why: note-95
@@ -2794,7 +2799,7 @@ jobs:
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
+        run: &clear-stale-git-locks |
           ws="${GITHUB_WORKSPACE:-$PWD}"
           rm -f "$ws/.git/index.lock" 2>/dev/null || true
 
@@ -3238,9 +3243,7 @@ jobs:
       - name: Clear stale git locks (self-hosted reused workspace)
         if: env.CMUX_FAST_TIER_FLEET != 'report'
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout
         if: env.CMUX_FAST_TIER_FLEET != 'report'
@@ -3339,7 +3342,7 @@ jobs:
           CMUX_SPM_SCRATCH_SEED_EVICT: ${{ vars.CI_SPM_SCRATCH_SEED_EVICT || '1' }}
           CMUX_FAST_TIER_SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}  # passed as is: `== '0'` coerces an unset var (null) to 0 and matches
           CMUX_FAST_TIER_THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}  # as the second's
-        run: |
+        run: &owned-spm-scratch-prefetch |
           python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
           python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
           python3 scripts/ci/github_fetch_auth.py || true
@@ -3990,7 +3993,7 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        run: |
+        run: &pool-mirror-checkout-fetch |
           cd "$GITHUB_WORKSPACE"
           for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
             [ -d "$c" ] || continue
@@ -4005,9 +4008,7 @@ jobs:
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout (host git mirror)
         id: mirror-1
@@ -4467,7 +4468,7 @@ jobs:
         # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
-        run: |
+        run: &drop-mirror-git-dir |
           d="$GITHUB_WORKSPACE"
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   daemon-test-fleet:
@@ -4540,24 +4541,13 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+        run: *pool-mirror-checkout-fetch
       - name: Give this job its own acpmux home
         run: *give-this-job-its-own-acpmux-home-run
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout (host git mirror)
         id: mirror-1
@@ -4659,10 +4649,7 @@ jobs:
           CMUX_SPM_SCRATCH_SEED_EVICT: ${{ vars.CI_SPM_SCRATCH_SEED_EVICT || '1' }}
           # Why: 2026-11-26-mac-github-403.md
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
-          python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
-          python3 scripts/ci/github_fetch_auth.py || true
+        run: *owned-spm-scratch-prefetch
 
       # Why: note-378
       - name: Compute the fast-tier seed keys
@@ -4992,9 +4979,7 @@ jobs:
         # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+        run: *drop-mirror-git-dir
   generated-files-base-red:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [path_route]
@@ -5232,24 +5217,13 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+        run: *pool-mirror-checkout-fetch
       - name: Give this job its own acpmux home
         run: *give-this-job-its-own-acpmux-home-run
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout (host git mirror)
         id: mirror-1
@@ -5361,10 +5335,7 @@ jobs:
           CMUX_SPM_SCRATCH_SEED_EVICT: ${{ vars.CI_SPM_SCRATCH_SEED_EVICT || '1' }}
           CMUX_FAST_TIER_SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}  # passed as is: `== '0'` coerces an unset var (null) to 0 and matches
           CMUX_FAST_TIER_THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}  # as the second's
-        run: |
-          python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
-          python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
-          python3 scripts/ci/github_fetch_auth.py || true
+        run: *owned-spm-scratch-prefetch
 
       # Why: note-379
       - name: Compute the fast-tier seed keys
@@ -5632,9 +5603,7 @@ jobs:
         # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+        run: *drop-mirror-git-dir
   generated-verdict:
     needs: [path_route, swift-test, daemon-test]
     if: ${{ !cancelled() && ((needs.path_route.outputs.generated_host == 'swift-test' && needs.swift-test.result != 'skipped' || needs.path_route.outputs.generated_host == 'daemon-test' && needs.daemon-test.result != 'skipped')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
@@ -5820,9 +5789,7 @@ jobs:
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       # Why: 2026-11-26-release-compile-borrow-the-host-s-git-mirror.md
       - name: Borrow the host's git mirror
@@ -6304,9 +6271,7 @@ jobs:
           fi
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout
         id: checkout
