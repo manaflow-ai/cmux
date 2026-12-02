@@ -68,9 +68,23 @@ impl WorkspaceRegistry {
         Self::stored_registry_id_at_session_dir(&session_dir)
     }
 
-    /// Reads the registry in an already resolved session directory. A missing
-    /// registry returns `None`; an inaccessible registry returns an error.
-    pub fn stored_registry_id_at_session_dir(session_dir: &Path) -> anyhow::Result<Option<String>> {
+    /// Reads the registry beside the launch snapshot an owner advertises.
+    /// An invalid snapshot path or inaccessible registry returns an error.
+    pub fn stored_registry_id_for_launch_snapshot(
+        snapshot: &Path,
+    ) -> anyhow::Result<Option<String>> {
+        match snapshot.parent() {
+            Some(directory)
+                if snapshot.is_absolute()
+                    && snapshot.ends_with(crate::server_protocol::LAUNCH_SNAPSHOT_FILE) =>
+            {
+                Self::stored_registry_id_at_session_dir(directory)
+            }
+            _ => anyhow::bail!("invalid launch snapshot path"),
+        }
+    }
+
+    fn stored_registry_id_at_session_dir(session_dir: &Path) -> anyhow::Result<Option<String>> {
         let db_path =
             platform::normalize_filesystem_path(session_dir.join(WORKSPACE_REGISTRY_FILE));
         match std::fs::metadata(&db_path) {
