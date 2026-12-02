@@ -301,9 +301,10 @@ pub enum Input {
     },
     /// The acpmux session of subagent `id` (`zoom("a<N>")`), None when
     /// there is no such subagent or it has none yet.
+    /// Subagent `id`'s session and the daemon it was made on (zoom).
     SubSession {
         id: String,
-        reply: Sender<Option<String>>,
+        reply: Sender<Option<(String, Option<String>)>>,
     },
     /// The running turn's view as its subagents get it (`spawn`): None
     /// outside a turn.
@@ -1923,7 +1924,10 @@ impl Brain {
                 let _ = reply.send(self.turn_view.clone());
             }
             Input::SubSession { id, reply } => {
-                let session = self.state.sub(&id).and_then(|(_, s)| s.session_id.clone());
+                let session = self
+                    .state
+                    .sub(&id)
+                    .and_then(|(_, s)| Some((s.session_id.clone()?, s.daemon.clone())));
                 let _ = reply.send(session);
             }
             Input::Tell {

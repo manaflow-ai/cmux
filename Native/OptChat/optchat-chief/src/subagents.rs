@@ -1814,7 +1814,7 @@ impl Spawner {
             id: id.to_owned(),
             reply,
         })?;
-        let session = answer
+        let (session, _daemon) = answer
             .recv()
             .map_err(|_| "the Chief host is stopping".to_owned())?
             .ok_or_else(|| format!("no subagent {id} with a session"))?;

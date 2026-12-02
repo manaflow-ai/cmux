@@ -3153,15 +3153,15 @@ impl Brain {
             self.sub_prompted(&id);
             self.stop_if_cancelled(&id);
         }
-        let open: Vec<(String, Option<String>)> = self
+        let open: Vec<(String, Option<String>, Option<String>)> = self
             .state
             .spawns
             .values()
             .flat_map(|r| r.subs.iter())
             .filter(|s| matches!(s.status, SubStatus::Starting | SubStatus::Running))
-            .map(|s| (s.id.clone(), s.session_id.clone()))
+            .map(|s| (s.id.clone(), s.session_id.clone(), s.daemon.clone()))
             .collect();
-        for (id, session) in open {
+        for (id, session, _daemon) in open {
             match session {
                 None => self.sub_done(
                     &id,

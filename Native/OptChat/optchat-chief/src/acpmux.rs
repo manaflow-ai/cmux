@@ -287,6 +287,23 @@ pub trait AgentPort: Send + Sync {
     ) -> Result<(), String>;
     /// The session's recorded events after `after`, oldest first.
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String>;
+    /// The daemon this port talks to (its socket), recorded with each
+    /// subagent: one Chief home can meet two daemons (the app's `~/.acpmux`
+    /// and the home's own), and a session missing from this one may run on
+    /// the other. None: the port cannot say (fakes, peers).
+    fn daemon(&self) -> Option<String> {
+        None
+    }
+    /// [`Self::events`] read from `daemon`, another daemon than this port's,
+    /// on a connection of its own; it never starts that daemon.
+    fn events_on(
+        &self,
+        daemon: &str,
+        _session: &str,
+        _after: u64,
+    ) -> Result<Vec<AcpmuxEvent>, String> {
+        Err(format!("cannot read sessions on acpmux {daemon}"))
+    }
     /// Stops routing the session's signals and removes the session.
     fn end_session(&self, session: &str) -> Result<(), String>;
     /// A session's id by name.
@@ -1126,6 +1143,8 @@ const NOT_FOUND: i64 = -32002;
 /// acpmux's code for bad params (`RpcError::invalid_params`), a key that names
 /// several sessions among them.
 const INVALID_PARAMS: i64 = -32602;
+/// acpmux's `data.errorKind` for a request its stop cut (`recovery::kind`).
+pub const DAEMON_RESTARTING: &str = "daemon.restarting";
 
 /// What `_acpmux/info` resolves a key to.
 enum Resolved {
@@ -1160,6 +1179,7 @@ fn info(client: &RpcClient, key: &str) -> Result<Resolved, InfoError> {
         Err(RpcError::Remote {
             code: Some(INVALID_PARAMS),
             message,
+            ..
         }) if message.contains(" sessions; use the id") => Ok(Resolved::Several),
         Err(e @ RpcError::Remote { .. }) => Err(InfoError::Refused(format!("info: {e}"))),
         Err(e) => Err(InfoError::Unanswered(format!("info: {e}"))),
@@ -1531,6 +1551,33 @@ impl AgentPort for Acpmux {
 
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         events(&*self.client()?, session, after)
+    }
+
+    fn daemon(&self) -> Option<String> {
+        Some(self.socket.display().to_string())
+    }
+
+    fn events_on(
+        &self,
+        daemon: &str,
+        session: &str,
+        after: u64,
+    ) -> Result<Vec<AcpmuxEvent>, String> {
+        let socket = std::path::Path::new(daemon);
+        if !crate::acpmux_daemon::reachable(socket) {
+            return Err(format!("acpmux {daemon} does not answer"));
+        }
+        let client = crate::acpmux_peer::connect(socket, |_| {})
+            .map_err(|e| format!("connect {daemon}: {e}"))?;
+        let read = client
+            .request(
+                "initialize",
+                json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "optchat-chief", "version": env!("CARGO_PKG_VERSION")}}),
+            )
+            .map_err(|e| format!("initialize: {e}"))
+            .and_then(|_| events(&client, session, after));
+        client.close();
+        read
     }
 
     fn end_session(&self, session: &str) -> Result<(), String> {

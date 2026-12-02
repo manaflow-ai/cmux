@@ -242,11 +242,15 @@ fn spawn_brain(brain: &Path, home: &ChiefHome, socket: &Path, user: &str) -> std
         .env("MUX_CHIEF_TITLE", CHIEF_TITLE)
         .env("CMUX_SOCKET_PATH", home.root.join("state/app.sock"))
         .env("CMUX_APP_DAEMON_SOCKET", home.root.join("state/app-daemon.sock"))
-        .env("ACPMUX_HOME", home.acpmux_home())
-        .env("ACPMUX_SOCKET", home.acpmux_socket(uid))
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);
+    for (key, value) in brain_acpmux_env(home, uid) {
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+    }
     if let Some(acpmux) = sibling_or_path("acpmux") {
         command.env("ACPMUX_BIN", acpmux);
     }
@@ -269,6 +273,15 @@ fn spawn_brain(brain: &Path, home: &ChiefHome, socket: &Path, user: &str) -> std
         let _ = child.wait();
     });
     Ok(pid)
+}
+
+/// The brain's acpmux variables (None: removed), as the app's Home gives
+/// them (cmux-home-rules `chief_brain::host::environment`): on the app's
+/// acpmux the brain is supervised, waiting for that daemon and never starting
+/// or stopping it; else the home's own daemon, which the brain starts.
+pub(super) fn brain_acpmux_env(home: &ChiefHome, uid: u32) -> Vec<(&'static str, Option<String>)> {
+    let path = |p: PathBuf| Some(p.display().to_string());
+    vec![("ACPMUX_HOME", path(home.acpmux_home())), ("ACPMUX_SOCKET", path(home.acpmux_socket(uid)))]
 }
 
 /// The environment a Chief brain gets from whoever starts it, the same

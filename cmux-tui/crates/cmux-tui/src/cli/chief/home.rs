@@ -46,6 +46,11 @@ pub(in crate::cli) struct ChiefHome {
     pub root: PathBuf,
     /// A test or preflight home, never the person's Chief.
     pub isolated: bool,
+    /// The app's acpmux home when this Chief runs there, as the app's Home
+    /// runs it (cmux-home-rules `uses_app_acpmux`, ChiefHome.usesAppAcpmux):
+    /// NIGHTLY's shared home, which a CLI outside any app opens too, unless
+    /// `CMUX_CHIEF_OWN_ACPMUX=1`. None: the home's own `acpmux/`.
+    pub app_acpmux: Option<PathBuf>,
 }
 
 impl ChiefHome {
@@ -107,7 +112,7 @@ impl ChiefHome {
         if let Some(path) = given {
             let absolute = if path.is_absolute() { path } else { cwd.join(path) };
             // An explicit home is the caller's; the default Chief is never it.
-            return Self { root: standardized(&absolute), isolated: true };
+            return Self { root: standardized(&absolute), isolated: true, app_acpmux: None };
         }
         let root_override = value("CMUX_NEXT_CHIEF_ROOT").map(|p| standardized(&cwd.join(p)));
         let base = root_override.clone().unwrap_or_else(|| user_home.join(".cmux/chief"));
@@ -119,7 +124,11 @@ impl ChiefHome {
                 || value("CMUX_NEXT_TEST_WINDOW_SCREEN").is_some());
         if isolated {
             let tag = value("CMUX_TAG").and_then(|t| component(&t)).unwrap_or("untagged".into());
-            return Self { root: standardized(&base.join("isolated").join(tag)), isolated: true };
+            return Self {
+                root: standardized(&base.join("isolated").join(tag)),
+                isolated: true,
+                app_acpmux: None,
+            };
         }
         let account = value("CMUX_NEXT_CHIEF_ACCOUNT")
             .and_then(|a| component(&a))
@@ -130,13 +139,21 @@ impl ChiefHome {
             .and_then(|_| value("CMUX_NEXT_CHIEF_BUILD_ID"))
             .map(|id| BuildIdentity::new(Some(&id), None));
         let build = named.as_ref().or(app);
-        let name =
-            match build.filter(|b| b.bundle_id().is_some_and(has_own_home)).and_then(folder_name) {
-                None => account,
-                Some(id) if account == "default" => id,
-                Some(id) => format!("{id}.{account}"),
-            };
-        Self { root: standardized(&base.join(name)), isolated: false }
+        let own = build.filter(|b| b.bundle_id().is_some_and(has_own_home)).and_then(folder_name);
+        // NIGHTLY's home runs its Chief on the app's acpmux (Leo #22900,
+        // a18aa77e04f8). A `cmux chief` that started the brain on the home's
+        // own `acpmux/` instead split one Chief over two daemons: each host
+        // then called the other daemon's live subagents gone (2026-12-01).
+        let app_acpmux = (own.is_none()
+            && root_override.is_none()
+            && value("CMUX_CHIEF_OWN_ACPMUX").as_deref() != Some("1"))
+        .then(|| build.map_or_else(|| user_home.join(".acpmux"), |b| b.acpmux_home(user_home)));
+        let name = match own {
+            None => account,
+            Some(id) if account == "default" => id,
+            Some(id) => format!("{id}.{account}"),
+        };
+        Self { root: standardized(&base.join(name)), isolated: false, app_acpmux }
     }
 
     /// `cmux-chief-<FNV-1a 32 of the root path>`, the app's session name.
@@ -192,6 +209,8 @@ impl ChiefHome {
         self.root.join("host.log")
     }
 
+    /// The acpmux home the Chief's sessions run in: the app's
+    /// ([`Self::app_acpmux`]) or the home's own `acpmux/`.
     pub(super) fn acpmux_home(&self) -> PathBuf {
         self.root.join("acpmux")
     }
@@ -200,6 +219,13 @@ impl ChiefHome {
     /// `environment::default_socket_path`).
     pub(super) fn acpmux_socket(&self, uid: u32) -> PathBuf {
         cmux_agent_pane_policy::environment::default_socket_path(&self.acpmux_home(), uid).into()
+    }
+
+    /// `state/host.acpmux`: the brain's pid and the app's acpmux home it was
+    /// started on (cmux-home-rules `chief_home::acpmux::mark_file`), so the
+    /// app's next Home start keeps that brain instead of restarting it.
+    pub(super) fn acpmux_mark(&self) -> PathBuf {
+        self.root.join("state/host.acpmux")
     }
 }
 
