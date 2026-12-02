@@ -364,6 +364,13 @@ class RustCacheKeyFollowsLockfile(unittest.TestCase):
                     keys = f"{inputs.get('key', '')} {inputs.get('shared-key', '')}"
                     for key_input in (*key_inputs, "'.cargo/config.toml'"):
                         self.assertIn(key_input, keys)
+                    if workflow == "agent-turn-cloud.yml":
+                        self.assertIn("workflow_dispatch", _triggers(doc))
+                        self.assertEqual(
+                            inputs.get("save-if"),
+                            "${{ github.event_name == 'workflow_dispatch' && "
+                            "github.ref == 'refs/heads/feat-cmux-next' && inputs.ref == '' }}",
+                        )
 
 
 if __name__ == "__main__":
