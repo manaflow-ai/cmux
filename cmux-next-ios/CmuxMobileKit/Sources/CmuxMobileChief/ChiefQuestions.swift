@@ -183,7 +183,6 @@ public struct ChiefAnswerFlow: Equatable, Sendable {
             return String(localized: "Not sent: your Mac didn't accept this iPhone's approval.")
         case let refused as ConversationBackendError where refused.message.contains("invalid_answer"):
             return String(localized: "Not sent: the answer doesn't fit the question.")
-        // retry-prompt-ok: answering Chief's question is the person's write; the sheet keeps their answer to send again
         default: return String(localized: "Not sent: Chief on your Mac didn't take the answer. Try again.")
         }
     }
